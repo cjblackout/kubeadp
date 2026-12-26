@@ -253,11 +253,6 @@ run-server: ## Run UI server locally
 	go run ./cmd/kubeadp server
 .PHONY: run-server
 
-# Run webhook server locally
-run-webhook:
-	go run ./cmd/kubeadp webhook
-.PHONY: run-webhook
-
 # Format code
 fmt:
 	go fmt ./...
@@ -295,7 +290,7 @@ e2e-docker-build: ## Build docker image for e2e testing
 .PHONY: e2e-docker-build
 
 # Load docker image into kind cluster
-# System image (git-init, context-init) is overridden via KubeadpConfig in e2e-deploy,
+# System image (context-init, url-fetch, plugin-init) is overridden via KubeadpConfig in e2e-deploy,
 # so we only need to load the :dev tag — no :latest workaround needed.
 e2e-kind-load: ## Load docker image into kind cluster
 	kind load docker-image $(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME):$(E2E_IMG_TAG) --name $(E2E_CLUSTER_NAME)
@@ -325,9 +320,6 @@ e2e-deploy: ## Deploy controller and CRDs to kind cluster using Helm
 		--set server.image.pullPolicy=Never \
 		--set kubeadpConfig.systemImage.image=$(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME):$(E2E_IMG_TAG) \
 		--set kubeadpConfig.systemImage.imagePullPolicy=Never \
-		--set webhook.enabled=true \
-		--set webhook.service.type=NodePort \
-		--set webhook.service.nodePort=30082 \
 		--wait
 .PHONY: e2e-deploy
 
@@ -422,7 +414,7 @@ e2e: e2e-setup e2e-test ## Run full e2e test workflow
 # Kind cluster name for local development
 LOCAL_DEV_CLUSTER ?= kubeadp
 LOCAL_DEV_IMG_TAG ?= dev
-LOCAL_DEV_AGENTS := devbox echo
+LOCAL_DEV_AGENTS := echo
 
 # All images needed for local dev (controller + agents)
 LOCAL_DEV_CONTROLLER_IMG := $(IMG_REGISTRY)/$(IMG_ORG)/$(IMG_NAME)

@@ -15,9 +15,12 @@ metadata:
   name: internal-agent
 spec:
   profile: "Agent with custom CA for internal services"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   caBundle:
     configMapRef:
       name: custom-ca-bundle       # ConfigMap containing the CA certificate
@@ -33,9 +36,12 @@ metadata:
   name: internal-agent
 spec:
   profile: "Agent with custom CA from Secret"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   caBundle:
     secretRef:
       name: custom-ca-secret       # Secret containing the CA certificate
@@ -46,7 +52,7 @@ spec:
 
 - The CA certificate is mounted at `/etc/ssl/certs/custom-ca/tls.crt` in **all** containers (init containers and the worker container)
 - The `CUSTOM_CA_CERT_PATH` environment variable is set in all containers
-- **git-init**: Concatenates the custom CA with system CAs and sets `GIT_SSL_CAINFO` so `git clone` trusts the private server
+- **repo-sync**: Trusts the custom CA (via `CUSTOM_CA_CERT_PATH`) so `git clone` trusts the private server
 - **url-fetch**: Appends the custom CA to Go's x509 system certificate pool for HTTPS URL fetching
 
 This is the recommended approach for private HTTPS servers. Avoid disabling TLS verification (`InsecureSkipTLSVerify`) in favor of proper CA bundle configuration.
@@ -82,7 +88,7 @@ spec:
       key: ca-bundle.crt           # Matches kubeadp's default key
 ```
 
-> **Note**: `git-init` automatically concatenates the custom CA bundle with the container's system CAs, so public HTTPS (e.g., github.com) continues working even when `caBundle` is configured. You do not need to include public CAs in your bundle unless you want to explicitly control the full trust chain.
+> **Note**: `repo-sync` trusts the custom CA bundle on top of the container's system CAs, so public HTTPS (e.g., github.com) continues working even when `caBundle` is configured. You do not need to include public CAs in your bundle unless you want to explicitly control the full trust chain.
 
 ## HTTP/HTTPS Proxy Configuration
 
@@ -99,9 +105,12 @@ metadata:
   name: enterprise-agent
 spec:
   profile: "Agent with corporate proxy configuration"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   proxy:
     httpProxy: "http://proxy.corp.example.com:8080"
     httpsProxy: "http://proxy.corp.example.com:8080"
@@ -142,9 +151,12 @@ metadata:
   name: private-registry-agent
 spec:
   profile: "Agent using images from private registries"
-  executorImage: registry.corp.example.com/kubeadp/kubeadp-devbox:latest
+  kubeadpImage: registry.corp.example.com/kubeadp/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   imagePullSecrets:
     - name: harbor-registry-secret
     - name: gcr-secret
@@ -165,4 +177,4 @@ kubectl create secret docker-registry harbor-registry-secret \
   -n kubeadp-system
 ```
 
-The `imagePullSecrets` are added to the Pod spec of all generated Pods, enabling Kubernetes to authenticate when pulling `executorImage` or `kubeadpImage` from private registries.
+The `imagePullSecrets` are added to the Pod spec of all generated Pods, enabling Kubernetes to authenticate when pulling the `kubeadpImage` from a private registry.

@@ -73,10 +73,10 @@ kubectl create token dashboard-admin -n kubeadp-system
 Paste the token into the sign-in screen. The UI provides:
 - **Jobs** — List and filter Jobs across namespaces; each Job shows its worker job (id, state, engine, result), its action history, logs, diff, files and todo list, and the actions your permissions allow (retry, kill, message, commit, ...)
 - **Job Create** — Submit new Jobs to Agents, or attach a Job to an existing worker job
-- **CronJobs** — Scheduled Jobs and their execution history
-- **Agents and AgentTemplates** — Configure Agents (worker or orchestrator), see the worker's live state, models, quota, capabilities, terminal and share link; orchestrator Agents also list their interactive sessions on the same page, each with a live terminal; the worker tab also drives the engine's own login flow (OAuth, device code or terminal, depending on the engine)
-- **Registries and Config** — Asset catalogs and cluster-wide settings
-- **Teams and ServiceAccounts** — Namespace team views computed from the agents' peer groups, Team resources, and service account management
+- **Cron Jobs** — Jobs on a schedule and their execution history
+- **Agents and AgentTemplates** — Configure Agents (`spec.hosts`: `jobs`, `sessions`, or both), see live state, models, quota, and login flow; Agents hosting sessions also list their interactive sessions on the same page, each with a live terminal
+- **Config** — Cluster-wide settings
+- **Teams and ServiceAccounts** — Namespace team views computed from the team's members, Team resources, and service account management
 
 The dashboard follows a light/dark theme: pick **system**, **light** or **dark** with the switch in the header; the choice is remembered and **system** follows your operating system preference.
 
@@ -103,19 +103,37 @@ Global flags `--server` (env `KUBEADP_SERVER`) and `--token` (env `KUBEADP_TOKEN
 
 ## Try It Out
 
-### Create an Agent
+### Create a Team, a Project and an Agent
 
-Create a namespace and a simple Agent. By default, Agents use the free `opencode/big-pickle` model — no API key required. You can change the model via the Agent's `config` field (see [Setting Up an Agent](setting-up-agent.md)).
+Create a namespace, a Team, a Project and a simple Agent. The Team and the Project must exist before the Agent. By default, Agents use the free `opencode/big-pickle` model — no API key required. You can change the model via the Agent's `config` field (see [Setting Up an Agent](setting-up-agent.md)).
 
 ```bash
 kubectl create namespace test
 
 kubectl apply -n test -f - <<EOF
 apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: platform
+spec:
+  displayName: Platform
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+spec:
+  displayName: Web App
+---
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: dev-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "A lightweight development agent"
   workspaceDir: /workspace
 EOF
@@ -132,11 +150,13 @@ metadata:
 spec:
   agentRef:
     name: dev-agent
+  project: web-app
+  model: opencode/big-pickle
   description: "Say hello and tell me what tools you have available"
 EOF
 
 # Watch the job (the JOB ID column is the worker job it is bound to)
-kubectl get jobs -n test -w
+kubectl get jobs.kubeadp.io -n test -w
 ```
 
 ### Using a Paid Model

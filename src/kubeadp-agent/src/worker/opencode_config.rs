@@ -71,10 +71,11 @@ pub fn config_file_for(home: &Path) -> PathBuf {
 }
 
 /// Whether the run-enabled `a2a` MCP server entry is on
-/// (`KUBEADP_A2A_MCP_ENABLED`, a run-agnostic host default). Stays true when
-/// unset, mirroring the claude job driver which always passes `--mcp-config`.
+/// (`AGENT_RUN_A2A_MCP_ENABLED`, the single run-agnostic host default shared
+/// by every engine). Stays true when unset, mirroring the claude job driver
+/// which always passes `--mcp-config`.
 pub fn a2a_mcp_enabled() -> bool {
-    match std::env::var("KUBEADP_A2A_MCP_ENABLED") {
+    match std::env::var("AGENT_RUN_A2A_MCP_ENABLED") {
         Ok(v) => !matches!(
             v.trim().to_ascii_lowercase().as_str(),
             "0" | "false" | "no" | "off"
@@ -119,13 +120,14 @@ pub fn plugin_entry(home: &Path) -> String {
 pub fn plugin_js() -> &'static str {
     r#"import { spawnSync } from "node:child_process";
 
+const HOOK_EXE = () => process.env.KUBEADP_A2A_HOOK_BIN || "kubeadp-agent";
+
 // The harness `a2a-hook transform` event drains the run's A2A inbox
 // (KUBEADP_A2A_INBOX_DIR) and prints the joined framed text; the messages are
 // acknowledged once the text reaches stdout (N10 at-least-once: a crash before
 // ack re-delivers the message after the claim lease).
 function drainInbox() {
-  const exe = process.env.KUBEADP_A2A_HOOK_BIN || "kubeadp-agent";
-  const r = spawnSync(exe, ["a2a-hook", "transform"], {
+  const r = spawnSync(HOOK_EXE(), ["a2a-hook", "transform"], {
     encoding: "utf8",
     timeout: 5000,
     maxBuffer: 128 * 1024,
@@ -135,19 +137,108 @@ function drainInbox() {
   return out === "{}" ? "" : out;
 }
 
+function callMemoryHook(event, payload) {
+  try {
+    const r = spawnSync(HOOK_EXE(), ["a2a-hook", event], {
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      timeout: 5000,
+      maxBuffer: 128 * 1024,
+    });
+    if (r.status !== 0 || !r.stdout) return "";
+    const out = r.stdout.trim();
+    return out === "{}" ? "" : out;
+  } catch {
+    return "";
+  }
+}
+
+function extractText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((c) => c && c.type === "text" && typeof c.text === "string")
+      .map((c) => c.text)
+      .join("\n");
+  }
+  return "";
+}
+
+function isRealUserMessage(msg) {
+  if (!msg || msg.role !== "user") return false;
+  if (msg.metadata && msg.metadata.source === "a2a") return false;
+  const text = extractText(msg.content).trim();
+  if (!text) return false;
+  if (
+    text.startsWith("--- BEGIN CONTENT (") ||
+    text.startsWith("--- A2A INCOMING MESSAGE")
+  ) {
+    return false;
+  }
+  return true;
+}
+
 // opencode 2.x plugin definition: a default export with an id and a setup
 // function. The `context` session hook runs before every model request of a
 // session (every step of a turn) and may edit the request messages. Drained
 // A2A text is kept per session in memory and appended to the last user message
-// of every following request of that session, so a text that arrived mid-turn
-// stays in the model's context for the rest of the turn (the plugin lives as
-// long as the supervised `opencode serve`).
+// of every following request of that session. Sessions never recall memory; the
+// `turn-start` hook only records the real user text so the end-of-turn save can
+// pair it with the assistant answer. Synthetic A2A messages (metadata.source ===
+// "a2a") are never treated as user text. `experimental.idle` saves the final
+// assistant answer for the turn.
 export default {
   id: "kubeadp-a2a",
   setup: async (ctx) => {
     const delivered = new Map();
-    await ctx.session.hook("context", (input) => {
+    const lastUserKey = new Map();
+    const turnUserKey = new Map();
+    const isChildSession = new Map();
+
+    async function isChild(sid, rawSessionID) {
+      if (isChildSession.has(sid)) return isChildSession.get(sid);
+      if (!ctx.session || typeof ctx.session.get !== "function") return false;
+      try {
+        const info = await ctx.session.get({ sessionID: rawSessionID });
+        const parent = info && (info.parentID || (info.data && info.data.parentID));
+        const child = Boolean(parent);
+        isChildSession.set(sid, child);
+        return child;
+      } catch {
+        // Never block a model request if the session lookup fails.
+        return false;
+      }
+    }
+
+    await ctx.session.hook("context", async (input) => {
       const sid = String(input.sessionID);
+      const msgs = input.messages || [];
+
+      const child = await isChild(sid, input.sessionID);
+      if (!child) {
+        let latestRealUser = null;
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          if (isRealUserMessage(msgs[i])) {
+            latestRealUser = msgs[i];
+            break;
+          }
+        }
+        if (latestRealUser) {
+          const text = extractText(latestRealUser.content).trim();
+          const key = String(latestRealUser.id || text);
+          if (lastUserKey.get(sid) !== key) {
+            lastUserKey.set(sid, key);
+            turnUserKey.set(sid, key);
+            // Only record the real user text; sessions never recall memory.
+            callMemoryHook("turn-start", {
+              session_id: sid,
+              message_id: key,
+              text,
+            });
+          }
+        }
+      }
+
       const framed = drainInbox();
       if (framed) {
         const list = delivered.get(sid) || [];
@@ -156,7 +247,6 @@ export default {
       }
       const texts = delivered.get(sid);
       if (!texts || texts.length === 0) return;
-      const msgs = input.messages || [];
       let last = null;
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i] && msgs[i].role === "user") {
@@ -170,6 +260,41 @@ export default {
         last.content = [{ type: "text", text: last.content }, ...extra];
       } else if (Array.isArray(last.content)) {
         last.content = [...last.content, ...extra];
+      }
+    });
+
+    await ctx.session.hook("experimental.idle", async (input) => {
+      const sid = String(input.sessionID);
+      if (isChildSession.get(sid)) return;
+      const key = turnUserKey.get(sid);
+      if (!key) return;
+      turnUserKey.delete(sid);
+      try {
+        const history = await ctx.session.context({ sessionID: input.sessionID });
+        const msgs = Array.isArray(history) ? history : (history && history.data) || [];
+        let answer = "";
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          const m = msgs[i];
+          if (!m) continue;
+          if (m.type === "assistant") {
+            const text = extractText(m.content).trim();
+            if (text) {
+              answer = text;
+              break;
+            }
+          } else if (m.type === "user") {
+            break;
+          }
+        }
+        if (answer) {
+          callMemoryHook("turn-end", {
+            session_id: sid,
+            message_id: key,
+            text: answer,
+          });
+        }
+      } catch {
+        // Never block session idle transition on a memory hook error.
       }
     });
   },
@@ -278,11 +403,9 @@ fn merge_a2a_into_config(home: &Path, doc: &mut serde_json::Value) -> Option<Str
 // waits for it.
 //
 // The kubeadp-agent image ships the dependency tree prebaked at
-// `/opt/opencode-deps` (see docker/kubeadp-agent/Dockerfile), and the
-// kubeadp-init container copies it to `/tools/opencode-deps` when an explicit
-// executorImage is used. This module seeds the opencode config dir from that
-// shipped tree BEFORE any opencode process is started, so opencode finds the
-// plugin already installed and skips it. opencode's own npm gate
+// `/opt/opencode-deps` (see docker/kubeadp-agent/Dockerfile). This module seeds
+// the opencode config dir from that shipped tree BEFORE any opencode process is
+// started, so opencode finds the plugin already installed and skips it. opencode's own npm gate
 // (`checkNodeModules`/`checkDirty` in its packages/core npm.ts) reifies only
 // when `node_modules` is missing OR a dependency declared in `package.json` is
 // absent from `package-lock.json`'s root `dependencies`; seeding produces a
@@ -292,14 +415,12 @@ fn merge_a2a_into_config(home: &Path, doc: &mut serde_json::Value) -> Option<Str
 // ---------------------------------------------------------------------------
 
 /// The shipped prebaked dependency tree directory inside the kubeadp-agent
-/// image (baked at build time, see the Dockerfile) and the kubeadp-init copy
-/// on the shared /tools volume (when an explicit executorImage is used).
+/// image (baked at build time, see the Dockerfile).
 ///
 /// Resolution order:
 /// 1. `KUBEADP_OPENCODE_DEPS_DIR`, when set and non-empty (tests, or an image
 ///    that ships the tree elsewhere);
-/// 2. the first existing candidate directory among the baked image path and the
-///    /tools copy.
+/// 2. the baked image path `/opt/opencode-deps`.
 ///
 /// Returning `None` (nothing present) is the "missing shipped directory" case:
 /// the caller degrades to opencode's own first-start install.
@@ -309,12 +430,8 @@ pub fn deps_src_dir() -> Option<PathBuf> {
             return Some(PathBuf::from(v));
         }
     }
-    [
-        PathBuf::from("/opt/opencode-deps"),
-        PathBuf::from("/tools/opencode-deps"),
-    ]
-    .into_iter()
-    .find(|candidate| candidate.is_dir())
+    let candidate = PathBuf::from("/opt/opencode-deps");
+    candidate.is_dir().then_some(candidate)
 }
 
 /// The advisory-lock file serialising dep seeding for a config dir.
@@ -443,8 +560,7 @@ fn deps_are_complete(config_dir: &Path) -> bool {
 pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
     let config_dir = config_dir_for(home);
 
-    // Missing shipped dir (neither the baked image path nor the /tools copy):
-    // nothing to seed from; opencode keeps its own first-start install.
+    // Missing shipped dir: nothing to seed from; opencode keeps its own first-start install.
     let Some(src) = deps_src_dir() else {
         return Ok(false);
     };
@@ -523,13 +639,94 @@ pub fn seed_opencode_deps(_home: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
+/// Merges the live compaction settings into the opencode global config:
+/// `compaction.auto`, `compaction.keep.tokens` and
+/// `agents.compaction.model` -- the proven current keys of the opencode
+/// config schema (the deprecated v1 retention keys are never rendered).
+/// These keys are the harness's projection of the kubeadp compaction
+/// settings, so a value that was removed from the settings is removed from
+/// the config again, while every other key in the file is kept. Returns
+/// `true` when the document changed.
+pub fn merge_compaction_into_config(
+    doc: &mut serde_json::Value,
+    c: &crate::core::config::CompactionConfig,
+) -> bool {
+    let Some(obj) = doc.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+
+    // compaction.auto / compaction.keep.tokens
+    let compaction = obj
+        .entry("compaction")
+        .or_insert_with(|| serde_json::json!({}));
+    if let Some(comp_obj) = compaction.as_object_mut() {
+        if comp_obj.get("auto") != Some(&serde_json::json!(c.auto)) {
+            comp_obj.insert("auto".to_string(), serde_json::json!(c.auto));
+            changed = true;
+        }
+        match c.keep_tokens {
+            Some(tokens) => {
+                let keep = comp_obj
+                    .entry("keep")
+                    .or_insert_with(|| serde_json::json!({}));
+                if let Some(keep_obj) = keep.as_object_mut() {
+                    if keep_obj.get("tokens") != Some(&serde_json::json!(tokens)) {
+                        keep_obj.insert("tokens".to_string(), serde_json::json!(tokens));
+                        changed = true;
+                    }
+                }
+            }
+            None => {
+                if comp_obj.remove("keep").is_some() {
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    // agents.compaction.model (the named built-in "compaction" agent)
+    let agents = obj.entry("agents").or_insert_with(|| serde_json::json!({}));
+    if let Some(agents_obj) = agents.as_object_mut() {
+        match c.model.as_deref() {
+            Some(model) => {
+                let comp_agent = agents_obj
+                    .entry("compaction")
+                    .or_insert_with(|| serde_json::json!({}));
+                if let Some(comp_agent_obj) = comp_agent.as_object_mut() {
+                    if comp_agent_obj.get("model") != Some(&serde_json::json!(model)) {
+                        comp_agent_obj.insert("model".to_string(), serde_json::json!(model));
+                        changed = true;
+                    }
+                }
+            }
+            None => {
+                if let Some(comp_agent) = agents_obj.get_mut("compaction") {
+                    if let Some(comp_agent_obj) = comp_agent.as_object_mut() {
+                        if comp_agent_obj.remove("model").is_some() {
+                            changed = true;
+                        }
+                        if comp_agent_obj.is_empty() {
+                            agents_obj.remove("compaction");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    changed
+}
+
 /// Prepares the opencode home for A2A injection: seeds the prebaked
 /// `@opencode/plugin` dependency tree (so opencode never runs its
 /// multi-minute install), writes the harness plugin and merges the `plugin` +
-/// `mcp.a2a` entries into `~/.config/opencode/opencode.json` (idempotent,
-/// atomic, never clobbers operator config). The dep seed, plugin write and the
-/// merge are best-effort: an error is logged and opencode's behaviour degrades
-/// to its own first-start install.
+/// `mcp.a2a` entries and the live compaction settings into
+/// `~/.config/opencode/opencode.json` (idempotent, atomic, never clobbers
+/// operator config). The compaction values are re-read on every prepare, so an
+/// operator update applies from the next opencode start (jobs and sessions).
+/// The dep seed, plugin write and the merges are best-effort: an error is
+/// logged and opencode's behaviour degrades to its own first-start install.
 pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
     // Hold the seed flock across seeding, plugin write, and opencode.json
     // read-modify-write so concurrent callers (worker startup thread vs. job
@@ -558,10 +755,11 @@ pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
     let seed_res = seed_opencode_deps(home);
 
     match seed_res {
-        Ok(false) => eprintln!(
-            "opencode-config: no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR, /opt/opencode-deps and /tools/opencode-deps); opencode will install @opencode/plugin at first start"
+        Ok(false) => tracing::info!(
+            component = "opencode-config",
+            "no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR and /opt/opencode-deps); opencode will install @opencode/plugin at first start"
         ),
-        Err(e) => eprintln!("opencode-config: dependency seeding failed: {e} (continuing)"),
+        Err(e) => tracing::warn!(component = "opencode-config", error = %e, action = "degraded", "dependency seeding failed (continuing)"),
         Ok(true) => {}
     }
     write_plugin(home)?;
@@ -576,6 +774,15 @@ pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
         serde_json::json!({})
     };
     let mut changed = merge_a2a_into_config(home, &mut doc).is_some();
+    // Agent-declared npm MCP servers (spec.mcpServers) join the a2a server in
+    // the config's `mcp` object; a resolvable server overwrites a stale entry
+    // of the same name, everything else is kept.
+    changed |= crate::worker::mcp_servers::merge_opencode_into(&mut doc);
+    // The live compaction settings (hot-reloaded): auto, keep tokens and the
+    // compaction model. Re-read on every prepare so an operator update
+    // applies from the next opencode start.
+    changed |=
+        merge_compaction_into_config(&mut doc, &crate::core::config::live_compaction().current());
     if let Some(tap_port) = crate::core::quota::tap::active_tap_port() {
         let before = doc.clone();
         crate::core::quota::tap::rewrite_opencode_base_urls(&mut doc, tap_port);
@@ -630,9 +837,58 @@ mod tests {
     }
 
     #[test]
+    fn merge_compaction_renders_the_proven_keys_and_removes_unset_values() {
+        use crate::core::config::CompactionConfig;
+
+        // Full settings: auto on, keep tokens and the compaction model render.
+        let c = CompactionConfig {
+            auto: true,
+            threshold_tokens: Some(8000),
+            keep_tokens: Some(2000),
+            model: Some("claude-sonnet".to_string()),
+            instructions: Some("keep decisions".to_string()),
+            before_retry: true,
+        };
+        let mut doc = serde_json::json!({"theme": "dark", "agent": {"build": {"model": "x"}}});
+        let changed = merge_compaction_into_config(&mut doc, &c);
+        assert!(changed);
+        assert_eq!(doc["compaction"]["auto"], serde_json::json!(true));
+        assert_eq!(doc["compaction"]["keep"]["tokens"], serde_json::json!(2000));
+        assert_eq!(
+            doc["agents"]["compaction"]["model"],
+            serde_json::json!("claude-sonnet")
+        );
+        // The deprecated v1 keys, the unsupported threshold and instructions,
+        // and the pre-existing config are not touched.
+        assert!(doc["compaction"].get("buffer").is_none());
+        assert!(doc["compaction"].get("preserve_recent_tokens").is_none());
+        assert!(doc["compaction"].get("threshold_tokens").is_none());
+        assert!(doc["compaction"].get("instructions").is_none());
+        assert_eq!(doc["theme"], serde_json::json!("dark"));
+        assert_eq!(doc["agent"]["build"]["model"], serde_json::json!("x"));
+        // A second merge with the same values is a no-op.
+        assert!(!merge_compaction_into_config(&mut doc, &c));
+
+        // Removed values are removed from the config again.
+        let c_off = CompactionConfig {
+            auto: false,
+            keep_tokens: None,
+            model: None,
+            ..c.clone()
+        };
+        let changed = merge_compaction_into_config(&mut doc, &c_off);
+        assert!(changed);
+        assert_eq!(doc["compaction"]["auto"], serde_json::json!(false));
+        assert!(doc["compaction"].get("keep").is_none());
+        assert!(doc["agents"].get("compaction").is_none());
+        // Sibling named agents survive the removal.
+        assert_eq!(doc["theme"], serde_json::json!("dark"));
+    }
+
+    #[test]
     fn prepare_opencode_home_writes_plugin_and_merges_config() {
         let _guard = lock_env();
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
         prepare_opencode_home(&home).unwrap();
@@ -647,6 +903,10 @@ mod tests {
         assert!(js.contains("id: \"kubeadp-a2a\""));
         assert!(js.contains("setup: async (ctx)"));
         assert!(js.contains("ctx.session.hook(\"context\""));
+        assert!(js.contains("ctx.session.hook(\"experimental.idle\""));
+        assert!(js.contains("\"turn-start\""));
+        assert!(js.contains("\"turn-end\""));
+        assert!(js.contains("metadata.source === \"a2a\""));
 
         // The config file carries the plugin entry + the a2a MCP server.
         let config_path = config_file_for(&home);
@@ -676,7 +936,7 @@ mod tests {
     #[test]
     fn prepare_opencode_home_is_idempotent() {
         let _guard = lock_env();
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
         prepare_opencode_home(&home).unwrap();
@@ -701,7 +961,7 @@ mod tests {
     #[test]
     fn prepare_opencode_home_keeps_operator_config() {
         let _guard = lock_env();
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
         let config_path = config_file_for(&home);
@@ -734,7 +994,7 @@ mod tests {
     #[test]
     fn merge_replaces_a_stale_a2a_server_entry() {
         let _guard = lock_env();
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
         let config_path = config_file_for(&home);
@@ -760,19 +1020,19 @@ mod tests {
     #[test]
     fn a2a_mcp_enabled_default_true_and_parses_bools() {
         let _guard = lock_env();
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
         assert!(a2a_mcp_enabled(), "default true");
         for on in ["1", "true", "yes", "on"] {
-            std::env::set_var("KUBEADP_A2A_MCP_ENABLED", on);
+            std::env::set_var("AGENT_RUN_A2A_MCP_ENABLED", on);
             assert!(a2a_mcp_enabled(), "{on}");
         }
         for off in ["0", "false", "no", "off"] {
-            std::env::set_var("KUBEADP_A2A_MCP_ENABLED", off);
+            std::env::set_var("AGENT_RUN_A2A_MCP_ENABLED", off);
             assert!(!a2a_mcp_enabled(), "{off}");
         }
-        std::env::set_var("KUBEADP_A2A_MCP_ENABLED", "garbage");
+        std::env::set_var("AGENT_RUN_A2A_MCP_ENABLED", "garbage");
         assert!(a2a_mcp_enabled(), "garbled override falls back to true");
-        std::env::remove_var("KUBEADP_A2A_MCP_ENABLED");
+        std::env::remove_var("AGENT_RUN_A2A_MCP_ENABLED");
     }
 
     // ---- dependency seeding (prewarm) ---------------------------------------
@@ -785,11 +1045,11 @@ mod tests {
         let plugin = src.join("node_modules").join(OPENCODE_PLUGIN_PKG);
         std::fs::create_dir_all(&plugin).unwrap();
         std::fs::write(plugin.join("index.js"), "// prebaked plugin\n").unwrap();
-        let lock = r#"{"name":"opencode-deps","lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode/plugin":"2.5.1"}},"node_modules/@opencode/plugin":{"version":"2.5.1"}}}"#;
+        let lock = r#"{"name":"opencode-deps","lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode/plugin":"2.6.7"}},"node_modules/@opencode/plugin":{"version":"2.6.7"}}}"#;
         std::fs::write(src.join("package-lock.json"), lock).unwrap();
         std::fs::write(
             src.join("package.json"),
-            r#"{"name":"opencode-deps","dependencies":{"@opencode/plugin":"2.5.1"}}"#,
+            r#"{"name":"opencode-deps","dependencies":{"@opencode/plugin":"2.6.7"}}"#,
         )
         .unwrap();
         src
@@ -1007,5 +1267,124 @@ mod tests {
         drop(_guard);
         handle.join().unwrap().unwrap();
         assert!(cfg.join("opencode.json").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opencode_plugin_ignores_child_subagent_sessions() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let node_ok = Command::new("node")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !node_ok {
+            eprintln!("skipping opencode_plugin_ignores_child_subagent_sessions: node not found");
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let plugin_path = dir.path().join("plugin.mjs");
+        std::fs::write(&plugin_path, plugin_js()).unwrap();
+
+        let log_path = dir.path().join("calls.jsonl");
+        let hook_bin = dir.path().join("fake-hook.sh");
+        let hook_script = format!(
+            "#!/bin/sh\nevent=\"$2\"\nif [ \"$event\" = \"transform\" ]; then cat >/dev/null; echo \"{{}}\"; exit 0; fi\nprintf '%s\\t' \"$event\" >> \"{0}\"\ncat >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nif [ \"$event\" = \"turn-start\" ]; then echo \"<recalled-context>mem-1</recalled-context>\"; else echo \"{{}}\"; fi\n",
+            log_path.display()
+        );
+        std::fs::write(&hook_bin, hook_script).unwrap();
+        let mut perms = std::fs::metadata(&hook_bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&hook_bin, perms).unwrap();
+
+        let runner_path = dir.path().join("runner.mjs");
+        let runner_js = format!(
+            r#"import plugin from {plugin_url};
+const hooks = new Map();
+const getCalls = [];
+const sessions = {{
+  ses_root: {{ id: "ses_root" }},
+  ses_child: {{ id: "ses_child", parentID: "ses_root" }},
+}};
+const histories = {{
+  ses_root: [
+    {{ type: "user", text: "main user prompt" }},
+    {{ type: "assistant", content: [{{ type: "text", text: "main final answer" }}] }},
+  ],
+  ses_child: [
+    {{ type: "user", text: "child task prompt" }},
+    {{ type: "assistant", content: [{{ type: "text", text: "child task answer" }}] }},
+  ],
+}};
+const ctx = {{
+  session: {{
+    hook: async (name, fn) => {{ hooks.set(name, fn); }},
+    get: async ({{ sessionID }}) => {{
+      getCalls.push(sessionID);
+      if (sessionID === "ses_err") throw new Error("lookup failed");
+      return sessions[sessionID] || null;
+    }},
+    context: async ({{ sessionID }}) => histories[sessionID] || [],
+  }},
+}};
+await plugin.setup(ctx);
+const onContext = hooks.get("context");
+const onIdle = hooks.get("experimental.idle");
+
+const rootInput = {{
+  sessionID: "ses_root",
+  messages: [{{ id: "m_root_1", role: "user", content: [{{ type: "text", text: "main user prompt" }}] }}],
+}};
+await onContext(rootInput);
+
+const childInput = {{
+  sessionID: "ses_child",
+  messages: [{{ id: "m_child_1", role: "user", content: [{{ type: "text", text: "child task prompt" }}] }}],
+}};
+await onContext(childInput);
+await onContext(childInput);
+await onIdle({{ sessionID: "ses_child" }});
+
+await onIdle({{ sessionID: "ses_root" }});
+
+// Failing lookup must not block the context hook.
+await onContext({{ sessionID: "ses_err", messages: [] }});
+
+const childLookups = getCalls.filter((id) => id === "ses_child").length;
+if (childLookups !== 1) {{
+  throw new Error(`expected 1 get call for ses_child (cached), got ${{childLookups}}`);
+}}
+const rootText = JSON.stringify(rootInput.messages);
+if (rootText.includes("mem-1")) {{
+  throw new Error(`session memory must NOT be injected into the turn: ${{rootText}}`);
+}}
+"#,
+            plugin_url =
+                serde_json::to_string(&format!("file://{}", plugin_path.display())).unwrap()
+        );
+        std::fs::write(&runner_path, runner_js).unwrap();
+
+        let status = Command::new("node")
+            .arg(&runner_path)
+            .env("KUBEADP_A2A_HOOK_BIN", &hook_bin)
+            .status()
+            .unwrap();
+        assert!(status.success(), "node runner failed");
+
+        let raw = std::fs::read_to_string(&log_path).unwrap();
+        let lines: Vec<&str> = raw.lines().collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "expected exactly 1 turn-start and 1 turn-end, got:\n{raw}"
+        );
+        assert!(lines[0].starts_with("turn-start\t"));
+        assert!(lines[0].contains("main user prompt"));
+        assert!(!lines[0].contains("child task prompt"));
+        assert!(lines[1].starts_with("turn-end\t"));
+        assert!(lines[1].contains("main final answer"));
+        assert!(!lines[1].contains("child task answer"));
     }
 }

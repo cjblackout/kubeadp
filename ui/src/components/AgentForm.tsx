@@ -1,50 +1,34 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, {
-  Agent,
-  AgentRole,
-  CreateAgentRequest,
-  CredentialInfo,
-  engineDisplayName,
-} from '../api/client';
-import { useToast } from '../contexts/ToastContext';
+import api, { engineDisplayName, type Agent, type AgentHost, type AgentSpecInput } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
-import FormShell, { FormSectionConfig } from './FormShell';
+import { useToast } from '../contexts/ToastContext';
+import { specChanges, specPatch, text } from '../forms/spec';
+import { namedRef } from '../forms/specFields';
+import { linkClass, inputClass, invalidClass, labelClass, monoInputClass } from '../lib/formStyles';
+import { templateMismatch, templateScope } from '../utils/templates';
+import {
+  AGENT_SETTINGS_FIELDS,
+  TOOLS_GROUP,
+  WORK_GROUP,
+  agentSettingSections,
+  agentSettings,
+  agentSettingsErrors,
+  agentSettingsToSpec,
+} from './AgentSettings';
+import type { BreadcrumbItem } from './Breadcrumbs';
 import Checkbox from './Checkbox';
-import Select from './Select';
+import { EngineLogo } from './EngineLabel';
+import DataSharingField, { engineHasTermsScreen } from './EngineTermsFields';
+import NamespaceField from './NamespaceField';
+import FormField from './FormField';
+import FormShell, { openFields, type FormSectionConfig } from './FormShell';
 import MultiSelect from './MultiSelect';
+import { nameError } from './NameField';
 import ReferencePicker from './ReferencePicker';
-import ListEditor from './ListEditor';
-import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
-import RegistryAssemblerBanner from './RegistryAssemblerBanner';
-import { BreadcrumbItem } from './Breadcrumbs';
-
-const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
-const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm text-sm text-stone-700 dark:text-stone-200 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500 disabled:bg-stone-50 dark:disabled:bg-stone-800/60 disabled:text-stone-400';
-const monoInputClass = `${inputClass} font-mono`;
-const errorInputClass =
-  'block w-full px-3 py-2 rounded-lg border border-red-500 bg-white dark:bg-stone-900 shadow-sm text-sm text-stone-700 dark:text-stone-200 focus:outline-none focus:ring-2 focus:ring-red-500/30 focus:border-red-500';
-
-interface ExtraPortRow {
-  name: string;
-  port: string;
-  protocol: string;
-}
-
-interface SkillRow {
-  name: string;
-  repository: string;
-  ref: string;
-  path: string;
-}
-
-interface PluginRow {
-  name: string;
-  target: 'server' | 'tui';
-}
+import Select from './Select';
+import { persistenceToSpec } from './StorageSection';
 
 export interface AgentFormProps {
   mode: 'create' | 'edit';
@@ -56,7 +40,13 @@ export interface AgentFormProps {
   onCancel: () => void;
 }
 
-const DNS_NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+const grid = 'grid grid-cols-1 sm:grid-cols-2 gap-4';
+const ENGINES = ['opencode', 'claude-code', 'antigravity'] as const;
+export const HOSTS: { value: AgentHost; label: string; hint: string }[] = [
+  { value: 'jobs', label: 'Jobs', hint: 'One prompt, run to the end.' },
+  { value: 'sessions', label: 'Sessions', hint: 'A live terminal that stays open.' },
+];
+
 
 export default function AgentForm({
   mode,
@@ -69,1578 +59,392 @@ export default function AgentForm({
 }: AgentFormProps) {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
-  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
-
+  const { formNamespace } = useNamespace();
   const isEdit = mode === 'edit';
+  const stored: AgentSpecInput = initial?.spec ?? {};
 
-  // Namespace & Identity
-  const [selectedNamespace, setSelectedNamespace] = useState(
-    initial?.namespace ?? initialNamespace ?? (isAllNamespaces ? 'default' : globalNamespace || 'default'),
-  );
+  const [namespace, setNamespace] = useState(initial?.namespace ?? initialNamespace ?? formNamespace);
   const [name, setName] = useState(initial?.name ?? '');
-  const [role, setRole] = useState<AgentRole>(initial?.role ?? 'worker');
-  const [templateName, setTemplateName] = useState(
-    initial?.templateRef?.name ?? (initialTemplate.includes('/') ? initialTemplate.split('/')[1] : initialTemplate),
+  const [settings, setSettings] = useState(() =>
+    agentSettings({
+      ...stored,
+      projects: initial?.projects ?? stored.projects,
+      templateRef: stored.templateRef ?? (initialTemplate ? { name: initialTemplate.split('/').pop()! } : undefined),
+    }),
   );
-  const [profile, setProfile] = useState(initial?.profile ?? '');
-
-  // Engine and Model
-  const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code' | ''>(
-    initial?.engine ?? '',
-  );
-  const [workspaceDir, setWorkspaceDir] = useState(
-    initial?.workspaceDir ?? (isEdit ? '' : '/workspace'),
-  );
-  const [maxConcurrentJobs, setMaxConcurrentJobs] = useState(
-    initial?.maxConcurrentJobs ? String(initial.maxConcurrentJobs) : '',
-  );
-
-  // Worker settings
-  const [maxParallel, setMaxParallel] = useState(
-    initial?.worker?.maxParallel ? String(initial.worker.maxParallel) : '',
-  );
-  const [gcMaxAgeDays, setGcMaxAgeDays] = useState(
-    initial?.worker?.gcMaxAgeDays ? String(initial.worker.gcMaxAgeDays) : '',
-  );
-  const [stallMinutes, setStallMinutes] = useState(
-    initial?.worker?.stallMinutes ? String(initial.worker.stallMinutes) : '',
-  );
-  const [defaultModel, setDefaultModel] = useState(initial?.worker?.defaultModel ?? '');
-  const [defaultEffort, setDefaultEffort] = useState(initial?.worker?.defaultEffort ?? '');
-  const [defaultBaseBranch, setDefaultBaseBranch] = useState(
-    initial?.worker?.defaultBaseBranch ?? '',
-  );
-  const [maxRuntime, setMaxRuntime] = useState(initial?.worker?.maxRuntime ?? '');
-  const [sandboxROPaths, setSandboxROPaths] = useState<string[]>(
-    initial?.worker?.sandbox?.roPaths ?? [],
-  );
-  const [sandboxEnvAllow, setSandboxEnvAllow] = useState<string[]>(
-    initial?.worker?.sandbox?.envAllow ?? [],
-  );
-
-  // Orchestrator settings
-  const [previewPortStart, setPreviewPortStart] = useState(
-    initial?.orchestrator?.preview?.portStart
-      ? String(initial.orchestrator.preview.portStart)
-      : '',
-  );
-  const [previewPortEnd, setPreviewPortEnd] = useState(
-    initial?.orchestrator?.preview?.portEnd ? String(initial.orchestrator.preview.portEnd) : '',
-  );
-  const [a2aLabels, setA2aLabels] = useState<string[]>(
-    initial?.orchestrator?.a2a?.labels
-      ? Object.entries(initial.orchestrator.a2a.labels).map(([k, v]) => `${k}=${v}`)
-      : [],
-  );
-
-  // Projects and Team
-  const [projects, setProjects] = useState<string[]>(() => {
-    const init = initial?.projects?.map((p) => p.name).filter(Boolean) ?? [];
-    return init.length > 0 ? init : ['default'];
-  });
-  const [teamName, setTeamName] = useState(initial?.teamRef?.name ?? '');
-
-  // Storage
-  const [sessionsSize, setSessionsSize] = useState(initial?.persistence?.sessions?.size ?? '');
-  const [sessionsStorageClass, setSessionsStorageClass] = useState(
-    initial?.persistence?.sessions?.storageClassName ?? '',
-  );
-  const [workspaceSize, setWorkspaceSize] = useState(initial?.persistence?.workspace?.size ?? '');
-  const [workspaceStorageClass, setWorkspaceStorageClass] = useState(
-    initial?.persistence?.workspace?.storageClassName ?? '',
-  );
-
-  // Resources and Pod
-  const [serviceAccountName, setServiceAccountName] = useState(
-    initial?.serviceAccountName ?? (isEdit ? '' : 'default'),
-  );
-  const [imagePullSecrets, setImagePullSecrets] = useState<string[]>(
-    initial?.imagePullSecrets ?? [],
-  );
-
-  // Network and Ports
-  const [port, setPort] = useState(initial?.port ? String(initial.port) : '');
-  const [webTerminalEnabled, setWebTerminalEnabled] = useState(
-    initial?.webTerminal ? initial.webTerminal.enabled : true,
-  );
-  const [webTerminalPort, setWebTerminalPort] = useState(
-    initial?.webTerminal?.port ? String(initial.webTerminal.port) : '',
-  );
-  const [extraPorts, setExtraPorts] = useState<ExtraPortRow[]>(
-    (initial?.extraPorts ?? []).map((p) => ({
-      name: p.name,
-      port: String(p.port),
-      protocol: p.protocol || 'TCP',
-    })),
-  );
-  const [httpProxy, setHttpProxy] = useState(initial?.proxy?.httpProxy ?? '');
-  const [httpsProxy, setHttpsProxy] = useState(initial?.proxy?.httpsProxy ?? '');
-  const [noProxy, setNoProxy] = useState(initial?.proxy?.noProxy ?? '');
-  const [caBundle, setCaBundle] = useState(initial?.caBundle ?? '');
-
-  // Credentials
-  const [credentials, setCredentials] = useState<CredentialInfo[]>(initial?.credentials ?? []);
-
-  // Contexts, Skills, and Plugins
-  const [skills, setSkills] = useState<SkillRow[]>(
-    (initial?.skills ?? []).map((s) => ({
-      name: s.name,
-      repository: s.git?.repository ?? '',
-      ref: s.git?.ref ?? '',
-      path: s.git?.path ?? '',
-    })),
-  );
-  const [plugins, setPlugins] = useState<PluginRow[]>(
-    (initial?.plugins ?? []).map((p) => ({
-      name: p.name,
-      target: p.target === 'tui' ? 'tui' : 'server',
-    })),
-  );
-
-  // Quota
-  const [maxJobStarts, setMaxJobStarts] = useState(
-    initial?.quota?.maxJobStarts ? String(initial.quota.maxJobStarts) : '',
-  );
-  const [windowSeconds, setWindowSeconds] = useState(
-    initial?.quota?.windowSeconds ? String(initial.quota.windowSeconds) : '',
-  );
-
-  // Standby and Lifecycle
-  const [suspend, setSuspend] = useState(initial?.suspend ?? false);
-  const [idleTimeout, setIdleTimeout] = useState(initial?.standby?.idleTimeout ?? '');
-
-  // Advanced
-  const [configJson, setConfigJson] = useState(
-    initial?.config ? JSON.stringify(initial.config, null, 2) : '',
-  );
-
-  // UI state
   const [showValidation, setShowValidation] = useState(false);
-  const [isDirty, setIsDirty] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const { spec } = settings;
+  const patch = (part: Partial<AgentSpecInput>) => setSettings((s) => ({ ...s, spec: { ...s.spec, ...part } }));
 
-  const effectiveNamespace = selectedNamespace || 'default';
-
-  const { data: namespacesData } = useQuery({
-    queryKey: ['namespaces'],
-    queryFn: () => api.getNamespaces(),
-    enabled: !isEdit,
-  });
-
-  const namespaceOptions = useMemo(() => {
-    const list = namespacesData?.namespaces || [];
-    const set = new Set(list);
-    if (effectiveNamespace) set.add(effectiveNamespace);
-    return Array.from(set).map((ns) => ({ value: ns, label: ns }));
-  }, [namespacesData, effectiveNamespace]);
+  const templateName = spec.templateRef?.name ?? '';
+  const omit = spec.templateRef?.omit ?? [];
+  const team = spec.teamRef?.name ?? '';
+  const projects = (spec.projects ?? []).map((p) => p.name);
 
   const { data: projectsData } = useQuery({
-    queryKey: ['projects', effectiveNamespace],
-    queryFn: () => api.listProjects(effectiveNamespace),
-    enabled: !!effectiveNamespace,
+    queryKey: ['projects', namespace],
+    queryFn: () => api.listProjects(namespace),
+    enabled: !!namespace,
   });
-
   const { data: teamsData, isLoading: teamsLoading } = useQuery({
-    queryKey: ['teams', effectiveNamespace],
-    queryFn: () => api.listTeams(effectiveNamespace),
-    enabled: !!effectiveNamespace,
+    queryKey: ['teams', namespace],
+    queryFn: () => api.listTeams(namespace),
+    enabled: !!namespace,
+  });
+  const { data: templatesData } = useQuery({
+    queryKey: ['agent-templates', namespace],
+    queryFn: () => api.listAgentTemplates(namespace),
+    enabled: !!namespace,
+  });
+  const { data: templateDetail } = useQuery({
+    queryKey: ['agent-template', namespace, templateName],
+    queryFn: () => api.getAgentTemplate(namespace, templateName),
+    enabled: !!namespace && !!templateName,
   });
 
-  const existingTeamList = useMemo(
-    () => (teamsData?.teams ?? []).map((t) => t.group),
-    [teamsData],
-  );
-  const existingTeamNames = useMemo(
-    () => new Set(existingTeamList),
-    [existingTeamList],
-  );
-  const teamMissing = Boolean(teamsData && teamName.trim() && !existingTeamNames.has(teamName.trim()));
-  const noTeamsInNamespace = Boolean(teamsData && existingTeamList.length === 0);
-  const createTeamUrl = `/teams/create?namespace=${encodeURIComponent(effectiveNamespace)}`;
-
+  const teams = useMemo(() => (teamsData?.teams ?? []).map((t) => t.group), [teamsData]);
+  const teamMissing = !!teamsData && !!team && !teams.includes(team);
+  // The only team, or the one named "default", is chosen for the user.
   useEffect(() => {
-    if (isEdit || !teamsData) return;
-    if (teamName.trim()) return;
-    if (existingTeamList.length === 1) {
-      setTeamName(existingTeamList[0]);
-    } else if (existingTeamList.includes('default')) {
-      setTeamName('default');
-    }
-  }, [isEdit, teamsData, existingTeamList, teamName]);
+    if (isEdit || team || teams.length === 0) return;
+    const only = teams.length === 1 ? teams[0] : teams.find((t) => t === 'default');
+    if (only) patch({ teamRef: { name: only } });
+  }, [isEdit, team, teams]);
 
-  const teamOptions = useMemo(() => {
-    const opts = existingTeamList.map((t) => ({ value: t, label: t }));
-    if (isEdit && teamName.trim() && !existingTeamNames.has(teamName.trim())) {
-      opts.unshift({ value: teamName.trim(), label: teamName.trim() });
-    }
-    return opts;
-  }, [existingTeamList, existingTeamNames, isEdit, teamName]);
+  const templates = templatesData?.templates ?? [];
+  const listed = templates.find((t) => t.name === templateName);
+  const template = templateName ? (templateDetail?.spec ?? listed?.spec) : undefined;
+  const templateEngine = listed?.engine ?? templateDetail?.engine ?? template?.engine;
+  const fit = { engine: spec.engine, team, projects };
+  const problem = listed && templateMismatch(listed, fit);
+  const offered = templates.filter((t) => t.name === templateName || !templateMismatch(t, fit));
+  const hiddenTemplates = templates.length - offered.length;
+  const omittable = [
+    ...new Set([...[...(listed?.credentials ?? []), ...(listed?.plugins ?? [])].map((entry) => entry.name), ...omit]),
+  ].filter(Boolean);
 
-  const projectOptions = useMemo(() => {
-    const names = new Set<string>(['default', ...projects]);
-    for (const p of projectsData?.projects ?? []) {
-      names.add(p.name);
-    }
-    return Array.from(names)
-      .sort()
-      .map((n) => ({ value: n, label: n }));
-  }, [projectsData, projects]);
+  const templateHosts = listed?.hosts?.length ? listed.hosts : undefined;
+  const hosts = spec.hosts ?? templateHosts ?? HOSTS.map((h) => h.value);
+  const runs = { jobs: hosts.includes('jobs'), sessions: hosts.includes('sessions') };
+  const engine = spec.engine ?? templateEngine ?? 'opencode';
 
-  const markDirty = () => {
-    if (!isDirty) setIsDirty(true);
-  };
+  const buildSpec = (): AgentSpecInput => ({
+    ...agentSettingsToSpec(settings, runs),
+    hosts: spec.hosts,
+    profile: text(spec.profile ?? ''),
+    teamRef: team ? { name: team } : undefined,
+    projects: projects.map((p) => ({ name: p })),
+    templateRef: templateName ? { name: templateName, omit: omit.length > 0 ? omit : undefined } : undefined,
+    engineTerms: engineHasTermsScreen(engine) ? spec.engineTerms : undefined,
+    suspend: spec.suspend || undefined,
+    standby: spec.standby?.idleTimeout ? spec.standby : undefined,
+    instructions: namedRef(spec.instructions?.global)
+      ? { ...spec.instructions, global: namedRef(spec.instructions?.global) }
+      : undefined,
+    persistence: persistenceToSpec(spec.persistence, !isEdit && !templateName),
+  });
+  const [original] = useState(buildSpec);
+  const changes = isEdit ? specChanges(original, buildSpec()) : [];
 
-  // Validation
-  const fieldErrors = useMemo(() => {
-    const errs: Record<string, string> = {};
-    if (!isEdit) {
-      if (!name.trim()) {
-        errs.name = 'Agent name is required.';
-      } else if (!DNS_NAME_RE.test(name.trim())) {
-        errs.name = 'Name must be lowercase alphanumeric and hyphens (DNS label).';
-      }
-    }
-    if (!workspaceDir.trim() && !templateName.trim()) {
-      errs.workspaceDir = 'Workspace directory is required unless a template is selected.';
-    } else if (workspaceDir.trim() && !workspaceDir.trim().startsWith('/')) {
-      errs.workspaceDir = 'Workspace directory must be an absolute path starting with /.';
-    }
-    if (!isEdit) {
-      if (!teamName.trim()) {
-        errs.teamName = 'Team is required.';
-      } else if (teamMissing) {
-        errs.teamName = `Team "${teamName.trim()}" does not exist in namespace "${effectiveNamespace}". Create a Team first or pick an existing team.`;
-      }
-    }
-    if (projects.length === 0) {
-      errs.projects = 'At least one project is required.';
-    }
-    if ((maxJobStarts.trim() && !windowSeconds.trim()) || (!maxJobStarts.trim() && windowSeconds.trim())) {
-      errs.quota = 'Max Job Starts and Window Seconds must be set together.';
-    }
-    if (configJson.trim()) {
-      try {
-        const parsed = JSON.parse(configJson);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          errs.configJson = 'Inline config must be a JSON object.';
-        }
-      } catch {
-        errs.configJson = 'Inline config must be valid JSON.';
-      }
-    }
-    return errs;
-  }, [isEdit, name, workspaceDir, templateName, teamName, teamMissing, effectiveNamespace, projects, maxJobStarts, windowSeconds, configJson]);
+  const errors: Record<string, string> = agentSettingsErrors(settings);
+  if (!isEdit && !name.trim()) errors.name = 'Name is required.';
+  if (!isEdit && nameError(name)) errors.name = nameError(name)!;
+  if (projects.length === 0) errors.projects = 'At least one project is required.';
+  if (!isEdit && !team) errors.team = 'Team is required.';
+  if (!isEdit && teamMissing) errors.team = `Team "${team}" does not exist in namespace "${namespace}".`;
+  if (hosts.length === 0) errors.hosts = 'Choose jobs, sessions or both.';
+  // A wrong character shows at once, what is missing only after the first try to save.
+  const shown: Record<string, string> = showValidation ? errors : !isEdit && nameError(name) ? { name: errors.name } : {};
 
-  const validationSummary = useMemo(
-    () => (showValidation ? Object.values(fieldErrors) : []),
-    [showValidation, fieldErrors],
-  );
-
-  // Changes summary for Edit mode
-  const changes = useMemo<string[]>(() => {
-    if (!isEdit || !initial) return [];
-    const list: string[] = [];
-    if ((initial.profile ?? '') !== profile) list.push(`Profile: "${initial.profile ?? ''}" → "${profile}"`);
-    if ((initial.templateRef?.name ?? '') !== templateName)
-      list.push(`Template: "${initial.templateRef?.name ?? ''}" → "${templateName}"`);
-    if ((initial.engine ?? '') !== engine)
-      list.push(`Engine: "${initial.engine ?? 'default'}" → "${engine || 'default'}"`);
-    if ((initial.workspaceDir ?? '') !== workspaceDir)
-      list.push(`Workspace Directory: "${initial.workspaceDir ?? ''}" → "${workspaceDir}"`);
-    if (String(initial.maxConcurrentJobs ?? '') !== maxConcurrentJobs)
-      list.push(`Max Concurrent Jobs: "${initial.maxConcurrentJobs ?? ''}" → "${maxConcurrentJobs}"`);
-    if ((initial.teamRef?.name ?? '') !== teamName)
-      list.push(`Team: "${initial.teamRef?.name ?? ''}" → "${teamName}"`);
-    const initProjects = (
-      initial.projects && initial.projects.length > 0
-        ? initial.projects.map((p) => p.name)
-        : ['default']
-    ).join(',');
-    if (initProjects !== projects.join(','))
-      list.push(`Projects: [${initProjects}] → [${projects.join(',')}]`);
-    if ((initial.persistence?.sessions?.size ?? '') !== sessionsSize)
-      list.push(`Sessions Storage Size: "${initial.persistence?.sessions?.size ?? ''}" → "${sessionsSize}"`);
-    if ((initial.persistence?.workspace?.size ?? '') !== workspaceSize)
-      list.push(`Workspace Storage Size: "${initial.persistence?.workspace?.size ?? ''}" → "${workspaceSize}"`);
-    if ((initial.serviceAccountName ?? '') !== serviceAccountName)
-      list.push(`Service Account: "${initial.serviceAccountName ?? ''}" → "${serviceAccountName}"`);
-    if (String(initial.port ?? '') !== port)
-      list.push(`Port: "${initial.port ?? ''}" → "${port}"`);
-    if ((initial.suspend ?? false) !== suspend)
-      list.push(`Suspend: ${initial.suspend ? 'true' : 'false'} → ${suspend ? 'true' : 'false'}`);
-    if ((initial.standby?.idleTimeout ?? '') !== idleTimeout)
-      list.push(`Standby Idle Timeout: "${initial.standby?.idleTimeout ?? ''}" → "${idleTimeout}"`);
-    if (JSON.stringify(initial.credentials ?? []) !== JSON.stringify(credentials))
-      list.push(`Credentials updated (${credentials.length} items)`);
-    return list;
-  }, [
-    isEdit,
-    initial,
-    profile,
-    templateName,
-    engine,
-    workspaceDir,
-    maxConcurrentJobs,
-    teamName,
-    projects,
-    sessionsSize,
-    workspaceSize,
-    serviceAccountName,
-    port,
-    suspend,
-    idleTimeout,
-    credentials,
-  ]);
-
-  const buildPayload = (): CreateAgentRequest => {
-    const payload: CreateAgentRequest = {
-      name: name.trim(),
-      role,
-      teamRef: { name: teamName.trim() },
-      projects: projects.map((p) => ({ name: p })),
-    };
-
-    if (templateName.trim()) payload.templateRef = { name: templateName.trim() };
-    if (profile.trim()) payload.profile = profile.trim();
-    if (engine) payload.engine = engine;
-    if (workspaceDir.trim()) payload.workspaceDir = workspaceDir.trim();
-    if (serviceAccountName.trim()) payload.serviceAccountName = serviceAccountName.trim();
-    if (maxConcurrentJobs.trim()) payload.maxConcurrentJobs = Number(maxConcurrentJobs);
-    if (suspend) payload.suspend = true;
-    if (idleTimeout.trim()) payload.standby = { idleTimeout: idleTimeout.trim() };
-
-    if (sessionsSize.trim() || sessionsStorageClass.trim() || workspaceSize.trim() || workspaceStorageClass.trim()) {
-      payload.persistence = {};
-      if (sessionsSize.trim() || sessionsStorageClass.trim()) {
-        payload.persistence.sessions = {
-          ...(sessionsSize.trim() ? { size: sessionsSize.trim() } : {}),
-          ...(sessionsStorageClass.trim() ? { storageClassName: sessionsStorageClass.trim() } : {}),
-        };
-      }
-      if (workspaceSize.trim() || workspaceStorageClass.trim()) {
-        payload.persistence.workspace = {
-          ...(workspaceSize.trim() ? { size: workspaceSize.trim() } : {}),
-          ...(workspaceStorageClass.trim() ? { storageClassName: workspaceStorageClass.trim() } : {}),
-        };
-      }
-    }
-
-    if (maxJobStarts.trim() && windowSeconds.trim()) {
-      payload.quota = {
-        maxJobStarts: Number(maxJobStarts),
-        windowSeconds: Number(windowSeconds),
-      };
-    }
-
-    if (port.trim()) payload.port = Number(port);
-    if (extraPorts.length > 0) {
-      payload.extraPorts = extraPorts
-        .filter((p) => p.name.trim() && p.port.trim())
-        .map((p) => ({
-          name: p.name.trim(),
-          port: Number(p.port),
-          ...(p.protocol ? { protocol: p.protocol } : {}),
-        }));
-    }
-
-    payload.webTerminal = {
-      enabled: webTerminalEnabled,
-      ...(webTerminalPort.trim() ? { port: Number(webTerminalPort) } : {}),
-    };
-
-    if (httpProxy.trim() || httpsProxy.trim() || noProxy.trim()) {
-      payload.proxy = {
-        ...(httpProxy.trim() ? { httpProxy: httpProxy.trim() } : {}),
-        ...(httpsProxy.trim() ? { httpsProxy: httpsProxy.trim() } : {}),
-        ...(noProxy.trim() ? { noProxy: noProxy.trim() } : {}),
-      };
-    }
-    if (caBundle.trim()) payload.caBundle = caBundle.trim();
-    if (imagePullSecrets.length > 0) payload.imagePullSecrets = imagePullSecrets;
-    if (credentials.length > 0) payload.credentials = credentials;
-    if (skills.length > 0) {
-      payload.skills = skills
-        .filter((s) => s.name.trim() && s.repository.trim())
-        .map((s) => ({
-          name: s.name.trim(),
-          git: {
-            repository: s.repository.trim(),
-            ...(s.ref.trim() ? { ref: s.ref.trim() } : {}),
-            ...(s.path.trim() ? { path: s.path.trim() } : {}),
-          },
-        }));
-    }
-    if (plugins.length > 0) {
-      payload.plugins = plugins
-        .filter((p) => p.name.trim())
-        .map((p) => ({ name: p.name.trim(), target: p.target }));
-    }
-
-    if (role === 'worker') {
-      const hasWorker =
-        maxParallel.trim() ||
-        gcMaxAgeDays.trim() ||
-        stallMinutes.trim() ||
-        defaultModel.trim() ||
-        defaultEffort.trim() ||
-        defaultBaseBranch.trim() ||
-        maxRuntime.trim() ||
-        sandboxROPaths.length > 0 ||
-        sandboxEnvAllow.length > 0;
-      if (hasWorker) {
-        payload.worker = {
-          ...(maxParallel.trim() ? { maxParallel: Number(maxParallel) } : {}),
-          ...(gcMaxAgeDays.trim() ? { gcMaxAgeDays: Number(gcMaxAgeDays) } : {}),
-          ...(stallMinutes.trim() ? { stallMinutes: Number(stallMinutes) } : {}),
-          ...(defaultModel.trim() ? { defaultModel: defaultModel.trim() } : {}),
-          ...(defaultEffort.trim() ? { defaultEffort: defaultEffort.trim() } : {}),
-          ...(defaultBaseBranch.trim() ? { defaultBaseBranch: defaultBaseBranch.trim() } : {}),
-          ...(maxRuntime.trim() ? { maxRuntime: maxRuntime.trim() } : {}),
-          ...(sandboxROPaths.length > 0 || sandboxEnvAllow.length > 0
-            ? {
-                sandbox: {
-                  ...(sandboxROPaths.length > 0 ? { roPaths: sandboxROPaths } : {}),
-                  ...(sandboxEnvAllow.length > 0 ? { envAllow: sandboxEnvAllow } : {}),
-                },
-              }
-            : {}),
-        };
-      }
-    } else if (role === 'orchestrator') {
-      const labelsObj: Record<string, string> = {};
-      for (const entry of a2aLabels) {
-        const idx = entry.indexOf('=');
-        if (idx > 0) {
-          labelsObj[entry.slice(0, idx).trim()] = entry.slice(idx + 1).trim();
-        }
-      }
-      const hasPreview = !!previewPortStart.trim() && !!previewPortEnd.trim();
-      const hasOrch = hasPreview || Object.keys(labelsObj).length > 0;
-      if (hasOrch) {
-        payload.orchestrator = {
-          ...(hasPreview
-            ? {
-                preview: {
-                  portStart: Number(previewPortStart),
-                  portEnd: Number(previewPortEnd),
-                },
-              }
-            : {}),
-          ...(Object.keys(labelsObj).length > 0 ? { a2a: { labels: labelsObj } } : {}),
-        };
-      }
-    }
-
-    if (configJson.trim()) {
-      payload.config = JSON.parse(configJson);
-    }
-
-    return payload;
-  };
-
+  const message = (err: Error & { status?: number }) =>
+    isEdit && err.status === 409
+      ? 'The agent was changed elsewhere. Reload the page and repeat the change.'
+      : err.message || 'The agent could not be saved.';
   const mutation = useMutation({
-    mutationFn: (payload: CreateAgentRequest) =>
-      isEdit
-        ? api.updateAgent(effectiveNamespace, initial!.name, payload)
-        : api.createAgent(effectiveNamespace, payload),
+    mutationFn: () =>
+      initial
+        ? api.patchAgent(namespace, initial.name, {
+            generation: initial.generation,
+            spec: specPatch(original, buildSpec()),
+          })
+        : api.createAgent(namespace, name.trim(), buildSpec()),
     onSuccess: (saved) => {
-      queryClient.invalidateQueries({ queryKey: ['agents'] });
-      queryClient.invalidateQueries({ queryKey: ['all-agents'] });
-      queryClient.invalidateQueries({ queryKey: ['agent', effectiveNamespace, saved.name] });
-      queryClient.invalidateQueries({ queryKey: ['agents-for-session-create'] });
-      setIsDirty(false);
-      addToast(
-        isEdit ? `Agent "${saved.name}" updated` : `Agent "${saved.name}" created`,
-        'success',
-      );
+      for (const key of ['agents', 'all-agents', 'agent']) queryClient.invalidateQueries({ queryKey: [key] });
+      addToast(`Agent "${saved.name}" ${isEdit ? 'updated' : 'created'}`, 'success');
       onSuccess(saved);
     },
-    onError: (err: Error & { status?: number }) => {
-      const msg =
-        err.status === 409
-          ? 'The agent changed, reload'
-          : err.message || 'Failed to save agent.';
-      setFormError(msg);
-      addToast(msg, 'error');
-    },
+    onError: (err: Error) => addToast(message(err), 'error'),
   });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setShowValidation(true);
-    setFormError(null);
-    if (Object.keys(fieldErrors).length > 0) {
-      return;
-    }
-    mutation.mutate(buildPayload());
+    if (Object.keys(errors).length === 0) mutation.mutate();
   };
 
-  const credentialColumns: ItemEditorColumn<CredentialInfo>[] = [
-    { key: 'name', header: 'Name', render: (c) => <span className="font-mono">{c.name}</span> },
-    { key: 'secretRef', header: 'Secret', render: (c) => <span className="font-mono">{c.secretRef}</span> },
-    {
-      key: 'target',
-      header: 'Target',
-      render: (c) => <span className="font-mono">{c.env ? `env:${c.env}` : c.mountPath || '-'}</span>,
-    },
-  ];
+  const optional = agentSettingSections({
+    settings,
+    onChange: setSettings,
+    template,
+    namespace,
+    schemaKind: 'Agent',
+    hosts: runs,
+    engine,
+    errors: shown,
+    volumesExist: isEdit,
+  });
+  const f = optional.fields;
+  const newTeam = (
+    <Link to={`/teams/create?namespace=${encodeURIComponent(namespace)}`} className={linkClass}>
+      New Team
+    </Link>
+  );
 
   const sections: FormSectionConfig[] = [
     {
       id: 'section-identity',
-      title: 'Identity',
-      description: 'Name, namespace, role, template, and human-readable profile.',
-      hasError: showValidation && !!fieldErrors.name,
+      title: 'Agent',
+      description: 'Its name, and the projects and team it works for.',
+      hasError: !!shown.name || !!shown.projects || !!shown.team,
       render: () => (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="agent-name" className={labelClass}>
-              Name {!isEdit && <span className="text-red-500">*</span>}
-            </label>
-            <input
+        <div className="space-y-4">
+          <div className={grid}>
+            <FormField
               id="agent-name"
-              type="text"
-              value={name}
-              disabled={isEdit}
-              onChange={(e) => {
-                setName(e.target.value);
-                markDirty();
-              }}
-              placeholder="e.g. code-worker"
-              className={showValidation && fieldErrors.name ? errorInputClass : monoInputClass}
-            />
-            {isEdit && (
-              <p className="mt-1 text-xs text-stone-400">
-                Agent name is immutable after creation.
-              </p>
-            )}
-            {showValidation && fieldErrors.name && (
-              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="agent-namespace" className={labelClass}>
-              Namespace
-            </label>
-            {isEdit ? (
-              <>
-                <input
-                  id="agent-namespace"
-                  type="text"
-                  value={effectiveNamespace}
-                  disabled
-                  readOnly
-                  className={monoInputClass}
-                />
-                <p className="mt-1 text-xs text-stone-400">
-                  Namespace is immutable after creation.
-                </p>
-              </>
-            ) : (
-              <Select
-                id="agent-namespace"
-                value={effectiveNamespace}
-                onChange={(v) => {
-                  setSelectedNamespace(v);
-                  setTeamName('');
-                  markDirty();
-                }}
-                options={namespaceOptions}
-                placeholder="Select namespace..."
-                required
+              label="Name"
+              required={!isEdit}
+              error={shown.name}
+              hint={isEdit ? 'Fixed after creation.' : 'Lowercase letters, digits and hyphens.'}
+            >
+              <input
+                id="agent-name"
+                type="text"
+                value={name}
+                disabled={isEdit}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="web-builder"
+                className={shown.name ? `${monoInputClass} ${invalidClass}` : monoInputClass}
               />
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="agent-role" className={labelClass}>
-              Role
-            </label>
-            {isEdit ? (
-              <div>
-                <input
-                  id="agent-role"
-                  type="text"
-                  value={role === 'orchestrator' ? 'Orchestrator' : 'Worker'}
-                  disabled
-                  readOnly
-                  className={inputClass}
-                />
-                <p className="mt-1 text-xs text-stone-400">
-                  Role is immutable after creation (defined by Agent CRD).
-                </p>
-              </div>
-            ) : (
-              <Select
-                id="agent-role"
-                value={role}
-                onChange={(v) => {
-                  setRole(v as AgentRole);
-                  markDirty();
-                }}
-                options={[
-                  { value: 'worker', label: 'Worker' },
-                  { value: 'orchestrator', label: 'Orchestrator' },
-                ]}
-              />
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="agent-template" className={labelClass}>
-              Agent Template
-            </label>
-            <ReferencePicker
-              id="agent-template"
-              kind="template"
-              namespace={effectiveNamespace}
-              value={templateName}
-              onChange={(v) => {
-                setTemplateName(v);
-                markDirty();
+            </FormField>
+            <NamespaceField
+              id="agent-namespace"
+              value={namespace}
+              onChange={(next) => {
+                setNamespace(next);
+                patch({ teamRef: undefined, projects: [], templateRef: undefined });
               }}
-              includeEmpty
-              emptyOptionLabel="None"
+              isEdit={isEdit}
+              hint="Projects, teams and secrets come from it."
             />
+            <FormField id="agent-projects" label="Projects" required error={shown.projects} hint={
+                projectsData && projectsData.projects.length === 0 && projects.length === 0 ? (
+                  <>
+                    No projects in {namespace}.{' '}
+                    <Link to={`/projects/create?namespace=${encodeURIComponent(namespace)}`} className={linkClass}>
+                      New Project
+                    </Link>
+                  </>
+                ) : (
+                  'Jobs and sessions run in one of them.'
+                )
+              }>
+              <MultiSelect
+                id="agent-projects"
+                variant="field"
+                options={[...new Set([...projects, ...(projectsData?.projects ?? []).map((p) => p.name)])]
+                  .sort()
+                  .map((p) => ({
+                    value: p,
+                    label: projectsData?.projects?.find((known) => known.name === p)?.displayName || p,
+                  }))}
+                selected={projects}
+                onChange={(next) => patch({ projects: next.map((p) => ({ name: p })) })}
+                label="Projects"
+                allLabel="Select projects"
+              />
+            </FormField>
+            <FormField
+              id="agent-team"
+              label="Team"
+              required={!isEdit}
+              error={shown.team}
+              hint={
+                teamsData && teams.length === 0 ? (
+                  <span data-testid="agent-team-empty">
+                    No teams in {namespace}. {newTeam}
+                  </span>
+                ) : teamMissing ? (
+                  <span data-testid="agent-team-missing-warning" className="text-amber-700 dark:text-amber-300">
+                    Team &ldquo;{team}&rdquo; does not exist in {namespace}. {newTeam}
+                  </span>
+                ) : (
+                  'Agents of a team can talk to each other.'
+                )
+              }
+            >
+              <Select
+                id="agent-team"
+                value={team}
+                onChange={(next) => patch({ teamRef: { name: next } })}
+                options={[...new Set([...(team ? [team] : []), ...teams])].map((t) => ({ value: t, label: t }))}
+                placeholder={teamsLoading ? 'Loading teams' : 'Select a team'}
+              />
+            </FormField>
           </div>
-
-          <div className="sm:col-span-2">
-            <label htmlFor="agent-profile" className={labelClass}>
-              Profile
-            </label>
+          <FormField id="agent-profile" label="Purpose" hint="Shown in lists, and to other agents. Optional.">
             <input
               id="agent-profile"
               type="text"
-              value={profile}
-              onChange={(e) => {
-                setProfile(e.target.value);
-                markDirty();
-              }}
-              placeholder="Brief summary of this agent's purpose"
+              value={spec.profile ?? ''}
+              onChange={(e) => patch({ profile: e.target.value })}
+              placeholder="Reviews and fixes the web app"
               className={inputClass}
             />
-          </div>
+          </FormField>
         </div>
       ),
     },
     {
       id: 'section-engine',
-      title: 'Engine and Model',
-      description: 'Execution engine, workspace directory, and role-specific runtime settings.',
-      hasError: showValidation && !!fieldErrors.workspaceDir,
+      title: 'Engine and Work',
+      description: 'What runs in the agent.',
+      hasError: !!shown.hosts,
       render: () => (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="agent-engine" className={labelClass}>
-                Engine
-              </label>
+          <div className={grid}>
+            <FormField
+              id="agent-template"
+              label="Template"
+              error={problem ? `This template ${problem}.` : undefined}
+              hint={
+                hiddenTemplates > 0
+                  ? `${hiddenTemplates} more for another engine, team or project.`
+                  : 'Fills in every setting this agent leaves empty.'
+              }
+            >
+              <ReferencePicker
+                id="agent-template"
+                kind="template"
+                namespace={namespace}
+                value={templateName}
+                options={offered.map((t) => ({ value: t.name, label: `${t.name} (${templateScope(t)})` }))}
+                onChange={(next) => patch({ templateRef: next ? { name: next } : undefined })}
+                includeEmpty
+                emptyHint=""
+              />
+            </FormField>
+            <FormField id="agent-engine" label="Engine">
               <Select
                 id="agent-engine"
-                value={engine}
-                onChange={(v) => {
-                  setEngine(v as 'opencode' | 'antigravity' | 'claude-code' | '');
-                  markDirty();
-                }}
+                value={spec.engine ?? ''}
+                onChange={(next) => patch({ engine: (next || undefined) as AgentSpecInput['engine'] })}
                 options={[
-                  { value: '', label: 'Default' },
-                  { value: 'opencode', label: engineDisplayName('opencode') },
-                  { value: 'claude-code', label: engineDisplayName('claude-code') },
-                  { value: 'antigravity', label: engineDisplayName('antigravity') },
+                  {
+                    value: '',
+                    label: templateName
+                      ? `From the Template (${engineDisplayName(templateEngine ?? 'opencode')})`
+                      : `Default (${engineDisplayName('opencode')})`,
+                    icon: <EngineLogo engine={templateEngine ?? 'opencode'} />,
+                  },
+                  ...ENGINES.map((id) => ({ value: id, label: engineDisplayName(id), icon: <EngineLogo engine={id} /> })),
                 ]}
               />
-            </div>
-
-            <div>
-              <label htmlFor="agent-workspace-dir" className={labelClass}>
-                Workspace Directory {!templateName && <span className="text-red-500">*</span>}
-              </label>
-              <input
-                id="agent-workspace-dir"
-                type="text"
-                value={workspaceDir}
-                onChange={(e) => {
-                  setWorkspaceDir(e.target.value);
-                  markDirty();
-                }}
-                placeholder="/workspace"
-                className={
-                  showValidation && fieldErrors.workspaceDir ? errorInputClass : monoInputClass
-                }
-              />
-              {showValidation && fieldErrors.workspaceDir && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                  {fieldErrors.workspaceDir}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label htmlFor="agent-max-concurrent-jobs" className={labelClass}>
-                Max Concurrent Jobs
-              </label>
-              <input
-                id="agent-max-concurrent-jobs"
-                type="number"
-                min={0}
-                value={maxConcurrentJobs}
-                onChange={(e) => {
-                  setMaxConcurrentJobs(e.target.value);
-                  markDirty();
-                }}
-                placeholder="Unlimited"
-                className={inputClass}
-              />
-            </div>
+            </FormField>
           </div>
-
-          {role === 'worker' && (
-            <div className="pt-3 border-t border-stone-100 dark:border-stone-700/70 space-y-4">
-              <p className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
-                Worker Settings
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label htmlFor="worker-default-model" className={labelClass}>
-                    Default Model
-                  </label>
-                  <input
-                    id="worker-default-model"
-                    type="text"
-                    value={defaultModel}
-                    onChange={(e) => {
-                      setDefaultModel(e.target.value);
-                      markDirty();
-                    }}
-                    placeholder="e.g. gpt-5"
-                    className={monoInputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="worker-default-effort" className={labelClass}>
-                    Default Effort
-                  </label>
-                  <input
-                    id="worker-default-effort"
-                    type="text"
-                    value={defaultEffort}
-                    onChange={(e) => {
-                      setDefaultEffort(e.target.value);
-                      markDirty();
-                    }}
-                    placeholder="e.g. medium"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="worker-default-branch" className={labelClass}>
-                    Default Base Branch
-                  </label>
-                  <input
-                    id="worker-default-branch"
-                    type="text"
-                    value={defaultBaseBranch}
-                    onChange={(e) => {
-                      setDefaultBaseBranch(e.target.value);
-                      markDirty();
-                    }}
-                    placeholder="main"
-                    className={monoInputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="worker-max-parallel" className={labelClass}>
-                    Max Parallel Runs
-                  </label>
-                  <input
-                    id="worker-max-parallel"
-                    type="number"
-                    min={1}
-                    value={maxParallel}
-                    onChange={(e) => {
-                      setMaxParallel(e.target.value);
-                      markDirty();
-                    }}
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="worker-max-runtime" className={labelClass}>
-                    Max Runtime
-                  </label>
-                  <input
-                    id="worker-max-runtime"
-                    type="text"
-                    value={maxRuntime}
-                    onChange={(e) => {
-                      setMaxRuntime(e.target.value);
-                      markDirty();
-                    }}
-                    placeholder="e.g. 2h"
-                    className={monoInputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="worker-stall-minutes" className={labelClass}>
-                    Stall Threshold (min)
-                  </label>
-                  <input
-                    id="worker-stall-minutes"
-                    type="number"
-                    min={1}
-                    value={stallMinutes}
-                    onChange={(e) => {
-                      setStallMinutes(e.target.value);
-                      markDirty();
-                    }}
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="worker-gc-age" className={labelClass}>
-                    GC Max Age (days)
-                  </label>
-                  <input
-                    id="worker-gc-age"
-                    type="number"
-                    min={1}
-                    value={gcMaxAgeDays}
-                    onChange={(e) => {
-                      setGcMaxAgeDays(e.target.value);
-                      markDirty();
-                    }}
-                    className={inputClass}
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className={labelClass}>Sandbox Read-Only Paths</label>
-                  <ListEditor
-                    values={sandboxROPaths}
-                    onChange={(items) => {
-                      setSandboxROPaths(items);
-                      markDirty();
-                    }}
-                    placeholder="/opt/tools"
-                    addLabel="Add Path"
-                    mono
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Sandbox Allowed Environment</label>
-                  <ListEditor
-                    values={sandboxEnvAllow}
-                    onChange={(items) => {
-                      setSandboxEnvAllow(items);
-                      markDirty();
-                    }}
-                    placeholder="MY_VAR"
-                    addLabel="Add Variable"
-                    mono
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {role === 'orchestrator' && (
-            <div className="pt-3 border-t border-stone-100 dark:border-stone-700/70 space-y-4">
-              <p className="text-xs font-display font-semibold text-stone-600 dark:text-stone-300">
-                Orchestrator Settings
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="orch-preview-start" className={labelClass}>
-                    Preview Port Start
-                  </label>
-                  <input
-                    id="orch-preview-start"
-                    type="number"
-                    min={1024}
-                    max={65535}
-                    value={previewPortStart}
-                    onChange={(e) => {
-                      setPreviewPortStart(e.target.value);
-                      markDirty();
-                    }}
-                    placeholder="18060"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="orch-preview-end" className={labelClass}>
-                    Preview Port End
-                  </label>
-                  <input
-                    id="orch-preview-end"
-                    type="number"
-                    min={1024}
-                    max={65535}
-                    value={previewPortEnd}
-                    onChange={(e) => {
-                      setPreviewPortEnd(e.target.value);
-                      markDirty();
-                    }}
-                    placeholder="18079"
-                    className={inputClass}
-                  />
-                </div>
-              </div>
-              <div>
-                <label className={labelClass}>A2A Labels (key=value)</label>
-                <ListEditor
-                  values={a2aLabels}
-                  onChange={(items) => {
-                    setA2aLabels(items);
-                    markDirty();
-                  }}
-                  placeholder="tier=primary"
-                  addLabel="Add Label"
-                  mono
+          <fieldset>
+            <legend className={labelClass}>
+              Runs <span className="text-red-500">*</span>
+            </legend>
+            <div className="flex flex-wrap gap-x-8 gap-y-3">
+              {HOSTS.map((h) => (
+                <Checkbox
+                  key={h.value}
+                  id={`agent-hosts-${h.value}`}
+                  checked={hosts.includes(h.value)}
+                  onChange={(on) => patch({ hosts: on ? [...hosts, h.value] : hosts.filter((x) => x !== h.value) })}
+                  label={h.label}
+                  hint={h.hint}
                 />
+              ))}
+            </div>
+            {errors.hosts ? (
+              <p role="alert" className="mt-1.5 text-xs text-red-600 dark:text-red-400">
+                {errors.hosts}
+              </p>
+            ) : (
+              !spec.hosts && templateHosts && <p className="mt-1.5 text-xs text-stone-500">From the template.</p>
+            )}
+          </fieldset>
+          {omittable.length > 0 && (
+            <fieldset>
+              <legend className={labelClass}>Taken From the Template</legend>
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {omittable.map((entry) => (
+                  <Checkbox
+                    key={entry}
+                    checked={!omit.includes(entry)}
+                    onChange={(on) =>
+                      patch({ templateRef: { name: templateName, omit: on ? omit.filter((o) => o !== entry) : [...omit, entry] } })
+                    }
+                    label={entry}
+                  />
+                ))}
               </div>
-            </div>
+              <p className="mt-1.5 text-xs text-stone-500">Clear what this agent does not need.</p>
+            </fieldset>
           )}
+          <DataSharingField
+            id="agent-data-sharing"
+            engine={engine}
+            checked={(spec.engineTerms ?? template?.engineTerms)?.dataSharing ?? false}
+            inherited={!spec.engineTerms && !!template?.engineTerms}
+            onChange={(dataSharing) => patch({ engineTerms: { dataSharing } })}
+          />
         </div>
       ),
     },
-    {
-      id: 'section-projects-team',
-      title: 'Projects and Team',
-      description: 'Projects attached to this agent and the team it belongs to.',
-      hasError: showValidation && (!!fieldErrors.teamName || !!fieldErrors.projects),
-      render: () => (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="agent-projects" className={labelClass}>
-              Projects <span className="text-red-500">*</span>
-            </label>
-            <MultiSelect
-              options={projectOptions}
-              selected={projects}
-              onChange={(next) => {
-                setProjects(next);
-                markDirty();
-              }}
-              label="Projects"
-            />
-            {showValidation && fieldErrors.projects && (
-              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.projects}</p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="agent-team" className={labelClass}>
-              Team <span className="text-red-500">*</span>
-            </label>
-            <Select
-              id="agent-team"
-              value={teamName}
-              onChange={(v) => {
-                setTeamName(v);
-                markDirty();
-              }}
-              options={teamOptions}
-              placeholder={teamsLoading ? 'Loading teams...' : 'Select team...'}
-              required={!isEdit}
-              aria-label="Select team"
-            />
-            {noTeamsInNamespace && (
-              <p data-testid="agent-team-empty" className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
-                No teams in {effectiveNamespace} yet.{' '}
-                <Link to={createTeamUrl} className="underline font-medium text-primary-600 dark:text-primary-400">
-                  Create Team
-                </Link>
-              </p>
-            )}
-            {showValidation && fieldErrors.teamName && (
-              <p data-testid="agent-team-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
-                {fieldErrors.teamName}{' '}
-                {!isEdit && (
-                  <Link to={createTeamUrl} className="underline font-medium">
-                    Create Team
-                  </Link>
-                )}
-              </p>
-            )}
-            {isEdit && teamMissing && (
-              <p data-testid="agent-team-missing-warning" className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-                Team &ldquo;{teamName.trim()}&rdquo; does not exist in namespace &ldquo;{effectiveNamespace}&rdquo;.{' '}
-                <Link to={createTeamUrl} className="underline font-medium">
-                  Create Team
-                </Link>{' '}
-                first or pick an existing team.
-              </p>
-            )}
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: 'section-storage',
-      title: 'Storage',
-      description: 'Persistent volume sizes and storage classes for sessions and workspace.',
-      render: () => (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="storage-sessions-size" className={labelClass}>
-              Sessions Size
-            </label>
-            <input
-              id="storage-sessions-size"
-              type="text"
-              value={sessionsSize}
-              onChange={(e) => {
-                setSessionsSize(e.target.value);
-                markDirty();
-              }}
-              placeholder="1Gi"
-              className={monoInputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="storage-sessions-class" className={labelClass}>
-              Sessions Storage Class
-            </label>
-            <input
-              id="storage-sessions-class"
-              type="text"
-              value={sessionsStorageClass}
-              onChange={(e) => {
-                setSessionsStorageClass(e.target.value);
-                markDirty();
-              }}
-              placeholder="Cluster default"
-              className={monoInputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="storage-workspace-size" className={labelClass}>
-              Workspace Size
-            </label>
-            <input
-              id="storage-workspace-size"
-              type="text"
-              value={workspaceSize}
-              onChange={(e) => {
-                setWorkspaceSize(e.target.value);
-                markDirty();
-              }}
-              placeholder="10Gi"
-              className={monoInputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="storage-workspace-class" className={labelClass}>
-              Workspace Storage Class
-            </label>
-            <input
-              id="storage-workspace-class"
-              type="text"
-              value={workspaceStorageClass}
-              onChange={(e) => {
-                setWorkspaceStorageClass(e.target.value);
-                markDirty();
-              }}
-              placeholder="Cluster default"
-              className={monoInputClass}
-            />
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: 'section-resources-pod',
-      title: 'Resources and Pod',
-      description: 'Service account and image pull secrets.',
-      render: () => (
-        <div className="space-y-4">
-          <div>
-            <label htmlFor="agent-service-account" className={labelClass}>
-              Service Account
-            </label>
-            <ReferencePicker
-              id="agent-service-account"
-              kind="serviceAccount"
-              namespace={effectiveNamespace}
-              value={serviceAccountName}
-              onChange={(v) => {
-                setServiceAccountName(v);
-                markDirty();
-              }}
-              includeEmpty
-              emptyOptionLabel="default"
-              allowCustom
-            />
-          </div>
-          <div>
-            <label className={labelClass}>Image Pull Secrets</label>
-            <ListEditor
-              values={imagePullSecrets}
-              onChange={(items) => {
-                setImagePullSecrets(items);
-                markDirty();
-              }}
-              placeholder="registry-secret"
-              addLabel="Add Secret"
-              mono
-            />
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: 'section-network-ports',
-      title: 'Network and Ports',
-      description: 'Server port, web terminal, extra ports, proxy, and CA bundle.',
-      render: () => (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="agent-port" className={labelClass}>
-                Server Port
-              </label>
-              <input
-                id="agent-port"
-                type="number"
-                min={1}
-                max={65535}
-                value={port}
-                onChange={(e) => {
-                  setPort(e.target.value);
-                  markDirty();
-                }}
-                placeholder="4096"
-                className={inputClass}
-              />
-            </div>
-            <div className="flex items-end pb-2">
-              <Checkbox
-                id="agent-web-terminal"
-                checked={webTerminalEnabled}
-                onChange={(checked) => {
-                  setWebTerminalEnabled(checked);
-                  markDirty();
-                }}
-                label="Enable Web Terminal"
-              />
-            </div>
-            <div>
-              <label htmlFor="agent-web-terminal-port" className={labelClass}>
-                Web Terminal Port
-              </label>
-              <input
-                id="agent-web-terminal-port"
-                type="number"
-                min={1}
-                max={65535}
-                disabled={!webTerminalEnabled}
-                value={webTerminalPort}
-                onChange={(e) => {
-                  setWebTerminalPort(e.target.value);
-                  markDirty();
-                }}
-                placeholder="8443"
-                className={inputClass}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="agent-http-proxy" className={labelClass}>
-                HTTP Proxy
-              </label>
-              <input
-                id="agent-http-proxy"
-                type="text"
-                value={httpProxy}
-                onChange={(e) => {
-                  setHttpProxy(e.target.value);
-                  markDirty();
-                }}
-                placeholder="http://proxy.example.org:8080"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="agent-https-proxy" className={labelClass}>
-                HTTPS Proxy
-              </label>
-              <input
-                id="agent-https-proxy"
-                type="text"
-                value={httpsProxy}
-                onChange={(e) => {
-                  setHttpsProxy(e.target.value);
-                  markDirty();
-                }}
-                placeholder="http://proxy.example.org:8080"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="agent-no-proxy" className={labelClass}>
-                No Proxy
-              </label>
-              <input
-                id="agent-no-proxy"
-                type="text"
-                value={noProxy}
-                onChange={(e) => {
-                  setNoProxy(e.target.value);
-                  markDirty();
-                }}
-                placeholder="localhost,127.0.0.1"
-                className={monoInputClass}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="agent-ca-bundle" className={labelClass}>
-              CA Bundle ConfigMap
-            </label>
-            <input
-              id="agent-ca-bundle"
-              type="text"
-              value={caBundle}
-              onChange={(e) => {
-                setCaBundle(e.target.value);
-                markDirty();
-              }}
-              placeholder="custom-ca-bundle"
-              className={monoInputClass}
-            />
-          </div>
-
-          <div>
-            <label className={labelClass}>Extra Ports</label>
-            <ItemEditorTable<ExtraPortRow>
-              items={extraPorts}
-              onChange={(next) => {
-                setExtraPorts(next);
-                markDirty();
-              }}
-              columns={[
-                { key: 'name', header: 'Name', render: (r) => <span className="font-mono">{r.name}</span> },
-                { key: 'port', header: 'Port', render: (r) => <span className="font-mono">{r.port}</span> },
-                { key: 'protocol', header: 'Protocol', render: (r) => r.protocol || 'TCP' },
-              ]}
-              createDraft={() => ({ name: '', port: '', protocol: 'TCP' })}
-              validateDraft={(d: ExtraPortRow) => {
-                const errs: string[] = [];
-                if (!d.name.trim()) errs.push('Port name is required.');
-                if (!d.port.trim() || Number(d.port) <= 0) errs.push('Valid port number is required.');
-                return errs;
-              }}
-              addLabel="Add Port"
-              itemLabel="port"
-              renderEditor={(draft, setDraft) => (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <input
-                    type="text"
-                    value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                    placeholder="Port name"
-                    className={monoInputClass}
-                  />
-                  <input
-                    type="number"
-                    min={1}
-                    max={65535}
-                    value={draft.port}
-                    onChange={(e) => setDraft({ ...draft, port: e.target.value })}
-                    placeholder="3000"
-                    className={inputClass}
-                  />
-                  <Select
-                    value={draft.protocol}
-                    onChange={(v) => setDraft({ ...draft, protocol: v })}
-                    options={[
-                      { value: 'TCP', label: 'TCP' },
-                      { value: 'UDP', label: 'UDP' },
-                    ]}
-                  />
-                </div>
-              )}
-            />
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: 'section-credentials',
-      title: 'Credentials',
-      description: 'Secrets mounted as files or exposed as environment variables.',
-      render: () => (
-        <ItemEditorTable<CredentialInfo>
-          items={credentials}
-          onChange={(next) => {
-            setCredentials(next);
-            markDirty();
-          }}
-          columns={credentialColumns}
-          createDraft={() => ({ name: '', secretRef: '', env: '', mountPath: '' })}
-          validateDraft={(d: CredentialInfo) => {
-            const errs: string[] = [];
-            if (!d.name.trim()) errs.push('Credential name is required.');
-            if (!d.secretRef.trim()) errs.push('Secret name is required.');
-            return errs;
-          }}
-          addLabel="Add Credential"
-          itemLabel="credential"
-          renderEditor={(draft, setDraft) => (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="text"
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                placeholder="Credential name"
-                className={monoInputClass}
-              />
-              <input
-                type="text"
-                value={draft.secretRef}
-                onChange={(e) => setDraft({ ...draft, secretRef: e.target.value })}
-                placeholder="Secret name"
-                className={monoInputClass}
-              />
-              <input
-                type="text"
-                value={draft.env ?? ''}
-                onChange={(e) => setDraft({ ...draft, env: e.target.value })}
-                placeholder="Environment variable (optional)"
-                className={monoInputClass}
-              />
-              <input
-                type="text"
-                value={draft.mountPath ?? ''}
-                onChange={(e) => setDraft({ ...draft, mountPath: e.target.value })}
-                placeholder="Mount path (optional)"
-                className={monoInputClass}
-              />
-            </div>
-          )}
-        />
-      ),
-    },
-    {
-      id: 'section-contexts-skills-plugins',
-      title: 'Contexts, Skills, and Plugins',
-      description: 'External skill repositories and plugins loaded by the agent.',
-      render: () => (
-        <div className="space-y-5">
-          <div>
-            <label className={labelClass}>Skills</label>
-            <ItemEditorTable<SkillRow>
-              items={skills}
-              onChange={(next) => {
-                setSkills(next);
-                markDirty();
-              }}
-              columns={[
-                { key: 'name', header: 'Name', render: (s) => <span className="font-mono">{s.name}</span> },
-                { key: 'repository', header: 'Repository', render: (s) => <span className="font-mono">{s.repository}</span> },
-                { key: 'ref', header: 'Ref', render: (s) => s.ref || 'default' },
-              ]}
-              createDraft={() => ({ name: '', repository: '', ref: '', path: '' })}
-              validateDraft={(d: SkillRow) => {
-                const errs: string[] = [];
-                if (!d.name.trim()) errs.push('Skill name is required.');
-                if (!d.repository.trim()) errs.push('Repository URL is required.');
-                return errs;
-              }}
-              addLabel="Add Skill"
-              itemLabel="skill"
-              renderEditor={(draft, setDraft) => (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <input
-                    type="text"
-                    value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                    placeholder="Skill name"
-                    className={monoInputClass}
-                  />
-                  <input
-                    type="text"
-                    value={draft.repository}
-                    onChange={(e) => setDraft({ ...draft, repository: e.target.value })}
-                    placeholder="https://github.com/org/skills.git"
-                    className={monoInputClass}
-                  />
-                  <input
-                    type="text"
-                    value={draft.ref}
-                    onChange={(e) => setDraft({ ...draft, ref: e.target.value })}
-                    placeholder="Branch or tag (optional)"
-                    className={monoInputClass}
-                  />
-                  <input
-                    type="text"
-                    value={draft.path}
-                    onChange={(e) => setDraft({ ...draft, path: e.target.value })}
-                    placeholder="Subdirectory path (optional)"
-                    className={monoInputClass}
-                  />
-                </div>
-              )}
-            />
-          </div>
-
-          <div>
-            <label className={labelClass}>Plugins</label>
-            <ItemEditorTable<PluginRow>
-              items={plugins}
-              onChange={(next) => {
-                setPlugins(next);
-                markDirty();
-              }}
-              columns={[
-                { key: 'name', header: 'Package', render: (p) => <span className="font-mono">{p.name}</span> },
-                { key: 'target', header: 'Target', render: (p) => p.target },
-              ]}
-              createDraft={() => ({ name: '', target: 'server' })}
-              validateDraft={(d: PluginRow) => (!d.name.trim() ? ['Package name is required.'] : [])}
-              addLabel="Add Plugin"
-              itemLabel="plugin"
-              renderEditor={(draft, setDraft) => (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <input
-                    type="text"
-                    value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                    placeholder="npm package specifier"
-                    className={monoInputClass}
-                  />
-                  <Select
-                    value={draft.target}
-                    onChange={(v) => setDraft({ ...draft, target: v as 'server' | 'tui' })}
-                    options={[
-                      { value: 'server', label: 'Server' },
-                      { value: 'tui', label: 'TUI' },
-                    ]}
-                  />
-                </div>
-              )}
-            />
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: 'section-quota',
-      title: 'Quota',
-      description: 'Rate limiting for job starts within a sliding time window.',
-      hasError: showValidation && !!fieldErrors.quota,
-      render: () => (
-        <div className="space-y-2">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="quota-max-starts" className={labelClass}>
-                Max Job Starts
-              </label>
-              <input
-                id="quota-max-starts"
-                type="number"
-                min={1}
-                value={maxJobStarts}
-                onChange={(e) => {
-                  setMaxJobStarts(e.target.value);
-                  markDirty();
-                }}
-                placeholder="e.g. 10"
-                className={showValidation && fieldErrors.quota ? errorInputClass : inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="quota-window-seconds" className={labelClass}>
-                Window Seconds
-              </label>
-              <input
-                id="quota-window-seconds"
-                type="number"
-                min={60}
-                max={86400}
-                value={windowSeconds}
-                onChange={(e) => {
-                  setWindowSeconds(e.target.value);
-                  markDirty();
-                }}
-                placeholder="e.g. 3600"
-                className={showValidation && fieldErrors.quota ? errorInputClass : inputClass}
-              />
-            </div>
-          </div>
-          {showValidation && fieldErrors.quota && (
-            <p className="text-xs text-red-600 dark:text-red-400">{fieldErrors.quota}</p>
-          )}
-        </div>
-      ),
-    },
+    optional.jobs,
+    optional.sessions,
+    optional.quota,
+    optional.compaction,
+    optional.memory,
+    optional.messaging,
     {
       id: 'section-standby-lifecycle',
-      title: 'Standby and Lifecycle',
-      description: 'Manual suspension and automatic idle standby.',
+      group: WORK_GROUP,
+      title: 'Suspension and Standby',
+      description: 'When the pod runs.',
+      setCount: f.count('standby') + (spec.suspend ? 1 : 0),
       render: () => (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-          <Checkbox
-            id="agent-suspend"
-            checked={suspend}
-            onChange={(checked) => {
-              setSuspend(checked);
-              markDirty();
-            }}
-            label="Suspend Agent"
-          />
-          <div>
-            <label htmlFor="agent-idle-timeout" className={labelClass}>
-              Standby Idle Timeout
-            </label>
-            <input
-              id="agent-idle-timeout"
-              type="text"
-              value={idleTimeout}
-              onChange={(e) => {
-                setIdleTimeout(e.target.value);
-                markDirty();
-              }}
-              placeholder="e.g. 30m"
-              className={monoInputClass}
-            />
+        <div className="space-y-4">
+          {f.check({ path: 'suspend', label: 'Suspended', hint: 'No pod runs. Jobs wait, volumes stay.' })}
+          <div className={grid}>
+            {f.duration({ path: 'standby.idleTimeout', label: 'Suspend When Idle For', hint: 'A new job resumes the agent. Empty: it keeps running.' })}
           </div>
         </div>
       ),
     },
+    optional.credentials,
     {
-      id: 'section-advanced',
-      title: 'Advanced',
-      description: 'Inline JSON engine configuration.',
-      hasError: showValidation && !!fieldErrors.configJson,
+      id: 'section-instructions',
+      group: TOOLS_GROUP,
+      title: 'Instructions',
+      description: 'Standing rules for every job and session of this agent.',
+      setCount: Number(!!spec.instructions?.global?.name) + Number(!!spec.sessions?.instructions?.global?.name),
       render: () => (
-        <div>
-          <label htmlFor="agent-config-json" className={labelClass}>
-            Inline Config (JSON)
-          </label>
-          <textarea
-            id="agent-config-json"
-            rows={5}
-            value={configJson}
-            onChange={(e) => {
-              setConfigJson(e.target.value);
-              markDirty();
-            }}
-            placeholder='{"model": "opencode/big-pickle"}'
-            className={showValidation && fieldErrors.configJson ? errorInputClass : monoInputClass}
-          />
-          {showValidation && fieldErrors.configJson && (
-            <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.configJson}</p>
-          )}
+        <div className="space-y-6">
+          {f.keyRef({ path: 'instructions.global', label: 'ConfigMap for Jobs', kind: 'configmap', keyPlaceholder: 'global.md', optionalLabel: 'Start Without Instructions if They Are Missing' })}
+          {runs.sessions &&
+            f.keyRef({ path: 'sessions.instructions.global', label: 'ConfigMap for Sessions', kind: 'configmap', keyPlaceholder: 'global.md', optionalLabel: 'Start Sessions Without Instructions if They Are Missing' })}
         </div>
       ),
     },
+    optional.plugins,
+    optional.engineConfig,
+    optional.image,
+    optional.storage,
+    optional.resources,
+    optional.network,
   ];
 
   return (
@@ -1650,20 +454,34 @@ export default function AgentForm({
       title={isEdit ? `Edit Agent: ${initial?.name ?? ''}` : 'New Agent'}
       subtitle={
         isEdit
-          ? 'Update agent configuration. Immutable fields are shown read-only.'
-          : 'Configure and deploy a new worker or orchestrator agent.'
+          ? 'A change that needs a restart waits for running jobs.'
+          : 'A pod with an engine that runs jobs and hosts sessions.'
       }
       breadcrumbs={breadcrumbs}
-      banner={!isEdit ? <RegistryAssemblerBanner outputKind="agent" /> : undefined}
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
-      submitLabel={isEdit ? 'Save Changes' : 'Create Agent'}
+      submitLabel={isEdit ? 'Save Changes' : 'Create'}
+      submitDisabled={hosts.length === 0}
       isSubmitting={mutation.isPending}
-      isDirty={isDirty}
+      isDirty={isEdit ? changes.length > 0 : !!name}
       changes={changes}
-      validationSummary={validationSummary}
-      formError={formError}
+      open={openFields(errors, {
+        name: ['agent-name', 'Name'],
+        projects: ['agent-projects', 'Projects'],
+        team: ['agent-team', 'Team'],
+        hosts: ['agent-hosts-jobs', 'Runs'],
+        ...AGENT_SETTINGS_FIELDS,
+      })}
+      summary={[
+        engineDisplayName(engine),
+        runs.jobs && runs.sessions ? 'jobs and sessions' : runs.jobs ? 'jobs' : 'sessions',
+        projects.join(', '),
+        team && `team ${team}`,
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+      formError={mutation.error ? message(mutation.error) : null}
     />
   );
 }

@@ -14,60 +14,42 @@ case_auth_01_bearer_and_oidc() {
     assert_http_status "401" "unauthenticated request rejected" || return 1
   fi
 
-  # 2. When KUBEADP_OIDC_* is set, fetch an ID token and verify bearer auth
-  if [[ -n "${KUBEADP_OIDC_DISCOVERY:-}${KUBEADP_OIDC_ISSUER:-}" && -n "${KUBEADP_OIDC_CLIENT_ID:-}" && -n "${KUBEADP_OIDC_USER:-}" && -n "${KUBEADP_OIDC_PASSWORD:-}" ]]; then
-    if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-      local -a oidc_bases=()
-      [[ -n "${KUBEADP_OIDC_DISCOVERY:-}" ]] && oidc_bases+=("${KUBEADP_OIDC_DISCOVERY%/}")
-      if [[ -n "${KUBEADP_OIDC_ISSUER:-}" && "${KUBEADP_OIDC_ISSUER%/}" != "${KUBEADP_OIDC_DISCOVERY:-}" ]]; then
-        oidc_bases+=("${KUBEADP_OIDC_ISSUER%/}")
-      fi
+  # 2. An ID token of the identity provider is a bearer token too; a changed one is refused.
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  local STRESS_BASE_URL="$STRESS_BASE_URL" STRESS_SERVER_SVC="$STRESS_SERVER_SVC"
+  local STRESS_SERVER_DEPLOY="$STRESS_SERVER_DEPLOY" STRESS_OPERATOR_NS="$STRESS_OPERATOR_NS"
+  local -x CURL_CA_BUNDLE="${CURL_CA_BUNDLE:-}"
+  local side_dir
+  side_dir="$(mktemp -d)"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_register "rm -rf '${side_dir}'"
+  use_side_server "$side_dir" || return 1
+  local id_token
+  id_token="$(side_id_token)" || return 1
+  [[ -n "$id_token" ]] || { fail_case "the provider issues an ID token" "(empty)" "side_id_token"; return 1; }
+  local url="${STRESS_BASE_URL}/api/v1/namespaces/${STRESS_NS}/agents" code
+  code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${id_token}" "$url")"
+  assert_eq "200" "$code" "an ID token is accepted" || return 1
+  code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${id_token%.*}.AAAA" "$url")"
+  assert_eq "401" "$code" "an ID token with another signature is refused" || return 1
+}
 
-      local resp="" base token_url curl_rc=0 last_unreachable_rc=0 fetched=0
-      for base in "${oidc_bases[@]}"; do
-        token_url="${base}/protocol/openid-connect/token"
-        curl_rc=0
-        resp="$(curl -sS -X POST "$token_url" \
-          -d "grant_type=password" \
-          -d "client_id=${KUBEADP_OIDC_CLIENT_ID}" \
-          -d "username=${KUBEADP_OIDC_USER}" \
-          -d "password=${KUBEADP_OIDC_PASSWORD}" \
-          -d "scope=openid profile email groups")" || curl_rc=$?
-        if (( curl_rc == 0 )); then
-          fetched=1
-          break
-        elif (( curl_rc == 6 || curl_rc == 7 )); then
-          last_unreachable_rc="$curl_rc"
-          continue
-        else
-          echo "FAIL: OIDC token fetch from ${token_url} failed (curl exit ${curl_rc})" >&2
-          return 1
-        fi
-      done
-
-      if (( fetched == 0 )); then
-        echo "SKIP: OIDC discovery/issuer unreachable from runner (curl exit ${last_unreachable_rc})"
-        return 0
-      fi
-
-      local id_token
-      if [[ "$resp" == *"unauthorized_client"* ]]; then
-        echo "known gap: client lacks direct access grants"
-        return 0
-      fi
-      id_token="$(printf '%s' "$resp" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("id_token",""))' 2>/dev/null || true)"
-      if [[ -z "$id_token" ]]; then
-        echo "FAIL: OIDC token endpoint returned no id_token" >&2
-        return 1
-      fi
-      local code
-      code="$(curl -s -o /dev/null -w '%{http_code}' \
-        -H "Authorization: Bearer ${id_token}" \
-        "${STRESS_BASE_URL%/}/api/v1/namespaces/${STRESS_NS}/agents")"
-      if [[ "$code" != "200" ]]; then
-        echo "FAIL: OIDC ID-token bearer returned HTTP ${code} (expected 200)" >&2
-        return 1
-      fi
-    fi
-  fi
+# When OIDC is enabled the server reports its own view of the provider from its
+# last probe (/auth/config carries providerAvailable), so the sign-in page can
+# show an outage instead of redirecting to a provider that will not answer.
+case_auth_02_oidc_config_reports_availability() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  local STRESS_BASE_URL="$STRESS_BASE_URL" STRESS_SERVER_SVC="$STRESS_SERVER_SVC"
+  local STRESS_SERVER_DEPLOY="$STRESS_SERVER_DEPLOY" STRESS_OPERATOR_NS="$STRESS_OPERATOR_NS"
+  local -x CURL_CA_BUNDLE="${CURL_CA_BUNDLE:-}"
+  local side_dir
+  side_dir="$(mktemp -d)"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_register "rm -rf '${side_dir}'"
+  use_side_server "$side_dir" || return 1
+  rest_call none GET "/auth/config"
+  assert_http_status "200" "GET /auth/config is public" || return 1
+  assert_jq "$REST_BODY" '.providerAvailable == true' "config reports that the provider answers" || return 1
 }

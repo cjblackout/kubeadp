@@ -17,7 +17,6 @@ fi
 APP_VERSION="$(yq '.appVersion' "${CHART}/Chart.yaml")"
 DEFAULT_DIGEST="$(yq '.agent.image.digest' "${CHART}/values.yaml")"
 DEFAULT_AGENT_REPO="ghcr.io/cjblackout/kubeadp-agent"
-DEFAULT_EXEC_REPO="ghcr.io/cjblackout/kubeadp-devbox"
 DEFAULT_CTRL_REPO="ghcr.io/cjblackout/kubeadp"
 
 TMP_DIR="$(mktemp -d)"
@@ -44,17 +43,14 @@ assert_has_arg() {
 # Scenario 1: Fresh install (default values.yaml)
 args="$(render_ctrl_args)"
 assert_has_arg "fresh-install" "$args" "--default-agent-image=${DEFAULT_AGENT_REPO}@${DEFAULT_DIGEST}"
-assert_has_arg "fresh-install" "$args" "--default-executor-image=${DEFAULT_EXEC_REPO}:latest"
 
 # Scenario 2: --set agent.image=null (missing agent.image map under --reuse-values)
 args="$(render_ctrl_args --set agent.image=null)"
 assert_has_arg "agent.image=null" "$args" "--default-agent-image=${DEFAULT_AGENT_REPO}:${APP_VERSION}"
-assert_has_arg "agent.image=null" "$args" "--default-executor-image=${DEFAULT_EXEC_REPO}:latest"
 
 # Scenario 3: --set agent=null (missing entire agent map under --reuse-values)
 args="$(render_ctrl_args --set agent=null)"
 assert_has_arg "agent=null" "$args" "--default-agent-image=${DEFAULT_AGENT_REPO}:${APP_VERSION}"
-assert_has_arg "agent=null" "$args" "--default-executor-image=${DEFAULT_EXEC_REPO}:${APP_VERSION}"
 
 # Scenario 4: Only agent.image.digest set (repository missing)
 TEST_DIGEST="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -86,7 +82,6 @@ EOF
 rendered="$(helm template rel "$CHART" -f "${TMP_DIR}/legacy-values.yaml")"
 args="$(printf '%s\n' "$rendered" | yq 'select(.kind == "Deployment" and .metadata.name == "rel-kubeadp-controller") | .spec.template.spec.containers[0].args[]')"
 assert_has_arg "legacy-values" "$args" "--default-agent-image=${DEFAULT_AGENT_REPO}:${APP_VERSION}"
-assert_has_arg "legacy-values" "$args" "--default-executor-image=${DEFAULT_EXEC_REPO}:${APP_VERSION}"
 
 ctrl_img="$(printf '%s\n' "$rendered" | yq 'select(.kind == "Deployment" and .metadata.name == "rel-kubeadp-controller") | .spec.template.spec.containers[0].image')"
 ctrl_pp="$(printf '%s\n' "$rendered" | yq 'select(.kind == "Deployment" and .metadata.name == "rel-kubeadp-controller") | .spec.template.spec.containers[0].imagePullPolicy')"

@@ -96,7 +96,7 @@ def _ensure_orchestrator_and_sessions(
             namespace,
             {
                 "engine": "antigravity",
-                "role": "orchestrator",
+                "hosts": ["sessions"],
                 "workspaceDir": workdir,
                 "orchestrator": {},
                 **imgs,
@@ -128,7 +128,7 @@ def _ensure_conditions_agent(
             namespace,
             {
                 "engine": "antigravity",
-                "role": "orchestrator",
+                "hosts": ["sessions"],
                 "workspaceDir": workdir,
                 "orchestrator": {
                     "instructions": {"global": {"name": "missing-instructions-cm", "key": "global.md", "optional": True}}
@@ -234,9 +234,7 @@ def _collect_fixture(
 
     status = job_cr.get("status") or {}
     worker_cr = status.get("worker") or {}
-    pod_name = status.get("podName") or ""
-    if not pod_name:
-        pod_name, _ = cluster.agent_server_pod(agent_name, namespace)
+    pod_name, _ = cluster.agent_server_pod(agent_name, namespace)
 
     _, job_api = client.get_json(f"/api/v1/namespaces/{namespace}/jobs/{job_name}")
     job_api = job_api if isinstance(job_api, dict) else {}
@@ -327,7 +325,7 @@ def _collect_fixture(
     )
     sessions_list = [s for s in all_sessions if s.get("agentName") == "j1-orchestrator"]
 
-    # the worktree lives in the agent's server pod (status.podName is the finished submit pod)
+    # the worktree lives in the agent's server pod
     server_pod, _ = cluster.agent_server_pod(agent_name, namespace)
     worktree = worker_cr.get("worktree") or ""
     if not worktree:

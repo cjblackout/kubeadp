@@ -46,7 +46,7 @@ describe('AgentTemplateDetailPage', () => {
     renderAgentTemplateDetailPage('default', 'standard-base');
 
     await waitFor(() => {
-      expect(screen.getByText('Delete')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
     });
   });
 });

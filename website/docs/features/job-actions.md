@@ -17,7 +17,6 @@ A `Job` offers, declaratively, everything the `kubeadp-agent` worker job API (an
 | `--proxy` | `spec.proxy` | `proxy` |
 | `--jobset` | `spec.jobset` | `jobset_id` |
 | `--hindsight` | `spec.hindsight.enabled` | `hindsight` |
-| `--hindsight-bank` | `spec.hindsight.bank` | `hindsight_bank` |
 | `--hindsight-query` | `spec.hindsight.query` | `hindsight_query` |
 | `--from-worktree` | `spec.fromWorktree` | `from_worktree` |
 | `--from-patch` | `spec.fromPatch` | `from_patch_content` |
@@ -29,30 +28,19 @@ A `Job` offers, declaratively, everything the `kubeadp-agent` worker job API (an
 
 A `Job` custom resource is bound one to one to a job on the Agent's `kubeadp-agent` worker and the two share one lifecycle:
 
-- **Start.** Creating a Job starts a worker job; the worker's job id is stored in `status.jobId` (shown by `kubectl get jobs` as `JOB ID`), and the worker's state is mirrored in `status.worker`.
-- **Attach.** `spec.attach.jobId` binds the Job to a job that already exists on the worker instead of starting one (it needs `agentRef`, and cannot be changed afterwards):
-
-```yaml
-apiVersion: kubeadp.io/v1alpha1
-kind: Job
-metadata: {name: adopt-existing, namespace: agents}
-spec:
-  agentRef: {name: my-agent}
-  attach: {jobId: a1b2c3d4}
-```
-
-- **Fork.** The `fork` action creates a new worker job and a new Job (`<name>-fork-<id>`, label `kubeadp.io/forked-from`) bound to it.
+- **Start.** Creating a Job starts a worker job; the worker's job id is stored in `status.jobId` (shown by `kubectl get jobs.kubeadp.io` as `JOB ID`), and the worker's state is mirrored in `status.worker`.
+- **Fork.** The `fork` action creates a new Job (`<name>-fork-<id>`, label `kubeadp.io/forked-from`) that starts from this job's worktree with the settings of this job. `prompt` and `model` are optional; without them the fork repeats those of this job.
 - **Delete.** Deleting the Job kills the worker job if it is running and cleans it (finalizer `kubeadp.io/worker-job`). Set the annotation `kubeadp.io/retain-worker-job: "true"` to keep the worker job. A worker that is down does not block the deletion; a warning event is recorded.
 - **Lost.** If the worker no longer knows the job (for example its pod restarted without persistence), the Job fails with worker status `lost`.
 
 ## Job Phase Transitions
 
-- `Pending` -> `Queued` (when the Agent's `maxConcurrentJobs` is reached, or the Agent is suspended or not ready) or `Running` (the submit pod is created, or, for `spec.attach`, immediately).
+- `Pending` -> `Queued` (when the Agent's `maxConcurrentJobs` is reached, or the Agent is suspended or not ready) or `Running` (the job is submitted to the worker).
 - `Queued` -> `Running` when Agent capacity becomes available.
 - `Running` -> `Completed` when the worker job ends. The `Succeeded` condition tells how: `True` for worker status `done`; `False` with the reason `Failed`, `Incomplete` or `QuotaExhausted` for the worker statuses `failed`, `incomplete` and `quota-exhausted`; a `Stopped` condition with the reason `Killed` or `SelfTerminated` for `killed` and `self-terminated`, and for a stop through `kubeadp.io/stop=true` or a `timeout`.
-- `Running` -> `Failed` when the Job cannot run (Agent or template error, submit pod failure) or the worker no longer knows the job (worker status `lost`).
+- `Running` -> `Failed` when the Job cannot run (Agent error, submission failure) or the worker no longer knows the job (worker status `lost`).
 - `Completed` / `Failed` -> `Running` when a `retry` action request (or `kubeadp.io/retry=<nonce>`) is executed: the same worker job continues in its worktree and conversation.
-- `timeout` vs `maxRuntime`: `spec.timeout` is enforced by the controller (it deletes the Pod, so the Job stops); `spec.maxRuntime` (if unset, `spec.timeout`) is also sent to the worker as `max_runtime`.
+- `timeout` vs `maxRuntime`: `spec.timeout` is enforced by the controller (it stops the worker job, so the Job stops). `spec.maxRuntime` (if set) is sent to the worker as `max_runtime`; if unset but `spec.timeout` is set, the worker receives `spec.timeout` plus one minute as a backstop for when the controller is down.
 
 ## Declarative Job Actions (`spec.actionRequests`)
 
@@ -65,7 +53,9 @@ metadata:
   name: example-actions
 spec:
   agentRef:
-    name: devbox
+    name: kubeadp-agent
+  project: web-app
+  model: opencode/big-pickle
   actionRequests:
     - id: act-1
       type: message
@@ -74,12 +64,14 @@ spec:
       type: pause
     - id: act-3
       type: resume                     # un-pause
+      prompt: "Go on with the second part"  # optional
     - id: act-4
       type: interrupt
     - id: act-5
       type: compact
     - id: act-6
-      type: fork                       # creates a new worker job record (finished idle, forked_from = this job) and a new Job bound to it
+      type: fork                       # a new Job that starts from the worktree of this one
+      prompt: "Try it with a different library"  # optional
     - id: act-7
       type: review
       model: anthropic/claude-3-7-sonnet
@@ -135,10 +127,10 @@ An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the r
 
 | `type` | Fields | Worker call |
 |--------|--------|-------------|
-| `retry` | `prompt` (optional follow-up), `model`, `hindsight` (`on`/`off`), `hindsightQuery` | `POST /jobs/{id}/retry` |
+| `retry` | `prompt` (optional follow-up), `model`, `compact`, `hindsight` (`on`/`off`), `hindsightQuery`, `hindsightTurnSync` | `POST /jobs/{id}/retry` |
 | `kill` | — | `POST /jobs/{id}/kill` |
 | `interrupt` | — | `POST /jobs/{id}/interrupt` |
-| `pause` / `resume` | — | `POST /jobs/{id}/pause` with `paused: true` / `false` |
+| `pause` / `resume` | `prompt` (`resume` only, optional) | `POST /jobs/{id}/pause` with `paused: true` / `false` |
 | `message` | `prompt` (the text) | `POST /jobs/{id}/message` |
 | `compact` | — | `POST /jobs/{id}/compact` |
 | `fork` | — | `POST /jobs/{id}/fork` |
@@ -150,7 +142,7 @@ An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the r
 
 The `retry` action carries the same hindsight controls as a start: set `hindsight: "on"` (or `"off"` to force hindsight off even when the worker has it enabled) and optionally `hindsightQuery` for the follow-up run. `clean` mirrors the worker's delete endpoint: `force: true` cleans a job that is still running and `purgeLog: true` also purges its log. The worker refuses `hindsightQuery` together with `hindsight: "off"`.
 
-Which actions a worker supports depends on its engine (native, emulated or unsupported); see the Agent's Capabilities tab. An unsupported action fails with its error recorded in `status.actions`. The REST API and the UI write these same requests (`POST /api/v1/namespaces/{ns}/jobs/{name}/{action}`), authorized per action (`jobs/<action>`), and record the caller in `by`.
+Which actions a worker supports depends on its engine (native, emulated or unsupported); the console offers only the supported ones. An unsupported action fails with its error recorded in `status.actions`. The REST API and the UI write these same requests (`POST /api/v1/namespaces/{ns}/jobs/{name}/{action}`), authorized per action (`jobs/<action>`), and record the caller in `by`.
 
 ## Status
 
@@ -176,4 +168,5 @@ When Hindsight is enabled, per-turn memory sync (off by default unless enabled p
 - **Per-turn recall deduplication**: Tracks injected memory IDs per session so only new memories are injected; cleared on compaction.
 - **Revert & fork**: Reverting deletes reverted turn documents; forking starts the child session from the parent's turn cursor.
 - **Persistence**: Enable Agent persistence so the Hindsight turn cursor and retain queue survive pod restarts.
-- **Toggle**: `spec.worker.hindsight.turnSync` (`AGENT_RUN_HINDSIGHT_TURN_SYNC`) is off by default, independent of `autoRecall` and `autoRetain`.
+- **Toggle**: Off by default, independent of `autoRecall` and `autoRetain`. For sessions, precedence is `AgentSession.spec.hindsight`, then `Project.spec.hindsight`, then the merged worker defaults (`AgentTemplate` and `KubeadpConfig.spec.workerDefaults`); `enabled: false` at a winning level disables turn sync.
+- **Sandbox**: Per-turn session hooks send parsed turn text over the session's delivery socket (`KUBEADP_A2A_LOCAL_SOCKET`) to the supervisor, which performs recall and retain with its own bank, URL, API key, and state directory. No API key, server URL, or state root enters the sandbox, and requests cannot choose a bank.

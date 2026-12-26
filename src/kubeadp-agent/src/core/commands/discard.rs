@@ -65,7 +65,7 @@ pub fn validate_discard_path(raw: &str) -> Result<String> {
 /// the path resolves, and NOT be tracked by git. Returns the NAMED path that
 /// is safe to delete: `discard` deletes exactly the path the user named and
 /// never a resolved (symlink) target.
-pub fn check_discardable(worktree: &Path, path: &str) -> Result<PathBuf> {
+pub fn check_discardable(worktree: &Path, path: &str, policy: Option<&Path>) -> Result<PathBuf> {
     let candidate = worktree.join(path);
 
     if !candidate.exists() {
@@ -156,19 +156,24 @@ pub fn check_discardable(worktree: &Path, path: &str) -> Result<PathBuf> {
                 canonical_wt.display()
             )
         })?;
-    let tracked_out = crate::core::reaper::output_tracked(&mut {
-        let mut c = crate::core::git::hardened_git();
-        c.args([
-            "-C",
-            &worktree.to_string_lossy(),
-            "ls-files",
-            "--error-unmatch",
-            "--",
-            &tracked_path.to_string_lossy(),
-        ]);
-        c
-    })
-    .with_context(|| {
+    // `git ls-files` executes no worktree program, but it follows the
+    // worktree's (job-tamperable) gitdir: a job worktree passes the job's
+    // policy so the call runs in the job's sandbox while the policy file is
+    // still available.
+    let mut tracked_cmd =
+        crate::core::git::worktree_git_command(policy, worktree).with_context(|| {
+            format!(
+                "Failed to execute 'git ls-files' in {} (ensure git is installed and in PATH)",
+                worktree.display()
+            )
+        })?;
+    tracked_cmd.args([
+        "ls-files",
+        "--error-unmatch",
+        "--",
+        &tracked_path.to_string_lossy(),
+    ]);
+    let tracked_out = crate::core::reaper::output_tracked(&mut tracked_cmd).with_context(|| {
         format!(
             "Failed to execute 'git ls-files' in {} (ensure git is installed and in PATH)",
             worktree.display()
@@ -239,7 +244,7 @@ pub fn run(config: &Config, args: &DiscardArgs) -> Result<CommandOutput> {
         return Err(crate::core::error::AgentRunError::invalid(
             "job_running",
             format!(
-                "Cannot discard from job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job kill '{}'.",
+                "Cannot discard from job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job kill {}'.",
                 args.job_id,
                 pid_str,
                 args.job_id
@@ -262,12 +267,28 @@ pub fn run(config: &Config, args: &DiscardArgs) -> Result<CommandOutput> {
 
     // Validate everything first: a guard failure must not leave a partial
     // deletion behind.
+    // The tracked-check follows the job-tamperable gitdir, so it runs in the
+    // job's sandbox; a gone policy file refuses the discard (never plain git
+    // in a run-writable tree).
+    let discard_policy_path = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
+    if !discard_policy_path.is_file() {
+        return Err(crate::core::error::AgentRunError::invalid(
+            "worktree_policy_gone",
+            format!(
+                "cannot discard in the worktree of job '{}': its sandbox policy file {} is gone, so the tracked check would run without the job sandbox",
+                args.job_id,
+                discard_policy_path.display()
+            ),
+        )
+        .into());
+    }
+    let discard_policy = Some(discard_policy_path.as_path());
     let plan: Vec<(String, PathBuf)> = args
         .paths
         .iter()
         .map(|raw| {
             let cleaned = validate_discard_path(raw)?;
-            let target = check_discardable(&meta.worktree_path, &cleaned)?;
+            let target = check_discardable(&meta.worktree_path, &cleaned, discard_policy)?;
             Ok((cleaned, target))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -373,13 +394,25 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&state_dir).unwrap();
+        // The run's sandbox policy file must exist for the sandboxed
+        // tracked check to run at all; grant the repository too, because
+        // the sandbox only preserves granted paths under /tmp and the
+        // worktree's git admin dir lives in it.
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_dir,
+            "discardjob",
+            &wt,
+            Some(&repo_dir),
+        );
         (state_dir, wt)
     }
 
@@ -445,22 +478,22 @@ mod tests {
         std::os::unix::fs::symlink("tracked.txt", wt.join("link.txt")).unwrap();
 
         // Valid: the untracked file resolves and is kept.
-        assert!(check_discardable(&wt, "untracked.txt").is_ok());
+        assert!(check_discardable(&wt, "untracked.txt", None).is_ok());
 
         // Tracked file: refused, and the message points at git.
-        let err = check_discardable(&wt, "tracked.txt").unwrap_err();
+        let err = check_discardable(&wt, "tracked.txt", None).unwrap_err();
         assert!(err.to_string().contains("tracked"), "got: {}", err);
 
         // Directory: refused.
-        let err = check_discardable(&wt, "subdir").unwrap_err();
+        let err = check_discardable(&wt, "subdir", None).unwrap_err();
         assert!(err.to_string().contains("is a directory"), "got: {}", err);
 
         // Missing file: refused.
-        let err = check_discardable(&wt, "nope.txt").unwrap_err();
+        let err = check_discardable(&wt, "nope.txt", None).unwrap_err();
         assert!(err.to_string().contains("does not exist"), "got: {}", err);
 
         // Symlink escaping the worktree: refused, target untouched.
-        let err = check_discardable(&wt, "escape.txt").unwrap_err();
+        let err = check_discardable(&wt, "escape.txt", None).unwrap_err();
         assert!(
             err.to_string()
                 .contains("refusing to discard through a symlink"),
@@ -471,7 +504,7 @@ mod tests {
 
         // Symlink to a tracked file: refused (the symlink name is untracked,
         // but tracking must not matter to discard), tracked target survives.
-        let err = check_discardable(&wt, "link.txt").unwrap_err();
+        let err = check_discardable(&wt, "link.txt", None).unwrap_err();
         assert!(
             err.to_string()
                 .contains("refusing to discard through a symlink"),
@@ -486,6 +519,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_symlinked_parent_directory() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         // The high-severity repro: an UNTRACKED parent-directory symlink that
         // points at a TRACKED directory. The final component is a regular file
         // and the parent canonicalizes inside the worktree, so the old guards
@@ -534,6 +569,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_nested_symlink_component() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         // A symlink as an INTERMEDIATE component several levels deep
         // (a/b/link where link -> realdir holding c) must also be refused,
         // even though the final component is a regular file.
@@ -545,7 +582,7 @@ mod tests {
         std::fs::create_dir_all(wt.join("a/b")).unwrap();
         std::os::unix::fs::symlink(&realdir, wt.join("a/b/link")).unwrap();
 
-        let err = check_discardable(&wt, "a/b/link/c.txt").unwrap_err();
+        let err = check_discardable(&wt, "a/b/link/c.txt", None).unwrap_err();
         assert!(
             err.to_string()
                 .contains("refusing to discard through a symlink"),
@@ -557,6 +594,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_symlinked_parent_pointing_outside() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         // An untracked parent symlink pointing OUTSIDE the worktree (to a dir
         // that happens to hold a regular file) must be refused for the same
         // reason -- even though the old parent-canonicalize guard would catch
@@ -569,7 +608,7 @@ mod tests {
         std::os::unix::fs::symlink(&outside_dir, wt.join("linkout")).unwrap();
         let _ = state_dir;
 
-        let err = check_discardable(&wt, "linkout/victim.txt").unwrap_err();
+        let err = check_discardable(&wt, "linkout/victim.txt", None).unwrap_err();
         assert!(
             err.to_string()
                 .contains("refusing to discard through a symlink"),
@@ -584,6 +623,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_symlink_to_tracked_file() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         // End-to-end guard: discard through an untracked in-worktree symlink
         // must be refused, and the TRACKED target it points at must survive.
         let temp = tempdir().unwrap();
@@ -623,6 +664,8 @@ mod tests {
 
     #[test]
     fn test_discard_removes_only_the_named_untracked_files() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         let temp = tempdir().unwrap();
         let (state_dir, wt) = discard_fixture(temp.path(), None);
         std::fs::write(wt.join("keep.txt"), "keep\n").unwrap();
@@ -649,6 +692,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_tracked_file_and_leaves_it() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         let temp = tempdir().unwrap();
         let (state_dir, wt) = discard_fixture(temp.path(), None);
 
@@ -680,6 +725,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_running_job() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         let temp = tempdir().unwrap();
         let (state_dir, wt) = discard_fixture(temp.path(), Some(std::process::id()));
 
@@ -704,6 +751,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_glob_at_run_level() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         let temp = tempdir().unwrap();
         let (state_dir, _wt) = discard_fixture(temp.path(), None);
         let config = Config {

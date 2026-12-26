@@ -9,7 +9,7 @@ Run a full VS Code editor alongside your AI agent, accessible from any browser. 
 ```mermaid
 graph TB
     subgraph pod["Agent Pod"]
-        opencode["opencode serve :4096"]
+        opencode["kubeadp-agent :4096"]
         codeserver["code-server :8080"]
     end
 
@@ -24,12 +24,12 @@ graph TB
     browser --> svc8080
 ```
 
-## Custom Executor Image
+## Custom Agent Image
 
-Create an executor image that extends devbox with code-server:
+Create an agent image that extends kubeadp-agent with code-server:
 
 ```dockerfile
-FROM ghcr.io/cjblackout/kubeadp-devbox:latest
+FROM ghcr.io/cjblackout/kubeadp-agent:latest
 
 USER root
 
@@ -54,30 +54,28 @@ EOF
 RUN chmod +x /usr/local/bin/start-code-server.sh
 
 # Ensure /tools is in PATH for all shell types so that the OpenCode binary
-# (copied by the init container) is discoverable from VS Code's terminal.
+# (bundled in the image) is discoverable from VS Code's terminal.
 # /etc/profile hardcodes PATH and overrides container env vars,
 # so we must re-add /tools via profile.d (loaded after /etc/profile).
 RUN echo 'export PATH="/tools:$PATH"' > /etc/profile.d/tools-path.sh && \
-    echo 'export PATH="/tools:$PATH"' >> /etc/bash.bashrc && \
-    echo 'export PATH="/tools:$PATH"' >> /etc/zsh/zshrc
+    echo 'export PATH="/tools:$PATH"' >> /etc/bash.bashrc
 
 # Auto-start code-server when interactive shells open.
 # This covers shell subprocesses spawned by OpenCode tools.
-RUN echo '/usr/local/bin/start-code-server.sh' >> /etc/bash.bashrc && \
-    echo '/usr/local/bin/start-code-server.sh' >> /etc/zsh/zshrc
+RUN echo '/usr/local/bin/start-code-server.sh' >> /etc/bash.bashrc
 
 USER 1000:0
 WORKDIR /workspace
-CMD ["/bin/zsh"]
+CMD ["/bin/bash"]
 ```
 
-> **Note**: The `bashrc`/`zshrc` auto-start ensures code-server launches when OpenCode spawns an interactive shell (e.g., during the first Job). To start code-server immediately at Pod startup, use a `lifecycle.postStart` hook in the Agent configuration (see below).
+> **Note**: The `bashrc` auto-start ensures code-server launches when OpenCode spawns an interactive shell (e.g., during the first Job). To start code-server immediately at Pod startup, use a `lifecycle.postStart` hook in the Agent configuration (see below).
 
 Build and push:
 
 ```bash
-docker build -t your-registry/devbox-vscode:latest .
-docker push your-registry/devbox-vscode:latest
+docker build -t your-registry/kubeadp-agent-vscode:latest .
+docker push your-registry/kubeadp-agent-vscode:latest
 ```
 
 > **Note**: The `--auth none` flag disables password authentication. This is acceptable when access is restricted through Kubernetes RBAC and network policies. For environments where the Service is exposed externally, use `--auth password` with the `PASSWORD` environment variable set via a [credential](../features/agent-configuration.md).
@@ -90,10 +88,13 @@ kind: Agent
 metadata:
   name: dev-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "Development agent with VS Code in browser"
-  executorImage: your-registry/devbox-vscode:latest
+  kubeadpImage: your-registry/kubeadp-agent-vscode:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   port: 4096
   extraPorts:
     - name: vscode
@@ -107,7 +108,7 @@ spec:
 
 The `lifecycle.postStart` hook starts code-server automatically when the Pod starts, running in parallel with the OpenCode server. This eliminates the need to manually `kubectl exec` the startup script or wait for the first Job to trigger it via `bashrc`.
 
-> **Try it locally**: Ready-to-use examples are available in [`deploy/local-dev/`](https://github.com/cjblackout/kubeadp/tree/main/deploy/local-dev) — see [`Dockerfile.devbox-vscode`](https://github.com/cjblackout/kubeadp/blob/main/deploy/local-dev/Dockerfile.devbox-vscode) for the image and [`agent-vscode.yaml`](https://github.com/cjblackout/kubeadp/blob/main/deploy/local-dev/agent-vscode.yaml) for the Agent configuration. Follow the [Local Development Environment](https://github.com/cjblackout/kubeadp/blob/main/CONTRIBUTING.md#local-development-environment) section in CONTRIBUTING.md to set up a Kind cluster.
+> **Try it locally**: Ready-to-use examples are available in [`deploy/local-dev/`](https://github.com/cjblackout/kubeadp/tree/main/deploy/local-dev) — see [`Dockerfile.agent-vscode`](https://github.com/cjblackout/kubeadp/blob/main/deploy/local-dev/Dockerfile.agent-vscode) for the image and [`agent-vscode.yaml`](https://github.com/cjblackout/kubeadp/blob/main/deploy/local-dev/agent-vscode.yaml) for the Agent configuration. Follow the [Local Development Environment](https://github.com/cjblackout/kubeadp/blob/main/CONTRIBUTING.md#local-development-environment) section in CONTRIBUTING.md to set up a Kind cluster.
 
 ## Accessing VS Code
 
@@ -132,7 +133,7 @@ kubectl port-forward svc/dev-agent 4096:4096 8080:8080 -n <namespace>
 
 ## Workflow
 
-1. **Create an Agent** with the custom executor image and `extraPorts`
+1. **Create an Agent** with the custom agent image and `extraPorts`
 2. **Open VS Code** in your browser via port-forward
 3. **Create a Job** — the AI agent starts working in the same workspace
 4. **Watch in real-time** — VS Code shows file changes as the agent edits them
@@ -140,7 +141,7 @@ kubectl port-forward svc/dev-agent 4096:4096 8080:8080 -n <namespace>
 
 ## Combining with Docker-in-Docker
 
-VS Code in Browser can be combined with [Docker-in-Docker](docker-in-docker.md) for the full development experience. Add code-server installation and the auto-start script to your DinD executor image, and expose both ports via `extraPorts`.
+VS Code in Browser can be combined with [Docker-in-Docker](docker-in-docker.md) for the full development experience. Add code-server installation and the auto-start script to your DinD agent image, and expose both ports via `extraPorts`.
 
 ## Tips
 

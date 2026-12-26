@@ -1,8 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
+import api from '../../api/client';
 import { server } from '../../mocks/server';
+import { columnTexts } from '../../test/forms';
 import { renderWithProviders } from '../../test/utils';
 import JobDetailPage from '../JobDetailPage';
 import { Route, Routes } from 'react-router-dom';
@@ -38,8 +40,12 @@ describe('JobDetailPage', () => {
     renderJobDetailPage('default', 'fix-auth-bug');
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'fix-auth-bug' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
     });
+
+    // D3: the project from the spec is shown as a link to the project page.
+    const projectLink = screen.getByRole('link', { name: 'web' });
+    expect(projectLink).toHaveAttribute('href', '/projects/default/web');
 
     // Namespace is displayed on the page
     const namespaceElements = screen.getAllByText('default');
@@ -60,14 +66,6 @@ describe('JobDetailPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText('5m 30s')).toBeInTheDocument();
-    });
-  });
-
-  it('shows pod name for running jobs', async () => {
-    renderJobDetailPage('default', 'fix-auth-bug');
-
-    await waitFor(() => {
-      expect(screen.getByText('default/fix-auth-bug-pod')).toBeInTheDocument();
     });
   });
 
@@ -99,12 +97,29 @@ describe('JobDetailPage', () => {
     });
   });
 
+  it('shows the effective settings table with name, type, and source', async () => {
+    renderJobDetailPage('default', 'fix-auth-bug');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Effective Settings' })).toBeInTheDocument();
+    });
+
+    // One row per effective setting, plus the header row.
+    expect(screen.getAllByRole('row')).toHaveLength(6);
+    expect(screen.getByRole('columnheader', { name: 'Name' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Type' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Source' })).toBeInTheDocument();
+
+    // Sources are shown Title Case
+    expect(columnTexts(2)).toEqual(['Project', 'Agent', 'Project', 'Job', 'Config']);
+  });
+
   it('renders LogViewer for running jobs', async () => {
     const user = userEvent.setup();
     renderJobDetailPage('default', 'fix-auth-bug');
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'fix-auth-bug' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
     });
 
     // Click the Logs tab
@@ -120,7 +135,7 @@ describe('JobDetailPage', () => {
     renderJobDetailPage('default', 'fix-auth-bug');
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'fix-auth-bug' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole('button', { name: 'Raw' }));
@@ -133,6 +148,14 @@ describe('JobDetailPage', () => {
 
   it('shows Stop button for running jobs', async () => {
     renderJobDetailPage('default', 'fix-auth-bug');
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    });
+  });
+
+  it('shows Stop button for waiting jobs', async () => {
+    renderJobDetailPage('staging', 'deploy-staging');
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
@@ -157,16 +180,19 @@ describe('JobDetailPage', () => {
     });
   });
 
-  it('shows Rerun link', async () => {
+  it('offers to run the job again', async () => {
     renderJobDetailPage('default', 'fix-auth-bug');
+    expect(await screen.findByRole('button', { name: 'Rerun' })).toBeInTheDocument();
+  });
 
-    await waitFor(() => {
-      const rerunLink = screen.getByText('Rerun');
-      expect(rerunLink.closest('a')).toHaveAttribute(
-        'href',
-        '/jobs/create?rerun=fix-auth-bug&namespace=default'
-      );
-    });
+  it('asks before it stops a job', async () => {
+    const user = userEvent.setup();
+    const stop = vi.spyOn(api, 'stopJob').mockResolvedValue({} as never);
+    renderJobDetailPage('default', 'fix-auth-bug');
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    expect(stop).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Stop' }));
+    expect(stop).toHaveBeenCalledWith('default', 'fix-auth-bug');
   });
 
   it('opens confirm dialog when Delete is clicked', async () => {
@@ -205,7 +231,7 @@ describe('JobDetailPage', () => {
     await user.click(screen.getByRole('button', { name: 'Delete' }));
 
     // Find the confirm "Delete" button inside the dialog
-    const dialog = screen.getByText('Delete Job').closest('.relative.bg-white')!;
+    const dialog = screen.getByText('Delete Job').closest('dialog')!;
     const confirmButton = dialog.querySelector('button.bg-red-600') ||
       Array.from(dialog.querySelectorAll('button')).find(
         (btn) => btn.className.includes('bg-red')
@@ -238,19 +264,19 @@ describe('JobDetailPage', () => {
     });
   });
 
-  it('shows a held-for-quota banner with a Start anyway action', async () => {
+  it('shows a held-for-quota banner with a Start Anyway action', async () => {
     renderJobDetailPage('default', 'quota-held-job');
 
     await waitFor(() => {
       const banner = screen.getByRole('alert');
       expect(banner).toHaveTextContent(/Held for quota:/);
-      expect(banner).toHaveTextContent(/will not start until you override or re-apply/);
+      expect(banner).toHaveTextContent(/Starts automatically when the quota allows it/);
     });
-    expect(screen.getByRole('button', { name: 'Start anyway' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Start Anyway' })).toBeInTheDocument();
     expect(screen.queryByText(/Denied by quota/)).not.toBeInTheDocument();
   });
 
-  it('posts quota-override when Start anyway is clicked', async () => {
+  it('posts quota-override when Start Anyway is clicked', async () => {
     const user = userEvent.setup();
     let overrideCalled = false;
     server.use(
@@ -263,14 +289,29 @@ describe('JobDetailPage', () => {
     renderJobDetailPage('default', 'quota-held-job');
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Start anyway' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Start Anyway' })).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: 'Start anyway' }));
+    await user.click(screen.getByRole('button', { name: 'Start Anyway' }));
 
     await waitFor(() => {
       expect(overrideCalled).toBe(true);
     });
+  });
+
+  it('hides Start Anyway when the user has no quota-override right', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/default/jobs/quota-held-job/quota-override/right', () => {
+        return HttpResponse.json({ allowed: false });
+      })
+    );
+
+    renderJobDetailPage('default', 'quota-held-job');
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Held for quota:/);
+    });
+    expect(screen.queryByRole('button', { name: 'Start Anyway' })).not.toBeInTheDocument();
   });
 
   it('shows a denied-by-quota banner without the override action', async () => {
@@ -279,14 +320,14 @@ describe('JobDetailPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/Denied by quota \(strict\):/);
     });
-    expect(screen.queryByRole('button', { name: 'Start anyway' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start Anyway' })).not.toBeInTheDocument();
   });
 
   it('shows no quota banner for a normal job', async () => {
     renderJobDetailPage('default', 'fix-auth-bug');
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'fix-auth-bug' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
     });
 
     expect(screen.queryByText(/Held for quota:/)).not.toBeInTheDocument();
@@ -317,7 +358,7 @@ describe('JobDetailPage', () => {
           jobId: 'wjob-1',
           worker: { status: 'lost', engine: 'opencode' },
           conditions: [
-            { type: 'JobLost', status: 'True', reason: 'lost', message: 'Job wjob-1 lost: worker unreachable beyond grace period without persistence' },
+            { type: 'JobLost', status: 'True', reason: 'Lost', message: 'Job wjob-1 lost: worker unreachable beyond grace period without persistence' },
           ],
         }),
       ),
@@ -337,10 +378,52 @@ describe('JobDetailPage', () => {
     expect(screen.queryByText(/Worker job record was lost/)).not.toBeInTheDocument();
     expect(screen.queryByText(/worker unreachable beyond grace period/i)).not.toBeInTheDocument();
     // Worker actions are disabled without an error banner.
-    expect(screen.getByText(/Worker actions are unavailable/i)).toBeInTheDocument();
+    expect(screen.getByTitle(/Run actions are unavailable/i)).toBeInTheDocument();
     // No worker endpoints are called for a lost job.
     await new Promise((r) => setTimeout(r, 100));
     expect(capsRequests).toEqual([]);
     expect(logRequests).toEqual([]);
+  });
+
+  it('renders a Tracker Task link for http and https URLs', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/default/jobs/tracker-link-job', () =>
+        HttpResponse.json({
+          name: 'tracker-link-job',
+          namespace: 'default',
+          phase: 'Running',
+          createdAt: '2026-03-31T05:55:00Z',
+          trackerTask: '42',
+          trackerUrl: 'https://tasks.example.com/tasks/42',
+        }),
+      ),
+    );
+
+    renderJobDetailPage('default', 'tracker-link-job');
+
+    const link = await screen.findByRole('link', { name: /Tracker Task 42/i });
+    expect(link).toHaveAttribute('href', 'https://tasks.example.com/tasks/42');
+    expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('does not render non-http tracker URLs as a link', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/default/jobs/tracker-unsafe-job', () =>
+        HttpResponse.json({
+          name: 'tracker-unsafe-job',
+          namespace: 'default',
+          phase: 'Running',
+          createdAt: '2026-03-31T05:55:00Z',
+          trackerTask: '99',
+          trackerUrl: 'javascript:alert(1)',
+        }),
+      ),
+    );
+
+    renderJobDetailPage('default', 'tracker-unsafe-job');
+
+    const container = await screen.findByTestId('job-tracker-task');
+    expect(container).toHaveTextContent('99');
+    expect(screen.queryByRole('link', { name: /Tracker Task/i })).not.toBeInTheDocument();
   });
 });

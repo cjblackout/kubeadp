@@ -47,7 +47,7 @@ func TestJobUpdatesRetryOnConflict(t *testing.T) {
 			}).
 			Build()
 
-		h := NewJobHandler(c, nil, nil)
+		h := NewJobHandler(c)
 		req := httptest.NewRequest(http.MethodPost, "/namespaces/default/jobs/job-1/stop", nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("namespace", "default")

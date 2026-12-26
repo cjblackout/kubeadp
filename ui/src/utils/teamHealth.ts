@@ -6,7 +6,7 @@ export interface TeamHealthView {
   status: TeamHealthStatus;
   reason: string;
   notReadyMembers: string[];
-  badgeClass: string;
+  tone: 'ok' | 'warn' | 'error';
   textClass: string;
   dotClass: string;
 }
@@ -43,7 +43,7 @@ export function teamHealth(team: Pick<Team, 'valid' | 'status' | 'reason' | 'mem
       status,
       reason,
       notReadyMembers,
-      badgeClass: 'bg-emerald-100 text-emerald-700',
+      tone: 'ok',
       textClass: 'text-emerald-600',
       dotClass: 'bg-emerald-500',
     };
@@ -53,7 +53,7 @@ export function teamHealth(team: Pick<Team, 'valid' | 'status' | 'reason' | 'mem
       status,
       reason,
       notReadyMembers,
-      badgeClass: 'bg-red-100 text-red-700',
+      tone: 'error',
       textClass: 'text-red-600',
       dotClass: 'bg-red-500',
     };
@@ -62,7 +62,7 @@ export function teamHealth(team: Pick<Team, 'valid' | 'status' | 'reason' | 'mem
     status,
     reason,
     notReadyMembers,
-    badgeClass: 'bg-amber-100 text-amber-700',
+    tone: 'warn',
     textClass: 'text-amber-600',
     dotClass: 'bg-amber-500',
   };

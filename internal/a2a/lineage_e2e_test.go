@@ -58,17 +58,17 @@ func TestLineageEndToEnd_SessionChildAndUnrelated(t *testing.T) {
 	orch := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:               kubeadpv1alpha1.AgentRoleOrchestrator,
-			ServiceAccountName: "sa-orch",
-			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "alpha"},
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
+
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "alpha"},
 		},
 	}
 	worker := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			ServiceAccountName: "sa-worker",
-			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "beta"},
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "beta"},
 		},
 	}
 
@@ -164,17 +164,17 @@ func TestDefaultDeny_NoPolicies(t *testing.T) {
 	a1 := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			ServiceAccountName: "sa-a1",
-			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "alpha"},
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "alpha"},
 		},
 	}
 	a2 := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "a2", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			ServiceAccountName: "sa-a2",
-			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "alpha"},
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "alpha"},
 		},
 	}
 
@@ -189,8 +189,8 @@ func TestDefaultDeny_NoPolicies(t *testing.T) {
 	if len(problems) > 0 {
 		t.Fatalf("unexpected compile problems: %v", problems)
 	}
-	p1 := bundle.Principals["system:serviceaccount:default:sa-a1"]
-	p2 := bundle.Principals["system:serviceaccount:default:sa-a2"]
+	p1 := bundle.Principals["system:serviceaccount:default:"+AgentSAName("a1")]
+	p2 := bundle.Principals["system:serviceaccount:default:"+AgentSAName("a2")]
 	if dec := Decide(bundle.Rules, p1, p2, PolicyAction("send"), RequestContext{}); dec.Allow {
 		t.Fatalf("expected default-deny with no policies, got allow (matchedRule=%q)", dec.MatchedRule)
 	}
@@ -200,17 +200,17 @@ func TestTeamPolicy_A2ADisabled_DeniesSameTeamSend(t *testing.T) {
 	orch := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:               kubeadpv1alpha1.AgentRoleOrchestrator,
-			ServiceAccountName: "sa-orch",
-			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "alpha"},
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
+
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "alpha"},
 		},
 	}
 	worker := kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:               kubeadpv1alpha1.AgentRoleWorker,
-			ServiceAccountName: "sa-worker",
-			TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "alpha"},
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+
+			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "alpha"},
 		},
 	}
 	teamPol := kubeadpv1alpha1.A2APolicy{
@@ -222,11 +222,11 @@ func TestTeamPolicy_A2ADisabled_DeniesSameTeamSend(t *testing.T) {
 					Effect: kubeadpv1alpha1.A2APolicyEffectAllow,
 					From: &kubeadpv1alpha1.A2APrincipalSelector{
 						Team: "alpha",
-						Role: string(kubeadpv1alpha1.AgentRoleOrchestrator),
+						Role: string(kubeadpv1alpha1.AgentHostSessions),
 					},
 					To: &kubeadpv1alpha1.A2APrincipalSelector{
 						Team: "alpha",
-						Role: string(kubeadpv1alpha1.AgentRoleWorker),
+						Role: string(kubeadpv1alpha1.AgentHostJobs),
 					},
 					Actions: []kubeadpv1alpha1.A2APolicyAction{"jobs:start"},
 				},
@@ -245,8 +245,8 @@ func TestTeamPolicy_A2ADisabled_DeniesSameTeamSend(t *testing.T) {
 	if len(problems) > 0 {
 		t.Fatalf("unexpected compile problems: %v", problems)
 	}
-	pOrch := bundle.Principals["system:serviceaccount:default:sa-orch"]
-	pWorker := bundle.Principals["system:serviceaccount:default:sa-worker"]
+	pOrch := bundle.Principals["system:serviceaccount:default:"+AgentSAName("orch")]
+	pWorker := bundle.Principals["system:serviceaccount:default:"+AgentSAName("worker")]
 	if dec := Decide(bundle.Rules, pOrch, pWorker, PolicyAction("send"), RequestContext{}); dec.Allow {
 		t.Fatalf("expected same-team send to be denied when a2a is disabled, got allow (matchedRule=%q)", dec.MatchedRule)
 	}

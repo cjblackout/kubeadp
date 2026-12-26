@@ -52,6 +52,9 @@ type QuotaWindow struct {
 	RemainingPercent float64             `json:"remaining_percent"`
 	ResetsAt         string              `json:"resets_at,omitempty"`
 	ProviderStatus   QuotaProviderStatus `json:"provider_status,omitempty"`
+	// Stale is set by the worker when the window's reset time has already
+	// passed: the usage values describe a finished period.
+	Stale bool `json:"stale,omitempty"`
 }
 
 // QuotaSnapshot is one provider quota snapshot, per engine/account.
@@ -64,6 +67,9 @@ type QuotaSnapshot struct {
 	FetchedAt  string        `json:"fetched_at,omitempty"`
 	Note       string        `json:"note,omitempty"`
 	Windows    []QuotaWindow `json:"windows,omitempty"`
+	// Stale is set by the worker when the snapshot is older than the stale
+	// threshold or any of its windows has passed its reset time.
+	Stale bool `json:"stale,omitempty"`
 }
 
 // QuotaDecision is the worker's evaluation of the provider snapshot.

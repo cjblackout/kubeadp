@@ -28,9 +28,12 @@ kind: Agent
 metadata:
   name: persistent-agent
 spec:
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   port: 4096
   persistence:
     sessions:
@@ -79,7 +82,7 @@ The one marked `(default)` is used when `storageClassName` is omitted.
 **Workspace persistence** (`persistence.workspace`):
 - The controller replaces the workspace EmptyDir with a PVC named `{agent-name}-server-workspace`
 - Git-cloned repos, AI-modified files, and in-progress work survive pod restarts
-- git-init skips cloning when the repository already exists on the PVC
+- repo-sync skips cloning when the repository already exists on the PVC
 
 ### PVC Lifecycle
 
@@ -89,9 +92,85 @@ The one marked `(default)` is used when `storageClassName` is omitted.
 - To retain data after Agent deletion, configure the StorageClass with `reclaimPolicy: Retain`
 - PVC specs are immutable after creation; to change size or storage class, delete and recreate the Agent
 
+### Deletion behavior and per-volume `deletionPolicy`
+
+Each volume (`spec.persistence.sessions.deletionPolicy` and
+`spec.persistence.workspace.deletionPolicy`, on both `Agent` and `AgentTemplate`) controls
+whether its PVC is deleted with the Agent. The deprecated top-level
+`spec.persistence.deletionPolicy` remains valid as a fallback for any volume that does not set
+its own policy. The default is `Delete`:
+
+- `deletionPolicy: Delete` (default) — the PVC carries the Agent as its controller owner and
+  is garbage-collected when the Agent is deleted.
+- `deletionPolicy: Retain` — the PVC carries no owner reference and survives Agent deletion with
+  its data intact. When such an Agent is deleted, the controller emits a `VolumesRetained`
+  event naming the retained claims.
+
+Deleting an Agent also uses a controller finalizer to order the teardown: the server pod (and
+the worker inside it) is ended first, so running Jobs observe their worker disappear and
+converge through the normal Job state machine; the finalizer is released only once no pod of
+that Agent exists anymore (so the owner-reference garbage collection of the remaining owned
+ConfigMaps, Secrets and ServiceAccounts happens only after the pod is gone). An upper bound —
+the pod termination grace period plus 60 seconds — releases the finalizer with a warning event
+(`AgentDeletionDeadline`) even if a dead node keeps the pod around, so a crashed node can never
+block the Agent's deletion forever.
+
+#### The finalizer and operator uninstallation
+
+The deletion finalizer lives on the `Agent` objects in your cluster, not on the operator. If you
+uninstall the operator while Agents still exist, the finalizer remains on those Agents. Because
+no controller is running to execute the cleanup and remove it, later `kubectl delete` (or a
+reinstall-then-delete) of such an Agent will hang in `Terminating` until the finalizer is
+manually removed. Follow the standard ordering: **delete the Agents first, then uninstall the
+operator.** If you run into Agents stuck in `Terminating` after an uninstall, remove the
+`kubeadp.io/agent` finalizer by hand (for example with `kubectl patch agent <name> -p
+'{"metadata":{"finalizers":[]}}' --type=merge`), after confirming you understand that doing so
+skips the controller's teardown ordering.
+
+#### A new Agent of the same name takes over retained claims
+
+`persistence.deletionPolicy: Retain` leaves the PVCs in the namespace with their data but no
+owner reference. If you later create a new Agent with the same name, the controller adopts those
+retained claims for it: since they carry the Agent's labels (`app.kubernetes.io/instance` /
+`kubeadp.io/agent`), the operator makes the new Agent the owner (or, under Retain,
+keeps them owner-less) and reuses their storage — the previous Agent's session and workspace
+data is picked back up. Be aware that this also means a recreated Agent mounts the retained data
+of its predecessor of the same name.
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: keep-my-data
+spec:
+  workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  persistence:
+    deletionPolicy: Retain
+    sessions:
+      size: "1Gi"
+    workspace:
+      size: "10Gi"
+```
+
+### Keeping Volumes Small
+
+A local volume does not enforce its requested size, so a full volume can fill the disk of its node. The worker therefore cleans up by itself, shortly after its start and then every 6 hours:
+
+- finished jobs older than `spec.worker.gcMaxAgeDays` (default 14) with their logs, data and worktree, except jobs with uncommitted or unpushed work,
+- data and logs of jobs that no longer exist,
+- log files of the engines of the same age. Sign-in files, settings and conversations stay.
+
+`gcMaxAgeDays: 0` switches this off. `kubeadp-cli worker gc` runs the same cleanup at once.
+
+The worker measures both volumes every hour. `status.worker.storage` shows the used and the requested size and the use per engine, and the condition `StorageBounded` becomes `False` with a warning event when a volume holds more than it requested. The Agent page shows the same numbers.
+
 ### Limitations
 
-- When workspace persistence is enabled and git-init detects an existing repository, it skips cloning.
+- When workspace persistence is enabled and repo-sync detects an existing repository, it skips cloning.
   If the Agent's git ref changes, the existing checkout is not automatically updated.
 - Sessions and workspace can be configured independently (one, both, or neither)
 
@@ -110,7 +189,10 @@ metadata:
   name: suspendable-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   suspend: true    # scales deployment to 0
   persistence:
     sessions:
@@ -121,6 +203,22 @@ spec:
 - Set `suspend: false` to resume — queued jobs start automatically
 - API: `POST /api/v1/namespaces/{ns}/agents/{name}/suspend` and `.../resume`
 - Cannot suspend while jobs are running (API returns 409 Conflict)
+
+### Updates Wait for Running Jobs
+
+A changed image, resource setting, configuration or credential replaces the Agent's pod. While jobs run on an Agent the controller holds that update back, so they are not interrupted (even when the Agent also hosts sessions):
+
+- The Agent shows the condition `UpdatePending` (reason `JobsRunning`), and new Jobs stay `Queued` with reason `UpdatePending` so that the wait ends.
+- The update goes ahead when the last job has finished, or after `spec.updatePolicy.maxWait` (default `60m`; `0s` never waits). Jobs still running then are interrupted and continue in the new pod.
+- **Update Now** on the Agent page, `POST /api/v1/namespaces/{ns}/agents/{name}/update-now`, or the annotation `kubeadp.io/update-now` applies it at once.
+
+```yaml
+spec:
+  updatePolicy:
+    maxWait: "30m"
+```
+
+Suspend and resume, and pods that are not running, never wait.
 
 ### Standby (Automatic Suspend/Resume)
 
@@ -133,7 +231,10 @@ metadata:
   name: auto-scaling-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   standby:
     idleTimeout: "30m"    # auto-suspend after 30 minutes with no jobs
   persistence:

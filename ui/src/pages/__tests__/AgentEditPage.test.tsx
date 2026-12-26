@@ -7,31 +7,35 @@ import AgentEditPage from '../AgentEditPage';
 
 describe('AgentEditPage', () => {
   beforeEach(() => {
+    localStorage.clear();
     vi.restoreAllMocks();
   });
 
-  it('prefills fields, shows immutable fields read-only, and submits updateAgent', async () => {
+  it('prefills fields, shows immutable fields read-only, and saves only what changed', async () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'agent-1',
       namespace: 'default',
-      role: 'worker',
-      engine: 'opencode',
-      profile: 'Test profile',
-      workspaceDir: '/workspace',
-      webTerminal: { enabled: true },
-      contextsCount: 0,
+      hosts: ['jobs'],
+      generation: 3,
+      spec: {
+        hosts: ['jobs'],
+        teamRef: { name: 'default' },
+        projects: [{ name: 'web' }],
+        profile: 'Test profile',
+        workspaceDir: '/workspace',
+        worker: { launchTimeoutSecs: 90 },
+        quota: { provider: { enforcement: 'strict' } },
+        credentials: [{ name: 'git', secretRef: { name: 'git', key: 'token' }, env: 'GIT_TOKEN' }],
+      },
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
-    const updateSpy = vi.spyOn(api, 'updateAgent').mockResolvedValue({
+    const updateSpy = vi.spyOn(api, 'patchAgent').mockResolvedValue({
       name: 'agent-1',
       namespace: 'default',
-      role: 'worker',
-      contextsCount: 0,
+      hosts: ['jobs'],
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
@@ -45,32 +49,36 @@ describe('AgentEditPage', () => {
     );
 
     await waitFor(() => expect(screen.getByDisplayValue('Test profile')).toBeInTheDocument());
-    expect(screen.getByText(/Role is immutable after creation/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Jobs')).not.toBeDisabled();
+    expect(screen.getByLabelText('Sessions')).not.toBeDisabled();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
+    expect(screen.getByText('git/token')).toBeInTheDocument();
+    fireEvent.change(screen.getByDisplayValue('Test profile'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledWith('default', 'agent-1', expect.objectContaining({
-      name: 'agent-1',
-      role: 'worker',
-      webTerminal: { enabled: true },
-    })));
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith('default', 'agent-1', {
+        generation: 3,
+        spec: { profile: null },
+      }),
+    );
   });
 
   it('shows conflict message on 409', async () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'agent-1',
       namespace: 'default',
-      role: 'worker',
-      workspaceDir: '/workspace',
-      contextsCount: 0,
+      hosts: ['jobs'],
+      projects: [{ name: 'web' }],
+      spec: { hosts: ['jobs'], workspaceDir: '/workspace', projects: [{ name: 'web' }] },
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
     const err: any = new Error('conflict');
     err.status = 409;
-    vi.spyOn(api, 'updateAgent').mockRejectedValue(err);
+    vi.spyOn(api, 'patchAgent').mockRejectedValue(err);
 
     renderWithProviders(
       <Routes>
@@ -82,27 +90,28 @@ describe('AgentEditPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save Changes' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
-    await waitFor(() => expect(screen.getByText('The agent changed, reload')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/The agent was changed elsewhere/)).toBeInTheDocument());
   });
 
   it('shows section navigator, projects picker, and changes summary', async () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'agent-1',
       namespace: 'default',
-      role: 'worker',
-      engine: 'opencode',
-      profile: 'Initial profile',
-      projects: [{ name: 'default' }, { name: 'proj-a' }],
-      workspaceDir: '/workspace',
-      contextsCount: 0,
+      hosts: ['jobs'],
+      spec: {
+        hosts: ['jobs'],
+        engine: 'opencode',
+        profile: 'Initial profile',
+        projects: [{ name: 'web' }, { name: 'proj-a' }],
+        workspaceDir: '/workspace',
+      },
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
     vi.spyOn(api, 'listProjects').mockResolvedValue({
       projects: [
-        { name: 'default', namespace: 'default', createdAt: '2026-01-01T00:00:00Z' } as any,
+        { name: 'web', namespace: 'default', createdAt: '2026-01-01T00:00:00Z' } as any,
         { name: 'proj-a', namespace: 'default', createdAt: '2026-01-01T00:00:00Z' } as any,
       ],
     });

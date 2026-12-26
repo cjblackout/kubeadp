@@ -6,7 +6,7 @@ Complete technical reference for configuration, HTTP API endpoints, execution en
 
 ## 1. Architecture and Roles
 
-The `kubeadp-agent` system operates across three distinct operational contexts:
+The `kubeadp-agent` system operates in the following contexts. `kubeadp-agent run` starts the daemon of an agent; `KUBEADP_HOSTS` (`jobs`, `sessions`, default both) selects 1, 2 or both in one process:
 
 1. **Worker Daemon (`KUBEADP_ROLE=worker` or `kubeadp-agent worker`)**:
    Runs background agent jobs inside isolated Git worktrees. Manages job lifecycle, process supervision, output streaming via Server-Sent Events (SSE), SQLite state storage, and A2A interrupt-and-resume workflows.
@@ -71,7 +71,7 @@ Engines build their process launch parameters and dispatch lifecycle operations 
 - `has_session_transcript() -> bool`: Reports whether the engine uses session transcripts.
 - `supports_legacy_memory_file() -> bool`: Reports whether legacy `memory_file` fallback is supported when `instructions_file` is absent.
 - `frame_pty_message(payload) -> Vec<u8>`: Formats PTY input frames (e.g. NDJSON user line for antigravity; bracketed paste for Claude).
-- `materialize_instructions(home, workdir, global, per, log) -> bool`: Materialises instruction witness files into engine-specific locations (`~/.claude/CLAUDE.md` + `<workdir>/CLAUDE.md` vs `<home>/.gemini/config/AGENTS.md`).
+- `materialize_instructions(home, workdir, global, per, log) -> bool`: Materialises instruction witness files into engine-specific locations (`~/.claude/CLAUDE.md` + `<workdir>/CLAUDE.md`, `<home>/.gemini/config/AGENTS.md` + `<workdir>/GEMINI.md`, or `~/.config/opencode/AGENTS.md` + `<workdir>/AGENTS.md`).
 
 ### 2.3 Engine Selection Precedence
 
@@ -104,11 +104,11 @@ Endpoints are classified as `native`, `emulated`, or `unsupported`:
 | `interrupt` | Yes | Yes | Emulated | Emulated | Emulated | Halts active execution turn (emulated for all three after S2) |
 | `pause` | Yes | Yes | Emulated | Emulated | Emulated | Freezes/unfreezes execution state (per-run flag + queue) |
 | `fork` | Yes | Yes | Emulated | Emulated | Emulated | Copies worktree context to new run |
-| `compact` | Yes | Yes | Emulated | Emulated | Emulated | Summarize history and restart |
+| `compact` | Yes | Yes | Native | Native | Native | Summarize context and restart |
 | `revert` | Yes | Yes | Emulated | Emulated | Emulated | Restores worktree to checkpoint |
 | `todo` | Yes | Yes | Emulated | Emulated | Emulated | Returns structured task todo list |
 | `workspace.*` | Yes | Yes | Native | Native | Native | File inspection, diff, cat |
-| `a2a.send_message` | Yes | Yes | Emulated | Emulated | Emulated | Sends outbound A2A message (queued to `.engine-message-queue` on the job surface) |
+| `a2a.send_message` | Yes | Yes | Emulated | Emulated | Emulated | Sends outbound A2A message (queued in the state database on the job surface) |
 | `a2a.inject` | Yes | Yes | Native | Native | Native | Harness injects inbound A2A messages into the model context |
 | `permissions` | Yes | Yes | Unsupported | Unsupported | Unsupported | Returns `{"permissions": []}` (headless auto-approve); never a 501 |
 
@@ -130,11 +130,11 @@ Endpoints are classified as `native`, `emulated`, or `unsupported`:
 #### Emulation Mechanisms
 
 - **`interrupt`**: When an engine lacks native mid-turn cancellation, execution is terminated via process group signaling (SIGTERM escalated to SIGKILL). The underlying Git worktree checkpoint is preserved for continuation.
-- **`pause`**: Tracks pause state per run. Messages received while paused accumulate in an on-disk queue (`<workdir>/.engine-message-queue`) and are delivered on continuation.
-- **`compact`**: Extracts worktree diffs and interaction history into a continuation prompt, records a summary in `.engine-compact.json`, and launches a fresh run retaining the conversation identifier.
+- **`pause`**: Tracks pause state per run. Messages received while paused accumulate in the state database and are delivered on continuation.
+- **`compact`**: Each engine compacts natively. A job compaction resumes the run as a retry turn that issues the engine's own compaction command (`/compact` for claude and antigravity; the served `/compact` for opencode) with any instructions appended; a session compaction delivers `/compact` into the live session and confirms it by a new compaction boundary or checkpoint line behind the transcript cursor. A job that is still running, or a session mid-turn, is refused; a run with no conversation answers "nothing to compact". There is no emulated git-summary fallback.
 - **`fork`**: Allocates an independent run identifier and seeds its worktree from the source. A fork of a **job** (`POST /api/v1/jobs/{id}/fork`) creates a **real git worktree** for the fork on a new branch `agent-run/<id>` at the source worktree's HEAD and carries the source's uncommitted state over (modified, staged, deleted and untracked files), and writes a finished idle **job record** for it — `forked_from` = the source job id, no conversation, no parallel slot — so it is readable (diff, files, commit, review, log) via `GET /api/v1/jobs/{id}`; a retry with a prompt starts a fresh conversation whose first prompt is the source's compact summary followed by the new prompt, and `clean` removes the fork's worktree, branch and record. A source whose worktree is not a git worktree cannot be forked as a job (a clear error). The `/runs` fork stays a plain directory copy and a run only.
 - **`revert`**: Restores the worktree to the most recent turn checkpoint (`refs/engine-checkpoints/<run-id>`). Supplying an empty commit (`{"commit": ""}`) performs an *unrevert*, restoring discarded changes.
-- **`queue`**: Manages FIFO message queuing inside `.engine-message-queue` for engines without streaming input channels.
+- **`queue`**: Manages FIFO message queuing in the state database for engines without streaming input channels.
 
 ---
 
@@ -152,6 +152,8 @@ Runtime environment capabilities are auto-detected by `kubeadp-agent sandbox-pro
 | `kata` | Kata Containers | Landlock ABI >= 6 (signal and abstract Unix socket scoping), process tree supervision via `PR_SET_CHILD_SUBREAPER`, private tmpfs on `/dev/shm` (best effort: without unprivileged user namespaces the session still starts and `/dev/shm` stays read-only). | Fails closed (exit 125) if Landlock ABI < 6 or setup fails. |
 | `runc` | Standard Linux container | Single-primitive enforcement: Fresh procfs in user namespace if supported; otherwise Landlock ruleset with subreaper supervision. | Fails closed (exit 125) if neither mechanism is supported. |
 | `trusted` | Unsandboxed (`"sandbox": false`) | Inherits host environment without confinement. | Only allowed when explicitly configured for trusted sessions. |
+
+On every backend a system call filter, an empty capability bounding set and limits on processes and open files are applied right before the program starts (`SPEC.md` §6.2).
 
 ### 3.2 Network Modes (`net`)
 
@@ -171,8 +173,10 @@ Every sandboxed policy automatically applies access restrictions to host credent
 - **Operator Token File (`KUBEADP_API_TOKEN_FILE`)**: Hidden via mount overmounting. Sandboxed processes cannot inspect host API bearer tokens.
 - **Jobset Root Key File (`KUBEADP_JOBSET_ROOT_KEY_FILE`)**: Hidden via mount overmounting. Derived secrets are supplied exclusively via private file descriptors.
 - **Antigravity Home Directory Override (`KUBEADP_ANTIGRAVITY_HOME`)**: Overrides `Config::antigravity_home` (directory holding antigravity's state and SQLite conversation store at `.gemini/antigravity-cli/conversations`) for conversation recovery and testing. Allowed across the sandbox via `KUBEADP_*`.
-- **Sandbox Home Directory Override (`KUBEADP_SANDBOX_HOME`)**: Overrides `Config::sandbox_home` (default `/home/agent`) granted `shared_rw` in sandboxed worker jobs.
+- **Sandbox Home Directory Override (`KUBEADP_SANDBOX_HOME`)**: Overrides `Config::sandbox_home` (default `/home/agent`), the agent's home that every run's home is prepared from (Run Home below).
+- **Run Home**: Every sandboxed job and session works in a `HOME` of its own — `<state_root>/job-data/<job_id>/home` for a job, `<state_root>/session-data/<session>/home` for a session — separate from the agent's home and from the homes of the other runs; nothing a run leaves there reaches the agent or another run. At every start (no process of the run alive) it is prepared from the agent's home: the small configuration files are copied in, the known engine and tool folders are linked read-only, and a few folders every run writes are symlinked to the agent home and stay writable for all runs (the session transcripts and state the agent reads to continue and retry a session, plus the download and build caches). The engine sign-in files are handed out with the home and renewed by the engine; a renewed copy goes back to the agent home. A job's home is kept for its retries and removed with its data; a session's home is kept for its restarts and removed with the session; a session that sets `HOME` in its environment works in that directory instead of a run home.
 - **Per-Job XDG Data Directories**: Each sandboxed job receives its own `<state_root>/job-data/<job_id>/{data,state,cache}` directory (mode `0700`) via `XDG_DATA_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` (passed through the sandbox env filter without using `KUBEADP_SANDBOX_ENV_ALLOW`). `<state_root>/job-data` is hidden from other jobs, and only the job's own directory is granted `rw`. For `opencode`, `auth.json` and `mcp-auth.json` are copied (mode `0600`) from `KUBEADP_SANDBOX_HOME/.local/share/opencode/` at spawn; `clean` and `gc` remove the directory once the job is no longer running.
+- **Engine Programs of the Agent**: The agent starts engine programs itself for model lists, sign-in, quota, readiness and plugin installation, and tools for their version. They load configuration from the home that runs can write to, so they start in the sandbox too: writable home, no workspace, no tokens. The policies are `<state_root>/logs/program-<hash>.policy.json`.
 - **Secret Channel**: Temporary credentials pass into the sandbox via an inherited file descriptor (`secret.fd`), written to a mode `0400` private file inside the agent's private temporary directory.
 
 #### Writable paths nested under read-only paths (gVisor)
@@ -197,7 +201,6 @@ Orchestrator sessions running under sandbox isolation can receive scoped access 
 
 | Grant Key | Type | Description |
 |---|---|---|
-| `serviceaccount` | boolean | Grants read-only access to `/var/run/secrets/kubernetes.io`. Write access is unconditionally denied. |
 | `ro_paths` | array of strings | Absolute paths granted read-only. Entries may be directories (the grant covers their contents recursively) or single regular files. Must not be `/`, `/proc`, `/dev`, contain `..`, or be empty. |
 | `rw_paths` | array of strings | Absolute paths granted read-write; same shape rules as `ro_paths`. A missing entry is created as a directory at launch; an entry that already exists as a regular file is a valid single-file grant and is kept as-is. |
 | `env` | array of strings | Allowed environment variables. Supports exact names or trailing wildcards (e.g., `EXAMPLE_*`). |
@@ -385,6 +388,57 @@ queued -> injection at the next boundary of any available channel (the hook
 - **Claude Code**: the supervisor merges the A2A hooks into the session settings (`~/.claude/settings.json`, `orchestrate/claude_config.rs`): `PostToolUse`, `UserPromptSubmit` and `Stop` entries pointing at `<abs> a2a-hook <event>`, keeping every existing hook entry and setting (idempotent: when all three are present the file is not rewritten).
 - **Residual risk of the antigravity hook channel (accepted)**: on antigravity the untrusted message reaches the model as a `systemMessage` (`injectSteps` system message printed by the `a2a-hook` invocations; Claude Code instead delivers the same text as `hookSpecificOutput.additionalContext`, a lower-authority context injection). The text is framed as untrusted data from the sender whose A2A connection was verified (the sender identity itself is only claimed), length-capped (`MAX_INJECT_BYTES`, 16 KiB per boundary) and control-character-stripped before framing. This residual risk — a system-role message carrying untrusted content — is accepted because antigravity has no other hook output: it parses the stdout of every hook invocation and offers no additionalContext-equivalent channel, so the verified plugin's `injectSteps` system message is the only way to reach the model from a hook. The user-visible echo (3.7) does not add to this: it is a TOP-LEVEL `systemMessage` to the TRANSCRIPT (Claude Code only, the same universal top-level field Claude Code shows for any hook; never extra model input), and the echoed content is capped and sanitized.
 
+### 4.7 Server-routed messaging (operator-authoritative transport)
+
+The **server-routed** transport is the operator-authoritative path for
+cross-agent messaging (the pod-to-pod mesh of §4.1-§4.6 was removed): it puts
+the kubeadp server (the operator control plane) in the middle as the central
+authority: a run never calls another run and never carries another peer's
+credential. The agent-side transport is implemented in this repository; the
+server-side authority and delivery are the companion Go implementation. See
+SPEC.md §7.17 for the normative description; the pieces described here are the
+agent side.
+
+- **Sending over the delivery socket**: a job or session talks to its own
+  hosting agent over the per-run Unix delivery socket
+  (`KUBEADP_A2A_LOCAL_SOCKET`, `core/a2a/delivery_sock.rs` + `local_api.rs`).
+  In addition to the receive methods `peek`/`claim`/`drain`/`ack`, the socket
+  carries JSON `send`/`reply`/`list` requests. The run names a recipient but
+  never a sender: the host fills the sender from the socket owner and **ignores
+  any client-supplied `from`**, so a run cannot send "as" another principal.
+  Errors reach the tool with stable codes (`policy_denied`, `unknown_target`,
+  `duplicate`, `too_large`, `rate_limited`, `target_unreachable`,
+  `server_unreachable`). If the socket has no outbound sink (no operator
+  configured) a send fails closed instead of pretending to succeed.
+- **Host outbound** (`core/a2a/outbound.rs`, `OutboundSender`): the hosting
+  agent POSTs the message to
+  `{KUBEADP_A2A_OPERATOR_URL}/api/v1/a2a/v1/messages` with the agent's **own**
+  bearer token (`KUBEADP_A2A_SA_TOKEN_FILE`, else the pod SA token). The body
+  is `{messageId, from{kind: session|job, name}, to{namespace, agent, kind,
+  name}, contextId, text, hop}` — no peer URL, whisper mesh token or peer list
+  is used. Non-2xx responses map to the stable codes above; a transport failure
+  reports `server_unreachable`.
+- **Discovery** (`list`): reads the operator directory
+  (`GET /api/v1/a2a/v1/directory`) and returns one compact, sorted line per
+  reachable agent, session and running job (`agent <ns>/<name>`,
+  `session <ns>/<name>`, `job <ns>/<name>`).
+- **Receiving** (`POST /api/v1/a2a/deliver` on the worker API): the kubeadp
+  server delivers a recipient-side message by POSTing to
+  `/api/v1/a2a/deliver` on the **receiving agent's** worker API, using that
+  agent's own operator credential (the route is mounted behind the agent's
+  `BearerAuthLayer`). The handler enqueues the message into the addressed
+  run's durable inbox through the same `JobMessageSink` path as the delivery
+  ladder
+  (shared escalation ladder, §4.6.1) with the **server-stamped sender**; a
+  repeated `messageId` is idempotent and an unknown job answers
+  `{code:"unknown_target"}` (404). The worker advertises the `a2a.deliver`
+  feature in its capability set.
+
+Exactly-once delivery, framing-as-untrusted-data, the hop limit and the
+injection ladder are shared with the (now-removed) mesh path. The pod-to-pod
+mesh of §4.1-§4.6 no longer ships; the operator-authoritative transport above
+is the only cross-agent path (SPEC.md §7.17).
+
 ---
 
 ## 5. HTTP API Reference (`/api/v1`)
@@ -416,7 +470,7 @@ All `/api/v1` endpoints require a bearer token matching `KUBEADP_API_TOKEN_FILE`
   - Status codes: `400` invalid request or unknown engine, `501` unsupported engine operation.
 - `GET /api/v1/jobs`: Lists jobs. Supports filtering via `?project=<name>`, `?status=<status>` (repeatable, comma allowed) and `?engine=<name>` (`antigravity`/`claude`; unknown → 400). The table includes an `ENGINE` column between `ACTIVITY` and `PROMPT` (legacy rows show `antigravity`).
 - `GET /api/v1/jobs/{job_id}`: Retrieves complete job status and metadata.
-- `GET /api/v1/jobs/{job_id}/log?offset=0`: Streams raw log bytes starting from the given byte offset. Returns `Agent-Run-Log-Offset` header.
+- `GET /api/v1/jobs/{job_id}/log?offset=0&limit=`: Streams raw log bytes starting from the given byte offset. Returns `Agent-Run-Log-Offset` header (offset of the next read) and `Agent-Run-Log-Has-More` header (`true`/`false`). `limit=` bounds the returned portion in bytes (at most 4 MiB), cut at a full line.
 - `GET /api/v1/jobs/{job_id}/events`: Streams Server-Sent Events (SSE) representing execution updates.
 - `GET /api/v1/jobs/{job_id}/diff?stat=false`: Returns Git diff of changes made in the job worktree.
 - `GET /api/v1/jobs/{job_id}/result`: Retrieves the final job execution result payload.
@@ -428,6 +482,8 @@ All `/api/v1` endpoints require a bearer token matching `KUBEADP_API_TOKEN_FILE`
 - `POST /api/v1/jobs/wait`: Long-polls until target jobs reach a terminal status.
 
 Job statuses: `running`, `done`, `failed`, `self-terminated`, `killed`, `incomplete`, `quota-exhausted`. `done`, `failed`, `self-terminated`, `killed`, `incomplete`, and `quota-exhausted` are terminal.
+
+**CLI deletion confirmation.** The `kubeadp-cli` deletion verbs (`clean`, `discard`, `gc` without `--dry-run`, `session delete`, `session unshare`) and `session share --allow-typing` confirm before acting. The confirmation only appears when **both** stdin and stderr are terminals: the CLI prints `{question} [y/N]` to **stderr** and defaults to **no** — a blank or non-`y` answer changes nothing and exits non-zero. When either stream is not a terminal (scripts, agents, CI), no question is asked and the command proceeds exactly as before. The global `--yes`/`-y` flag skips the question regardless of terminal state.
 
 | Job status | A2A `TaskState` |
 |---|---|
@@ -441,7 +497,7 @@ Job statuses: `running`, `done`, `failed`, `self-terminated`, `killed`, `incompl
 - `GET /api/v1/capabilities`: Returns capability tables across all registered engines.
 - `POST /api/v1/runs/{run_id}/interrupt`: Interrupts execution of an active run.
 - `POST /api/v1/runs/{run_id}/pause`: Pauses (`{"paused": true}`) or resumes (`{"paused": false}`) a run.
-- `POST /api/v1/runs/{run_id}/compact`: Compresses execution context into a summary continuation prompt.
+- `POST /api/v1/runs/{run_id}/compact`: Issues the engine's native compaction (a `/compact` retry turn for a job, `/compact` into the live session for a session).
 - `POST /api/v1/runs/{run_id}/fork`: Clones an existing run into a new run instance.
 - `POST /api/v1/runs/{run_id}/revert`: Reverts worktree state to checkpoint commit (`{"commit": "..."}`).
 - `GET /api/v1/runs/{run_id}/todo`: Returns structured todo list extracted from execution events.
@@ -486,7 +542,6 @@ Global options:
 | `heartbeat_interval_secs` | `2.0` | Heartbeat write interval. |
 | `stale_heartbeat_secs` | `15.0` | Age after which the heartbeat is considered stale by the `status` probe. |
 | `shutdown_grace_secs` | `5.0` | Grace period before SIGKILL on supervisor shutdown. |
-| `claude_config_dir` | `$HOME/.claude` | Base Claude configuration directory. |
 | `default_sandbox` | unset (`true`) | The `sandbox` setting for GENERATED sessions (the legacy default session and the `CLAUDE_WORKSPACES` workspace sessions). The `CLAUDE_SANDBOX` environment variable wins over this key; file-defined sessions always use their own `sandbox` key. |
 
 Per-session backoff, retry, and supervision options:
@@ -525,7 +580,6 @@ Beyond the file-defined sessions, the supervisor generates sessions from the env
 
 A generated session runs the engine binary found on the supervisor's `PATH` in the workspace directory with the generated UUIDv5 session id (`kubeadp-<name>` namespace) and the built-in generated defaults (`readiness_poll_secs` 30.0, `max_crashes` 0 = unlimited, base backoff 2.0). Its `sandbox` setting comes from the supervisor config's `default_sandbox` (default `true`), which the `CLAUDE_SANDBOX` environment variable overrides; file-defined sessions always use their own `sandbox` key. A generated sandboxed session only gets its workspace directory granted read-write, so a binary outside the granted paths (a repo checkout or `/tmp`) cannot be executed by it — set `default_sandbox: false` in the supervisor config or `CLAUDE_SANDBOX=0` in the environment for test harnesses and trusted hosts.
 
-`CLAUDE_LEGACY_SESSION_PREFIX` (config key `[orchestrator] legacy_session_prefix`, Agent CRD `spec.orchestrator.supervisor.legacySessionPrefix`) names the session prefix generated workspaces used before the current derivation. When unset, every workspace derives its session id from `kubeadp-<name>` and its remote name from `remote_prefix`. When set, a workspace that has stored transcripts (`$HOME/.claude/projects/<workdir-slug>/<legacy-id>.jsonl`) or state (a `<legacy-id>.json` marker next to the state file) under the legacy prefix keeps its old session id and its legacy remote prefix, so its sessions resume where they left off; workspaces without stored state use the current derivation. **Upgrade step:** deployments with workspace sessions created before this change must set `legacy_session_prefix` once (e.g. `spec.orchestrator.supervisor.legacySessionPrefix` in the Agent) so the pre-existing sessions keep their session ids and remote names.
 
 ### 5.5.2 Instruction-file hierarchy
 
@@ -551,7 +605,9 @@ global → per-session/project appended last):
 - **claude**: global → `~/.claude/CLAUDE.md`; per-session → `CLAUDE.md` in the
   run's workdir, git-excluded via `.git/info/exclude` (a tracked `CLAUDE.md`
   is never touched).
-- **antigravity**: `~/.gemini/config/AGENTS.md`.
+- **antigravity**: global → `~/.gemini/config/AGENTS.md`; per-session/project →
+  `GEMINI.md` in the run's workdir, git-excluded via `.git/info/exclude` (a
+  tracked `GEMINI.md` is never touched).
 
 The agent writes only a **managed block** delimited by the marker lines
 `<!-- kubeadp-agent instructions: begin -->` … `<!-- kubeadp-agent
@@ -614,7 +670,7 @@ Top-level keys:
 | `token_env` | none | Name of the environment variable holding the git token. |
 | `token_file` | none | Path to a file whose trimmed content is the git token (re-read every cycle for rotation). |
 | `username_env` | none (`git-sync`) | Name of the environment variable holding the git username (optional; unset or empty falls back to `git-sync`). |
-| `max_failures` | `0` | Consecutive per-repo failures before `--loop` aborts (`0` = any failure exits, negative = retry forever). |
+| `max_failures` | `0` | Consecutive per-repo failures before `--loop` aborts: `0` (default) and negative = never give up (a failing repository is retried with capped exponential backoff: 30 s, doubling, never longer than its period); a positive `N` aborts after `N` consecutive failures of one repository. |
 
 Per-repository keys:
 
@@ -638,6 +694,8 @@ Secrets are never inline: the token comes only from `token_env` or `token_file`,
 
 ### 6.3 Synchronization Cycle
 
+Git runs with hooks, fsmonitor and the `ext` transport disabled, with a private `HOME` (the credential cache lies there) and without the tokens in its environment. Before every cycle repo-sync writes the complete `.git/config` of the repository when it differs and removes `info/attributes`, `commondir` and `config.worktree`; a `.git` that is no directory is set up again. Changes made there by hand do not last.
+
 Each synchronization cycle executes the following steps under a per-repository file lock (`<root>/.repo-sync.lock`):
 1. Verifies the bare repository at `<root>`.
 2. Fetches the configured `ref` from remote origin into `<root>`.
@@ -652,8 +710,8 @@ A crash or failure at any step leaves `link` pointing at a complete previous che
 
 | Mode | Failure handling |
 |---|---|
-| `--once` | One cycle over every repository; the first failure exits `1`. |
-| `--loop` | A failed repository is retried at its next period. Consecutive failures are counted per repository; the loop aborts when a repository reaches `max_failures` (`0` = any failure exits, negative = retry forever). |
+| `--once` | One cycle over every repository; the first failure exits `1` (this is the init container, so an initial clone at pod start fails visibly). |
+| `--loop` | A failed repository is retried with capped exponential backoff (30 s, doubling per consecutive failure, never longer than the repository's normal period); a success resets the backoff to the normal period. One broken repository never delays the others. Consecutive failures are counted per repository; the loop only aborts (non-zero exit) when `max_failures` is positive and a repository reaches it — `0` (the default) and negative values never give up, so a single transient failure never takes the sidecar down. |
 
 Network and authentication failures are logged without secrets and never delete the current checkout. Each cycle prints one status line on stderr: `repo-sync <name>: <old sha> -> <new sha> (<ms>)`.
 
@@ -689,11 +747,11 @@ When a launcher exits `125` for a supervised session, the supervisor records the
 
 If repository checkout updates detach worktree references, Git commands inside the worktree fail. Resolve via the CLI:
 ```bash
-kubeadp-cli worker --remote http://<worker-api>:8002 repair <job-id>
+kubeadp-cli agent repair <agent> --all
 ```
 To sweep and repair all orphaned worktrees across the host:
 ```bash
-kubeadp-cli worker --remote http://<worker-api>:8002 repair --all
+kubeadp-cli agent repair <agent> --all
 ```
 
 ---
@@ -769,3 +827,57 @@ Environment knobs:
 - `KEEP=1`: Retains temporary workspace, database, and log files upon exit.
 - `ONLY`: Space-separated list of test IDs to run in the CLI suite (e.g. `ONLY="T02 T07"`).
 
+
+## Hindsight memory
+
+Hindsight memory keeps the agent's prior work available across runs. The worker talks to the
+Hindsight HTTP API directly over the crate's HTTP client (no `hindsight` CLI program is needed);
+the base URL comes from `hindsight_url`/`AGENT_RUN_HINDSIGHT_URL` and defaults to
+`http://hindsight-api.default.svc.cluster.local:8888`. An API key, when set, is sent as an
+`Authorization` header. A bank that answers 404 on recall simply means "no memories".
+
+### What a job saves
+
+One document per job, whose document id is the job id (so a retry replaces it). It holds the task
+text (recalled blocks stripped, binding rules truncated to 2000 characters), the final response (up to
+8000 characters), the result status, branch and changed files. Context carries project, repository,
+agent and engine; tags carry project, agent, `job` and, for a failed job, `failed` with the reason.
+Killed jobs save nothing. Secrets are redacted and recalled blocks stripped before anything is sent.
+
+Saves are queued durably at `<state_root>/hindsight/retain_queue.json` and drained at up to 10
+requests per minute, on worker start, every minute, and when a job or session ends. A save refused
+with a 4xx status (except 408/429) is set aside with its reason and does not block the others; 5xx,
+408 and 429 are retried. Items queued by older versions are rebuilt from their stored job where one
+still exists before being sent.
+
+### Interactive session memory
+
+Sessions (all engines: Claude Code, OpenCode, Antigravity) never recall Hindsight memory for
+themselves. At the start of a turn they only record the real user text, and at the end of a turn
+they save the real user text plus the final assistant text. Saving is on by default once the
+session has Hindsight memory switched on, and `turnSync: false` turns it off. At most one document
+per session is saved every 10 minutes (document id `<session>:<segment>`), and the open segment is
+replaced rather than multiplied; it is also saved on compaction, stop and session end. Messages
+from other agents (A2A) are never treated as user text and a turn made only of such a message
+neither records nor saves a turn.
+
+All three engines share one bounded record path and one save path (`core::a2a::hindsight_hook`):
+- **Claude Code**: `UserPromptSubmit` records the real user prompt and `Stop` saves the final assistant message.
+- **OpenCode**: the harness plugin's `context` hook ignores child sub-agent sessions (`parentID` set via `ctx.session.get`, cached per session), invokes `a2a-hook turn-start` once per real user message on the root session (skipping synthetic messages with `metadata.source === "a2a"` and framed A2A messages) to record it; `experimental.idle` reads the final assistant answer via `ctx.session.context({ sessionID })` and invokes `a2a-hook turn-end` when the root session turn had a real user message.
+- **Antigravity**: `a2a-hook pre-invocation` reads the latest real `USER_EXPLICIT`/`USER_INPUT` prompt (`<USER_REQUEST>`) from the conversation's `transcript.jsonl` under `$HOME/.gemini/antigravity-cli/brain/` (named only by the hook payload or `KUBEADP_CONVERSATION_ID`, never by newest file) and records it once per `agy:<conv_id>:step:<step_index>`; `a2a-hook stop` saves the final `MODEL`/`PLANNER_RESPONSE` text (or `last_assistant_message` when supplied) once per conversation step.
+
+Recalled `<recalled-context>` blocks are stripped before recording or saving so recalled text is never saved again as user text. The open memory segment rolls over into a new one when its content would exceed 64 KiB, keeping a long session's memory bounded.
+
+Memory saving is on by default once the session has a bank and Hindsight enabled, and can be switched
+off with `hindsight.enabled`/`turnSync`; `autoRetain` controls saving on end. Jobs, by contrast,
+still recall memory at the start and on retry.
+
+### Status
+
+The worker's `/api/v1/info` reports a `hindsight_memory` section with the targeted bank, the last
+successful save time, the number of items waiting to be sent and the last error. The operator
+mirrors these into the Agent status and raises a `MemoryReady` condition that turns `False` with
+reason `SavesFailing` when saves have been failing for more than 10 minutes. The same `hindsight_memory`
+view (bank, last successful save, items waiting, last error) plus the resolved bank and its source is
+also reported on the Job and AgentSession statuses. A session's bank resolves from its own project,
+not the agent's first project.

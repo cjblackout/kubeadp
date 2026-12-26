@@ -26,7 +26,7 @@ const (
 	SessionSAPrefix = "kubeadp-session-"
 	// JobSAPrefix is the ServiceAccount / bound Secret name prefix for Jobs.
 	JobSAPrefix = "kubeadp-job-"
-	// AgentSAPrefix is the ServiceAccount name prefix for Agents when not explicitly set.
+	// AgentSAPrefix is the ServiceAccount name prefix for the operator-managed per-Agent accounts.
 	AgentSAPrefix = "kubeadp-agent-"
 	// LabelLineage marks a principal (Job or AgentSession) as a member of
 	// an operator-attested A2A lineage rooted at the given UID.

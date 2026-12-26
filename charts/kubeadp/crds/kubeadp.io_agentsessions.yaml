@@ -67,6 +67,104 @@ spec:
               rewrites the supervisor configuration, which the supervisor reads at start,
               so the orchestrator pod restarts.
             properties:
+              acceptTerms:
+                default: true
+                description: |-
+                  AcceptTerms accepts the terms of service of the engine for this session.
+                  With false, an Antigravity session does not start (condition EngineSetupRequired
+                  of the Agent). Jobs always accept the terms of their engine.
+                type: boolean
+              access:
+                description: |-
+                  Access declares the Kubernetes access granted to this session's own
+                  ServiceAccount. The session's Agent access is not inherited.
+                properties:
+                  roles:
+                    description: Roles binds existing Roles or ClusterRoles to the
+                      run's ServiceAccount.
+                    items:
+                      description: |-
+                        AccessRole references an existing Role or ClusterRole whose permissions are
+                        granted to the run's ServiceAccount.
+                      properties:
+                        kind:
+                          description: 'Kind is the role kind: Role or ClusterRole.'
+                          enum:
+                          - Role
+                          - ClusterRole
+                          type: string
+                        name:
+                          description: Name is the name of the Role or ClusterRole.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        namespace:
+                          description: |-
+                            Namespace is required for a Role. For a ClusterRole it may be set to bind
+                            the ClusterRole in that namespace only; when empty the ClusterRole is
+                            bound cluster-wide.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      type: object
+                    maxItems: 12
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  rules:
+                    description: |-
+                      Rules declares own permissions rendered as a Role (with namespace) or
+                      ClusterRole (without) owned by this object and bound to its
+                      ServiceAccount.
+                    items:
+                      description: |-
+                        AccessRule declares one own permission granted to the run's ServiceAccount.
+                        When Namespace is set the operator creates a Role there; without it the
+                        operator creates a ClusterRole. Either way the created role is owned by this
+                        object and bound to its ServiceAccount only.
+                      properties:
+                        apiGroups:
+                          description: |-
+                            APIGroups lists the API groups the rule applies to. Empty means the core
+                            group. "*" matches all groups.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        namespace:
+                          description: |-
+                            Namespace is the namespace for a namespaced Role. When empty the rule is
+                            rendered as a ClusterRole.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        resourceNames:
+                          description: |-
+                            ResourceNames restricts the rule to the named resource instances. Empty
+                            matches all names.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        resources:
+                          description: Resources lists the resources the rule applies
+                            to. "*" matches all.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        verbs:
+                          description: Verbs lists the verbs the rule permits.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                      type: object
+                    maxItems: 12
+                    type: array
+                type: object
               agentRef:
                 description: AgentRef specifies the orchestrator Agent running the
                   session.
@@ -83,19 +181,411 @@ spec:
               claudeArgs:
                 description: |-
                   ClaudeArgs are the engine arguments. Default:
-                  --dangerously-skip-permissions --remote-control <remoteName>.
+                  --dangerously-skip-permissions. Remote control is rendered separately
+                  (see RemoteControl); the engine adds its own option.
                 items:
                   maxLength: 512
                   type: string
                 maxItems: 32
                 type: array
                 x-kubernetes-list-type: atomic
+              contexts:
+                description: Contexts provides additional context for this session.
+                items:
+                  description: |-
+                    ContextItem defines context with content and mount path.
+                    Used directly in Job/Agent specs to provide additional context for job execution.
+                  properties:
+                    configMap:
+                      description: ConfigMap context (required when Type == "ConfigMap")
+                      properties:
+                        key:
+                          description: |-
+                            Key specifies a single key to mount as a file.
+                            If not specified, all keys are mounted as files in the directory.
+                          type: string
+                        name:
+                          description: Name of the ConfigMap
+                          type: string
+                        optional:
+                          description: Optional specifies whether the ConfigMap must
+                            exist.
+                          type: boolean
+                      required:
+                      - name
+                      type: object
+                    description:
+                      description: |-
+                        Description provides human-readable documentation for this context.
+                        This is purely for documentation purposes and does not affect behavior.
+                        Useful for explaining why a context is included or what it provides.
+                      type: string
+                    fileMode:
+                      description: |-
+                        FileMode is the file permission mode for the mounted file (e.g., 0755 for executable scripts).
+                        Only applicable when MountPath is specified.
+                        If not specified, defaults to 0644.
+                      format: int32
+                      type: integer
+                    git:
+                      description: Git context (required when Type == "Git")
+                      properties:
+                        depth:
+                          default: 1
+                          description: |-
+                            Depth specifies the clone depth for shallow cloning.
+                            1 means shallow clone (fastest), 0 means full clone.
+                            Defaults to 1 for efficiency.
+                          type: integer
+                        path:
+                          description: |-
+                            Path is the path within the repository to mount.
+                            Can be a file or directory. If empty, the entire repository is mounted.
+
+                            Note on .git directory:
+                              - If Path is empty (entire repo): The mounted directory WILL contain .git/
+                              - If Path is specified (subdirectory): The mounted directory will NOT contain .git/
+
+                            Example: ".claude/", "docs/guide.md"
+                          type: string
+                        recurseSubmodules:
+                          description: |-
+                            RecurseSubmodules enables recursive cloning of Git submodules.
+                            If true, submodules are initialized and cloned along with the repository.
+                            Defaults to false (submodules are not cloned).
+                          type: boolean
+                        ref:
+                          default: HEAD
+                          description: |-
+                            Ref is the Git reference (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                          type: string
+                        repository:
+                          description: |-
+                            Repository is the Git repository URL.
+                            Example: "https://github.com/org/contexts"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
+                          type: string
+                        secretRef:
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                          properties:
+                            name:
+                              description: Name of the Secret containing Git credentials.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        sync:
+                          description: |-
+                            Sync configures automatic synchronization of the Git repository.
+                            Only effective for Agent contexts (ignored for Job contexts).
+                            When enabled, the repository content is kept up-to-date with the remote.
+                          properties:
+                            enabled:
+                              description: |-
+                                Enabled enables periodic sync of the Git repository.
+                                When true, the repo-sync sidecar keeps the Git content up to date; without
+                                it the repository is refreshed once a day.
+                              type: boolean
+                            interval:
+                              description: |-
+                                Interval is the polling interval for checking remote changes.
+                                Default: "5m"; the minimum is 30s.
+                              pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                              type: string
+                            policy:
+                              default: HotReload
+                              description: |-
+                                Policy determines how changes are applied.
+                                HotReload (default): the repo-sync sidecar pulls changes in-place, no Pod restart.
+                                Rollout is accepted for compatibility and behaves like HotReload.
+                              enum:
+                              - HotReload
+                              - Rollout
+                              type: string
+                          type: object
+                      required:
+                      - repository
+                      type: object
+                    mountPath:
+                      description: |-
+                        MountPath specifies where the content of this context is placed.
+
+                        On an Agent, a relative path is below the workspaceDir of the Agent and an absolute path is
+                        used as it is. On a Job, the path is below the worktree of the job.
+
+                        If not specified, the content is added to the instructions of the engine with XML tags. A
+                        Runtime context has no path.
+                      type: string
+                    name:
+                      description: |-
+                        Name is an optional identifier for this context.
+                        Used for:
+                          - Logging and debugging (clearer error messages)
+                          - XML tag generation (contexts without a mountPath)
+                          - Context deduplication (same-named contexts can override each other)
+                        If not specified, a default name is generated based on the context type and index.
+                      type: string
+                    runtime:
+                      description: |-
+                        Runtime context (optional when Type == "Runtime")
+                        Enables kubeadp platform awareness. The controller injects a system prompt
+                        that explains the runtime environment to the agent.
+                      type: object
+                    skill:
+                      description: |-
+                        Skill context (required when Type == "Skill")
+                        References a Git repository containing SKILL.md files.
+                      properties:
+                        depth:
+                          default: 1
+                          description: |-
+                            Depth specifies the clone depth for shallow cloning.
+                            1 means shallow clone (fastest, default), 0 means full clone.
+                          type: integer
+                        names:
+                          description: |-
+                            Names selects specific skill directories under Path.
+                            Each name corresponds to a skill folder name containing SKILL.md.
+                            If omitted, ALL skills found under Path are included.
+                            Each name must be a simple directory name (no path separators or ".." allowed).
+
+                            Example: ["frontend-design", "webapp-testing"] selects only those two skills
+                            from the repository, ignoring all others.
+                          items:
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: set
+                        path:
+                          description: |-
+                            Path is the base directory within the repository where skills are located.
+                            For example, "skills/" for the anthropics/skills repo structure,
+                            or "engineering/" for domain-organized repos.
+                            If omitted, the repository root is used as the base directory.
+                          type: string
+                        recurseSubmodules:
+                          description: RecurseSubmodules enables recursive cloning
+                            of Git submodules.
+                          type: boolean
+                        ref:
+                          default: HEAD
+                          description: |-
+                            Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                            Example: "main", "v2.0.0", "abc123"
+                          type: string
+                        repository:
+                          description: |-
+                            Repository is the Git repository URL.
+                            Supported protocols: https://, http://, git@ (SSH).
+                            Example: "https://github.com/anthropics/skills.git"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
+                          type: string
+                        secretRef:
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                            Reuses the same Secret format as context Git.
+                          properties:
+                            name:
+                              description: Name of the Secret containing Git credentials.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                      required:
+                      - repository
+                      type: object
+                    text:
+                      description: |-
+                        Text is the text content (required when Type == "Text").
+                        Contains text content defined directly in YAML.
+                      type: string
+                    type:
+                      description: 'Type of context source: Text, ConfigMap, Git,
+                        Runtime, Secret, or URL'
+                      enum:
+                      - Text
+                      - ConfigMap
+                      - Git
+                      - Runtime
+                      - URL
+                      - Skill
+                      type: string
+                    url:
+                      description: |-
+                        URL context (required when Type == "URL")
+                        Fetches content from a remote HTTP/HTTPS URL at job execution time.
+                      properties:
+                        headers:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Headers specifies HTTP headers to include in the request.
+                            Useful for authentication tokens or custom headers.
+                            Example: {"Authorization": "Bearer token123"}
+                          type: object
+                        insecureSkipTLSVerify:
+                          description: |-
+                            InsecureSkipTLSVerify skips TLS certificate verification.
+                            WARNING: This is insecure and should only be used for testing
+                            or with self-signed certificates in controlled environments.
+                          type: boolean
+                        secretRef:
+                          description: |-
+                            SecretRef references a Secret containing authentication credentials.
+                            The Secret can contain:
+                              - "token": Used as Bearer token in Authorization header
+                              - "username" + "password": Used for HTTP Basic authentication
+                            If both Headers["Authorization"] and SecretRef are specified,
+                            SecretRef takes precedence.
+                          properties:
+                            name:
+                              description: Name of the Secret containing authentication
+                                credentials.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        source:
+                          description: |-
+                            Source is the URL to fetch content from.
+                            Must be a valid HTTP or HTTPS URL.
+                            Credentials belong in secretRef, an address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^https?://[^/?#@]+([/?#].*)?$
+                          type: string
+                        timeout:
+                          default: 30
+                          description: |-
+                            Timeout specifies the request timeout in seconds.
+                            Defaults to 30 seconds if not specified.
+                          format: int32
+                          minimum: 1
+                          type: integer
+                      required:
+                      - source
+                      type: object
+                  required:
+                  - type
+                  type: object
+                  x-kubernetes-validations:
+                  - message: text is required when type is Text
+                    rule: self.type != 'Text' || has(self.text)
+                  - message: configMap is required when type is ConfigMap
+                    rule: self.type != 'ConfigMap' || has(self.configMap)
+                  - message: git is required when type is Git
+                    rule: self.type != 'Git' || has(self.git)
+                  - message: url is required when type is URL
+                    rule: self.type != 'URL' || has(self.url)
+                  - message: skill is required when type is Skill
+                    rule: self.type != 'Skill' || has(self.skill)
+                  - message: mountPath is required for Git context type
+                    rule: self.type != 'Git' || has(self.mountPath)
+                type: array
               crashWindowSecs:
                 description: CrashWindowSecs specifies the crash-threshold window
                   in seconds.
                 format: int32
                 minimum: 1
                 type: integer
+              credentials:
+                description: |-
+                  Credentials attach Secrets of the namespace to this session only, over the
+                  daemon's private per-run directory. They are never mounted into the Agent
+                  pod, stored in the state database, or written to logs.
+                items:
+                  description: |-
+                    Credential represents a secret that should be available to the agent.
+                    Each credential references a Kubernetes Secret and specifies how to expose it.
+
+                    Mounting behavior depends on whether SecretRef.Key is specified:
+
+                    1. No Key specified + No MountPath: entire Secret as environment variables
+                    2. No Key specified + MountPath: entire Secret as directory (each key becomes a file)
+                    3. Key specified + Env: single key as environment variable
+                    4. Key specified + MountPath: single key as file
+                  properties:
+                    env:
+                      description: |-
+                        Env specifies the environment variable name to expose the secret value.
+                        Only applicable when SecretRef.Key is specified.
+                        If specified, the secret key's value is set as this environment variable.
+                        Example: "GITHUB_TOKEN" for GitHub API access
+                      type: string
+                    fileMode:
+                      description: |-
+                        FileMode specifies the permission mode for mounted files.
+                        Only applicable when MountPath is specified.
+                        Defaults to 0600 (read/write for owner only) for security.
+                        Use 0400 for read-only files like SSH keys.
+                      format: int32
+                      type: integer
+                    mountPath:
+                      description: |-
+                        MountPath specifies where to mount the secret.
+                        - If SecretRef.Key is specified: mounts the single key's value as a file at this path.
+                          Example: "/home/agent/.ssh/id_rsa" for SSH keys
+                        - If SecretRef.Key is not specified: mounts the entire Secret as a directory,
+                          where each key in the Secret becomes a file in the directory.
+                          Example: "/etc/ssl/certs" for a Secret containing ca.crt, client.crt, client.key
+                      type: string
+                    name:
+                      description: Name is a descriptive name for this credential
+                        (for documentation purposes).
+                      type: string
+                    secretRef:
+                      description: SecretRef references the Kubernetes Secret containing
+                        the credential.
+                      properties:
+                        key:
+                          description: |-
+                            Key of the Secret to select.
+                            If not specified, the entire Secret is used:
+                            - With MountPath: mounted as a directory (each key becomes a file)
+                            - Without MountPath: all keys become environment variables
+                            When Key is omitted, the Env field on the Credential is ignored.
+                          type: string
+                        name:
+                          description: Name of the Secret.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - name
+                  - secretRef
+                  type: object
+                  x-kubernetes-validations:
+                  - message: env can only be set when secretRef.key is specified
+                    rule: '!has(self.env) || has(self.secretRef.key)'
+                maxItems: 12
+                type: array
+              displayName:
+                description: |-
+                  DisplayName is a human readable name, shown in the console and CLI. It is
+                  independent of the object Name: it may be changed at any time without
+                  restarting or renaming the session. When a session is created through the
+                  server with a display name but no explicit name, the server derives the
+                  object Name from the display name.
+                maxLength: 128
+                pattern: ^[^\p{Cc}]*$
+                type: string
               failedCooldownSecs:
                 description: FailedCooldownSecs specifies how long a failed session
                   stays failed before retrying.
@@ -143,18 +633,6 @@ spec:
                       rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
                         && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
                         && !p.startsWith('/dev/'))
-                  serviceAccount:
-                    description: ServiceAccount re-exposes the read-only ServiceAccount
-                      token.
-                    type: boolean
-                  team:
-                    description: |-
-                      Team grants the session read access to the Agent's shared Secret api-token file and
-                      the KUBEADP_API_TOKEN_FILE environment variable, so it can act as a member of the
-                      peer group (start jobs on workers via kubeadp-cli). Requires the Agent to belong to a
-                      peer group. Equivalent to adding the token file to roPaths and KUBEADP_API_TOKEN_FILE
-                      to env by hand.
-                    type: boolean
                 type: object
               hangTimeoutSecs:
                 description: HangTimeoutSecs specifies silent-PTY seconds before kill+restart
@@ -165,21 +643,13 @@ spec:
               hindsight:
                 description: Hindsight configures Hindsight memory for this session.
                 properties:
-                  autoRecall:
-                    description: AutoRecall specifies whether Hindsight context should
-                      automatically be recalled at job start.
-                    type: boolean
                   autoRetain:
                     description: AutoRetain specifies whether Hindsight memory should
-                      automatically retain learnings at job end.
+                      automatically retain learnings at session end.
                     type: boolean
-                  bank:
-                    description: Bank is the Hindsight memory bank name.
-                    maxLength: 64
-                    type: string
                   enabled:
-                    description: Enabled toggles Hindsight memory for this Project
-                      (inherits worker default when unset).
+                    description: Enabled toggles Hindsight memory for this session
+                      (inherits Project/worker default when unset).
                     type: boolean
                   tag:
                     description: Tag specifies the project tag used for Hindsight
@@ -187,7 +657,10 @@ spec:
                     maxLength: 64
                     type: string
                   turnSync:
-                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                    description: |-
+                      TurnSync specifies whether per-turn Hindsight retain is enabled.
+                      It defaults on once memory (Enabled) is switched on; an explicit false
+                      turns it off. Sessions never recall Hindsight context by themselves.
                     type: boolean
                 type: object
               instructions:
@@ -227,14 +700,104 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              mcpServers:
+                description: MCPServers configures MCP servers for this session.
+                items:
+                  description: |-
+                    MCPServerSpec defines a Model Context Protocol server that is installed from
+                    the npm registry and wired into every engine of the Agent.
+
+                    The controller installs the package with the same plugin-init container and
+                    shared /plugins volume used for plugins, and passes the server list to the
+                    worker, which resolves the package's bin entry and starts it with `node`.
+                    Each engine receives the server in its own configuration format
+                    (opencode `mcp`, claude-code and antigravity `mcpServers`), so one
+                    declaration works for all three engines.
+
+                    Prefer a shared HTTP MCP server when one is available: several Agents then
+                    share one running server, and no per-Agent install or process is needed.
+                    Use spec.mcpServers for servers that must run next to the Agent (local
+                    files, private network, npm-only distribution).
+                  properties:
+                    args:
+                      description: Args are passed to the server entry point after
+                        it.
+                      items:
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    env:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Env sets environment variables for the server process. The server also
+                        inherits the environment of its engine (including the Agent's
+                        spec.credentials env vars).
+                      maxProperties: 32
+                      type: object
+                    name:
+                      description: |-
+                        Name is the identifier of the MCP server in the engine configuration.
+                        Engines list servers under this name; it must be a unique identifier
+                        made of letters, digits, hyphens and underscores.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]*$
+                      type: string
+                    package:
+                      description: |-
+                        Package is the npm package specifier of the MCP server.
+                        Supports standard npm specifier formats:
+                          "server-filesystem"                — latest version
+                          "server-filesystem@0.3.0"          — specific version
+                          "@org/server-filesystem"           — scoped package
+                          "@org/server-filesystem@^1.2.0"    — version range
+
+                        The package must ship a `bin` entry; the server is started as
+                        `node <bin-entry>` from the shared /plugins volume.
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  - package
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              model:
+                description: Model is the model of the session. A changed model restarts
+                  the session.
+                maxLength: 256
+                minLength: 1
+                type: string
+              project:
+                description: |-
+                  Project names the Project this session belongs to. The Project must be attached to the
+                  Agent named in agentRef.
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: project is immutable
+                  rule: self == oldSelf
               readinessPollSecs:
                 description: ReadinessPollSecs specifies auth-readiness check interval
                   in seconds.
                 format: int32
                 minimum: 1
                 type: integer
+              remoteControl:
+                description: |-
+                  RemoteControl enables the session's native remote-control pairing. The
+                  controller defaults it to true for the Claude Code and Antigravity
+                  engines and always keeps it off for OpenCode, so the field has no CRD
+                  default; set it to false to opt a supported session out.
+                type: boolean
               remoteName:
-                description: RemoteName is the remote-control name (default <agent>-<name>).
+                description: |-
+                  RemoteName is the remote-control name (default <agent>-<name>).
+                  Antigravity chooses its own name.
                 maxLength: 128
                 type: string
               repo:
@@ -260,9 +823,12 @@ spec:
                     - name
                     type: object
                   url:
-                    description: URL of the Git repository.
+                    description: |-
+                      URL of the Git repository.
+                      Credentials belong in secretRef, an http(s) address with user information is refused.
                     maxLength: 2048
                     minLength: 1
+                    pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                     type: string
                 required:
                 - url
@@ -277,12 +843,155 @@ spec:
                   deterministic UUIDv5 of the session name.
                 pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
                 type: string
+              share:
+                description: |-
+                  Share configures a shareable terminal link for this AgentSession.
+                  When enabled, the controller generates a cryptographic share token and stores it
+                  in a Secret. The kubeadp server exposes a standalone terminal page at
+                  /s/{token} that requires no Kubernetes credentials.
+                  Read-only by default (readOnly defaults to true).
+                properties:
+                  allowedIPs:
+                    description: |-
+                      AllowedIPs is an optional list of CIDR ranges allowed to access the share link.
+                      When set, the server validates the client IP against these ranges.
+                      Empty means all IPs are allowed.
+
+                      Example:
+                        allowedIPs: ["10.0.0.0/8", "192.168.1.0/24"]
+                    items:
+                      type: string
+                    type: array
+                  enabled:
+                    description: |-
+                      Enabled enables the share link feature.
+                      When set to true, the controller generates a share token and stores it in a Secret.
+                      When set to false (or the field is removed), the controller deletes the share Secret.
+                    type: boolean
+                  expiresAt:
+                    description: |-
+                      ExpiresAt is the optional expiry time for the share link.
+                      After this time, the link becomes invalid and the controller marks status.share.active as false.
+                      The token Secret is retained (not deleted) so re-enabling with a new expiresAt reuses the same token.
+                    format: date-time
+                    type: string
+                  readOnly:
+                    default: true
+                    description: |-
+                      ReadOnly keeps the shared terminal link read-only (default: true).
+                      Typing into the session terminal is allowed only when set to false.
+                    type: boolean
+                required:
+                - enabled
+                type: object
+              skills:
+                description: Skills configures external skills for this session.
+                items:
+                  description: "SkillSource defines a source of skills for an agent.\nEach
+                    SkillSource references a Git repository containing SKILL.md files\norganized
+                    as one-folder-per-skill.\n\nThe controller clones the repository,
+                    optionally filters specific skill directories,\nand auto-injects
+                    the mount paths into OpenCode's skills.paths configuration.\nOpenCode
+                    then discovers and loads the skills automatically.\n\nExample:\n\n\tskills:\n\t-
+                    name: official-skills\n\t  git:\n\t    repository: https://github.com/anthropics/skills.git\n\t
+                    \   ref: main\n\t    path: skills/\n\t    names:\n\t    - frontend-design\n\t
+                    \   - webapp-testing"
+                  properties:
+                    git:
+                      description: Git specifies a Git repository containing skills.
+                      properties:
+                        depth:
+                          default: 1
+                          description: |-
+                            Depth specifies the clone depth for shallow cloning.
+                            1 means shallow clone (fastest, default), 0 means full clone.
+                          type: integer
+                        names:
+                          description: |-
+                            Names selects specific skill directories under Path.
+                            Each name corresponds to a skill folder name containing SKILL.md.
+                            If omitted, ALL skills found under Path are included.
+                            Each name must be a simple directory name (no path separators or ".." allowed).
+
+                            Example: ["frontend-design", "webapp-testing"] selects only those two skills
+                            from the repository, ignoring all others.
+                          items:
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: set
+                        path:
+                          description: |-
+                            Path is the base directory within the repository where skills are located.
+                            For example, "skills/" for the anthropics/skills repo structure,
+                            or "engineering/" for domain-organized repos.
+                            If omitted, the repository root is used as the base directory.
+                          type: string
+                        recurseSubmodules:
+                          description: RecurseSubmodules enables recursive cloning
+                            of Git submodules.
+                          type: boolean
+                        ref:
+                          default: HEAD
+                          description: |-
+                            Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                            Example: "main", "v2.0.0", "abc123"
+                          type: string
+                        repository:
+                          description: |-
+                            Repository is the Git repository URL.
+                            Supported protocols: https://, http://, git@ (SSH).
+                            Example: "https://github.com/anthropics/skills.git"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
+                          type: string
+                        secretRef:
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                            Reuses the same Secret format as context Git.
+                          properties:
+                            name:
+                              description: Name of the Secret containing Git credentials.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                      required:
+                      - repository
+                      type: object
+                    name:
+                      description: |-
+                        Name is a unique identifier for this skill source.
+                        Used for logging, mount path generation (/skills/{name}), and deduplication.
+                        Must be a valid DNS label (lowercase alphanumeric with hyphens).
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: git source is required
+                    rule: has(self.git)
+                type: array
               suspended:
                 description: Suspended stops the session through the supervisor sessions
                   API (no pod restart).
                 type: boolean
             required:
+            - acceptTerms
             - agentRef
+            - model
+            - project
             type: object
             x-kubernetes-validations:
             - message: grants require sandbox=true
@@ -290,6 +999,56 @@ spec:
           status:
             description: AgentSessionStatus defines the observed state of an AgentSession.
             properties:
+              access:
+                description: |-
+                  Access reports the observed state of the Kubernetes access granted to
+                  this session's ServiceAccount.
+                properties:
+                  bindings:
+                    description: Bindings is the observed state of each requested
+                      role binding and rule.
+                    items:
+                      description: AccessBinding describes the observed state of one
+                        role binding or own-rule.
+                      properties:
+                        kind:
+                          description: |-
+                            Kind is the role kind for a role binding, or "Role"/"ClusterRole" for an
+                            own rule depending on whether the rule carries a namespace.
+                          enum:
+                          - Role
+                          - ClusterRole
+                          type: string
+                        name:
+                          description: Name is the Role or ClusterRole name.
+                          type: string
+                        namespace:
+                          description: |-
+                            Namespace is the namespace in which a Role is bound, or the namespace in
+                            which a ClusterRole is bound; empty for a cluster-wide binding.
+                          type: string
+                        reason:
+                          description: Reason explains a refused or pending state.
+                          type: string
+                        state:
+                          description: State is granted, pending or refused.
+                          enum:
+                          - granted
+                          - pending
+                          - refused
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      - state
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  serviceAccountName:
+                    description: ServiceAccountName is the ServiceAccount created
+                      for the run.
+                    type: string
+                type: object
               appliedAt:
                 description: AppliedAt is the timestamp when the session configuration
                   was last applied live to the daemon.
@@ -358,9 +1117,204 @@ spec:
                   entry.
                 type: string
               controlled:
-                description: Controlled indicates whether remote control daemon is
-                  actively attached.
+                description: |-
+                  Controlled indicates whether the session process is currently running
+                  under the supervisor's control.
                 type: boolean
+              credentials:
+                description: |-
+                  Credentials reports the effective per-run credentials and their origins
+                  (project or session). Secret values are never stored here.
+                items:
+                  description: |-
+                    RunCredentialStatus reports the effective metadata and origin of a credential
+                    delivered to a single run. Secret values are never stored here.
+                  properties:
+                    env:
+                      description: Env is the environment variable name exposed to
+                        the run, if any.
+                      type: string
+                    key:
+                      description: Key is the referenced Secret key, if a single key
+                        was selected.
+                      type: string
+                    message:
+                      description: Message explains a pending, missing, or invalid
+                        credential (never a value).
+                      type: string
+                    mountPath:
+                      description: MountPath is the requested file or directory path,
+                        if any.
+                      type: string
+                    name:
+                      description: Name is the credential name.
+                      type: string
+                    origin:
+                      description: Origin records whether the credential came from
+                        project, session, or job.
+                      type: string
+                    secretName:
+                      description: SecretName is the referenced Kubernetes Secret
+                        name.
+                      type: string
+                    state:
+                      description: State is the delivery state of this credential.
+                      type: string
+                  required:
+                  - name
+                  - origin
+                  - secretName
+                  - state
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              effective:
+                description: Effective reports the resolved settings and their origins
+                  (session > project > agent > config).
+                properties:
+                  contexts:
+                    description: Contexts lists effective context names and their
+                      origins.
+                    items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
+                      properties:
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  credentials:
+                    description: Credentials lists effective credential names and
+                      their origins.
+                    items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
+                      properties:
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  grants:
+                    description: Grants lists the effective sandbox grants (names/paths
+                      only, never values).
+                    properties:
+                      env:
+                        description: Env lists environment variable names or trailing-star
+                          globs passed into the sandbox.
+                        items:
+                          maxLength: 128
+                          pattern: ^[A-Za-z_][A-Za-z0-9_]*\*?$
+                          type: string
+                        maxItems: 128
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      roPaths:
+                        description: ROPaths are absolute paths readable inside the
+                          sandbox.
+                        items:
+                          maxLength: 1024
+                          type: string
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: paths must be absolute and must not be /, /proc,
+                            /dev or contain ..
+                          rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                            && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                            && !p.startsWith('/dev/'))
+                      rwPaths:
+                        description: RWPaths are absolute paths writable inside the
+                          sandbox.
+                        items:
+                          maxLength: 1024
+                          type: string
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: paths must be absolute and must not be /, /proc,
+                            /dev or contain ..
+                          rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                            && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                            && !p.startsWith('/dev/'))
+                    type: object
+                  grantsOrigin:
+                    description: GrantsOrigin reports which layer supplied the effective
+                      sandbox grants, if any.
+                    type: string
+                  instructionsOrigins:
+                    description: InstructionsOrigins lists the instruction layers
+                      joined in order (agent, project, run).
+                    items:
+                      description: |-
+                        RunSettingOrigin identifies the layer that supplied an effective run setting.
+                        Precedence order everywhere: job/session > project > agent > config.
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  mcpServers:
+                    description: MCPServers lists effective MCP server names and their
+                      origins.
+                    items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
+                      properties:
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  skills:
+                    description: Skills lists effective skill names and their origins.
+                    items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
+                      properties:
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               engine:
                 description: Engine reported by the worker daemon.
                 type: string
@@ -370,12 +1324,28 @@ spec:
                 type: boolean
               hindsightBank:
                 description: HindsightBank is the effective Hindsight memory bank
+                  for this session (from its Project).
+                type: string
+              hindsightMemory:
+                description: HindsightMemory reports Hindsight memory save status
                   for this session.
-                type: string
-              hindsightBankSource:
-                description: HindsightBankSource indicates where HindsightBank was
-                  resolved from (explicit, project, agent, worker).
-                type: string
+                properties:
+                  bank:
+                    description: Bank is the Hindsight memory bank targeted by the
+                      most recent save.
+                    type: string
+                  lastError:
+                    description: LastError is the most recent save error, if any.
+                    type: string
+                  lastSuccessfulSave:
+                    description: LastSuccessfulSave is the RFC3339 time of the last
+                      successful save.
+                    type: string
+                  waitingItems:
+                    description: WaitingItems is the number of documents waiting to
+                      be sent.
+                    type: integer
+                type: object
               lastAppliedInstructions:
                 description: |-
                   LastAppliedInstructions records the instructions selector the orchestrator
@@ -410,9 +1380,28 @@ spec:
               pid:
                 description: PID is the operating system process ID on the agent container.
                 type: integer
-              remoteName:
-                description: RemoteName is the resolved remote-control name.
-                type: string
+              remoteControl:
+                description: RemoteControl reports the state of the session's remote
+                  control.
+                properties:
+                  message:
+                    description: Message is a human-readable detail (for example why
+                      it is not supported).
+                    type: string
+                  name:
+                    description: Name is the remote-control name, known once the daemon
+                      reports it.
+                    type: string
+                  state:
+                    description: |-
+                      State is the remote-control state (NotSupported, Off, Pending, On,
+                      Unavailable).
+                    type: string
+                  url:
+                    description: URL is the remote-control URL, known once the daemon
+                      reports it.
+                    type: string
+                type: object
               restartCount:
                 description: RestartCount is how many times the process has been restarted
                   by the supervisor.
@@ -420,6 +1409,25 @@ spec:
               sessionId:
                 description: SessionID is the resolved session UUID.
                 type: string
+              share:
+                description: Share contains the status of the share link feature.
+                properties:
+                  active:
+                    description: |-
+                      Active indicates whether the share link is currently valid.
+                      False when: share is disabled, expired, or session is not running.
+                    type: boolean
+                  secretName:
+                    description: |-
+                      SecretName is the name of the Secret containing the share token.
+                      Format: "{session-name}-share"
+                    type: string
+                  url:
+                    description: |-
+                      URL is the full shareable URL.
+                      Only set when the server's external URL is configured in KubeadpConfig.
+                    type: string
+                type: object
               source:
                 description: Source indicates where the daemon loaded the session
                   from ("file" or "api").

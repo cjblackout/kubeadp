@@ -1,12 +1,24 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueries } from '@tanstack/react-query';
+import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
 import api, { Team } from '../api/client';
+import StatusBadge from '../components/StatusBadge';
 import { useNamespace } from '../contexts/NamespaceContext';
+import { useToast } from '../contexts/ToastContext';
+import { useFilterState, useSortState } from '../hooks/useFilterState';
 import EmptyState from '../components/EmptyState';
 import { teamHealth } from '../utils/teamHealth';
 import ResourceFilter from '../components/ResourceFilter';
-import { TableSkeleton } from '../components/Skeleton';
+import TimeAgo from '../components/TimeAgo';
+import ConfirmDialog from '../components/ConfirmDialog';
+import ResourceTable, {
+  ResourceColumn,
+  RowActionButton,
+  RowActionLink,
+  EditActionIcon,
+  DeleteActionIcon,
+} from '../components/ResourceTable';
+import CreateButton from '../components/CreateButton';
 
 const UsersIcon = () => (
   <svg
@@ -24,74 +36,25 @@ const UsersIcon = () => (
   </svg>
 );
 
-function TeamCard({ team, namespace }: { team: Team; namespace: string }) {
-  const members = team.members.length;
-  const orchestrators = team.members.filter((m) => m.role === 'orchestrator').length;
-  const health = teamHealth(team);
+interface TeamRow {
+  team: Team;
+  namespace: string;
+}
 
-  return (
-    <Link
-      to={`/teams/${namespace}/${team.group}`}
-      className="block bg-white rounded-xl border-0 overflow-hidden shadow-card hover:shadow-card-hover transition-all p-5 group focus:outline-none focus:ring-2 focus:ring-primary-500"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className={`inline-block w-2 h-2 rounded-full shrink-0 ${health.dotClass}`} />
-          <h3 className="text-sm font-semibold text-stone-800 group-hover:text-stone-900 truncate">
-            {team.displayName || team.group}
-          </h3>
-        </div>
-        {team.suspend && (
-          <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700 shrink-0">
-            Suspended
-          </span>
-        )}
-      </div>
-
-      {team.displayName && team.displayName !== team.group && (
-        <p className="text-xs font-mono text-stone-400 mt-0.5">{team.group}</p>
-      )}
-      {team.description && (
-        <p className="mt-2.5 text-xs text-stone-500 line-clamp-2 leading-relaxed">
-          {team.description}
-        </p>
-      )}
-
-      <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-        <div className="flex items-center justify-between">
-          <span className="text-stone-400">Members</span>
-          <span className="font-mono text-stone-600">{members}</span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-stone-400">Orchestrators</span>
-          <span className="font-mono text-stone-600">{orchestrators}</span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-stone-400">Running</span>
-          <span className="font-mono text-stone-600">{team.jobs.running}</span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-stone-400">Queued</span>
-          <span className="font-mono text-stone-600">{team.jobs.queued}</span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-stone-400">Adopted</span>
-          <span className="font-mono text-stone-600">{team.jobs.adopted}</span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-stone-400">Health</span>
-          <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${health.badgeClass}`}>
-            {health.status}
-          </span>
-        </div>
-      </div>
-    </Link>
-  );
+function teamPolicyLabel(team: Team): string {
+  const a2a = team.spec?.a2a;
+  if (!a2a) return 'Default';
+  if (a2a.enabled === false) return 'Disabled';
+  return 'Enabled';
 }
 
 function TeamsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
-  const [searchTerm, setSearchTerm] = useState('');
+  const queryClient = useQueryClient();
+  const { addToast } = useToast();
+  const [filters] = useFilterState();
+  const [sort, toggleSort] = useSortState('name', 'asc');
+  const [deleteTarget, setDeleteTarget] = useState<TeamRow | null>(null);
 
   const namespacesQuery = useQuery({
     queryKey: ['namespaces'],
@@ -122,10 +85,10 @@ function TeamsPage() {
     ? namespacesQuery.error || perNsQueries.find((q) => q.error)?.error || null
     : singleQuery.error;
 
-  const allTeams: Array<{ team: Team; namespace: string }> = [];
+  const allTeams: TeamRow[] = [];
   const seenTeams = new Set<string>();
   const pushTeam = (team: Team, ns: string) => {
-    const itemNs = (team as { namespace?: string }).namespace || ns;
+    const itemNs = team.namespace || ns;
     const key = `${itemNs}/${team.group}`;
     if (seenTeams.has(key)) return;
     seenTeams.add(key);
@@ -139,69 +102,184 @@ function TeamsPage() {
     (singleQuery.data?.teams || []).forEach((team) => pushTeam(team, namespace));
   }
 
-  const filtered = allTeams.filter(
-    (t) =>
-      t.team.group.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (t.team.displayName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      t.namespace.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filtered = allTeams.filter((t) => {
+    const q = filters.name.toLowerCase();
+    if (!q) return true;
+    return (
+      t.team.group.toLowerCase().includes(q) ||
+      (t.team.displayName || '').toLowerCase().includes(q) ||
+      t.namespace.toLowerCase().includes(q)
+    );
+  });
+
+  const columns = useMemo<ResourceColumn<TeamRow>[]>(() => {
+    const cols: ResourceColumn<TeamRow>[] = [
+      {
+        key: 'name',
+        label: 'Name',
+        mobileRole: 'name',
+        sortValue: (r) => r.team.displayName || r.team.group,
+        render: ({ team, namespace: ns }) => (
+          <div className="min-w-0">
+            <Link
+              to={`/teams/${ns}/${team.group}`}
+              className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
+            >
+              {team.displayName || team.group}
+            </Link>
+            {team.displayName && team.displayName !== team.group && (
+              <span className="ml-2 text-xs font-mono text-stone-400">{team.group}</span>
+            )}
+          </div>
+        ),
+      },
+    ];
+    if (isAllNamespaces) {
+      cols.push({
+        key: 'namespace',
+        label: 'Namespace',
+        mobileLabel: 'NS',
+        sortValue: (r) => r.namespace,
+        render: (r) => <span className="text-stone-500 text-xs font-mono">{r.namespace}</span>,
+      });
+    }
+    cols.push(
+      {
+        key: 'state',
+        label: 'State',
+        mobileRole: 'state',
+        sortValue: (r) => teamHealth(r.team).status,
+        render: ({ team }) => {
+          const health = teamHealth(team);
+          return (
+            <StatusBadge phase={health.status} tone={health.tone} />
+          );
+        },
+      },
+      {
+        key: 'members',
+        label: 'Members',
+        mobileLabel: 'Members',
+        align: 'right',
+        sortValue: (r) => r.team.members.length,
+        render: ({ team }) => <span className="text-xs font-mono text-stone-600">{team.members.length}</span>,
+      },
+      {
+        key: 'sessionHosts',
+        label: 'Session Hosts',
+        hideBelow: 'md',
+        mobileLabel: 'Sessions',
+        align: 'right',
+        sortValue: (r) => r.team.members.filter((m) => m.hosts?.includes('sessions')).length,
+        render: ({ team }) => (
+          <span className="text-xs font-mono text-stone-600">
+            {team.members.filter((m) => m.hosts?.includes('sessions')).length}
+          </span>
+        ),
+      },
+      {
+        key: 'policy',
+        label: 'Policy',
+        hideBelow: 'lg',
+        mobileRole: 'hidden',
+        sortValue: (r) => teamPolicyLabel(r.team),
+        render: ({ team }) => (
+          <span className="text-xs text-stone-600">{teamPolicyLabel(team)}</span>
+        ),
+      },
+      {
+        key: 'age',
+        label: 'Age',
+        mobileLabel: 'Age',
+        sortValue: (r) => (r.team.createdAt ? new Date(r.team.createdAt).getTime() : 0),
+        render: ({ team }) => (
+          <span className="text-xs text-stone-500">
+            {team.createdAt ? <TimeAgo date={team.createdAt} /> : '—'}
+          </span>
+        ),
+      }
+    );
+    return cols;
+  }, [isAllNamespaces]);
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api.deleteTeam(deleteTarget.namespace, deleteTarget.team.group);
+      addToast(`Team ${deleteTarget.team.group} deleted`, 'success');
+      queryClient.invalidateQueries({ queryKey: ['teams'] });
+    } catch (err) {
+      addToast(`Failed to delete team: ${(err as Error).message}`, 'error');
+    } finally {
+      setDeleteTarget(null);
+    }
+  };
 
   return (
     <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6 [&>a:last-child]:mt-4 sm:[&>a:last-child]:mt-0">
+      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">
             Teams
           </h2>
           <p className="mt-1 text-sm text-stone-500">
-            Teams of Agents that collaborate on shared work.
+            Teams of agents that collaborate on shared work.
           </p>
         </div>
-        <Link
-          to="/teams/create"
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
-        >
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-          </svg>
-          Create Team
-        </Link>
+        <CreateButton items={[{ label: 'Team', to: '/teams/create' }]} className="mt-4 sm:mt-0" />
       </div>
 
       <div className="mb-4">
         <ResourceFilter
-          filters={{ name: searchTerm, labelSelector: '' }}
-          onFilterChange={(f) => setSearchTerm(f.name)}
-          placeholder="Filter teams by name or namespace..."
+          placeholder="Filter teams by name or namespace"
         />
       </div>
 
-      {isLoading ? (
-        <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-          <TableSkeleton rows={4} cols={4} />
-        </div>
-      ) : error ? (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-5">
-          <p className="text-red-700 text-sm">
-            Error loading teams: {(error as Error).message}
-          </p>
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="bg-white rounded-xl border-0 shadow-card">
+      <ResourceTable
+        rows={filtered}
+        columns={columns}
+        getRowKey={(r) => `${r.namespace}/${r.team.group}`}
+        isLoading={isLoading}
+        error={error as Error | null}
+        errorTitle="Error loading teams"
+        onRetry={() => (isAllNamespaces ? namespacesQuery.refetch() : singleQuery.refetch())}
+        sortKey={sort.key}
+        sortOrder={sort.order}
+        onSort={toggleSort}
+        ariaLabel="Teams"
+        emptyState={
           <EmptyState
             icon={<UsersIcon />}
             title="No Teams"
-            description="Create a team or assign the same team name to Agents to group them together."
-            action={{ label: 'Create Team', to: '/teams/create' }}
+            description="Create a team or assign the same team name to agents to group them together."
+            action={{ label: 'New Team', to: '/teams/create' }}
           />
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map(({ team, namespace: ns }) => (
-            <TeamCard key={`${ns}/${team.group}`} team={team} namespace={ns} />
-          ))}
-        </div>
-      )}
+        }
+        rowActions={(r) => (
+          <>
+            <RowActionLink to={`/teams/${r.namespace}/${r.team.group}/edit`} title={`Edit ${r.team.group}`}>
+              <EditActionIcon />
+            </RowActionLink>
+            <RowActionButton
+              variant="danger"
+              title={`Delete ${r.team.group}`}
+              onClick={() => setDeleteTarget(r)}
+            >
+              <DeleteActionIcon />
+            </RowActionButton>
+          </>
+        )}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete Team"
+        message={`Are you sure you want to delete team "${deleteTarget?.team.group}"? This action cannot be undone.`}
+        confirmLabel="Delete"
+        variant="danger"
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

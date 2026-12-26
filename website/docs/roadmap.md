@@ -73,14 +73,6 @@ These features have been implemented and are available in the current release:
 | **Standby Mode** | Automatic suspend/resume for idle agents | [Persistence](features/persistence.md) |
 | **Extra Env & System Containers** | Additional environment variables and sidecar containers | [Pod Configuration](features/pod-configuration.md) |
 
-## Direction 5: Agent Registry (In Progress)
-
-**Goal**: Enterprise agent catalog and visual agent assembly marketplace.
-
-- **Visual Agent Builder** — UI for assembling agents from templates, skills, and plugins
-- **Public Registry** — Community-driven catalog of AgentTemplates, skills, and plugins
-- **Private Registry** — Enterprise registry for internal team templates and credentials
-
 ## Deferred
 
 ### Token Usage Tracking & Cost Reporting

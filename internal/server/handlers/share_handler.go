@@ -6,33 +6,37 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/gorilla/websocket"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/remotecommand"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
 	servertypes "github.com/cjblackout/kubeadp/internal/server/types"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 var shareLog = ctrl.Log.WithName("share")
 
 // shareValidationInterval is how often active share sessions re-check
-// whether the share link is still enabled. This ensures that disabling
-// a share link disconnects existing sessions promptly.
+// whether the share link is still enabled, not expired, and the session is running.
 const shareValidationInterval = 15 * time.Second
 
 // shareUpgrader allows cross-origin WebSocket connections since the token itself is the credential.
@@ -40,7 +44,14 @@ var shareUpgrader = websocket.Upgrader{
 	CheckOrigin: func(_ *http.Request) bool { return true },
 }
 
-// ShareHandler handles share link routes.
+var (
+	errShareInvalid = errors.New("invalid or expired share link")
+	errShareDeleted = errors.New("session has been deleted")
+	errSharePaused  = errors.New("session is paused")
+	errShareWaiting = errors.New("the agent is not running")
+)
+
+// ShareHandler handles public share link routes (/s/{token}/...).
 // These routes are outside the auth middleware and use token-based access.
 type ShareHandler struct {
 	k8sClient  client.Client
@@ -57,15 +68,19 @@ func NewShareHandler(k8sClient client.Client, clientset kubernetes.Interface, re
 	}
 }
 
-// shareContext holds the resolved agent and share configuration for a validated token.
+// shareContext holds the resolved AgentSession, orchestrator Agent, and read-only setting.
 type shareContext struct {
-	agent *kubeadpv1alpha1.Agent
+	session  *kubeadpv1alpha1.AgentSession
+	agent    *kubeadpv1alpha1.Agent
+	readOnly bool
 }
 
-// resolveShareToken validates a share token and returns the associated agent.
-// Returns nil if the token is invalid, expired, or the agent is not ready.
+// resolveShareToken validates a share token and returns the associated AgentSession
+// and its orchestrator Agent.
 func (h *ShareHandler) resolveShareToken(ctx context.Context, token string) (*shareContext, error) {
-	// List all share Secrets
+	if token == "" {
+		return nil, errShareInvalid
+	}
 	var secretList corev1.SecretList
 	if err := h.k8sClient.List(ctx, &secretList,
 		client.MatchingLabels{controller.LabelShareToken: "true"},
@@ -73,7 +88,6 @@ func (h *ShareHandler) resolveShareToken(ctx context.Context, token string) (*sh
 		return nil, fmt.Errorf("failed to list share secrets: %w", err)
 	}
 
-	// Find matching token
 	for i := range secretList.Items {
 		secret := &secretList.Items[i]
 		storedToken, ok := secret.Data[controller.ShareTokenKey]
@@ -84,51 +98,78 @@ func (h *ShareHandler) resolveShareToken(ctx context.Context, token string) (*sh
 			continue
 		}
 
-		// Token matches — resolve the agent
-		agentName := secret.Annotations[controller.AnnotationShareAgentName]
-		agentNamespace := secret.Annotations[controller.AnnotationShareAgentNamespace]
-		if agentName == "" || agentNamespace == "" {
-			return nil, fmt.Errorf("share secret %q missing agent annotations", secret.Name)
+		// Only session share Secrets are valid. Legacy Agent share Secrets have no session annotations.
+		sessionName := secret.Annotations[controller.AnnotationShareSessionName]
+		sessionNamespace := secret.Annotations[controller.AnnotationShareSessionNamespace]
+		if sessionName == "" || sessionNamespace == "" {
+			return nil, fmt.Errorf("%w: share link belongs to an older agent-level format", errShareInvalid)
+		}
+
+		var session kubeadpv1alpha1.AgentSession
+		if err := h.k8sClient.Get(ctx, client.ObjectKey{
+			Namespace: sessionNamespace,
+			Name:      sessionName,
+		}, &session); err != nil {
+			if apierrors.IsNotFound(err) {
+				return nil, fmt.Errorf("%w: session %s/%s no longer exists", errShareDeleted, sessionNamespace, sessionName)
+			}
+			return nil, fmt.Errorf("failed to get session %s/%s: %w", sessionNamespace, sessionName, err)
+		}
+
+		if session.Spec.Share == nil || !session.Spec.Share.Enabled {
+			return nil, fmt.Errorf("share link is disabled for session %q", sessionName)
+		}
+
+		if session.Spec.Share.ExpiresAt != nil && time.Now().After(session.Spec.Share.ExpiresAt.Time) {
+			return nil, fmt.Errorf("share link for session %q has expired", sessionName)
+		}
+
+		if session.Spec.Suspended || session.Status.Paused || session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseStopped {
+			return nil, fmt.Errorf("%w: session %q is paused", errSharePaused, sessionName)
 		}
 
 		var agent kubeadpv1alpha1.Agent
 		if err := h.k8sClient.Get(ctx, client.ObjectKey{
-			Namespace: agentNamespace,
-			Name:      agentName,
+			Namespace: sessionNamespace,
+			Name:      session.Spec.AgentRef.Name,
 		}, &agent); err != nil {
-			return nil, fmt.Errorf("agent %s/%s not found: %w", agentNamespace, agentName, err)
+			return nil, fmt.Errorf("orchestrator agent %s/%s not found: %w", sessionNamespace, session.Spec.AgentRef.Name, err)
 		}
 
-		// Validate share is enabled and active
-		if agent.Spec.Share == nil || !agent.Spec.Share.Enabled {
-			return nil, fmt.Errorf("share link is disabled for agent %q", agentName)
-		}
-
-		// Check expiry
-		if agent.Spec.Share.ExpiresAt != nil && time.Now().After(agent.Spec.Share.ExpiresAt.Time) {
-			return nil, fmt.Errorf("share link for agent %q has expired", agentName)
-		}
-
-		// Check agent readiness
 		if !agent.Status.Ready {
-			return nil, fmt.Errorf("agent %q is not ready", agentName)
+			return nil, fmt.Errorf("%w: agent %q is not ready", errShareWaiting, agent.Name)
 		}
 		if agent.Status.Suspended {
-			return nil, fmt.Errorf("agent %q is suspended", agentName)
+			return nil, fmt.Errorf("%w: agent %q is suspended", errShareWaiting, agent.Name)
 		}
 
 		return &shareContext{
-			agent: &agent,
+			session:  &session,
+			agent:    &agent,
+			readOnly: session.Spec.Share.IsReadOnly(),
 		}, nil
 	}
 
-	return nil, fmt.Errorf("invalid share token")
+	return nil, errShareInvalid
 }
 
-// validateShareIP checks if the client IP is allowed by the agent's share IP allowlist.
+func shareErrorStatusAndMessage(err error) (int, string) {
+	switch {
+	case errors.Is(err, errShareDeleted):
+		return http.StatusGone, "This session has been deleted."
+	case errors.Is(err, errSharePaused):
+		return http.StatusConflict, "This session is currently paused."
+	case errors.Is(err, errShareWaiting):
+		return http.StatusServiceUnavailable, "The agent of this session is not running. Try again later."
+	default:
+		return http.StatusNotFound, "Invalid or expired share link."
+	}
+}
+
+// validateShareIP checks if the client IP is allowed by the session's share IP allowlist.
 func validateShareIP(r *http.Request, allowedIPs []string) error {
 	if len(allowedIPs) == 0 {
-		return nil // No restriction
+		return nil
 	}
 
 	clientIP := getClientIP(r)
@@ -144,7 +185,6 @@ func validateShareIP(r *http.Request, allowedIPs []string) error {
 	for _, cidr := range allowedIPs {
 		_, network, err := net.ParseCIDR(cidr)
 		if err != nil {
-			// Try as single IP
 			if allowed := net.ParseIP(cidr); allowed != nil && allowed.Equal(ip) {
 				return nil
 			}
@@ -158,10 +198,7 @@ func validateShareIP(r *http.Request, allowedIPs []string) error {
 	return fmt.Errorf("client IP %s is not in the allowed IP list", clientIP)
 }
 
-// getClientIP extracts the client IP from the request.
-// Uses r.RemoteAddr which is already set by chi's RealIP middleware
-// (which reads X-Forwarded-For / X-Real-Ip and sets RemoteAddr).
-// This avoids re-reading raw headers which could be spoofed in some deployments.
+// getClientIP extracts the client IP from r.RemoteAddr (normalized by chi RealIP middleware).
 func getClientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -170,92 +207,175 @@ func getClientIP(r *http.Request) string {
 	return host
 }
 
-// ServeShareInfo returns agent information for a share token.
+// ServeShareInfo returns session information for a share token.
 // GET /s/{token}/info
 func (h *ShareHandler) ServeShareInfo(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
 	sc, err := h.resolveShareToken(r.Context(), token)
 	if err != nil {
-		shareLog.Info("share info: invalid token", "error", err)
-		writeError(w, http.StatusNotFound, "Not found", "Invalid or expired share link")
+		shareLog.Info("share info: denied", "error", err)
+		status, msg := shareErrorStatusAndMessage(err)
+		writeError(w, status, http.StatusText(status), msg)
 		return
 	}
 
-	// Validate IP
-	if err := validateShareIP(r, sc.agent.Spec.Share.AllowedIPs); err != nil {
-		shareLog.Info("share info: IP denied", "error", err, "agent", sc.agent.Name)
+	if err := validateShareIP(r, sc.session.Spec.Share.AllowedIPs); err != nil {
+		shareLog.Info("share info: IP denied", "error", err, "session", sc.session.Name)
 		writeError(w, http.StatusForbidden, "Forbidden", err.Error())
 		return
 	}
 
 	resp := servertypes.ShareInfoResponse{
-		AgentName: sc.agent.Name,
-		Namespace: sc.agent.Namespace,
-		Profile:   sc.agent.Spec.Profile,
+		SessionName: sc.session.Name,
+		AgentName:   sc.agent.Name,
+		Namespace:   sc.session.Namespace,
+		ReadOnly:    sc.readOnly,
 	}
-	if sc.agent.Spec.Share != nil && sc.agent.Spec.Share.ExpiresAt != nil {
-		t := sc.agent.Spec.Share.ExpiresAt.Time.UTC().Format("2006-01-02T15:04:05Z")
+	if sc.session.Spec.Share.ExpiresAt != nil {
+		t := sc.session.Spec.Share.ExpiresAt.Time.UTC().Format("2006-01-02T15:04:05Z")
 		resp.ExpiresAt = &t
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// ServeShareTerminal handles WebSocket terminal sessions via share token.
+// isAllowedReadOnlyControlFrame reports whether a client text frame is allowed
+// on a read-only share link. Only resize notifications are passed through; all
+// other frames (including any input payload) are dropped.
+func isAllowedReadOnlyControlFrame(msgType int, data []byte) bool {
+	if msgType != websocket.TextMessage {
+		return false
+	}
+	var msg struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &msg); err != nil {
+		return false
+	}
+	return msg.Type == "resize"
+}
+
+// shareRevalidate checks whether an active share connection is still allowed
+// with the privileges it was opened with. It rejects connections if the token
+// no longer resolves, the client IP is no longer allowed, or a writable link
+// was narrowed to read-only.
+func (h *ShareHandler) shareRevalidate(ctx context.Context, r *http.Request, token string, openedReadOnly bool) (bool, string) {
+	sc, err := h.resolveShareToken(ctx, token)
+	if err != nil {
+		_, msg := shareErrorStatusAndMessage(err)
+		return false, msg
+	}
+	if err := validateShareIP(r, sc.session.Spec.Share.AllowedIPs); err != nil {
+		return false, err.Error()
+	}
+	if !openedReadOnly && sc.readOnly {
+		return false, "Share link was changed to read-only."
+	}
+	return true, ""
+}
+
+// ServeShareTerminal bridges a public share WebSocket directly to the shared
+// AgentSession's attach endpoint on its orchestrator daemon.
 // GET /s/{token}/terminal
 func (h *ShareHandler) ServeShareTerminal(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
 	sc, err := h.resolveShareToken(r.Context(), token)
 	if err != nil {
-		shareLog.Info("share terminal: invalid token", "error", err)
-		http.Error(w, "Invalid or expired share link", http.StatusNotFound)
+		shareLog.Info("share terminal: denied", "error", err)
+		status, msg := shareErrorStatusAndMessage(err)
+		http.Error(w, msg, status)
 		return
 	}
 
-	// Validate IP
-	if err := validateShareIP(r, sc.agent.Spec.Share.AllowedIPs); err != nil {
-		shareLog.Info("share terminal: IP denied", "error", err, "agent", sc.agent.Name)
+	if err := validateShareIP(r, sc.session.Spec.Share.AllowedIPs); err != nil {
+		shareLog.Info("share terminal: IP denied", "error", err, "session", sc.session.Name)
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
 
-	agent := sc.agent
-
-	// Resolve the agent's server pod (using server's own client, no impersonation)
-	ref, err := controller.ResolveAgentServerPod(r.Context(), h.k8sClient, agent.Namespace, agent.Name)
-	if err != nil {
-		shareLog.Error(err, "share terminal: failed to resolve agent server pod", "agent", agent.Name)
-		http.Error(w, "Agent server not available", http.StatusServiceUnavailable)
+	if sc.agent.Status.URL == "" {
+		http.Error(w, "Orchestrator server URL not available", http.StatusServiceUnavailable)
 		return
 	}
-	podName := ref.Pod
-	containerName := ref.Container
 
-	shareLog.Info("share terminal session starting",
-		"agent", agent.Name, "namespace", agent.Namespace,
-		"pod", podName, "clientIP", getClientIP(r))
+	mode := "ro"
+	if !sc.readOnly {
+		mode = "rw"
+	}
 
-	// Upgrade to WebSocket
+	var secret corev1.Secret
+	if err := h.k8sClient.Get(r.Context(), client.ObjectKey{
+		Namespace: sc.agent.Namespace,
+		Name:      controller.KubeadpSecretNameFor(sc.agent),
+	}, &secret); err != nil {
+		logging.RequestFail(r, logging.LevelError, "read the agent token of the share link:"+sc.session.Namespace+"/"+sc.session.Name,
+			"read the agent API token secret", err, logging.Object("AgentSession", sc.session.Namespace, sc.session.Name), logging.Action("gave-up"))
+		http.Error(w, "Orchestrator credentials unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	agentToken := strings.TrimSpace(string(secret.Data[controller.KubeadpAPITokenKey]))
+	if agentToken == "" {
+		shareLog.Info("share terminal: agent API token secret is empty", "agent", sc.agent.Name)
+		http.Error(w, "Orchestrator credentials unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	wsURL := strings.TrimRight(strings.Replace(sc.agent.Status.URL, "http://", "ws://", 1), "/") +
+		"/api/v1/sessions/" + url.PathEscape(sc.session.Name) + "/attach?mode=" + mode
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+agentToken)
+	hdr.Set("X-Kubeadp-Caller", "share:"+sc.session.Name)
+
+	daemonConn, resp, err := websocket.DefaultDialer.DialContext(r.Context(), wsURL, hdr)
+	if err != nil {
+		if resp != nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+			_ = resp.Body.Close()
+			daemonErrorPassthrough(w, resp.StatusCode, body)
+			return
+		}
+		http.Error(w, "Failed to connect to orchestrator", http.StatusBadGateway)
+		return
+	}
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	defer func() { _ = daemonConn.Close() }()
+
 	ws, err := shareUpgrader.Upgrade(w, r, nil)
 	if err != nil {
-		shareLog.Error(err, "share terminal: websocket upgrade failed")
+		logging.RequestFail(r, logging.LevelError, "upgrade the shared terminal to a websocket:"+sc.session.Namespace+"/"+sc.session.Name,
+			"upgrade the shared terminal to a websocket", err, logging.Object("AgentSession", sc.session.Namespace, sc.session.Name), logging.Action("gave-up"))
 		return
 	}
-	ws.SetReadLimit(sessionTerminalFrameLimit)
 	defer func() { _ = ws.Close() }()
 
-	var wsMu sync.Mutex
+	ws.SetReadLimit(sessionTerminalFrameLimit)
+	daemonConn.SetReadLimit(sessionTerminalFrameLimit)
 
-	// Detach from chi's timeout for long-lived connection
+	shareLog.Info("share terminal session starting",
+		"session", sc.session.Name, "agent", sc.agent.Name, "namespace", sc.session.Namespace,
+		"mode", mode, "clientIP", getClientIP(r))
+
 	sessionCtx, sessionCancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	defer sessionCancel()
 
-	// Start connection heartbeat (using server's own client)
-	go controller.RunConnectionHeartbeat(sessionCtx, h.k8sClient, agent.Namespace, agent.Name, func(err error) {
-		shareLog.Error(err, "share heartbeat: failed to patch annotation", "agent", agent.Name)
-	})
+	var (
+		wsMu      sync.Mutex
+		daemonMu  sync.Mutex
+		closeOnce sync.Once
+		done      = make(chan struct{})
+	)
+	shutdown := func() {
+		closeOnce.Do(func() {
+			sessionCancel()
+			close(done)
+			_ = ws.Close()
+			_ = daemonConn.Close()
+		})
+	}
 
-	// Periodically re-validate share status so that disabling a share link
-	// disconnects existing sessions promptly instead of waiting for idle timeout.
+	// Re-validate share status periodically so revoking, pausing, expiring, or
+	// deleting the session disconnects active share viewers promptly.
 	go func() {
 		ticker := time.NewTicker(shareValidationInterval)
 		defer ticker.Stop()
@@ -264,169 +384,54 @@ func (h *ShareHandler) ServeShareTerminal(w http.ResponseWriter, r *http.Request
 			case <-sessionCtx.Done():
 				return
 			case <-ticker.C:
-				if _, err := h.resolveShareToken(sessionCtx, token); err != nil {
-					shareLog.Info("share terminal: share revoked, disconnecting session",
-						"agent", agent.Name, "reason", err.Error())
+				if ok, msg := h.shareRevalidate(sessionCtx, r, token, sc.readOnly); !ok {
 					wsMu.Lock()
-					revokedMsg := "\r\n\x1b[31mShare link has been disabled. Disconnecting...\x1b[0m\r\n"
-					_ = ws.WriteMessage(websocket.BinaryMessage, []byte(revokedMsg))
 					_ = ws.WriteMessage(websocket.CloseMessage,
-						websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "share link revoked"))
+						websocket.FormatCloseMessage(websocket.ClosePolicyViolation, msg))
 					wsMu.Unlock()
-					sessionCancel()
+					shutdown()
 					return
 				}
 			}
 		}
 	}()
 
-	// Build exec request using server's own ServiceAccount (not impersonated)
-
-	// WebSocket reader goroutine
-	inputCh := make(chan []byte, 16)
-	resizeCh := make(chan *remotecommand.TerminalSize, 1)
-
+	// daemon -> client
 	go func() {
-		defer sessionCancel()
-		defer close(inputCh)
-		defer close(resizeCh)
-		_ = ws.SetReadDeadline(time.Now().Add(terminalIdleTimeout))
+		defer shutdown()
+		for {
+			msgType, data, err := daemonConn.ReadMessage()
+			if err != nil {
+				return
+			}
+			wsMu.Lock()
+			err = ws.WriteMessage(msgType, data)
+			wsMu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	// client -> daemon (enforce read-only in the bridge itself)
+	go func() {
+		defer shutdown()
 		for {
 			msgType, data, err := ws.ReadMessage()
 			if err != nil {
 				return
 			}
-			_ = ws.SetReadDeadline(time.Now().Add(terminalIdleTimeout))
-
-			if msgType == websocket.TextMessage {
-				var msg resizeMessage
-				if err := json.Unmarshal(data, &msg); err != nil {
-					continue
-				}
-				if msg.Type == "resize" && msg.Cols > 0 && msg.Rows > 0 {
-					select {
-					case resizeCh <- &remotecommand.TerminalSize{
-						Width:  msg.Cols,
-						Height: msg.Rows,
-					}:
-					default:
-					}
-				}
-			} else {
-				select {
-				case inputCh <- append([]byte(nil), data...):
-				case <-sessionCtx.Done():
-					return
-				}
+			if sc.readOnly && !isAllowedReadOnlyControlFrame(msgType, data) {
+				continue
+			}
+			daemonMu.Lock()
+			err = daemonConn.WriteMessage(msgType, data)
+			daemonMu.Unlock()
+			if err != nil {
+				return
 			}
 		}
 	}()
 
-	wsWriter := &wsStdoutWriter{ws: ws, mu: &wsMu}
-
-	// Retry loop (same as existing terminal handler)
-	var lastErr error
-	for attempt := 1; attempt <= maxExecRetries; attempt++ {
-		if sessionCtx.Err() != nil {
-			break
-		}
-
-		execReq := h.clientset.CoreV1().RESTClient().Post().
-			Resource("pods").
-			Name(podName).
-			Namespace(agent.Namespace).
-			SubResource("exec").
-			VersionedParams(&corev1.PodExecOptions{
-				Container: containerName,
-				Command:   []string{"/bin/bash"},
-				Stdin:     true,
-				Stdout:    true,
-				TTY:       true,
-			}, scheme.ParameterCodec)
-
-		executor, err := remotecommand.NewSPDYExecutor(h.restConfig, "POST", execReq.URL())
-		if err != nil {
-			shareLog.Error(err, "share terminal: failed to create SPDY executor")
-			lastErr = err
-			break
-		}
-
-		pr, pw := io.Pipe()
-		sizeQueue := &terminalSizeQueue{ch: make(chan *remotecommand.TerminalSize, 1)}
-		attemptCtx, attemptCancel := context.WithCancel(sessionCtx)
-
-		var pumpWg sync.WaitGroup
-		pumpWg.Add(1)
-		go func() {
-			defer pumpWg.Done()
-			defer func() { _ = pw.Close() }()
-			defer close(sizeQueue.ch)
-			for {
-				select {
-				case data, ok := <-inputCh:
-					if !ok {
-						return
-					}
-					if _, err := pw.Write(data); err != nil {
-						return
-					}
-				case size, ok := <-resizeCh:
-					if !ok {
-						return
-					}
-					select {
-					case sizeQueue.ch <- size:
-					default:
-					}
-				case <-attemptCtx.Done():
-					return
-				}
-			}
-		}()
-
-		streamOpts := remotecommand.StreamOptions{
-			Stdin:             pr,
-			Stdout:            wsWriter,
-			Tty:               true,
-			TerminalSizeQueue: sizeQueue,
-		}
-
-		lastErr = executor.StreamWithContext(attemptCtx, streamOpts)
-
-		attemptCancel()
-		_ = pr.Close()
-		pumpWg.Wait()
-
-		if lastErr == nil || !isTransientExecError(lastErr) || attempt == maxExecRetries {
-			break
-		}
-
-		shareLog.Info("share terminal: transient exec failure, retrying",
-			"attempt", attempt, "error", lastErr, "agent", agent.Name)
-		wsMu.Lock()
-		retryMsg := fmt.Sprintf("\r\n\x1b[33mConnection interrupted, retrying (%d/%d)...\x1b[0m\r\n",
-			attempt, maxExecRetries)
-		_ = ws.WriteMessage(websocket.BinaryMessage, []byte(retryMsg))
-		wsMu.Unlock()
-
-		select {
-		case <-time.After(execRetryDelay):
-		case <-sessionCtx.Done():
-		}
-	}
-
-	if lastErr != nil {
-		shareLog.Info("share terminal: exec session ended", "error", lastErr, "agent", agent.Name)
-		errMsg := fmt.Sprintf("\r\n\x1b[31mError: %s\x1b[0m\r\n", lastErr.Error())
-		wsMu.Lock()
-		_ = ws.WriteMessage(websocket.BinaryMessage, []byte(errMsg))
-		_ = ws.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, "exec failed"))
-		wsMu.Unlock()
-	} else {
-		wsMu.Lock()
-		_ = ws.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
-		wsMu.Unlock()
-	}
+	<-done
 }

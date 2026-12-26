@@ -4,10 +4,17 @@ Every client that can reach the server acts with the server ServiceAccount's per
 Only use this behind your own access control (such as a VPN or authenticating reverse proxy).
 {{- end }}
 
-Lifecycle & Upgrade Notes (2026.12.1):
-- CRDs are not upgraded automatically by Helm. Apply CRDs first:
+{{- if and .Values.server.enabled .Values.server.tls.secretName }}
+TLS: the server listens HTTPS. The certificate in server.tls.secretName must cover
+the Service DNS name, both {{ include "kubeadp.server.serviceName" . }}.{{ include "kubeadp.namespace" . }}.svc
+and its fully-qualified variant {{ include "kubeadp.server.serviceName" . }}.{{ include "kubeadp.namespace" . }}.svc.cluster.local,
+because in-cluster callers may use either form of the cluster-local Service DNS name.
+{{- end }}
+
+Upgrades:
+- Helm does not upgrade CRDs. Apply them before the chart:
     kubectl apply --server-side -f charts/kubeadp/crds/
-- Every Agent must reference a Team via spec.teamRef (peerGroup was removed).
-- Upgrade operator and kubeadp-agent images together (agent-run -> kubeadp-cli).
-- Uninstall runs the pre-delete hook to clear kubeadp.io/worker-job finalizers
-  from Jobs without deleting CRDs or custom resources.
+- Upgrade the operator and the agent image together.
+- What each release needs is in the upgrade guide of its documentation.
+
+Uninstall: a hook clears the kubeadp.io/worker-job finalizers of the Jobs. CRDs and objects stay.

@@ -4,6 +4,42 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The hardening command-line flags (see [`harden_git`]). These are `git`
+/// arguments and must come AFTER `git` in the argv -- on a sandboxed command
+/// that means after the `--` separator the launcher passes to git.
+pub(crate) fn git_hardening_flags(cmd: &mut Command) -> &mut Command {
+    cmd.arg("-c")
+        .arg("core.fsmonitor=false")
+        .arg("-c")
+        .arg("core.hooksPath=/dev/null")
+        .arg("-c")
+        .arg("protocol.ext.allow=never")
+        .arg("-c")
+        .arg("core.pager=cat");
+    cmd
+}
+
+/// The hardening environment (see [`harden_git`]). On a sandboxed command the
+/// variables are set on the launcher; the launcher's environment passes
+/// through the policy's `env_allow` filter, so the job policy lists them.
+fn git_hardening_env(cmd: &mut Command) -> &mut Command {
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CEILING_DIRECTORIES",
+    ] {
+        cmd.env_remove(var);
+    }
+    cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    cmd
+}
+
 /// Applies the hardened git configuration to `cmd`: the per-invocation `-c`
 /// overrides that neutralise the code-execution vectors an agent can plant in
 /// a repository's own config or hooks, plus an environment that strips the
@@ -38,37 +74,523 @@ use std::process::Command;
 /// the system's config cannot re-enable any of the vectors, and
 /// `GIT_TERMINAL_PROMPT=0` stops a hung credential/SSH prompt.
 fn harden_git(cmd: &mut Command) -> &mut Command {
-    cmd.arg("-c")
-        .arg("core.fsmonitor=false")
-        .arg("-c")
-        .arg("core.hooksPath=/dev/null")
-        .arg("-c")
-        .arg("protocol.ext.allow=never")
-        .arg("-c")
-        .arg("core.pager=cat");
-    for var in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_COMMON_DIR",
-        "GIT_CEILING_DIRECTORIES",
-    ] {
-        cmd.env_remove(var);
-    }
-    cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0");
+    git_hardening_flags(cmd);
+    git_hardening_env(cmd);
     cmd
 }
 
-/// Builds a hardened `git` command (see [`harden_git`]). Callers append
-/// `-C <dir>` and the subcommand/arguments.
-pub fn hardened_git() -> Command {
+/// Builds a hardened `git` command (see [`harden_git`]). No `-C`, no guard:
+/// the building block behind [`hardened_git`], [`fresh_worktree_git`] and
+/// the plain arm of [`worktree_git_command`].
+fn hardened_git_inner() -> Command {
     let mut cmd = Command::new("git");
     harden_git(&mut cmd);
     cmd
+}
+
+/// The worker's own configuration, loaded once (the value is constant for
+/// the worker process's lifetime). Loading fails closed: without it the
+/// run-writable guard cannot be applied.
+pub(crate) fn worker_config() -> Result<&'static crate::core::config::Config> {
+    static WORKER_CONFIG: std::sync::OnceLock<
+        std::result::Result<crate::core::config::Config, String>,
+    > = std::sync::OnceLock::new();
+    WORKER_CONFIG
+        .get_or_init(|| {
+            crate::core::config::Config::load_skipping_startup_scan().map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("cannot load the worker configuration: {e}"))
+}
+
+/// True when `dir` lies below the jobs root
+/// (`<workspace_root>/<jobs_dir_name>`), where job worktrees live.
+pub fn is_under_jobs_root(config: &crate::core::config::Config, dir: &Path) -> bool {
+    let jobs_root = config.workspace_root.join(&config.jobs_dir_name);
+    let d = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let r = jobs_root.canonicalize().unwrap_or(jobs_root);
+    d.starts_with(&r)
+}
+
+/// The project and the id of the job whose worktree `dir` is (or lies in):
+/// worktrees are `<jobs_root>/<project>/<job_id>`.
+fn job_for_worktree(config: &crate::core::config::Config, dir: &Path) -> Option<(String, String)> {
+    let jobs_root = config.workspace_root.join(&config.jobs_dir_name);
+    let d = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let r = jobs_root.canonicalize().unwrap_or(jobs_root);
+    let mut parts = d.strip_prefix(&r).ok()?.components();
+    let mut next = || Some(parts.next()?.as_os_str().to_str()?.to_string());
+    Some((next()?, next()?))
+}
+
+/// The admin entry of the linked worktree at `worktree` in `repo`, the
+/// private repository of its project (both canonical), or `None`.
+///
+/// A run can write the `.git` file of its worktree and everything in its own
+/// admin entry, but nothing else of the repository. So the file only NAMES a
+/// candidate, and the entry counts only when it lies directly in
+/// `<repo>/worktrees` and points back at this worktree. A pointer to a secret
+/// directory, to another project or to the entry of another job yields
+/// `None`: sandbox grants are built from the result, and a grant uncovers a
+/// path even below a hidden directory.
+pub(crate) fn own_worktree_entry(repo: &Path, worktree: &Path) -> Option<(PathBuf, PathBuf)> {
+    let repo = repo.canonicalize().ok()?;
+    let worktree = worktree.canonicalize().ok()?;
+    let entry = worktree
+        .join(worktree_gitdir_target(&worktree)?)
+        .canonicalize()
+        .ok()?;
+    if entry.parent()? != repo.join("worktrees") {
+        return None;
+    }
+    let back = std::fs::read_to_string(entry.join("gitdir")).ok()?;
+    let back = entry.join(back.trim());
+    let back = back.parent()?.canonicalize().ok()?;
+    (back == worktree).then_some((repo, entry))
+}
+
+/// True when `dir` lies below the sessions root
+/// (`<workspace_root>/sessions`), where session workdirs live: the operator
+/// renders every session workdir as `<workspace_dir>/sessions/<session>`, so
+/// the sessions root is a reserved, run-writable place like the jobs root.
+pub fn is_under_sessions_root(config: &crate::core::config::Config, dir: &Path) -> bool {
+    let sessions_root = config
+        .workspace_root
+        .join(crate::core::config::SESSIONS_DIR_NAME);
+    let d = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let r = sessions_root.canonicalize().unwrap_or(sessions_root);
+    d.starts_with(&r)
+}
+
+/// True when a run can write `dir` -- by PLACE, not by time: anywhere below
+/// the jobs root (job worktrees) or in the sessions root (session workdirs).
+/// It stays true after the run has ended: what a run planted in its worktree
+/// and its `.git` (fsmonitor, hooks, textconv/ext-diff drivers, a tampered
+/// `.git` pointer) survives the run, and a git command in the place must
+/// never run at worker privilege, with or without the run's policy file.
+pub fn dir_run_writable(config: &crate::core::config::Config, dir: &Path) -> bool {
+    is_under_jobs_root(config, dir) || is_under_sessions_root(config, dir)
+}
+
+/// Builds the hardened `git` command for `dir` (`git -C <dir> ...`),
+/// refusing to run at worker privilege in a place a run can write
+/// ([`dir_run_writable`]: below the jobs root or in the sessions root,
+/// always -- the place, not the presence of a policy file): a git command
+/// there must run in the owning run's sandbox ([`worktree_git_command`] with
+/// the run's policy), in a one-command sandbox ([`one_command_git`]) when no
+/// run is live in the place, or -- for a worktree in which no run has
+/// started yet -- through [`fresh_worktree_git`].
+pub fn hardened_git(dir: &Path) -> Result<Command> {
+    hardened_git_with_config(worker_config()?, dir)
+}
+
+/// The guarded plain command, with the worker configuration injected (the
+/// public [`hardened_git`] loads it once).
+pub(crate) fn hardened_git_with_config(
+    config: &crate::core::config::Config,
+    dir: &Path,
+) -> Result<Command> {
+    if dir_run_writable(config, dir) {
+        bail!(
+            "refusing plain git in {}: the place is run-writable (below the jobs root or in the sessions root); git there must run in the run's sandbox (worktree_git_command with the run's policy), in a one-command sandbox (one_command_git) or, before any run starts in it, through fresh_worktree_git",
+            dir.display()
+        );
+    }
+    let mut cmd = hardened_git_inner();
+    cmd.arg("-C").arg(dir);
+    Ok(cmd)
+}
+
+/// The exception from [`hardened_git`]'s refusal: a hardened `git` command
+/// for a run's worktree in which NO run has started yet -- the worker
+/// creating the worktree and preparing its initial content before the run
+/// launches (contexts, instruction materialisation, patch apply, and the
+/// carry-over of a fork's source state into the fresh fork worktree; the
+/// flows that use it are start and contexts). At that point nothing the run
+/// could plant exists yet, so plain (unsandboxed) git is safe; the moment
+/// the run starts, git in the worktree must go through
+/// [`worktree_git_command`] with the run's policy. The caller's contract
+/// (no run started yet) is what makes this safe -- do not call it from any
+/// other flow.
+pub fn fresh_worktree_git(dir: &Path) -> Result<Command> {
+    let mut cmd = hardened_git_inner();
+    cmd.arg("-C").arg(dir);
+    Ok(cmd)
+}
+
+/// The policy file of the one-command sandbox for `dir`:
+/// `<state_root>/logs/one-command-<key>.policy.json`, with the key the
+/// canonicalised path of `dir` with every `/` replaced by `-`. One file per
+/// probed place, rewritten on every use (a stale file is inert: only this
+/// worker's own `sandbox-exec` invocations read it, and a policy file is
+/// data, not a credential).
+pub fn one_command_policy_path(state_root: &Path, dir: &Path) -> PathBuf {
+    let key = dir
+        .canonicalize()
+        .unwrap_or_else(|_| dir.to_path_buf())
+        .to_string_lossy()
+        .replace('/', "-");
+    crate::core::job::JobMetadata::log_dir(state_root)
+        .join(format!("one-command-{key}.policy.json"))
+}
+
+/// The read-only worker-side git command for a worktree or checkout: the
+/// plain hardened command where no run can write the place (see
+/// [`dir_run_writable`]), and -- in a place a run can write (a job worktree,
+/// a session workdir), live or finished -- the command in a one-command
+/// sandbox: a policy made for this one invocation only, with the place and
+/// its git dir readable and nothing else, no network and no environment
+/// beyond `PATH` (see [`SandboxPolicy::for_one_command`]). A filter,
+/// fsmonitor, hook or `.git` pointer a run planted in the repository config
+/// can then execute -- if at all -- only inside that sandbox, never at
+/// worker privilege. This is the only worker-side git entry point for
+/// places a run can write; [`hardened_git`] refuses them.
+pub fn one_command_git(dir: &Path) -> Result<Command> {
+    one_command_git_with_config(worker_config()?, dir)
+}
+
+/// Whether a sandbox can get a network namespace of its own. It needs user
+/// namespaces, which some nodes do not allow. Probed once.
+fn private_network_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        crate::sandbox::detect::probe_environment(None)
+            .user_namespace
+            .ok
+    })
+}
+
+/// The one-command entry point, with the worker configuration injected (the
+/// public [`one_command_git`] loads it once).
+pub(crate) fn one_command_git_with_config(
+    config: &crate::core::config::Config,
+    dir: &Path,
+) -> Result<Command> {
+    if !dir_run_writable(config, dir) {
+        return hardened_git_with_config(config, dir);
+    }
+    // The repository comes from the place, never from a file a run can write.
+    // A session workdir carries its repository inside, so it needs no grant.
+    let own = job_for_worktree(config, dir).and_then(|(project, _)| {
+        own_worktree_entry(
+            &crate::core::repos::private_repo_path(config, &project),
+            dir,
+        )
+    });
+    let mut policy = crate::sandbox::SandboxPolicy::for_one_command(config, dir, own.as_ref());
+    if !private_network_available() {
+        // The runs of this pod share its network for the same reason. Refusing
+        // here would break fork and start-from-worktree; the command still has
+        // no credentials and can write nothing.
+        policy.net = "host".to_string();
+    }
+    let path = one_command_policy_path(&config.state_root, dir);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).with_context(|| {
+            format!(
+                "cannot create the state log directory for the one-command policy of {}",
+                dir.display()
+            )
+        })?;
+    }
+    if let Err(e) = crate::sandbox::SandboxPolicy::write_policy_file(&policy, &path) {
+        bail!(
+            "cannot write the one-command sandbox policy for {}: {e}",
+            dir.display()
+        );
+    }
+    worktree_git_command_with_config(config, Some(&path), dir)
+}
+
+/// The hardened `git` command for a checkout that a session can write
+/// (a project checkout under the workspace, or a session workdir): when a
+/// session is live in the directory (its session policy file exists) the
+/// command runs in that session's sandbox; when the directory is a session
+/// workdir of a finished session it runs in a one-command sandbox (the
+/// session's plants survive in the place); when no session can write it the
+/// guarded plain command applies.
+pub fn session_owned_git(dir: &Path) -> Result<Command> {
+    session_owned_git_with_config(worker_config()?, dir)
+}
+
+/// The session-owned entry point, with the worker configuration injected
+/// (the public [`session_owned_git`] loads it once).
+pub(crate) fn session_owned_git_with_config(
+    config: &crate::core::config::Config,
+    dir: &Path,
+) -> Result<Command> {
+    let p = session_policy_path(&config.state_root, dir);
+    if p.is_file() {
+        worktree_git_command(Some(p.as_path()), dir)
+    } else if is_under_sessions_root(config, dir) {
+        one_command_git_with_config(config, dir)
+    } else {
+        hardened_git_with_config(config, dir)
+    }
+}
+
+/// Refuses to adopt `dir` as an external worktree while a run is live in
+/// the place: a live job's worktree (its job's sandbox policy file exists)
+/// or a live session's workdir (its session policy file exists) is still
+/// written by its run and must not be adopted (a fork from a live job reads
+/// it through the BranchFromJob flow, in the run's own sandbox). A finished
+/// run's worktree (policy file gone) may be adopted: the worker-side git
+/// that reads it afterwards runs in the one-command sandbox
+/// ([`one_command_git`]), never at worker privilege.
+pub fn assert_worktree_adoptable(dir: &Path) -> Result<()> {
+    assert_worktree_adoptable_with_config(worker_config()?, dir)
+}
+
+/// The adoption check, with the worker configuration injected (the public
+/// [`assert_worktree_adoptable`] loads it once).
+pub(crate) fn assert_worktree_adoptable_with_config(
+    config: &crate::core::config::Config,
+    dir: &Path,
+) -> Result<()> {
+    if is_under_jobs_root(config, dir) {
+        if let Some((_, job_id)) = job_for_worktree(config, dir) {
+            if job_policy_path(&config.state_root, &job_id).is_file() {
+                bail!(
+                    "refusing to adopt {} as an external worktree: the job {job_id} is live in it (its sandbox policy exists); adopt it after the job has finished",
+                    dir.display()
+                );
+            }
+        }
+    } else if is_under_sessions_root(config, dir)
+        && session_policy_path(&config.state_root, dir).is_file()
+    {
+        bail!(
+            "refusing to adopt {} as an external worktree: a session is live in this workdir (its sandbox policy exists); adopt it after the session has ended",
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+/// Serializes the env-mutating git-identity tests so parallel `cargo test`
+/// threads cannot race on the process-global `GIT_CONFIG_*`/`GIT_AUTHOR_*`.
+#[cfg(test)]
+pub(crate) static GIT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The job sandbox runs git with an empty config (`GIT_CONFIG_GLOBAL`/`SYSTEM`
+/// at /dev/null) and drops the pod's `GIT_AUTHOR_*`/`GIT_COMMITTER_*`/`GIT_CONFIG_*`
+/// environment, so `git commit` would find no identity. The worker resolves the
+/// identity itself, outside the sandbox, and hands only the resulting name and
+/// e-mail to the sandboxed commit command — never the whole `GIT_CONFIG_*` set,
+/// which can carry tokens.
+#[derive(Debug, Clone, Default)]
+pub struct GitIdentity {
+    /// The value for `GIT_AUTHOR_NAME`, when resolvable.
+    pub author_name: Option<String>,
+    /// The value for `GIT_AUTHOR_EMAIL`, when resolvable.
+    pub author_email: Option<String>,
+    /// The value for `GIT_COMMITTER_NAME`, when resolvable.
+    pub committer_name: Option<String>,
+    /// The value for `GIT_COMMITTER_EMAIL`, when resolvable.
+    pub committer_email: Option<String>,
+}
+
+/// Runs `git var <var>` in `dir` with the worker's own (unsandboxed) environment
+/// and parses the `<name> <email> <ts> <tz>` line into `(name, email)`. The worker
+/// environment carries `GIT_CONFIG_*`, so git resolves `user.name`/`user.email`
+/// from whatever the agent configured. `Ok(None)` when git reports no usable
+/// identity for that variable.
+fn git_var_ident(dir: &Path, var: &str) -> Result<Option<(String, String)>> {
+    let out = crate::core::reaper::output_tracked(&mut {
+        let mut c = std::process::Command::new("git");
+        // Drop any stray GIT_AUTHOR_*/GIT_COMMITTER_* that a caller process
+        // may have inherited: the identity must come from git config
+        // (GIT_CONFIG_* / user.*), never from incidental process environment.
+        c.env_remove("GIT_AUTHOR_NAME");
+        c.env_remove("GIT_AUTHOR_EMAIL");
+        c.env_remove("GIT_COMMITTER_NAME");
+        c.env_remove("GIT_COMMITTER_EMAIL");
+        c.current_dir(dir);
+        c.arg("var").arg(var);
+        c
+    })
+    .with_context(|| format!("Failed to execute 'git var {var}'"))?;
+    if !out.status.success() {
+        return Ok(None);
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let text = text.trim();
+    match (text.find('<'), text.rfind('>')) {
+        (Some(l), Some(r)) if r > l => {
+            let name = text[..l].trim();
+            let email = &text[l + 1..r];
+            if name.is_empty() || email.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some((name.to_string(), email.to_string())))
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Resolves the worker's git identity (author and committer, separately) via
+/// `git var GIT_AUTHOR_IDENT` / `git var GIT_COMMITTER_IDENT` run in a directory
+/// no run can write (the state directory), with the worker's own environment.
+///
+/// When the agent configured no identity through the worker environment this
+/// returns an empty identity: the sandboxed `git commit` then falls back to the
+/// repository's own `.git/config` identity (repo scope is still read inside the
+/// sandbox). Identity from the worker environment only ever arrives as the four
+/// `GIT_AUTHOR_*`/`GIT_COMMITTER_*` values; `GIT_CONFIG_*` never crosses in.
+pub fn resolve_commit_identity(state_dir: &Path) -> Result<GitIdentity> {
+    let author = git_var_ident(state_dir, "GIT_AUTHOR_IDENT").with_context(|| {
+        "Failed to resolve the job's git author identity (git var GIT_AUTHOR_IDENT)"
+    })?;
+    let committer = git_var_ident(state_dir, "GIT_COMMITTER_IDENT").with_context(|| {
+        "Failed to resolve the job's git committer identity (git var GIT_COMMITTER_IDENT)"
+    })?;
+    Ok(GitIdentity {
+        author_name: author.as_ref().map(|(n, _)| n.clone()),
+        author_email: author.map(|(_, e)| e),
+        committer_name: committer.as_ref().map(|(n, _)| n.clone()),
+        committer_email: committer.map(|(_, e)| e),
+    })
+}
+
+/// Applies the resolved identity to a `git commit` command as `GIT_AUTHOR_*` /
+/// `GIT_COMMITTER_*` environment variables (only these, never `GIT_CONFIG_*`).
+fn apply_commit_identity(cmd: &mut Command, ident: &GitIdentity) {
+    if let Some(name) = &ident.author_name {
+        cmd.env("GIT_AUTHOR_NAME", name);
+    }
+    if let Some(email) = &ident.author_email {
+        cmd.env("GIT_AUTHOR_EMAIL", email);
+    }
+    if let Some(name) = &ident.committer_name {
+        cmd.env("GIT_COMMITTER_NAME", name);
+    }
+    if let Some(email) = &ident.committer_email {
+        cmd.env("GIT_COMMITTER_EMAIL", email);
+    }
+}
+
+/// The policy file the job with id `job_id` was launched with:
+/// `<state_root>/logs/<job_id>.policy.json`.
+pub fn job_policy_path(state_root: &Path, job_id: &str) -> PathBuf {
+    crate::core::job::JobMetadata::log_dir(state_root).join(format!("{job_id}.policy.json"))
+}
+
+/// The sandbox policy file of a job while it exists. `None` once cleanup has
+/// removed it (or for a job started without a sandbox): a read in the
+/// worktree then runs in the one-command sandbox, see
+/// [`worktree_git_command`].
+pub fn existing_job_policy(state_root: &Path, job_id: &str) -> Option<PathBuf> {
+    Some(job_policy_path(state_root, job_id)).filter(|path| path.is_file())
+}
+
+/// The policy file of the session whose workdir is `workdir`:
+/// `<state_root>/logs/session-policy-<workdir>.policy.json`, with every `/` in
+/// the canonicalised workdir replaced by `-`. The engine layer knows the
+/// session's workdir (it is the run's workdir) but not its session id, so the
+/// path is keyed by the workdir: live sessions own distinct workdirs, so the
+/// key is unambiguous while the session is alive (a deleted session's stale
+/// file is inert -- git on its workdir is refused once the file is gone, and
+/// the next session of the same workdir overwrites it at start).
+pub fn session_policy_path(state_root: &Path, workdir: &Path) -> PathBuf {
+    let key = workdir
+        .canonicalize()
+        .unwrap_or_else(|_| workdir.to_path_buf())
+        .to_string_lossy()
+        .replace('/', "-");
+    crate::core::job::JobMetadata::log_dir(state_root)
+        .join(format!("session-policy-{key}.policy.json"))
+}
+
+/// The binary that implements the `sandbox-exec` subcommand: in production
+/// the running agent process itself. Under the `test-hooks` feature the
+/// `KUBEADP_SANDBOX_LAUNCHER` environment variable names the launcher
+/// explicitly: in a `cargo test` harness `current_exe` is the test binary,
+/// which does not implement the subcommand, so the unit tests point it at
+/// the agent binary the build put in the target directory. A configured
+/// launcher that does not exist fails closed (the command must never run
+/// without the job sandbox).
+fn sandbox_exec_binary() -> Result<PathBuf> {
+    #[cfg(feature = "test-hooks")]
+    {
+        if let Ok(launcher) = std::env::var("KUBEADP_SANDBOX_LAUNCHER") {
+            if !launcher.is_empty() {
+                let p = PathBuf::from(&launcher);
+                if !p.is_file() {
+                    bail!(
+                        "a git command in a job worktree must never run without the job sandbox: sandbox launcher {} is missing",
+                        p.display()
+                    );
+                }
+                return Ok(p);
+            }
+        }
+    }
+    Ok(std::env::current_exe()?)
+}
+
+/// Builds the git command for a worktree, hardened (see [`harden_git`]) and --
+/// when `policy` names the policy file of the run (job or session) that owns
+/// the worktree -- wrapped in that run's sandbox: the command becomes
+/// `<kubeadp-agent> sandbox-exec --policy <file> --helper -- git -c ... -C <worktree>`,
+/// and the caller appends the subcommand and its arguments after it.
+///
+/// A git command that touches a directory a run can write (a job worktree, a
+/// session workdir) must never run at worker privilege: a filter, gpg program
+/// or fsmonitor planted in the run-writable parts of the repository would
+/// otherwise execute with the worker's environment (which carries the git
+/// credentials). With the run's policy the same planted program runs inside
+/// the run's sandbox, where it has no credentials and no write access outside
+/// the run's own paths. A missing policy file is a hard error (fail closed):
+/// the command must not fall back to running unsandboxed.
+///
+/// `policy` is `None` when the caller does not pass a run's policy: the
+/// worker then picks -- the plain hardened `git` where no run can write the
+/// worktree, and the one-command sandbox ([`one_command_git`]) where a run
+/// can write it (a job worktree, a session workdir), live or finished. A
+/// `Some(p)` asserts a run owns the worktree and its policy file must exist
+/// (fail-closed).
+pub fn worktree_git_command(policy: Option<&Path>, worktree: &Path) -> Result<Command> {
+    worktree_git_command_with_config(worker_config()?, policy, worktree)
+}
+
+/// The worktree git command, with the worker configuration injected (the
+/// public [`worktree_git_command`] loads it once).
+pub(crate) fn worktree_git_command_with_config(
+    config: &crate::core::config::Config,
+    policy: Option<&Path>,
+    worktree: &Path,
+) -> Result<Command> {
+    match policy {
+        Some(p) => {
+            if !p.is_file() {
+                bail!(
+                    "a git command in a job worktree must never run without the job sandbox: policy file {} is missing",
+                    p.display()
+                );
+            }
+            let mut cmd = Command::new(sandbox_exec_binary()?);
+            cmd.arg("sandbox-exec")
+                .arg("--policy")
+                .arg(p)
+                .arg(crate::sandbox::cli::HELPER_FLAG)
+                .arg("--")
+                .arg("git");
+            git_hardening_flags(&mut cmd);
+            git_hardening_env(&mut cmd);
+            cmd.arg("-C").arg(worktree);
+            Ok(cmd)
+        }
+        None => {
+            if dir_run_writable(config, worktree) {
+                return one_command_git_with_config(config, worktree);
+            }
+            let mut cmd = Command::new("git");
+            harden_git(&mut cmd);
+            cmd.arg("-C").arg(worktree);
+            Ok(cmd)
+        }
+    }
 }
 
 /// Completes a `git diff` command so the diff is computed by git's built-in
@@ -101,13 +623,13 @@ pub fn diff_hardened<'c>(
 /// The worktree's current HEAD as a concrete commit SHA (the source's work
 /// state a fork branches from), or `None` when the directory is not a git
 /// worktree / has no HEAD (e.g. an empty repository with no commits).
-pub fn worktree_head_sha(worktree: &Path) -> Option<String> {
-    let out = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args(["-C", &worktree.to_string_lossy(), "rev-parse", "HEAD"]);
-        c
-    })
-    .ok()?;
+/// `policy` follows [`worktree_git_command`]: a job- or session-owned
+/// worktree passes the owning run's policy file (the command then runs in
+/// that run's sandbox); a worktree no run can write passes `None`.
+pub fn worktree_head_sha(worktree: &Path, policy: Option<&Path>) -> Option<String> {
+    let mut c = worktree_git_command(policy, worktree).ok()?;
+    c.args(["rev-parse", "HEAD"]);
+    let out = crate::core::reaper::output_tracked(&mut c).ok()?;
     if out.status.success() {
         let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !sha.is_empty() {
@@ -121,20 +643,14 @@ pub fn worktree_head_sha(worktree: &Path) -> Option<String> {
 /// deleted files) as a patch: `git diff HEAD` covers index+worktree against
 /// HEAD, which is exactly the state a fork worktree branched at the same HEAD
 /// must carry over. Untracked files are NOT part of a diff; [`worktree_copy_untracked`]
-/// carries those.
-pub fn worktree_carried_changes(worktree: &Path) -> Result<String> {
-    let out = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &worktree.to_string_lossy(),
-            "diff",
-            "HEAD",
-            "--no-ext-diff",
-        ]);
-        c
-    })
-    .with_context(|| {
+/// carries those. The source is usually another job's worktree: pass that
+/// job's policy file (the diff runs in the source job's sandbox, where a
+/// filter the job planted can see no credentials); a source no run can write
+/// passes `None`.
+pub fn worktree_carried_changes(worktree: &Path, policy: Option<&Path>) -> Result<String> {
+    let mut c = worktree_git_command(policy, worktree)?;
+    c.args(["diff", "HEAD", "--no-ext-diff", "--no-textconv"]);
+    let out = crate::core::reaper::output_tracked(&mut c).with_context(|| {
         format!(
             "failed to read uncommitted changes in worktree {}",
             worktree.display()
@@ -171,10 +687,8 @@ pub fn worktree_apply_carried(worktree: &Path, patch: &str) -> Result<()> {
     })?;
     let result = (|| {
         let out = crate::core::reaper::output_tracked(&mut {
-            let mut c = hardened_git();
+            let mut c = fresh_worktree_git(worktree)?;
             c.args([
-                "-C",
-                &worktree.to_string_lossy(),
                 "apply",
                 "--whitespace=nowarn",
                 "--index",
@@ -199,20 +713,14 @@ pub fn worktree_apply_carried(worktree: &Path, patch: &str) -> Result<()> {
 /// Copies every untracked file of `worktree` into `dst` (preserving the
 /// relative path). Git-ignored files are deliberately skipped. A missing
 /// source entry (a race) is ignored; a failed copy of an existing entry is a
-/// hard error.
-pub fn worktree_copy_untracked(worktree: &Path, dst: &Path) -> Result<()> {
-    let out = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &worktree.to_string_lossy(),
-            "status",
-            "--porcelain",
-            "-z",
-        ]);
-        c
-    })
-    .with_context(|| {
+/// hard error. `policy` follows [`worktree_git_command`]: the status call
+/// runs the clean filter for stat-changed files, so a source owned by a run
+/// passes that run's policy file (sandboxed); a source no run can write
+/// passes `None`.
+pub fn worktree_copy_untracked(worktree: &Path, dst: &Path, policy: Option<&Path>) -> Result<()> {
+    let mut c = worktree_git_command(policy, worktree)?;
+    c.args(["status", "--porcelain", "-z"]);
+    let out = crate::core::reaper::output_tracked(&mut c).with_context(|| {
         format!(
             "failed to list untracked files in worktree {}",
             worktree.display()
@@ -268,7 +776,7 @@ pub fn worktree_copy_untracked(worktree: &Path, dst: &Path) -> Result<()> {
 
 /// Recursive copy of a single untracked tree entry, recreating symlinks as
 /// symlinks (never following them) and skipping any nested `.git` entry.
-fn copy_tree_entry(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_tree_entry(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(from)?;
     let ft = meta.file_type();
     if ft.is_symlink() {
@@ -420,7 +928,7 @@ pub fn worktree_gitdir_in_expected_roots(
                 return Err(crate::core::error::AgentRunError::invalid(
                     "worktree_gitdir_outside_repos",
                     format!(
-                        "Refusing to run git in worktree {}: its .git points at {}, which resolves outside the repositories agent-run manages for this project",
+                        "Refusing to run git in worktree {}: its .git points at {}, which resolves outside the repositories kubeadp-agent manages for this project",
                         worktree_path.display(),
                         canonical.display()
                     ),
@@ -434,7 +942,7 @@ pub fn worktree_gitdir_in_expected_roots(
     Err(crate::core::error::AgentRunError::invalid(
         "worktree_gitdir_outside_repos",
         format!(
-            "Refusing to run git in worktree {}: its .git points at {}, outside the repositories agent-run manages for this project",
+            "Refusing to run git in worktree {}: its .git points at {}, outside the repositories kubeadp-agent manages for this project",
             worktree_path.display(),
             resolved.display()
         ),
@@ -453,7 +961,7 @@ pub fn expected_worktree_roots(
     project: &str,
 ) -> Vec<PathBuf> {
     let mut roots = vec![config.repos_root.clone()];
-    let checkout = config.workspace_root.join(project);
+    let checkout = crate::core::workspace_layout::project_checkout(&config.workspace_root, project);
     if checkout != config.repos_root {
         // When `checkout` is itself a linked worktree (e.g. repo-sync's
         // `.roots/<project>/.worktrees/<sha>`), also allow the common `.git`
@@ -488,9 +996,9 @@ pub fn expected_worktree_roots(
     roots
 }
 
-/// Validates that `<workspace_root>/<project>` exists and is a valid git repository.
+/// Validates that the checkout of `project` exists and is a valid git repository.
 pub fn validate_project_repo(workspace_root: &Path, project: &str) -> Result<PathBuf> {
-    let project_dir = workspace_root.join(project);
+    let project_dir = crate::core::workspace_layout::project_checkout(workspace_root, project);
     if !project_dir.exists() {
         return Err(crate::core::error::AgentRunError::invalid(
             "project_not_found",
@@ -511,13 +1019,8 @@ pub fn validate_project_repo(workspace_root: &Path, project: &str) -> Result<Pat
 
     // Verify it is a git repo using `git rev-parse --is-inside-work-tree`
     let output = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &project_dir.to_string_lossy(),
-            "rev-parse",
-            "--is-inside-work-tree",
-        ]);
+        let mut c = hardened_git(&project_dir)?;
+        c.args(["rev-parse", "--is-inside-work-tree"]);
         c
     })
     .with_context(|| {
@@ -547,19 +1050,39 @@ pub fn validate_project_repo(workspace_root: &Path, project: &str) -> Result<Pat
 /// `project_dir` (used by `start --from-worktree`). Returns the canonicalized
 /// worktree path.
 pub fn validate_external_worktree(project_dir: &Path, worktree_path: &Path) -> Result<PathBuf> {
-    let wt = worktree_path.canonicalize().with_context(|| {
-        format!(
-            "External worktree path does not exist: {}",
-            worktree_path.display()
-        )
+    validate_external_worktree_with_repos(project_dir, None, worktree_path)
+}
+
+/// Validates that `worktree_path` is a git checkout of the same repository as
+/// `project_dir` or the worker's own private bare repository for that project
+/// (under `.agent-repos`). Returns the canonicalized worktree path.
+pub fn validate_external_worktree_with_repos(
+    project_dir: &Path,
+    private_repo: Option<&Path>,
+    worktree_path: &Path,
+) -> Result<PathBuf> {
+    let wt = worktree_path.canonicalize().map_err(|_| {
+        anyhow::Error::from(crate::core::error::AgentRunError::not_found(
+            "worktree_not_found",
+            format!(
+                "External worktree path does not exist: {}",
+                worktree_path.display()
+            ),
+        ))
     })?;
 
     // The git common dir (real .git of the main worktree) uniquely identifies a
     // repository across worktrees; both must resolve to the same location.
     let common_dir = |dir: &Path| -> Result<PathBuf> {
-        let out = crate::core::reaper::output_tracked(&mut { let mut c = hardened_git(); c
-            .args(["-C", &dir.to_string_lossy(), "rev-parse", "--git-common-dir"])
-            ; c })
+        // The probe reads the place's `.git` file and config, which a run can
+        // have planted: in a place a run can write it runs in the one-command
+        // sandbox (see one_command_git), elsewhere in the plain hardened git.
+        let mut c = one_command_git(dir)
+            .with_context(|| format!("cannot build the git probe for {}", dir.display()))?;
+        let out = crate::core::reaper::output_tracked(&mut {
+            c.args(["rev-parse", "--git-common-dir"]);
+            c
+        })
             .with_context(|| format!("Failed to execute 'git rev-parse --git-common-dir' in {} (ensure git is installed and in PATH)", dir.display()))?;
         if !out.status.success() {
             return Err(crate::core::error::AgentRunError::invalid(
@@ -591,17 +1114,134 @@ pub fn validate_external_worktree(project_dir: &Path, worktree_path: &Path) -> R
     })?;
     let wt_common = common_dir(&wt)?;
 
-    if project_common != wt_common {
-        bail!(
-            "External worktree {} does not belong to the same git repository as project {} (git common dirs {} vs {})",
-            wt.display(),
-            project_dir.display(),
-            wt_common.display(),
-            project_common.display()
-        );
+    let matches_private = private_repo
+        .filter(|p| p.exists())
+        .and_then(|p| common_dir(p).ok())
+        .is_some_and(|priv_common| wt_common == priv_common);
+
+    if project_common != wt_common && !matches_private {
+        return Err(crate::core::error::AgentRunError::invalid(
+            "worktree_wrong_repo",
+            format!(
+                "External worktree {} does not belong to the same git repository as project {} (git common dirs {} vs {})",
+                wt.display(),
+                project_dir.display(),
+                wt_common.display(),
+                project_common.display()
+            ),
+        )
+        .into());
     }
 
     Ok(wt)
+}
+
+/// Carries over uncommitted tracked changes (staged and unstaged relative to
+/// `HEAD`) and non-ignored untracked files from `source_wt` into `dest_wt`.
+/// `source_wt` is usually another job's worktree: `source_policy` must be
+/// that job's policy file, so the source-side diff and ls-files run in the
+/// source job's sandbox (a filter the job planted there can then see no
+/// credentials). A source no run can write passes `None`. The apply into
+/// `dest_wt` (a fresh, worker-created worktree) stays unsandboxed: `git
+/// apply` executes no worktree programs.
+pub fn carry_over_worktree_changes(
+    source_wt: &Path,
+    dest_wt: &Path,
+    source_policy: Option<&Path>,
+) -> Result<()> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    // 1. Tracked changes (staged + unstaged) relative to HEAD.
+    let mut diff_cmd = worktree_git_command(source_policy, source_wt)?;
+    diff_cmd.args(["diff", "--binary", "HEAD", "--no-ext-diff", "--no-textconv"]);
+    let diff_out = crate::core::reaper::output_tracked(&mut diff_cmd)
+        .with_context(|| format!("Failed to diff source worktree {}", source_wt.display()))?;
+    if !diff_out.status.success() {
+        let err = String::from_utf8_lossy(&diff_out.stderr);
+        bail!(
+            "Failed to read uncommitted changes from {}: {}",
+            source_wt.display(),
+            err.trim()
+        );
+    }
+    if !diff_out.stdout.is_empty() {
+        let mut child = fresh_worktree_git(dest_wt)?
+            .args(["apply", "--whitespace=nowarn", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("Failed to run 'git apply' in {}", dest_wt.display()))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(&diff_out.stdout)
+                .context("Failed to write diff to 'git apply'")?;
+        }
+        let apply_out = child
+            .wait_with_output()
+            .context("Failed to wait for 'git apply'")?;
+        if !apply_out.status.success() {
+            let err = String::from_utf8_lossy(&apply_out.stderr);
+            bail!(
+                "Failed to carry over uncommitted changes from {} to {}: {}",
+                source_wt.display(),
+                dest_wt.display(),
+                err.trim()
+            );
+        }
+    }
+
+    // 2. Untracked (non-ignored) files.
+    let mut ls_cmd = worktree_git_command(source_policy, source_wt)?;
+    ls_cmd.args(["ls-files", "--others", "--exclude-standard", "-z"]);
+    let ls_out = crate::core::reaper::output_tracked(&mut ls_cmd)
+        .with_context(|| format!("Failed to list untracked files in {}", source_wt.display()))?;
+    if !ls_out.status.success() {
+        let err = String::from_utf8_lossy(&ls_out.stderr);
+        bail!(
+            "Failed to list untracked files in {}: {}",
+            source_wt.display(),
+            err.trim()
+        );
+    }
+    for entry in ls_out.stdout.split(|b| *b == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        let rel =
+            std::str::from_utf8(entry).with_context(|| "Untracked file path is not valid UTF-8")?;
+        let src = source_wt.join(rel);
+        let dst = dest_wt.join(rel);
+        let meta = match std::fs::symlink_metadata(&src) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).with_context(|| {
+                format!("Failed to create parent directory {}", parent.display())
+            })?;
+        }
+        if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&src)
+                .with_context(|| format!("Failed to read symlink {}", src.display()))?;
+            #[cfg(unix)]
+            {
+                let _ = std::fs::remove_file(&dst);
+                std::os::unix::fs::symlink(&target, &dst)
+                    .with_context(|| format!("Failed to create symlink {}", dst.display()))?;
+            }
+        } else if meta.is_file() {
+            std::fs::copy(&src, &dst).with_context(|| {
+                format!(
+                    "Failed to copy untracked file {} to {}",
+                    src.display(),
+                    dst.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// Returns true if the git error indicates index lock contention.
@@ -613,10 +1253,8 @@ pub fn is_lock_contention_error(stderr: &str) -> bool {
 /// Returns true when `ref_name` resolves to a commit in `repo_dir`.
 pub fn git_ref_exists(repo_dir: &Path, ref_name: &str) -> Result<bool> {
     let output = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
+        let mut c = hardened_git(repo_dir)?;
         c.args([
-            "-C",
-            &repo_dir.to_string_lossy(),
             "rev-parse",
             "--verify",
             "--quiet",
@@ -687,13 +1325,8 @@ pub fn create_worktree(
 
     // 4. Resolve the validated ref to its concrete commit SHA.
     let sha_output = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &repo_dir.to_string_lossy(),
-            "rev-parse",
-            &format!("{}^{{commit}}", validated_ref),
-        ]);
+        let mut c = hardened_git(repo_dir)?;
+        c.args(["rev-parse", &format!("{}^{{commit}}", validated_ref)]);
         c
     })
     .with_context(|| {
@@ -703,11 +1336,15 @@ pub fn create_worktree(
         )
     })?;
     if !sha_output.status.success() {
-        bail!(
-            "Failed to resolve git reference '{}' to a commit SHA in repository '{}'",
-            validated_ref,
-            repo_dir.display()
-        );
+        return Err(crate::core::error::AgentRunError::invalid(
+            "git_ref_not_found",
+            format!(
+                "Failed to resolve git reference '{}' to a commit SHA in repository '{}'",
+                validated_ref,
+                repo_dir.display()
+            ),
+        )
+        .into());
     }
     let resolved_sha = String::from_utf8_lossy(&sha_output.stdout)
         .trim()
@@ -718,10 +1355,8 @@ pub fn create_worktree(
     let output = loop {
         attempt += 1;
         let output = crate::core::reaper::output_tracked(&mut {
-            let mut c = hardened_git();
+            let mut c = hardened_git(repo_dir)?;
             c.args([
-                "-C",
-                &repo_dir.to_string_lossy(),
                 "worktree",
                 "add",
                 "-b",
@@ -787,26 +1422,16 @@ pub fn create_worktree(
     Ok(resolved_sha)
 }
 
-/// Removes a git worktree.
+/// Removes the worktree of a run and its entry in the repository.
 ///
-/// NOTE on `--force`: `git worktree remove` will refuse to delete a worktree if it
-/// contains uncommitted modifications or untracked files left by the agent. `--force`
-/// bypasses this check to tear down the worktree cleanly.
-pub fn remove_worktree(repo_dir: &Path, worktree_path: &Path, force: bool) -> Result<()> {
-    let repo_dir_str = repo_dir.to_string_lossy().to_string();
-    let mut args = vec!["-C", &repo_dir_str, "worktree", "remove"];
-    if force {
-        args.push("--force");
-    }
-    let worktree_str = worktree_path.to_string_lossy().to_string();
-    args.push(&worktree_str);
+/// Always with `--force`: git then runs nothing inside the worktree. Whether
+/// it holds changes is the caller's question, answered before with
+/// [`is_worktree_dirty`] in a sandbox.
+pub fn remove_worktree(repo_dir: &Path, worktree_path: &Path) -> Result<()> {
+    let mut c = hardened_git(repo_dir)?;
+    c.args(["worktree", "remove", "--force"]).arg(worktree_path);
 
-    let output = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args(&args);
-        c
-    })
-    .with_context(|| {
+    let output = crate::core::reaper::output_tracked(&mut c).with_context(|| {
         format!(
             "Failed to execute 'git worktree remove' for {} (ensure git is installed and in PATH)",
             worktree_path.display()
@@ -814,23 +1439,11 @@ pub fn remove_worktree(repo_dir: &Path, worktree_path: &Path, force: bool) -> Re
     })?;
 
     if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        let trimmed_err = err.trim();
-        if trimmed_err.contains("contains modified or untracked files")
-            || trimmed_err.contains("use --force")
-        {
-            bail!(
-                "Worktree at {} contains uncommitted modifications or untracked files. Use --force to discard changes: {}",
-                worktree_path.display(),
-                trimmed_err
-            );
-        } else {
-            bail!(
-                "git worktree remove failed for {}: {}",
-                worktree_path.display(),
-                trimmed_err
-            );
-        }
+        bail!(
+            "git worktree remove failed for {}: {}",
+            worktree_path.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
 
     // Ensure directory is cleaned up if git worktree remove left a directory shell
@@ -891,14 +1504,8 @@ pub fn worktree_dir_can_be_swept(
 /// Deletes a git branch in the repository.
 pub fn delete_branch(repo_dir: &Path, branch_name: &str) -> Result<()> {
     let output = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &repo_dir.to_string_lossy(),
-            "branch",
-            "-D",
-            branch_name,
-        ]);
+        let mut c = hardened_git(repo_dir)?;
+        c.args(["branch", "-D", branch_name]);
         c
     })
     .with_context(|| {
@@ -919,13 +1526,8 @@ pub fn delete_branch(repo_dir: &Path, branch_name: &str) -> Result<()> {
 /// Resolves a branch name to its tip commit SHA.
 pub fn get_branch_tip_sha(repo_dir: &Path, branch_name: &str) -> Result<String> {
     let output = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &repo_dir.to_string_lossy(),
-            "rev-parse",
-            &format!("{}^{{commit}}", branch_name),
-        ]);
+        let mut c = hardened_git(repo_dir)?;
+        c.args(["rev-parse", &format!("{}^{{commit}}", branch_name)]);
         c
     })
     .with_context(|| {
@@ -954,15 +1556,7 @@ pub fn count_unmerged_unpushed_commits(repo_dir: &Path, branch: &str, base: &str
         return Ok(0);
     }
 
-    let repo_dir_str = repo_dir.to_string_lossy().to_string();
-    let mut args = vec![
-        "-C",
-        &repo_dir_str,
-        "rev-list",
-        branch,
-        "--not",
-        "--remotes",
-    ];
+    let mut args = vec!["rev-list", branch, "--not", "--remotes"];
 
     let mut validated_base = None;
     if !base.is_empty() {
@@ -975,10 +1569,13 @@ pub fn count_unmerged_unpushed_commits(repo_dir: &Path, branch: &str, base: &str
             }
         }
         if validated_base.is_none() {
-            eprintln!(
-                "Warning: base ref '{}' not found in repository '{}'; the 'merged into base' part of the unpushed-commit check was skipped, only the 'reachable from a remote' check was performed.",
-                base,
-                repo_dir.display()
+            tracing::warn!(
+                component = "git",
+                base = %base,
+                repo = %repo_dir.display(),
+                error = "base ref not found",
+                action = "ignored",
+                "base ref not found; skipping merged-into-base part of unpushed-commit check"
             );
         }
     }
@@ -989,7 +1586,7 @@ pub fn count_unmerged_unpushed_commits(repo_dir: &Path, branch: &str, base: &str
     args.push("--count");
 
     let output = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
+        let mut c = hardened_git(repo_dir)?;
         c.args(&args);
         c
     })
@@ -1027,26 +1624,27 @@ pub fn count_unmerged_unpushed_commits(repo_dir: &Path, branch: &str, base: &str
 /// (newest first; empty when `base_ref` is empty or unresolvable). Every git
 /// failure is swallowed to `(None, [])` -- this feeds the status route, which
 /// must never fail because of a missing, detached or freshly created worktree.
-pub fn worktree_job_commits(worktree_path: &Path, base_ref: &str) -> Vec<String> {
+pub fn worktree_job_commits(
+    worktree_path: &Path,
+    base_ref: &str,
+    policy: Option<&Path>,
+) -> Vec<String> {
     if !worktree_path.is_dir() || base_ref.is_empty() {
         return Vec::new();
     }
-    let dir = worktree_path.to_string_lossy().to_string();
     // The commits the job added on top of its base (newest first), in a single
     // read-only git call. The newest of these is the job's own tip; a job that
     // never committed yields an empty list, so its base commit is never
     // reported as its own. Best-effort: any git failure degrades to none.
-    let Ok(output) = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &dir,
-            "log",
-            "--format=%H",
-            &format!("{}..HEAD", base_ref),
-        ]);
-        c
-    }) else {
+    // `policy` follows [`worktree_git_command`]: the call is read-only and
+    // executes no worktree program, but it still follows the worktree's
+    // (job-tamperable) gitdir, so a job worktree passes the job's policy when
+    // it is still available.
+    let Ok(mut c) = worktree_git_command(policy, worktree_path) else {
+        return Vec::new();
+    };
+    c.args(["log", "--format=%H", &format!("{}..HEAD", base_ref)]);
+    let Ok(output) = crate::core::reaper::output_tracked(&mut c) else {
         return Vec::new();
     };
     if !output.status.success() {
@@ -1060,18 +1658,15 @@ pub fn worktree_job_commits(worktree_path: &Path, base_ref: &str) -> Vec<String>
 }
 
 /// Checks whether a worktree contains uncommitted modifications or untracked files.
-pub fn is_worktree_dirty(worktree_path: &Path) -> Result<bool> {
-    let output = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &worktree_path.to_string_lossy(),
-            "status",
-            "--porcelain",
-        ]);
-        c
-    })
-    .with_context(|| {
+///
+/// `git status` executes the clean filter for every file whose stat data
+/// changed, so a worktree owned by a job or session must pass that run's
+/// policy file (the check runs in the run's sandbox); a worktree no run can
+/// write passes `None`.
+pub fn is_worktree_dirty(worktree_path: &Path, policy: Option<&Path>) -> Result<bool> {
+    let mut c = worktree_git_command(policy, worktree_path)?;
+    c.args(["status", "--porcelain"]);
+    let output = crate::core::reaper::output_tracked(&mut c).with_context(|| {
         format!(
             "Failed to execute 'git status' in {} (ensure git is installed and in PATH)",
             worktree_path.display()
@@ -1100,7 +1695,7 @@ pub fn is_worktree_dirty(worktree_path: &Path) -> Result<bool> {
 /// branch deletion is left to warn on its own if it fails.
 pub fn prune_stale_worktree_registrations(repo_dir: &Path) {
     let mut emit = |line: String| {
-        eprintln!("{line}");
+        tracing::warn!(component = "git", error = %line, action = "degraded", "{line}");
     };
     prune_stale_worktree_registrations_to(repo_dir, &mut emit)
 }
@@ -1109,11 +1704,19 @@ pub fn prune_stale_worktree_registrations(repo_dir: &Path) {
 /// are routed through `emit(line)` instead of being printed directly, so the
 /// run/execute split can record them (same pattern as gc's `*_to` variants).
 pub fn prune_stale_worktree_registrations_to(repo_dir: &Path, emit: &mut dyn FnMut(String)) {
-    match crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args(["-C", &repo_dir.to_string_lossy(), "worktree", "prune"]);
-        c
-    }) {
+    let mut c = match hardened_git(repo_dir) {
+        Ok(c) => c,
+        Err(e) => {
+            emit(format!(
+                "Warning: failed to build git worktree prune in {}: {}",
+                repo_dir.display(),
+                e
+            ));
+            return;
+        }
+    };
+    c.args(["worktree", "prune"]);
+    match crate::core::reaper::output_tracked(&mut c) {
         Err(e) => emit(format!(
             "Warning: failed to run git worktree prune in {}: {}",
             repo_dir.display(),
@@ -1301,30 +1904,32 @@ pub fn run_diff(
     base_ref: Option<&str>,
     only: &[String],
     exclude: &[String],
+    policy: Option<&Path>,
 ) -> Result<String> {
-    let worktree_str = worktree_path.to_string_lossy().to_string();
     // The same validated pathspec list drives the untracked scan below, the
     // diff itself, and (via the shared selection) status/add/commit, so the
     // "what is selected" answer is identical everywhere.
     let pathspecs = build_diff_pathspecs(only, exclude)?;
     let has_selection = !pathspecs.is_empty();
 
-    let mut cmd = hardened_git();
-    cmd.args(["-C", &worktree_str, "diff"]);
+    let mut cmd = worktree_git_command(policy, worktree_path)?;
+    cmd.arg("diff");
     match base_ref {
         // Uncommitted mode: everything that differs from HEAD (staged +
         // unstaged + intent-to-add untracked).
         None => {
             if !has_selection {
-                let ita = crate::core::reaper::output_tracked(&mut { let mut c = hardened_git(); c
-                    .args(["-C", &worktree_str, "add", "-N", "-A"])
-                    ; c })
-                    .with_context(|| {
-                        format!(
-                            "Failed to execute 'git add -N -A' in {} (ensure git is installed and in PATH)",
-                            worktree_path.display()
-                        )
-                    })?;
+                let ita = crate::core::reaper::output_tracked(&mut {
+                    let mut c = worktree_git_command(policy, worktree_path)?;
+                    c.args(["add", "-N", "-A"]);
+                    c
+                })
+                .with_context(|| {
+                    format!(
+                        "Failed to execute 'git add -N -A' in {} (ensure git is installed and in PATH)",
+                        worktree_path.display()
+                    )
+                })?;
                 if !ita.status.success() {
                     bail!(
                         "git add -N -A failed in {}: {}",
@@ -1345,7 +1950,7 @@ pub fn run_diff(
                 // the diff even though `git diff HEAD` handles both fine.
                 // An empty list skips `add -N` entirely: nothing to mark.
                 let marked: Vec<std::ffi::OsString> =
-                    worktree_status(worktree_path, only, exclude)?
+                    worktree_status(worktree_path, only, exclude, policy)?
                         .into_iter()
                         .filter(|e| e.status == "A")
                         .map(|e| {
@@ -1355,8 +1960,8 @@ pub fn run_diff(
                         })
                         .collect();
                 if !marked.is_empty() {
-                    let mut add_cmd = hardened_git();
-                    add_cmd.args(["-C", &worktree_str, "add", "-N", "--"]);
+                    let mut add_cmd = worktree_git_command(policy, worktree_path)?;
+                    add_cmd.args(["add", "-N", "--"]);
                     for p in &marked {
                         add_cmd.arg(p);
                     }
@@ -1407,15 +2012,12 @@ pub fn commit_uncommitted_changes(
     worktree_path: &Path,
     job_id: &str,
     prompt_summary: &str,
+    policy: Option<&Path>,
+    identity: Option<&GitIdentity>,
 ) -> Result<bool> {
     let status = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &worktree_path.to_string_lossy(),
-            "status",
-            "--porcelain",
-        ]);
+        let mut c = worktree_git_command(policy, worktree_path)?;
+        c.args(["status", "--porcelain"]);
         c
     })
     .with_context(|| {
@@ -1439,8 +2041,8 @@ pub fn commit_uncommitted_changes(
 
     // Stage all changes
     let add_out = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args(["-C", &worktree_path.to_string_lossy(), "add", "-A"]);
+        let mut c = worktree_git_command(policy, worktree_path)?;
+        c.args(["add", "-A"]);
         c
     })
     .with_context(|| {
@@ -1460,14 +2062,11 @@ pub fn commit_uncommitted_changes(
     // Commit
     let commit_msg = format!("agent-run({}): {}", job_id, prompt_summary);
     let commit_out = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &worktree_path.to_string_lossy(),
-            "commit",
-            "-m",
-            &commit_msg,
-        ]);
+        let mut c = worktree_git_command(policy, worktree_path)?;
+        if let Some(ident) = identity {
+            apply_commit_identity(&mut c, ident);
+        }
+        c.args(["commit", "-m", &commit_msg]);
         c
     })
     .with_context(|| {
@@ -1550,18 +2149,12 @@ pub fn worktree_status(
     worktree_path: &Path,
     only: &[String],
     exclude: &[String],
+    policy: Option<&Path>,
 ) -> Result<Vec<WorktreeFileStatus>> {
     let pathspecs = build_diff_pathspecs(only, exclude)?;
 
-    let mut cmd = hardened_git();
-    cmd.args([
-        "-C",
-        &worktree_path.to_string_lossy(),
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--untracked-files=all",
-    ]);
+    let mut cmd = worktree_git_command(policy, worktree_path)?;
+    cmd.args(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
     if !pathspecs.is_empty() {
         cmd.arg("--").args(&pathspecs);
     }
@@ -1652,12 +2245,12 @@ pub fn worktree_status_vs_base(
     base_ref: &str,
     only: &[String],
     exclude: &[String],
+    policy: Option<&Path>,
 ) -> Result<Vec<WorktreeFileStatus>> {
     let pathspecs = build_diff_pathspecs(only, exclude)?;
-    let wt = worktree_path.to_string_lossy().to_string();
 
-    let mut cmd = hardened_git();
-    cmd.args(["-C", &wt, "diff", "--name-status", "-z", "--find-renames"]);
+    let mut cmd = worktree_git_command(policy, worktree_path)?;
+    cmd.args(["diff", "--name-status", "-z", "--find-renames"]);
     // The ref, the `--no-ext-diff --no-textconv` flags, and the pathspec
     // separator are added by `diff_hardened` in the safe order (flags before
     // `--`).
@@ -1731,15 +2324,8 @@ pub fn worktree_status_vs_base(
 
     // Untracked files: the diff above never lists them (they are not in the
     // index), so they come from a worktree listing of the SAME selection.
-    let mut untracked_cmd = hardened_git();
-    untracked_cmd.args([
-        "-C",
-        &wt,
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-        "-z",
-    ]);
+    let mut untracked_cmd = worktree_git_command(policy, worktree_path)?;
+    untracked_cmd.args(["ls-files", "--others", "--exclude-standard", "-z"]);
     if !pathspecs.is_empty() {
         untracked_cmd.arg("--").args(&pathspecs);
     }
@@ -1928,12 +2514,14 @@ pub fn commit_selected(
     message: &str,
     only: &[String],
     exclude: &[String],
+    policy: Option<&Path>,
+    identity: Option<&GitIdentity>,
 ) -> Result<bool> {
     if only.is_empty() && exclude.is_empty() {
-        return commit_uncommitted_changes(worktree_path, job_id, message);
+        return commit_uncommitted_changes(worktree_path, job_id, message, policy, identity);
     }
 
-    let entries = worktree_status(worktree_path, only, exclude)?;
+    let entries = worktree_status(worktree_path, only, exclude, policy)?;
     if entries.is_empty() {
         return Err(crate::core::error::AgentRunError::invalid(
             "selection_matched_nothing",
@@ -1979,15 +2567,8 @@ pub fn commit_selected(
     // NUL-separated RAW bytes, and returns success even when a pathspec matches
     // nothing), so the comparison is byte-exact for every name.
     let ls_out = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &worktree_path.to_string_lossy(),
-            "ls-files",
-            "-z",
-            "--",
-        ])
-        .args(&literal_os);
+        let mut c = worktree_git_command(policy, worktree_path)?;
+        c.args(["ls-files", "-z", "--"]).args(&literal_os);
         c
     })
     .with_context(|| {
@@ -2022,9 +2603,8 @@ pub fn commit_selected(
                 std::ffi::OsString::from_vec(s)
             })
             .collect();
-        let mut add = hardened_git();
-        add.args(["-C", &worktree_path.to_string_lossy(), "add", "-A", "--"])
-            .args(&stage_os);
+        let mut add = worktree_git_command(policy, worktree_path)?;
+        add.args(["add", "-A", "--"]).args(&stage_os);
         let add_out = crate::core::reaper::output_tracked(&mut add).with_context(|| {
             format!(
                 "Failed to execute 'git add -A -- <selected paths>' in {} (ensure git is installed and in PATH)",
@@ -2042,16 +2622,12 @@ pub fn commit_selected(
 
     let commit_msg = format!("agent-run({}): {}", job_id, message);
     let commit_out = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git();
-        c.args([
-            "-C",
-            &worktree_path.to_string_lossy(),
-            "commit",
-            "-m",
-            &commit_msg,
-            "--",
-        ])
-        .args(&literal_os);
+        let mut c = worktree_git_command(policy, worktree_path)?;
+        if let Some(ident) = identity {
+            apply_commit_identity(&mut c, ident);
+        }
+        c.args(["commit", "-m", &commit_msg, "--"])
+            .args(&literal_os);
         c
     })
     .with_context(|| {
@@ -2077,6 +2653,75 @@ pub fn commit_selected(
     Ok(true)
 }
 
+/// Test support shared by the unit tests of several modules.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::{Path, PathBuf};
+
+    /// The agent binary the `cargo test` build placed in the target directory
+    /// (next to the harness's `deps` directory): the sandbox launcher the
+    /// sandbox-dependent tests point `KUBEADP_SANDBOX_LAUNCHER` at. In a test
+    /// harness `current_exe` is the test binary, which does not implement the
+    /// `sandbox-exec` subcommand, so the override is required for any test
+    /// that runs git through the job sandbox.
+    pub fn agent_binary_for_tests() -> PathBuf {
+        let exe = std::env::current_exe().expect("current_exe");
+        let p = exe
+            .parent()
+            .and_then(|deps| deps.parent())
+            .map(|target_debug| target_debug.join("kubeadp-agent"))
+            .expect("target/debug dir");
+        assert!(
+            p.is_file(),
+            "the built agent binary must be at {p:?} (cargo test builds it)"
+        );
+        p
+    }
+
+    /// Serializes the tests that touch the process-global
+    /// `KUBEADP_SANDBOX_LAUNCHER` variable: they set (and some also remove)
+    /// it, so an unsandboxed or re-launched git call could hit another
+    /// test's window while tests run on parallel threads. Hold the guard
+    /// for the whole test body.
+    pub fn launcher_guard() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Points the sandbox launcher at the built agent binary. Call while
+    /// holding [`launcher_guard`] for the whole test body: any git command
+    /// in a run-writable place (a job worktree) then runs in the sandbox
+    /// instead of at harness privilege.
+    pub fn point_launcher_at_agent_binary_for_tests() {
+        std::env::set_var("KUBEADP_SANDBOX_LAUNCHER", agent_binary_for_tests());
+    }
+
+    /// Writes the sandbox policy file of a fixture job so the sandboxed git
+    /// paths (tracked checks, dirty checks, fork reads) can run at all:
+    /// they refuse when the job's policy file is gone, and the sandbox
+    /// preserves only granted paths under /tmp, so the policy grants rw to
+    /// the worktree and -- when it is a linked worktree -- to the
+    /// repository hosting its git admin dir. Returns the policy path.
+    pub fn write_job_policy_file_for_tests(
+        state_root: &Path,
+        job_id: &str,
+        worktree: &Path,
+        repo: Option<&Path>,
+    ) -> PathBuf {
+        let mut policy =
+            crate::sandbox::SandboxPolicy::for_job(job_id, worktree, None, None, Some(Vec::new()));
+        if let Some(r) = repo {
+            policy.rw.push(r.to_path_buf());
+        }
+        let log_dir = crate::core::job::JobMetadata::log_dir(state_root);
+        std::fs::create_dir_all(&log_dir).expect("create the fixture log directory");
+        let path = super::job_policy_path(state_root, job_id);
+        crate::sandbox::SandboxPolicy::write_policy_file(&policy, &path)
+            .expect("write the fixture policy file");
+        path
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2097,6 +2742,79 @@ mod tests {
         std::fs::write(path.join("file.txt"), "hello").unwrap();
         run_cmd(&["add", "file.txt"]);
         run_cmd(&["commit", "-m", "initial commit"]);
+    }
+
+    /// `.git` and the admin entry of a worktree are written by its run: what
+    /// they name counts only when it is the worktree's own entry in the
+    /// repository of its project.
+    #[test]
+    fn own_worktree_entry_believes_no_planted_pointer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let entry_of = |project: &str, job: &str| {
+            let entry = root.join(format!("repos/{project}.git/worktrees/{job}"));
+            let worktree = root.join(format!("jobs/{project}/{job}"));
+            std::fs::create_dir_all(&entry).unwrap();
+            std::fs::create_dir_all(&worktree).unwrap();
+            let back = worktree.join(".git");
+            std::fs::write(entry.join("gitdir"), format!("{}\n", back.display())).unwrap();
+            std::fs::write(&back, format!("gitdir: {}\n", entry.display())).unwrap();
+            (worktree, entry)
+        };
+        let (worktree, entry) = entry_of("proj", "j1");
+        let (_, sibling) = entry_of("proj", "j2");
+        let (_, foreign) = entry_of("other", "j1");
+        let repo = root.join("repos/proj.git");
+        assert_eq!(
+            own_worktree_entry(&repo, &worktree),
+            Some((repo.clone(), entry.clone()))
+        );
+
+        // A secret directory, a repository the run built itself, an entry of
+        // another job and one of another project.
+        let secret = root.join("secret");
+        std::fs::create_dir_all(&secret).unwrap();
+        let built = worktree.join("evil/worktrees/j1");
+        std::fs::create_dir_all(&built).unwrap();
+        std::fs::write(
+            built.join("gitdir"),
+            worktree.join(".git").display().to_string(),
+        )
+        .unwrap();
+        for target in [&secret, &built, &sibling, &foreign, &repo, &root] {
+            std::fs::write(
+                worktree.join(".git"),
+                format!("gitdir: {}\n", target.display()),
+            )
+            .unwrap();
+            assert_eq!(own_worktree_entry(&repo, &worktree), None, "{target:?}");
+        }
+
+        // A symbolic link or a directory in place of the file.
+        std::fs::remove_file(worktree.join(".git")).unwrap();
+        std::os::unix::fs::symlink(&secret, worktree.join(".git")).unwrap();
+        assert_eq!(own_worktree_entry(&repo, &worktree), None);
+    }
+
+    /// Worktrees lie at `<jobs_root>/<project>/<job>`: the policy file of the
+    /// job, not of its project, says that it is live.
+    #[test]
+    fn the_worktree_of_a_live_job_is_not_adoptable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = crate::core::config::Config {
+            workspace_root: tmp.path().to_path_buf(),
+            jobs_dir_name: ".agent-jobs".to_string(),
+            state_root: tmp.path().join("state"),
+            ..Default::default()
+        };
+        let worktree = tmp.path().join(".agent-jobs/proj/j1");
+        std::fs::create_dir_all(&worktree).unwrap();
+        assert!(assert_worktree_adoptable_with_config(&config, &worktree).is_ok());
+        let policy = job_policy_path(&config.state_root, "j1");
+        std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
+        std::fs::write(&policy, "{}").unwrap();
+        let err = assert_worktree_adoptable_with_config(&config, &worktree).unwrap_err();
+        assert!(err.to_string().contains("the job j1 is live"), "{err}");
     }
 
     #[test]
@@ -2123,6 +2841,19 @@ mod tests {
         init_test_git_repo(&repo_dir);
         let res = validate_project_repo(temp.path(), "myrepo");
         assert!(res.is_ok());
+    }
+
+    /// A Project without repositories only exists below `projects/`.
+    #[test]
+    fn test_validate_project_repo_in_the_projects_directory() {
+        let temp = tempdir().unwrap();
+        let repo_dir = temp.path().join("projects").join("empty");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+        assert_eq!(
+            validate_project_repo(temp.path(), "empty").unwrap(),
+            repo_dir
+        );
     }
 
     #[test]
@@ -2210,10 +2941,102 @@ mod tests {
             "Error was: {}",
             err
         );
+        let typed = err
+            .downcast_ref::<crate::core::error::AgentRunError>()
+            .expect("nonexistent worktree must be typed AgentRunError");
+        assert_eq!(typed.kind, crate::core::error::ErrorKind::NotFound);
+        assert_eq!(typed.code, "worktree_not_found");
     }
 
     #[test]
-    fn test_remove_worktree_uncommitted_changes_requires_force() {
+    fn test_validate_external_worktree_different_repo_is_typed_400() {
+        let temp = tempdir().unwrap();
+        let repo_a = temp.path().join("repo_a");
+        let repo_b = temp.path().join("repo_b");
+        std::fs::create_dir_all(&repo_a).unwrap();
+        std::fs::create_dir_all(&repo_b).unwrap();
+        init_test_git_repo(&repo_a);
+        init_test_git_repo(&repo_b);
+
+        let err = validate_external_worktree_with_repos(&repo_a, None, &repo_b).unwrap_err();
+        let typed = err
+            .downcast_ref::<crate::core::error::AgentRunError>()
+            .expect("foreign repo worktree must be typed AgentRunError");
+        assert_eq!(typed.kind, crate::core::error::ErrorKind::Invalid);
+        assert_eq!(typed.code, "worktree_wrong_repo");
+    }
+
+    #[test]
+    fn test_validate_external_worktree_accepts_private_repo_worktree() {
+        let temp = tempdir().unwrap();
+        let project_dir = temp.path().join("project");
+        let private_repo = temp.path().join(".agent-repos").join("project.git");
+        let wt = temp.path().join(".agent-jobs").join("project").join("j1");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        init_test_git_repo(&project_dir);
+
+        std::fs::create_dir_all(private_repo.parent().unwrap()).unwrap();
+        let clone_out = Command::new("git")
+            .args([
+                "clone",
+                "--bare",
+                &project_dir.to_string_lossy(),
+                &private_repo.to_string_lossy(),
+            ])
+            .output()
+            .unwrap();
+        assert!(clone_out.status.success());
+
+        create_worktree(&private_repo, &wt, "agent-run/j1", "HEAD").unwrap();
+
+        // Without private_repo it is rejected as a foreign repo.
+        assert!(validate_external_worktree(&project_dir, &wt).is_err());
+        // With private_repo it is accepted.
+        let resolved =
+            validate_external_worktree_with_repos(&project_dir, Some(&private_repo), &wt).unwrap();
+        assert_eq!(resolved, wt.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn test_carry_over_worktree_changes_copies_dirty_and_untracked() {
+        let temp = tempdir().unwrap();
+        let repo_dir = temp.path().join("repo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+
+        let src = temp.path().join("src_wt");
+        let dst = temp.path().join("dst_wt");
+        create_worktree(&repo_dir, &src, "src-branch", "HEAD").unwrap();
+        create_worktree(&repo_dir, &dst, "dst-branch", "HEAD").unwrap();
+
+        // Modify a tracked file (unstaged), stage another tracked file change, and add an untracked file.
+        std::fs::write(src.join("README.md"), "modified tracked content\n").unwrap();
+        std::fs::write(src.join("staged.txt"), "staged new file\n").unwrap();
+        Command::new("git")
+            .args(["-C", &src.to_string_lossy(), "add", "staged.txt"])
+            .status()
+            .unwrap();
+        std::fs::create_dir_all(src.join("nested")).unwrap();
+        std::fs::write(src.join("nested/untracked.txt"), "untracked data\n").unwrap();
+
+        carry_over_worktree_changes(&src, &dst, None).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dst.join("README.md")).unwrap(),
+            "modified tracked content\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dst.join("staged.txt")).unwrap(),
+            "staged new file\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dst.join("nested/untracked.txt")).unwrap(),
+            "untracked data\n"
+        );
+    }
+
+    #[test]
+    fn changes_are_reported_before_a_worktree_is_removed() {
         let temp = tempdir().unwrap();
         let repo_dir = temp.path().join("myrepo");
         std::fs::create_dir_all(&repo_dir).unwrap();
@@ -2225,22 +3048,9 @@ mod tests {
         // Write an uncommitted modification in the worktree
         std::fs::write(wt_path.join("uncommitted.txt"), "dirty worktree").unwrap();
 
-        // Without force -> must fail and advise using --force
-        let err = remove_worktree(&repo_dir, &wt_path, false).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("--force"),
-            "Error message should mention --force: {}",
-            msg
-        );
-        assert!(
-            msg.contains("uncommitted modifications or untracked files"),
-            "Error message should identify uncommitted/untracked files: {}",
-            msg
-        );
-
-        // With force -> must succeed
-        assert!(remove_worktree(&repo_dir, &wt_path, true).is_ok());
+        assert!(is_worktree_dirty(&wt_path, None).unwrap());
+        remove_worktree(&repo_dir, &wt_path).unwrap();
+        assert!(!wt_path.exists());
     }
 
     #[test]
@@ -2453,7 +3263,7 @@ mod tests {
         // run_diff must make it appear via intent-to-add.
         std::fs::write(wt_path.join("brand-new.txt"), "brand new content\n").unwrap();
 
-        let diff = run_diff(&wt_path, None, &[], &[]).unwrap();
+        let diff = run_diff(&wt_path, None, &[], &[], None).unwrap();
         assert!(
             diff.contains("brand-new.txt"),
             "diff must name the untracked file: {}",
@@ -2467,7 +3277,7 @@ mod tests {
 
         // Tracked-file modifications still show up alongside.
         std::fs::write(wt_path.join("file.txt"), "modified\n").unwrap();
-        let diff2 = run_diff(&wt_path, None, &[], &[]).unwrap();
+        let diff2 = run_diff(&wt_path, None, &[], &[], None).unwrap();
         assert!(
             diff2.contains("file.txt"),
             "diff must name the modified tracked file: {}",
@@ -2531,7 +3341,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let (_repo_dir, wt_path) = build_worktree_full_diff_fixture(temp.path());
 
-        let diff = run_diff(&wt_path, None, &[], &[]).unwrap();
+        let diff = run_diff(&wt_path, None, &[], &[], None).unwrap();
 
         // Unstaged modification appears.
         assert!(
@@ -2606,7 +3416,7 @@ mod tests {
         // Untracked files never appear in `git diff <commit>` output.
         std::fs::write(wt_path.join("untracked.txt"), "untracked\n").unwrap();
 
-        let diff = run_diff(&wt_path, Some(&base_sha), &[], &[]).unwrap();
+        let diff = run_diff(&wt_path, Some(&base_sha), &[], &[], None).unwrap();
         assert!(
             diff.contains("committed.txt"),
             "committed diff missing: {}",
@@ -2631,13 +3441,13 @@ mod tests {
         create_worktree(&repo_dir, &wt_path, "agent-run/wt_commit", "main").unwrap();
         std::fs::write(wt_path.join("dirty.txt"), "dirty\n").unwrap();
         assert!(
-            commit_uncommitted_changes(&wt_path, "job1", "summary").unwrap(),
+            commit_uncommitted_changes(&wt_path, "job1", "summary", None, None).unwrap(),
             "commit on dirty worktree must report committed=true"
         );
 
         // Second call on the now-clean worktree -> no commit reported.
         assert!(
-            !commit_uncommitted_changes(&wt_path, "job1", "summary").unwrap(),
+            !commit_uncommitted_changes(&wt_path, "job1", "summary", None, None).unwrap(),
             "clean worktree must report committed=false"
         );
     }
@@ -2647,7 +3457,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let not_repo = temp.path().join("not-a-repo");
         std::fs::create_dir_all(&not_repo).unwrap();
-        let err = commit_uncommitted_changes(&not_repo, "job1", "summary").unwrap_err();
+        let err = commit_uncommitted_changes(&not_repo, "job1", "summary", None, None).unwrap_err();
         assert!(
             err.to_string().contains("git status failed"),
             "expected git status failure to propagate, got: {}",
@@ -2834,7 +3644,7 @@ mod tests {
         let (_repo_dir, wt_path) = build_selection_fixture(temp_keep.path());
         let only = vec!["alpha.txt".to_string()];
 
-        let diff = run_diff(&wt_path, None, &only, &[]).unwrap();
+        let diff = run_diff(&wt_path, None, &only, &[], None).unwrap();
         assert!(
             diff.contains("alpha.txt") && diff.contains("aaaa"),
             "selected file must appear: {}",
@@ -2856,7 +3666,7 @@ mod tests {
         let (_repo_dir, wt_path) = build_selection_fixture(temp_keep.path());
         let exclude = vec!["beta.txt".to_string()];
 
-        let diff = run_diff(&wt_path, None, &[], &exclude).unwrap();
+        let diff = run_diff(&wt_path, None, &[], &exclude, None).unwrap();
         assert!(
             diff.contains("alpha.txt"),
             "kept file must appear: {}",
@@ -2885,7 +3695,7 @@ mod tests {
         let (_repo_dir, wt_path) = build_selection_fixture(temp_keep.path());
         let only = vec!["alpha.txt".to_string()];
 
-        run_diff(&wt_path, None, &only, &[]).unwrap();
+        run_diff(&wt_path, None, &only, &[], None).unwrap();
 
         // Intent-to-add must have been applied to the selected untracked
         // file only: beta.txt must still be plain untracked.
@@ -2914,7 +3724,7 @@ mod tests {
         let (_repo_dir, wt_path) = build_selection_fixture(temp_keep.path());
         let only = vec!["todelete2.txt".to_string()];
 
-        let diff = run_diff(&wt_path, None, &only, &[]).unwrap();
+        let diff = run_diff(&wt_path, None, &only, &[], None).unwrap();
         assert!(
             diff.contains("todelete2.txt"),
             "deletion must appear: {}",
@@ -2971,7 +3781,7 @@ mod tests {
         );
 
         let only = vec!["committed_dir".to_string()];
-        let diff = run_diff(&wt_path, None, &only, &[]).unwrap();
+        let diff = run_diff(&wt_path, None, &only, &[], None).unwrap();
         assert!(
             diff.trim().is_empty(),
             "expected an empty diff, got: {}",
@@ -2979,7 +3789,7 @@ mod tests {
         );
         // The other, genuinely changed paths are untouched by the selection
         // and still present in the full uncommitted diff.
-        let full = run_diff(&wt_path, None, &[], &[]).unwrap();
+        let full = run_diff(&wt_path, None, &[], &[], None).unwrap();
         assert!(full.contains("alpha.txt"), "full diff lost alpha: {}", full);
         assert!(
             full.contains("todelete2.txt"),
@@ -3002,6 +3812,7 @@ mod tests {
                 "beta.txt".to_string(),
             ],
             &[],
+            None,
         )
         .unwrap();
         let by_path: std::collections::HashMap<&str, &WorktreeFileStatus> =
@@ -3030,11 +3841,11 @@ mod tests {
         let temp_keep = tempdir().unwrap();
         let (_repo_dir, wt_path) = build_selection_fixture(temp_keep.path());
 
-        let only = worktree_status(&wt_path, &["alpha.txt".to_string()], &[]).unwrap();
+        let only = worktree_status(&wt_path, &["alpha.txt".to_string()], &[], None).unwrap();
         let paths: Vec<&str> = only.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(paths, vec!["alpha.txt"]);
 
-        let excl = worktree_status(&wt_path, &[], &["*.txt".to_string()]).unwrap();
+        let excl = worktree_status(&wt_path, &[], &["*.txt".to_string()], None).unwrap();
         assert!(
             excl.is_empty(),
             "* must exclude every fixture file: {:?}",
@@ -3042,7 +3853,7 @@ mod tests {
         );
 
         // A selection matching nothing is an empty list, not an error.
-        let none = worktree_status(&wt_path, &["no-such-dir/".to_string()], &[]).unwrap();
+        let none = worktree_status(&wt_path, &["no-such-dir/".to_string()], &[], None).unwrap();
         assert!(none.is_empty());
     }
 
@@ -3058,7 +3869,7 @@ mod tests {
         // Rename the one tracked file (content moves with it).
         std::fs::rename(wt_path.join("file.txt"), wt_path.join("renamed.txt")).unwrap();
 
-        let entries = worktree_status(&wt_path, &[], &[]).unwrap();
+        let entries = worktree_status(&wt_path, &[], &[], None).unwrap();
         let by_path: std::collections::HashMap<&str, &WorktreeFileStatus> =
             entries.iter().map(|e| (e.path.as_str(), e)).collect();
         // The -z rename record lists the destination first: it is the new
@@ -3119,7 +3930,7 @@ mod tests {
         let temp_keep = tempdir().unwrap();
         let (base_sha, wt_path) = build_vs_base_fixture(temp_keep.path());
 
-        let entries = worktree_status_vs_base(&wt_path, &base_sha, &[], &[]).unwrap();
+        let entries = worktree_status_vs_base(&wt_path, &base_sha, &[], &[], None).unwrap();
         let by_path: std::collections::HashMap<&str, &WorktreeFileStatus> =
             entries.iter().map(|e| (e.path.as_str(), e)).collect();
 
@@ -3221,7 +4032,7 @@ mod tests {
         // now EXISTS on disk even though the base diff says it was deleted.
         std::fs::write(wt_path.join("a.txt"), "replaced\n").unwrap();
 
-        let entries = worktree_status_vs_base(&wt_path, &base_sha, &[], &[]).unwrap();
+        let entries = worktree_status_vs_base(&wt_path, &base_sha, &[], &[], None).unwrap();
         let by_path: std::collections::HashMap<&str, &WorktreeFileStatus> =
             entries.iter().map(|e| (e.path.as_str(), e)).collect();
 
@@ -3254,15 +4065,20 @@ mod tests {
         let (base_sha, wt_path) = build_vs_base_fixture(temp_keep.path());
 
         // --only restricts BOTH the tracked delta and the untracked scan.
-        let only =
-            worktree_status_vs_base(&wt_path, &base_sha, &["committed.txt".to_string()], &[])
-                .unwrap();
+        let only = worktree_status_vs_base(
+            &wt_path,
+            &base_sha,
+            &["committed.txt".to_string()],
+            &[],
+            None,
+        )
+        .unwrap();
         let paths: Vec<&str> = only.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(paths, vec!["committed.txt"]);
 
         // The plain HEAD view of `worktree_status` must NOT see the committed
         // change -- this is the divergence `--base --stat` is fixing.
-        let head_view: Vec<String> = worktree_status(&wt_path, &[], &[])
+        let head_view: Vec<String> = worktree_status(&wt_path, &[], &[], None)
             .unwrap()
             .iter()
             .map(|e| e.path.clone())
@@ -3273,8 +4089,8 @@ mod tests {
         );
 
         // --exclude drops matching entries from both directions.
-        let excl =
-            worktree_status_vs_base(&wt_path, &base_sha, &[], &["*.txt".to_string()]).unwrap();
+        let excl = worktree_status_vs_base(&wt_path, &base_sha, &[], &["*.txt".to_string()], None)
+            .unwrap();
         assert!(excl.is_empty(), "* must exclude everything: {:?}", excl);
     }
 
@@ -3284,7 +4100,8 @@ mod tests {
         let (_repo_dir, wt_path) = build_selection_fixture(temp_keep.path());
         let only = vec!["alpha.txt".to_string()];
 
-        let committed = commit_selected(&wt_path, "job1", "pick alpha only", &only, &[]).unwrap();
+        let committed =
+            commit_selected(&wt_path, "job1", "pick alpha only", &only, &[], None, None).unwrap();
         assert!(committed, "commit must report a commit");
 
         let log_out = Command::new("git")
@@ -3350,7 +4167,8 @@ mod tests {
         let (_repo_dir, wt_path) = build_selection_fixture(temp_keep.path());
         let exclude = vec!["beta.txt".to_string()];
 
-        let committed = commit_selected(&wt_path, "job1", "exclude beta", &[], &exclude).unwrap();
+        let committed =
+            commit_selected(&wt_path, "job1", "exclude beta", &[], &exclude, None, None).unwrap();
         assert!(committed);
 
         let show_out = Command::new("git")
@@ -3398,7 +4216,8 @@ mod tests {
         let temp_keep = tempdir().unwrap();
         let (_repo_dir, wt_path) = build_selection_fixture(temp_keep.path());
         let only = vec!["no-such-path/".to_string()];
-        let err = commit_selected(&wt_path, "job1", "empty pick", &only, &[]).unwrap_err();
+        let err =
+            commit_selected(&wt_path, "job1", "empty pick", &only, &[], None, None).unwrap_err();
         assert!(
             err.to_string().contains("matched no changes"),
             "expected the matched-nothing error, got: {}",
@@ -3438,8 +4257,8 @@ mod tests {
         let temp_keep = tempdir().unwrap();
         let (_repo_dir, wt_path) = build_selection_fixture(temp_keep.path());
         // Commit everything first, then the worktree is clean.
-        assert!(commit_uncommitted_changes(&wt_path, "job1", "all").unwrap());
-        assert!(!commit_selected(&wt_path, "job1", "again", &[], &[]).unwrap());
+        assert!(commit_uncommitted_changes(&wt_path, "job1", "all", None, None).unwrap());
+        assert!(!commit_selected(&wt_path, "job1", "again", &[], &[], None, None).unwrap());
     }
 
     #[test]
@@ -3456,7 +4275,8 @@ mod tests {
         // the explicit `:(literal)` escape hatch.
         std::fs::write(wt_path.join(":foo"), ":foo!\n").unwrap();
 
-        let entries = worktree_status(&wt_path, &[":(literal):foo".to_string()], &[]).unwrap();
+        let entries =
+            worktree_status(&wt_path, &[":(literal):foo".to_string()], &[], None).unwrap();
         assert_eq!(
             entries.len(),
             1,
@@ -3468,13 +4288,13 @@ mod tests {
         assert_eq!(entries[0].size, 6);
 
         // Bare magic is refused: a leading ':' without the (literal) prefix.
-        let err = worktree_status(&wt_path, &[":foo".to_string()], &[])
+        let err = worktree_status(&wt_path, &[":foo".to_string()], &[], None)
             .unwrap_err()
             .to_string();
         assert!(err.contains("pathspec magic"), "got: {}", err);
 
         // A leading '/' is refused for --only as well (root-anchoring).
-        let err = run_diff(&wt_path, None, &["/abs".to_string()], &[])
+        let err = run_diff(&wt_path, None, &["/abs".to_string()], &[], None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -3486,7 +4306,7 @@ mod tests {
         // status / diff / ls-files / add / commit all take the SAME
         // `:(literal)` pathspec list, so the literal colon name survives the
         // full commit path too.
-        let diff = run_diff(&wt_path, None, &[":(literal):foo".to_string()], &[]).unwrap();
+        let diff = run_diff(&wt_path, None, &[":(literal):foo".to_string()], &[], None).unwrap();
         assert!(diff.contains(":foo"), "diff must show :foo: {}", diff);
         let committed = commit_selected(
             &wt_path,
@@ -3494,6 +4314,8 @@ mod tests {
             "colon",
             &[":(literal):foo".to_string()],
             &[],
+            None,
+            None,
         )
         .unwrap();
         assert!(committed, "commit must succeed for a literal :name");
@@ -3534,7 +4356,7 @@ mod tests {
         .unwrap();
         std::fs::write(wt_path.join("file.txt"), "mod!\n").unwrap();
 
-        let entries = worktree_status(&wt_path, &[], &[]).unwrap();
+        let entries = worktree_status(&wt_path, &[], &[], None).unwrap();
         let bad = entries
             .iter()
             .find(|e| e.path == "bad_\u{FFFD}.png")
@@ -3654,17 +4476,7 @@ mod tests {
     /// non-executable file is silently ignored and the control arm of a
     /// hardening test would be inert.
     fn write_exec(path: &Path, body: &str) {
-        use std::fs::{OpenOptions, Permissions};
-        use std::os::unix::fs::PermissionsExt;
-        let mut f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(path)
-            .unwrap();
-        use std::io::Write as _;
-        f.write_all(body.as_bytes()).unwrap();
-        std::fs::set_permissions(path, Permissions::from_mode(0o755)).unwrap();
+        crate::core::spawn::write_executable_script(path, body).unwrap();
     }
 
     /// The index file of a worktree (in its git-dir), used to force a "cold"
@@ -3727,7 +4539,7 @@ mod tests {
         if idx.exists() {
             std::fs::remove_file(&idx).unwrap();
         }
-        let _ = run_diff(&wt, None, &[], &[]).expect("run_diff");
+        let _ = run_diff(&wt, None, &[], &[], None).expect("run_diff");
         assert!(
             !marker.exists(),
             "hardened git ran a planted fsmonitor script (code execution)"
@@ -3768,7 +4580,7 @@ mod tests {
 
         // Hardened: `run_diff` must NOT run it (--no-ext-diff).
         std::fs::remove_file(&marker).unwrap();
-        let _ = run_diff(&wt, None, &[], &[]).expect("run_diff");
+        let _ = run_diff(&wt, None, &[], &[], None).expect("run_diff");
         assert!(
             !marker.exists(),
             "hardened git ran a planted diff.external driver (code execution)"
@@ -3825,7 +4637,8 @@ mod tests {
 
         // Hardened: `commit_uncommitted_changes` must NOT run them.
         std::fs::remove_file(&marker).unwrap();
-        let committed = commit_uncommitted_changes(&wt, "job1", "hardened").expect("commit");
+        let committed =
+            commit_uncommitted_changes(&wt, "job1", "hardened", None, None).expect("commit");
         assert!(committed, "the hardened commit should have made a commit");
         assert!(
             !marker.exists(),
@@ -3853,7 +4666,7 @@ mod tests {
         let err = worktree_gitdir_in_expected_roots(&wt, std::slice::from_ref(&root)).unwrap_err();
         assert!(
             err.to_string()
-                .contains("outside the repositories agent-run manages for this project"),
+                .contains("outside the repositories kubeadp-agent manages for this project"),
             "expected an outside-root refusal, got: {}",
             err
         );
@@ -3954,5 +4767,560 @@ mod tests {
         worktree_gitdir_in_expected_roots(&wt, &allowed).expect(
             "worktree attached to /workspace/.roots/<project>/.git/worktrees/<id> must be accepted",
         );
+    }
+
+    #[test]
+    fn test_worktree_git_command_wraps_the_job_sandbox() {
+        let tmp = tempdir().unwrap();
+        let policy_path = tmp.path().join("job1.policy.json");
+        std::fs::write(&policy_path, b"{}").unwrap();
+        let wt = tmp.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+
+        let cmd = worktree_git_command(Some(&policy_path), &wt).unwrap();
+        // The launcher is the agent binary (or the test override under
+        // test-hooks) running its sandbox-exec subcommand; the git
+        // invocation starts after the `--` separator.
+        assert!(
+            std::path::Path::new(cmd.get_program()).is_file(),
+            "the launcher must be an existing binary: {:?}",
+            cmd.get_program()
+        );
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let argv: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let expected_policy = policy_path.to_string_lossy().into_owned();
+        assert_eq!(
+            &argv[..6],
+            &[
+                "sandbox-exec",
+                "--policy",
+                &expected_policy,
+                "--helper",
+                "--",
+                "git"
+            ],
+            "argv shape: {args:?}"
+        );
+        // The hardening -c flags are git's own arguments: they must come
+        // AFTER the git program name, not the launcher.
+        let git_pos = args.iter().position(|a| a == "git").unwrap();
+        assert!(
+            args[git_pos + 1..]
+                .windows(2)
+                .any(|w| w[0] == "-c" && w[1] == "core.hooksPath=/dev/null"),
+            "the hooks hardening must follow git: {args:?}"
+        );
+        // The worktree is passed with -C (the caller appends the
+        // subcommand after it).
+        let c_pos = args.iter().position(|a| a == "-C").unwrap();
+        assert_eq!(args[c_pos + 1], wt.to_string_lossy(), "{args:?}");
+        // The hardening environment is set on the launcher; the job policy
+        // allows exactly these names, so they survive the env filter.
+        let env: Vec<(String, String)> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| {
+                Some((
+                    k.to_string_lossy().into_owned(),
+                    v?.to_string_lossy().into_owned(),
+                ))
+            })
+            .collect();
+        for (k, v) in [
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_SYSTEM", "/dev/null"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+        ] {
+            assert!(
+                env.iter().any(|(ek, ev)| ek == k && ev == v),
+                "env {k}={v} must be set on the launcher: {env:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_worktree_git_command_plain_when_no_policy() {
+        // Without a policy the worktree is not job-writable (or predates the
+        // job): a plain hardened git, no sandbox wrapper.
+        let wt = Path::new("/tmp/whatever-wt");
+        let cmd = worktree_git_command(None, wt).unwrap();
+        assert_eq!(cmd.get_program(), "git");
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "-c" && w[1] == "core.hooksPath=/dev/null"),
+            "the hardening flags must be present: {args:?}"
+        );
+        let c_pos = args.iter().position(|a| a == "-C").unwrap();
+        assert_eq!(args[c_pos + 1], "/tmp/whatever-wt", "{args:?}");
+    }
+
+    #[test]
+    fn test_worktree_git_command_fails_closed_on_missing_policy() {
+        // A policy path that does not exist is a hard error: the command
+        // must never fall back to running unsandboxed.
+        let err = worktree_git_command(
+            Some(Path::new("/tmp/no-such-job-policy.json")),
+            Path::new("/tmp/wt"),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("must never run without the job sandbox"),
+            "fail-closed message: {err}"
+        );
+    }
+
+    #[test]
+    fn test_job_policy_path_shape() {
+        assert_eq!(
+            job_policy_path(Path::new("/state"), "job42"),
+            PathBuf::from("/state/logs/job42.policy.json")
+        );
+    }
+
+    // The defense 1b adds, proven end to end: a clean filter planted in a
+    // config git must read (the linked worktree's own gitdir config, part of
+    // the repository) executes a program when the worker commits the
+    // job's worktree. With the job's policy the commit's git runs in the
+    // job sandbox, so the planted program sees the sandbox's filtered
+    // environment (no worker credentials); without a policy it runs at
+    // worker privilege and sees them. The pinned GIT_CONFIG_GLOBAL/SYSTEM
+    // do not neutralise this vector (the worktree gitdir config is repo
+    // scope, not user/system scope) -- the sandbox does.
+    #[test]
+    fn test_planted_filter_runs_in_the_job_sandbox_not_at_worker_privilege() {
+        // The test body touches the process-global KUBEADP_SANDBOX_LAUNCHER
+        // variable (and removes it); serialize against the other launcher
+        // tests for the whole body.
+        let _launcher_guard = super::test_support::launcher_guard();
+        const TOKEN_VAR: &str = "KUBEADP_GIT_TOKEN_77";
+        const TOKEN_VALUE: &str = "plant-test-token-77";
+
+        let temp_dir = tempdir().unwrap();
+        let state_dir = temp_dir.path().join("state");
+        let ws_dir = temp_dir.path().join("ws");
+        let repo_dir = ws_dir.join("myrepo");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+
+        let plant = |wt: &Path, job_id: &str| {
+            create_worktree(&repo_dir, wt, &format!("agent-run/{job_id}"), "main").unwrap();
+            let run_git = |dir: &Path, args: &[&str]| {
+                let status = Command::new("git")
+                    .current_dir(dir)
+                    .args(args)
+                    .status()
+                    .expect("execute git command");
+                assert!(status.success());
+            };
+            // The planted clean filter: dumps its environment to a marker
+            // file in the worktree, then passes the content through.
+            let marker = wt.join("plant-env.txt");
+            let script = wt.join("plant-filter.sh");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nenv > {marker}\ncat\n",
+                    marker = marker.display()
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // The filter definition lands in the linked worktree's own gitdir
+            // config (<repo>/.git/worktrees/<entry>/config): repo scope, read
+            // by every git command in the worktree, and NOT reachable by the
+            // pinned GIT_CONFIG_GLOBAL/SYSTEM.
+            run_git(
+                wt,
+                &["config", "filter.plant.clean", script.to_str().unwrap()],
+            );
+            std::fs::write(wt.join(".gitattributes"), "plant.txt filter=plant\n").unwrap();
+            std::fs::write(wt.join("plant.txt"), "plant data\n").unwrap();
+            marker
+        };
+
+        std::env::set_var(TOKEN_VAR, TOKEN_VALUE);
+        // Case 1 runs the commit through the job sandbox: the harness is not
+        // the agent binary, so point the launcher at the built one.
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            super::test_support::agent_binary_for_tests(),
+        );
+
+        // Case 1: the worker commits the job's worktree with the job's
+        // policy (the production path since 1b). The planted filter runs,
+        // but inside the job sandbox: its environment is the policy's
+        // filtered environment, which does not carry the worker's git
+        // credential.
+        let wt = ws_dir.join("wt_plant_sandboxed");
+        let marker = plant(&wt, "plantjob");
+        let mut policy =
+            crate::sandbox::SandboxPolicy::for_job("plantjob", &wt, None, None, Some(vec![]));
+        // The commit writes the index and objects into the repository.
+        policy.rw.push(repo_dir.clone());
+        let log_dir = crate::core::job::JobMetadata::log_dir(&state_dir);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let policy_path = job_policy_path(&state_dir, "plantjob");
+        crate::sandbox::SandboxPolicy::write_policy_file(&policy, &policy_path).unwrap();
+
+        let committed =
+            commit_uncommitted_changes(&wt, "plantjob", "planted", Some(&policy_path), None)
+                .unwrap();
+        assert!(committed, "the sandboxed commit must succeed");
+        assert!(
+            marker.exists(),
+            "the planted filter must have run (it is the only writer of the marker)"
+        );
+        let env_dump = std::fs::read_to_string(&marker).unwrap();
+        assert!(
+            env_dump.contains("PATH="),
+            "the filter must have run with a real environment"
+        );
+        assert!(
+            !env_dump.contains(TOKEN_VALUE),
+            "the planted program in the job sandbox must not see the worker's git credential"
+        );
+
+        // Case 2 (the vulnerability the fix closes): the same planted
+        // worktree committed WITHOUT a policy (worker privilege, as before
+        // 1b). The planted filter sees the worker's full environment.
+        let wt2 = ws_dir.join("wt_plant_plain");
+        let marker2 = plant(&wt2, "plantjob2");
+        let committed2 =
+            commit_uncommitted_changes(&wt2, "plantjob2", "planted", None, None).unwrap();
+        assert!(committed2, "the plain commit must succeed");
+        assert!(marker2.exists(), "the planted filter must have run");
+        let env_dump2 = std::fs::read_to_string(&marker2).unwrap();
+        assert!(
+            env_dump2.contains(TOKEN_VALUE),
+            "at worker privilege the planted program sees the worker's git credential"
+        );
+
+        std::env::remove_var(TOKEN_VAR);
+        std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
+    }
+
+    /// The dirty check (`is_worktree_dirty`, the `git status` gc/clean run)
+    /// executes the clean filter for stat-changed files, so it must run in the
+    /// owning run's sandbox. A planted clean filter in the job worktree's gitdir
+    /// therefore sees the filtered environment (no worker git credential) in the
+    /// sandboxed check, and the worker's full environment in the plain control.
+    #[test]
+    fn test_is_worktree_dirty_planted_filter_runs_in_the_job_sandbox() {
+        // The test body touches the process-global KUBEADP_SANDBOX_LAUNCHER
+        // variable; serialize against the other launcher tests.
+        let _launcher_guard = super::test_support::launcher_guard();
+        const TOKEN_VAR: &str = "KUBEADP_GIT_TOKEN_78";
+        const TOKEN_VALUE: &str = "plant-test-token-78";
+
+        let temp_dir = tempdir().unwrap();
+        let state_dir = temp_dir.path().join("state");
+        let ws_dir = temp_dir.path().join("ws");
+        let repo_dir = ws_dir.join("dirtyrepo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+
+        // Commit a tracked file, plant a clean filter on it, then modify it so
+        // its stat changes and `git status`/`git diff` run the filter.
+        let plant = |wt: &Path, job_id: &str| {
+            create_worktree(&repo_dir, wt, &format!("agent-run/{job_id}"), "main").unwrap();
+            let run_git = |dir: &Path, args: &[&str]| {
+                let status = Command::new("git")
+                    .current_dir(dir)
+                    .args(args)
+                    .status()
+                    .expect("execute git command");
+                assert!(status.success());
+            };
+            std::fs::write(wt.join("tracked.txt"), "v1\n").unwrap();
+            run_git(wt, &["add", "tracked.txt"]);
+            run_git(wt, &["commit", "-m", "base", "--", "tracked.txt"]);
+            let marker = wt.join("dirty-marker.txt");
+            let script = wt.join("dirty-filter.sh");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nenv > {marker}\ncat\n",
+                    marker = marker.display()
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            run_git(
+                wt,
+                &["config", "filter.dirty.clean", script.to_str().unwrap()],
+            );
+            std::fs::write(wt.join(".gitattributes"), "tracked.txt filter=dirty\n").unwrap();
+            std::fs::write(wt.join("tracked.txt"), "v2\n").unwrap();
+            marker
+        };
+
+        std::env::set_var(TOKEN_VAR, TOKEN_VALUE);
+
+        // Case 1 (sandboxed, the gc/clean path): the dirty check runs `git
+        // status` in the job's sandbox; the planted filter's environment does
+        // not carry the worker's git credential.
+        let wt = ws_dir.join("wt_dirty_sandboxed");
+        let marker = plant(&wt, "dirtyjob");
+        let mut policy =
+            crate::sandbox::SandboxPolicy::for_job("dirtyjob", &wt, None, None, Some(vec![]));
+        policy.rw.push(repo_dir.clone());
+        let log_dir = crate::core::job::JobMetadata::log_dir(&state_dir);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let policy_path = job_policy_path(&state_dir, "dirtyjob");
+        crate::sandbox::SandboxPolicy::write_policy_file(&policy, &policy_path).unwrap();
+        // Re-set the launcher right before the sandboxed call so a concurrent
+        // test's cleanup cannot remove it in the gap (all such tests share one value).
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            super::test_support::agent_binary_for_tests(),
+        );
+        let dirty = is_worktree_dirty(&wt, Some(&policy_path)).unwrap();
+        assert!(
+            dirty,
+            "the modified tracked file must make the worktree dirty"
+        );
+        let env_dump = std::fs::read_to_string(&marker).unwrap();
+        assert!(
+            env_dump.contains("PATH="),
+            "the planted filter must have run"
+        );
+        assert!(
+            !env_dump.contains(TOKEN_VALUE),
+            "in the job sandbox the planted filter must not see the worker's git credential"
+        );
+
+        // Case 2 (control, worker privilege): the same check without a policy
+        // lets the planted filter see the worker's full environment.
+        let wt2 = ws_dir.join("wt_dirty_plain");
+        let marker2 = plant(&wt2, "dirtyjob2");
+        let dirty2 = is_worktree_dirty(&wt2, None).unwrap();
+        assert!(dirty2, "the plain dirty check must still detect the change");
+        let env_dump2 = std::fs::read_to_string(&marker2).unwrap();
+        assert!(
+            env_dump2.contains(TOKEN_VALUE),
+            "at worker privilege the planted filter sees the worker's git credential"
+        );
+
+        std::env::remove_var(TOKEN_VAR);
+        // Do not remove KUBEADP_SANDBOX_LAUNCHER: it is shared (one value for
+        // all such tests) and removing it here could race another test's call.
+    }
+
+    /// A.5: measure the wall time of one job diff under the job sandbox so the
+    /// gate log records it. Each sandboxed git call is one `sandbox-exec`; if a
+    /// single job diff's calls total > 1s the worker must batch one request's
+    /// git commands into ONE sandbox-exec. The test stays as a regression guard.
+    #[test]
+    fn diff_wall_time_measurement() {
+        // The test body touches the process-global KUBEADP_SANDBOX_LAUNCHER
+        // variable; serialize against the other launcher tests.
+        let _launcher_guard = super::test_support::launcher_guard();
+        let temp_dir = tempdir().unwrap();
+        let state_dir = temp_dir.path().join("state");
+        let ws_dir = temp_dir.path().join("ws");
+        let repo_dir = ws_dir.join("timerepo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+        let wt = ws_dir.join("wt_time");
+        create_worktree(&repo_dir, &wt, "agent-run/timejob", "main").unwrap();
+        for i in 0..300 {
+            std::fs::write(wt.join(format!("f{i:04}.txt")), format!("line {i}\n")).unwrap();
+        }
+        let commit = |wt: &Path| {
+            let s = Command::new("git")
+                .current_dir(wt)
+                .args(["add", "-A"])
+                .status()
+                .unwrap();
+            assert!(s.success());
+            let s = Command::new("git")
+                .current_dir(wt)
+                .args(["commit", "-m", "base"])
+                .status()
+                .unwrap();
+            assert!(s.success());
+        };
+        commit(&wt);
+        for i in (0..300).step_by(3) {
+            std::fs::write(
+                wt.join(format!("f{i:04}.txt")),
+                format!("line {i} edited\n"),
+            )
+            .unwrap();
+        }
+
+        let mut policy =
+            crate::sandbox::SandboxPolicy::for_job("timejob", &wt, None, None, Some(vec![]));
+        policy.rw.push(repo_dir.clone());
+        let log_dir = crate::core::job::JobMetadata::log_dir(&state_dir);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let policy_path = job_policy_path(&state_dir, "timejob");
+        crate::sandbox::SandboxPolicy::write_policy_file(&policy, &policy_path).unwrap();
+
+        // With the launcher guard held for the whole body the variable need
+        // only be set once.
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            super::test_support::agent_binary_for_tests(),
+        );
+        let mut total = std::time::Duration::ZERO;
+        let mut best: u128 = u128::MAX;
+        for _ in 0..5 {
+            let t0 = std::time::Instant::now();
+            let patch = worktree_carried_changes(&wt, Some(&policy_path)).unwrap();
+            let d = t0.elapsed();
+            total += d;
+            if d.as_millis() < best {
+                best = d.as_millis();
+            }
+            assert!(
+                !patch.is_empty(),
+                "the modified files must appear in the diff"
+            );
+        }
+        eprintln!(
+            "DIFF WALL TIME: 5 sandboxed `git diff HEAD` calls = {} ms total, best single call {} ms (avg {} ms/call)",
+            total.as_millis(),
+            best,
+            total.as_millis() / 5
+        );
+    }
+
+    #[test]
+    fn test_sandboxed_commit_identity_resolves_from_config_and_token_stays_out() {
+        // The worker resolves the job's git identity from its own
+        // environment (GIT_CONFIG_* may carry tokens in other keys). The
+        // resolved identity comes back as GIT_AUTHOR_*/GIT_COMMITTER_* env on
+        // the sandboxed commit, but GIT_CONFIG_* itself never reaches the
+        // sandbox: the header with a token must not be visible to the job.
+        let _launcher_guard = super::test_support::launcher_guard();
+        let temp_dir = tempdir().unwrap();
+        let state_dir = temp_dir.path().join("state");
+        let ws_dir = temp_dir.path().join("ws");
+        let repo_dir = ws_dir.join("myrepo");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+
+        let plant = |wt: &Path, job_id: &str| {
+            create_worktree(&repo_dir, wt, &format!("agent-run/{job_id}"), "main").unwrap();
+            let run_git = |dir: &Path, args: &[&str]| {
+                let status = Command::new("git")
+                    .current_dir(dir)
+                    .args(args)
+                    .status()
+                    .expect("execute git command");
+                assert!(status.success());
+            };
+            let marker = wt.join("plant-env.txt");
+            let script = wt.join("plant-filter.sh");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nenv >> {marker}\ncat\n",
+                    marker = marker.display()
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            run_git(
+                wt,
+                &["config", "filter.plant.clean", script.to_str().unwrap()],
+            );
+            std::fs::write(wt.join(".gitattributes"), "plant.txt filter=plant\n").unwrap();
+            std::fs::write(wt.join("plant.txt"), "plant data\n").unwrap();
+            marker
+        };
+
+        // Identity lives in the worker environment via GIT_CONFIG_*; a second
+        // key carries a token that must never reach the sandbox.
+        const TOKEN: &str = "Authorization: Basic super-secret-token";
+        // Serialize against the other env-mutating identity test.
+        let _g = crate::core::git::GIT_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        std::env::set_var("GIT_CONFIG_COUNT", "3");
+        std::env::set_var("GIT_CONFIG_KEY_0", "user.name");
+        std::env::set_var("GIT_CONFIG_VALUE_0", "Blackbox Tree");
+        std::env::set_var("GIT_CONFIG_KEY_1", "user.email");
+        std::env::set_var("GIT_CONFIG_VALUE_1", "tree@example.com");
+        std::env::set_var("GIT_CONFIG_KEY_2", "http.extraheader");
+        std::env::set_var("GIT_CONFIG_VALUE_2", TOKEN);
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            super::test_support::agent_binary_for_tests(),
+        );
+
+        let identity = resolve_commit_identity(&state_dir).unwrap();
+        assert_eq!(
+            (
+                identity.author_name.as_deref(),
+                identity.author_email.as_deref()
+            ),
+            (Some("Blackbox Tree"), Some("tree@example.com")),
+            "the worker must resolve name and email from GIT_CONFIG_*"
+        );
+
+        let wt = ws_dir.join("wt_ident_sandboxed");
+        let marker = plant(&wt, "identjob");
+        let mut policy =
+            crate::sandbox::SandboxPolicy::for_job("identjob", &wt, None, None, Some(vec![]));
+        policy.rw.push(repo_dir.clone());
+        let log_dir = crate::core::job::JobMetadata::log_dir(&state_dir);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let policy_path = job_policy_path(&state_dir, "identjob");
+        crate::sandbox::SandboxPolicy::write_policy_file(&policy, &policy_path).unwrap();
+
+        let committed = commit_uncommitted_changes(
+            &wt,
+            "identjob",
+            "planted",
+            Some(&policy_path),
+            Some(&identity),
+        )
+        .unwrap();
+        assert!(committed, "the sandboxed commit must succeed");
+        assert!(marker.exists(), "the planted filter must have run");
+        let env_dump = std::fs::read_to_string(&marker).unwrap();
+        let log = Command::new("git")
+            .current_dir(&wt)
+            .args(["log", "-1", "--format=%an <%ae> %cn <%ce>"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&log.stdout).trim(),
+            "Blackbox Tree <tree@example.com> Blackbox Tree <tree@example.com>"
+        );
+        assert!(
+            !env_dump.contains(TOKEN),
+            "the GIT_CONFIG_* header with a token must not reach the sandboxed commit"
+        );
+        assert!(
+            !env_dump.contains("GIT_CONFIG_COUNT"),
+            "GIT_CONFIG_* must never be passed into the sandboxed commit"
+        );
+
+        for var in [
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_KEY_0",
+            "GIT_CONFIG_VALUE_0",
+            "GIT_CONFIG_KEY_1",
+            "GIT_CONFIG_VALUE_1",
+            "GIT_CONFIG_KEY_2",
+            "GIT_CONFIG_VALUE_2",
+        ] {
+            std::env::remove_var(var);
+        }
     }
 }

@@ -1,7 +1,5 @@
 // Copyright Contributors to the kubeadp project
 
-//go:build !integration
-
 package controller
 
 import (
@@ -25,10 +23,9 @@ func TestResolveDefaultEngine(t *testing.T) {
 		want string
 	}{
 		{"agent engine wins", agentConfig{engine: ptr.To(kubeadpv1alpha1.AgentEngineClaudeCode)}, "claude-code"},
-		{"worker default when no agent engine", agentConfig{worker: &kubeadpv1alpha1.WorkerConfig{DefaultEngine: ptr.To(kubeadpv1alpha1.AgentEngineAntigravity)}}, "antigravity"},
 		{"platform default when nothing set", agentConfig{}, "opencode"},
-		{"empty agent engine falls through to worker", agentConfig{engine: ptr.To(kubeadpv1alpha1.AgentEngine("")), worker: &kubeadpv1alpha1.WorkerConfig{DefaultEngine: ptr.To(kubeadpv1alpha1.AgentEngineOpenCode)}}, "opencode"},
-		{"agent engine beats worker", agentConfig{engine: ptr.To(kubeadpv1alpha1.AgentEngineAntigravity), worker: &kubeadpv1alpha1.WorkerConfig{DefaultEngine: ptr.To(kubeadpv1alpha1.AgentEngineClaudeCode)}}, "antigravity"},
+		{"empty agent engine falls through to default", agentConfig{engine: ptr.To(kubeadpv1alpha1.AgentEngine(""))}, "opencode"},
+		{"cluster default when no agent engine", agentConfig{clusterDefaultEngine: ptr.To(kubeadpv1alpha1.AgentEngineAntigravity)}, "antigravity"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

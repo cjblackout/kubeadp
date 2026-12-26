@@ -4,6 +4,7 @@ use super::backend_runc::runc_mechanism;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
+use std::path::Path;
 use std::str::FromStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,11 +343,16 @@ fn run_child_namespace_probe() -> (
         let uid = libc::getuid();
         let gid = libc::getgid();
         if libc::unshare(libc::CLONE_NEWUSER) == 0 {
-            // Write setgroups deny + uid_map + gid_map
-            let _ = fs::write("/proc/self/setgroups", "deny\n");
-            let _ = fs::write("/proc/self/uid_map", format!("{uid} {uid} 1\n"));
-            let _ = fs::write("/proc/self/gid_map", format!("{gid} {gid} 1\n"));
-            MechanismStatus::ok()
+            // A namespace without its id mapping is of no use.
+            let mapped = fs::write("/proc/self/setgroups", "deny\n")
+                .and_then(|()| fs::write("/proc/self/uid_map", format!("{uid} {uid} 1\n")))
+                .and_then(|()| fs::write("/proc/self/gid_map", format!("{gid} {gid} 1\n")));
+            match mapped {
+                Ok(()) => MechanismStatus::ok(),
+                Err(e) => MechanismStatus::failed(format!(
+                    "id mapping of the user namespace refused (AppArmor?): {e}"
+                )),
+            }
         } else {
             let err = std::io::Error::last_os_error();
             let reason = match err.raw_os_error() {
@@ -438,9 +444,11 @@ fn run_child_namespace_probe() -> (
                 let err = std::io::Error::last_os_error();
                 MechanismStatus::failed(format!("mount tmpfs failed: {err}"))
             };
+            // Bind probe: mount the directory onto itself and report what the
+            // kernel answers.
+            let bind_status = probe_bind_mount(&probe_dir);
             let _ = fs::remove_dir(&probe_dir);
-            let bs = MechanismStatus::ok();
-            let (tmpfs_status, bind_status) = (ts, bs);
+            let (tmpfs_status, bind_status) = (ts, bind_status);
 
             (pid_status, proc_status, tmpfs_status, bind_status)
         } else {
@@ -454,6 +462,36 @@ fn run_child_namespace_probe() -> (
     };
 
     (user_ns, pid_ns, proc_mount, tmpfs_mount, bind_mount)
+}
+
+/// Probes whether a bind mount works by binding `probe_dir` onto itself in
+/// the current mount namespace. `probe_dir` must exist; the mount is detached
+/// again before returning. Reports the kernel's actual answer instead of
+/// assuming success.
+fn probe_bind_mount(probe_dir: &Path) -> MechanismStatus {
+    let Ok(path_c) = std::ffi::CString::new(probe_dir.to_string_lossy().as_ref()) else {
+        return MechanismStatus::failed("bind probe path is not valid UTF-8".to_string());
+    };
+    let res = unsafe {
+        libc::mount(
+            path_c.as_ptr(),
+            path_c.as_ptr(),
+            std::ptr::null(),
+            libc::MS_BIND | libc::MS_REC,
+            std::ptr::null(),
+        )
+    };
+    if res == 0 {
+        unsafe { libc::umount2(path_c.as_ptr(), libc::MNT_DETACH) };
+        MechanismStatus::ok()
+    } else {
+        let err = std::io::Error::last_os_error();
+        let reason = match err.raw_os_error() {
+            Some(libc::EPERM) => "mount bind blocked by seccomp/permissions (EPERM)",
+            _ => "mount bind failed",
+        };
+        MechanismStatus::failed(format!("{reason}: {err}"))
+    }
 }
 
 #[cfg(test)]
@@ -498,6 +536,54 @@ mod tests {
         assert_eq!(
             parse_root_fstype_from_mountinfo(mountinfo_kata),
             Some("virtiofs".to_string())
+        );
+    }
+
+    // The bind probe must report the kernel's actual answer: its result has to
+    // agree with a direct bind-mount attempt made in the same environment (both
+    // succeed or both fail), instead of assuming success.
+    #[test]
+    fn test_probe_bind_mount_agrees_with_direct_mount() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let Ok(path_c) = std::ffi::CString::new(path.to_string_lossy().as_ref()) else {
+            return;
+        };
+
+        // Direct reference attempt.
+        let direct = unsafe {
+            libc::mount(
+                path_c.as_ptr(),
+                path_c.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REC,
+                std::ptr::null(),
+            )
+        };
+        let direct_ok = if direct == 0 {
+            unsafe { libc::umount2(path_c.as_ptr(), libc::MNT_DETACH) };
+            true
+        } else {
+            false
+        };
+
+        let status = probe_bind_mount(path);
+        assert_eq!(
+            status.ok, direct_ok,
+            "probe must agree with a direct bind mount attempt: {status:?} (direct_ok={direct_ok})"
+        );
+    }
+
+    // A bind probe of a missing target must fail (a hard-coded `ok` would miss
+    // that the mount cannot work at all).
+    #[test]
+    fn test_probe_bind_mount_missing_target_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("does-not-exist");
+        let status = probe_bind_mount(&missing);
+        assert!(
+            !status.ok,
+            "probe of a missing target must fail: {status:?}"
         );
     }
 }

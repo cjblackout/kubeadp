@@ -77,27 +77,6 @@ func actionQueued(job *kubeadpv1alpha1.Job) bool {
 	return c != nil && c.Status == metav1.ConditionTrue
 }
 
-// actionQueuedReason returns the reason of the ActionQueued condition ("" when
-// the Job does not wait), used to tell a pointless wait from a busy Agent.
-func actionQueuedReason(job *kubeadpv1alpha1.Job) string {
-	c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued)
-	if c == nil || c.Status != metav1.ConditionTrue {
-		return ""
-	}
-	return c.Reason
-}
-
-// actionWaitIsPointless reports whether a queued retry's wait is not worth
-// keeping forever, so the actionQueueTimeout should drop it. Waiting because the
-// Agent is only busy (its max_concurrent_jobs slots, the worker's own
-// max_parallel, or the start quota) is a real wait like a Queued Job's: it must
-// last without limit and stay cancellable. Waiting because the Agent is
-// suspended (or its server is persistently not ready) cannot make progress, so
-// there the timeout still applies.
-func actionWaitIsPointless(job *kubeadpv1alpha1.Job) bool {
-	return actionQueuedReason(job) == kubeadpv1alpha1.ReasonActionWaitingForAgent
-}
-
 // waitsBehind reports whether a waiter that started waiting at (t, created, name) goes before
 // (since, selfCreated, self). The order is the wait start, then the Job's creation time, then the
 // Job's name — the last two break the ties that a second-resolution wait start cannot.
@@ -128,7 +107,8 @@ func (r *JobReconciler) agentLoad(ctx context.Context, namespace, agentName, sel
 		if j.Name == self {
 			continue
 		}
-		if j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning {
+		if (j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && (j.Status.Worker == nil || j.Status.Worker.Status != workerStatusPaused)) ||
+			(j.Status.Phase == kubeadpv1alpha1.JobPhasePending && j.Status.AgentRef != nil && j.Status.JobID == "" && !r.isJobHeldForQuota(j)) {
 			running++
 			continue
 		}
@@ -145,6 +125,8 @@ type admission struct {
 	reason  string
 	message string
 	requeue time.Duration
+	// since is when the state that blocks the start began (zero: unknown).
+	since time.Time
 	// denied marks a hard refusal (provider quota Strict mode) as opposed to a
 	// wait: the calling code records an action failure instead of queueing.
 	denied bool
@@ -160,8 +142,16 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 		return admission{}, err
 	}
 	if cfg.suspend || !cfg.serverReady {
-		return admission{reason: kubeadpv1alpha1.ReasonActionWaitingForAgent,
-			message: fmt.Sprintf("Agent %q is suspended or its server is not ready", agentName), requeue: DefaultQueuedRequeueDelay}, nil
+		adm := admission{reason: kubeadpv1alpha1.ReasonActionWaitingForAgent,
+			message: fmt.Sprintf("Agent %q is suspended or its server is not ready", agentName), requeue: DefaultQueuedRequeueDelay}
+		agent := &kubeadpv1alpha1.Agent{}
+		if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: agentName}, agent); err != nil {
+			return admission{}, err
+		}
+		if c := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionServerReady); c != nil && c.Status == metav1.ConditionFalse {
+			adm.since = c.LastTransitionTime.Time
+		}
+		return adm, nil
 	}
 	since := time.Now()
 	if t, ok := waiterSince(job); ok {
@@ -193,8 +183,11 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 				requeue: delay}, nil
 		}
 
-		// Provider-backed quota: Strict refuses the retry at once; Warn and Audit
-		// allow it (a warning is recorded by the caller).
+		// Provider-backed quota: the override annotation forces the retry in
+		// Warn mode only (in Strict mode it has no effect), like a first-time
+		// start, and is recorded as an event and a counter when the retry
+		// actually starts. Otherwise Strict refuses the retry at once; Warn
+		// and Audit allow it (a warning is recorded by the caller).
 		if cfg.quota.Provider != nil && r.Gate != nil {
 			worker, err := buildWorkerClientForAgent(ctx, r.Client, agent)
 			if err != nil {
@@ -204,22 +197,52 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 			if err != nil {
 				return admission{}, err
 			}
+			recordQuotaReadError(ctx, r.Client, agent, dec.ReadError, r.now())
+			// The override annotation forces a retry in Warn mode only (in
+			// Strict mode it has no effect). It is recorded as an event and
+			// counted on the Agent when the retry actually starts
+			// (handleWorkerActions), so each start is recorded once and only
+			// when the quota would have blocked it.
+			job.Status.QuotaOverridePending = job.Annotations[kubeadpv1alpha1.AnnotationQuotaOverride] == "true" &&
+				dec.WouldDeny && dec.Mode == kubeadpv1alpha1.QuotaEnforcementWarn
 			if !dec.Allowed {
+				detail := fmt.Sprintf("Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+				detail += nextStartSuffix(cfg.quota.Provider, dec.Snapshot, r.now())
 				if r.Recorder != nil {
 					r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "Retry",
 						"Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
 				}
 				return admission{ok: false, denied: true, reason: kubeadpv1alpha1.ReasonProviderQuotaDenied,
-					message: fmt.Sprintf("Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))}, nil
+					message: detail}, nil
 			}
 		}
 	}
 	return admission{ok: true}, nil
 }
 
+// waitIsPointless reports whether a retry that waits for an Agent that does not run has waited longer
+// than actionQueueTimeout. Only the time the Agent does not run counts, not an earlier wait for a slot
+// or quota.
+func (a admission) waitIsPointless(job *kubeadpv1alpha1.Job) bool {
+	since, waits := waiterSince(job)
+	if a.reason != kubeadpv1alpha1.ReasonActionWaitingForAgent || !waits {
+		return false
+	}
+	if a.since.After(since) {
+		since = a.since
+	}
+	return time.Since(since) > actionQueueTimeout
+}
+
 // consumesSlot reports whether the action starts execution on a finished Job (and so needs a slot).
 func consumesSlot(job *kubeadpv1alpha1.Job, req kubeadpv1alpha1.JobActionRequest) bool {
-	return req.Type == "retry" && isJobFinished(job.Status.Phase)
+	if req.Type == "retry" && isJobFinished(job.Status.Phase) {
+		return true
+	}
+	if req.Type == "resume" && job.Status.Worker != nil && job.Status.Worker.Status == workerStatusPaused {
+		return true
+	}
+	return false
 }
 
 // isWorkerAtParallelLimit reports whether the worker refused a start because it already runs

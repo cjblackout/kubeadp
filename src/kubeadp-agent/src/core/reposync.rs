@@ -11,12 +11,20 @@
 //! One cycle per repo (under a flock): store credentials, [`init_repo`], read
 //! the linked worktree, [`fetch_ref`], resolve `FETCH_HEAD^{}`, and if changed
 //! publish a new worktree ([`ensure_worktree`]) and flip the link
-//! ([`publish_symlink`]). `--once` runs one cycle per repo (first failure
-//! exits); `--loop` retries each repo at its `period_secs` with git-sync
-//! fail-counting (`max_failures`). Tokens come only from `token_env`/
+//! ([`publish_symlink`]). `--once` runs one cycle per repo (a missing checkout
+//! exits, so an initial clone at pod start fails visibly); `--loop` retries a
+//! failing repository with capped exponential backoff (base 30 s, doubling,
+//! never longer than the repository's period) — a broken repository never
+//! delays the others — and never gives up unless `max_failures` is positive. Tokens come only from `token_env`/
 //! `token_file` (re-read every cycle), never argv/config/logs; git runs with
 //! `GIT_TERMINAL_PROMPT=0` and a private `GIT_CONFIG_GLOBAL` from
 //! [`setup_git_defaults`]. Remote URLs are stored without userinfo.
+//!
+//! The checkouts lie on the workspace volume, so nothing found there is
+//! trusted: git gets the hardening of [`crate::core::git`], an environment
+//! without tokens and a private `HOME` ([`git_base_command`]), and the
+//! configuration of a repository is written by repo-sync before every cycle
+//! ([`own_git_dir`]).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -35,6 +43,9 @@ pub const MIN_PERIOD_SECS: u64 = 30;
 pub const DEFAULT_DEPTH: u32 = 0;
 /// Non-current worktrees kept as a grace period before pruning.
 pub const DEFAULT_KEEP_PREV: usize = 2;
+/// Base delay for a failing repository's first retry (then doubles, capped at
+/// the repository's period).
+pub const RETRY_BASE_SECS: u64 = 30;
 /// Config file when the env var is unset (used only if it exists).
 pub const DEFAULT_CONFIG_FILE: &str = "/etc/kubeadp-agent/repo-sync.toml";
 pub const DEFAULT_FETCH_TIMEOUT_SECS: u64 = 300;
@@ -56,7 +67,7 @@ pub const WORKTREES_DIR: &str = ".worktrees";
 pub struct RepoSyncFile {
     #[serde(default)]
     pub repos: Vec<RepoFile>,
-    /// Consecutive failures per repo before `run_loop` aborts (git-sync `max-failures`: 0 = any failure exits, negative = retry forever); overridden by `KUBEADP_REPO_SYNC_MAX_FAILURES`.
+    /// Consecutive failures per repo before `run_loop` aborts: `0` (default) and negative = never give up (retry with backoff); a positive `N` aborts after `N` consecutive failures of one repository. Overridden by `KUBEADP_REPO_SYNC_MAX_FAILURES`.
     #[serde(default)]
     pub max_failures: Option<i64>,
     /// Name of the env var holding the token (highest-precedence secret source; never a literal token).
@@ -157,7 +168,7 @@ impl Worktree {
 #[derive(Debug, Clone, Default)]
 pub struct RepoSyncConfig {
     pub repos: Vec<Repo>,
-    /// Failures per repo before `run_loop` aborts (0 = any failure exits, negative = retry forever).
+    /// Consecutive failures per repo before `run_loop` aborts: `<= 0` never gives up; a positive `N` aborts after `N`.
     pub max_failures: i64,
     pub token_env: Option<String>,
     pub token_file: Option<String>,
@@ -586,15 +597,26 @@ pub fn redact_url(url: &str) -> String {
     }
 }
 
-/// Path of the private per-process gitconfig (git-sync private config).
-fn private_gitconfig_path() -> Result<PathBuf> {
+/// The private per-process directory of repo-sync: its gitconfig and the
+/// `HOME` of its git processes.
+fn runtime_dir() -> Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
     let dir = std::env::var("KUBEADP_REPO_SYNC_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
             std::env::temp_dir().join(format!(".repo-sync-{}", std::process::id()))
         });
-    fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
-    let path = dir.join("gitconfig");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .with_context(|| format!("failed to create {}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Path of the private per-process gitconfig (git-sync private config).
+fn private_gitconfig_path() -> Result<PathBuf> {
+    let path = runtime_dir()?.join("gitconfig");
     if !path.exists() {
         fs::write(&path, "").with_context(|| format!("failed to create {}", path.display()))?;
     }
@@ -612,7 +634,7 @@ pub fn setup_git_defaults() -> Result<()> {
     ];
     for (key, val) in configs {
         run_git(
-            git_base_command().args(["config", "--global", key, val]),
+            git_base_command()?.args(["config", "--global", key, val]),
             &format!("config --global {key} {val}"),
         )
         .with_context(|| format!("error configuring git {key} {val}"))?;
@@ -620,15 +642,42 @@ pub fn setup_git_defaults() -> Result<()> {
     Ok(())
 }
 
-/// Base `git` command: `GIT_TERMINAL_PROMPT=0` + private `GIT_CONFIG_GLOBAL`.
-fn git_base_command() -> Command {
+/// The environment variables repo-sync passes on to git. Everything else is
+/// dropped: the tokens (a credential reaches git only on stdin, see
+/// [`store_credentials`]) and every variable that redirects git.
+fn git_env_allowed(name: &str) -> bool {
+    matches!(
+        name,
+        "PATH"
+            | "LANG"
+            | "TZ"
+            | "TMPDIR"
+            | "SSL_CERT_FILE"
+            | "SSL_CERT_DIR"
+            | "CURL_CA_BUNDLE"
+            | "GIT_SSL_CAINFO"
+            | "GIT_SSL_CAPATH"
+            | "GIT_SSL_NO_VERIFY"
+    ) || name.starts_with("LC_")
+        || matches!(
+            name.to_ascii_lowercase().as_str(),
+            "http_proxy" | "https_proxy" | "all_proxy" | "no_proxy"
+        )
+}
+
+/// Base `git` command: hardened like the git of the worker, with the private
+/// gitconfig and a private `HOME`. The home of the agent is shared with jobs
+/// and sessions; the socket of the credential cache must not lie there.
+fn git_base_command() -> Result<Command> {
     let mut cmd = Command::new("git");
-    cmd.env("GIT_TERMINAL_PROMPT", "0");
-    if let Ok(config) = private_gitconfig_path() {
-        cmd.env("GIT_CONFIG_GLOBAL", config);
-        cmd.env("GIT_CONFIG_NOSYSTEM", "true");
-    }
-    cmd
+    crate::core::git::git_hardening_flags(&mut cmd);
+    cmd.env_clear()
+        .envs(std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(git_env_allowed)))
+        .env("HOME", runtime_dir()?)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_CONFIG_GLOBAL", private_gitconfig_path()?)
+        .env("GIT_CONFIG_SYSTEM", "/dev/null");
+    Ok(cmd)
 }
 
 fn run_git(cmd: &mut Command, context: &str) -> Result<()> {
@@ -734,7 +783,7 @@ fn store_credentials(url: &str, token: &TokenCtx) -> Result<()> {
         token.username, token.value
     );
     let out = run_git_with_stdin(
-        git_base_command().args(["credential", "approve"]),
+        git_base_command()?.args(["credential", "approve"]),
         Duration::from_secs(30),
         &creds,
     )
@@ -772,50 +821,73 @@ fn has_git_lock_file(dir: &Path) -> Result<Option<PathBuf>> {
 fn sanity_check_repo(repo: &Repo) -> bool {
     match dir_is_empty(&repo.root) {
         Err(e) => {
-            eprintln!("repo-sync: can't list repo directory: {e:#}");
+            tracing::warn!(
+                component = "repo-sync",
+                error = %format!("{e:#}"),
+                action = "degraded",
+                "can't list repo directory"
+            );
             return false;
         }
         Ok(true) => return false,
         Ok(false) => {}
     }
     let root = repo.root.to_string_lossy();
-    match git_stdout(git_base_command().args(["-C", &root, "rev-parse", "--show-toplevel"])) {
+    let toplevel = git_base_command()
+        .ok()
+        .and_then(|mut cmd| git_stdout(cmd.args(["-C", &root, "rev-parse", "--show-toplevel"])));
+    match toplevel {
         Some(top) => {
             if top.trim() != repo.root.to_string_lossy().trim() {
-                eprintln!(
-                    "repo-sync: repo directory {} is under another repo (toplevel {})",
-                    repo.root.display(),
-                    top
+                tracing::warn!(
+                    component = "repo-sync",
+                    root = %repo.root.display(),
+                    toplevel = %top,
+                    error = "repo directory is under another repo",
+                    action = "degraded",
+                    "repo directory is under another repo"
                 );
                 return false;
             }
         }
         None => {
-            eprintln!(
-                "repo-sync: can't get repo toplevel for {}",
-                repo.root.display()
+            tracing::warn!(
+                component = "repo-sync",
+                root = %repo.root.display(),
+                error = "rev-parse --show-toplevel returned empty output",
+                action = "degraded",
+                "can't get repo toplevel"
             );
             return false;
         }
     }
-    if run_git(
-        git_base_command().args(["-C", &root, "fsck", "--no-progress", "--connectivity-only"]),
-        "fsck --no-progress --connectivity-only",
-    )
-    .is_err()
-    {
+    let fsck = git_base_command().and_then(|mut cmd| {
+        run_git(
+            cmd.args(["-C", &root, "fsck", "--no-progress", "--connectivity-only"]),
+            "fsck --no-progress --connectivity-only",
+        )
+    });
+    if fsck.is_err() {
         return false;
     }
     match has_git_lock_file(&repo.root) {
         Err(e) => {
-            eprintln!("repo-sync: {e:#}");
+            tracing::warn!(
+                component = "repo-sync",
+                error = %format!("{e:#}"),
+                action = "degraded",
+                "repo check failed"
+            );
             false
         }
         Ok(Some(path)) => {
-            eprintln!(
-                "repo-sync: repo {} contains lock file {}",
-                repo.root.display(),
-                path.display()
+            tracing::warn!(
+                component = "repo-sync",
+                root = %repo.root.display(),
+                lock_file = %path.display(),
+                error = "repo contains lock file",
+                action = "degraded",
+                "repo contains lock file"
             );
             false
         }
@@ -834,9 +906,12 @@ fn remove_dir_contents(dir: &Path) -> Result<()> {
             fs::remove_file(&path).with_context(|| format!("failed to remove {}", path.display()))
         };
         if let Err(e) = res {
-            eprintln!(
-                "repo-sync: warning: failed to remove {}: {e:#}",
-                path.display()
+            tracing::warn!(
+                component = "repo-sync",
+                path = %path.display(),
+                error = %format!("{e:#}"),
+                action = "degraded",
+                "failed to remove file"
             );
             if first_error.is_none() {
                 first_error = Some(e);
@@ -850,6 +925,69 @@ fn remove_dir_contents(dir: &Path) -> Result<()> {
 }
 
 /// Ensures `<root>` is a usable git repo with `origin` set (git-sync `initRepo`).
+/// The complete configuration of a repository of repo-sync. The remote
+/// "origin" has a special meaning (e.g. in relative-path submodules), exactly
+/// like git-sync handles it.
+fn repo_git_config(url: &str) -> Result<String> {
+    if url.chars().any(char::is_control) {
+        bail!("repo-sync: a repository URL must not contain control characters");
+    }
+    let quoted = url.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!(
+        "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = \"{quoted}\"\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+    ))
+}
+
+/// Takes back control of the git directory of `repo` before git reads it: the
+/// volume is shared, and a planted configuration would name programs that git
+/// starts with the credentials of repo-sync (credential helper, ssh command,
+/// filter, proxy) or another address for the token. The configuration is
+/// replaced when it differs in any way, and the files that redirect git or
+/// assign filters are removed. Returns false when `.git` is no directory of
+/// its own (a link, a `gitdir:` file, missing).
+fn own_git_dir(repo: &Repo) -> Result<bool> {
+    let git_dir = repo.root.join(".git");
+    if !fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir()) {
+        return Ok(false);
+    }
+    for name in ["commondir", "config.worktree", "info/attributes"] {
+        let path = git_dir.join(name);
+        match fs::symlink_metadata(&path) {
+            Err(_) => continue,
+            Ok(m) if m.is_dir() => remove_dir_all(&path)?,
+            Ok(_) => fs::remove_file(&path)
+                .with_context(|| format!("failed to remove {}", path.display()))?,
+        }
+        tracing::warn!(
+            component = "repo-sync",
+            path = %path.display(),
+            error = "unexpected file in the git directory",
+            action = "removed",
+            "removed a file that repo-sync did not create"
+        );
+    }
+    let wanted = repo_git_config(&strip_url_userinfo(&repo.url))?;
+    let path = git_dir.join("config");
+    let regular = fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+    if regular && fs::read(&path).is_ok_and(|have| have == wanted.as_bytes()) {
+        return Ok(true);
+    }
+    // Renamed into place: a reader never sees half a file, and a planted link
+    // is replaced instead of followed.
+    let mut file = tempfile::Builder::new()
+        .prefix(".repo-sync-config")
+        .permissions(fs::Permissions::from_mode(0o644))
+        .tempfile_in(&git_dir)
+        .with_context(|| format!("failed to write in {}", git_dir.display()))?;
+    std::io::Write::write_all(&mut file, wanted.as_bytes())?;
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+        remove_dir_all(&path)?;
+    }
+    file.persist(&path)
+        .with_context(|| format!("failed to replace {}", path.display()))?;
+    Ok(true)
+}
+
 fn init_repo(repo: &Repo) -> Result<()> {
     let mut need_git_init = false;
 
@@ -867,12 +1005,13 @@ fn init_repo(repo: &Repo) -> Result<()> {
             );
         }
         Ok(_) => {
-            if sanity_check_repo(repo) {
+            if own_git_dir(repo)? && sanity_check_repo(repo) {
                 // already a valid repo, nothing to do.
             } else {
-                eprintln!(
-                    "repo-sync: repo directory {} is empty or failed checks; wiping it",
-                    repo.root.display()
+                tracing::info!(
+                    component = "repo-sync",
+                    root = %repo.root.display(),
+                    "repo directory is empty or failed checks; wiping it"
                 );
                 remove_dir_contents(&repo.root)?;
                 need_git_init = true;
@@ -884,38 +1023,16 @@ fn init_repo(repo: &Repo) -> Result<()> {
         // Running `git init` in an existing repo is safe (per git docs).
         let root = repo.root.to_string_lossy();
         run_git(
-            git_base_command().args(["-C", &root, "init", "-b", "git-sync"]),
+            git_base_command()?.args(["-C", &root, "init", "-b", "git-sync"]),
             "init -b git-sync",
         )
         .with_context(|| format!("failed to init repo {}", repo.root.display()))?;
-        if !sanity_check_repo(repo) {
+        if !own_git_dir(repo)? || !sanity_check_repo(repo) {
             bail!(
                 "can't initialize git repo directory {}",
                 repo.root.display()
             );
         }
-    }
-
-    // The "origin" remote has special meaning (e.g. in relative-path submodules), exactly like git-sync handles it.
-    let url = strip_url_userinfo(&repo.url);
-    let root = repo.root.to_string_lossy();
-    let current = git_stdout(git_base_command().args(["-C", &root, "remote", "get-url", "origin"]));
-    match current {
-        None => {
-            run_git(
-                git_base_command().args(["-C", &root, "remote", "add", "origin", &url]),
-                "remote add origin",
-            )
-            .with_context(|| format!("failed to add origin for repo {}", repo.root.display()))?;
-        }
-        Some(out) if out.trim() != url => {
-            run_git(
-                git_base_command().args(["-C", &root, "remote", "set-url", "origin", &url]),
-                "remote set-url origin",
-            )
-            .with_context(|| format!("failed to set origin for repo {}", repo.root.display()))?;
-        }
-        Some(_) => {}
     }
     Ok(())
 }
@@ -1110,9 +1227,12 @@ fn remove_stale_worktrees(repo: &Repo, keep_prev: usize) -> usize {
             continue;
         }
         if let Err(e) = remove_worktree(repo, &repo.worktree_for(&name)) {
-            eprintln!(
-                "repo-sync: warning: failed to prune old worktree {}: {e:#}",
-                repo.worktrees().join(&name).display()
+            tracing::warn!(
+                component = "repo-sync",
+                worktree = %repo.worktrees().join(&name).display(),
+                error = %format!("{e:#}"),
+                action = "degraded",
+                "failed to prune old worktree"
             );
         } else {
             removed += 1;
@@ -1128,8 +1248,16 @@ fn remove_worktree(repo: &Repo, worktree: &Worktree) -> Result<()> {
         fs::remove_dir_all(path)
             .with_context(|| format!("failed to remove worktree directory {}", path.display()))?;
     }
+    // `worktree prune` keeps a locked entry, and git would then read the
+    // `commondir` of a planted one: the entry goes with its worktree.
+    if let Some(name) = path.file_name() {
+        let admin = repo.root.join(".git").join("worktrees").join(name);
+        if fs::symlink_metadata(&admin).is_ok_and(|m| m.is_dir()) {
+            remove_dir_all(&admin)?;
+        }
+    }
     run_git(
-        git_base_command().args([
+        git_base_command()?.args([
             "-C",
             &repo.root.to_string_lossy(),
             "worktree",
@@ -1146,38 +1274,19 @@ fn cleanup(repo: &Repo) {
     if remove_stale_worktrees(repo, DEFAULT_KEEP_PREV) == 0 {
         return;
     }
-    if let Err(e) = run_git(
-        git_base_command().args([
-            "-C",
-            &repo.root.to_string_lossy(),
-            "worktree",
-            "prune",
-            "--verbose",
-        ]),
-        "worktree prune --verbose",
-    ) {
-        eprintln!("repo-sync: warning: worktree prune failed: {e:#}");
-        return;
-    }
-    if let Err(e) = run_git(
-        git_base_command().args([
-            "-C",
-            &repo.root.to_string_lossy(),
-            "reflog",
-            "expire",
-            "--expire-unreachable=all",
-            "--all",
-        ]),
-        "reflog expire --expire-unreachable=all --all",
-    ) {
-        eprintln!("repo-sync: warning: reflog expire failed: {e:#}");
-        return;
-    }
-    if let Err(e) = run_git(
-        git_base_command().args(["-C", &repo.root.to_string_lossy(), "gc"]),
-        "gc",
-    ) {
-        eprintln!("repo-sync: warning: git gc failed: {e:#}");
+    let root = repo.root.to_string_lossy();
+    let steps: [&[&str]; 3] = [
+        &["worktree", "prune", "--verbose"],
+        &["reflog", "expire", "--expire-unreachable=all", "--all"],
+        &["gc"],
+    ];
+    for step in steps {
+        let done = git_base_command()
+            .and_then(|mut cmd| run_git(cmd.args(["-C", &root]).args(step), &step.join(" ")));
+        if let Err(e) = done {
+            tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), action = "retry", "repository housekeeping failed");
+            return;
+        }
     }
 }
 
@@ -1201,7 +1310,7 @@ fn fetch_ref(repo: &Repo) -> Result<()> {
         // The repo is shallow (a previous run used depth) but depth is off now: undo the shallow state.
         args.push("--unshallow".to_string());
     }
-    let out = run_git_with_timeout(git_base_command().args(&args), repo.fetch_timeout)
+    let out = run_git_with_timeout(git_base_command()?.args(&args), repo.fetch_timeout)
         .with_context(|| {
             format!(
                 "failed to fetch '{}' from {} ({}s timeout)",
@@ -1226,7 +1335,7 @@ fn fetch_ref(repo: &Repo) -> Result<()> {
 fn is_shallow(repo: &Repo) -> Result<bool> {
     let root = repo.root.to_string_lossy();
     let out =
-        git_stdout(git_base_command().args(["-C", &root, "rev-parse", "--is-shallow-repository"]))
+        git_stdout(git_base_command()?.args(["-C", &root, "rev-parse", "--is-shallow-repository"]))
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "can't determine repo shallowness for {}",
@@ -1242,7 +1351,7 @@ fn is_shallow(repo: &Repo) -> Result<bool> {
 
 fn resolve_fetched_hash(repo: &Repo) -> Result<String> {
     let root = repo.root.to_string_lossy();
-    git_stdout(git_base_command().args(["-C", &root, "rev-parse", "FETCH_HEAD^{}"])).ok_or_else(
+    git_stdout(git_base_command()?.args(["-C", &root, "rev-parse", "FETCH_HEAD^{}"])).ok_or_else(
         || {
             anyhow::anyhow!(
                 "'{}' did not resolve to a commit after fetching from {}",
@@ -1280,7 +1389,7 @@ fn ensure_worktree(repo: &Repo, sha: &str) -> Result<()> {
 
     let root = repo.root.to_string_lossy();
     run_git(
-        git_base_command().args([
+        git_base_command()?.args([
             "-C",
             &root,
             "worktree",
@@ -1334,7 +1443,7 @@ fn configure_worktree(repo: &Repo, sha: &str, worktree: &Worktree) -> Result<()>
 
     let wt = worktree.path().to_string_lossy();
     run_git(
-        git_base_command().args(["-C", &wt, "reset", "--hard", sha, "--"]),
+        git_base_command()?.args(["-C", &wt, "reset", "--hard", sha, "--"]),
         &format!("reset --hard {sha} --"),
     )
     .with_context(|| {
@@ -1347,22 +1456,23 @@ fn configure_worktree(repo: &Repo, sha: &str, worktree: &Worktree) -> Result<()>
 }
 
 fn status_line(repo: &Repo, old: Option<&str>, new: &str, elapsed: Duration) {
-    eprintln!(
-        "repo-sync {}: {} -> {} ({}ms)",
-        repo.name,
-        old.unwrap_or("-"),
-        new,
-        elapsed.as_millis()
+    tracing::info!(
+        component = "repo-sync",
+        repo = %repo.name,
+        old_rev = old.unwrap_or("-"),
+        new_rev = %new,
+        elapsed_ms = elapsed.as_millis() as u64,
+        "repository synced"
     );
 }
 
 /// One sync cycle for one repo (git-sync `SyncRepo` order).
 pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
     let started = Instant::now();
-    match RootLock::try_acquire(&repo.root)? {
-        None => return Err(AnotherInstance(repo.root.clone()).into()),
-        Some(_lock) => {}
-    }
+    // Held until this cycle ends.
+    let Some(_lock) = RootLock::try_acquire(&repo.root)? else {
+        return Err(AnotherInstance(repo.root.clone()).into());
+    };
     // git-sync SyncRepo order: credentials, init, current-worktree, fetch, resolve. Credentials only apply to real URLs (http/https/ssh): a scheme-less local-path remote needs none and `git credential approve` would reject it.
     if let Some(tok) = token {
         if repo.url.contains("://") {
@@ -1388,7 +1498,7 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
     // Point the repo's own HEAD at the new ref so subsequent fetches are cheaper (git-sync `reset --soft <remoteHash> --`; the worktree itself is updated later).
     let root = repo.root.to_string_lossy();
     run_git(
-        git_base_command().args(["-C", &root, "reset", "--soft", &sha, "--"]),
+        git_base_command()?.args(["-C", &root, "reset", "--soft", &sha, "--"]),
         &format!("reset --soft {sha} --"),
     )
     .with_context(|| {
@@ -1414,87 +1524,206 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
     })
 }
 
-/// Runs one cycle per repo; first failure exits (`repo-sync --once`).
+/// Runs one cycle per repo (`repo-sync --once`, before the server starts).
+/// Every repository is tried. A repository that fails but has a checkout from
+/// an earlier start does not stop the start (the loop keeps retrying it); one
+/// without any checkout does, after the others are done.
 pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
     setup_git_defaults()?;
+    let mut missing = None;
     for repo in &cfg.repos {
-        let token = refresh_repo_token(cfg, repo)?;
-        match sync_one(repo, token.as_ref()) {
+        match refresh_repo_token(cfg, repo).and_then(|token| sync_one(repo, token.as_ref())) {
             Ok(_) => cleanup(repo),
             Err(e) if e.downcast_ref::<AnotherInstance>().is_some() => {
-                eprintln!(
-                    "repo-sync: another instance is running for root '{}'; exiting",
-                    repo.root.display()
+                tracing::info!(
+                    component = "repo-sync",
+                    root = %repo.root.display(),
+                    "another instance is running for root; exiting"
                 );
                 return Ok(());
             }
+            // `exists` follows the link: it is true only for a real checkout.
+            Err(e) if repo.link.exists() => {
+                tracing::warn!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), action = "degraded", "sync failed; starting with the existing checkout");
+            }
             Err(e) => {
-                eprintln!("repo-sync: sync of '{}' failed: {:#}", repo.name, e);
-                return Err(e);
+                tracing::error!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), action = "gave-up", "sync failed");
+                missing.get_or_insert(e);
             }
         }
     }
-    Ok(())
+    missing.map_or(Ok(()), Err)
 }
 
-/// Periodic loop with git-sync fail-counting (`repo-sync --loop`).
+/// Per-repository loop state: when it was last attempted and how many
+/// consecutive failures it has accumulated (a success resets the count).
+#[derive(Debug, Clone, Default)]
+pub struct RepoState {
+    pub last_attempt: Option<Instant>,
+    pub consecutive_failures: u32,
+}
+
+impl RepoState {
+    /// Whether the repository is due for an attempt at `now`: never attempted,
+    /// or at least [`retry_interval`] (period, or backoff after failures) has
+    /// elapsed since the last attempt.
+    pub fn is_due(&self, now: Instant, period: Duration) -> bool {
+        match self.last_attempt {
+            None => true,
+            Some(last) => {
+                now.duration_since(last) >= retry_interval(period, self.consecutive_failures)
+            }
+        }
+    }
+
+    /// Records a successful attempt: the failure count resets, so the next
+    /// attempt returns to the normal `period`.
+    pub fn succeed(&mut self, now: Instant) {
+        self.consecutive_failures = 0;
+        self.last_attempt = Some(now);
+    }
+
+    /// Records a failed attempt: the consecutive count increases, so the next
+    /// attempt is pushed back by the capped backoff.
+    pub fn fail(&mut self, now: Instant) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.last_attempt = Some(now);
+    }
+}
+
+/// Whether `failures` consecutive failures of one repository should abort the
+/// loop: only when `max_failures` is positive and the count has reached it.
+/// `max_failures <= 0` (the default `0` and any negative value) never aborts,
+/// so a single transient failure never takes the sidecar down.
+pub fn should_abort(failures: u32, max_failures: i64) -> bool {
+    max_failures > 0 && failures as i64 >= max_failures
+}
+
+/// The retry delay after `failures` consecutive failures:
+/// `RETRY_BASE_SECS * 2^(failures-1)`, capped at the repository's own `period`
+/// so a failing repository never stays stale longer than a healthy one. The
+/// first retry comes after 30 s, then doubles, and never exceeds `period`.
+pub fn backoff_delay(period: Duration, failures: u32) -> Duration {
+    let base = Duration::from_secs(RETRY_BASE_SECS);
+    let shift = failures.saturating_sub(1);
+    let mut secs = base.as_secs();
+    for _ in 0..shift {
+        secs = secs.saturating_mul(2);
+    }
+    let delay = Duration::from_secs(secs);
+    delay.min(period)
+}
+
+/// The wait before the next attempt for a repository with `failures`
+/// consecutive failures: its normal `period` while healthy, a capped
+/// exponential backoff after failures (base 30 s, doubling, never longer than
+/// the period).
+pub fn retry_interval(period: Duration, failures: u32) -> Duration {
+    if failures == 0 {
+        period
+    } else {
+        backoff_delay(period, failures)
+    }
+}
+
+/// Periodic loop (`repo-sync --loop`). Each repository is retried on its own
+/// period; a failing repository backs off with capped exponential backoff
+/// (base 30 s, doubling, never longer than its period), so one broken
+/// repository never delays the others. The loop only aborts when
+/// `max_failures` is positive and one repository reaches it; otherwise it never
+/// gives up.
 pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
     setup_git_defaults()?;
-    let mut last_sync: HashMap<String, Instant> = HashMap::new();
-    let mut fail_count: HashMap<String, u32> = HashMap::new();
+    let mut states: HashMap<String, RepoState> = HashMap::new();
     loop {
         let now = Instant::now();
         for repo in &cfg.repos {
-            if last_sync
-                .get(&repo.name)
-                .map(|t| now.duration_since(*t) < repo.period)
-                .unwrap_or(false)
-            {
+            let st = states.entry(repo.name.clone()).or_default();
+            if !st.is_due(now, repo.period) {
                 continue;
             }
             match refresh_repo_token(cfg, repo).and_then(|token| sync_one(repo, token.as_ref())) {
                 Ok(_) => {
-                    fail_count.remove(&repo.name);
+                    crate::logging::succeeded(&format!("repo-sync:{}", repo.name));
+                    st.succeed(Instant::now());
                     cleanup(repo);
                 }
                 Err(e) if e.downcast_ref::<AnotherInstance>().is_some() => {
-                    eprintln!(
-                        "repo-sync: another instance is running for root '{}'; exiting",
-                        repo.root.display()
+                    tracing::info!(
+                        component = "repo-sync",
+                        root = %repo.root.display(),
+                        "another instance is running for root; exiting"
                     );
                     return Ok(());
                 }
                 Err(e) => {
-                    let n = fail_count.entry(repo.name.clone()).or_insert(0);
-                    *n += 1;
-                    eprintln!(
-                        "repo-sync: warning: sync of '{}' failed (consecutive={}): {:#}",
-                        repo.name, n, e
+                    st.fail(Instant::now());
+                    let action = if should_abort(st.consecutive_failures, cfg.max_failures) {
+                        "gave-up"
+                    } else {
+                        "retry"
+                    };
+                    let key = format!("repo-sync:{}", repo.name);
+                    let err_msg = format!("{e:#}");
+                    let decision = crate::logging::rate_check(
+                        &key,
+                        &crate::logging::FailureContext {
+                            component: "repo-sync",
+                            msg: "sync failed",
+                            object_name: Some(&repo.name),
+                            ..Default::default()
+                        },
+                        &err_msg,
                     );
-                    if cfg.max_failures >= 0 && *n as i64 >= cfg.max_failures {
+                    if decision.should_log {
+                        let suppressed = (decision.suppressed > 0).then_some(decision.suppressed);
+                        tracing::warn!(
+                            component = "repo-sync",
+                            repo = %repo.name,
+                            consecutive_failures = st.consecutive_failures,
+                            error = %err_msg,
+                            action = %action,
+                            suppressed = suppressed,
+                            "sync failed"
+                        );
+                    }
+                    if should_abort(st.consecutive_failures, cfg.max_failures) {
                         return Err(anyhow::anyhow!(
-                            "too many consecutive failures for '{}' ({n} >= {}), aborting",
+                            "too many consecutive failures for '{}' ({} >= {}), aborting",
                             repo.name,
+                            st.consecutive_failures,
                             cfg.max_failures
                         ));
                     }
                 }
             }
-            last_sync.insert(repo.name.clone(), Instant::now());
         }
-        sleep_until_next_due(cfg, &last_sync);
+        sleep_until_next_due(cfg, &states);
     }
 }
 
-/// Sleeps until the next repo is due at its fixed `period_secs`.
-fn sleep_until_next_due(cfg: &RepoSyncConfig, last_sync: &HashMap<String, Instant>) {
+/// Sleeps until the next repository is due (its period, or its backoff after
+/// failures). Backoff is computed per repository, so a broken repository never
+/// holds up the others.
+fn sleep_until_next_due(cfg: &RepoSyncConfig, states: &HashMap<String, RepoState>) {
     let now = Instant::now();
-    let mut wait = Duration::from_secs(3600);
+    // No repository can wait longer than its own period, so the largest period
+    // is a safe initial bound.
+    let mut wait = cfg
+        .repos
+        .iter()
+        .map(|r| r.period)
+        .max()
+        .unwrap_or(Duration::from_secs(DEFAULT_PERIOD_SECS));
     for repo in &cfg.repos {
-        let last = last_sync.get(&repo.name).copied().unwrap_or(now);
-        if let Some(remaining) = (last + repo.period).checked_duration_since(now) {
-            wait = wait.min(remaining);
-        }
+        let st = states.get(&repo.name);
+        let failures = st.map(|st| st.consecutive_failures).unwrap_or(0);
+        let interval = retry_interval(repo.period, failures);
+        let due = match st.and_then(|st| st.last_attempt) {
+            None => now,
+            Some(last) => last + interval,
+        };
+        wait = wait.min(due.checked_duration_since(now).unwrap_or(Duration::ZERO));
     }
     if wait.is_zero() {
         wait = Duration::from_millis(10);
@@ -1511,6 +1740,147 @@ mod tests {
             repos,
             ..RepoSyncFile::new()
         }
+    }
+
+    #[test]
+    fn should_abort_zero_and_negative_never_give_up() {
+        // 0 (the default) and any negative value must never abort, so a single
+        // transient failure never takes the sidecar down.
+        assert!(!should_abort(1, 0), "max_failures 0 must never abort");
+        assert!(!should_abort(100, 0), "max_failures 0 must never abort");
+        assert!(
+            !should_abort(1, -1),
+            "negative max_failures must never abort"
+        );
+        assert!(
+            !should_abort(1000, -100),
+            "negative max_failures must never abort"
+        );
+        // No failures at all never aborts, regardless of the threshold.
+        assert!(!should_abort(0, 3));
+    }
+
+    #[test]
+    fn should_abort_positive_threshold() {
+        // A positive N aborts exactly once a repository reaches N consecutive
+        // failures, and not before.
+        assert!(!should_abort(0, 1));
+        assert!(should_abort(1, 1), "one failure must abort at threshold 1");
+        assert!(
+            !should_abort(1, 2),
+            "one failure must not abort at threshold 2"
+        );
+        assert!(should_abort(2, 2), "two failures must abort at threshold 2");
+        assert!(should_abort(5, 3), "more than the threshold aborts");
+    }
+
+    #[test]
+    fn backoff_delay_doubles_from_base_and_caps_at_period() {
+        // The first retry comes after 30 s, then doubles, and never waits
+        // longer than the repository's own period.
+        let period = Duration::from_secs(300);
+        assert_eq!(backoff_delay(period, 1), Duration::from_secs(30));
+        assert_eq!(backoff_delay(period, 2), Duration::from_secs(60));
+        assert_eq!(backoff_delay(period, 3), Duration::from_secs(120));
+        assert_eq!(backoff_delay(period, 4), Duration::from_secs(240));
+        // From the fifth failure on the delay is capped at the period.
+        assert_eq!(backoff_delay(period, 5), Duration::from_secs(300));
+        assert_eq!(backoff_delay(period, 6), Duration::from_secs(300));
+        assert_eq!(backoff_delay(period, 100), Duration::from_secs(300));
+        // A short period caps the delay immediately: the retry delay is never
+        // longer than the period.
+        let short = Duration::from_secs(30);
+        assert_eq!(backoff_delay(short, 1), Duration::from_secs(30));
+        assert_eq!(backoff_delay(short, 2), Duration::from_secs(30));
+        assert_eq!(backoff_delay(short, 10), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn backoff_delay_is_finite_for_zero_failures() {
+        // Zero consecutive failures is not an error: the delay must be the
+        // base 30 s (capped by the period), never an underflow.
+        assert_eq!(
+            backoff_delay(Duration::from_secs(300), 0),
+            Duration::from_secs(30)
+        );
+    }
+
+    #[test]
+    fn retry_interval_uses_period_when_healthy_then_backoff() {
+        let period = Duration::from_secs(300);
+        assert_eq!(
+            retry_interval(period, 0),
+            period,
+            "healthy repo keeps its period"
+        );
+        // First retry after 30 s, then doubling, capped at the period.
+        assert_eq!(retry_interval(period, 1), Duration::from_secs(30));
+        assert_eq!(retry_interval(period, 2), Duration::from_secs(60));
+        assert_eq!(retry_interval(period, 4), Duration::from_secs(240));
+        assert_eq!(retry_interval(period, 5), Duration::from_secs(300));
+    }
+
+    #[test]
+    fn repo_state_due_success_resets_and_failure_backs_off() {
+        let period = Duration::from_secs(300);
+        let start = Instant::now();
+        let mut st = RepoState::default();
+        // Never attempted: due immediately.
+        assert!(st.is_due(start, period));
+
+        // A failure pushes the next attempt back 30 s (the base retry delay).
+        st.fail(start);
+        assert_eq!(st.consecutive_failures, 1);
+        assert!(
+            !st.is_due(start, period),
+            "right after a failure it is not due"
+        );
+        assert!(
+            st.is_due(start + Duration::from_secs(30), period),
+            "after the base retry delay (30 s) it is due again"
+        );
+
+        // A further failure doubles the backoff to 60 s.
+        st.fail(start + Duration::from_secs(30));
+        assert_eq!(st.consecutive_failures, 2);
+        assert!(
+            !st.is_due(start + Duration::from_secs(60), period),
+            "the second failure doubles the backoff to 60 s"
+        );
+        assert!(
+            st.is_due(start + Duration::from_secs(90), period),
+            "after the 60 s backoff it is due again"
+        );
+
+        // A success resets the count, so the next attempt returns to the period.
+        st.succeed(start + Duration::from_secs(90));
+        assert_eq!(st.consecutive_failures, 0);
+        assert!(
+            !st.is_due(start + Duration::from_secs(90), period),
+            "a success is not immediately re-due"
+        );
+        assert!(
+            st.is_due(start + Duration::from_secs(390), period),
+            "after a success the normal period applies again"
+        );
+    }
+
+    #[test]
+    fn max_failures_default_is_never_give_up() {
+        // The default config (max_failures unset) resolves to 0, which must be
+        // a never-give-up threshold: even a large run of failures never aborts.
+        let cfg = resolve_file_config(file_cfg(vec![RepoFile {
+            name: "p".to_string(),
+            url: "u".to_string(),
+            link: Some("/l".to_string()),
+            ..Default::default()
+        }]))
+        .unwrap();
+        assert_eq!(cfg.max_failures, 0, "unset max_failures must default to 0");
+        assert!(
+            !should_abort(50, cfg.max_failures),
+            "default must never abort"
+        );
     }
 
     struct DirtyEnv;
@@ -1566,7 +1936,7 @@ mod tests {
             let ctx = token_for(token);
             // The `git credential approve` command never carries the token in
             // argv or the environment.
-            let mut cmd = git_base_command();
+            let mut cmd = git_base_command().unwrap();
             cmd.args(["credential", "approve"]);
             assert_token_not_in_argv(&cmd, token);
             let envs = cmd.get_envs().collect::<Vec<_>>();
@@ -1773,7 +2143,7 @@ link = "/workspace/c"
             init_repo(&repo).unwrap();
             assert!(root.join(".git").is_dir(), ".git must exist after init");
             assert!(sanity_check_repo(&repo), "fresh repo must pass sanity");
-            let origin = git_stdout(git_base_command().args([
+            let origin = git_stdout(git_base_command().unwrap().args([
                 "-C",
                 &root.to_string_lossy(),
                 "remote",
@@ -1786,6 +2156,39 @@ link = "/workspace/c"
             // Idempotent: a second init leaves a valid repo with the same origin.
             init_repo(&repo).unwrap();
             assert!(sanity_check_repo(&repo));
+        });
+    }
+
+    #[test]
+    fn git_gets_neither_tokens_nor_the_shared_home() {
+        with_runtime_dir(|dir| {
+            std::env::set_var("KUBEADP_REPO_SYNC_TOKEN", "sekrit-token-xyz");
+            let env = git_stdout(git_base_command().unwrap().args([
+                "-c",
+                "alias.show-env=!env",
+                "show-env",
+            ]))
+            .expect("git runs the alias");
+            assert!(!env.contains("sekrit-token-xyz"), "{env}");
+            let home = format!("HOME={}", dir.display());
+            assert!(env.lines().any(|l| l == home), "{env}");
+        });
+    }
+
+    #[test]
+    fn repository_urls_are_quoted_in_the_configuration() {
+        with_runtime_dir(|dir| {
+            let url = "https://example.com/a\"b\\c;d#e.git";
+            let config = dir.join("config");
+            std::fs::write(&config, repo_git_config(url).unwrap()).unwrap();
+            let read = git_stdout(git_base_command().unwrap().args([
+                "config",
+                "--file",
+                &config.to_string_lossy(),
+                "remote.origin.url",
+            ]));
+            assert_eq!(read.as_deref(), Some(url));
+            assert!(repo_git_config("https://example.com/x\n[core]").is_err());
         });
     }
 

@@ -17,12 +17,15 @@ export KUBEADP_JOBSET_ROOT_KEY_FILE="${JOBSET_ROOT_KEY_DIR}/jobset-root-key"
 # Unset ambient supervisor and entrypoint environment variables to ensure test hermeticity
 unset AGENT_ORCHESTRATE_CONFIG CLAUDE_SUPERVISOR_CONFIG CLAUDE_DEFAULT_SESSION \
       CLAUDE_DEFAULT_SESSION_ID CLAUDE_WORKSPACES CLAUDE_WORKSPACE_ROOT CLAUDE_REMOTE_PREFIX \
-      CLAUDE_LEGACY_SESSION_PREFIX \
       CLAUDE_SESSION_ARGS CLAUDE_MAX_CRASHES CLAUDE_SANDBOX SUPERVISOR
 export AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE=claude-code
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CRATE_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# Route the suite's curl calls through the Python helper: the black-box gate
+# container has python3 but no curl.
+CURL_SHIM="${SCRIPT_DIR}/../cli/worker_cli.py"
+curl() { python3 "$CURL_SHIM" __curl "$@"; }
 if [ -n "${BIN_DIR:-}" ] && [ -x "${BIN_DIR}/kubeadp-agent" ]; then
     BIN="${BIN_DIR}/kubeadp-agent"
 elif [ -n "${CARGO_TARGET_DIR:-}" ]; then
@@ -35,6 +38,7 @@ fi
 TOTAL_TESTS=0
 PASSED_TESTS=0
 FAILED_TESTS=0
+SKIPPED_TESTS=0
 
 # Clean color output
 GREEN='\033[0;32m'
@@ -55,7 +59,19 @@ rec() {
     fi
 }
 
+# skip <TID> <reason>: records a case that did not run and why.
+skip() {
+    local t_id="$1"
+    local reason="$2"
+    TOTAL_TESTS=$((TOTAL_TESTS + 1))
+    SKIPPED_TESTS=$((SKIPPED_TESTS + 1))
+    echo -e "[${t_id}] SKIP - ${reason}"
+}
+
 TEST_TMP=$(mktemp -d -t agent-orchestrate-tests-XXXXXX)
+# The default home of the agent exists in its image only.
+export KUBEADP_SANDBOX_HOME="${TEST_TMP}/agent-home"
+mkdir -p "$KUBEADP_SANDBOX_HOME"
 FAKE_CLAUDE="${SCRIPT_DIR}/fake-claude-code.sh"
 chmod +x "$FAKE_CLAUDE"
 FAKE_OPENCODE="${SCRIPT_DIR}/fake-opencode.sh"
@@ -297,12 +313,13 @@ EOF
 # ==============================================================================
 test_t04() {
     local tdir="${TEST_TMP}/t04"
-    mkdir -p "$tdir/home" "$tdir/work" "$tdir/control"
+    mkdir -p "$tdir/home" "$tdir/work" "$tdir/home/control"
     local log_file="$tdir/fake-claude.log"
     local state_file="$tdir/state.json"
     local cfg_file="$tdir/config.json"
 
-    touch "$tdir/control/auth_not_logged_in"
+    # The sandbox of the sign-in check hides /tmp except for HOME.
+    touch "$tdir/home/control/auth_not_logged_in"
 
     cat <<EOF > "$cfg_file"
 {
@@ -317,14 +334,14 @@ test_t04() {
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
-                "FAKE_CLAUDE_CONTROL_DIR": "$tdir/control"
+                "FAKE_CLAUDE_CONTROL_DIR": "$tdir/home/control"
             }
         }
     ]
 }
 EOF
 
-    HOME="$tdir/home" "$BIN" run --config "$cfg_file" >/dev/null 2>&1 &
+    HOME="$tdir/home" "$BIN" run --config "$cfg_file" >"$tdir/supervisor.log" 2>&1 &
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
@@ -335,7 +352,7 @@ EOF
     fi
 
     # Make auth ok
-    rm -f "$tdir/control/auth_not_logged_in"
+    rm -f "$tdir/home/control/auth_not_logged_in"
 
     for _ in $(seq 1 40); do
         if [ -s "$log_file" ]; then break; fi
@@ -347,7 +364,7 @@ EOF
     if [ "$not_started" -eq 1 ] && [ -s "$log_file" ]; then
         rec "T04" "PASS" "readiness wait pauses until auth succeeds"
     else
-        rec "T04" "FAIL" "readiness wait failed"
+        rec "T04" "FAIL" "readiness wait failed (not_started=$not_started log: $(cat "$log_file" 2>/dev/null); supervisor: $(tail -5 "$tdir/supervisor.log" 2>/dev/null))"
     fi
 }
 
@@ -560,16 +577,18 @@ EOF
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
+    # One call gives the states and the exit code: separate calls could fall
+    # on both sides of the end of the cooldown on a slow machine.
+    local snapshot="" probe_rc=0
     for _ in $(seq 1 80); do
-        if state_json "$tdir" | grep -q '"status": "failed"'; then break; fi
+        probe_rc=0
+        snapshot=$(HOME="$tdir/home" "$BIN" status --config "$cfg_file" 2>/dev/null) || probe_rc=$?
+        if grep -q '"status": "failed"' <<<"$snapshot"; then break; fi
         sleep 0.05
     done
 
-    local status_fail=$(state_json "$tdir" | grep -A 8 '"failing_session"' | grep '"status"' | tr -d '", ' | cut -d: -f2 || true)
-    local status_ok=$(state_json "$tdir" | grep -A 8 '"healthy_session"' | grep '"status"' | tr -d '", ' | cut -d: -f2 || true)
-
-    local probe_rc=0
-    HOME="$tdir/home" "$BIN" status --config "$cfg_file" >/dev/null 2>&1 || probe_rc=$?
+    local status_fail=$(grep -A 8 '"failing_session"' <<<"$snapshot" | grep '"status"' | tr -d '", ' | cut -d: -f2 || true)
+    local status_ok=$(grep -A 8 '"healthy_session"' <<<"$snapshot" | grep '"status"' | tr -d '", ' | cut -d: -f2 || true)
 
     # Remove the failure trigger so the retry succeeds
     rm -f "$tdir/control_fail/action_exit1"
@@ -1000,12 +1019,15 @@ EOF
     local spid2=$!
     ACTIVE_PIDS+=("$spid2")
 
-    for _ in $(seq 1 80); do
-        if state_json "$tdir2" | grep -q '"status": "failed"'; then break; fi
-        sleep 0.05
-    done
+    # Poll the probe itself with a deadline, as above: a loaded machine may
+    # need seconds until the first crash is counted.
     local rc_fail=0
-    HOME="$tdir2/home" "$BIN" status --config "$cfg_file2" >/dev/null 2>&1 || rc_fail=$?
+    for _ in $(seq 1 100); do
+        rc_fail=0
+        HOME="$tdir2/home" "$BIN" status --config "$cfg_file2" >/dev/null 2>&1 || rc_fail=$?
+        if [ "$rc_fail" -eq 2 ]; then break; fi
+        sleep 0.2
+    done
 
     stop_supervisor "$spid2"
 
@@ -1270,7 +1292,8 @@ EOF
 }
 
 # ==============================================================================
-# T18: Default raw mode: no-newline burst forwarded immediately
+# T18: Default raw mode: a burst without newline is in the session log at once,
+# never in the output of the daemon
 # ==============================================================================
 test_t18() {
     local tdir="${TEST_TMP}/t18"
@@ -1278,6 +1301,7 @@ test_t18() {
     local state_file="$tdir/state.json"
     local cfg_file="$tdir/config.json"
     local stdout_file="$tdir/supervisor_stdout.log"
+    local listen="127.0.0.1:`port_alloc`"
 
     touch "$tdir/control/action_raw_burst"
 
@@ -1298,14 +1322,14 @@ test_t18() {
 }
 EOF
 
-    HOME="$tdir/home" "$BIN" run --config "$cfg_file" > "$stdout_file" 2>/dev/null &
+    HOME="$tdir/home" AGENT_ORCHESTRATE_LISTEN="$listen" \
+        "$BIN" run --config "$cfg_file" > "$stdout_file" 2>/dev/null &
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
-    # In raw mode, no-newline burst appears immediately on stdout within 1s
     local found=0
-    for _ in $(seq 1 20); do
-        if grep -q "RAW_BURST_WITHOUT_NEWLINE_12345" "$stdout_file" 2>/dev/null; then
+    for _ in $(seq 1 80); do
+        if curl -s "http://${listen}/api/v1/sessions/sess_raw/log?tail=50" 2>/dev/null | grep -q "RAW_BURST_WITHOUT_NEWLINE_12345"; then
             found=1
             break
         fi
@@ -1314,15 +1338,16 @@ EOF
 
     stop_supervisor "$spid"
 
-    if [ "$found" -eq 1 ]; then
-        rec "T18" "PASS" "default raw mode: no-newline burst appeared on stdout immediately"
+    if [ "$found" -eq 1 ] && ! grep -q "RAW_BURST" "$stdout_file"; then
+        rec "T18" "PASS" "default raw mode: burst without newline is in the session log only"
     else
-        rec "T18" "FAIL" "default raw mode failed to forward no-newline burst"
+        rec "T18" "FAIL" "burst without newline missing in the session log or present on stdout (found=$found)"
     fi
 }
 
 # ==============================================================================
-# T19: Opt-in prefix_output: forwarded PTY lines prefixed with [<session name>]
+# T19: Opt-in prefix_output: lines of the session log are prefixed with
+# [<session name>], never in the output of the daemon
 # ==============================================================================
 test_t19() {
     local tdir="${TEST_TMP}/t19"
@@ -1330,6 +1355,7 @@ test_t19() {
     local state_file="$tdir/state.json"
     local cfg_file="$tdir/config.json"
     local stdout_file="$tdir/supervisor_stdout.log"
+    local listen="127.0.0.1:`port_alloc`"
 
     cat <<EOF > "$cfg_file"
 {
@@ -1359,7 +1385,8 @@ test_t19() {
 }
 EOF
 
-    HOME="$tdir/home" "$BIN" run --config "$cfg_file" > "$stdout_file" 2>/dev/null &
+    HOME="$tdir/home" AGENT_ORCHESTRATE_LISTEN="$listen" \
+        "$BIN" run --config "$cfg_file" > "$stdout_file" 2>/dev/null &
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
@@ -1369,10 +1396,10 @@ EOF
     local has_alpha=0
     local has_beta=0
     for _ in $(seq 1 80); do
-        if grep -q "^\[sess_alpha\] " "$stdout_file" 2>/dev/null; then
+        if curl -s "http://${listen}/api/v1/sessions/sess_alpha/log?tail=50" 2>/dev/null | grep -qF "[sess_alpha] "; then
             has_alpha=1
         fi
-        if grep -q "^\[sess_beta\] " "$stdout_file" 2>/dev/null; then
+        if curl -s "http://${listen}/api/v1/sessions/sess_beta/log?tail=50" 2>/dev/null | grep -qF "[sess_beta] "; then
             has_beta=1
         fi
         if [ "$has_alpha" -eq 1 ] && [ "$has_beta" -eq 1 ]; then break; fi
@@ -1380,8 +1407,8 @@ EOF
     done
     stop_supervisor "$spid"
 
-    if [ "$has_alpha" -eq 1 ] && [ "$has_beta" -eq 1 ]; then
-        rec "T19" "PASS" "opt-in prefix_output forwarded pty lines prefixed with [<session name>]"
+    if [ "$has_alpha" -eq 1 ] && [ "$has_beta" -eq 1 ] && ! grep -qE "^\[sess_(alpha|beta)\] " "$stdout_file"; then
+        rec "T19" "PASS" "opt-in prefix_output prefixes the lines of the session log only"
     else
         rec "T19" "FAIL" "opt-in prefixing failed (alpha=$has_alpha, beta=$has_beta)"
     fi
@@ -1491,7 +1518,7 @@ except Exception:
 
 test_t21() {
     if ! grep -aq CLAUDE_SUPERVISOR_TEST_PANIC_ONCE "$BIN"; then
-        rec T21 PASS "skipped: the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
+        skip T21 "the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
         return
     fi
     local tdir="${TEST_TMP}/t21"
@@ -1502,7 +1529,8 @@ test_t21() {
     local stderr_file="$tdir/supervisor_stderr.log"
     local panic_trigger="$tdir/panic_trigger"
 
-    touch "$panic_trigger"
+    # A default session runs beside the configured one and must not take it.
+    printf sess_panic > "$panic_trigger"
 
     cat <<EOF > "$cfg_file"
 {
@@ -1569,7 +1597,7 @@ EOF
 # ==============================================================================
 test_t22() {
     if ! grep -aq CLAUDE_SUPERVISOR_TEST_THREAD_DIE "$BIN"; then
-        rec T22 PASS "skipped: the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
+        skip T22 "the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
         return
     fi
     local tdir="${TEST_TMP}/t22"
@@ -2579,7 +2607,7 @@ test_t39() {
     local expected_slug=$(echo "$canonical_target" | sed 's/[^A-Za-z0-9]/-/g')
 
     local has_expected_slug=$(echo "$out" | grep -q -- "$expected_slug" && echo 1 || echo 0)
-    local has_symlink_warn=$(grep -q "symlink target changes" "$warn_log" && echo 1 || echo 0)
+    local has_symlink_warn=$(grep -q "workdir is a symlink" "$warn_log" && echo 1 || echo 0)
 
     if [ "$has_expected_slug" -eq 1 ] && [ "$has_symlink_warn" -eq 1 ]; then
         rec "T39" "PASS" "canonical slug replaces non-alphanumerics with '-', warns on symlink workdir"
@@ -3132,7 +3160,7 @@ test_t49() {
     local state_file="$tdir/state.json"
     local cfg_file="$tdir/config.json"
 
-    # Base backoff 0.15s, healthy threshold 0.1s
+    # Base backoff 0.35s, healthy threshold 0.1s
     cat <<EOF > "$cfg_file"
 {
     "state_file": "$state_file",
@@ -3160,7 +3188,7 @@ EOF
     # Child will run briefly then exit 1 each time
     touch "$tdir/control/action_exit1"
 
-    CLAUDE_DEFAULT_SESSION=0 HOME="$tdir/home" "$BIN" run --config "$cfg_file" >/dev/null 2>&1 &
+    CLAUDE_DEFAULT_SESSION=0 HOME="$tdir/home" "$BIN" run --config "$cfg_file" >"$tdir/supervisor.log" 2>&1 &
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
@@ -3175,24 +3203,23 @@ EOF
 
     stop_supervisor "$spid"
 
-    # Extract timestamps: start1, exit1, start2, exit2, start3
+    # The delays the supervisor announces. The time between two starts also holds
+    # the start of the process, which on a busy machine is longer than the growth.
+    local delays=($(grep -oE "Backing off for [0-9]+\.[0-9]+s" "$tdir/supervisor.log" | grep -oE "[0-9]+\.[0-9]+"))
+    local d1="${delays[0]:-0}" d2="${delays[1]:-0}"
+    local growth_ok=0
     local starts=($(grep "argv=" "$log_file" 2>/dev/null | awk '{print $1}'))
     local exits=($(grep "exit=" "$log_file" 2>/dev/null | awk '{print $1}'))
-
-    local growth_ok=0
-    if [ "${#starts[@]}" -ge 3 ] && [ "${#exits[@]}" -ge 2 ]; then
-        # delay1 = starts[1] - exits[0] (restart after 1st crash)
-        # delay2 = starts[2] - exits[1] (restart after 2nd crash, n=2 in window)
-        local d1=$(python3 -c "print(f'{float(\"${starts[1]}\") - float(\"${exits[0]}\"):.3f}')" 2>/dev/null || echo 0)
-        local d2=$(python3 -c "print(f'{float(\"${starts[2]}\") - float(\"${exits[1]}\"):.3f}')" 2>/dev/null || echo 0)
-        # Delay 2 should be larger than delay 1 (due to 2^(n-1) growth in sliding window)
-        growth_ok=$(python3 -c "print(1 if float('$d2') > float('$d1') * 1.1 else 0)" 2>/dev/null || echo 0)
+    if [ "${#delays[@]}" -ge 2 ] && [ "${#starts[@]}" -ge 3 ] && [ "${#exits[@]}" -ge 2 ]; then
+        # The second delay is longer, and each restart waited at least its delay
+        # (10 ms for rounding).
+        growth_ok=$(python3 -c "print(int($d2 > $d1 * 1.1 and ${starts[1]} - ${exits[0]} >= $d1 - 0.01 and ${starts[2]} - ${exits[1]} >= $d2 - 0.01))" 2>/dev/null || echo 0)
     fi
 
     if [ "$growth_ok" -eq 1 ]; then
         rec "T49" "PASS" "sliding window backoff increased delay on subsequent crashes (d1=${d1}s, d2=${d2}s)"
     else
-        rec "T49" "FAIL" "sliding window backoff did not grow (starts=${#starts[@]}, exits=${#exits[@]}, d1=${d1:-none}, d2=${d2:-none})"
+        rec "T49" "FAIL" "sliding window backoff did not grow (delays: ${delays[*]:-none})"
     fi
 }
 
@@ -4440,8 +4467,9 @@ EOF
 
     local last_code=""
     if [ "$listed" -eq 1 ]; then
-        # 30 fit within the window, the 31st is refused.
-        for i in $(seq 1 32); do
+        # 30 fit within the window, the 31st is refused. The first ones may come
+        # before the session accepts messages and then do not count.
+        for i in $(seq 1 45); do
             last_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
                 "http://${listen}/api/v1/sessions/sess66/message" \
                 -H 'Content-Type: application/json' -d "{\"text\":\"m$i\"}" 2>/dev/null)
@@ -4635,6 +4663,10 @@ test_t69() {
     # Script that inspects its environment and writes to probe.log
     cat <<'EOF' > "$probe_script"
 #!/usr/bin/env bash
+if [ "${1:-} ${2:-}" = "auth status" ]; then
+    echo '{"loggedIn": true}'
+    exit 0
+fi
 echo "PROBE_START" >> "$FAKE_CLAUDE_LOG"
 echo "EXAMPLE_URL=${EXAMPLE_URL:-unset}" >> "$FAKE_CLAUDE_LOG"
 echo "EXAMPLE_TOKEN=${EXAMPLE_API_TOKEN:-unset}" >> "$FAKE_CLAUDE_LOG"
@@ -4658,7 +4690,6 @@ EOF
             "readiness_poll_secs": 0.2,
             "sandbox": false,
             "grants": {
-                "serviceaccount": false,
                 "ro_paths": ["$tdir/ro_granted"],
                 "rw_paths": ["$tdir/rw_granted"],
                 "env": ["EXAMPLE_*"]
@@ -4693,7 +4724,7 @@ EOF
     if [ "$ok" -eq 1 ]; then
         rec "T69" "PASS" "session with grants passes through env matching wildcard from supervisor environment"
     else
-        rec "T69" "FAIL" "session grants env passthrough failed (log: $(cat "$log_file" 2>/dev/null))"
+        rec "T69" "FAIL" "session grants env passthrough failed (log: $(cat "$log_file" 2>/dev/null); supervisor: $(tail -5 "$sup_log" 2>/dev/null))"
     fi
 }
 
@@ -5495,6 +5526,7 @@ else
 fi
 
 echo "============================================================"
+echo "SUITE RESULT: $TOTAL_TESTS run, $PASSED_TESTS passed, $FAILED_TESTS failed, $SKIPPED_TESTS skipped"
 if [ "$FAILED_TESTS" -eq 0 ]; then
     echo -e "${GREEN}SUITE RESULT: all ${TOTAL_TESTS} tests passed${NC}"
     exit 0

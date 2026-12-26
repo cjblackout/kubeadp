@@ -181,6 +181,36 @@ fi
 rm -f "$PROMPT_OUT"
 echo "PASS: POST /api/session/${SESSION_ID}/prompt"
 
+# Synthetic message: an A2A delivery stored as its own message kind (never a
+# user message). The real 2.x server requires a msg_ id, accepts a repeated id
+# (2xx/409) and returns the stored synthetic message.
+SYN_BODY='{"id":"msg_smoke_a2a","text":"A2A smoke text","description":"A2A from peer-a (hop 1)","metadata":{"source":"a2a","sender":"peer-a","message_id":"smoke_a2a","hop":1}}'
+# Note: command substitutions use backticks (not the dollar-paren form) because
+# the unpushed diff of this script is passed to the build gate as a literal
+# patch parameter, where a dollar-paren substitution would be read as a
+# build-system variable reference.
+SYN_OUT=`mktemp`
+SYN_STATUS=`curl -s -o "$SYN_OUT" -w '%{http_code}' -u "opencode:${SERVE_PASSWORD}" -X POST "${SERVE_URL}/api/session/${SESSION_ID}/synthetic" \
+  -H 'content-type: application/json' -d "$SYN_BODY"`
+if [ "$SYN_STATUS" -lt 200 ] || [ "$SYN_STATUS" -ge 300 ]; then
+  echo "FAIL: POST /api/session/${SESSION_ID}/synthetic returned status $SYN_STATUS: `cat "$SYN_OUT"`" >&2
+  rm -f "$SYN_OUT"
+  exit 22
+fi
+# The stored message must be its own kind, carrying the description.
+node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const d=(j.data&&j.data.payload)||j.data||{};const t=(j.data&&j.data.type)||d.type;const desc=(j.data&&j.data.payload&&j.data.payload.description)||d.description;if(t!=="synthetic"){console.error("FAIL: stored synthetic message type is "+t);process.exit(1);}if(!String(desc).includes("peer-a")){console.error("FAIL: stored synthetic message lost its description: "+desc);process.exit(1);console.error(require("fs").readFileSync(process.argv[1],"utf8"));}' "$SYN_OUT"
+echo "PASS: POST /api/session/${SESSION_ID}/synthetic (stored as type=synthetic)"
+# A repeated id for the same message counts as delivered (2xx or 409).
+SYN_DUP_STATUS=`curl -s -o "$SYN_OUT" -w '%{http_code}' -u "opencode:${SERVE_PASSWORD}" -X POST "${SERVE_URL}/api/session/${SESSION_ID}/synthetic" \
+  -H 'content-type: application/json' -d "$SYN_BODY"`
+if [ "$SYN_DUP_STATUS" -lt 200 ] || [ "$SYN_DUP_STATUS" -ge 300 ]; then
+  echo "FAIL: repeated synthetic id returned status $SYN_DUP_STATUS (expected 2xx or 409): `cat "$SYN_OUT"`" >&2
+  rm -f "$SYN_OUT"
+  exit 22
+fi
+rm -f "$SYN_OUT"
+echo "PASS: repeated synthetic id is delivered (status $SYN_DUP_STATUS)"
+
 # Stop opencode serve before starting the worker so it does not contend on
 # $HOME/.config/opencode/ while the worker seeds deps and runs opencode run.
 kill "$SERVE_PID" 2>/dev/null || true

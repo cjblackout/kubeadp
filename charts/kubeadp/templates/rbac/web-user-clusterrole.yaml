@@ -25,9 +25,9 @@ metadata:
     {{- include "kubeadp.labels" . | nindent 4 }}
     app.kubernetes.io/component: web-user
 rules:
-# View jobs, cronjobs, agents, templates, and registries
+# View jobs, cronjobs, agents, templates, projects, and teams
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "teams", "a2apolicies"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "teams", "a2apolicies"]
   verbs: ["get", "list", "watch"]
 # Manage A2A policies (create, update, delete)
 - apiGroups: ["kubeadp.io"]
@@ -37,14 +37,10 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["teams"]
   verbs: ["create", "update", "delete"]
-# Manage registries (create, update, delete)
-- apiGroups: ["kubeadp.io"]
-  resources: ["registries"]
-  verbs: ["create", "update", "delete"]
-# Create, stop, and delete jobs
+# Create, update, stop, and delete jobs
 - apiGroups: ["kubeadp.io"]
   resources: ["jobs"]
-  verbs: ["create", "delete", "patch"]
+  verbs: ["create", "update", "delete", "patch"]
 # Manage cronjobs (create, update, delete, trigger, suspend/resume)
 - apiGroups: ["kubeadp.io"]
   resources: ["cronjobs"]
@@ -65,6 +61,22 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["kubeadpconfigs"]
   verbs: ["get"]
+# List the Roles/ClusterRoles a caller may grant to a run and discover cluster resources
+- apiGroups: ["kubeadp.io"]
+  resources: ["access/roles", "access/discovery"]
+  verbs: ["list"]
+# Console Roles page: view Roles/ClusterRoles
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list"]
+# Console Roles page: create, edit and delete Roles/ClusterRoles
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["create", "update", "delete"]
+# Console Roles page: switch 'Available for Access'
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles/available", "clusterroles/available"]
+  verbs: ["update"]
 # Job subresources (actions and inspections)
 - apiGroups: ["kubeadp.io"]
   resources:
@@ -104,14 +116,17 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["agents/teams"]
   verbs: ["get", "list"]
-# A2A mesh audit (M5): the dashboard/CLI audit view reads the operator audit ring
+# A2A mesh audit: the dashboard/CLI audit view reads the operator audit ring
 - apiGroups: ["kubeadp.io"]
   resources: ["agents/a2a/audit"]
   verbs: ["get"]
 # Agent subresources (share, terminal, worker proxy)
 - apiGroups: ["kubeadp.io"]
-  resources: ["agents/share"]
+  resources: ["agentsessions/share"]
   verbs: ["get", "update"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/contexts", "agenttemplates/contexts", "projects/contexts"]
+  verbs: ["get"]
 - apiGroups: ["kubeadp.io"]
   resources: ["agents/terminal"]
   verbs: ["create"]
@@ -120,7 +135,8 @@ rules:
     - "agents/worker/info"
     - "agents/worker/capabilities"
     - "agents/worker/models"
-    - "agents/worker/logs"
+    - "agents/pods"
+    - "agents/pods/log"
     - "agents/worker/quota"
     - "agents/worker/projects"
     - "agents/worker/jobs"
@@ -148,9 +164,6 @@ rules:
 - apiGroups: [""]
   resources: ["pods"]
   verbs: ["get", "list"]
-- apiGroups: [""]
-  resources: ["serviceaccounts"]
-  verbs: ["get", "list", "create", "delete"]
 # Stream job logs (required by log viewer)
 - apiGroups: [""]
   resources: ["pods/log"]

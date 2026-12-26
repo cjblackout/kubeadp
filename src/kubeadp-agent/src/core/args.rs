@@ -1,13 +1,13 @@
 //! Per-command argument structs.
 //!
-//! These are the single source of truth for the CLI surface (the `agent-run`
-//! shim parses them with clap) AND the API wire format (the `agent-run-api`
-//! server deserializes them from JSON request bodies). Field names are the
+//! These are the single source of truth for the CLI surface (the worker-plane
+//! CLI parses them with clap) AND the API wire format (the kubeadp worker
+//! deserializes them from JSON request bodies). Field names are the
 //! wire contract -- do not rename.
 
 use std::path::PathBuf;
 
-use clap::{builder::PossibleValuesParser, Args, Subcommand};
+use clap::{builder::PossibleValuesParser, Args};
 
 /// Per-job Hindsight memory switch (`--hindsight on|off`).
 ///
@@ -22,6 +22,55 @@ use clap::{builder::PossibleValuesParser, Args, Subcommand};
 pub enum HindsightFlag {
     On,
     Off,
+}
+
+/// Whether a retry compacts the conversation before starting (`on`/`off`).
+///
+/// Maps to `RetryArgs.compact_before_retry`. The CLI surfaces it as `--compact
+/// on|off`; the REST body accepts either the boolean `compact`/`compact_before_retry`
+/// (the operator sends a bool) or the string `on`/`off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum CompactFlag {
+    On,
+    Off,
+}
+
+impl CompactFlag {
+    /// The boolean form used by the core retry decision.
+    pub fn as_bool(self) -> bool {
+        match self {
+            CompactFlag::On => true,
+            CompactFlag::Off => false,
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CompactFlag {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct CompactVisitor;
+        impl<'de> serde::de::Visitor<'de> for CompactVisitor {
+            type Value = CompactFlag;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a boolean or one of `on`/`off`")
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(if v { CompactFlag::On } else { CompactFlag::Off })
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                match v {
+                    "on" | "true" | "1" | "yes" => Ok(CompactFlag::On),
+                    "off" | "false" | "0" | "no" => Ok(CompactFlag::Off),
+                    _ => Err(E::custom(format!(
+                        "invalid compaction flag '{v}': expected on or off"
+                    ))),
+                }
+            }
+        }
+        deserializer.deserialize_any(CompactVisitor)
+    }
 }
 
 /// Runtime setup: ensure job state directories exist and optionally extract a
@@ -43,11 +92,6 @@ pub struct InitArgs {
     #[serde(default)]
     pub hindsight_url: Option<String>,
 
-    /// Configure Hindsight memory bank in config file
-    #[arg(long)]
-    #[serde(default)]
-    pub hindsight_bank: Option<String>,
-
     /// Configure Hindsight API key in config file
     #[arg(long)]
     #[serde(default)]
@@ -59,7 +103,7 @@ pub struct InitArgs {
     pub hindsight_profile: Option<String>,
 }
 
-/// Launch a new antigravity agent job in an isolated git worktree.
+/// Launch a new agent job in an isolated git worktree.
 #[derive(Debug, Args, Clone, Default)]
 pub struct StartArgs {
     /// Project directory name under workspace_root
@@ -77,8 +121,8 @@ pub struct StartArgs {
     #[arg(long = "ref")]
     pub git_ref: Option<String>,
 
-    /// Override model for antigravity session
-    #[arg(long)]
+    /// Model of the job (`agent models` lists the ones the agent knows)
+    #[arg(long, required = true)]
     pub model: Option<String>,
 
     /// Reasoning effort (low|medium|high)
@@ -88,7 +132,7 @@ pub struct StartArgs {
     )]
     pub effort: Option<String>,
 
-    /// Run antigravity in sandbox mode with terminal restrictions
+    /// Run the job in sandbox mode with terminal restrictions
     #[arg(long)]
     pub sandbox: bool,
 
@@ -108,8 +152,9 @@ pub struct StartArgs {
     #[arg(long, value_name = "<on|off>")]
     pub hindsight: Option<HindsightFlag>,
 
-    /// Explicit Hindsight memory bank override for this run (defaults to project name)
-    #[arg(long)]
+    /// Internal Hindsight memory bank passed by the operator HTTP API.
+    /// Not exposed as a CLI flag.
+    #[arg(skip)]
     pub hindsight_bank: Option<String>,
 
     /// Hindsight recall query for this job (replaces the full prompt as the query; at most 2000 characters)
@@ -117,6 +162,11 @@ pub struct StartArgs {
     pub hindsight_query: Option<String>,
     #[arg(long)]
     pub hindsight_turn_sync: Option<bool>,
+
+    /// Whether the agent should compact the conversation before a retry of
+    /// this job (stored on the job; unset = agent default).
+    #[arg(long)]
+    pub compact_before_retry: Option<bool>,
 
     /// Override proxy settings for this run (<url> or "none" to disable proxy)
     #[arg(long)]
@@ -135,7 +185,7 @@ pub struct StartArgs {
 
     /// Run a read-only investigation: the agent must not modify files (plan
     /// mode). The job and its log are kept after `kubeadp-cli job result`; remove
-    /// it explicitly with `kubeadp-cli job clean <id>` or let `kubeadp-cli worker gc`
+    /// it explicitly with `kubeadp-cli job clean <name>` or let `kubeadp-cli agent gc <agent>`
     /// reclaim it later.
     #[arg(long)]
     pub plan: bool,
@@ -148,12 +198,25 @@ pub struct StartArgs {
     #[arg(long)]
     pub max_runtime: Option<String>,
 
-    /// Engine to run this job with (E3, selection precedence level 1).
-    /// `antigravity` (the default) uses the antigravity job driver; `claude` is a claude
-    /// engine this pod does not host yet (the request answers 501); any other
-    /// value is an unregistered engine the server refuses with 400.
+    /// Engine to run this job with. One of: `antigravity` (the default),
+    /// `opencode`, `claude-code`. An unregistered engine id is refused.
     #[arg(long, value_name = "<engine>")]
     pub engine: Option<String>,
+
+    /// Files and repositories written into the worktree before the launch
+    /// (API only).
+    #[arg(skip)]
+    pub contexts: crate::core::contexts::JobContexts,
+
+    /// Kubernetes access credentials the operator delivered for this run
+    /// (API only; materialized as per-run files before the launch).
+    #[arg(skip)]
+    pub access: Option<crate::core::access_token::AccessTokenPayload>,
+
+    /// Per-run credentials the operator delivered for this run
+    /// (API only; materialized in the per-run directory before the launch).
+    #[arg(skip)]
+    pub credentials: Option<crate::core::run_creds::RunCredsPayload>,
 }
 
 #[derive(serde::Deserialize)]
@@ -184,6 +247,8 @@ struct StartArgsDeserialize {
     pub hindsight_query: Option<String>,
     #[serde(default)]
     pub hindsight_turn_sync: Option<bool>,
+    #[serde(default)]
+    pub compact_before_retry: Option<bool>,
     #[serde(default)]
     pub proxy: Option<String>,
     #[serde(default)]
@@ -217,17 +282,21 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
             hindsight_bank: raw.hindsight_bank,
             hindsight_query: raw.hindsight_query,
             hindsight_turn_sync: raw.hindsight_turn_sync,
+            compact_before_retry: raw.compact_before_retry,
             proxy: raw.proxy,
             from_worktree: raw.from_worktree,
             from_patch: raw.from_patch,
             plan: raw.plan,
             max_runtime: raw.max_runtime,
             engine: raw.engine,
+            contexts: Default::default(),
+            access: None,
+            credentials: None,
         })
     }
 }
 
-/// Re-launch antigravity in the same worktree continuing the previous conversation.
+/// Re-launch the job in the same worktree continuing the previous conversation.
 #[derive(Debug, Args, Clone, Default)]
 pub struct RetryArgs {
     /// Short unique job ID
@@ -246,6 +315,16 @@ pub struct RetryArgs {
     #[arg(long)]
     pub hindsight_turn_sync: Option<bool>,
 
+    /// Whether to compact the conversation before this retry
+    /// (`on`/`off`; unset = the job's compaction.beforeRetry, else the agent
+    /// default, which is on).
+    #[arg(
+        long = "compact",
+        alias = "compact_before_retry",
+        value_name = "<on|off>"
+    )]
+    pub compact_before_retry: Option<CompactFlag>,
+
     /// Follow-up prompt for the new turn: continue the job's existing
     /// conversation with this prompt instead of re-running the stored one.
     /// The CLI shim resolves `@<file>` prompts locally (against the caller's
@@ -253,6 +332,15 @@ pub struct RetryArgs {
     /// Allowed on `done` jobs as well (a plain retry still refuses them).
     #[arg(long)]
     pub prompt: Option<String>,
+
+    /// Model for this attempt and the ones after it (default: the model of the job).
+    #[arg(long)]
+    pub model: Option<String>,
+
+    /// Per-run credentials delivered inline with the retry request (API only).
+    /// A `Some` empty payload clears the expected-credentials marker.
+    #[arg(skip)]
+    pub credentials: Option<crate::core::run_creds::RunCredsPayload>,
 }
 
 #[derive(serde::Deserialize)]
@@ -265,8 +353,14 @@ struct RetryArgsDeserialize {
     pub hindsight_query: Option<String>,
     #[serde(default)]
     pub hindsight_turn_sync: Option<bool>,
+    #[serde(default, alias = "compact")]
+    pub compact_before_retry: Option<CompactFlag>,
     #[serde(default)]
     pub prompt: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub credentials: Option<crate::core::run_creds::RunCredsPayload>,
 }
 
 impl<'de> serde::Deserialize<'de> for RetryArgs {
@@ -280,7 +374,10 @@ impl<'de> serde::Deserialize<'de> for RetryArgs {
             hindsight: raw.hindsight,
             hindsight_query: raw.hindsight_query,
             hindsight_turn_sync: raw.hindsight_turn_sync,
+            compact_before_retry: raw.compact_before_retry,
             prompt: raw.prompt,
+            model: raw.model,
+            credentials: raw.credentials,
         })
     }
 }
@@ -373,7 +470,7 @@ pub struct CleanArgs {
     pub purge_log: bool,
 }
 
-/// Repair a job's orphaned git worktree (re-attach it to agent-run's
+/// Repair a job's orphaned git worktree (re-attach it to the worker's
 /// private repository after a git-sync repo re-init dropped the admin
 /// directory). Either one job ID or `--all`.
 #[derive(Debug, Args, Clone, Default, serde::Deserialize)]
@@ -599,20 +696,20 @@ pub struct CatArgs {
     pub max_bytes: Option<u64>,
 }
 
-/// Show the antigravity quota (Gemini / Claude+GPT, weekly and five-hour limits).
+/// Show the worker quota (Gemini / Claude+GPT, weekly and five-hour limits).
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct QuotaArgs {
-    /// Bypass the 60 s in-memory cache and re-query antigravity
+    /// Bypass the 60 s in-memory cache and re-fetch the quota
     #[arg(long)]
     #[serde(default)]
     pub fresh: bool,
 }
 
-/// List the models antigravity can use (from the server's antigravity).
+/// List the models the worker can use (from the server).
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct ModelsArgs {}
 
-/// Server health + capability snapshot (`kubeadp-cli worker info`).
+/// Server health + capability snapshot (`kubeadp-cli agent info <agent>`).
 ///
 /// No flags: the snapshot is computed entirely from server state.
 #[derive(Debug, Args, Clone, Default, serde::Deserialize)]
@@ -623,13 +720,6 @@ pub struct InfoArgs {}
 /// Read-only server introspection; takes no arguments.
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct ProjectsArgs {}
-
-/// Lifecycle management of the agy remote-control daemon.
-#[derive(Debug, Args, Clone, serde::Deserialize)]
-pub struct RemoteControlArgs {
-    #[command(subcommand)]
-    pub action: RemoteControlAction,
-}
 
 /// Pause/resume a job's E4 emulation flag (S2).
 #[derive(Debug, Args, Clone, serde::Deserialize)]
@@ -646,6 +736,28 @@ pub struct PauseArgs {
         action = clap::ArgAction::Set
     )]
     pub paused: bool,
+
+    /// Prompt for the turn after the resume.
+    #[arg(long)]
+    #[serde(default)]
+    pub prompt: Option<String>,
+}
+
+/// Fork a job: a new job starts from its worktree with its settings.
+#[derive(Debug, Args, Clone, serde::Deserialize)]
+pub struct ForkArgs {
+    /// Short unique job ID.
+    pub job_id: String,
+
+    /// Prompt of the new job. Default: the prompt of the forked job.
+    #[arg(long)]
+    #[serde(default)]
+    pub prompt: Option<String>,
+
+    /// Model of the new job. Default: the model of the forked job.
+    #[arg(long)]
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// Deliver a message to a job (S2); queued for the next turn when the
@@ -669,13 +781,4 @@ pub struct RevertArgs {
     /// empty one -- the default -- unreverts).
     #[arg(long, default_value = "")]
     pub commit: String,
-}
-#[derive(Debug, Subcommand, Clone, PartialEq, Eq, serde::Deserialize)]
-pub enum RemoteControlAction {
-    /// Enable and start the agy remote-control daemon
-    Enable,
-    /// Stop the agy remote-control daemon
-    Disable,
-    /// Show current status of the agy remote-control daemon
-    Status,
 }

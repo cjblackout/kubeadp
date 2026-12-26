@@ -96,17 +96,6 @@ func resolveSecretRef(ctx context.Context, reader client.Reader, namespace strin
 	return &runtime.RawExtension{Raw: rawBytes}, nil
 }
 
-// validateConfigMutualExclusion checks that config and configRef are not
-// both set on the same agentConfig. Since the config field is Schemaless
-// (x-kubernetes-preserve-unknown-fields), CEL XValidation cannot reference it,
-// so this check is done at reconcile time instead.
-func validateConfigMutualExclusion(cfg *agentConfig) error {
-	if cfg.configRef != nil && !configIsEmpty(cfg.config) {
-		return fmt.Errorf("config and configRef are mutually exclusive: both are set")
-	}
-	return nil
-}
-
 // resolveAgentConfigRef resolves the configRef on an agentConfig into
 // the config field. If configRef is set and config is empty, the referenced
 // ConfigMap or Secret is read and config is populated. If both are set, an

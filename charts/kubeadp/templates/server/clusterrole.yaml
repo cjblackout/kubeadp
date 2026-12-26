@@ -8,7 +8,7 @@ metadata:
 rules:
 # Read access to kubeadp resources
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "kubeadpconfigs", "registries", "teams", "a2apolicies"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "kubeadpconfigs", "teams", "a2apolicies"]
   verbs: ["get", "list", "watch"]
 # Write access to Teams (create, update, delete via UI)
 - apiGroups: ["kubeadp.io"]
@@ -18,10 +18,6 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["agents/quota"]
   verbs: ["get"]
-# Write access to Registries (create, update, delete via UI)
-- apiGroups: ["kubeadp.io"]
-  resources: ["registries"]
-  verbs: ["create", "update", "delete"]
 # Write access to Jobs (create, delete, patch for stop annotation)
 - apiGroups: ["kubeadp.io"]
   resources: ["jobs"]
@@ -56,7 +52,7 @@ rules:
   verbs: ["get", "list"]
 - apiGroups: [""]
   resources: ["serviceaccounts"]
-  verbs: ["get", "list", "create", "delete"]
+  verbs: ["get", "create"]
 - apiGroups: [""]
   resources: ["serviceaccounts/token"]
   verbs: ["create"]
@@ -72,14 +68,37 @@ rules:
 - apiGroups: [""]
   resources: ["namespaces"]
   verbs: ["get", "list"]
-# Read access to Secrets (for share token lookup)
+# Access to Secrets: read (share token / worker token lookup) and create (A2A token renewal)
 - apiGroups: [""]
   resources: ["secrets"]
-  verbs: ["get", "list", "watch", "create", "delete"]
+  verbs: ["get", "list", "create"]
+# Read access to StorageClasses (read by the server after checking that the
+# caller may create or update agents in the namespace)
+- apiGroups: ["storage.k8s.io"]
+  resources: ["storageclasses"]
+  verbs: ["list"]
+{{- if not .Values.server.auth.enabled }}
+# Names offered as choices in forms. With login the lists are read as the user.
+- apiGroups: [""]
+  resources: ["configmaps", "persistentvolumeclaims"]
+  verbs: ["list"]
+- apiGroups: ["node.k8s.io"]
+  resources: ["runtimeclasses"]
+  verbs: ["list"]
+{{- end }}
+# Read access to CustomResourceDefinitions (for schema validation endpoint)
+- apiGroups: ["apiextensions.k8s.io"]
+  resources: ["customresourcedefinitions"]
+  verbs: ["get"]
 # Events (for share link audit logging)
 - apiGroups: [""]
   resources: ["events"]
   verbs: ["create", "patch"]
+# Read access to Roles and ClusterRoles (for the access roles endpoint that lists
+# what a caller may grant to a run)
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list"]
 {{- if .Values.server.auth.enabled }}
 # Impersonation (required when auth is enabled for per-user RBAC enforcement)
 - apiGroups: [""]

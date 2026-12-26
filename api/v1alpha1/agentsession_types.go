@@ -25,6 +25,8 @@ const (
 // SessionRepo is the repository cloned as the session workdir.
 type SessionRepo struct {
 	// URL of the Git repository.
+	// Credentials belong in secretRef, an http(s) address with user information is refused.
+	// +kubebuilder:validation:Pattern=`^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=2048
 	URL string `json:"url"`
@@ -44,10 +46,6 @@ type SessionRepo struct {
 // SessionGrants is the supervisor grants schema (kubeadp-agent SPEC 6.4): what a
 // sandboxed session may additionally see.
 type SessionGrants struct {
-	// ServiceAccount re-exposes the read-only ServiceAccount token.
-	// +optional
-	ServiceAccount bool `json:"serviceAccount,omitempty"`
-
 	// ROPaths are absolute paths readable inside the sandbox.
 	// +optional
 	// +listType=atomic
@@ -71,14 +69,6 @@ type SessionGrants struct {
 	// +kubebuilder:validation:items:MaxLength=128
 	// +kubebuilder:validation:items:Pattern=`^[A-Za-z_][A-Za-z0-9_]*\*?$`
 	Env []string `json:"env,omitempty"`
-
-	// Team grants the session read access to the Agent's shared Secret api-token file and
-	// the KUBEADP_API_TOKEN_FILE environment variable, so it can act as a member of the
-	// peer group (start jobs on workers via kubeadp-cli). Requires the Agent to belong to a
-	// peer group. Equivalent to adding the token file to roPaths and KUBEADP_API_TOKEN_FILE
-	// to env by hand.
-	// +optional
-	Team bool `json:"team,omitempty"`
 }
 
 // AgentSessionSpec defines the desired state of an AgentSession.
@@ -87,9 +77,39 @@ type SessionGrants struct {
 // so the orchestrator pod restarts.
 // +kubebuilder:validation:XValidation:rule="!(has(self.sandbox) && !self.sandbox && has(self.grants))",message="grants require sandbox=true"
 type AgentSessionSpec struct {
+	// DisplayName is a human readable name, shown in the console and CLI. It is
+	// independent of the object Name: it may be changed at any time without
+	// restarting or renaming the session. When a session is created through the
+	// server with a display name but no explicit name, the server derives the
+	// object Name from the display name.
+	// +optional
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[^\p{Cc}]*$`
+	DisplayName string `json:"displayName,omitempty"`
+
 	// AgentRef specifies the orchestrator Agent running the session.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="agentRef is immutable"
 	AgentRef LocalAgentReference `json:"agentRef"`
+
+	// Project names the Project this session belongs to. The Project must be attached to the
+	// Agent named in agentRef.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="project is immutable"
+	Project string `json:"project,omitempty"`
+
+	// AcceptTerms accepts the terms of service of the engine for this session.
+	// With false, an Antigravity session does not start (condition EngineSetupRequired
+	// of the Agent). Jobs always accept the terms of their engine.
+	// +required
+	// +kubebuilder:default=true
+	AcceptTerms *bool `json:"acceptTerms,omitempty"`
+
+	// Model is the model of the session. A changed model restarts the session.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	Model string `json:"model,omitempty"`
 
 	// Repo is cloned (a real clone, not a repo-sync link) to /workspace/sessions/<name>
 	// by an init step of the orchestrator pod and used as the session workdir.
@@ -103,12 +123,21 @@ type AgentSessionSpec struct {
 	SessionID string `json:"sessionId,omitempty"`
 
 	// RemoteName is the remote-control name (default <agent>-<name>).
+	// Antigravity chooses its own name.
 	// +optional
 	// +kubebuilder:validation:MaxLength=128
 	RemoteName string `json:"remoteName,omitempty"`
 
+	// RemoteControl enables the session's native remote-control pairing. The
+	// controller defaults it to true for the Claude Code and Antigravity
+	// engines and always keeps it off for OpenCode, so the field has no CRD
+	// default; set it to false to opt a supported session out.
+	// +optional
+	RemoteControl *bool `json:"remoteControl,omitempty"`
+
 	// ClaudeArgs are the engine arguments. Default:
-	// --dangerously-skip-permissions --remote-control <remoteName>.
+	// --dangerously-skip-permissions. Remote control is rendered separately
+	// (see RemoteControl); the engine adds its own option.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=32
@@ -127,6 +156,20 @@ type AgentSessionSpec struct {
 	// Grants re-expose selected resources to a sandboxed session.
 	// +optional
 	Grants *SessionGrants `json:"grants,omitempty"`
+
+	// Contexts provides additional context for this session.
+	// +optional
+	Contexts []ContextItem `json:"contexts,omitempty"`
+
+	// Skills configures external skills for this session.
+	// +optional
+	Skills []SkillSource `json:"skills,omitempty"`
+
+	// MCPServers configures MCP servers for this session.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	MCPServers []MCPServerSpec `json:"mcpServers,omitempty"`
 
 	// ReadinessPollSecs specifies auth-readiness check interval in seconds.
 	// +optional
@@ -164,7 +207,27 @@ type AgentSessionSpec struct {
 
 	// Hindsight configures Hindsight memory for this session.
 	// +optional
-	Hindsight *ProjectHindsight `json:"hindsight,omitempty"`
+	Hindsight *SessionHindsight `json:"hindsight,omitempty"`
+
+	// Credentials attach Secrets of the namespace to this session only, over the
+	// daemon's private per-run directory. They are never mounted into the Agent
+	// pod, stored in the state database, or written to logs.
+	// +optional
+	// +kubebuilder:validation:MaxItems=12
+	Credentials []Credential `json:"credentials,omitempty"`
+
+	// Access declares the Kubernetes access granted to this session's own
+	// ServiceAccount. The session's Agent access is not inherited.
+	// +optional
+	Access *AccessSpec `json:"access,omitempty"`
+
+	// Share configures a shareable terminal link for this AgentSession.
+	// When enabled, the controller generates a cryptographic share token and stores it
+	// in a Secret. The kubeadp server exposes a standalone terminal page at
+	// /s/{token} that requires no Kubernetes credentials.
+	// Read-only by default (readOnly defaults to true).
+	// +optional
+	Share *ShareConfig `json:"share,omitempty"`
 }
 
 // LocalAgentReference contains enough information to let you locate the referenced Agent in the same namespace.
@@ -210,7 +273,8 @@ type AgentSessionStatus struct {
 	// +optional
 	Paused bool `json:"paused,omitempty"`
 
-	// Controlled indicates whether remote control daemon is actively attached.
+	// Controlled indicates whether the session process is currently running
+	// under the supervisor's control.
 	// +optional
 	Controlled bool `json:"controlled,omitempty"`
 
@@ -218,13 +282,13 @@ type AgentSessionStatus struct {
 	// +optional
 	Engine string `json:"engine,omitempty"`
 
-	// HindsightBank is the effective Hindsight memory bank for this session.
+	// HindsightBank is the effective Hindsight memory bank for this session (from its Project).
 	// +optional
 	HindsightBank string `json:"hindsightBank,omitempty"`
 
-	// HindsightBankSource indicates where HindsightBank was resolved from (explicit, project, agent, worker).
+	// HindsightMemory reports Hindsight memory save status for this session.
 	// +optional
-	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
+	HindsightMemory *HindsightMemoryStatus `json:"hindsightMemory,omitempty"`
 
 	// EngineReady is reported for server-backed engines requiring warm-up.
 	// +optional
@@ -242,9 +306,9 @@ type AgentSessionStatus struct {
 	// +optional
 	SessionID string `json:"sessionId,omitempty"`
 
-	// RemoteName is the resolved remote-control name.
+	// RemoteControl reports the state of the session's remote control.
 	// +optional
-	RemoteName string `json:"remoteName,omitempty"`
+	RemoteControl *AgentSessionRemoteControlStatus `json:"remoteControl,omitempty"`
 
 	// WorkDir is the session workdir inside the orchestrator pod.
 	// +optional
@@ -269,6 +333,66 @@ type AgentSessionStatus struct {
 	// Conditions represent the latest available observations of the session's state.
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Effective reports the resolved settings and their origins (session > project > agent > config).
+	// +optional
+	Effective *RunEffectiveSettings `json:"effective,omitempty"`
+
+	// Credentials reports the effective per-run credentials and their origins
+	// (project or session). Secret values are never stored here.
+	// +optional
+	// +listType=atomic
+	Credentials []RunCredentialStatus `json:"credentials,omitempty"`
+
+	// Access reports the observed state of the Kubernetes access granted to
+	// this session's ServiceAccount.
+	// +optional
+	Access *AccessStatus `json:"access,omitempty"`
+
+	// Share contains the status of the share link feature.
+	// +optional
+	Share *ShareStatus `json:"share,omitempty"`
+}
+
+// Remote-control states reported in AgentSessionStatus.RemoteControl.State.
+// The controller sets NotSupported, Off and Pending from the session spec and
+// the agent's engine; the daemon updates the entry to On or Unavailable once
+// it knows whether the connection exists, and fills in Name and URL.
+const (
+	// RemoteControlStateNotSupported: the engine cannot do remote control (OpenCode).
+	RemoteControlStateNotSupported = "NotSupported"
+	// RemoteControlStateOff: remote control is switched off for this session.
+	RemoteControlStateOff = "Off"
+	// RemoteControlStatePending: remote control is switched on but the daemon
+	// has not reported the connection yet.
+	RemoteControlStatePending = "Pending"
+	// RemoteControlStateOn: the daemon reported the remote-control connection;
+	// Name and URL are filled in.
+	RemoteControlStateOn = "On"
+	// RemoteControlStateUnavailable: the daemon reported that the
+	// remote-control connection is not available.
+	RemoteControlStateUnavailable = "Unavailable"
+)
+
+// AgentSessionRemoteControlStatus reports the state of the session's remote
+// control. State is NotSupported when the engine cannot do remote control
+// (OpenCode), Off when it is switched off, and Pending when it is switched on
+// and the daemon has not reported the connection yet; the daemon updates it to
+// On or Unavailable and fills in Name and URL.
+type AgentSessionRemoteControlStatus struct {
+	// State is the remote-control state (NotSupported, Off, Pending, On,
+	// Unavailable).
+	// +optional
+	State string `json:"state,omitempty"`
+	// Name is the remote-control name, known once the daemon reports it.
+	// +optional
+	Name string `json:"name,omitempty"`
+	// URL is the remote-control URL, known once the daemon reports it.
+	// +optional
+	URL string `json:"url,omitempty"`
+	// Message is a human-readable detail (for example why it is not supported).
+	// +optional
+	Message string `json:"message,omitempty"`
 }
 
 // +genclient

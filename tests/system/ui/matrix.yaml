@@ -70,7 +70,6 @@ crd_fields:
   spec.agentRef.name: case-01
   status.phase: case-02
   status.jobId: case-02
-  status.podName: case-02
   status.worker.status: case-02
   status.worker.commit: case-05
 
@@ -114,8 +113,6 @@ rows:
   - { capability: job-status-phase, dashboard: case-02, rest: case-02, crd: case-02, fs: unsupported } # fs: phase is a control-plane fact
   # job-duration-times: Duration grid value, Start/Completion relative times vs API timestamps
   - { capability: job-duration-times, dashboard: case-02, rest: case-02, crd: unsupported, fs: unsupported } # crd: duration/times are derived in status, compared via REST
-  # job-pod: Pod grid cell equals ns/podName from API and CR
-  - { capability: job-pod, dashboard: case-02, rest: case-02, crd: case-02, fs: unsupported } # fs: pod identity is cluster-side
   # job-description: verbatim in dashboard, REST, CR
   - { capability: job-description, dashboard: case-02, rest: case-02, crd: case-02, fs: unsupported } # fs: description is metadata, not worktree content
   # job-agent-ref: agent link + agent exists in REST and CR

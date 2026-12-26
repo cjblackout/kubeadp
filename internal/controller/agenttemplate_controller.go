@@ -37,7 +37,7 @@ func (r *AgentTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
 		}
-		logger.Error(err, "Failed to get AgentTemplate")
+		logReconcileFailure(logger, err, "get the AgentTemplate", &tmpl)
 		return ctrl.Result{}, err
 	}
 
@@ -51,16 +51,24 @@ func (r *AgentTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			Status:             metav1.ConditionTrue,
 			ObservedGeneration: tmpl.Generation,
 			Reason:             "Valid",
-			Message:            "AgentTemplate is valid and ready for use",
+			Message:            templateReadyMessage(&tmpl),
 		})
 
 		if err := r.Status().Update(ctx, &tmpl); err != nil {
-			logger.Error(err, "Failed to update AgentTemplate status")
+			logReconcileFailure(logger, err, "update the AgentTemplate status", &tmpl)
 			return ctrl.Result{}, err
 		}
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// templateReadyMessage says which Agents the template is for, and warns about a missing engine.
+func templateReadyMessage(tmpl *kubeadpv1alpha1.AgentTemplate) string {
+	if tmpl.Spec.Engine != nil {
+		return "The template can be used"
+	}
+	return "The template can be used. It names no engine and is read as a template for the default engine: set spec.engine, a later release requires it"
 }
 
 // SetupWithManager sets up the controller with the Manager.

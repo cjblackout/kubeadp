@@ -11,10 +11,22 @@ export function formatNamespaceLabel(ns?: string | null): string {
   return ns;
 }
 
+const LAST_NAMESPACE_KEY = 'kubeadp:last-namespace';
+
+function lastNamespace(): string {
+  try {
+    return localStorage.getItem(LAST_NAMESPACE_KEY) || 'default';
+  } catch {
+    return 'default';
+  }
+}
+
 interface NamespaceContextValue {
   namespace: string;
   setNamespace: (ns: string) => void;
   isAllNamespaces: boolean;
+  /** Where create forms start: the filter, or under All Namespaces the last one chosen. */
+  formNamespace: string;
   ALL_NAMESPACES: string;
 }
 
@@ -28,6 +40,12 @@ export function NamespaceProvider({ children }: { children: React.ReactNode }) {
   const setNamespace = useCallback((ns: string) => {
     setNamespaceState(ns);
     setNamespaceCookie(ns);
+    if (ns === ALL_NAMESPACES) return;
+    try {
+      localStorage.setItem(LAST_NAMESPACE_KEY, ns);
+    } catch {
+      // ignore storage errors
+    }
   }, []);
 
   return (
@@ -36,6 +54,7 @@ export function NamespaceProvider({ children }: { children: React.ReactNode }) {
         namespace,
         setNamespace,
         isAllNamespaces: namespace === ALL_NAMESPACES,
+        formNamespace: namespace === ALL_NAMESPACES ? lastNamespace() : namespace,
         ALL_NAMESPACES,
       }}
     >

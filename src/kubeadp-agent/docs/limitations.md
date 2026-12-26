@@ -30,7 +30,7 @@ This document lists the architectural constraints, design limitations, and opera
 6. **Quota exhaustion termination**
    - *Statement*: When upstream model rate limits or token quotas are depleted, `antigravity` fails and transitions jobs to `quota-exhausted`.
    - *Impact*: The job cannot progress until provider quota windows reset.
-   - *Workaround*: Check quota windows via `kubeadp-cli quota show --fresh` or launch jobs with an alternate model using `--model`.
+   - *Workaround*: Check quota windows via `kubeadp-cli agent quota <agent>` or launch jobs with an alternate model using `--model`.
 
 7. **Hindsight 500-token prompt query limit**
    - *Statement*: The Hindsight API rejects recall queries longer than 500 tokens (roughly 2,000 characters of English prose; HTTP 400, `Query too long`). Automatic recall uses the complete job prompt as the query and does not truncate, summarise or split it.
@@ -43,7 +43,7 @@ This document lists the architectural constraints, design limitations, and opera
    - *Workaround*: Run the API daemon inside Linux containers or virtual machines.
 
 9. **Unrestricted `init` extraction parameters**
-   - *Statement*: `POST /api/v1/init` (`kubeadp-cli worker init --from-env <VAR> --to <PATH>`) writes the value of any environment variable of the server process to any server-side path (parent directories are created, mode `0600`). Neither the variable name nor the destination is validated or restricted to an allowlist.
+   - *Statement*: `POST /api/v1/init` (`kubeadp-cli agent init <agent> --from-env <VAR> --to <PATH>`) writes the value of any environment variable of the server process to any server-side path (parent directories are created, mode `0600`). Neither the variable name nor the destination is validated or restricted to an allowlist.
    - *Impact*: A caller with API access can read any environment variable of the server process, including credentials such as `GH_TOKEN`, into any file the server user can write.
    - *Workaround*: Restrict API access by network policy (see limitation 1).
 
@@ -52,17 +52,12 @@ This document lists the architectural constraints, design limitations, and opera
     - *Impact*: A job can be created against any Git repository readable by the server user, and its worktree and branch are created relative to that repository.
     - *Workaround*: Restrict API access by network policy (see limitation 1).
 
-11. **Untracked remote-control daemon sessions**
-    - *Statement*: Sessions started through the `agy remote-control` daemon are not tracked by the job engine: they have no job record in SQLite, no dedicated worktree, and no captured log file. The daemon process does not automatically restart if it crashes or across container/pod restarts. Additionally, whether headless job conversations started via the job engine appear under the remote-control instance is unverified.
-    - *Impact*: Remote-control interactions cannot be inspected, tailed, waited on, or cancelled via standard `kubeadp-cli job` commands (`status`, `log`, `tail`, `kill`, `result`).
-    - *Workaround*: Manage the daemon lifecycle explicitly with `kubeadp-cli worker remote-control` commands and inspect the daemon logs on disk directly when needed.
-
-12. **Raw NDJSON Log Output**
+11. **Raw NDJSON Log Output**
     - *Statement*: `kubeadp-cli job log` and `kubeadp-cli job tail` emit captured job logs as raw text combining the `[agent-run]` / `[agent-run:ctl]` prefixed control lines and `antigravity` NDJSON event streams. Neither the CLI nor the server performs human-readable formatting or pretty-printing, and none is planned.
     - *Impact*: Reviewing execution progress directly from terminal output requires reading raw JSON records or piping the stream through external tools.
     - *Workaround*: Filter structured step updates using `jq`: `kubeadp-cli job log <id> | grep '^{' | jq -c 'select(.event=="step_update") | .step_update | {step_index,state,step_type,tool_name}'`.
 
-13. **Engine-specific model listing and remote-control facility gaps**
-    - *Statement*: `GET /api/v1/models`, `/api/v1/remote-control/*`, and `/api/v1/auth/status` dispatch through the target engine's native facility. `claude` exposes no `models` subcommand or static model catalog (`list_models` reads the `ANTHROPIC_MODEL`/`CLAUDE_MODEL` environment instead), and `claude`/`opencode` remote control and `opencode` auth-restored state depend on the engine's own daemon (`remote-control`) / config, so results vary by engine.
-    - *Impact*: A `claude`-only deployment gets an empty model list through `/api/v1/models`, and remote-control status reflects the engine's own pid-file daemon rather than the antigravity daemon.
-    - *Workaround*: Configure explicit model IDs via `--model` / `AGENT_RUN_DEFAULT_MODEL`; manage each engine's remote-control daemon through the same endpoints (the worker resolves the configured engine).
+12. **Engine-specific model listing and auth state gaps**
+    - *Statement*: `GET /api/v1/models` and `/api/v1/auth/status` dispatch through the target engine's native facility. `claude` exposes no `models` subcommand or static model catalog (`list_models` reads the `ANTHROPIC_MODEL`/`CLAUDE_MODEL` environment instead), and `opencode`'s auth-restored state depends on the engine's own config, so results vary by engine.
+    - *Impact*: A `claude`-only deployment gets an empty model list through `/api/v1/models`.
+    - *Workaround*: Configure explicit model IDs via `--model` / `AGENT_RUN_DEFAULT_MODEL`.

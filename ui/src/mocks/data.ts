@@ -1,10 +1,10 @@
 // Mock data fixtures for tests and development mode
 
 import type {
-  Job, Agent, AgentTemplate, CronJob, Registry, AgentSession,
+  Job, Agent, AgentTemplate, CronJob, AgentSession,
   JobListResponse, AgentListResponse, AgentTemplateListResponse,
-  CronJobListResponse, RegistryListResponse,
-  ConfigResponse, AgentQuota,
+  CronJobListResponse,
+  ConfigResponse, AgentQuota, SystemLogsResponse, LogEntry,
 } from '../api/client';
 
 export const mockNamespaces = {
@@ -90,9 +90,11 @@ export const mockJobs: Job[] = [
     name: 'fix-auth-bug',
     namespace: 'default',
     phase: 'Running',
+    displayName: 'Auth hotfix',
     description: 'Fix authentication bug in login flow causing 401 errors for OAuth users',
     agentRef: { name: 'opencode-agent' },
-    podName: 'fix-auth-bug-pod',
+    project: 'web',
+    repository: 'webapp',
     startTime: '2026-03-31T08:00:00Z',
     createdAt: '2026-03-31T07:55:00Z',
     duration: '5m 30s',
@@ -100,6 +102,14 @@ export const mockJobs: Job[] = [
     conditions: [
       { type: 'PodReady', status: 'True', reason: 'PodRunning' },
     ],
+    effective: {
+      grantsOrigin: 'project',
+      grants: { roPaths: ['/opt/tools'] },
+      credentials: [{ name: 'gh', origin: 'agent' }],
+      contexts: [{ name: 'app', origin: 'project' }],
+      skills: [{ name: 'team', origin: 'job' }],
+      mcpServers: [{ name: 'fs', origin: 'config' }],
+    },
   },
   {
     name: 'add-user-profile',
@@ -107,7 +117,7 @@ export const mockJobs: Job[] = [
     phase: 'Completed',
     description: 'Add user profile page with avatar upload',
     agentRef: { name: 'opencode-agent' },
-    podName: 'add-user-profile-pod',
+    project: 'web',
     session: {
       id: 'ses_abc123def456',
       title: 'kubeadp/default/add-user-profile/a1b2c3d4',
@@ -135,7 +145,7 @@ export const mockJobs: Job[] = [
     phase: 'Completed',
     description: 'Refactor API handlers to use middleware pattern',
     agentRef: { name: 'opencode-agent' },
-    podName: 'refactor-api-handlers-pod',
+    project: 'backend',
     session: {
       id: 'ses_xyz789abc012',
       title: 'kubeadp/default/refactor-api-handlers/e5f6a7b8',
@@ -171,7 +181,6 @@ export const mockJobs: Job[] = [
     phase: 'Running',
     description: 'Investigate and fix memory leak in websocket connection handler',
     agentRef: { name: 'prod-agent' },
-    podName: 'fix-memory-leak-pod',
     startTime: '2026-03-31T07:30:00Z',
     createdAt: '2026-03-31T07:25:00Z',
     duration: '35m',
@@ -186,7 +195,7 @@ export const mockJobs: Job[] = [
     phase: 'Failed',
     description: 'Update Go dependencies to latest versions',
     agentRef: { name: 'opencode-agent' },
-    podName: 'update-deps-pod',
+    project: 'web',
     session: {
       id: 'ses_fail456def',
       title: 'kubeadp/default/update-deps/c3d4e5f6',
@@ -213,7 +222,7 @@ export const mockJobs: Job[] = [
     phase: 'Completed',
     description: 'Write unit tests for user service with 80% coverage target',
     agentRef: { name: 'opencode-agent' },
-    podName: 'write-unit-tests-pod',
+    project: 'web',
     session: {
       id: 'ses_test789ghi',
       title: 'kubeadp/default/write-unit-tests/g7h8i9j0',
@@ -249,7 +258,6 @@ export const mockJobs: Job[] = [
     phase: 'Completed',
     description: 'Run security vulnerability scan on production images',
     agentRef: { name: 'prod-agent' },
-    podName: 'security-scan-pod',
     startTime: '2026-03-31T02:00:00Z',
     completionTime: '2026-03-31T02:45:00Z',
     createdAt: '2026-03-31T01:55:00Z',
@@ -265,7 +273,6 @@ export const mockJobs: Job[] = [
     phase: 'Completed',
     description: 'Generate OpenAPI documentation from Go handlers',
     agentRef: { name: 'opencode-agent' },
-    podName: 'generate-api-docs-pod',
     startTime: '2026-03-29T16:00:00Z',
     completionTime: '2026-03-29T16:10:00Z',
     createdAt: '2026-03-29T15:55:00Z',
@@ -280,7 +287,6 @@ export const mockJobs: Job[] = [
     phase: 'Running',
     description: 'Optimize slow database queries identified by APM',
     agentRef: { name: 'opencode-agent' },
-    podName: 'optimize-queries-pod',
     startTime: '2026-03-31T08:30:00Z',
     createdAt: '2026-03-31T08:25:00Z',
     duration: '10m',
@@ -301,7 +307,6 @@ export const mockJobs: Job[] = [
     phase: 'Failed',
     description: 'Fix flaky integration test in CI pipeline',
     agentRef: { name: 'opencode-agent' },
-    podName: 'fix-flaky-test-pod',
     startTime: '2026-03-30T22:00:00Z',
     completionTime: '2026-03-30T22:30:00Z',
     createdAt: '2026-03-30T21:55:00Z',
@@ -316,7 +321,6 @@ export const mockJobs: Job[] = [
     phase: 'Running',
     description: 'Implement Redis caching layer for frequently accessed data',
     agentRef: { name: 'server-agent' },
-    podName: 'implement-caching-pod',
     startTime: '2026-03-31T07:00:00Z',
     createdAt: '2026-03-31T06:55:00Z',
     duration: '1h 5m',
@@ -328,7 +332,6 @@ export const mockJobs: Job[] = [
     phase: 'Running',
     description: 'Generate API documentation from OpenAPI spec',
     agentRef: { name: 'pod-agent' },
-    podName: 'gen-api-docs-pod',
     startTime: '2026-03-31T08:30:00Z',
     createdAt: '2026-03-31T08:25:00Z',
     duration: '12m',
@@ -358,8 +361,15 @@ export const mockJobs: Job[] = [
     agentRef: { name: 'opencode-agent' },
     createdAt: '2026-03-30T03:00:00Z',
     labels: { 'kubeadp.io/quota-warning': 'weekly' },
+    quotaNextCheck: '2026-03-30T04:00:00Z',
     conditions: [
-      { type: 'QuotaExceeded', status: 'True', reason: 'WeeklyQuota', message: 'weekly window would exceed its cap' },
+      {
+        type: 'QuotaExceeded',
+        status: 'True',
+        reason: 'WeeklyQuota',
+        message:
+          'Agent "opencode-agent" is below its weekly minimum: 5% remaining (minimum 10%). Set the annotation kubeadp.io/quota-override=true to start it anyway.',
+      },
     ],
   },
   {
@@ -380,6 +390,7 @@ export const mockAgentSessions: AgentSession[] = [
     name: 's1',
     namespace: 'test',
     agentName: 'server-agent',
+    displayName: 'User research',
     engine: 'opencode',
     phase: 'Running',
     pid: 4242,
@@ -407,6 +418,8 @@ export const mockAgentSessions: AgentSession[] = [
     name: 'sess-1',
     namespace: 'default',
     agentName: 'orchestrator-agent',
+    displayName: 'Release retro',
+    project: 'web',
     engine: 'opencode',
     phase: 'Running',
     pid: 4242,
@@ -439,6 +452,7 @@ export const mockAgentSessions: AgentSession[] = [
     name: 'sess-2',
     namespace: 'default',
     agentName: 'orchestrator-agent',
+    project: 'web',
     engine: 'opencode',
     phase: 'Stopped',
     restartCount: 1,
@@ -462,11 +476,20 @@ export const mockAgentSessions: AgentSession[] = [
 export const mockAgents: Agent[] = [
   {
     name: 'opencode-agent',
+    hosts: ['jobs'],
     namespace: 'default',
+    teamRef: { name: 'platform' },
+    projects: [{ name: 'web' }],
+    runningJobs: 2,
+    sessionsCount: 1,
     profile: 'Full-stack development agent with GitHub access and comprehensive tooling for Go, TypeScript, and Python projects',
     templateRef: { name: 'standard-base' },
+    inherited: [
+      { field: 'credentials/github', from: 'template' },
+      { field: 'podSpec.resources', from: 'template' },
+      { field: 'workspaceDir', from: 'platform' },
+    ],
     workspaceDir: '/workspace',
-    contextsCount: 3,
     credentialsCount: 2,
     maxConcurrentJobs: 5,
     quotaStatus: { enforcement: 'Warn', canUsePercent: 0, violation: true },
@@ -490,15 +513,6 @@ export const mockAgents: Agent[] = [
       { name: 'github-token', secretRef: 'github-creds', env: 'GITHUB_TOKEN' },
       { name: 'anthropic-key', secretRef: 'ai-credentials', env: 'ANTHROPIC_API_KEY' },
     ],
-    contexts: [
-      { name: 'coding-standards', type: 'Text', description: 'Organization coding standards and best practices' },
-      { name: 'source', type: 'Git', mountPath: '/workspace/source', description: 'Main application repository', sync: { enabled: true, interval: '5m0s', policy: 'HotReload' } },
-      { name: 'api-docs', type: 'URL', description: 'Internal API documentation' },
-    ],
-    skillsCount: 1,
-    skills: [
-      { name: 'official-skills', git: { repository: 'https://github.com/anthropics/skills.git', ref: 'main', path: 'skills/', names: ['frontend-design', 'webapp-testing'] } },
-    ],
     pluginsCount: 2,
     plugins: [
       { name: '@kubeadp/opencode-slack-plugin', target: 'server' },
@@ -510,12 +524,14 @@ export const mockAgents: Agent[] = [
   {
     name: 'deploy-agent',
     namespace: 'staging',
+    teamRef: { name: 'release' },
+    projects: [{ name: 'infra' }],
+    runningJobs: 0,
+    sessionsCount: 0,
     profile: 'Deployment and infrastructure agent for CI/CD pipelines',
     templateRef: { name: 'standard-base' },
     workspaceDir: '/workspace',
-    contextsCount: 1,
     credentialsCount: 3,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 2,
     createdAt: '2026-02-10T00:00:00Z',
@@ -532,9 +548,6 @@ export const mockAgents: Agent[] = [
       { name: 'gcloud-sa', secretRef: 'gcloud-sa-key', mountPath: '/etc/gcloud/sa.json' },
       { name: 'kubeconfig', secretRef: 'staging-kubeconfig', mountPath: '/root/.kube/config' },
     ],
-    contexts: [
-      { name: 'deploy-runbook', type: 'ConfigMap', description: 'Deployment runbook and procedures' },
-    ],
     labels: { team: 'devops', env: 'staging', 'kubeadp.io/agent-template': 'standard-base' },
   },
   {
@@ -542,12 +555,11 @@ export const mockAgents: Agent[] = [
     namespace: 'production',
     profile: 'Production-grade agent with strict security controls and audit logging',
     workspaceDir: '/workspace',
-    contextsCount: 2,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 1,
     quota: { maxJobStarts: 10, windowSeconds: 3600 },
+    compaction: { auto: true, beforeRetry: true, thresholdTokens: 100000, keepTokens: 20000 },
     quotaStatus: { enforcement: 'Strict', canUsePercent: 0, violation: true },
     createdAt: '2026-02-15T00:00:00Z',
     serverStatus: {
@@ -561,16 +573,12 @@ export const mockAgents: Agent[] = [
     credentials: [
       { name: 'github-token', secretRef: 'prod-github-creds', env: 'GITHUB_TOKEN' },
     ],
-    contexts: [
-      { name: 'security-policy', type: 'Text', description: 'Production security requirements' },
-      { name: 'incident-playbook', type: 'ConfigMap', description: 'Incident response playbook' },
-    ],
     labels: { team: 'sre', env: 'production', tier: 'restricted' },
   },
   {
     name: 'server-agent',
     namespace: 'test',
-    role: 'orchestrator',
+    hosts: ['sessions'],
     teamRef: { name: 'dev-team' },
     profile: 'Persistent server-mode agent with session and workspace persistence for iterative development',
     templateRef: { name: 'local-dev-base' },
@@ -579,9 +587,7 @@ export const mockAgents: Agent[] = [
       sessions: { size: '2Gi' },
       workspace: { size: '20Gi', storageClassName: 'standard' },
     },
-    contextsCount: 1,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 3,
     createdAt: '2026-03-01T00:00:00Z',
@@ -592,6 +598,18 @@ export const mockAgents: Agent[] = [
       ready: true,
       port: 4096,
       suspended: false,
+    },
+    workerStatus: {
+      version: '0.2.0',
+      ready: true,
+      disk: { totalBytes: 21474836480, freeBytes: 20401094656 },
+      storage: {
+        measuredAt: '2026-12-23T00:00:00Z',
+        sessions: { usedBytes: 1073741824, requestedBytes: 2147483648 },
+        workspace: { usedBytes: 3221225472, requestedBytes: 21474836480 },
+        engines: { opencode: 1073741824, antigravity: 1073741824, base: 0 },
+        totalBytes: 4294967296,
+      },
     },
     conditions: [
       { type: 'ServerReady', status: 'True', reason: 'DeploymentReady' },
@@ -612,22 +630,17 @@ export const mockAgents: Agent[] = [
     credentials: [
       { name: 'anthropic-key', secretRef: 'opencode-credentials', env: 'ANTHROPIC_API_KEY' },
     ],
-    contexts: [
-      { name: 'project-context', type: 'Text', description: 'Project development guidelines' },
-    ],
     labels: { team: 'dev', 'kubeadp.io/agent-template': 'local-dev-base' },
   },
   {
     name: 'pod-agent',
     namespace: 'test',
-    role: 'worker',
+    hosts: ['jobs'],
     teamRef: { name: 'dev-team' },
     profile: 'Ephemeral agent for one-off jobs',
     templateRef: { name: 'local-dev-base' },
     workspaceDir: '/workspace',
-    contextsCount: 0,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     createdAt: '2026-03-01T00:00:00Z',
     serverStatus: {
@@ -646,13 +659,11 @@ export const mockAgents: Agent[] = [
   {
     name: 'suspended-agent',
     namespace: 'test',
-    role: 'worker',
+    hosts: ['jobs'],
     teamRef: { name: 'dev-team' },
     profile: 'Agent currently suspended to save compute resources',
     workspaceDir: '/workspace',
-    contextsCount: 0,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     createdAt: '2026-02-20T00:00:00Z',
     serverStatus: {
@@ -677,9 +688,7 @@ export const mockAgents: Agent[] = [
     profile: 'kubeadp agent — PR review, refactoring, dependency updates, GitHub and Slack responses, community operations, documentation generation, release management, security scanning, and cross-repository coordination',
     templateRef: { name: 'standard-base' },
     workspaceDir: '/workspace',
-    contextsCount: 5,
     credentialsCount: 3,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 8,
     createdAt: '2026-01-10T00:00:00Z',
@@ -696,13 +705,6 @@ export const mockAgents: Agent[] = [
       { name: 'anthropic-key', secretRef: 'ai-credentials', env: 'ANTHROPIC_API_KEY' },
       { name: 'slack-token', secretRef: 'slack-creds', env: 'SLACK_BOT_TOKEN' },
     ],
-    contexts: [
-      { name: 'coding-standards', type: 'Text', description: 'Organization coding standards and best practices' },
-      { name: 'source', type: 'Git', mountPath: '/workspace/source', description: 'Main application repository' },
-      { name: 'api-docs', type: 'URL', description: 'Internal API documentation' },
-      { name: 'slack-context', type: 'Text', description: 'Slack channel guidelines and response templates' },
-      { name: 'release-runbook', type: 'ConfigMap', description: 'Release management procedures' },
-    ],
     labels: { team: 'platform', tier: 'core', role: 'multi-purpose', 'kubeadp.io/agent-template': 'standard-base' },
   },
   {
@@ -710,9 +712,7 @@ export const mockAgents: Agent[] = [
     namespace: 'platform',
     profile: 'Platform engineering agent for infrastructure and monitoring jobs',
     workspaceDir: '/workspace',
-    contextsCount: 2,
     credentialsCount: 2,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 3,
     createdAt: '2026-01-15T00:00:00Z',
@@ -728,10 +728,6 @@ export const mockAgents: Agent[] = [
       { name: 'github-token', secretRef: 'github-creds', env: 'GITHUB_TOKEN' },
       { name: 'aws-creds', secretRef: 'aws-credentials', mountPath: '/root/.aws' },
     ],
-    contexts: [
-      { name: 'infra-docs', type: 'Git', mountPath: '/workspace/infra', description: 'Infrastructure documentation repo', sync: { enabled: true, interval: '10m0s', policy: 'Rollout' } },
-      { name: 'runbooks', type: 'ConfigMap', description: 'Operational runbooks' },
-    ],
     labels: { team: 'platform', tier: 'core' },
   },
   {
@@ -740,9 +736,7 @@ export const mockAgents: Agent[] = [
     profile: 'Agent with quota enforcement in audit mode (records decisions, never blocks)',
     templateRef: { name: 'standard-base' },
     workspaceDir: '/workspace',
-    contextsCount: 1,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 2,
     quotaStatus: { enforcement: 'Audit', canUsePercent: 40 },
@@ -760,16 +754,14 @@ export const mockAgents: Agent[] = [
   {
     name: 'orchestrator-agent',
     namespace: 'default',
-    role: 'orchestrator',
-    profile: 'Orchestrator agent that runs managed sessions with a live terminal cockpit',
+    hosts: ['sessions'],
+    profile: 'Agent that hosts managed sessions with a live terminal cockpit',
     templateRef: { name: 'standard-base' },
     workspaceDir: '/workspace',
-    contextsCount: 1,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 4,
-    orchestrator: { webTerminal: { enabled: true } },
+    projects: [{ name: 'web' }],
     orchestratorStatus: {
       deploymentReady: true,
       repoSyncReady: true,
@@ -788,9 +780,6 @@ export const mockAgents: Agent[] = [
     credentials: [
       { name: 'anthropic-key', secretRef: 'ai-credentials', env: 'ANTHROPIC_API_KEY' },
     ],
-    contexts: [
-      { name: 'orchestration-guide', type: 'Text', description: 'Session orchestration guidelines' },
-    ],
     labels: { team: 'platform', role: 'orchestrator' },
   },
 ];
@@ -799,11 +788,10 @@ export const mockAgentTemplates: AgentTemplate[] = [
   {
     name: 'standard-base',
     namespace: 'default',
+    engine: 'opencode',
+    hosts: ['jobs'],
     workspaceDir: '/workspace',
-    serviceAccountName: 'kubeadp-agent',
-    contextsCount: 1,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 1,
     plugins: [
       { name: 'opencode-plugin-otel', target: 'server', options: { endpoint: 'http://otel-collector:4318' } },
@@ -811,9 +799,6 @@ export const mockAgentTemplates: AgentTemplate[] = [
     config: { model: 'anthropic/claude-sonnet-4-20250514' },
     credentials: [
       { name: 'anthropic-key', secretRef: 'ai-credentials', env: 'ANTHROPIC_API_KEY' },
-    ],
-    contexts: [
-      { name: 'org-standards', type: 'Text', description: 'Organization-wide coding standards' },
     ],
     createdAt: '2026-01-01T00:00:00Z',
     labels: { tier: 'standard' },
@@ -823,10 +808,7 @@ export const mockAgentTemplates: AgentTemplate[] = [
     name: 'local-dev-base',
     namespace: 'test',
     workspaceDir: '/workspace',
-    serviceAccountName: 'kubeadp-agent',
-    contextsCount: 0,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     credentials: [
       { name: 'anthropic-key', secretRef: 'opencode-credentials', env: 'ANTHROPIC_API_KEY' },
@@ -839,18 +821,11 @@ export const mockAgentTemplates: AgentTemplate[] = [
     name: 'production-base',
     namespace: 'production',
     workspaceDir: '/workspace',
-    serviceAccountName: 'kubeadp-prod',
-    contextsCount: 2,
     credentialsCount: 2,
-    skillsCount: 0,
     pluginsCount: 0,
     credentials: [
       { name: 'anthropic-key', secretRef: 'prod-ai-credentials', env: 'ANTHROPIC_API_KEY' },
       { name: 'github-token', secretRef: 'prod-github-creds', env: 'GITHUB_TOKEN' },
-    ],
-    contexts: [
-      { name: 'security-policy', type: 'Text', description: 'Production security requirements' },
-      { name: 'change-management', type: 'Text', description: 'Change management procedures' },
     ],
     createdAt: '2026-02-01T00:00:00Z',
     labels: { tier: 'production', compliance: 'required' },
@@ -875,6 +850,8 @@ export const mockCronJobs: CronJob[] = [
     jobTemplate: {
       description: 'Scan all Go dependencies for security vulnerabilities. If critical/high severity found, create a PR with the fix.',
       agentRef: { name: 'opencode-agent' },
+      project: 'web',
+      repository: 'webapp',
     },
     createdAt: '2026-03-15T00:00:00Z',
     labels: { team: 'security', type: 'scheduled' },
@@ -896,6 +873,8 @@ export const mockCronJobs: CronJob[] = [
     jobTemplate: {
       description: 'Review all PRs merged last week. Generate summary report with code quality metrics.',
       agentRef: { name: 'opencode-agent' },
+      project: 'backend',
+      repository: 'api-server',
     },
     createdAt: '2026-02-01T00:00:00Z',
     labels: { team: 'backend', type: 'review' },
@@ -963,7 +942,7 @@ export const mockCronJobs: CronJob[] = [
     totalExecutions: 3,
     jobTemplate: {
       description: 'Update all dependencies to latest versions. Run tests and create a PR if everything passes.',
-      templateRef: { name: 'standard-base' },
+      agentRef: { name: 'opencode-agent' },
     },
     createdAt: '2026-01-01T00:00:00Z',
     labels: { team: 'platform', type: 'maintenance' },
@@ -1003,7 +982,6 @@ export const mockCronJobHistory: Job[] = [
     phase: 'Running',
     description: 'Scan all Go dependencies for security vulnerabilities.',
     agentRef: { name: 'opencode-agent' },
-    podName: 'daily-vuln-scan-1711958400-pod',
     startTime: '2026-04-02T01:00:00Z',
     createdAt: '2026-04-02T01:00:00Z',
     duration: '8m',
@@ -1015,7 +993,6 @@ export const mockCronJobHistory: Job[] = [
     phase: 'Completed',
     description: 'Scan all Go dependencies for security vulnerabilities.',
     agentRef: { name: 'opencode-agent' },
-    podName: 'daily-vuln-scan-1711872000-pod',
     startTime: '2026-04-01T01:00:00Z',
     completionTime: '2026-04-01T01:12:00Z',
     createdAt: '2026-04-01T01:00:00Z',
@@ -1031,7 +1008,6 @@ export const mockCronJobHistory: Job[] = [
     phase: 'Completed',
     description: 'Scan all Go dependencies for security vulnerabilities.',
     agentRef: { name: 'opencode-agent' },
-    podName: 'daily-vuln-scan-1711785600-pod',
     startTime: '2026-03-31T01:00:00Z',
     completionTime: '2026-03-31T01:08:00Z',
     createdAt: '2026-03-31T01:00:00Z',
@@ -1047,7 +1023,6 @@ export const mockCronJobHistory: Job[] = [
     phase: 'Failed',
     description: 'Scan all Go dependencies for security vulnerabilities.',
     agentRef: { name: 'opencode-agent' },
-    podName: 'daily-vuln-scan-1711699200-pod',
     startTime: '2026-03-30T01:00:00Z',
     completionTime: '2026-03-30T01:02:00Z',
     createdAt: '2026-03-30T01:00:00Z',
@@ -1055,169 +1030,6 @@ export const mockCronJobHistory: Job[] = [
     labels: { 'kubeadp.io/cronjob': 'daily-vuln-scan' },
     conditions: [
       { type: 'Ready', status: 'False', reason: 'JobFailed', message: 'Agent unavailable' },
-    ],
-  },
-];
-
-export const mockRegistries: Registry[] = [
-  {
-    name: 'official-catalog',
-    namespace: 'default',
-    images: [
-      {
-        name: 'devbox',
-        image: 'ghcr.io/cjblackout/kubeadp-devbox:latest',
-        phase: 'Ready',
-        digest: 'sha256:abc123def456',
-        lastChecked: '2026-04-02T10:00:00Z',
-        metadata: {
-          description: 'Full-featured development environment with Go, Node.js, Python, and common CLI tools',
-          category: 'executor',
-          tags: ['go', 'node', 'python'],
-          tools: ['git', 'make', 'docker-cli'],
-          baseImage: 'ubuntu:22.04',
-          maintainer: 'kubeadp-team',
-        },
-      },
-      {
-        name: 'opencode',
-        image: 'ghcr.io/cjblackout/kubeadp-agent:2026.11.64',
-        phase: 'Ready',
-        digest: 'sha256:789ghi012jkl',
-        lastChecked: '2026-04-02T10:00:00Z',
-        metadata: {
-          description: 'OpenCode AI coding agent init container',
-          category: 'agent',
-          tags: ['opencode'],
-          maintainer: 'kubeadp-team',
-        },
-      },
-    ],
-    skills: [
-      {
-        name: 'frontend-design',
-        repository: 'https://github.com/anthropics/skills.git',
-        phase: 'Ready',
-        latestCommit: 'a1b2c3d',
-        lastChecked: '2026-04-02T10:00:00Z',
-        description: 'Frontend UI design and implementation skill',
-        tags: ['frontend', 'react', 'css'],
-      },
-      {
-        name: 'webapp-testing',
-        repository: 'https://github.com/anthropics/skills.git',
-        phase: 'Ready',
-        latestCommit: 'e4f5g6h',
-        lastChecked: '2026-04-02T10:00:00Z',
-        description: 'Web application testing and QA automation',
-        tags: ['testing', 'e2e', 'unit'],
-      },
-    ],
-    plugins: [
-      {
-        name: '@kubeadp/opencode-slack-plugin',
-        package: '@kubeadp/opencode-slack-plugin@^1.0.0',
-        target: 'server',
-        phase: 'Ready',
-        resolvedVersion: '1.2.3',
-        lastChecked: '2026-04-02T10:00:00Z',
-        description: 'Slack integration for OpenCode notifications and commands',
-        tags: ['slack', 'notifications'],
-      },
-      {
-        name: 'opencode-plugin-otel',
-        package: 'opencode-plugin-otel@^0.5.0',
-        target: 'server',
-        phase: 'Ready',
-        resolvedVersion: '0.5.1',
-        lastChecked: '2026-04-02T10:00:00Z',
-        description: 'OpenTelemetry tracing and metrics for OpenCode',
-        tags: ['observability', 'tracing'],
-      },
-    ],
-    summary: {
-      images: 2,
-      skills: 2,
-      plugins: 2,
-      readyCount: 6,
-      totalCount: 6,
-    },
-    createdAt: '2026-01-15T00:00:00Z',
-    labels: { tier: 'official', maintained: 'true' },
-    conditions: [
-      { type: 'Ready', status: 'True', reason: 'AllAssetsReady', message: 'All registry assets are available' },
-    ],
-  },
-  {
-    name: 'team-alpha-registry',
-    namespace: 'staging',
-    images: [
-      {
-        name: 'custom-devbox',
-        image: 'registry.internal/team-alpha/devbox:v2.1.0',
-        phase: 'Ready',
-        lastChecked: '2026-04-01T08:00:00Z',
-        metadata: {
-          description: 'Custom devbox with team-specific tooling',
-          category: 'executor',
-          tags: ['custom', 'team-alpha'],
-        },
-      },
-    ],
-    skills: [
-      {
-        name: 'internal-review',
-        repository: 'https://git.internal/team-alpha/skills.git',
-        phase: 'Unavailable',
-        lastChecked: '2026-04-01T08:00:00Z',
-        message: 'Repository not accessible',
-        description: 'Internal code review skill',
-        tags: ['review'],
-      },
-    ],
-    plugins: [],
-    summary: {
-      images: 1,
-      skills: 1,
-      plugins: 0,
-      readyCount: 1,
-      totalCount: 2,
-    },
-    createdAt: '2026-03-01T00:00:00Z',
-    labels: { team: 'alpha', env: 'staging' },
-    conditions: [
-      { type: 'Ready', status: 'False', reason: 'AssetUnavailable', message: 'Some assets are not available' },
-    ],
-  },
-  {
-    name: 'minimal-registry',
-    namespace: 'production',
-    images: [
-      {
-        name: 'prod-devbox',
-        image: 'ghcr.io/cjblackout/kubeadp-devbox:v1.0.0',
-        phase: 'Ready',
-        digest: 'sha256:prod123abc',
-        lastChecked: '2026-04-02T06:00:00Z',
-        metadata: {
-          description: 'Production-pinned devbox image',
-          category: 'executor',
-        },
-      },
-    ],
-    skills: [],
-    plugins: [],
-    summary: {
-      images: 1,
-      skills: 0,
-      plugins: 0,
-      readyCount: 1,
-      totalCount: 1,
-    },
-    createdAt: '2026-02-15T00:00:00Z',
-    labels: { env: 'production', compliance: 'approved' },
-    conditions: [
-      { type: 'Ready', status: 'True', reason: 'AllAssetsReady' },
     ],
   },
 ];
@@ -1239,6 +1051,45 @@ export const mockConfig: ConfigResponse = {
     noProxy: '',
   },
 };
+
+// System control-plane log fixtures (the Logs page).
+export const mockSystemLogSources: SystemLogsResponse = {
+  sources: [
+    {
+      component: 'controller',
+      pod: 'kubeadp-controller-7d9f8b6c5-abc12',
+      containers: ['controller'],
+      start: '2026-12-20T08:15:00Z',
+      restarts: 0,
+      ready: true,
+    },
+    {
+      component: 'server',
+      pod: 'kubeadp-server-6b7c8d9e0-def34',
+      containers: ['server'],
+      start: '2026-12-20T08:15:02Z',
+      restarts: 0,
+      ready: true,
+    },
+    {
+      component: 'tracker-bridge',
+      pod: 'kubeadp-tracker-bridge-5a6b7c8d9-ghi56',
+      containers: ['tracker-bridge'],
+      start: '2026-12-20T08:15:04Z',
+      restarts: 1,
+      ready: true,
+    },
+  ],
+};
+
+// One structured zap JSON line per entry, as the controller and server emit it.
+export const mockSystemLogLines: string[] = [
+  JSON.stringify({ ts: '2026-12-23T10:00:01.123Z', level: 'info', logger: 'controller.agent', msg: 'Reconciling agent', namespace: 'default', name: 'agent-alpha' }),
+  JSON.stringify({ ts: '2026-12-23T10:00:01.456Z', level: 'info', logger: 'controller.job', msg: 'Job submitted to worker', namespace: 'default', name: 'job-1', jobId: 'j-42' }),
+  JSON.stringify({ ts: '2026-12-23T10:00:02.789Z', level: 'warn', logger: 'controller.agent', msg: 'Worker sync stale', namespace: 'default', name: 'agent-beta', age: '12m' }),
+  JSON.stringify({ ts: '2026-12-23T10:00:03.012Z', level: 'error', logger: 'server', msg: 'http request', method: 'GET', path: '/api/v1/jobs', status: 500, bytes: 0, duration: '12ms', requestId: 'r-7' }),
+  JSON.stringify({ ts: '2026-12-23T10:00:03.345Z', level: 'info', logger: 'server', msg: 'http request', method: 'GET', path: '/api/v1/system/logs', status: 200, bytes: 214, duration: '2ms', requestId: 'r-8' }),
+];
 
 // Helper to build paginated list responses
 export function paginateList<T>(items: T[], limit: number, offset: number) {
@@ -1299,24 +1150,13 @@ export const mockCronJobListResponse: CronJobListResponse = {
   },
 };
 
-export const mockRegistryListResponse: RegistryListResponse = {
-  registries: mockRegistries,
-  total: mockRegistries.length,
-  pagination: {
-    limit: 20,
-    offset: 0,
-    totalCount: mockRegistries.length,
-    hasMore: false,
-  },
-};
-
 export const mockProjects = [
   {
-    name: 'default',
-    displayName: 'Default Workspace',
-    description: 'Default project workspace',
+    name: 'web',
+    displayName: 'Web App',
+    description: 'Public web application and its frontend',
     repos: [
-      { name: 'workspace', url: 'https://git.example.com/org/workspace.git', defaultBranch: 'main' },
+      { name: 'webapp', url: 'https://git.example.com/org/webapp.git', defaultBranch: 'main' },
     ],
     agents: ['claude-dev'],
     valid: true,
@@ -1335,83 +1175,136 @@ export const mockProjects = [
 ];
 
 export const mockProjectBranches: Record<string, { branches: string[]; default: string }> = {
-  'default/workspace': { branches: ['main', 'feature/setup'], default: 'main' },
+  'web/webapp': { branches: ['main', 'feature/setup'], default: 'main' },
   'backend/api-server': { branches: ['main', 'release/v1', 'fix/auth'], default: 'main' },
   'backend/worker': { branches: ['develop', 'main', 'feat/queue'], default: 'develop' },
 };
 
-export const mockServiceAccounts = [
-  {
-    name: 'default',
-    createdAt: '2026-01-01T00:00:00Z',
-    labels: {},
-    usedBy: [{ kind: 'Agent', name: 'claude-dev' }],
-  },
-  {
-    name: 'agent-runner',
-    createdAt: '2026-02-01T00:00:00Z',
-    labels: { team: 'platform' },
-    usedBy: [],
-  },
-];
+export const mockAccessRoles = {
+  roles: [
+    {
+      kind: 'Role' as const,
+      name: 'configmap-reader',
+      namespace: 'default',
+      rules: [
+        { apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'watch'] },
+      ],
+    },
+    {
+      kind: 'ClusterRole' as const,
+      name: 'view',
+      rules: [
+        { apiGroups: [''], resources: ['pods', 'services'], verbs: ['get', 'list'] },
+      ],
+    },
+  ],
+  operatorGrantAny: true,
+  canEscalateRole: true,
+  canEscalateClusterRole: false,
+  canUpdate: true,
+};
+
+export const mockAccessDiscovery = {
+  groups: [
+    {
+      name: '',
+      resources: [
+        { name: 'configmaps', namespaced: true, verbs: ['get', 'list', 'watch'] },
+        { name: 'pods', namespaced: true, verbs: ['get', 'list', 'watch'] },
+        { name: 'secrets', namespaced: true, verbs: ['get', 'list'] },
+      ],
+    },
+    {
+      name: 'apps',
+      resources: [
+        { name: 'deployments', namespaced: true, verbs: ['get', 'list', 'watch'] },
+      ],
+    },
+  ],
+};
 
 export const mockA2ADirectory = [
   {
-    id: 'default/orchestrator-agent',
+    name: 'orchestrator-agent',
     namespace: 'default',
-    agent_id: 'orchestrator-agent',
-    principal_kind: 'agent',
-    role: 'orchestrator',
+    kind: 'agent',
+    hosts: ['sessions'],
+    state: 'ready',
     team: 'platform',
-    status: 'active',
+    engine: 'opencode',
+    agent: 'orchestrator-agent',
   },
   {
-    id: 'default/audit-agent',
+    name: 'audit-agent',
     namespace: 'default',
-    agent_id: 'audit-agent',
-    principal_kind: 'agent',
-    role: 'worker',
+    kind: 'agent',
+    hosts: ['jobs'],
+    state: 'ready',
     team: 'platform',
-    status: 'active',
+    engine: 'claude-code',
+    agent: 'audit-agent',
   },
   {
-    id: 'default/session-release-review',
+    name: 'session-release-review',
     namespace: 'default',
-    agent_id: 'session-release-review',
-    principal_kind: 'session',
-    role: 'orchestrator',
+    kind: 'session',
+    hosts: ['sessions'],
+    state: 'running',
     team: 'platform',
-    status: 'active',
+    engine: 'opencode',
+    agent: 'orchestrator-agent',
   },
   {
-    id: 'test/server-agent',
+    name: 'server-agent',
     namespace: 'test',
-    agent_id: 'server-agent',
-    principal_kind: 'agent',
-    role: 'worker',
+    kind: 'agent',
+    hosts: ['jobs'],
+    state: 'notready',
     team: 'dev',
-    status: 'active',
+    engine: 'antigravity',
+    agent: 'server-agent',
   },
   {
-    id: 'staging/migrate-database',
+    name: 'migrate-database',
     namespace: 'staging',
-    agent_id: 'migrate-database',
-    principal_kind: 'job',
-    role: 'worker',
+    kind: 'job',
+    hosts: ['jobs'],
+    state: 'running',
     team: 'platform',
-    status: 'running',
+    engine: 'opencode',
+    agent: 'audit-agent',
+  },
+  {
+    name: 'deploy-agent',
+    namespace: 'staging',
+    kind: 'agent',
+    hosts: ['jobs'],
+    state: 'ready',
+    team: '',
+    engine: 'opencode',
+    agent: 'deploy-agent',
+  },
+  {
+    name: 'prod-agent',
+    namespace: 'production',
+    kind: 'agent',
+    hosts: ['jobs'],
+    state: 'ready',
+    team: '',
+    engine: 'claude-code',
+    agent: 'prod-agent',
   },
 ];
 
 export const mockA2APolicies = [
   {
-    name: 'team-platform-default',
+    name: 'team-platform',
     namespace: 'default',
-    labels: { 'kubeadp.io/managed-by': 'team-controller', 'kubeadp.io/team': 'platform' },
+    labels: { 'kubeadp.io/managed': 'true', 'kubeadp.io/team': 'platform' },
     spec: {
       rules: [
         {
-          name: 'allow-team-internal',
+          name: 'team-mesh',
           effect: 'Allow' as const,
           from: { team: 'platform' },
           to: { team: 'platform' },
@@ -1420,6 +1313,7 @@ export const mockA2APolicies = [
       ],
     },
     ready: true,
+    generation: 3,
     observedGeneration: 3,
     bundleRevision: 12,
     createdAt: '2026-03-10T09:00:00Z',
@@ -1436,10 +1330,13 @@ export const mockA2APolicies = [
           from: { team: 'platform' },
           to: { team: 'dev' },
           actions: ['jobs:start', 'jobs:control', 'interrupt'] as const,
+          when: 'request.hop < 3',
+          ttl: '168h0m0s',
         },
       ],
     },
     ready: true,
+    generation: 1,
     observedGeneration: 1,
     bundleRevision: 12,
     createdAt: '2026-04-01T14:20:00Z',
@@ -1453,16 +1350,17 @@ export const mockA2APolicies = [
         {
           name: 'block-staging-to-prod',
           effect: 'Deny' as const,
-          from: { team: 'staging' },
-          to: { team: 'production' },
+          from: { labels: { env: 'staging' } },
+          to: { labels: { env: 'production' } },
           actions: ['send', 'jobs:start'] as const,
         },
       ],
     },
     ready: false,
+    generation: 2,
     observedGeneration: 2,
     bundleRevision: 11,
-    error: 'target team "production" has no active mesh principals',
+    error: 'rule "block-staging-to-prod" failed to compile: unknown field',
     createdAt: '2026-04-02T08:15:00Z',
   },
 ];
@@ -1471,30 +1369,104 @@ export const mockA2AAuditRows = [
   {
     timestamp: 1775120400,
     namespace: 'default',
-    from_agent_id: 'orchestrator-agent',
-    to_agent_id: 'audit-agent',
-    action: 'send',
-    outcome: 'allow',
-    reason: 'matched rule allow-team-internal',
-    rule: 'team-platform-default/allow-team-internal',
+    fromAgentId: 'orchestrator-agent',
+    toAgentId: 'audit-agent',
+    fromRun: { kind: 'session', name: 'session-release-review', agent: 'orchestrator-agent', namespace: 'default' },
+    toRun: { kind: 'job', name: 'migrate-database', agent: 'audit-agent', namespace: 'staging' },
+    messageId: 'msg-018f2c',
+    messageSize: 512,
+    outcome: 'injected',
+    deliveredAt: 1775120402,
+    injectedAt: 1775120403,
+    reason: '',
+    rule: 'default/team-platform/team-mesh',
   },
   {
     timestamp: 1775120460,
     namespace: 'default',
-    from_agent_id: 'orchestrator-agent',
-    to_agent_id: 'server-agent',
-    action: 'jobs:start',
-    outcome: 'allow',
-    reason: 'matched rule orchestrator-jobs',
-    rule: 'allow-orchestrator-control/orchestrator-jobs',
+    fromAgentId: 'orchestrator-agent',
+    toAgentId: 'server-agent',
+    messageId: 'msg-018f2d',
+    messageSize: 256,
+    outcome: 'queued',
+    reason: '',
+    rule: 'default/allow-orchestrator-control/orchestrator-jobs',
   },
   {
     timestamp: 1775120520,
     namespace: 'default',
-    from_agent_id: 'migrate-database',
-    to_agent_id: 'prod-agent',
-    action: 'send',
-    outcome: 'deny',
-    reason: 'default deny (no matching allow rule)',
+    fromAgentId: 'orchestrator-agent',
+    toAgentId: 'prod-agent',
+    messageId: 'msg-018f2e',
+    messageSize: 96,
+    outcome: 'rejected',
+    reason: 'policy_denied',
+  },
+];
+
+export const mockRoleItems = [
+  {
+    kind: 'Role',
+    name: 'configmap-reader',
+    namespace: 'default',
+    scope: 'namespace',
+    system: false,
+    availableForAccess: true,
+    releasedHere: true,
+    usedBy: [{ kind: 'Job', name: 'cfg-reader-job', namespace: 'default' }],
+    usedByIncomplete: false,
+    creationTimestamp: '2026-12-01T10:00:00Z',
+    resourceVersion: '100',
+    rules: [{ apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'watch'] }],
+    object: {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind: 'Role',
+      metadata: { name: 'configmap-reader', namespace: 'default' },
+      rules: [{ apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'watch'] }],
+    },
+  },
+  {
+    kind: 'ClusterRole',
+    name: 'view',
+    scope: 'cluster',
+    system: false,
+    availableForAccess: false,
+    releasedHere: true,
+    usedBy: [],
+    usedByIncomplete: false,
+    creationTimestamp: '2026-11-20T08:00:00Z',
+    resourceVersion: '101',
+    rules: [{ apiGroups: [''], resources: ['pods', 'services'], verbs: ['get', 'list'] }],
+    object: {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind: 'ClusterRole',
+      metadata: { name: 'view' },
+      rules: [{ apiGroups: [''], resources: ['pods', 'services'], verbs: ['get', 'list'] }],
+    },
+  },
+  {
+    kind: 'ClusterRole',
+    name: 'system:controller',
+    scope: 'cluster',
+    system: true,
+    availableForAccess: false,
+    releasedHere: false,
+    usedBy: [],
+    usedByIncomplete: true,
+    creationTimestamp: '2026-01-01T00:00:00Z',
+    resourceVersion: '102',
+    rules: [
+      { nonResourceURLs: ['/healthz', '/readyz'], verbs: ['get'] },
+      { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list'] },
+    ],
+    object: {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind: 'ClusterRole',
+      metadata: { name: 'system:controller' },
+      rules: [
+        { nonResourceURLs: ['/healthz', '/readyz'], verbs: ['get'] },
+        { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list'] },
+      ],
+    },
   },
 ];

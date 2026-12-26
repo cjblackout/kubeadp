@@ -19,6 +19,12 @@ export interface FieldPathBinding {
 export interface FormFieldRegistry {
   readonly kind: CrdKind;
   readonly modes: Partial<Record<FormMode, readonly string[]>>;
+  /**
+   * Whole-subtree prefixes owned by a shared structured editor (for example
+   * `spec.podSpec`). Every CRD path equal to or nested beneath a prefix is
+   * considered covered; fields outside the subtree still fail coverage.
+   */
+  readonly coveredSubtrees?: readonly string[];
 }
 
 export function defineFormRegistry(registry: FormFieldRegistry): FormFieldRegistry {
@@ -38,4 +44,13 @@ export function getCoveredPathsForKind(registry: FormFieldRegistry): string[] {
     }
   }
   return Array.from(seen).sort();
+}
+
+/**
+ * Returns the deduplicated, sorted list of whole-subtree prefixes declared
+ * by a kind's form registry.
+ */
+export function getCoveredSubtreesForKind(registry: FormFieldRegistry): string[] {
+  if (!registry.coveredSubtrees) return [];
+  return Array.from(new Set(registry.coveredSubtrees)).sort();
 }

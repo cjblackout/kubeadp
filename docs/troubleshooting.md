@@ -40,29 +40,27 @@ If denied, check the ClusterRole and ClusterRoleBinding are properly installed.
 If controller logs show:
 
 ```
-configmaps "xxx-server-context" is forbidden: cannot set blockOwnerDeletion
+configmaps "dev-agent-repo-sync" is forbidden: cannot set blockOwnerDeletion
 if an ownerReference refers to a resource you can't set finalizers on
 ```
 
-This means the controller ClusterRole is missing `agents/finalizers` permission. This is required for creating ConfigMaps and Deployments with `blockOwnerDeletion` OwnerReferences pointing to Agent resources.
+This means the controller ClusterRole is missing `agents/finalizers` permission. This is required for creating ConfigMaps, Deployments and Services with `blockOwnerDeletion` OwnerReferences pointing to Agent resources.
 
-**Fix**: Ensure the controller ClusterRole includes `agents/finalizers`:
+**Fix**: Ensure the controller ClusterRole includes an `update` rule on the `*/finalizers` subresources:
 
 ```yaml
 - apiGroups:
   - kubeadp.io
   resources:
+  - a2apolicies/finalizers
   - jobs/finalizers
+  - cronjobs/finalizers
   - agents/finalizers    # Required for Agent Deployments
+  - agenttemplates/finalizers
+  - agentsessions/finalizers
+  - teams/finalizers
   verbs:
   - update
-```
-
-Or patch it directly:
-
-```bash
-kubectl patch clusterrole kubeadp-controller --type='json' \
-  -p='[{"op": "replace", "path": "/rules/2/resources", "value": ["jobs/finalizers", "agents/finalizers"]}]'
 ```
 
 > **Note**: This issue is more likely to surface on OpenShift clusters, which enforce `blockOwnerDeletion` RBAC checks more strictly than Kind or vanilla Kubernetes clusters.
@@ -78,9 +76,15 @@ kubectl get crds | grep kubeadp
 Expected output:
 
 ```
-agents.kubeadp.io                <timestamp>
-kubeadpconfigs.kubeadp.io   <timestamp>
-jobs.kubeadp.io                 <timestamp>
+a2apolicies.kubeadp.io            <timestamp>
+agents.kubeadp.io                 <timestamp>
+agentsessions.kubeadp.io          <timestamp>
+agenttemplates.kubeadp.io         <timestamp>
+cronjobs.kubeadp.io               <timestamp>
+jobs.kubeadp.io                   <timestamp>
+kubeadpconfigs.kubeadp.io         <timestamp>
+projects.kubeadp.io               <timestamp>
+teams.kubeadp.io                  <timestamp>
 ```
 
 If missing, reinstall with Helm or apply manually:
@@ -96,7 +100,7 @@ kubectl apply -f deploy/crds/
 Check Job status:
 
 ```bash
-kubectl describe job <job-name> -n <namespace>
+kubectl describe job.kubeadp.io <job-name> -n <namespace>
 ```
 
 Common causes:
@@ -130,22 +134,22 @@ the Agent, or disable the policy (`stallPolicy.enabled: false`) to only flag sta
 
 ### Pod Failures
 
-List job pods:
+A Job has no Pod of its own; it runs on the Agent's server Pod. List the Agent's pods:
 
 ```bash
-kubectl get pods -n <namespace> -l kubeadp.io/job=<job-name>
+kubectl get pods -n <namespace> -l kubeadp.io/agent=<agent-name>
 ```
 
-Check pod logs:
+Check the worker log (the Job's log is its worker's log):
 
 ```bash
-kubectl logs <pod-name> -n <namespace>
+kubectl logs <agent-pod> -n <namespace>
 ```
 
 Check pod events:
 
 ```bash
-kubectl describe pod <pod-name> -n <namespace>
+kubectl describe pod <agent-pod> -n <namespace>
 ```
 
 ### ImagePullBackOff
@@ -170,19 +174,20 @@ Check init container logs:
 kubectl get pod <pod-name> -o jsonpath='{.spec.initContainers[*].name}'
 
 # Check specific init container logs
-kubectl logs <pod-name> -c git-init
+kubectl logs <pod-name> -c repo-sync
 kubectl logs <pod-name> -c context-init
 kubectl logs <pod-name> -c url-fetch
+kubectl logs <pod-name> -c plugin-init
 ```
 
 ## Context Resolution Issues
 
 ### Git Context Failures
 
-Check the git-init container logs:
+Check the repo-sync init container logs (the sidecar keeps the repository current):
 
 ```bash
-kubectl logs <pod-name> -c git-init
+kubectl logs <pod-name> -c repo-sync
 ```
 
 Common causes:
@@ -251,13 +256,13 @@ Common causes:
 ### Get All kubeadp Resources
 
 ```bash
-kubectl get jobs,agents,kubeadpconfigs --all-namespaces
+kubectl get jobs.kubeadp.io,agents,kubeadpconfigs --all-namespaces
 ```
 
 ### Watch Job Status Changes
 
 ```bash
-kubectl get jobs -w
+kubectl get jobs.kubeadp.io -w
 ```
 
 ### Check Controller Logs with Debug Level
@@ -270,13 +275,23 @@ go run ./cmd/kubeadp controller --zap-log-level=debug
 
 In cluster, update the deployment to add the flag.
 
+### Read Logs over the API
+
+A Job has no Pod of its own; read its output through the server's REST API under `/api/v1`:
+
+- `GET /api/v1/namespaces/{namespace}/jobs/{name}/logs` — the Job's log
+- `GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log` — the Job's captured log
+- `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log` — an Agent Session's log
+- `GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs` — a specific container log of an Agent pod
+- `GET /api/v1/system/logs` and `GET /api/v1/system/logs/{pod}` — the operator's own control-plane logs (administrators only)
+
 ### Reading OpenCode Stream JSON Output
 
 OpenCode emits a stream-JSON protocol, so job logs can contain JSON lines that are hard to read. The repository ships a utility script that converts the stream into human-readable output:
 
 ```bash
-# Read from job pod logs
-kubectl logs <pod-name> -n <namespace> | ./hack/opencode-stream-reader.sh
+# Read from the Agent's worker log
+kubectl logs <agent-pod> -n <namespace> | ./hack/opencode-stream-reader.sh
 
 # Read from a saved log file
 cat job-output.log | ./hack/opencode-stream-reader.sh

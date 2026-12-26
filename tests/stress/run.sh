@@ -10,6 +10,8 @@ source "${SCRIPT_DIR}/lib/common.sh"
 source "${SCRIPT_DIR}/lib/k8s.sh"
 # shellcheck source=lib/rest.sh
 source "${SCRIPT_DIR}/lib/rest.sh"
+# shellcheck source=lib/side-server.sh
+source "${SCRIPT_DIR}/lib/side-server.sh"
 # shellcheck source=lib/assert.sh
 source "${SCRIPT_DIR}/lib/assert.sh"
 # shellcheck source=lib/report.sh
@@ -28,7 +30,7 @@ STRESS_JUNIT_PATH=""
 usage() {
   cat <<EOF
 Usage: $(basename "$0") [options]
-  --only <area|id>         Run only cases matching area or case id substring
+  --only <area|id>         Run only cases matching area or case id substring (a comma separates several)
   --all                    Run all tiers (equivalent to STRESS_TIER=full)
   --list                   List all cases and exit
   --dry-run                Use recording shims for kubectl/curl (offline check)
@@ -151,6 +153,8 @@ surfaces_export_json "$STRESS_REPORT_DIR" || true || true
     kubectl -n "$STRESS_NS" delete agents.kubeadp.io,jobs.kubeadp.io,cronjobs.kubeadp.io,agentsessions.kubeadp.io --all --wait=true --timeout=60s >/dev/null 2>&1 || true
     kubectl delete clusterrolebinding "$STRESS_CLUSTER_ROLE" --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete clusterrole "$STRESS_CLUSTER_ROLE" --ignore-not-found >/dev/null 2>&1 || true
+    kubectl delete clusterrolebinding "kubeadp-stress-admin-cluster" --ignore-not-found >/dev/null 2>&1 || true
+    kubectl delete clusterrole "kubeadp-stress-admin-cluster" --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete namespace "$STRESS_NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   fi
   exit "$rc"
@@ -179,13 +183,13 @@ preflight() {
       exit 1
     fi
     local crd
-    for crd in agents.kubeadp.io jobs.kubeadp.io cronjobs.kubeadp.io agenttemplates.kubeadp.io agentsessions.kubeadp.io registries.kubeadp.io projects.kubeadp.io teams.kubeadp.io kubeadpconfigs.kubeadp.io; do
+    for crd in agents.kubeadp.io jobs.kubeadp.io cronjobs.kubeadp.io agenttemplates.kubeadp.io agentsessions.kubeadp.io projects.kubeadp.io teams.kubeadp.io kubeadpconfigs.kubeadp.io; do
       kubectl get crd "$crd" >/dev/null 2>&1 || { log_err "Missing CRD: $crd"; exit 1; }
     done
     local images
     images="$(kubectl -n "$STRESS_OPERATOR_NS" get deploy "$STRESS_CONTROLLER_DEPLOY" "$STRESS_SERVER_DEPLOY" -o jsonpath='{range .items[*]}{.metadata.name}={.spec.template.spec.containers[0].image}{" "}{end}')"
     log_info "Images under test: $images"
-    [[ -n "$STRESS_AGENT_IMAGE" || -n "$STRESS_EXECUTOR_IMAGE" ]] && log_info "Image overrides: STRESS_AGENT_IMAGE=${STRESS_AGENT_IMAGE:-<default>} STRESS_EXECUTOR_IMAGE=${STRESS_EXECUTOR_IMAGE:-<default>}"
+    if [[ -n "$STRESS_AGENT_IMAGE" ]]; then log_info "Image override: STRESS_AGENT_IMAGE=${STRESS_AGENT_IMAGE}"; fi
   fi
 }
 
@@ -204,6 +208,12 @@ setup_namespace() {
   ensure_mock_llm
   setup_rest_auth
   start_port_forward
+  # kubeadp-cli reads the operator server and the token from the environment.
+  export KUBEADP_SERVER="$STRESS_BASE_URL" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}"
+  # When the server serves HTTPS, the CLI also trusts the operator CA.
+  if [[ -n "${STRESS_SERVER_CA:-}" ]]; then
+    export KUBEADP_SERVER_CA_FILE="$STRESS_SERVER_CA"
+  fi
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     rest_call admin GET "/api/v1/info" >/dev/null 2>&1 || true
     if [[ "$REST_STATUS" != "200" && "$REST_STATUS" != "403" ]]; then
@@ -245,8 +255,9 @@ metadata:
 spec:
   agentRef:
     name: stress-worker
+  project: stress-worker
   model: mock/mock-model
-  description: 'RUN: echo "warmup" > /workspace/warmup.txt'
+  description: 'RUN: echo "warmup" > warmup.txt'
 EOF
   if wait_job_phase "stress-warmup" "Completed" "$STRESS_WARMUP_TIMEOUT"; then
     wt1="$(date +%s%3N)"
@@ -263,6 +274,25 @@ EOF
   record_result "setup_warmup" "fail" "$wms" "$CASE_FAIL_REASON"
   STRESS_WARMUP_OK=0
   return 1
+}
+
+# The CLI under test is the one of the deployed agent image, not one that
+# happens to be installed here. KUBEADP_CLI_BIN overrides it.
+fetch_cli() {
+  # The case files default the variable to the plain command name.
+  [[ "${KUBEADP_CLI_BIN:-kubeadp-cli}" != "kubeadp-cli" ]] && return 0
+  local pod bin="${STRESS_REPORT_DIR}/kubeadp-cli"
+  mkdir -p "$STRESS_REPORT_DIR"
+  pod="$(kctl -n "$STRESS_NS" get pods -l kubeadp.io/agent=stress-worker -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  if [[ -n "$pod" ]] && kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- cat /usr/local/bin/kubeadp-cli > "$bin" 2>/dev/null; then
+    chmod +x "$bin"
+    if "$bin" version >/dev/null 2>&1; then
+      export KUBEADP_CLI_BIN="$bin"
+      log_info "CLI under test: $("$bin" version)"
+      return 0
+    fi
+  fi
+  log_warn "kubeadp-cli could not be read from the agent image; using the installed one"
 }
 
 write_fixtures_json() {
@@ -286,13 +316,21 @@ run_one_case() {
   reason_file="$(mktemp)"
   err_file="$(mktemp)"
   local t0 t1 ms rc=0 case_pid wd_pid
+  local file
+  file="$(shopt -s extdebug; declare -F "$cid" | awk '{print $3}')"
+  [[ -z "${LAST_CASE_FILE:-}" || "$file" == "$LAST_CASE_FILE" ]] || drop_other_agents
+  LAST_CASE_FILE="$file"
+  ensure_port_forward || true
   log_info "START $cid"
   t0="$(date +%s%3N)"
   (
-    set -euo pipefail
-    trap - INT TERM
-    CASE_FAIL_REASON=""
-    trap '[[ -n "$CASE_FAIL_REASON" ]] && printf "%s" "$CASE_FAIL_REASON" > "'"$reason_file"'"' EXIT
+    set -Eeuo pipefail
+    trap - INT
+    # A command that ends the case without a reason names itself.
+    trap 'if [[ -z "$CASE_FAIL_REASON$case_aborted" ]]; then case_aborted=1; printf "%s:%s: %s\n" "${BASH_SOURCE[0]##*/}" "$LINENO" "$BASH_COMMAND" >&2; fi' ERR
+    trap 'exit 143' TERM
+    CASE_FAIL_REASON="" case_aborted=""
+    trap 'cleanup_run; [[ -n "$CASE_FAIL_REASON" ]] && printf "%s" "$CASE_FAIL_REASON" > "'"$reason_file"'"' EXIT
     "$cid"
   ) 2>"$err_file" &
   case_pid=$!
@@ -302,7 +340,8 @@ run_one_case() {
     if kill -0 "$case_pid" 2>/dev/null; then
       printf 'case watchdog timeout after %ss' "$wd_timeout" > "$reason_file"
       kill -TERM "$case_pid" 2>/dev/null || true
-      sleep 2
+      # The case still runs its registered cleanup.
+      for _ in {1..30}; do kill -0 "$case_pid" 2>/dev/null || break; sleep 1; done
       kill -KILL "$case_pid" 2>/dev/null || true
     fi
   ) &
@@ -318,7 +357,7 @@ run_one_case() {
   ms=$(( t1 - t0 ))
   CASE_FAIL_REASON="$(cat "$reason_file" 2>/dev/null || true)"
   if [[ -z "$CASE_FAIL_REASON" && -s "$err_file" ]]; then
-    CASE_FAIL_REASON="$(tail -n 3 "$err_file" | tr '\n' ' ' | xargs)"
+    CASE_FAIL_REASON="$(tail -n 3 "$err_file" | tr -s '[:space:]' ' ')"
   fi
   rm -f "$reason_file" "$err_file"
 
@@ -379,6 +418,84 @@ surfaces_export_json "$STRESS_REPORT_DIR" || true
   exit 1
 fi
 
+# Static assertion check: every case body must be able to fail (an assertion,
+# fail_case, return 1) or be an explicit prerequisite skip (return 42),
+# directly or through a same-file helper that asserts. A case that can do
+# neither passes whatever the product does, so it fails the run.
+static_offenders="$(python3 - "${SCRIPT_DIR}/cases" <<'PY'
+import glob, os, re, sys
+cases_dir = sys.argv[1]
+CORE = re.compile(
+    r'\b(assert_eq|assert_ne|assert_contains|assert_not_contains|assert_http_status|'
+    r'assert_http_in|assert_jq|fail_case|assert_condition_live|crd_expect_reject|'
+    r'wait_job_phase|wait_pod_ready|wait_agent_ready|require_agent_ready|'
+    r'poll_until|wait_until)\b')
+FAIL = re.compile(r'\b(return 1|exit 1)\b')
+SKIP = re.compile(r'\breturn 42\b')
+DEF = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{')
+
+def top_level_bodies(lines):
+    """Map each top-level function name to its body (def line to next col-0 '}').
+
+    A brace-balanced def line (e.g. ``name() { return 0; }``) is a complete
+    one-line function; its body is that line and the following lines belong to
+    the next top-level function. Without this, the scan would swallow the next
+    function into this one's body and never check it.
+    """
+    bodies = {}
+    i, n = 0, len(lines)
+    while i < n:
+        m = DEF.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        name = m.group(1)
+        line = lines[i]
+        if line.count("{") == line.count("}") and line.count("{") >= 1:
+            bodies[name] = line
+            i += 1
+            continue
+        j = i + 1
+        while j < n and lines[j].rstrip('\r\n') != '}':
+            j += 1
+        bodies[name] = "".join(lines[i:min(j + 1, n)])
+        i = j + 1
+    return bodies
+
+offenders = []
+for path in sorted(glob.glob(os.path.join(cases_dir, "*.sh"))):
+    with open(path) as f:
+        lines = f.readlines()
+    bodies = top_level_bodies(lines)
+    asserting = {name for name, body in bodies.items()
+                 if CORE.search(body) or FAIL.search(body)}
+    for name, body in bodies.items():
+        if not name.startswith("case_"):
+            continue
+        if CORE.search(body) or FAIL.search(body) or SKIP.search(body):
+            continue
+        delegated = any(re.search(r'\b' + re.escape(h) + r'\b', body)
+                        for h in asserting)
+        if not delegated:
+            offenders.append((os.path.basename(path), name))
+for fn, cid in offenders:
+    print(f"{fn}\t{cid}")
+PY
+)"
+if [[ -n "$static_offenders" ]]; then
+  log_err "static assertion check: case bodies without any assertion found"
+  while IFS=$'\t' read -r off_fn off_cid; do
+    [[ -n "$off_cid" ]] || continue
+    log_err "  ${off_cid} (${off_fn}): no assertion, no return 1, no explicit skip (return 42)"
+    record_result "$off_cid" "fail" "0" "static_assertion_check: case body cannot fail (no assertion, no return 1, no return 42) in ${off_fn}"
+  done <<< "$static_offenders"
+  write_reports "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH"
+  surfaces_export_json "$STRESS_REPORT_DIR" || true
+  REPORTS_WRITTEN=1
+  print_summary "$STRESS_JSON_PATH" "$STRESS_JUNIT_PATH" "$PEAK_PODS"
+  exit 1
+fi
+
 preflight || setup_fail "preflight failed"
 setup_namespace || setup_fail "${CASE_FAIL_REASON:-setup_namespace failed}"
 
@@ -392,12 +509,22 @@ STRESS_WARMUP_OK=0
 if (( STRESS_WARMUP_OK == 0 )); then
   # Runs its own 420 s watchdog; reports itself as case setup_warmup.
   warmup_worker || true
+  fetch_cli
 fi
 
+# --only: one or more substrings of case ids, separated by commas.
+only_matches() {
+  [[ -z "$ONLY_FILTER" ]] && return 0
+  local part parts
+  IFS=, read -ra parts <<< "$ONLY_FILTER"
+  for part in "${parts[@]}"; do
+    [[ -n "$part" && "$1" == *"$part"* ]] && return 0
+  done
+  return 1
+}
+
 while IFS=$'\t' read -r cid desc; do
-  if [[ -n "$ONLY_FILTER" && "$cid" != *"$ONLY_FILTER"* ]]; then
-    continue
-  fi
+  only_matches "$cid" || continue
   check_total_timeout || break
   if [[ "$STRESS_WARMUP_OK" != "1" && "$STRESS_DRY_RUN" != "1" ]]; then
     case "$cid" in

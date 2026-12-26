@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::core::config::Config;
 use crate::core::job::open_state_db;
 
-use super::ledger::{load_all_snapshots, load_snapshot, upsert_snapshot};
-use super::model::{QuotaSnapshot, QuotaSource, WindowName};
+use super::ledger::{load_all_snapshots, upsert_snapshot};
+use super::model::{QuotaSnapshot, QuotaSource, QuotaWindow, WindowName};
 use super::pacing::evaluate_window;
 use super::providers::antigravity::{model_to_group, refresh_antigravity};
 use super::providers::claude::refresh_claude;
@@ -45,25 +45,6 @@ impl QuotaMode {
     }
 }
 
-/// Behaviour when the evaluated quota snapshot is older than `stale_after_secs`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OnStale {
-    #[default]
-    Allow,
-    Deny,
-}
-
-impl OnStale {
-    pub fn from_str_lossy(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "allow" => Some(Self::Allow),
-            "deny" => Some(Self::Deny),
-            _ => None,
-        }
-    }
-}
-
 /// Quota policy settings (from `[quota]` in config file and `KUBEADP_QUOTA_*` env).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuotaPolicyConfig {
@@ -77,7 +58,6 @@ pub struct QuotaPolicyConfig {
     pub account_key: String,
     pub min_refresh_interval_secs: u64,
     pub stale_after_secs: u64,
-    pub on_stale: OnStale,
     pub opencode_tap: bool,
     pub probe_opencode: bool,
 }
@@ -95,7 +75,6 @@ impl Default for QuotaPolicyConfig {
             account_key: "default".to_string(),
             min_refresh_interval_secs: 60,
             stale_after_secs: 21_600,
-            on_stale: OnStale::Allow,
             opencode_tap: true,
             probe_opencode: true,
         }
@@ -140,6 +119,22 @@ fn is_stale(fetched_at_str: &str, now: DateTime<Utc>, threshold_secs: u64) -> bo
     age < 0 || age as u64 > threshold_secs
 }
 
+/// Reports whether a snapshot is stale: older than `threshold_secs` or any of
+/// its windows has already passed its reset time.
+pub fn snapshot_is_stale(snap: &QuotaSnapshot, now: DateTime<Utc>, threshold_secs: u64) -> bool {
+    is_stale(&snap.fetched_at, now, threshold_secs)
+        || snap.windows.iter().any(|w| window_reset_passed(w, now))
+}
+
+/// Reports whether a window's reset time has already passed. A window past its
+/// reset is stale: its usage values no longer describe the current period.
+pub fn window_reset_passed(w: &QuotaWindow, now: DateTime<Utc>) -> bool {
+    !w.resets_at.is_empty()
+        && DateTime::parse_from_rfc3339(&w.resets_at)
+            .map(|rt| now > rt.with_timezone(&Utc))
+            .unwrap_or(false)
+}
+
 /// Pure evaluation of `snapshots` against `policy` at `now`.
 pub fn evaluate_snapshots(
     policy: &QuotaPolicyConfig,
@@ -182,8 +177,10 @@ pub fn evaluate_snapshots(
         snapshots.iter().filter(|s| s.engine == engine).collect()
     };
 
-    if relevant.is_empty()
-        || relevant
+    // An engine with no quota source (no windows at all) has no provider
+    // quota: there is nothing to read, so admission proceeds.
+    if !relevant.is_empty()
+        && relevant
             .iter()
             .all(|s| s.source == QuotaSource::None || s.windows.is_empty())
     {
@@ -200,22 +197,40 @@ pub fn evaluate_snapshots(
         };
     }
 
+    // No reading for this engine at all: the provider quota cannot be read.
+    // Unreadable means no start in Strict (the same rule as the operator);
+    // Audit and Warn allow with would_deny so the operator can hold the job.
+    if relevant.is_empty() {
+        return QuotaDecision {
+            mode: policy.mode,
+            allowed: policy.mode != QuotaMode::Strict,
+            would_deny: true,
+            reasons: vec![format!("no provider quota reading for {engine} yet")],
+            can_use_percent: 100.0,
+            stale: true,
+            refreshed,
+            engine: engine.to_string(),
+            decided_at,
+        };
+    }
+
     let mut reasons = Vec::new();
     let mut min_can_use = f64::INFINITY;
     let mut any_stale = false;
 
     for snap in &relevant {
         if is_stale(&snap.fetched_at, now, policy.stale_after_secs)
-            || snap.windows.iter().any(|w| {
-                !w.resets_at.is_empty()
-                    && DateTime::parse_from_rfc3339(&w.resets_at)
-                        .map(|rt| now > rt.with_timezone(&Utc))
-                        .unwrap_or(false)
-            })
+            || snap.windows.iter().any(|w| window_reset_passed(w, now))
         {
             any_stale = true;
         }
         for w in &snap.windows {
+            // A window whose reset time has already passed is stale: its usage
+            // values describe a finished period. Never use it for pacing or
+            // admission; the next refresh replaces it with the current period.
+            if window_reset_passed(w, now) {
+                continue;
+            }
             if !w.enforced {
                 continue;
             }
@@ -246,7 +261,8 @@ pub fn evaluate_snapshots(
         }
     }
 
-    if any_stale && policy.on_stale == OnStale::Deny {
+    // A stale snapshot is unreadable: it never admits a start in Strict.
+    if any_stale {
         reasons.push(format!(
             "quota snapshot for {engine} is stale (> {}s)",
             policy.stale_after_secs
@@ -329,7 +345,14 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
         match snapshot_from_ledger(&conn, engine, &policy.account_key, &policy.budgets, now) {
             Ok(snap) => {
                 refreshed = true;
-                let _ = upsert_snapshot(&conn, &snap, now_ts);
+                if let Err(e) = upsert_snapshot(&conn, &snap, now_ts) {
+                    tracing::warn!(
+                        component = "quota",
+                        error = %e,
+                        action = "degraded",
+                        "failed to persist quota snapshot"
+                    );
+                }
                 vec![snap]
             }
             Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
@@ -340,7 +363,14 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
                 Ok(snaps) => {
                     refreshed = true;
                     for s in &snaps {
-                        let _ = upsert_snapshot(&conn, s, now_ts);
+                        if let Err(e) = upsert_snapshot(&conn, s, now_ts) {
+                            tracing::warn!(
+                                component = "quota",
+                                error = %e,
+                                action = "degraded",
+                                "failed to persist quota snapshot"
+                            );
+                        }
                     }
                     snaps
                 }
@@ -349,7 +379,14 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
             "claude-code" => match refresh_claude(config, &policy.account_key) {
                 Ok(snap) => {
                     refreshed = true;
-                    let _ = upsert_snapshot(&conn, &snap, now_ts);
+                    if let Err(e) = upsert_snapshot(&conn, &snap, now_ts) {
+                        tracing::warn!(
+                            component = "quota",
+                            error = %e,
+                            action = "degraded",
+                            "failed to persist quota snapshot"
+                        );
+                    }
                     vec![snap]
                 }
                 Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
@@ -360,7 +397,14 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
                         Ok(snaps) => {
                             refreshed = true;
                             for s in &snaps {
-                                let _ = upsert_snapshot(&conn, s, now_ts);
+                                if let Err(e) = upsert_snapshot(&conn, s, now_ts) {
+                                    tracing::warn!(
+                                        component = "quota",
+                                        error = %e,
+                                        action = "degraded",
+                                        "failed to persist quota snapshot"
+                                    );
+                                }
                             }
                             snaps
                         }
@@ -374,7 +418,14 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
                 match snapshot_from_ledger(&conn, engine, &policy.account_key, &policy.budgets, now)
                 {
                     Ok(snap) => {
-                        let _ = upsert_snapshot(&conn, &snap, now_ts);
+                        if let Err(e) = upsert_snapshot(&conn, &snap, now_ts) {
+                            tracing::warn!(
+                                component = "quota",
+                                error = %e,
+                                action = "degraded",
+                                "failed to persist quota snapshot"
+                            );
+                        }
                         vec![snap]
                     }
                     Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
@@ -385,9 +436,6 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
         cached.into_iter().map(|(s, _)| s).collect()
     };
 
-    // Also include single-key lookup if needed
-    let _ = load_snapshot(&conn, engine, &policy.account_key);
-
     let decision = evaluate_snapshots(policy, engine, model, &snapshots, refreshed, now);
     push_decision(&decision);
     decision
@@ -396,7 +444,7 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::quota::model::{ProviderStatus, QuotaVia, QuotaWindow};
+    use crate::core::quota::model::{ProviderStatus, QuotaVia};
 
     fn dt(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
@@ -465,9 +513,8 @@ mod tests {
         );
         assert!(d_warn.allowed && d_warn.would_deny);
 
-        // Stale + on_stale=deny in strict mode denies
+        // A stale snapshot is unreadable and denies in strict mode
         p.mode = QuotaMode::Strict;
-        p.on_stale = OnStale::Deny;
         let d_stale = evaluate_snapshots(
             &p,
             "claude-code",
@@ -477,5 +524,217 @@ mod tests {
             now,
         );
         assert!(d_stale.stale && !d_stale.allowed && d_stale.would_deny);
+    }
+
+    #[test]
+    fn no_reading_for_engine_is_unreadable() {
+        let now = dt("2026-12-22T12:00:00Z");
+        let strict = QuotaPolicyConfig {
+            mode: QuotaMode::Strict,
+            ..QuotaPolicyConfig::default()
+        };
+        // No snapshot for the engine at all: the provider quota cannot be
+        // read, so Strict must not start.
+        let d_strict = evaluate_snapshots(&strict, "claude-code", None, &[], false, now);
+        assert!(
+            d_strict.stale && !d_strict.allowed && d_strict.would_deny,
+            "Strict must not start on an unreadable quota (dec={d_strict:?})"
+        );
+        assert!(
+            d_strict
+                .reasons
+                .iter()
+                .any(|r| r.contains("no provider quota reading")),
+            "the reason must name the missing reading (dec={d_strict:?})"
+        );
+
+        let warn = QuotaPolicyConfig {
+            mode: QuotaMode::Warn,
+            ..QuotaPolicyConfig::default()
+        };
+        let d_warn = evaluate_snapshots(&warn, "claude-code", None, &[], false, now);
+        assert!(d_warn.allowed && d_warn.would_deny && d_warn.stale);
+    }
+
+    #[test]
+    fn engine_without_provider_quota_is_not_unreadable() {
+        // A snapshot without windows: the engine has no quota source. That is
+        // not an unreadable quota, so admission proceeds in every mode, even
+        // on an old snapshot.
+        let now = dt("2026-12-22T12:00:00Z");
+        let snap = QuotaSnapshot {
+            engine: "claude-code".to_string(),
+            account_key: "default".to_string(),
+            source: QuotaSource::None,
+            via: QuotaVia::Probe,
+            fetched_at: "2026-12-19T00:00:00Z".to_string(),
+            windows: Vec::new(),
+            provider: None,
+            note: None,
+        };
+        for mode in [QuotaMode::Audit, QuotaMode::Warn, QuotaMode::Strict] {
+            let p = QuotaPolicyConfig {
+                mode,
+                ..QuotaPolicyConfig::default()
+            };
+            let d = evaluate_snapshots(
+                &p,
+                "claude-code",
+                None,
+                std::slice::from_ref(&snap),
+                false,
+                now,
+            );
+            assert!(
+                d.allowed && !d.would_deny && !d.stale,
+                "mode {mode:?} must allow an engine without provider quota (dec={d:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn window_reset_passed_detects_expired_windows() {
+        let now = dt("2026-12-22T12:00:00Z");
+        let mut w = QuotaWindow {
+            name: WindowName::Weekly,
+            group: "account".to_string(),
+            used_percent: 73.0,
+            remaining_percent: 27.0,
+            resets_at: "2026-12-19T00:00:00Z".to_string(),
+            provider_status: ProviderStatus::Allowed,
+            enforced: true,
+        };
+        assert!(window_reset_passed(&w, now));
+        w.resets_at = "2026-12-26T00:00:00Z".to_string();
+        assert!(!window_reset_passed(&w, now));
+        w.resets_at = String::new();
+        assert!(!window_reset_passed(&w, now));
+        w.resets_at = "not-a-time".to_string();
+        assert!(!window_reset_passed(&w, now));
+    }
+
+    #[test]
+    fn expired_window_is_stale_and_never_used_for_pacing_or_admission() {
+        // Weekly window whose reset time passed: even a nearly exhausted
+        // remaining percentage from the finished period must neither violate
+        // nor pace; the decision is only marked stale.
+        let now = dt("2026-12-22T12:00:00Z");
+        let p = QuotaPolicyConfig {
+            mode: QuotaMode::Strict,
+            weekly_pacing: true,
+            ..Default::default()
+        };
+        let snap = QuotaSnapshot {
+            engine: "antigravity".to_string(),
+            account_key: "default".to_string(),
+            source: QuotaSource::Native,
+            via: QuotaVia::Probe,
+            fetched_at: "2026-12-19T00:00:00Z".to_string(),
+            windows: vec![
+                QuotaWindow {
+                    name: WindowName::Weekly,
+                    group: "Gemini Models".to_string(),
+                    used_percent: 73.0,
+                    remaining_percent: 27.0,
+                    resets_at: "2026-12-19T00:00:00Z".to_string(),
+                    provider_status: ProviderStatus::Allowed,
+                    enforced: true,
+                },
+                QuotaWindow {
+                    name: WindowName::FiveHour,
+                    group: "Gemini Models".to_string(),
+                    used_percent: 50.0,
+                    remaining_percent: 50.0,
+                    resets_at: "2026-12-22T15:00:00Z".to_string(),
+                    provider_status: ProviderStatus::Allowed,
+                    enforced: true,
+                },
+            ],
+            provider: None,
+            note: None,
+        };
+        let d = evaluate_snapshots(&p, "antigravity", None, &[snap], false, now);
+        assert!(d.stale, "snapshot with a passed reset must be stale");
+        // A stale snapshot never admits a start in strict mode (the same
+        // rule as the operator): a fresh reading is required first.
+        assert!(
+            d.would_deny && !d.allowed,
+            "a stale snapshot must not start in strict: {:?}",
+            d.reasons
+        );
+        // The expired weekly window's old numbers are still never used for
+        // pacing or admission: no reason names a pacing or minimum violation.
+        for r in &d.reasons {
+            assert!(
+                !r.contains("pace") && !r.contains("minimum"),
+                "the expired window must not be evaluated: {:?}",
+                d.reasons
+            );
+        }
+        // The live five-hour window (fresh, 50% remaining) still evaluates.
+        assert!((d.can_use_percent - 50.0).abs() < 0.01);
+
+        // A current (not yet reset) window that is exhausted still violates.
+        let snap2 = QuotaSnapshot {
+            engine: "antigravity".to_string(),
+            account_key: "default".to_string(),
+            source: QuotaSource::Native,
+            via: QuotaVia::Probe,
+            fetched_at: "2026-12-22T11:00:00Z".to_string(),
+            windows: vec![QuotaWindow {
+                name: WindowName::FiveHour,
+                group: "Gemini Models".to_string(),
+                used_percent: 95.0,
+                remaining_percent: 5.0,
+                resets_at: "2026-12-22T15:00:00Z".to_string(),
+                provider_status: ProviderStatus::Allowed,
+                enforced: true,
+            }],
+            provider: None,
+            note: None,
+        };
+        let d_live = evaluate_snapshots(&p, "antigravity", None, &[snap2], false, now);
+        assert!(
+            d_live.would_deny && d_live.reasons.iter().any(|r| r.contains("FiveHour")),
+            "current window exhaustion must still be reported"
+        );
+
+        // A stale snapshot is unreadable and still denies in strict mode.
+        let snap3 = QuotaSnapshot {
+            engine: "antigravity".to_string(),
+            account_key: "default".to_string(),
+            source: QuotaSource::Native,
+            via: QuotaVia::Probe,
+            fetched_at: "2026-12-19T00:00:00Z".to_string(),
+            windows: vec![QuotaWindow {
+                name: WindowName::Weekly,
+                group: "Gemini Models".to_string(),
+                used_percent: 73.0,
+                remaining_percent: 27.0,
+                resets_at: "2026-12-19T00:00:00Z".to_string(),
+                provider_status: ProviderStatus::Allowed,
+                enforced: true,
+            }],
+            provider: None,
+            note: None,
+        };
+        let d_deny = evaluate_snapshots(&p, "antigravity", None, &[snap3], false, now);
+        assert!(d_deny.stale && d_deny.would_deny && !d_deny.allowed);
+    }
+
+    #[test]
+    fn snapshot_is_stale_matches_policy_criteria() {
+        let now = dt("2026-12-22T12:00:00Z");
+        let live_reset = "2026-12-23T00:00:00Z";
+        let mut fresh = sample_snap("antigravity", 50.0, "2026-12-22T11:00:00Z");
+        fresh.windows[0].resets_at = live_reset.to_string();
+        assert!(!snapshot_is_stale(&fresh, now, 21_600));
+        let mut old = sample_snap("antigravity", 50.0, "2026-12-19T00:00:00Z");
+        old.windows[0].resets_at = live_reset.to_string();
+        assert!(snapshot_is_stale(&old, now, 21_600));
+        // Fresh fetch, but the only window already reset.
+        let mut expired = sample_snap("antigravity", 50.0, "2026-12-22T11:00:00Z");
+        expired.windows[0].resets_at = "2026-12-22T10:00:00Z".to_string();
+        assert!(snapshot_is_stale(&expired, now, 21_600));
     }
 }

@@ -52,7 +52,7 @@ func projectToResponse(p *kubeadpv1alpha1.Project) types.ProjectResponse {
 	for _, r := range p.Spec.Repos {
 		repos = append(repos, types.ProjectRepoResponse{
 			Name:          r.Name,
-			URL:           r.Git.Repository,
+			URL:           redactAddress(r.Git.Repository),
 			DefaultBranch: r.Git.Ref,
 		})
 	}
@@ -81,10 +81,12 @@ func projectToResponse(p *kubeadpv1alpha1.Project) types.ProjectResponse {
 	resp := types.ProjectResponse{
 		Name:          p.Name,
 		Namespace:     p.Namespace,
+		Generation:    p.Generation,
 		DisplayName:   p.Spec.DisplayName,
 		Description:   p.Spec.Description,
 		Repos:         repos,
 		Agents:        agents,
+		Contexts:      projectContextsFor(p),
 		Valid:         meta.IsStatusConditionTrue(p.Status.Conditions, "Valid"),
 		Spec:          p.Spec.DeepCopy(),
 		Secrets:       secrets,
@@ -98,6 +100,48 @@ func projectToResponse(p *kubeadpv1alpha1.Project) types.ProjectResponse {
 	return resp
 }
 
+// projectContextsFor returns the unified contexts of a project (its Git
+// repositories, its contexts and its skills) with stable ids. It is the single
+// rule shared by the listed contexts and the content endpoint.
+func projectContextsFor(p *kubeadpv1alpha1.Project) []types.ContextItem {
+	return assignContextIds(contextsToItems(projectContexts(p)))
+}
+
+// GetContext handles GET /api/v1/namespaces/{namespace}/projects/{name}/contexts/{context}.
+// It returns the content of one of the project's unified contexts, addressed by
+// its stable id: a Text context returns its text, a ConfigMap context returns its
+// files, and a Git or Skill context returns its redacted source. The ConfigMap is
+// read as the caller, so a caller without rights gets a 403.
+func (h *ProjectHandler) GetContext(w http.ResponseWriter, r *http.Request) {
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	id := chi.URLParam(r, "context")
+	k8sClient := clientFromContext(r.Context(), h.defaultClient)
+
+	var proj kubeadpv1alpha1.Project
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: ns, Name: name}, &proj); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("Project %q not found", name))
+			return
+		}
+		writeK8sError(w, "Failed to get Project", err)
+		return
+	}
+
+	found := findContextByID(projectContextsFor(&proj), id)
+	if found == nil {
+		writeError(w, http.StatusNotFound, "ContextNotFound", "context not found on the project")
+		return
+	}
+
+	resp, err := resolveContextContent(r.Context(), k8sClient, ns, *found)
+	if err != nil {
+		writeK8sError(w, "Failed to read context content", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // List handles GET /api/v1/namespaces/{namespace}/projects.
 func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
@@ -105,7 +149,7 @@ func (h *ProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	var list kubeadpv1alpha1.ProjectList
 	if err := k8sClient.List(r.Context(), &list, client.InNamespace(ns)); err != nil {
-		writeError(w, http.StatusInternalServerError, "list_failed", err.Error())
+		writeK8sError(w, "Failed to list projects", err)
 		return
 	}
 
@@ -129,7 +173,7 @@ func (h *ProjectHandler) Get(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("Project %q not found", name))
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "get_failed", err.Error())
+		writeK8sError(w, "Failed to get Project", err)
 		return
 	}
 
@@ -149,7 +193,7 @@ func (h *ProjectHandler) Branches(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("Project %q not found", name))
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "get_failed", err.Error())
+		writeK8sError(w, "Failed to get Project", err)
 		return
 	}
 
@@ -228,7 +272,7 @@ func (h *ProjectHandler) findReadyWorkerAgent(ctx context.Context, k8sClient cli
 }
 
 func isReadyWorkerAgent(agent *kubeadpv1alpha1.Agent) bool {
-	if agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
+	if !agent.HostsJobs() {
 		return false
 	}
 	return agent.Status.Ready && agent.Status.URL != ""
@@ -238,17 +282,9 @@ func isReadyWorkerAgent(agent *kubeadpv1alpha1.Agent) bool {
 func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
 	var req struct {
-		Name            string                                  `json:"name"`
-		DisplayName     string                                  `json:"displayName,omitempty"`
-		Description     string                                  `json:"description,omitempty"`
-		Repos           []kubeadpv1alpha1.ProjectRepo           `json:"repos,omitempty"`
-		Contexts        []kubeadpv1alpha1.ContextItem           `json:"contexts,omitempty"`
-		Skills          []kubeadpv1alpha1.SkillSource           `json:"skills,omitempty"`
-		Plugins         []kubeadpv1alpha1.PluginSpec            `json:"plugins,omitempty"`
-		Credentials     []kubeadpv1alpha1.Credential            `json:"credentials,omitempty"`
-		ExternalSecrets []kubeadpv1alpha1.ProjectExternalSecret `json:"externalSecrets,omitempty"`
-		Hindsight       *kubeadpv1alpha1.ProjectHindsight       `json:"hindsight,omitempty"`
-		Spec            *kubeadpv1alpha1.ProjectSpec            `json:"spec,omitempty"`
+		Name string `json:"name"`
+		kubeadpv1alpha1.ProjectSpec
+		Spec *kubeadpv1alpha1.ProjectSpec `json:"spec,omitempty"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -259,46 +295,9 @@ func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "name is required")
 		return
 	}
-	spec := kubeadpv1alpha1.ProjectSpec{
-		DisplayName:     req.DisplayName,
-		Description:     req.Description,
-		Repos:           req.Repos,
-		Contexts:        req.Contexts,
-		Skills:          req.Skills,
-		Plugins:         req.Plugins,
-		Credentials:     req.Credentials,
-		ExternalSecrets: req.ExternalSecrets,
-		Hindsight:       req.Hindsight,
-	}
+	spec := req.ProjectSpec
 	if req.Spec != nil {
 		spec = *req.Spec
-		if req.DisplayName != "" {
-			spec.DisplayName = req.DisplayName
-		}
-		if req.Description != "" {
-			spec.Description = req.Description
-		}
-		if len(req.Repos) > 0 {
-			spec.Repos = req.Repos
-		}
-		if len(req.Contexts) > 0 {
-			spec.Contexts = req.Contexts
-		}
-		if len(req.Skills) > 0 {
-			spec.Skills = req.Skills
-		}
-		if len(req.Plugins) > 0 {
-			spec.Plugins = req.Plugins
-		}
-		if len(req.Credentials) > 0 {
-			spec.Credentials = req.Credentials
-		}
-		if len(req.ExternalSecrets) > 0 {
-			spec.ExternalSecrets = req.ExternalSecrets
-		}
-		if req.Hindsight != nil {
-			spec.Hindsight = req.Hindsight
-		}
 	}
 	proj := &kubeadpv1alpha1.Project{
 		ObjectMeta: metav1.ObjectMeta{
@@ -331,12 +330,21 @@ func (h *ProjectHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeK8sError(w, "Project not found", err)
 		return
 	}
-	proj.Spec = spec
-	if err := k8sClient.Update(r.Context(), &proj); err != nil {
+	if err := updateSpec(r.Context(), k8sClient, &proj, func() { proj.Spec = spec }); err != nil {
 		writeK8sError(w, "Failed to update project", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, projectToResponse(&proj))
+}
+
+// Patch handles PATCH /api/v1/namespaces/{namespace}/projects/{name}. It changes
+// the fields of the Project spec that the request names and leaves the rest as is.
+func (h *ProjectHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	proj, ok := patchSpec[kubeadpv1alpha1.Project](w, r, clientFromContext(r.Context(), h.defaultClient), "Project")
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, projectToResponse(proj))
 }
 
 // Delete handles DELETE /api/v1/namespaces/{namespace}/projects/{name}.
@@ -358,21 +366,6 @@ func (h *ProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			if ref.Name == name {
 				referencing = append(referencing, "agent/"+agents.Items[i].Name)
 				break
-			}
-		}
-	}
-	var teams kubeadpv1alpha1.TeamList
-	if err := k8sClient.List(ctx, &teams, client.InNamespace(ns)); err != nil {
-		writeK8sError(w, "Failed to check project references", err)
-		return
-	}
-	for i := range teams.Items {
-		if teams.Items[i].Spec.Defaults != nil {
-			for _, p := range teams.Items[i].Spec.Defaults.Projects {
-				if p == name {
-					referencing = append(referencing, "team/"+teams.Items[i].Name)
-					break
-				}
 			}
 		}
 	}

@@ -38,53 +38,129 @@ type JobLiveness struct {
 	HasBusyChild *bool `json:"busy_child,omitempty"`
 	// ChildCount is the number of live descendant processes observed, when known.
 	ChildCount *int32 `json:"child_count,omitempty"`
+	// Compacting is true while the worker compacts the conversation before a
+	// retry starts. The job has no process of its own then.
+	Compacting bool `json:"compacting,omitempty"`
+}
+
+// JobContexts are files and repositories the worker writes into the worktree of a job before its
+// engine starts. Paths are relative to the worktree.
+type JobContexts struct {
+	Files        []ContextFile       `json:"files,omitempty"`
+	Repositories []ContextRepository `json:"repositories,omitempty"`
+	URLs         []ContextURL        `json:"urls,omitempty"`
+}
+
+// ContextFile is a file with the given content.
+type ContextFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Mode    *int32 `json:"mode,omitempty"`
+}
+
+// ContextRepository is the content of a Git repository, or of one path of it.
+type ContextRepository struct {
+	Path         string `json:"path"`
+	URL          string `json:"url"`
+	GitRef       string `json:"git_ref,omitempty"`
+	Subpath      string `json:"subpath,omitempty"`
+	Submodules   bool   `json:"submodules,omitempty"`
+	Authenticate bool   `json:"authenticate,omitempty"`
+}
+
+// ContextURL is a file downloaded over HTTP.
+type ContextURL struct {
+	Path           string            `json:"path"`
+	URL            string            `json:"url"`
+	Headers        map[string]string `json:"headers,omitempty"`
+	Insecure       bool              `json:"insecure,omitempty"`
+	TimeoutSeconds *int32            `json:"timeout_seconds,omitempty"`
+	Mode           *int32            `json:"mode,omitempty"`
+}
+
+// Paths lists the paths of all contexts.
+func (c *JobContexts) Paths() []string {
+	var paths []string
+	for _, f := range c.Files {
+		paths = append(paths, f.Path)
+	}
+	for _, r := range c.Repositories {
+		paths = append(paths, r.Path)
+	}
+	for _, u := range c.URLs {
+		paths = append(paths, u.Path)
+	}
+	return paths
 }
 
 // StartRequest is the request body for POST /api/v1/jobs.
 type StartRequest struct {
-	Project          string   `json:"project"`
-	Prompt           string   `json:"prompt"`
-	IdempotencyKey   string   `json:"idempotency_key,omitempty"`
-	GitRef           string   `json:"git_ref,omitempty"`
-	Model            string   `json:"model,omitempty"`
-	Effort           string   `json:"effort,omitempty"`
-	Sandbox          bool     `json:"sandbox,omitempty"`
-	AddDirs          []string `json:"add_dirs,omitempty"`
-	Plan             bool     `json:"plan,omitempty"`
-	PrintTimeout     string   `json:"print_timeout,omitempty"`
-	Hindsight        string   `json:"hindsight,omitempty"`
-	HindsightBank    string   `json:"hindsight_bank,omitempty"`
-	HindsightQuery   string   `json:"hindsight_query,omitempty"`
-	Proxy            string   `json:"proxy,omitempty"`
-	FromWorktree     string   `json:"from_worktree,omitempty"`
-	FromPatchContent string   `json:"from_patch_content,omitempty"`
-	MaxRuntime       string   `json:"max_runtime,omitempty"`
-	Engine           string   `json:"engine,omitempty"`
+	Project        string   `json:"project"`
+	Prompt         string   `json:"prompt"`
+	IdempotencyKey string   `json:"idempotency_key,omitempty"`
+	GitRef         string   `json:"git_ref,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	Effort         string   `json:"effort,omitempty"`
+	Sandbox        bool     `json:"sandbox,omitempty"`
+	AddDirs        []string `json:"add_dirs,omitempty"`
+	Plan           bool     `json:"plan,omitempty"`
+	PrintTimeout   string   `json:"print_timeout,omitempty"`
+	Hindsight      string   `json:"hindsight,omitempty"`
+	HindsightBank  string   `json:"hindsight_bank,omitempty"`
+	HindsightQuery string   `json:"hindsight_query,omitempty"`
+	Proxy          string   `json:"proxy,omitempty"`
+	FromWorktree   string   `json:"from_worktree,omitempty"`
+	// ReviewOf names a worker job id whose diff this job reviews read-only.
+	ReviewOf         string `json:"review_of,omitempty"`
+	FromPatchContent string `json:"from_patch_content,omitempty"`
+	MaxRuntime       string `json:"max_runtime,omitempty"`
+	Engine           string `json:"engine,omitempty"`
+
+	// CompactBeforeRetry, when set, overrides the compaction rule of the Agent
+	// for this Job: it compacts the conversation before the Job is continued
+	// with a retry. Nil means the Job does not override (follow the Agent).
+	CompactBeforeRetry *bool `json:"compact_before_retry,omitempty"`
+
+	HindsightTurnSync *bool        `json:"hindsight_turn_sync,omitempty"`
+	Contexts          *JobContexts `json:"contexts,omitempty"`
+	// Access carries the run's own Kubernetes API token when the Job CR has
+	// spec.access and access was granted. Nil for runs without access.
+	Access *AccessTokenSpec `json:"access,omitempty"`
+	// Credentials carries the run's resolved per-run credentials (project + job).
+	// Nil when the run has no per-run credentials.
+	Credentials *RunCredsPayload `json:"credentials,omitempty"`
 }
 
 // Job represents the job record returned by Start, Get, and List.
 type Job struct {
-	JobID          string          `json:"job_id"`
-	Status         string          `json:"status"`
-	Project        string          `json:"project,omitempty"`
-	Prompt         string          `json:"prompt,omitempty"`
-	Engine         string          `json:"engine,omitempty"`
-	Model          string          `json:"model,omitempty"`
-	Branch         string          `json:"branch,omitempty"`
-	Worktree       string          `json:"worktree_path,omitempty"`
-	ConversationID string          `json:"conversation_id,omitempty"`
-	CreatedAt      string          `json:"created_at,omitempty"`
-	StartedAt      string          `json:"started_at,omitempty"`
-	CompletedAt    string          `json:"completed_at,omitempty"`
-	FinishedAt     string          `json:"finished_at,omitempty"`
-	ElapsedSeconds int64           `json:"elapsed_seconds,omitempty"`
-	Commit         string          `json:"commit,omitempty"`
-	Commits        []string        `json:"commits,omitempty"`
-	ExitCode       *int            `json:"exit_code,omitempty"`
-	Error          string          `json:"error,omitempty"`
-	Origin         string          `json:"origin,omitempty"`
-	Live           *JobLiveness    `json:"live,omitempty"`
-	Raw            json.RawMessage `json:"-"`
+	JobID          string   `json:"job_id"`
+	Status         string   `json:"status"`
+	Project        string   `json:"project,omitempty"`
+	Prompt         string   `json:"prompt,omitempty"`
+	Engine         string   `json:"engine,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	Branch         string   `json:"branch,omitempty"`
+	Worktree       string   `json:"worktree_path,omitempty"`
+	ConversationID string   `json:"conversation_id,omitempty"`
+	CreatedAt      string   `json:"created_at,omitempty"`
+	StartedAt      string   `json:"started_at,omitempty"`
+	CompletedAt    string   `json:"completed_at,omitempty"`
+	FinishedAt     string   `json:"finished_at,omitempty"`
+	ElapsedSeconds int64    `json:"elapsed_seconds,omitempty"`
+	Commit         string   `json:"commit,omitempty"`
+	Commits        []string `json:"commits,omitempty"`
+	ExitCode       *int     `json:"exit_code,omitempty"`
+	Error          string   `json:"error,omitempty"`
+	Origin         string   `json:"origin,omitempty"`
+	// IdempotencyKey is the idempotency key the worker persisted when the job
+	// was started. The controller sets it to the UID of the Job CR that
+	// submitted the job, so a worker job can be matched back to its Job CR
+	// even before status.jobId has been written.
+	IdempotencyKey  string          `json:"idempotency_key,omitempty"`
+	Reason          string          `json:"reason,omitempty"`
+	Live            *JobLiveness    `json:"live,omitempty"`
+	HindsightMemory map[string]any  `json:"hindsight_memory,omitempty"`
+	Raw             json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON implements custom unmarshaling to handle { "job": { ... } } or flat { "job_id": ... }
@@ -92,47 +168,53 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 	j.Raw = append(j.Raw[:0], b...)
 	var wrapper struct {
 		Job *struct {
-			JobID          string       `json:"job_id"`
-			Status         string       `json:"status"`
-			Project        string       `json:"project"`
-			Prompt         string       `json:"prompt"`
-			Engine         string       `json:"engine"`
-			Model          string       `json:"model"`
-			Branch         string       `json:"branch"`
-			Worktree       string       `json:"worktree_path"`
-			ConversationID string       `json:"conversation_id"`
-			CreatedAt      string       `json:"created_at"`
-			StartedAt      string       `json:"started_at"`
-			CompletedAt    string       `json:"completed_at"`
-			FinishedAt     string       `json:"finished_at"`
-			ElapsedSeconds int64        `json:"elapsed_seconds"`
-			Commit         string       `json:"commit"`
-			Commits        []string     `json:"commits"`
-			ExitCode       *int         `json:"exit_code"`
-			Error          string       `json:"error"`
-			Origin         string       `json:"origin"`
-			Live           *JobLiveness `json:"live"`
+			JobID           string         `json:"job_id"`
+			Status          string         `json:"status"`
+			Project         string         `json:"project"`
+			Prompt          string         `json:"prompt"`
+			Engine          string         `json:"engine"`
+			Model           string         `json:"model"`
+			Branch          string         `json:"branch"`
+			Worktree        string         `json:"worktree_path"`
+			ConversationID  string         `json:"conversation_id"`
+			CreatedAt       string         `json:"created_at"`
+			StartedAt       string         `json:"started_at"`
+			CompletedAt     string         `json:"completed_at"`
+			FinishedAt      string         `json:"finished_at"`
+			ElapsedSeconds  int64          `json:"elapsed_seconds"`
+			Commit          string         `json:"commit"`
+			Commits         []string       `json:"commits"`
+			ExitCode        *int           `json:"exit_code"`
+			Error           string         `json:"error"`
+			Origin          string         `json:"origin"`
+			IdempotencyKey  string         `json:"idempotency_key"`
+			Reason          string         `json:"reason"`
+			Live            *JobLiveness   `json:"live"`
+			HindsightMemory map[string]any `json:"hindsight_memory"`
 		} `json:"job"`
-		JobID          string       `json:"job_id"`
-		Status         string       `json:"status"`
-		Project        string       `json:"project"`
-		Prompt         string       `json:"prompt"`
-		Engine         string       `json:"engine"`
-		Model          string       `json:"model"`
-		Branch         string       `json:"branch"`
-		Worktree       string       `json:"worktree_path"`
-		ConversationID string       `json:"conversation_id"`
-		CreatedAt      string       `json:"created_at"`
-		StartedAt      string       `json:"started_at"`
-		CompletedAt    string       `json:"completed_at"`
-		FinishedAt     string       `json:"finished_at"`
-		ElapsedSeconds int64        `json:"elapsed_seconds"`
-		Commit         string       `json:"commit"`
-		Commits        []string     `json:"commits"`
-		ExitCode       *int         `json:"exit_code"`
-		Error          string       `json:"error"`
-		Origin         string       `json:"origin"`
-		Live           *JobLiveness `json:"live"`
+		JobID           string         `json:"job_id"`
+		Status          string         `json:"status"`
+		Project         string         `json:"project"`
+		Prompt          string         `json:"prompt"`
+		Engine          string         `json:"engine"`
+		Model           string         `json:"model"`
+		Branch          string         `json:"branch"`
+		Worktree        string         `json:"worktree_path"`
+		ConversationID  string         `json:"conversation_id"`
+		CreatedAt       string         `json:"created_at"`
+		StartedAt       string         `json:"started_at"`
+		CompletedAt     string         `json:"completed_at"`
+		FinishedAt      string         `json:"finished_at"`
+		ElapsedSeconds  int64          `json:"elapsed_seconds"`
+		Commit          string         `json:"commit"`
+		Commits         []string       `json:"commits"`
+		ExitCode        *int           `json:"exit_code"`
+		Error           string         `json:"error"`
+		Origin          string         `json:"origin"`
+		IdempotencyKey  string         `json:"idempotency_key"`
+		Reason          string         `json:"reason"`
+		Live            *JobLiveness   `json:"live"`
+		HindsightMemory map[string]any `json:"hindsight_memory"`
 	}
 	if err := json.Unmarshal(b, &wrapper); err != nil {
 		return j.unmarshalTolerant(b)
@@ -157,7 +239,10 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.ExitCode = wrapper.Job.ExitCode
 		j.Error = wrapper.Job.Error
 		j.Origin = wrapper.Job.Origin
+		j.IdempotencyKey = wrapper.Job.IdempotencyKey
+		j.Reason = wrapper.Job.Reason
 		j.Live = wrapper.Job.Live
+		j.HindsightMemory = wrapper.Job.HindsightMemory
 	} else {
 		j.JobID = wrapper.JobID
 		j.Status = wrapper.Status
@@ -178,7 +263,10 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.ExitCode = wrapper.ExitCode
 		j.Error = wrapper.Error
 		j.Origin = wrapper.Origin
+		j.IdempotencyKey = wrapper.IdempotencyKey
+		j.Reason = wrapper.Reason
 		j.Live = wrapper.Live
+		j.HindsightMemory = wrapper.HindsightMemory
 	}
 	return nil
 }
@@ -231,6 +319,9 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 	}
 	decodeField("error", &j.Error)
 	decodeField("origin", &j.Origin)
+	decodeField("idempotency_key", &j.IdempotencyKey)
+	decodeField("reason", &j.Reason)
+	decodeField("hindsight_memory", &j.HindsightMemory)
 	if rawLive, ok := top["live"]; ok && len(rawLive) > 0 && string(rawLive) != "null" {
 		var liveObj map[string]json.RawMessage
 		if err := json.Unmarshal(rawLive, &liveObj); err != nil {
@@ -263,6 +354,11 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 				if err := json.Unmarshal(r, &v); err == nil {
 					l.HasBusyChild = &v
 				} else {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			if r, ok := liveObj["compacting"]; ok && len(r) > 0 && string(r) != "null" {
+				if err := json.Unmarshal(r, &l.Compacting); err != nil {
 					TolerantDecodeFallbacks.Add(1)
 				}
 			}
@@ -402,15 +498,50 @@ func (c *Client) Result(ctx context.Context, jobID string) (*JobResult, error) {
 
 // Log reads log bytes starting from offset. Returns the log text and the next offset from Agent-Run-Log-Offset.
 func (c *Client) Log(ctx context.Context, jobID string, offset uint64) (string, uint64, error) {
+	text, next, _, err := c.LogPlanePortion(ctx, jobID, offset, "", 0)
+	return text, next, err
+}
+
+// DefaultLogLimit is the default byte budget of a single log read when the
+// caller does not specify one.
+const DefaultLogLimit = 256 * 1024
+
+// MaxLogLimit is the largest byte budget a single log read may request.
+const MaxLogLimit = 4 * 1024 * 1024
+
+// LogPortion reads up to `limit` bytes of job log starting from offset, cut at
+// a full line, and reports whether more of the log remains. A limit of 0 keeps
+// the worker's whole-rest behaviour.
+func (c *Client) LogPortion(ctx context.Context, jobID string, offset uint64, limit uint64) (text string, nextOffset uint64, hasMore bool, err error) {
+	return c.LogPlanePortion(ctx, jobID, offset, "", limit)
+}
+
+// LogPlane reads log bytes for a job filtered to a log plane ("" = worker
+// default, "data", "control", or "all"), starting from offset. Returns the log
+// text and the next offset from Agent-Run-Log-Offset.
+func (c *Client) LogPlane(ctx context.Context, jobID string, offset uint64, plane string) (string, uint64, error) {
+	text, next, _, err := c.LogPlanePortion(ctx, jobID, offset, plane, 0)
+	return text, next, err
+}
+
+// LogPlanePortion is LogPlane bounded to `limit` bytes (0 = whole rest). It
+// also reports whether more of the log remains past the returned portion.
+func (c *Client) LogPlanePortion(ctx context.Context, jobID string, offset uint64, plane string, limit uint64) (string, uint64, bool, error) {
 	path := fmt.Sprintf("/api/v1/jobs/%s/log", url.PathEscape(jobID))
 	q := make(url.Values)
 	if offset > 0 {
 		q.Set("offset", strconv.FormatUint(offset, 10))
 	}
+	if plane != "" {
+		q.Set("plane", plane)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.FormatUint(limit, 10))
+	}
 
 	resp, body, err := c.doRaw(ctx, http.MethodGet, path, q, nil, nil)
 	if err != nil {
-		return "", 0, err
+		return "", 0, false, err
 	}
 
 	nextOffset := offset
@@ -422,7 +553,34 @@ func (c *Client) Log(ctx context.Context, jobID string, offset uint64) (string, 
 		nextOffset = offset + uint64(len(body))
 	}
 
-	return string(body), nextOffset, nil
+	hasMore := resp.Header.Get("Agent-Run-Log-Has-More") == "true"
+	return string(body), nextOffset, hasMore, nil
+}
+
+// Transcript returns the typed entries of the engine session (the "data" log
+// plane) from offset on, as the worker wrote them, and the next offset.
+func (c *Client) Transcript(ctx context.Context, jobID string, offset uint64) (json.RawMessage, uint64, error) {
+	entries, next, _, err := c.TranscriptPortion(ctx, jobID, offset, 0)
+	return entries, next, err
+}
+
+// TranscriptPortion is Transcript bounded to `limit` bytes (0 = whole rest). It
+// also reports whether more of the transcript remains past the returned portion.
+func (c *Client) TranscriptPortion(ctx context.Context, jobID string, offset uint64, limit uint64) (json.RawMessage, uint64, bool, error) {
+	path := fmt.Sprintf("/api/v1/jobs/%s/log", url.PathEscape(jobID))
+	q := url.Values{"plane": {"data"}, "format": {"json"}, "offset": {strconv.FormatUint(offset, 10)}}
+	if limit > 0 {
+		q.Set("limit", strconv.FormatUint(limit, 10))
+	}
+	var res struct {
+		Entries json.RawMessage `json:"entries"`
+		Offset  uint64          `json:"offset"`
+		HasMore bool            `json:"has_more"`
+	}
+	if _, err := c.do(ctx, http.MethodGet, path, q, nil, &res); err != nil {
+		return nil, 0, false, err
+	}
+	return res.Entries, res.Offset, res.HasMore, nil
 }
 
 // Events opens an SSE connection streaming events for the job.
@@ -537,10 +695,22 @@ func (c *Client) Kill(ctx context.Context, jobID string) error {
 
 // RetryOptions carries the optional fields of a retry request.
 type RetryOptions struct {
+	// Model replaces the model of the job. Empty keeps it.
+	Model string
 	// Hindsight toggles hindsight for the retry (on|off).
 	Hindsight string
 	// HindsightQuery is a hindsight search query for the retry.
 	HindsightQuery string
+	// HindsightTurnSync stores the turns of the retry as they end. Nil keeps
+	// the setting of the job.
+	HindsightTurnSync *bool
+	// Compact compacts the conversation before the retry is started. A false
+	// value starts the retry without compaction. Nil uses the compaction rules
+	// of the Job and Agent.
+	Compact *bool
+	// Credentials carries the per-run credentials for this retry attempt.
+	// A non-nil empty payload clears the daemon's expected-credentials marker.
+	Credentials *RunCredsPayload
 }
 
 // Retry retries a job with an optional follow-up prompt.
@@ -555,11 +725,23 @@ func (c *Client) RetryWithOptions(ctx context.Context, jobID string, prompt stri
 	if prompt != "" {
 		body["prompt"] = prompt
 	}
+	if opts.Model != "" {
+		body["model"] = opts.Model
+	}
 	if opts.Hindsight != "" {
 		body["hindsight"] = opts.Hindsight
 	}
 	if opts.HindsightQuery != "" {
 		body["hindsight_query"] = opts.HindsightQuery
+	}
+	if opts.HindsightTurnSync != nil {
+		body["hindsight_turn_sync"] = *opts.HindsightTurnSync
+	}
+	if opts.Compact != nil {
+		body["compact"] = *opts.Compact
+	}
+	if opts.Credentials != nil {
+		body["credentials"] = opts.Credentials
 	}
 	_, err := c.do(ctx, http.MethodPost, path, nil, body, nil)
 	return err
@@ -764,6 +946,43 @@ func (c *Client) Cat(ctx context.Context, jobID, filePath string, lines string, 
 	return raw, nil
 }
 
+// Fetch streams a read-only tar archive of the job's worktree (or the selected
+// paths) as raw bytes. It is bounded and secret-masked by the worker exactly as
+// the worker's own HTTP archive route, and the masked paths are returned too.
+// The caller must close the returned io.ReadCloser.
+func (c *Client) Fetch(ctx context.Context, jobID string, paths []string) (io.ReadCloser, []string, error) {
+	path := fmt.Sprintf("/api/v1/jobs/%s/archive", url.PathEscape(jobID))
+	q := url.Values{}
+	for _, p := range paths {
+		q.Add("path", p)
+	}
+	reqURL := c.BaseURL + path
+	if len(q) > 0 {
+		reqURL += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("creating fetch request: %w", err)
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.streamingHTTPClient().Do(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("executing fetch request: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return nil, nil, parseAPIError(resp.StatusCode, body)
+	}
+	masked := []string{}
+	if h := resp.Header.Get("x-archive-masked"); h != "" {
+		masked = strings.Split(h, ",")
+	}
+	return resp.Body, masked, nil
+}
+
 // Wait waits for jobs to finish.
 func (c *Client) Wait(ctx context.Context, ids []string, deadline string) (*WaitResult, error) {
 	req := WaitRequest{
@@ -778,12 +997,26 @@ func (c *Client) Wait(ctx context.Context, ids []string, deadline string) (*Wait
 	return &res, nil
 }
 
-// Message delivers a message to a running job's queue (POST /api/v1/jobs/{id}/message).
-func (c *Client) Message(ctx context.Context, jobID, text string) error {
+// MessageResult reports how the worker handled a message for a job.
+type MessageResult struct {
+	// Delivered is true when the message reached the job's running turn.
+	Delivered bool `json:"delivered,omitempty"`
+	// Queued is true when the message was queued for the job's next turn.
+	Queued bool `json:"queued,omitempty"`
+}
+
+// Message delivers a message to a job's queue (POST /api/v1/jobs/{id}/message).
+// The worker reports whether the message was delivered to the running turn or
+// queued for the next one; older workers answer without flags, which the caller
+// treats as delivered.
+func (c *Client) Message(ctx context.Context, jobID, text string) (*MessageResult, error) {
 	path := fmt.Sprintf("/api/v1/jobs/%s/message", url.PathEscape(jobID))
 	body := map[string]string{
 		"message": text,
 	}
-	_, err := c.do(ctx, http.MethodPost, path, nil, body, nil)
-	return err
+	var res MessageResult
+	if _, err := c.do(ctx, http.MethodPost, path, nil, body, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }

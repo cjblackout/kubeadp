@@ -17,7 +17,7 @@ Unified agent execution stack. It provides a process supervisor and REST API (`o
 
 The package provides the following binaries:
 
-- `kubeadp-agent`: Dispatcher binary. Role comes from `KUBEADP_ROLE` or subcommands:
+- `kubeadp-agent`: `run` starts the daemon of an agent; `KUBEADP_HOSTS` (`jobs`, `sessions`, default both) says what it hosts. One part alone comes from `KUBEADP_ROLE` or a subcommand:
   - `KUBEADP_ROLE=orchestrator` or subcommand `orchestrator`: Runs the session supervisor and management API.
   - `KUBEADP_ROLE=worker` or subcommand `worker`: Runs the background job API daemon.
   - An unset or invalid `KUBEADP_ROLE` exits with code 2.
@@ -80,7 +80,6 @@ Session names defined in orchestrator session configuration (`config`) are valid
 | `[orchestrator]` | `workspaces` | `CLAUDE_WORKSPACES` | Comma/whitespace list of workspace names, or `auto` |
 | `[orchestrator]` | `workspace_root` | `CLAUDE_WORKSPACE_ROOT` | Base directory for workspaces (default: `/workspace`) |
 | `[orchestrator]` | `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | Prefix for session remote names (default: `kubeadp`) |
-| `[orchestrator]` | `legacy_session_prefix` | `CLAUDE_LEGACY_SESSION_PREFIX` | Session prefix used before the current derivation; a workspace with stored state under it keeps its old session id and remote prefix (default: unset) |
 | `[orchestrator]` | `default_session` | `CLAUDE_DEFAULT_SESSION` | Boolean; controls auto-inclusion of default session |
 | `[orchestrator]` | `default_session_id` | `CLAUDE_DEFAULT_SESSION_ID` | UUID for default session |
 | `[orchestrator]` | `session_args` | `CLAUDE_SESSION_ARGS` | Extra CLI arguments appended to session processes |
@@ -103,19 +102,15 @@ Session names defined in orchestrator session configuration (`config`) are valid
 | `[worker]` | `stall_minutes` | `AGENT_RUN_STALL_MINUTES` | Inactivity threshold before flagging stalled jobs |
 | `[worker]` | `max_runtime` | `AGENT_RUN_MAX_RUNTIME` | Hard wall-clock limit for job execution |
 | `[worker]` | `hindsight_enabled` | `AGENT_RUN_HINDSIGHT_ENABLED` | Boolean; enables Hindsight memory engine integration |
-| `[worker]` | `hindsight_bank` | `AGENT_RUN_HINDSIGHT_BANK` | Bank identifier for Hindsight |
 | `[worker]` | `hindsight_tag` | `AGENT_RUN_HINDSIGHT_TAG` | Project tag for memory indexing |
 | `[worker]` | `hindsight_path` | `AGENT_RUN_HINDSIGHT_PATH` | Path to hindsight CLI binary |
 | `[worker]` | `hindsight_auto_recall` | `AGENT_RUN_HINDSIGHT_AUTO_RECALL` | Boolean; automatically recall context for prompts |
 | `[worker]` | `hindsight_auto_retain` | `AGENT_RUN_HINDSIGHT_AUTO_RETAIN` | Boolean; retain execution summary into memory |
 | `[worker]` | `hindsight_url` | `AGENT_RUN_HINDSIGHT_URL` | Base URL for remote Hindsight API |
 | `[worker]` | `hindsight_profile` | `AGENT_RUN_HINDSIGHT_PROFILE` | Profile name for Hindsight CLI calls |
-| `[worker]` | `remote_control` | `AGENT_RUN_REMOTE_CONTROL` | Boolean; enables remote control supervisor |
-| `[worker]` | `remote_control_autostart` | `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` | Boolean; automatically starts remote control |
-| `[worker]` | `remote_control_check_secs` | `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` | Health check interval for remote control |
 | `[worker]` | `antigravity_mcp_source` | `AGENT_RUN_ANTIGRAVITY_MCP_SOURCE` | Path to template MCP configuration file |
 | `[worker]` | `a2a_interrupt_min_secs` | `AGENT_RUN_A2A_INTERRUPT_MIN_SECS` | Minimum seconds between incoming A2A job interrupts (default: 20) |
-| `[worker]` | `a2a_mcp_enabled` | `AGENT_RUN_A2A_MCP_ENABLED` | Boolean; injects `mcp-a2a` server into job configuration (default: false) |
+| `[worker]` | `a2a_mcp_enabled` | `AGENT_RUN_A2A_MCP_ENABLED` | Boolean; injects `mcp-a2a` server into job configuration (default: true) |
 
 ### Secret Management Rules
 
@@ -152,13 +147,13 @@ Variables that are read at runtime and have no configuration-file key. Environme
 | Variable | Used by | Default / Notes |
 |---|---|---|
 | `CLAUDE_SANDBOX` | Orchestrator (generated sessions) | Sandbox override for GENERATED sessions (the legacy default session and `CLAUDE_WORKSPACES` workspace sessions): wins over the supervisor session config's `default_sandbox` (default `true`). Has no configuration-file key; file-defined sessions always use their own `sandbox` key. |
-| `KUBEADP_API_ALLOW_OPEN` | none | Retired: the A2A routes accept jobset credentials only, so this flag no longer changes anything. |
+| `KUBEADP_API_ALLOW_OPEN` | none | Retired: the A2A REST routes are always guarded by the operator bearer, so this flag no longer changes anything. |
 | `KUBEADP_ANTIGRAVITY_HOME` | Conversation recovery / `antigravity` home | Path override for `Config::antigravity_home` holding `antigravity`'s own state (`~/.gemini/antigravity-cli`). Passes into the sandbox via `KUBEADP_*`. |
 | `KUBEADP_SANDBOX_HOME` | Sandbox policy | Path override for `Config::sandbox_home` (default `/home/agent`) granted `shared_rw` in sandboxed worker jobs. |
 | `KUBEADP_INSTRUCTIONS_SESSIONS_DIR` | Both long-lived roles | Sessions base for the per-session / per-project instruction files (`<name>.md` / `<project>.md`, default `/etc/kubeadp-agent/instructions/sessions`); env-only, no config-file key (`SPEC.md` §4.10). |
 | `A2A_NAMESPACES` | A2A discovery (`mcp-a2a`, A2A client) | Removed in M2: the Service-label scan it fed is gone — peer discovery now reads the operator directory (`KUBEADP_A2A_OPERATOR_URL`). Kept only as a deprecated no-op for the old client seams. |
 | `A2A_PEERS` | A2A discovery (`mcp-a2a`, A2A client) | Static peer registry, comma-separated `name=url` or `namespace/name=url`; needs no operator access, so a sandboxed job without one still reaches configured peers (bootstrap/recovery fallback, §7.7). |
-| `KUBEADP_A2A_OPERATOR_URL` | A2A discovery (`mcp-a2a`, A2A client) | Operator control-plane base URL; the directory `GET /api/v1/a2a/v1/directory` is fetched against it (injected into agent and job pods by the controller). |
+| `KUBEADP_A2A_OPERATOR_URL` | A2A discovery (`mcp-a2a`, A2A client) | Operator control-plane base URL; the directory `GET /api/v1/a2a/v1/directory` is fetched against it (injected into the agent's server pod by the controller). |
 | `KUBEADP_A2A_SA_TOKEN_FILE` | A2A discovery (`mcp-a2a`, A2A client) | Path of the agent's own projected mesh token (audience `kubeadp-mesh`); directory requests authenticate with it, falling back to the in-cluster service-account token. |
 | `A2A_SELF_NAME` | A2A card and client | Outbound sender identity and the `name` field of the agent card (precedence over `POD_NAME`/`HOSTNAME`). Default: `kubeadp-agent`. |
 | `A2A_SELF_PREFIX` | Worker jobs | Prefix for each job's A2A sender identity; a launched job's `A2A_SELF_NAME` is set to `<A2A_SELF_PREFIX>/<job_id>`. |
@@ -169,7 +164,7 @@ Variables that are read at runtime and have no configuration-file key. Environme
 | `KUBEADP_REPO_SYNC_TOKEN_FILE` | `repo-sync` | Path to a file whose trimmed content is the git token (overrides the file's `token_file`; re-read every cycle). |
 | `KUBEADP_REPO_SYNC_PERIOD_SECS` | `repo-sync` | Per-cycle sync period in seconds (overrides each repo's `period_secs`). |
 | `KUBEADP_REPO_SYNC_FETCH_TIMEOUT_SECS` | `repo-sync` | Per-fetch git command timeout in seconds (default `300`; always wins over the file). |
-| `KUBEADP_REPO_SYNC_MAX_FAILURES` | `repo-sync` | Consecutive per-repo failures before `--loop` aborts (`0` = any failure exits, negative = retry forever). |
+| `KUBEADP_REPO_SYNC_MAX_FAILURES` | `repo-sync` | Consecutive per-repo failures before `--loop` aborts: `0` (default) and negative = never give up (a failing repository is retried with capped exponential backoff: 30 s, doubling, never longer than its period); a positive `N` aborts after `N` consecutive failures of one repository. |
 | `A2A_KUBE_API` | `mcp-a2a` discovery | Overrides the Kubernetes API base URL. **Test-only**: compiled in only with the `test-hooks` feature; ignored in production builds. |
 | `A2A_URL_OVERRIDES` | `mcp-a2a` / A2A client | Redirects the connection (and card fetch) for `name=url` or `namespace/name=url`, the qualified form winning. **Test-only**: compiled in only with the `test-hooks` feature; ignored in production builds. |
 
@@ -195,22 +190,22 @@ kubeadp-agent
 
 Start a background job via the remote CLI:
 ```bash
-kubeadp-cli job --remote http://<worker-api>:8002 start project-a "Update documentation"
+kubeadp-cli --agent <agent> job start --model <model> project-a "Update documentation"
 ```
 
 Select an explicit execution engine:
 ```bash
-kubeadp-cli job --remote http://<worker-api>:8002 start --engine antigravity project-a "Run test suite"
+kubeadp-cli --agent <agent> job start --model <model> project-a "Run test suite"
 ```
 
 Monitor job status:
 ```bash
-kubeadp-cli job --remote http://<worker-api>:8002 status <job-id>
+kubeadp-cli job get <job-name>
 ```
 
 Tail job execution logs:
 ```bash
-kubeadp-cli job --remote http://<worker-api>:8002 tail <job-id>
+kubeadp-cli job logs <job-name> --follow
 ```
 
 Inspect sandbox status on a host:

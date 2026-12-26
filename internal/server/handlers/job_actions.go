@@ -75,7 +75,7 @@ func resolveJobWorkerClient(ctx context.Context, k8sClient client.Client, secret
 		jobID = job.Status.Session.ID
 	}
 	if jobID == "" {
-		return nil, nil, "", fmt.Errorf("job %q has no running or completed worker job", jobName)
+		return nil, nil, "", fmt.Errorf("job %q: %w", jobName, errJobNotRun)
 	}
 
 	agentName := ""
@@ -285,6 +285,23 @@ type actionOutcome struct {
 	errorText  string
 }
 
+// actionErrorStatus maps a recorded action error to the HTTP status the action
+// fails with. The worker's API error text carries a machine-readable code and a
+// status, but some semantic conditions (such as an already-completed retry) read
+// as a different status, so the mapping is intentionally word based for those.
+func actionErrorStatus(errText string) int {
+	status := http.StatusConflict
+	errLower := strings.ToLower(errText)
+	if strings.Contains(errLower, "not found") || strings.Contains(errLower, "status 404") {
+		status = http.StatusNotFound
+	} else if strings.Contains(errLower, "status 409") || strings.Contains(errLower, "already") || strings.Contains(errLower, "conflict") {
+		status = http.StatusConflict
+	} else if strings.Contains(errLower, "invalid") || strings.Contains(errLower, "validation") || strings.Contains(errLower, "bad request") || strings.Contains(errLower, "status 400") {
+		status = http.StatusBadRequest
+	}
+	return status
+}
+
 // waitForActionResult polls status.actions until the action request's result is recorded, the request
 // context is cancelled, or wait elapses (still queued). Zero wait answers executed at once.
 func (h *JobActionHandler) waitForActionResult(r *http.Request, namespace, jobName, id string, wait time.Duration) actionOutcome {
@@ -302,16 +319,7 @@ func (h *JobActionHandler) waitForActionResult(r *http.Request, namespace, jobNa
 				if a.Error == "" {
 					return actionOutcome{executed: true, statusCode: http.StatusOK}
 				}
-				status := http.StatusConflict
-				errLower := strings.ToLower(a.Error)
-				if strings.Contains(errLower, "not found") || strings.Contains(errLower, "status 404") {
-					status = http.StatusNotFound
-				} else if strings.Contains(errLower, "status 409") || strings.Contains(errLower, "already") || strings.Contains(errLower, "conflict") {
-					status = http.StatusConflict
-				} else if strings.Contains(errLower, "invalid") || strings.Contains(errLower, "validation") || strings.Contains(errLower, "bad request") || strings.Contains(errLower, "status 400") {
-					status = http.StatusBadRequest
-				}
-				return actionOutcome{executed: true, statusCode: status, errorText: a.Error}
+				return actionOutcome{executed: true, statusCode: actionErrorStatus(a.Error), errorText: a.Error}
 			}
 		}
 		if !time.Now().Before(deadline) {
@@ -331,12 +339,15 @@ const maxActionBodyBytes = 1 << 20
 
 // decodeOptionalJSON decodes an optional JSON request body with a 1 MiB size limit.
 // Empty bodies (io.EOF) are allowed; malformed or oversized bodies write 400 and return false.
+// So does a field the route does not have: it would be dropped without a word otherwise.
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if r.Body == nil {
 		return true
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxActionBodyBytes)
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && err != io.EOF {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil && err != io.EOF {
 		writeError(w, http.StatusBadRequest, "BadRequest", fmt.Sprintf("invalid JSON body: %v", err))
 		return false
 	}
@@ -353,17 +364,21 @@ func (h *JobActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 		Model          string `json:"model"`
 		Hindsight      string `json:"hindsight"`
 		HindsightQuery string `json:"hindsight_query"`
+		TurnSync       *bool  `json:"hindsight_turn_sync"`
+		Compact        *bool  `json:"compact"`
 	}
 	if !decodeOptionalJSON(w, r, &req) {
 		return
 	}
 
 	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type:           "retry",
-		Prompt:         req.Prompt,
-		Model:          req.Model,
-		Hindsight:      req.Hindsight,
-		HindsightQuery: req.HindsightQuery,
+		Type:              "retry",
+		Prompt:            req.Prompt,
+		Model:             req.Model,
+		Hindsight:         req.Hindsight,
+		HindsightQuery:    req.HindsightQuery,
+		HindsightTurnSync: req.TurnSync,
+		Compact:           req.Compact,
 	}, "retried")
 }
 
@@ -487,15 +502,16 @@ func (h *JobActionHandler) Pause(w http.ResponseWriter, r *http.Request) {
 	jobName := chi.URLParam(r, "name")
 
 	var req struct {
-		Paused bool `json:"paused"`
+		Paused *bool `json:"paused"`
 	}
 	if !decodeOptionalJSON(w, r, &req) {
 		return
 	}
 
-	typ, resp := "resume", "resumed"
-	if req.Paused {
-		typ, resp = "pause", "paused"
+	// The route is named pause: only an explicit false resumes.
+	typ, resp := "pause", "paused"
+	if req.Paused != nil && !*req.Paused {
+		typ, resp = "resume", "resumed"
 	}
 	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: typ}, resp)
 }
@@ -508,13 +524,23 @@ func (h *JobActionHandler) Compact(w http.ResponseWriter, r *http.Request) {
 	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "compact"}, "compacted")
 }
 
-// Fork handles POST .../jobs/{name}/fork. The fork is executed by the controller,
-// which also creates the Job bound to the new worker job.
+// Fork handles POST .../jobs/{name}/fork. The controller creates the new Job; an
+// empty prompt or model keeps the one of this Job.
 func (h *JobActionHandler) Fork(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "fork"}, "fork requested")
+	var req struct {
+		Prompt string `json:"prompt"`
+		Model  string `json:"model"`
+	}
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
+
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
+		Type: "fork", Prompt: req.Prompt, Model: req.Model,
+	}, "fork requested")
 }
 
 // Revert handles POST .../jobs/{name}/revert
@@ -560,8 +586,9 @@ func (h *JobActionHandler) Unrevert(w http.ResponseWriter, r *http.Request) {
 // QuotaOverride handles POST .../jobs/{name}/quota-override. A Job held by a
 // quota check (label kubeadp.io/quota-warning) will not start on its own until
 // it is re-applied; this route annotates the Job so the controller lets it
-// start anyway. The annotation is written with the server's own client after
-// the caller has been authorized for the jobs/quota-override subresource.
+// start anyway in Warn mode (in Strict mode the annotation has no effect and
+// the Job is refused). The annotation is written with the server's own client
+// after the caller has been authorized for the jobs/quota-override subresource.
 func (h *JobActionHandler) QuotaOverride(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
@@ -588,6 +615,44 @@ func (h *JobActionHandler) QuotaOverride(w http.ResponseWriter, r *http.Request)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]bool{"overridden": true})
+}
+
+// QuotaOverrideRight handles GET .../jobs/{name}/quota-override/right. It
+// reports whether the caller may start a quota-held Job anyway, i.e. whether
+// the caller has the right the POST quota-override route and the annotation
+// require (update on the jobs/quota-override subresource). The dashboard uses
+// it to show or hide the "Start anyway" choice. The answer depends only on
+// the caller's permissions in the namespace, so reading the Job is not
+// required.
+func (h *JobActionHandler) QuotaOverrideRight(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+
+	userInfo := authmiddleware.GetUserInfo(r.Context())
+	if userInfo == nil {
+		// Auth disabled or anonymous allowed.
+		writeJSON(w, http.StatusOK, map[string]bool{"allowed": true})
+		return
+	}
+	sar := &authzv1.SubjectAccessReview{
+		Spec: authzv1.SubjectAccessReviewSpec{
+			User:   userInfo.Username,
+			UID:    userInfo.UID,
+			Groups: userInfo.Groups,
+			ResourceAttributes: &authzv1.ResourceAttributes{
+				Namespace:   namespace,
+				Verb:        "update",
+				Group:       "kubeadp.io",
+				Resource:    "jobs",
+				Subresource: "quota-override",
+			},
+		},
+	}
+	res, err := h.defaultClientset.AuthorizationV1().SubjectAccessReviews().Create(r.Context(), sar, metav1.CreateOptions{})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Authorization check failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"allowed": res.Status.Allowed})
 }
 
 // Export handles GET .../jobs/{name}/export. The default (and format=tar)
@@ -791,7 +856,26 @@ func (h *JobActionHandler) Cat(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(content))
 }
 
-// Log handles GET .../jobs/{name}/job-log
+// Report handles GET .../jobs/{name}/report: the final response of the engine
+// in full (status.worker.result is cut).
+func (h *JobActionHandler) Report(w http.ResponseWriter, r *http.Request) {
+	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), chi.URLParam(r, "namespace"), chi.URLParam(r, "name"))
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+	result, err := adpClient.Result(r.Context(), jobID)
+	if err != nil {
+		writeWorkerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"report": result.Response})
+}
+
+// Log handles GET .../jobs/{name}/job-log. With format=json it returns the
+// typed entries of the engine session instead of the raw text. An optional
+// `limit` bounds the returned portion (bytes, cut at a full line); the response
+// carries `has_more`.
 func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
@@ -805,6 +889,15 @@ func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 		}
 		offset = off
 	}
+	limit := uint64(kubeadp.DefaultLogLimit)
+	if limStr := r.URL.Query().Get("limit"); limStr != "" {
+		lim, err := strconv.ParseUint(limStr, 10, 64)
+		if err != nil || lim == 0 {
+			writeError(w, http.StatusBadRequest, "Invalid limit parameter", "limit must be a positive integer of bytes")
+			return
+		}
+		limit = lim
+	}
 
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
 	if err != nil {
@@ -812,7 +905,17 @@ func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	content, nextOffset, err := adpClient.Log(r.Context(), jobID, offset)
+	if r.URL.Query().Get("format") == "json" {
+		entries, nextOffset, hasMore, err := adpClient.TranscriptPortion(r.Context(), jobID, offset, limit)
+		if err != nil {
+			writeWorkerError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "next_offset": nextOffset, "has_more": hasMore})
+		return
+	}
+
+	content, nextOffset, hasMore, err := adpClient.LogPortion(r.Context(), jobID, offset, limit)
 	if err != nil {
 		writeWorkerError(w, err)
 		return
@@ -821,6 +924,7 @@ func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"log":         content,
 		"next_offset": nextOffset,
+		"has_more":    hasMore,
 	})
 }
 

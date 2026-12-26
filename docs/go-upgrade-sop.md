@@ -30,8 +30,6 @@ Update the builder base image:
 FROM golang:1.XX-alpine AS builder
 ```
 
-> **Note**: `agents/devbox/Dockerfile` pins its own Go toolchain via `ARG GO_VERSION` (used inside the devbox image, not for building kubeadp). Update it only if the devbox toolchain should track the new Go version.
-
 ## Post-Update Steps
 
 Run these commands **in order**:

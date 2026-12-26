@@ -11,159 +11,118 @@
   <a href="https://goreportcard.com/report/github.com/cjblackout/kubeadp"><img src="https://goreportcard.com/badge/github.com/cjblackout/kubeadp" alt="Go Report Card"></a>
 </p>
 
-> **Note**: kubeadp builds on the excellent [OpenCode](https://opencode.ai) AI agent. OpenCode is great for individual developers — kubeadp makes it work for **teams and enterprises** by adding governance, shared agent configurations, scale, and enterprise infrastructure integration. This is an independent project, not affiliated with the OpenCode team.
-
-<br>
-
 <p align="center">
-  <img src="docs/images/screenshot-shadow.png" alt="kubeadp UI" width="800">
+  <img src="docs/images/overview.png" alt="kubeadp dashboard" width="900">
 </p>
 
-<br>
+kubeadp runs AI coding agents as Kubernetes workloads. Each agent is a long-running service with its own workspace, engine and identity; it works on jobs or holds interactive sessions. Teams manage agents, jobs and access rules as custom resources, with no external database.
 
-<p align="center">
-  <a href="https://youtu.be/H_m8PMFQppc"><img src="https://img.shields.io/badge/▶_Watch_Demo-red?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch Demo"></a>
-</p>
+## Features
 
----
+- **Jobs**: Describe the work; an agent does it in its own Git worktree and returns a diff to review.
+- **Engines**: Run OpenCode, Claude Code and Antigravity side by side, with the same jobs, API and dashboard.
+- **Sessions**: Work live with an agent in the browser terminal or from the command line.
+- **Teams**: Group agents under one name with a declared A2A policy; runs start jobs on other agents and message each other within the rules you set.
+- **Projects**: Define repositories, context, skills and credentials once, and share them across agents.
+- **Scheduling**: Run recurring jobs on a cron schedule; stalled runs are detected and retried.
+- **Persistence**: Conversations and worktrees survive restarts, and idle agents suspend until the next job arrives.
+- **Security**: Jobs run sandboxed, and each agent has its own identity and access rights.
+- **Quotas**: Limit how many jobs start and how much of a provider's quota they use.
+- **Management**: Use `kubectl`, Helm, GitOps, the dashboard, the REST API or the CLI.
 
-### Installation
+## Installation
+
+Requirements: Kubernetes 1.28+, Helm 3.8+.
 
 ```bash
-kubectl create namespace kubeadp-system
-
 helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --namespace kubeadp-system \
+  --namespace kubeadp-system --create-namespace \
   --set server.enabled=true
 ```
 
-The chart installs the operator (controller) and the dashboard/REST server together in the release namespace; Agents and Jobs live in your own namespaces. The server authenticates callers with Kubernetes bearer tokens and, optionally, with an external OIDC provider (`server.auth.oidc.*`, see [Security](website/docs/security.md)). The dashboard ships a light/dark theme (system, light or dark). Open the dashboard with `kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746` and sign in with a ServiceAccount token (`kubectl create token <sa> -n <ns>`).
+Open the dashboard at http://localhost:2746 and sign in with a ServiceAccount token:
 
-> **Upgrading from Task/CronTask:** `Task` became `Job` and `CronTask` became `CronJob`; see [Upgrading](website/docs/operations/upgrading.md) before replacing the CRDs, because removing the old CRDs deletes their resources.
+```bash
+kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
+kubectl create token <serviceaccount> -n <namespace>
+```
 
-### Quick Example
+- OIDC login: [Security](website/docs/security.md)
+- Existing installation: [Upgrading](website/docs/operations/upgrading.md). Helm does not update CRDs.
+
+## Quick Start
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: default
-  namespace: kubeadp-system
+kind: Team
+metadata: {name: platform, namespace: default}
+spec: {}
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata: {name: web-app, namespace: default}
 spec:
-  profile: "General-purpose development agent"
+  repos:
+    - name: web-app
+      git: {repository: https://github.com/example/web-app.git}
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata: {name: backend, namespace: default}
+spec:
+  engine: opencode
+  teamRef: {name: platform}
+  projects: [{name: web-app}]
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
-  persistence:            # keep worker jobs (sessions) and worktrees (workspace) across restarts
+  persistence:
     sessions: {size: 5Gi}
     workspace: {size: 20Gi}
   credentials:
     - name: api-key
-      secretRef:
-        name: ai-credentials
-        key: api-key
+      secretRef: {name: ai-credentials, key: api-key}
       env: OPENCODE_API_KEY
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
-metadata:
-  name: my-job
-  namespace: kubeadp-system
+metadata: {name: update-dependencies, namespace: default}
 spec:
-  agentRef:
-    name: default
-  description: |
-    Update dependencies to latest versions.
-    Run tests and create PR.
+  agentRef: {name: backend}
+  project: web-app
+  model: opencode/big-pickle
+  description: Update all dependencies, run the tests and fix failures.
 ```
-
-A **Job** is one job on the Agent's `kubeadp-agent` worker: `kubectl get jobs` shows its worker job id and state, and further control is declarative. For example, ask the running job a question and later retry it:
-
-```yaml
-spec:
-  actionRequests:
-    - {id: a1, type: message, prompt: "focus on the unit tests first"}
-    - {id: a2, type: retry, prompt: "continue and fix the lint errors"}
-```
-
-An **orchestrator** Agent (`spec.role: orchestrator`) supervises interactive sessions (`AgentSession`) instead of running jobs; sessions are managed on the orchestrator's **Agent page** in the dashboard and always run with that Agent's engine (there is no per-session engine override). See [Agent roles](website/docs/features/agent-roles.md).
-
-Agents of a namespace that share a `spec.teamRef` trust each other and show up as a team in the dashboard; the orchestrator's sessions run jobs on team workers with the team's shared token, and a session can request read access to it (`spec.grants.team: true`). Every Agent also ships a browser **web terminal** (`spec.webTerminal`, on by default): pod exec through the server on worker Agents, ttyd on orchestrators. See [Teams](website/docs/features/teams.md) and [Agent configuration](website/docs/features/agent-configuration.md).
-
-#### Projects
-
-A **Project** (`kubeadp.io/v1alpha1`, kind `Project`) groups shared configuration for the Agents of a namespace: display name, description, Git repositories, contexts, skills, plugins, credentials and ExternalSecrets. Every Agent belongs to at least one project (`spec.projects`, default: the project `default`, created automatically). Project configuration is prepended to each attached Agent's own.
-
-Inside an Agent workspace, repositories live under a `projects/` subdirectory and the default project repository is `<workspaceDir>/projects/workspace` (created on first start; a legacy checkout at the old direct path is moved in and kept reachable through a symlink). A Job runs in `spec.project`, else in the repository named by the `kubeadp.io/project` annotation, else in the Agent's Git-context repo when exactly one exists, else in the default project — a Job on an Agent with several repositories never picks an arbitrary one, so name the project explicitly there. See [Projects](website/docs/features/projects.md).
-
-#### Engine login and engine endpoints
-
-Each engine signs in through its **own** flow, driven from the Agent page (OAuth for Antigravity, device code for OpenCode, a terminal flow for Claude Code); login state per engine is reported on the Agent status. Engine surfaces the running engine does not support answer `501` — there is no fallback to another engine's flow.
-
-#### Quota and job sandbox
-
-Beyond `maxConcurrentJobs`, an Agent can enforce a **provider quota** (per-model spending windows with `Off`/`Audit`/`Warn`/`Strict` enforcement and a start-rate sliding window `quota.maxJobStarts`/`windowSeconds`); usage is recorded when a job or session run ends and mirrored into the Agent status. Jobs run in a sandbox with their own private `/tmp` and `HOME`; `worker.sandbox.roPaths` and `worker.sandbox.envAllow` make extra files and environment variables visible, and the Agent reports the result as the `MountsVisible` condition (plus `InstructionsLoaded` for the global-instructions state). See [Agent configuration](website/docs/features/agent-configuration.md) and [Concurrency & quota](website/docs/features/concurrency-quota.md).
-
-#### Hindsight memory and logs
-
-Job and session runs can recall from and retain to a Hindsight memory bank. The bank is resolved once per run — explicit on the run, else the Project's bank, else the Agent's first project, else the worker default — and the resolved value is reported as `status.hindsightBank` on Project, Agent, Job and AgentSession. The Agent also exposes its worker's log stream by plane (`GET /api/v1/namespaces/{ns}/agents/{name}/worker/logs?plane=control|data`): `control` for typed status and lifecycle entries, `data` for engine output.
-
-#### Stalled jobs
-
-An agent job can stall: its process is alive but makes no progress. By default the
-operator detects this (no activity for `stallPolicy.threshold`, default 20m, and no
-live child process), waits a backoff, then stops the run and retries the same worker
-job with a short follow-up prompt, keeping its worktree and conversation. After
-`stallPolicy.maxRetries` stalls (default 2), the job is failed with reason
-`JobStalled`. Configure per-job (`spec.stallPolicy`), per agent/template
-(`worker.stallPolicy`) or cluster-wide (`kubeadpConfig.workerDefaults.stallPolicy`);
-set `stallPolicy.enabled: false` to only warn as before. Progress in `status.stall`
-(attempt, next action) survives controller restarts.
-
-A queued retry waits without limit while the Agent is only busy (it stays visible in
-status and remains cancellable); only a retry held because the Agent is suspended
-times out (30m). An orchestrator that must keep pre-scheme session ids in an old
-workspace sets `orchestrator.supervisor.legacySessionPrefix` (unset by default).
 
 ```bash
-# Open a shell in the agent's server pod from your terminal
-kubeadp-cli agent attach default -n kubeadp-system
+kubectl get jobs.kubeadp.io                 # State and worker job id
+kubeadp-cli job logs update-dependencies    # Print the log
 ```
 
-### Documentation
+## CLI
 
-For full documentation, including getting started, architecture, features, security, and more, [**head over to our docs**](website/docs/getting-started.md). A generic deployment walkthrough is in [docs/deployment.md](docs/deployment.md).
-
-### CLI
+Download `kubeadp-cli` for linux/amd64 or linux/arm64 from the [releases](https://github.com/cjblackout/kubeadp/releases):
 
 ```bash
-# Download a release asset (see the GitHub releases page) and install it on PATH
-curl -fsSLO "https://github.com/cjblackout/kubeadp/releases/download/NEW_VERSION/kubeadp-cli-linux-amd64"
-curl -fsSLO "https://github.com/cjblackout/kubeadp/releases/download/NEW_VERSION/SHA256SUMS"
-grep "kubeadp-cli-linux-amd64" SHA256SUMS | sha256sum -c -
-chmod +x kubeadp-cli-linux-amd64 && sudo mv kubeadp-cli-linux-amd64 /usr/local/bin/kubeadp-cli
-
-kubeadp-cli get agents                               # List agents
-kubeadp-cli get jobs                                 # List jobs
-kubeadp-cli job logs my-job                          # Follow a job's log
-kubeadp-cli cronjob trigger nightly                  # Run a CronJob now
-kubeadp-cli agent attach my-agent -n kubeadp-system  # Open a shell in the agent's server pod
+sha256sum -c --ignore-missing SHA256SUMS
+sudo install kubeadp-cli-linux-amd64 /usr/local/bin/kubeadp-cli
 ```
 
-`-n` defaults to the namespace of your active kubeconfig context (then `default`). `kubeadp-cli get` also lists `templates`, `sessions` and `registries`; `kubeadp-cli agent suspend` refuses while the Agent has active Jobs.
+| Command | Purpose |
+|---|---|
+| `kubeadp-cli get agents` | List agents; also `jobs`, `sessions`, `templates`, `teams` |
+| `kubeadp-cli job logs <job>` | Print a job log |
+| `kubeadp-cli cronjob trigger <name>` | Run a cron job now |
+| `kubeadp-cli agent attach <agent>` | Open a shell in the agent pod |
 
-### Community
+## Documentation
 
-- **Discussions**: [GitHub Discussions](https://github.com/cjblackout/kubeadp/discussions)
-- **Issues**: [GitHub Issues](https://github.com/cjblackout/kubeadp/issues)
+- [Getting started](website/docs/getting-started.md)
+- [Architecture](website/docs/architecture.md)
+- [Features](website/docs/features.md)
+- [Security](website/docs/security.md)
+- [Deployment](docs/deployment.md)
+- [Contributing](CONTRIBUTING.md)
+- [Issues](https://github.com/cjblackout/kubeadp/issues) and [discussions](https://github.com/cjblackout/kubeadp/discussions)
 
-### Contributing
+## License
 
-We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-### License
-
-MIT License — see [LICENSE](LICENSE) for details.
-
----
-
-Made with love by the kubeadp community
+[MIT](License). Independent project, not affiliated with the OpenCode team.

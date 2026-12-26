@@ -134,40 +134,14 @@ func (r *ProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-// DefaultProjectName is the Project every Agent without an explicit one belongs to.
-const DefaultProjectName = "default"
-
-// agentProjects returns the Projects of an Agent; an Agent without any (an object stored before the
-// field existed) belongs to the default Project.
+// agentProjects returns the Projects of an Agent. Every Agent names at least one
+// (spec.projects is required); an object stored before the field existed has none.
 func agentProjects(a *kubeadpv1alpha1.Agent) []kubeadpv1alpha1.ProjectReference {
-	if len(a.Spec.Projects) == 0 {
-		return []kubeadpv1alpha1.ProjectReference{{Name: DefaultProjectName}}
-	}
 	return a.Spec.Projects
 }
 
 func agentHasProject(a *kubeadpv1alpha1.Agent, project string) bool {
-	return slices.ContainsFunc(agentProjects(a), func(p kubeadpv1alpha1.ProjectReference) bool { return p.Name == project })
-}
-
-// ensureDefaultProject creates the Project "default" of a namespace when an Agent needs it.
-func ensureDefaultProject(ctx context.Context, c client.Client, agent *kubeadpv1alpha1.Agent) error {
-	if !agentHasProject(agent, DefaultProjectName) {
-		return nil
-	}
-	var p kubeadpv1alpha1.Project
-	err := c.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: DefaultProjectName}, &p)
-	if !apierrors.IsNotFound(err) {
-		return err
-	}
-	p = kubeadpv1alpha1.Project{
-		ObjectMeta: metav1.ObjectMeta{Name: DefaultProjectName, Namespace: agent.Namespace},
-		Spec:       kubeadpv1alpha1.ProjectSpec{DisplayName: "Default", Description: "Created for Agents without a Project"},
-	}
-	if err := c.Create(ctx, &p); err != nil && !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-	return nil
+	return slices.ContainsFunc(a.Spec.Projects, func(p kubeadpv1alpha1.ProjectReference) bool { return p.Name == project })
 }
 
 // validateProject reports a configuration that cannot be given to Agents: a repository name used
@@ -206,6 +180,25 @@ func validateProject(p *kubeadpv1alpha1.Project) error {
 		}
 	}
 	return nil
+}
+
+// projectReposAsContexts returns only a Project's Git repositories as ContextItems
+// for repo-sync in the Agent pod. Project contexts, skills, mcpServers,
+// instructions, and grants are delivered exclusively to individual runs.
+func projectReposAsContexts(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.ContextItem {
+	items := make([]kubeadpv1alpha1.ContextItem, 0, len(p.Spec.Repos))
+	for i := range p.Spec.Repos {
+		repo := p.Spec.Repos[i]
+		git := repo.Git
+		items = append(items, kubeadpv1alpha1.ContextItem{
+			Name:        repo.Name,
+			Description: repo.Description,
+			Type:        kubeadpv1alpha1.ContextTypeGit,
+			MountPath:   repo.Name,
+			Git:         &git,
+		})
+	}
+	return items
 }
 
 // projectContexts turns a Project into what an Agent receives: every repository as a Git context
@@ -254,12 +247,14 @@ func projectSkills(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.SkillSource {
 
 // applyProjects prepends the configuration of the Agent's Projects to cfg (the Agent's own
 // contexts, skills and plugins keep the last word). A missing Project or an invalid one is an
-// error: the Agent is not rendered half configured.
+// error: the Agent is not rendered half configured. It also records the Projects without
+// repositories (cfg.emptyProjects), which the server Pod renders as empty repositories, and
+// rejects a Project without repositories whose name collides with a repository of another
+// Project of the same Agent.
 func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, cfg *agentConfig) error {
 	var contexts []kubeadpv1alpha1.ContextItem
-	var skills []kubeadpv1alpha1.SkillSource
 	var plugins []kubeadpv1alpha1.PluginSpec
-	var credentials []kubeadpv1alpha1.Credential
+	loaded := make(map[string]*kubeadpv1alpha1.Project, len(agentProjects(agent)))
 	for _, ref := range agentProjects(agent) {
 		var p kubeadpv1alpha1.Project
 		if err := c.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: ref.Name}, &p); err != nil {
@@ -271,10 +266,12 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.
 		if err := validateProject(&p); err != nil {
 			return fmt.Errorf("project %q: %w", ref.Name, err)
 		}
-		contexts = append(contexts, projectContexts(&p)...)
-		skills = append(skills, projectSkills(&p)...)
+		loaded[ref.Name] = &p
+		// Only repositories (for repo-sync) and plugins belong in the shared
+		// Agent pod. Contexts, skills, mcpServers, instructions, and grants go
+		// exclusively to each run.
+		contexts = append(contexts, projectReposAsContexts(&p)...)
 		plugins = append(plugins, p.Spec.Plugins...)
-		credentials = append(credentials, p.Spec.Credentials...)
 		if p.Spec.Hindsight != nil {
 			if cfg.worker == nil {
 				cfg.worker = &kubeadpv1alpha1.WorkerConfig{}
@@ -282,9 +279,34 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.
 			cfg.worker.Hindsight = ApplyProjectHindsightDefaults(cfg.worker.Hindsight, p.Spec.Hindsight)
 		}
 	}
+
+	// Projects without repositories run as their own repository; the server Pod
+	// creates one empty repository per such Project. A name collision with a
+	// repository of another Project is a conflict (both would map to the same
+	// checkout directory): report it.
+	var emptyProjects []string
+	for _, ref := range agentProjects(agent) {
+		p := loaded[ref.Name]
+		if len(p.Spec.Repos) > 0 {
+			continue
+		}
+		emptyProjects = append(emptyProjects, p.Name)
+		for _, other := range agentProjects(agent) {
+			if other.Name == p.Name {
+				continue
+			}
+			for _, repo := range loaded[other.Name].Spec.Repos {
+				if repo.Name == p.Name {
+					return fmt.Errorf("project %q has no repositories, but its name is the repository %q of project %q; give it repositories or rename it",
+						p.Name, repo.Name, other.Name)
+				}
+			}
+		}
+	}
+	cfg.emptyProjects = emptyProjects
+	cfg.projectBanks = projectBankMap(agentProjects(agent), loaded)
+
 	cfg.contexts = append(contexts, cfg.contexts...)
-	cfg.skills = append(skills, cfg.skills...)
 	cfg.plugins = append(plugins, cfg.plugins...)
-	cfg.credentials = append(credentials, cfg.credentials...)
 	return nil
 }

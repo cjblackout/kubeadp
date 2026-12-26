@@ -26,14 +26,13 @@ function selfProofJobCR(ns, name) {
       description: 'stub cr description',
       agentRef: { name: 'stub-agent' },
     },
-    // phase/jobId/podName/worker.status mirror the API's (wrong) values so the
+    // phase/jobId/worker.status mirror the API's (wrong) values so the
     // API-vs-CR consistency checks hold and the case reaches the fixture
     // comparisons (and the UI); spec.description + spec.agentRef.name above are
     // the deliberately wrong CR fields.
     status: {
       phase: 'Completed',
       jobId: 'stub-job-id-0000',
-      podName: 'stub-pod-0000',
       worker: { status: 'running', commit: '000000000000' },
     },
   };
@@ -44,16 +43,7 @@ function selfProofAgentCR(ns, name) {
     apiVersion: 'kubeadp.io/v1',
     kind: 'Agent',
     metadata: { name, namespace: ns },
-    spec: { engine: 'stub-engine', role: 'worker' },
-  };
-}
-
-function selfProofJobPod(ns, jobName) {
-  return {
-    apiVersion: 'v1',
-    kind: 'Pod',
-    metadata: { name: 'stub-pod-0000', namespace: ns, labels: { 'kubeadp.io/job': jobName } },
-    status: { phase: 'Running' },
+    spec: { engine: 'stub-engine', hosts: ['jobs'] },
   };
 }
 
@@ -106,22 +96,6 @@ const k8s = {
   agentCR(ns, name) {
     if (env.selfProof) return selfProofAgentCR(ns, name);
     return json(['-n', ns, 'get', `agent.kubeadp.io/${name}`, '-o', 'json']);
-  },
-
-  // The agent worker pod that runs the job (labeled kubeadp.io/job=<name>).
-  jobPod(ns, jobName) {
-    if (env.selfProof) return selfProofJobPod(ns, jobName);
-    const list = json(['-n', ns, 'get', 'pods', '-l', `kubeadp.io/job=${jobName}`, '-o', 'json']);
-    const items = (list.items || []).filter((p) => p.status && p.status.phase === 'Running');
-    const pods = items.length ? items : list.items || [];
-    if (pods.length !== 1) {
-      throw new Error(`expected exactly one job pod for ${ns}/${jobName}, found ${pods.length}`);
-    }
-    return pods[0];
-  },
-
-  jobPodName(ns, jobName) {
-    return k8s.jobPod(ns, jobName).metadata.name;
   },
 
   // Read a file from the worktree on the agent pod — filesystem truth.

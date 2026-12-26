@@ -1,18 +1,29 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, {
-  AgentTemplate,
-  CreateAgentTemplateRequest,
-  engineDisplayName,
-} from '../api/client';
+import api, { engineDisplayName, type AgentHost, type AgentTemplate, type AgentTemplateSpecInput } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
-import FormShell, { FormSectionConfig } from './FormShell';
-import Select from './Select';
+import { specChanges, specPatch } from '../forms/spec';
+import { invalidClass, labelClass, monoInputClass } from '../lib/formStyles';
+import { HOSTS } from './AgentForm';
+import {
+  AGENT_SETTINGS_FIELDS,
+  agentSettingSections,
+  agentSettings,
+  agentSettingsErrors,
+  agentSettingsToSpec,
+} from './AgentSettings';
+import Checkbox from './Checkbox';
+import { EngineLogo } from './EngineLabel';
+import DataSharingField, { engineHasTermsScreen } from './EngineTermsFields';
+import NamespaceField from './NamespaceField';
+import FormField from './FormField';
+import FormShell, { openFields, type FormSectionConfig } from './FormShell';
+import { nameError } from './NameField';
 import ReferencePicker from './ReferencePicker';
-import ListEditor from './ListEditor';
-import RegistryAssemblerBanner from './RegistryAssemblerBanner';
+import Select from './Select';
+import { persistenceToSpec } from './StorageSection';
 
 export interface AgentTemplateFormProps {
   mode: 'create' | 'edit';
@@ -22,550 +33,295 @@ export interface AgentTemplateFormProps {
   onCancel: () => void;
 }
 
-const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-1.5';
-const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 dark:text-stone-200 placeholder:text-stone-400';
-const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
-const readOnlyClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800/60 text-sm text-stone-500 dark:text-stone-400 font-mono cursor-not-allowed';
+type Scope = 'all' | 'team' | 'project';
+const grid = 'grid grid-cols-1 sm:grid-cols-2 gap-4';
 
 export default function AgentTemplateForm({
   mode,
   initial,
-  namespace: propNamespace,
+  namespace: fixedNamespace,
   onSuccess,
   onCancel,
 }: AgentTemplateFormProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
-
+  const { formNamespace } = useNamespace();
   const isEdit = mode === 'edit';
+  const stored: AgentTemplateSpecInput = initial?.spec ?? {};
 
-  const [selectedNamespace, setSelectedNamespace] = useState(
-    initial?.namespace || propNamespace || (isAllNamespaces ? '' : globalNamespace),
+  const [namespace, setNamespace] = useState(initial?.namespace ?? fixedNamespace ?? formNamespace);
+  const [name, setName] = useState(initial?.name ?? '');
+  const [scope, setScope] = useState<Scope>(
+    stored.teamRef?.name ? 'team' : stored.projectRef?.name ? 'project' : 'all',
   );
-  const [name, setName] = useState(initial?.name || '');
-  const [selectedTeam, setSelectedTeam] = useState(initial?.teamRef?.name || '');
-  const [role, setRole] = useState<'worker' | 'orchestrator'>(
-    (initial?.role as 'worker' | 'orchestrator') || 'worker',
-  );
-  const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code'>(
-    initial?.engine || 'opencode',
-  );
-  const [workspaceDir, setWorkspaceDir] = useState(initial?.workspaceDir || '/workspace');
-  const [serviceAccountName, setServiceAccountName] = useState(
-    initial?.serviceAccountName || 'default',
-  );
-  const [kubeadpImage, setKubeadpImage] = useState(initial?.kubeadpImage || '');
-  const [executorImage, setExecutorImage] = useState(initial?.executorImage || '');
-  const [command, setCommand] = useState<string[]>(initial?.command || []);
-  const [defaultModel, setDefaultModel] = useState(initial?.worker?.defaultModel || '');
-  const [maxParallel, setMaxParallel] = useState(
-    initial?.worker?.maxParallel != null ? String(initial.worker.maxParallel) : '',
-  );
-  const [maxConcurrentJobs, setMaxConcurrentJobs] = useState(
-    initial?.maxConcurrentJobs != null ? String(initial.maxConcurrentJobs) : '',
-  );
+  const [settings, setSettings] = useState(() => agentSettings({ ...stored, engine: stored.engine ?? 'opencode' }));
   const [showValidation, setShowValidation] = useState(false);
+  const { spec } = settings;
+  const patch = (part: Partial<typeof spec>) => setSettings((s) => ({ ...s, spec: { ...s.spec, ...part } }));
 
-  const { data: namespacesData } = useQuery({
-    queryKey: ['namespaces'],
-    queryFn: () => api.getNamespaces(),
-    enabled: !isEdit && isAllNamespaces,
-  });
-
-  const namespaces = useMemo(() => namespacesData?.namespaces || [], [namespacesData]);
-  const effectiveNamespace = selectedNamespace || 'default';
+  const team = spec.teamRef?.name ?? '';
+  const project = spec.projectRef?.name ?? '';
+  const engine = spec.engine ?? 'opencode';
+  // Without a choice the template leaves it to the agent; the settings of both stay available.
+  const hosts: AgentHost[] = spec.hosts ?? [];
+  const runs = {
+    jobs: hosts.length === 0 || hosts.includes('jobs'),
+    sessions: hosts.length === 0 || hosts.includes('sessions'),
+  };
 
   const { data: teamsData, isLoading: teamsLoading } = useQuery({
-    queryKey: ['teams', effectiveNamespace],
-    queryFn: () => api.listTeams(effectiveNamespace),
-    enabled: !!effectiveNamespace,
+    queryKey: ['teams', namespace],
+    queryFn: () => api.listTeams(namespace),
+    enabled: !!namespace,
   });
+  const teams = (teamsData?.teams ?? []).map((t) => t.group);
+  const teamMissing = !!teamsData && !!team && !teams.includes(team);
 
-  const existingTeamList = useMemo(
-    () => (teamsData?.teams ?? []).map((t) => t.group),
-    [teamsData],
-  );
-  const existingTeamNames = useMemo(
-    () => new Set(existingTeamList),
-    [existingTeamList],
-  );
-  const teamMissing = Boolean(teamsData && selectedTeam.trim() && !existingTeamNames.has(selectedTeam.trim()));
-  const noTeamsInNamespace = Boolean(teamsData && existingTeamList.length === 0);
-  const createTeamUrl = `/teams/create?namespace=${encodeURIComponent(effectiveNamespace)}`;
+  const buildSpec = (): AgentTemplateSpecInput => ({
+    ...agentSettingsToSpec(settings, runs),
+    hosts: hosts.length > 0 ? hosts : undefined,
+    engine,
+    teamRef: scope === 'team' && team ? { name: team } : undefined,
+    projectRef: scope === 'project' && project ? { name: project } : undefined,
+    engineTerms: engineHasTermsScreen(engine) ? spec.engineTerms : undefined,
+    persistence: persistenceToSpec(spec.persistence, !isEdit),
+  });
+  const [original] = useState(buildSpec);
+  const changes = isEdit ? specChanges(original, buildSpec()) : [];
 
-  useEffect(() => {
-    if (isEdit || !teamsData) return;
-    if (selectedTeam.trim()) return;
-    if (existingTeamList.length === 1) {
-      setSelectedTeam(existingTeamList[0]);
-    } else if (existingTeamList.includes('default')) {
-      setSelectedTeam('default');
-    }
-  }, [isEdit, teamsData, existingTeamList, selectedTeam]);
-
-  const teamOptions = useMemo(() => {
-    const opts = existingTeamList.map((t) => ({ value: t, label: t }));
-    if (isEdit && selectedTeam.trim() && !existingTeamNames.has(selectedTeam.trim())) {
-      opts.unshift({ value: selectedTeam.trim(), label: selectedTeam.trim() });
-    }
-    return opts;
-  }, [existingTeamList, existingTeamNames, isEdit, selectedTeam]);
+  const errors: Record<string, string> = agentSettingsErrors(settings);
+  if (!isEdit && !name.trim()) errors.name = 'Name is required.';
+  if (!isEdit && nameError(name)) errors.name = nameError(name)!;
+  if (scope === 'team' && !team) errors.scope = 'Select the team the template is for.';
+  if (scope === 'team' && !isEdit && teamMissing) errors.scope = `Team "${team}" does not exist in namespace "${namespace}".`;
+  if (scope === 'project' && !project) errors.scope = 'Select the project the template is for.';
+  // A wrong character shows at once, what is missing only after the first try to save.
+  const shown: Record<string, string> = showValidation ? errors : !isEdit && nameError(name) ? { name: errors.name } : {};
 
   const mutation = useMutation({
-    mutationFn: (payload: CreateAgentTemplateRequest) =>
-      isEdit && initial
-        ? api.updateAgentTemplate(initial.namespace, initial.name, payload)
-        : api.createAgentTemplate(selectedNamespace, payload),
-    onSuccess: (tmpl) => {
+    mutationFn: () =>
+      initial
+        ? api.patchAgentTemplate(initial.namespace, initial.name, {
+            generation: initial.generation,
+            spec: specPatch(original, buildSpec()),
+          })
+        : api.createAgentTemplate(namespace, name.trim(), buildSpec()),
+    onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['agent-templates'] });
-      queryClient.invalidateQueries({ queryKey: ['agent-template', tmpl.namespace, tmpl.name] });
-      addToast(
-        isEdit
-          ? `Template "${tmpl.name}" updated successfully`
-          : `Template "${tmpl.name}" created successfully`,
-        'success',
-      );
-      onSuccess(tmpl);
+      queryClient.invalidateQueries({ queryKey: ['agent-template'] });
+      addToast(`Template "${saved.name}" ${isEdit ? 'updated' : 'created'} successfully`, 'success');
+      onSuccess(saved);
     },
-    onError: (err: Error) => {
-      addToast(
-        `Failed to ${isEdit ? 'update' : 'create'} template: ${err.message}`,
-        'error',
-      );
-    },
+    onError: (err: Error) => addToast(`Failed to ${isEdit ? 'update' : 'create'} template: ${err.message}`, 'error'),
   });
-
-  const errors = useMemo(() => {
-    const e: Record<string, string> = {};
-    if (!isEdit && !selectedNamespace) e.namespace = 'Namespace is required';
-    if (!isEdit && !name.trim()) e.name = 'Template name is required';
-    if (!isEdit) {
-      if (!selectedTeam.trim()) {
-        e.team = 'Team is required.';
-      } else if (teamMissing) {
-        e.team = `Team "${selectedTeam.trim()}" does not exist in namespace "${effectiveNamespace}". Create a Team first or pick an existing team.`;
-      }
-    }
-    if (workspaceDir && !workspaceDir.startsWith('/')) {
-      e.workspaceDir = 'Workspace directory must be an absolute path starting with /';
-    }
-    return e;
-  }, [isEdit, selectedNamespace, name, selectedTeam, teamMissing, effectiveNamespace, workspaceDir]);
-
-  const changes = useMemo(() => {
-    if (!isEdit || !initial) return [];
-    const list: string[] = [];
-    if ((initial.teamRef?.name || '') !== selectedTeam) {
-      list.push(`teamRef: ${initial.teamRef?.name || ''} -> ${selectedTeam}`);
-    }
-    if ((initial.role || 'worker') !== role) {
-      list.push(`role: ${initial.role || 'worker'} -> ${role}`);
-    }
-    if ((initial.engine || 'opencode') !== engine) {
-      list.push(`engine: ${initial.engine || 'opencode'} -> ${engine}`);
-    }
-    if ((initial.workspaceDir || '/workspace') !== workspaceDir) {
-      list.push(`workspaceDir: ${initial.workspaceDir || '/workspace'} -> ${workspaceDir}`);
-    }
-    if ((initial.serviceAccountName || 'default') !== serviceAccountName) {
-      list.push(`serviceAccountName: ${initial.serviceAccountName || 'default'} -> ${serviceAccountName}`);
-    }
-    if ((initial.kubeadpImage || '') !== kubeadpImage) {
-      list.push(`kubeadpImage: ${initial.kubeadpImage || '(default)'} -> ${kubeadpImage || '(default)'}`);
-    }
-    if ((initial.executorImage || '') !== executorImage) {
-      list.push(`executorImage: ${initial.executorImage || '(default)'} -> ${executorImage || '(default)'}`);
-    }
-    if (JSON.stringify(initial.command || []) !== JSON.stringify(command)) {
-      list.push(`command: ${(initial.command || []).length} -> ${command.length} args`);
-    }
-    if ((initial.worker?.defaultModel || '') !== defaultModel) {
-      list.push(`worker.defaultModel: ${initial.worker?.defaultModel || '(none)'} -> ${defaultModel || '(none)'}`);
-    }
-    const initParallel = initial.worker?.maxParallel != null ? String(initial.worker.maxParallel) : '';
-    if (initParallel !== maxParallel) {
-      list.push(`worker.maxParallel: ${initParallel || '(default)'} -> ${maxParallel || '(default)'}`);
-    }
-    const initMaxJobs = initial.maxConcurrentJobs != null ? String(initial.maxConcurrentJobs) : '';
-    if (initMaxJobs !== maxConcurrentJobs) {
-      list.push(`maxConcurrentJobs: ${initMaxJobs || '(default)'} -> ${maxConcurrentJobs || '(default)'}`);
-    }
-    return list;
-  }, [
-    isEdit,
-    initial,
-    selectedTeam,
-    role,
-    engine,
-    workspaceDir,
-    serviceAccountName,
-    kubeadpImage,
-    executorImage,
-    command,
-    defaultModel,
-    maxParallel,
-    maxConcurrentJobs,
-  ]);
-
-  const isDirty = isEdit ? changes.length > 0 : Boolean(name || defaultModel || kubeadpImage || executorImage);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setShowValidation(true);
-    if (Object.keys(errors).length > 0) return;
-
-    const payload: CreateAgentTemplateRequest = {
-      name: isEdit && initial ? initial.name : name.trim(),
-      role,
-      engine,
-    };
-    if (workspaceDir.trim()) payload.workspaceDir = workspaceDir.trim();
-    if (serviceAccountName.trim()) payload.serviceAccountName = serviceAccountName.trim();
-    if (selectedTeam) payload.teamRef = { name: selectedTeam };
-    if (kubeadpImage.trim()) payload.kubeadpImage = kubeadpImage.trim();
-    if (executorImage.trim()) payload.executorImage = executorImage.trim();
-    if (command.length > 0) payload.command = command;
-    if (maxConcurrentJobs.trim()) {
-      const parsed = parseInt(maxConcurrentJobs, 10);
-      if (!Number.isNaN(parsed)) payload.maxConcurrentJobs = parsed;
-    }
-    if (role === 'worker' && (defaultModel.trim() || maxParallel.trim())) {
-      payload.worker = {
-        defaultModel: defaultModel.trim() || undefined,
-        maxParallel: maxParallel.trim() ? parseInt(maxParallel, 10) : undefined,
-      };
-    }
-
-    mutation.mutate(payload);
+    if (Object.keys(errors).length === 0) mutation.mutate();
   };
 
-  const validationSummary = showValidation ? Object.values(errors) : [];
+  const optional = agentSettingSections({
+    settings,
+    onChange: setSettings,
+    namespace,
+    schemaKind: 'AgentTemplate',
+    hosts: runs,
+    engine,
+    errors: shown,
+  });
 
   const sections: FormSectionConfig[] = [
     {
       id: 'section-identity',
-      title: 'Identity & Role',
-      description: 'Template name, namespace, team, and agent role.',
-      hasError: showValidation && Boolean(errors.name || errors.namespace || errors.team),
+      title: 'Template',
+      description: 'Its name, and which agents can use it.',
+      hasError: !!shown.name || !!shown.scope,
       render: () => (
-        <div className="space-y-4">
-          {!isEdit && isAllNamespaces && namespaces.length > 0 && (
-            <div>
-              <label htmlFor="namespace" className={labelClass}>
-                Namespace
-              </label>
-              <Select
-                id="namespace"
-                value={selectedNamespace}
-                onChange={(v) => {
-                  setSelectedNamespace(v);
-                  setSelectedTeam('');
-                }}
-                options={namespaces.map((ns) => ({ value: ns, label: ns }))}
-                placeholder="Select namespace..."
-                required
-              />
-              {showValidation && errors.namespace && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.namespace}</p>
-              )}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="name" className={labelClass}>
-                Name
-              </label>
-              {isEdit ? (
-                <>
-                  <input
-                    type="text"
-                    id="name"
-                    value={name}
-                    readOnly
-                    disabled
-                    className={readOnlyClass}
-                  />
-                  <p className="mt-1 text-xs text-stone-400 dark:text-stone-500">
-                    Immutable after creation.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <input
-                    type="text"
-                    id="name"
-                    value={name}
-                    onChange={(e) => {
-                      const sanitized = e.target.value
-                        .toLowerCase()
-                        .replace(/\s+/g, '-')
-                        .replace(/[^a-z0-9\-.]/g, '');
-                      setName(sanitized);
-                    }}
-                    required
-                    placeholder="my-template"
-                    className={inputClass}
-                  />
-                  {showValidation && errors.name && (
-                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.name}</p>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div>
-              <label htmlFor="template-team" className={labelClass}>
-                Team {!isEdit && <span className="text-red-500">*</span>}
-              </label>
+        <div className={grid}>
+          <FormField
+            id="name"
+            label="Name"
+            required={!isEdit}
+            error={shown.name}
+            hint={isEdit ? 'Fixed after creation.' : 'Lowercase letters, digits and hyphens.'}
+          >
+            <input
+              type="text"
+              id="name"
+              value={name}
+              disabled={isEdit}
+              onChange={(e) => setName(e.target.value.toLowerCase().replace(/\s+/g, '-'))}
+              placeholder="web-base"
+              className={shown.name ? `${monoInputClass} ${invalidClass}` : monoInputClass}
+            />
+          </FormField>
+          <NamespaceField
+            id="namespace"
+            value={namespace}
+            onChange={(next) => {
+              setNamespace(next);
+              patch({ teamRef: undefined, projectRef: undefined });
+            }}
+            isEdit={isEdit}
+            hint="Only agents of this namespace can use it."
+          />
+          <FormField id="template-scope" label="Can Be Used By">
+            <Select
+              id="template-scope"
+              value={scope}
+              onChange={(v) => setScope(v as Scope)}
+              options={[
+                { value: 'all', label: 'Every Agent of the Namespace' },
+                { value: 'team', label: 'One Team' },
+                { value: 'project', label: 'One Project' },
+              ]}
+            />
+          </FormField>
+          {scope === 'team' && (
+            <FormField
+              id="template-team"
+              label="Team"
+              required
+              error={shown.scope}
+              hint={
+                teamsData && teams.length === 0 ? (
+                  <span data-testid="template-team-empty">
+                    No teams in {namespace}.{' '}
+                    <Link
+                      to={`/teams/create?namespace=${encodeURIComponent(namespace)}`}
+                      className="font-medium text-primary-600 dark:text-primary-400 underline"
+                    >
+                      New Team
+                    </Link>
+                  </span>
+                ) : teamMissing ? (
+                  <span data-testid="template-team-missing-warning" className="text-amber-700 dark:text-amber-300">
+                    Team &ldquo;{team}&rdquo; does not exist in {namespace}.
+                  </span>
+                ) : undefined
+              }
+            >
               <Select
                 id="template-team"
-                value={selectedTeam}
-                onChange={setSelectedTeam}
-                options={teamOptions}
-                placeholder={teamsLoading ? 'Loading teams...' : 'Select team...'}
-                required={!isEdit}
-                aria-label="Select team"
+                value={team}
+                onChange={(next) => patch({ teamRef: { name: next } })}
+                options={[...new Set([...(team ? [team] : []), ...teams])].map((t) => ({ value: t, label: t }))}
+                placeholder={teamsLoading ? 'Loading teams' : 'Select a team'}
               />
-              {noTeamsInNamespace && (
-                <p data-testid="template-team-empty" className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
-                  No teams in {effectiveNamespace} yet.{' '}
-                  <Link to={createTeamUrl} className="underline font-medium text-primary-600 dark:text-primary-400">
-                    Create Team
-                  </Link>
-                </p>
-              )}
-              {showValidation && errors.team && (
-                <p data-testid="template-team-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
-                  {errors.team}{' '}
-                  {!isEdit && (
-                    <Link to={createTeamUrl} className="underline font-medium">
-                      Create Team
-                    </Link>
-                  )}
-                </p>
-              )}
-              {isEdit && teamMissing && (
-                <p data-testid="template-team-missing-warning" className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-                  Team &ldquo;{selectedTeam.trim()}&rdquo; does not exist in namespace &ldquo;{effectiveNamespace}&rdquo;.{' '}
-                  <Link to={createTeamUrl} className="underline font-medium">
-                    Create Team
-                  </Link>{' '}
-                  first or pick an existing team.
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label htmlFor="role" className={labelClass}>
-                Role
-              </label>
-              <Select
-                id="role"
-                value={role}
-                onChange={(v) => {
-                  const nextRole = v as 'worker' | 'orchestrator';
-                  setRole(nextRole);
-                  if (nextRole === 'orchestrator') {
-                    setDefaultModel('');
-                    setMaxParallel('');
-                  }
-                }}
-                options={[
-                  { value: 'worker', label: 'worker' },
-                  { value: 'orchestrator', label: 'orchestrator' },
-                ]}
+            </FormField>
+          )}
+          {scope === 'project' && (
+            <FormField id="template-project" label="Project" required error={shown.scope}>
+              <ReferencePicker
+                id="template-project"
+                kind="project"
+                namespace={namespace}
+                value={project}
+                onChange={(next) => patch({ projectRef: { name: next } })}
               />
-            </div>
-
-            <div>
-              <label htmlFor="engine" className={labelClass}>
-                Default AI Engine
-              </label>
+            </FormField>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: 'section-engine',
+      title: 'Engine and Work',
+      description: 'What runs in the agents of this template.',
+      render: () => (
+        <div className="space-y-4">
+          <div className={grid}>
+            <FormField id="engine" label="Engine" hint="Agents with another engine cannot use the template.">
               <Select
                 id="engine"
                 value={engine}
-                onChange={(v) => setEngine(v as 'opencode' | 'antigravity' | 'claude-code')}
-                options={['opencode', 'antigravity', 'claude-code'].map((id) => ({
+                onChange={(next) => patch({ engine: next as AgentTemplateSpecInput['engine'] })}
+                options={['opencode', 'claude-code', 'antigravity'].map((id) => ({
                   value: id,
                   label: engineDisplayName(id),
+                  icon: <EngineLogo engine={id} />,
                 }))}
               />
-            </div>
+            </FormField>
           </div>
+          <fieldset>
+            <legend className={labelClass}>Runs</legend>
+            <div className="flex flex-wrap gap-x-8 gap-y-3">
+              {HOSTS.map((h) => (
+                <Checkbox
+                  key={h.value}
+                  id={`template-hosts-${h.value}`}
+                  checked={hosts.includes(h.value)}
+                  onChange={(on) => patch({ hosts: on ? [...hosts, h.value] : hosts.filter((x) => x !== h.value) })}
+                  label={h.label}
+                  hint={h.hint}
+                />
+              ))}
+            </div>
+            {hosts.length === 0 && <p className="mt-1.5 text-xs text-stone-500">None chosen: the agent decides.</p>}
+          </fieldset>
+          <DataSharingField
+            id="template-data-sharing"
+            engine={engine}
+            checked={spec.engineTerms?.dataSharing ?? false}
+            onChange={(dataSharing) => patch({ engineTerms: { dataSharing } })}
+          />
         </div>
       ),
     },
-    {
-      id: 'section-runtime',
-      title: 'Resources and Runtime',
-      description: 'Workspace directory, service account, container images, and entrypoint.',
-      hasError: showValidation && Boolean(errors.workspaceDir),
-      render: () => (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="workspaceDir" className={labelClass}>
-                Workspace Directory
-              </label>
-              <input
-                type="text"
-                id="workspaceDir"
-                value={workspaceDir}
-                onChange={(e) => setWorkspaceDir(e.target.value)}
-                placeholder="/workspace"
-                className={monoInputClass}
-              />
-              {showValidation && errors.workspaceDir && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.workspaceDir}</p>
-              )}
-            </div>
-
-            <div>
-              <label htmlFor="serviceAccountName" className={labelClass}>
-                Service Account
-              </label>
-              <ReferencePicker
-                kind="serviceAccount"
-                id="serviceAccountName"
-                namespace={effectiveNamespace}
-                value={serviceAccountName}
-                onChange={setServiceAccountName}
-                placeholder="Select service account..."
-              />
-            </div>
-
-            <div>
-              <label htmlFor="kubeadpImage" className={labelClass}>
-                Kubeadp Image
-              </label>
-              <input
-                type="text"
-                id="kubeadpImage"
-                value={kubeadpImage}
-                onChange={(e) => setKubeadpImage(e.target.value)}
-                placeholder="Default operator release image"
-                className={monoInputClass}
-              />
-            </div>
-
-            <div>
-              <label htmlFor="executorImage" className={labelClass}>
-                Executor Image
-              </label>
-              <input
-                type="text"
-                id="executorImage"
-                value={executorImage}
-                onChange={(e) => setExecutorImage(e.target.value)}
-                placeholder="Defaults to Kubeadp image"
-                className={monoInputClass}
-              />
-            </div>
-          </div>
-
-          <div>
-            <span className={labelClass}>Command</span>
-            <ListEditor
-              variant="simple"
-              values={command}
-              onChange={setCommand}
-              placeholder="Add command argument..."
-              addLabel="Add Argument"
-            />
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: 'section-worker',
-      title: 'Worker & Concurrency',
-      description: 'Default model and concurrency limits for worker Agents.',
-      hidden: role === 'orchestrator',
-      render: () => (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label htmlFor="defaultModel" className={labelClass}>
-              Default Model
-            </label>
-            <input
-              type="text"
-              id="defaultModel"
-              value={defaultModel}
-              onChange={(e) => setDefaultModel(e.target.value)}
-              placeholder="e.g. claude-sonnet-4-5"
-              className={monoInputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="maxParallel" className={labelClass}>
-              Max Parallel
-            </label>
-            <input
-              type="number"
-              id="maxParallel"
-              min={1}
-              value={maxParallel}
-              onChange={(e) => setMaxParallel(e.target.value)}
-              placeholder="Default"
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="maxConcurrentJobs" className={labelClass}>
-              Max Concurrent Jobs
-            </label>
-            <input
-              type="number"
-              id="maxConcurrentJobs"
-              min={1}
-              value={maxConcurrentJobs}
-              onChange={(e) => setMaxConcurrentJobs(e.target.value)}
-              placeholder="Default"
-              className={inputClass}
-            />
-          </div>
-        </div>
-      ),
-    },
+    optional.jobs,
+    optional.sessions,
+    optional.quota,
+    optional.compaction,
+    optional.memory,
+    optional.messaging,
+    optional.credentials,
+    optional.plugins,
+    optional.engineConfig,
+    optional.image,
+    optional.storage,
+    optional.resources,
+    optional.network,
   ];
-
-  const breadcrumbs = isEdit && initial
-    ? [
-        { label: 'Agent Templates', to: '/templates' },
-        { label: initial.namespace, isNamespace: true },
-        { label: initial.name, to: `/templates/${initial.namespace}/${initial.name}` },
-        { label: 'Edit' },
-      ]
-    : [
-        { label: 'Agent Templates', to: '/templates' },
-        { label: 'New Agent Template' },
-      ];
 
   return (
     <FormShell
       kind="agenttemplate"
       mode={mode}
-      title={isEdit && initial ? `Edit ${initial.name}` : 'New Agent Template'}
+      title={initial ? `Edit ${initial.name}` : 'New Template'}
       subtitle={
         isEdit
-          ? 'Update reusable base configuration for Agents'
-          : 'Create a reusable base configuration for Agents'
+          ? 'Agents take a change over unless they set the value themselves.'
+          : 'Settings that several agents share. An agent can replace each of them.'
       }
-      breadcrumbs={breadcrumbs}
-      banner={!isEdit ? <RegistryAssemblerBanner outputKind="template" /> : undefined}
+      breadcrumbs={
+        initial
+          ? [
+              { label: 'Templates', to: '/templates' },
+              { label: initial.namespace, isNamespace: true },
+              { label: initial.name, to: `/templates/${initial.namespace}/${initial.name}` },
+              { label: 'Edit' },
+            ]
+          : [{ label: 'Templates', to: '/templates' }, { label: 'New Template' }]
+      }
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
-      submitLabel={isEdit ? 'Save Changes' : 'Create Template'}
+      submitLabel={isEdit ? 'Save Changes' : 'Create'}
       isSubmitting={mutation.isPending}
-      isDirty={isDirty}
+      isDirty={isEdit ? changes.length > 0 : !!name}
       changes={changes}
-      validationSummary={validationSummary}
+      open={openFields(errors, {
+        name: ['name', 'Name'],
+        scope: [scope === 'team' ? 'template-team' : 'template-project', scope === 'team' ? 'Team' : 'Project'],
+        ...AGENT_SETTINGS_FIELDS,
+      })}
+      summary={[
+        engineDisplayName(engine),
+        scope === 'team' ? `for team ${team}` : scope === 'project' ? `for project ${project}` : `for every agent in ${namespace}`,
+      ].join(' · ')}
+      formError={mutation.error?.message ?? null}
     />
   );
 }

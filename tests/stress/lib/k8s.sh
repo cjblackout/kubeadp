@@ -8,7 +8,6 @@ STRESS_SERVER_DEPLOY="${STRESS_SERVER_DEPLOY:-}"
 STRESS_SERVER_SVC="${STRESS_SERVER_SVC:-}"
 STRESS_SERVER_PORT="${STRESS_SERVER_PORT:-2746}"
 STRESS_AGENT_IMAGE="${STRESS_AGENT_IMAGE:-}"
-STRESS_EXECUTOR_IMAGE="${STRESS_EXECUTOR_IMAGE:-}"
 STRESS_FAILED_AGENTS_FILE="${STRESS_FAILED_AGENTS_FILE:-/tmp/kubeadp-stress-failed-agents-${STRESS_RUN_ID}}"
 PEAK_PODS=0
 
@@ -88,6 +87,13 @@ kctl() {
       get|describe|logs|wait|port-forward|version|api-resources|auth)
         [[ -z "$verb" ]] && verb="$a"
         ;;
+      job|jobs|cronjob|cronjobs|job/*|jobs/*|cronjob/*|cronjobs/*)
+        # Without its group the name means the batch resource of Kubernetes.
+        if [[ "$verb" =~ ^(get|describe|delete|patch|annotate|label|wait)$ ]]; then
+          fail_case "a resource with its group (${a%%/*}.kubeadp.io)" "$a" "kctl $verb $a"
+          return 1
+        fi
+        ;;
       -n|--namespace)
         i=$(( i + 1 ))
         target_ns="${args[$i]:-}"
@@ -124,9 +130,9 @@ kctl() {
   fi
 
   if [[ " ${args[*]} " == *" - "* || " ${args[*]} " == *" -f -"* ]]; then
-    if [[ "$verb" == "apply" && ( -n "$STRESS_AGENT_IMAGE" || -n "$STRESS_EXECUTOR_IMAGE" ) ]]; then
+    if [[ "$verb" == "apply" && -n "$STRESS_AGENT_IMAGE" ]]; then
       python3 -c 'import sys
-ai, ei = sys.argv[1], sys.argv[2]
+ai = sys.argv[1]
 inject_kinds = ("Agent", "AgentTemplate")
 lines = sys.stdin.read().splitlines(False)
 out = []
@@ -142,7 +148,7 @@ while i < n:
             body.append(lines[i])
             i += 1
         out.append(line)
-        if kind in inject_kinds and (ai or ei):
+        if kind in inject_kinds and ai:
             spec_idx = None
             for j, bl in enumerate(body):
                 if bl == "spec:" or bl.startswith("spec: "):
@@ -152,10 +158,7 @@ while i < n:
                 for j, bl in enumerate(body):
                     out.append(bl)
                     if j == spec_idx:
-                        if ai:
-                            out.append("  kubeadpImage: " + ai)
-                        if ei:
-                            out.append("  executorImage: " + ei)
+                        out.append("  kubeadpImage: " + ai)
             else:
                 out.extend(body)
         else:
@@ -166,7 +169,7 @@ while i < n:
         continue
     out.append(line)
     i += 1
-sys.stdout.write("\n".join(out) + ("\n" if out else ""))' "$STRESS_AGENT_IMAGE" "$STRESS_EXECUTOR_IMAGE" | kubectl "${args[@]}"
+sys.stdout.write("\n".join(out) + ("\n" if out else ""))' "$STRESS_AGENT_IMAGE" | kubectl "${args[@]}"
     else
       kubectl "${args[@]}"
     fi
@@ -240,6 +243,15 @@ _check_agent_ready() {
   [[ "$status" == "true" ]]
 }
 
+# Takes a mock server down and returns when nothing answers any more. The case
+# brings it back; so does its cleanup.
+stop_mock() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  cleanup_register "kctl -n '${STRESS_NS}' scale deploy '$1' --replicas=1 >/dev/null 2>&1 || true"
+  kctl -n "$STRESS_NS" scale deploy "$1" --replicas=0 >/dev/null || return 1
+  kctl -n "$STRESS_NS" wait --for=delete pod -l "app=$1" --timeout=60s >/dev/null
+}
+
 wait_pod_ready() {
   local selector="$1" timeout_s="${2:-120}"
   poll_until "$timeout_s" 2 "pod $selector ready" _check_pod_ready "$selector" || return 1
@@ -289,7 +301,7 @@ mock_config() {
 }
 
 ensure_team() {
-  local name="${1:-default}"
+  local name="${1:-stress-agents}"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Team
@@ -300,17 +312,29 @@ spec: {}
 EOF
 }
 
+ensure_project() {
+  local name="${1:-stress-worker}"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: ${name}
+  namespace: ${STRESS_NS}
+spec:
+  displayName: ${name}
+EOF
+}
+
 ensure_worker_agent() {
-  local name="${1:-stress-worker}" engine="${2:-opencode}" workspace_dir="${3:-/workspace}"
+  local name="${1:-stress-worker}" engine="${2:-opencode}" workspace_dir="${3:-/workspace}" team="${4:-stress-agents}"
   if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" >/dev/null 2>&1; then
     return 0
   fi
   local img_yaml=""
   [[ -n "$STRESS_AGENT_IMAGE" ]] && img_yaml="${img_yaml}
   kubeadpImage: ${STRESS_AGENT_IMAGE}"
-  [[ -n "$STRESS_EXECUTOR_IMAGE" ]] && img_yaml="${img_yaml}
-  executorImage: ${STRESS_EXECUTOR_IMAGE}"
-  ensure_team "default"
+  ensure_team "$team"
+  ensure_project "$name"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -318,12 +342,19 @@ metadata:
   name: ${name}
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: ${name}
   teamRef:
-    name: default
+    name: ${team}
   workspaceDir: ${workspace_dir}
   engine: ${engine}${img_yaml}
   config: $(mock_config)
   maxConcurrentJobs: 2
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
   podSpec:
     resources:
       requests:
@@ -342,7 +373,7 @@ EOF
     CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"
     return 42
   fi
-  wait_agent_ready "$name" 120 || {
+  wait_agent_ready "$name" 300 || {
     echo "$name" >> "$STRESS_FAILED_AGENTS_FILE"
     return 1
   }
@@ -357,6 +388,7 @@ ensure_orchestrator() {
   [[ -n "$STRESS_AGENT_IMAGE" ]] && img_yaml="${img_yaml}
   kubeadpImage: ${STRESS_AGENT_IMAGE}"
   ensure_team "$peer_group"
+  ensure_project "$name"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -364,9 +396,16 @@ metadata:
   name: ${name}
   namespace: ${STRESS_NS}
 spec:
-  role: orchestrator
+  projects:
+  - name: ${name}
+  hosts: [sessions]
   workspaceDir: /workspace${img_yaml}
   config: $(mock_config)
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
   teamRef:
     name: ${peer_group}
   podSpec:
@@ -382,7 +421,7 @@ EOF
     CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"
     return 42
   fi
-  wait_agent_ready "$name" 120 || {
+  wait_agent_ready "$name" 300 || {
     echo "$name" >> "$STRESS_FAILED_AGENTS_FILE"
     return 1
   }
@@ -395,12 +434,28 @@ require_agent_ready() {
     CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"
     return 42
   fi
-  local st
-  st="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" -o jsonpath='{.status.ready}' 2>/dev/null || true)"
-  if [[ "$st" != "true" ]]; then
+  wait_agent_ready "$name" 300 || {
     echo "$name" >> "$STRESS_FAILED_AGENTS_FILE"
-    CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"
-    return 42
-  fi
+    return 1
+  }
   return 0
+}
+
+# Deletes the agents earlier cases left, except the two shared ones and those
+# named here: every agent holds two volumes, and a test cluster has few.
+drop_other_agents() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  local name keep=" stress-worker stress-orch $* " gone=()
+  while read -r name; do
+    [[ -z "$name" || "$keep" == *" ${name} "* ]] || gone+=("$name")
+  done < <(kctl -n "$STRESS_NS" get agents.kubeadp.io -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+  [[ ${#gone[@]} -eq 0 ]] && return 0
+  log_info "Removing agents of earlier cases: ${gone[*]}"
+  kctl -n "$STRESS_NS" delete agents.kubeadp.io "${gone[@]}" --ignore-not-found --timeout=90s >/dev/null 2>&1 || true
+  : > "$STRESS_FAILED_AGENTS_FILE"
+}
+
+# The port the agent API of this pod listens on.
+pod_port() {
+  kctl -n "$STRESS_NS" get pod "$1" -o jsonpath='{.spec.containers[?(@.name=="kubeadp-agent")].readinessProbe.httpGet.port}'
 }

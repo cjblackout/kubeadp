@@ -47,8 +47,25 @@ const SHALLOW_NOTE: &str =
 /// failure, timeout, or non-zero exit -- the caller reports `unknown` for
 /// the affected field and never fails the whole command.
 fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut child = crate::core::git::hardened_git()
-        .current_dir(dir)
+    // A project checkout is session-writable: a session whose workdir is the
+    // checkout can point its `.git` file at a repository of its own config,
+    // so while a session owns the checkout the call runs in that session's
+    // sandbox (session_owned_git); with no owning session no run can write
+    // it and the guarded plain command applies.
+    let mut cmd = match crate::core::git::session_owned_git(dir) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(
+                component = "projects",
+                dir = %dir.display(),
+                error = %e,
+                action = "degraded",
+                "cannot run git in the project checkout; reporting unknown"
+            );
+            return None;
+        }
+    };
+    let mut child = cmd
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -239,9 +256,10 @@ pub fn run(config: &Config, _args: &ProjectsArgs) -> Result<CommandOutput> {
 
     // Direct entries of the workspace `projects` directory only: a project is
     // a directory containing `.git` (symlinks are followed), and
-    // `should_list_project` skips dot-names, the projects directory itself
-    // and the empty default repository. Stray git directories that sit
-    // directly in the workspace root are not projects.
+    // `should_list_project` skips dot-names and the projects directory itself
+    // (a pre-existing `projects/workspace` is listed like any other project).
+    // Stray git directories that sit directly in the workspace root are not
+    // projects.
     let mut rows: Vec<ProjectRow> = Vec::new();
     if let Ok(entries) = fs::read_dir(&projects) {
         for entry in entries.flatten() {
@@ -411,11 +429,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
     }
@@ -555,14 +575,14 @@ mod tests {
     }
 
     #[test]
-    fn test_projects_default_repository_is_not_listed() {
+    fn test_projects_without_repositories_projects_dir_and_workspace_are_listed() {
         let temp = tempfile::tempdir().unwrap();
         let workspace = temp.path().join("workspace");
         let projects = workspace.join("projects");
         fs::create_dir_all(&projects).unwrap();
         init_repo(&projects.join("alpha"));
-        // The default repository sits in the projects directory but must not
-        // be listed, even with jobs referencing it.
+        // A pre-existing workspace repository in the projects directory is listed
+        // like any other; the operator no longer creates or hides it.
         init_repo(&projects.join("workspace"));
         let config = make_config(&temp, &workspace);
         save_job(&config.state_root, "prjjob01", "workspace");
@@ -575,8 +595,8 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["alpha"],
-            "default repository is never listed: {names:?}"
+            ["alpha", "workspace"],
+            "a pre-existing workspace repository is listed like any other: {names:?}"
         );
     }
 

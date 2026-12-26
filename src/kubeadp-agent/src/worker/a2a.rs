@@ -1,6 +1,6 @@
 //! A2A (Agent-to-Agent) protocol task backend for agent-run-api.
 //!
-//! Exposes agent-run jobs as A2A tasks over the [`crate::core::a2a::TaskBackend`]
+//! Exposes kubeadp-agent jobs as A2A tasks over the [`crate::core::a2a::TaskBackend`]
 //! trait:
 //! - An A2A Task corresponds to a job (id = job id; contextId = job id).
 //! - State mapping converts `JobStatus` into `TaskState`:
@@ -24,26 +24,31 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::core::a2a::{
     a2a_rate_limited, map_job_status, A2AError, A2aTask, MessageSink, TaskBackend,
 };
 use crate::core::commands;
 use crate::core::config::Config;
-use crate::core::job::{compute_status, extract_final_response, list_jobs, JobMetadata, JobStatus};
+use crate::core::job::{compute_status, list_jobs, JobMetadata, JobStatus};
+use crate::engine::EngineRegistry;
 use a2a::{Artifact, Part, TaskState};
 // The `MessageSink` trait (and its helpers) return the SDK's `a2a::A2AError`,
 // a distinct type from the backend `A2AError` (string `code`) used above for
 // the `TaskBackend` methods.
 use crate::core::a2a::delivery::{
-    sender_task_state as map_sender_task_state, LadderConfig, LadderStep, SenderTaskState,
+    consult_wake_gate, record_wake, sender_task_state as map_sender_task_state, ApplyOutcome,
+    LadderConfig, LadderStep, SenderTaskState, WakeDecision, WAKE_LINE,
 };
 use crate::core::a2a::inbox::{Inbox, QueuedMessage};
 use crate::core::a2a::inject::join_framed;
 use crate::core::a2a::DeliveryMeta;
 use crate::engine::capability::InjectChannel;
 use a2a::A2AError as SdkA2AError;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
 
 /// Bound on the sink's global idempotency cache of delivered message ids.
 const SEEN_CACHE_CAP: usize = 4096;
@@ -58,47 +63,131 @@ const SEEN_CACHE_CAP: usize = 4096;
 /// atomic store claim, so ephemeral eviction is safe). 16384 slots covers any
 /// realistic in-process job churn and keeps the map bounded.
 const MAX_SLOTS: usize = 16384;
+/// How long a computed git diff stays cached for a job before it is recomputed.
+///
+/// Computing a worktree diff shells out to `git` (with `--untracked-files=all`
+/// it scans every untracked file) which is comparatively expensive. The A2A
+/// task view refreshes on every poll, so without a ceiling the diff would be
+/// recomputed for every job on every poll -- including long-finished jobs
+/// whose worktree never changes. Caching it bounds that to at most once per
+/// interval per job.
+const DIFF_CACHE_TTL: Duration = Duration::from_secs(30);
+
 /// TaskBackend implementation that operates on agent-core's SQLite job store and worktrees.
 pub struct JobTaskBackend {
     config: Arc<Config>,
+    /// In-process cache of per-job git diffs (job id -> last computed text),
+    /// used to avoid re-running `git` for every job on every `ListTasks` poll.
+    /// Entries older than [`DIFF_CACHE_TTL`] are dropped.
+    diff_cache: Mutex<HashMap<String, (Instant, String)>>,
 }
 
 impl JobTaskBackend {
     pub fn new(config: Arc<Config>) -> Self {
-        Self { config }
+        Self {
+            config,
+            diff_cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Returns the job's git diff text for the A2A diff artifact, using the
+    /// [`DIFF_CACHE_TTL`] cache to avoid re-running `git` on every poll.
+    ///
+    /// Without `may_recompute` (a finished job seen by a poll that did not ask
+    /// for it) git never runs and only a fresh cached diff is returned.
+    ///
+    /// The worktree must exist and pass the gitdir-validator (an agent-owned
+    /// .git pointer must resolve inside the project's repos roots); otherwise
+    /// `None` is returned and nothing is cached, mirroring the prior check.
+    fn cycle_job_diff(&self, meta: &JobMetadata, may_recompute: bool) -> Option<String> {
+        let now = Instant::now();
+        {
+            let mut cache = self.diff_cache.lock().unwrap();
+            cache.retain(|_, (cached_at, _)| now.duration_since(*cached_at) < DIFF_CACHE_TTL);
+            if let Some((_, text)) = cache.get(&meta.job_id) {
+                return Some(text.clone());
+            }
+        }
+        if !may_recompute {
+            return None;
+        }
+
+        let pointer_ok = if meta.external_worktree {
+            true
+        } else {
+            crate::core::git::worktree_gitdir_in_expected_roots(
+                &meta.worktree_path,
+                &crate::core::git::expected_worktree_roots(&self.config, &meta.project),
+            )
+            .is_ok()
+        };
+        if !meta.worktree_path.exists() || !pointer_ok {
+            return None;
+        }
+
+        let diff_text = commands::diff::job_diff_text(meta, &self.config.state_root)
+            .map(|(text, _)| text)
+            .unwrap_or_default();
+
+        let mut cache = self.diff_cache.lock().unwrap();
+        cache.insert(meta.job_id.clone(), (now, diff_text.clone()));
+        Some(diff_text)
     }
 
     /// Converts a [`JobMetadata`] row into an [`A2aTask`] with state and artifacts.
-    fn job_to_task(&self, meta: &JobMetadata) -> A2aTask {
+    ///
+    /// `requested` marks an explicit request for this job (a `GetTask` or a
+    /// `CancelTask`), as opposed to a broadcast `ListTasks` poll. Only a
+    /// requested or currently-running job refreshes its git diff; a finished
+    /// job seen through a poll never re-runs git.
+    /// Computes a job's A2A task state (and any inbox-expiry error reason)
+    /// without reading the job log or refreshing its git diff.
+    fn task_state_for_job(&self, meta: &JobMetadata) -> (JobStatus, TaskState, Option<String>) {
         let status = compute_status(meta, &self.config.state_root);
         let mut state = map_job_status(status);
-
-        let mut status_message = None;
         let mut error = None;
-        let mut artifacts_vec = Vec::new();
 
         // The ladder (design §7.14): queued == the sender's task is
         // `submitted`; a durable expiry marker fails the task.
-        {
-            let inbox_dir =
-                crate::core::a2a::inbox::inbox_dir_for(&self.config.state_root, &meta.job_id);
-            let inbox = Inbox::new(&inbox_dir);
-            let expiry = crate::core::a2a::delivery::read_expiry(&inbox_dir);
-            match map_sender_task_state(inbox.pending_count(), expiry.as_ref()) {
-                SenderTaskState::Submitted => state = TaskState::Submitted,
-                SenderTaskState::Failed { reason } => {
-                    state = TaskState::Failed;
-                    error = Some(reason);
-                }
-                SenderTaskState::Working => {}
+        let inbox_dir =
+            crate::core::a2a::inbox::inbox_dir_for(&self.config.state_root, &meta.job_id);
+        let inbox = Inbox::new(&inbox_dir);
+        let expiry = crate::core::a2a::delivery::read_expiry(&inbox_dir);
+        match map_sender_task_state(inbox.pending_count(), expiry.as_ref()) {
+            SenderTaskState::Submitted => state = TaskState::Submitted,
+            SenderTaskState::Failed { reason } => {
+                state = TaskState::Failed;
+                error = Some(reason);
             }
+            SenderTaskState::Working => {}
         }
+        (status, state, error)
+    }
+
+    /// Converts a `JobMetadata` into an `A2aTask`. Only a `requested` or
+    /// currently-running job refreshes its git diff; a finished job seen
+    /// through a poll never re-runs git.
+    fn job_to_task(&self, meta: &JobMetadata, requested: bool) -> A2aTask {
+        let (status, state, error) = self.task_state_for_job(meta);
+        self.job_to_task_with_state(meta, requested, status, state, error)
+    }
+
+    fn job_to_task_with_state(
+        &self,
+        meta: &JobMetadata,
+        requested: bool,
+        status: JobStatus,
+        state: TaskState,
+        mut error: Option<String>,
+    ) -> A2aTask {
+        let mut status_message = None;
+        let mut artifacts_vec = Vec::new();
 
         // 1. Final response from job log (if any)
         let log_path = JobMetadata::log_path(&self.config.state_root, &meta.job_id);
         if let Ok(bytes) = fs::read(&log_path) {
             let log = String::from_utf8_lossy(&bytes);
-            if let Some(resp) = extract_final_response(&log) {
+            if let Some(resp) = EngineRegistry::job_response(&self.config, meta, &log) {
                 if !resp.is_empty() {
                     status_message = Some(resp.clone());
                     artifacts_vec.push(Artifact {
@@ -123,34 +212,28 @@ impl JobTaskBackend {
             error = Some(format!("Job ended with status: {status}"));
         }
 
-        // 2. Git diff artifact if worktree exists and cheap to compute.
-        // Refuse to compute a diff from a worktree agent-run owns whose .git
+        // 2. Git diff artifact if the job is active (computing a diff for a
+        // long-finished job whose worktree no longer changes adds constant
+        // load for no new information). For finished jobs the cached diff
+        // text (if any) is still attached, but git is never re-run.
+        // Refuse to compute a diff from a worktree kubeadp-agent owns whose .git
         // pointer does not resolve inside the project's repos root / workspace
         // checkout (a tampered/stale pointer could redirect the diff into an
         // attacker-controlled repo); on refusal the task is returned without
         // the diff artifact rather than failing. External (--from-worktree)
         // worktrees are user-supplied and are not validated against our roots.
-        let pointer_ok = if meta.external_worktree {
-            true
-        } else {
-            crate::core::git::worktree_gitdir_in_expected_roots(
-                &meta.worktree_path,
-                &crate::core::git::expected_worktree_roots(&self.config, &meta.project),
-            )
-            .is_ok()
-        };
-        if meta.worktree_path.exists() && pointer_ok {
-            if let Ok((diff_text, _)) = commands::diff::job_diff_text(meta) {
-                if !diff_text.is_empty() {
-                    artifacts_vec.push(Artifact {
-                        artifact_id: format!("{}-diff", meta.job_id),
-                        name: Some("changes.diff".to_string()),
-                        description: Some("Worktree git diff".to_string()),
-                        parts: vec![Part::text(diff_text)],
-                        metadata: None,
-                        extensions: None,
-                    });
-                }
+        let status_is_running = status == JobStatus::Running;
+        let cycle_diff = self.cycle_job_diff(meta, status_is_running || requested);
+        if let Some(diff_text) = cycle_diff {
+            if !diff_text.is_empty() {
+                artifacts_vec.push(Artifact {
+                    artifact_id: format!("{}-diff", meta.job_id),
+                    name: Some("changes.diff".to_string()),
+                    description: Some("Worktree git diff".to_string()),
+                    parts: vec![Part::text(diff_text)],
+                    metadata: None,
+                    extensions: None,
+                });
             }
         }
 
@@ -175,7 +258,7 @@ impl TaskBackend for JobTaskBackend {
     fn get_task(&self, task_id: &str) -> Result<A2aTask, A2AError> {
         let meta = JobMetadata::load(&self.config.state_root, task_id)
             .map_err(|_| A2AError::task_not_found(task_id))?;
-        Ok(self.job_to_task(&meta))
+        Ok(self.job_to_task(&meta, true))
     }
 
     fn list_tasks(
@@ -194,13 +277,13 @@ impl TaskBackend for JobTaskBackend {
                     continue;
                 }
             }
-            let task = self.job_to_task(&meta);
+            let (status, state, error) = self.task_state_for_job(&meta);
             if let Some(target_state) = state_filter {
-                if &task.state != target_state {
+                if &state != target_state {
                     continue;
                 }
             }
-            tasks.push(task);
+            tasks.push(self.job_to_task_with_state(&meta, false, status, state, error));
         }
 
         Ok(tasks)
@@ -223,7 +306,7 @@ impl TaskBackend for JobTaskBackend {
 
         // Re-read task state after kill
         let fresh_meta = JobMetadata::load(&self.config.state_root, &meta.job_id).unwrap_or(meta);
-        Ok(self.job_to_task(&fresh_meta))
+        Ok(self.job_to_task(&fresh_meta, true))
     }
 }
 
@@ -308,9 +391,16 @@ impl JobMessageSink {
     /// and prunes the acknowledged rows past their retention. Called once
     /// when the worker builds the sink.
     pub fn recover_pending(&self) {
+        self.recover_pending_where(|_| true);
+    }
+
+    /// [`Self::recover_pending`] for the runs that `is_job` accepts.
+    pub fn recover_pending_where(&self, is_job: impl Fn(&str) -> bool) {
         crate::core::a2a::inbox::sweep_retention(&self.config.state_root);
         for run in crate::core::a2a::inbox::runs_with_uninjected(&self.config.state_root) {
-            self.ensure_ladder(&run);
+            if is_job(&run) {
+                self.ensure_ladder(&run);
+            }
         }
     }
 
@@ -323,11 +413,25 @@ impl JobMessageSink {
         let mut order = self.slot_order.lock().expect("slot_order lock poisoned");
         let mut map = self.slots.lock().expect("slots lock poisoned");
         if !map.contains_key(task_id) {
-            while map.len() >= MAX_SLOTS {
-                if let Some(oldest) = order.pop_front() {
-                    map.remove(&oldest);
-                } else {
-                    break;
+            if map.len() >= MAX_SLOTS {
+                // Never evict a slot while another thread holds an `Arc` to it
+                // (e.g. an active ladder or locked gate), or a second gate
+                // could be created for the same job.
+                let mut skipped = 0usize;
+                while map.len() >= MAX_SLOTS && skipped < order.len() {
+                    if let Some(oldest) = order.pop_front() {
+                        let held = map
+                            .get(&oldest)
+                            .is_some_and(|slot| Arc::strong_count(slot) > 1);
+                        if held {
+                            order.push_back(oldest);
+                            skipped += 1;
+                        } else {
+                            map.remove(&oldest);
+                        }
+                    } else {
+                        break;
+                    }
                 }
             }
             order.push_back(task_id.to_string());
@@ -394,8 +498,8 @@ impl JobMessageSink {
                 message_id: message_id.to_string(),
                 sender: sender.to_string(),
                 hop: meta.hop,
-                context_id: None,
-                task_id: None,
+                context_id: meta.context_id.clone(),
+                task_id: meta.task_id.clone(),
                 framed: text.to_string(),
                 queued_at: crate::core::a2a::inbox::now_unix(),
             })
@@ -463,31 +567,106 @@ impl JobMessageSink {
         }
     }
 
+    /// Whether the job's engine is Claude Code: its A2A messages are marked
+    /// synthetic, never a user prompt.
+    fn is_claude(meta: &JobMetadata) -> bool {
+        meta.engine.as_deref() == Some("claude-code")
+    }
+
+    /// Whether the job's engine is Antigravity (also the default without an
+    /// engine id): it is woken with [`WAKE_LINE`] and its `pre-invocation` hook
+    /// collects the message. The other engines get the message in the resume.
+    fn is_woken_by_hook(meta: &JobMetadata) -> bool {
+        !matches!(meta.engine.as_deref(), Some("claude-code" | "opencode"))
+    }
+
+    /// Resumes the job for the `claimed` messages (stopping a running attempt).
+    /// For an engine that is woken by its hook the wake gate bounds the
+    /// attempts: a hook that never collects the message must not restart the
+    /// job again and again.
+    fn resume_for(config: &Config, meta: &JobMetadata, claimed: &[QueuedMessage]) -> ApplyOutcome {
+        if !Self::is_woken_by_hook(meta) {
+            let joined = join_framed(claimed);
+            return match Self::resume_with(config, meta, &joined, Self::is_claude(meta)) {
+                Ok(()) => ApplyOutcome::Applied,
+                Err(_) => ApplyOutcome::Held,
+            };
+        }
+        let batch: Vec<String> = claimed.iter().map(|m| m.message_id.clone()).collect();
+        let now = crate::core::a2a::inbox::now_unix();
+        if consult_wake_gate(&meta.job_id, &batch, now) == WakeDecision::Hold {
+            return ApplyOutcome::Held;
+        }
+        // Counted also when it fails: a job that cannot start is not retried
+        // without end.
+        record_wake(&meta.job_id, &batch, now);
+        match Self::resume_with(config, meta, WAKE_LINE, false) {
+            Ok(()) => ApplyOutcome::HookAck,
+            Err(_) => ApplyOutcome::Held,
+        }
+    }
+
     /// Applies the `idle_turn` step: a RUNNING live-channel job gets the
     /// message over the pipe; a finished job is resumed (no kill). Returns
-    /// `true` when the message was handed to the run.
-    fn apply_idle_turn(config: &Config, job_id: &str, joined: &str) -> bool {
+    /// [`ApplyOutcome`]: the message is an A2A message, never a user prompt.
+    ///
+    /// - Claude Code: the framed message is handed to the run (the marked
+    ///   `isSynthetic` user line over the live pipe, or the synthetic resume as
+    ///   the first line of the next turn) -> `Applied` (the ladder acks).
+    /// - Antigravity: the run gets ONE content-free wake line (`WAKE_LINE`) per
+    ///   idle period -- on the live pipe, or as the first line of a resume --
+    ///   and the framed message itself is claimed and acknowledged by the
+    ///   `pre-invocation` hook of the woken turn. The ladder therefore writes
+    ///   only the wake line and does NOT ack (`HookAck`, the claim is released
+    ///   so the hook can claim it); the re-wake gate bounds the retries when
+    ///   the hook did not collect the message.
+    /// - `Held`: the run could not take the message (no live channel, the
+    ///   re-wake gate is in cooldown / exhausted); it stays queued.
+    fn apply_idle_turn(config: &Config, job_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
+        let joined = join_framed(claimed);
+        let batch: Vec<String> = claimed.iter().map(|m| m.message_id.clone()).collect();
+        let now = crate::core::a2a::inbox::now_unix();
         match JobMetadata::resolve(&config.state_root, job_id) {
             Ok(meta) => {
+                let claude = Self::is_claude(&meta);
                 let running = compute_status(&meta, &config.state_root) == JobStatus::Running;
                 if !running {
-                    return Self::resume_with(config, &meta, joined).is_ok();
+                    return Self::resume_for(config, &meta, claimed);
                 }
                 if !config.a2a_live_stdin {
-                    return false;
+                    return ApplyOutcome::Held;
                 }
                 if let Some(channel) = crate::core::a2a_live::lookup(job_id) {
                     if channel.is_alive_for(meta.pid, meta.pid_start_time) {
-                        if channel.deliver_line(joined).is_ok() {
-                            channel.touch();
-                            return true;
+                        if claude {
+                            // The framed message goes over the pipe as the
+                            // marked synthetic user line.
+                            if channel.deliver_line(&joined, true).is_ok() {
+                                channel.touch();
+                                return ApplyOutcome::Applied;
+                            }
+                        } else if consult_wake_gate(job_id, &batch, now) == WakeDecision::Wake {
+                            // ONE content-free wake line per idle period (even
+                            // for several messages); the framed message is
+                            // claimed and acknowledged by the `pre-invocation`
+                            // hook of the woken turn. The gate bounds the
+                            // re-wakes when it did not collect the message.
+                            if channel.deliver_line(WAKE_LINE, false).is_ok() {
+                                channel.touch();
+                                record_wake(job_id, &batch, now);
+                                return ApplyOutcome::HookAck;
+                            }
+                        } else {
+                            // Cooldown / wake budget exhausted: the message
+                            // stays queued for the next pass (or the TTL).
+                            return ApplyOutcome::Held;
                         }
                         crate::core::a2a_live::close_for(job_id);
                     }
                 }
-                false
+                ApplyOutcome::Held
             }
-            Err(_) => false,
+            Err(_) => ApplyOutcome::Held,
         }
     }
 
@@ -546,7 +725,18 @@ impl JobMessageSink {
     /// directly. The resume goes through `retry::run` with a follow-up prompt,
     /// which continues the SAME conversation (conversation_id) with the new
     /// turn -- it never marks the job user-killed or failed.
-    fn resume_with(config: &Config, meta: &JobMetadata, prompt: &str) -> Result<(), SdkA2AError> {
+    ///
+    /// `synthetic` marks the resume as A2A-origin (Claude Code only): the resume's
+    /// first line must reach the engine as a synthetic (non-user) line, never a
+    /// user prompt. The marker is recorded here (the count the monitor's re-read
+    /// row will carry after `retry::run` bumps the attempt) and consumed by the
+    /// monitor when it builds the resume turn.
+    fn resume_with(
+        config: &Config,
+        meta: &JobMetadata,
+        prompt: &str,
+        synthetic: bool,
+    ) -> Result<(), SdkA2AError> {
         use crate::core::args::RetryArgs;
         use crate::core::commands::retry;
         use std::io::Write;
@@ -591,7 +781,23 @@ impl JobMessageSink {
         // turn. `retry::run` re-reads the row, recovers the conversation id if
         // the row lost it, bumps the attempt, and launches antigravity continuing the
         // prior conversation with `prompt` as the new prompt.
+        //
+        // A Claude Code resume whose prompt is an A2A message is marked
+        // synthetic BEFORE the retry is launched: `retry::run` bumps the attempt
+        // (retry_count + 1) and the monitor re-reads the row, so the marker is
+        // recorded for the count that re-read row will carry.
+        if synthetic {
+            crate::core::a2a_live::mark_synthetic_resume(&meta.job_id, meta.retry_count + 1);
+        }
+        if crate::core::run_creds::has_job_creds_expected(&config.state_root, &meta.job_id)
+            && !crate::core::run_creds::has_job_creds(&meta.job_id)
+        {
+            return Err(SdkA2AError::internal(
+                "this job uses per-run credentials; retry the Job in kubeadp instead of sending an A2A follow-up",
+            ));
+        }
         let args = RetryArgs {
+            model: None,
             job_id: meta.job_id.clone(),
             prompt: Some(prompt.to_string()),
             ..Default::default()
@@ -629,10 +835,17 @@ impl JobMessageSink {
 
     /// The explicit `interrupt` escalation (design §7.14, last resort): the
     /// kill-and-resume of §7.11. Applies the per-job storm limit
-    /// (`a2a_interrupt_min_secs`, 0 = off), then resumes with the joined
-    /// pending messages -- claimed ATOMICALLY so only one concurrent
-    /// interrupt (or ladder pass) resumes for the same message -- marked
-    /// injected through the `interrupt` channel. Runs under the job's gate.
+    /// (`a2a_interrupt_min_secs`, 0 = off), then resumes with the pending
+    /// messages -- claimed ATOMICALLY so only one concurrent interrupt (or
+    /// ladder pass) resumes for the same message. Runs under the job's gate.
+    ///
+    /// The resume prompt depends on the engine: Claude Code resumes with the
+    /// joined framed messages as the synthetic line and the ladder marks them
+    /// injected through the `interrupt` channel (`Applied`); Antigravity
+    /// resumes with the content-free wake line and does NOT mark them
+    /// injected -- the framed message is claimed and acknowledged by the
+    /// `pre-invocation` hook of the woken turn, so the claim is released to
+    /// stay pending for that hook (`HookAck`).
     fn escalate_interrupt(&self, task_id: &str) -> Result<(), SdkA2AError> {
         let job = self.slot(task_id);
         let gate = job.gate.lock().expect("gate lock poisoned");
@@ -642,6 +855,7 @@ impl JobMessageSink {
         }
         let meta = JobMetadata::resolve(&self.config.state_root, task_id)
             .map_err(|_| SdkA2AError::task_not_found(task_id))?;
+        let woken_by_hook = Self::is_woken_by_hook(&meta);
         let inbox = self.inbox(task_id);
         let claimed = inbox.claim_for_resume();
         if claimed.is_empty() {
@@ -652,12 +866,21 @@ impl JobMessageSink {
             .lock()
             .expect("last_interrupt lock poisoned") = Some(Instant::now());
         let joined = join_framed(&claimed);
-        let result = Self::resume_with(&self.config, &meta, &joined);
-        if result.is_ok() {
+        let prompt = if woken_by_hook {
+            WAKE_LINE
+        } else {
+            joined.as_str()
+        };
+        let result = Self::resume_with(&self.config, &meta, prompt, Self::is_claude(&meta));
+        if !woken_by_hook && result.is_ok() {
             for msg in &claimed {
                 inbox.mark_injected(&msg.message_id, InjectChannel::Interrupt.as_str());
             }
         } else {
+            // The resume failed: hand the claim back. Antigravity:
+            // the wake line was written, the framed message stays pending for
+            // the `pre-invocation` hook of the woken turn (release the claim
+            // so it can claim it).
             for msg in &claimed {
                 inbox.release_claim(&msg.message_id);
             }
@@ -762,18 +985,132 @@ impl crate::core::a2a::sink::AgentSink for JobLadder<'_> {
         JobMessageSink::idle_turn_available(self.config, run_id)
     }
 
-    fn apply_idle_turn(&self, run_id: &str, claimed: &[QueuedMessage]) -> bool {
-        let joined = join_framed(claimed);
-        JobMessageSink::apply_idle_turn(self.config, run_id, &joined)
+    fn apply_idle_turn(&self, run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
+        JobMessageSink::apply_idle_turn(self.config, run_id, claimed)
     }
 
-    fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> bool {
-        let joined = join_framed(claimed);
+    /// The `interrupt` step: a kill-and-resume that carries the wake into the
+    /// next turn. Claude Code resumes with the framed message as the synthetic
+    /// line (`Applied`, the ladder acks); Antigravity resumes with the
+    /// content-free wake line and does NOT ack (`HookAck`), because the framed
+    /// message is claimed and acknowledged by the `pre-invocation` hook of the
+    /// woken turn -- an interrupt always wakes, so it is not bounded by the
+    /// re-wake gate.
+    fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
         match JobMetadata::resolve(&self.config.state_root, run_id) {
-            Ok(meta) => JobMessageSink::resume_with(self.config, &meta, &joined).is_ok(),
-            Err(_) => false,
+            Ok(meta) => JobMessageSink::resume_for(self.config, &meta, claimed),
+            Err(_) => ApplyOutcome::Held,
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Server-routed delivery endpoint (`POST /api/v1/a2a/deliver`, feature
+// `a2a.deliver`).
+//
+// The kubeadp server is the central authority for A2A (SPEC: server-routed
+// messaging): a run sends a message to its OWN agent over the
+// delivery socket; the host authenticates to the server with the agent's own
+// credential and POSTs it to `/api/v1/a2a/v1/messages`; the server stamps the
+// verified sender, applies the A2A policy, records the audit row and
+// DELIVERS to the receiving agent by POSTing to THAT agent's worker API at
+// `/api/v1/a2a/deliver` with the receiving agent's credential.
+//
+// This endpoint is the receiving side of that flow on the worker API: the
+// server's delivery carries the message body plus the SERVER-STAMPED sender
+// (never trusted from the wire). The agent daemon enqueues the message into
+// the addressed job's durable inbox with exactly the same sink path the
+// mesh/ingress ingest uses ([`MessageSink::deliver_with_meta`]), so a
+// server-routed message and a mesh message land in the same inbox and follow
+// the same escalation ladder (SPEC §7.14).
+//
+// Auth: this route sits behind the worker API's bearer layer (the SAME
+// operator token that guards `/api/v1`), so it is reachable only by a caller
+// holding the receiving agent's own credential -- the kubeadp server, which
+// holds per-agent credentials. See the mount site in `worker/entry.rs`.
+// ---------------------------------------------------------------------------
+
+/// `POST /api/v1/a2a/deliver` handler: enqueues a server-routed message into
+/// the addressed job's inbox with the server-stamped sender. The body is the
+/// shared [`crate::core::a2a::deliver_message::DeliverMessage`] wire contract.
+/// Answers:
+/// - `200 {"delivered": true, "delivery": "queued"|"injected"}` on success
+///   (idempotent for a repeated id),
+/// - `404 unknown_target` when the addressed kind is not a job on this worker
+///   (a worker has no sessions), or the job does not exist,
+/// - `503 target_unreachable` for ANY other failure inside the sink (an
+///   internal failure is never reported as a 400).
+pub async fn deliver(
+    State(sink): State<Arc<JobMessageSink>>,
+    Json(req): Json<crate::core::a2a::deliver_message::DeliverMessage>,
+) -> Response {
+    // A worker has no sessions: a `to.kind == "session"` (or anything other
+    // than a job) is an unknown target, never a 400.
+    if req.to.kind != "job" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "code": "unknown_target",
+                "message": format!("no such job (kind '{}' is not served by a worker)", req.to.kind),
+            })),
+        )
+            .into_response();
+    }
+
+    let task_id = &req.to.name;
+    let sender = req.from.address();
+    let meta = crate::core::a2a::DeliveryMeta {
+        hop: req.hop,
+        interrupt: false,
+        ..Default::default()
+    };
+    // `MessageSink::deliver_with_meta` returns the SDK's `a2a::A2AError`
+    // (`SdkA2AError`), whose `code` is the standard A2A numeric error code
+    // (e.g. `a2a::error_code::TASK_NOT_FOUND`). Map the terminal
+    // `taskNotFound` to a stable `404 unknown_target` for the kubeadp server;
+    // any OTHER failure inside the sink is an internal failure and answers
+    // `503 target_unreachable` (the review requires never 400 for a failure
+    // inside the agent).
+    match sink.deliver_with_meta(task_id, &sender, &req.framed(), &req.message_id, meta) {
+        Ok(()) => {
+            // The worker's `deliver_with_meta` (default path, no interrupt)
+            // always ENQUEUES into the job's durable inbox and lets the hook
+            // or escalation ladder deliver it at the next boundary, so the
+            // delivery is reported as `queued` (mirroring the mesh `send`:
+            // a fresh inbound message in the inbox maps the task to
+            // `submitted`/queued, never synchronously injected).
+            (
+                axum::http::StatusCode::OK,
+                axum::Json(serde_json::json!({ "delivered": true, "delivery": "queued" })),
+            )
+                .into_response()
+        }
+        Err(e) if e.code == a2a::error_code::TASK_NOT_FOUND => (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "code": "unknown_target",
+                "message": "no such job",
+            })),
+        )
+            .into_response(),
+        Err(e) => (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({
+                "code": "target_unreachable",
+                "message": e.message,
+            })),
+        )
+            .into_response(),
+    }
+}
+
+/// Builds the server-routed delivery router. The caller merges this onto the
+/// worker API AFTER the bearer layer so the route is guarded by the agent's
+/// own credential (identical treatment to the A2A routes in `worker/entry.rs`).
+pub fn deliver_router(sink: Arc<JobMessageSink>) -> Router {
+    Router::new()
+        .route("/api/v1/a2a/deliver", axum::routing::post(deliver))
+        .with_state(sink)
 }
 
 #[cfg(test)]
@@ -829,11 +1166,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: Some(false),
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&config.state_root).unwrap();
 
@@ -947,6 +1286,145 @@ mod tests {
         assert_eq!(arts.len(), 1);
         assert_eq!(arts[0].name.as_deref(), Some("result.txt"));
         assert_eq!(arts[0].parts[0].as_text(), Some("Found the bug in file.rs"));
+    }
+
+    #[test]
+    fn test_artifact_of_an_opencode_job() {
+        let tmp = TempDir::new().unwrap();
+        let config = Arc::new(test_config(&tmp));
+        open_state_db(&config.state_root).unwrap();
+        let backend = JobTaskBackend::new(config.clone());
+
+        let mut meta = create_test_job(&config, "job-opencode", JobStatus::Done);
+        meta.engine = Some("opencode".to_string());
+        meta.save(&config.state_root).unwrap();
+        let log_path = JobMetadata::log_path(&config.state_root, &meta.job_id);
+        fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        fs::write(
+            &log_path,
+            r#"{"type":"text","part":{"type":"text","text":"Found the bug"}}"#,
+        )
+        .unwrap();
+
+        let task = backend.get_task("job-opencode").unwrap();
+        assert_eq!(task.status_message.as_deref(), Some("Found the bug"));
+        assert_eq!(task.artifacts.expect("result artifact").len(), 1);
+    }
+
+    #[test]
+    fn test_diff_cache_skips_finished_jobs_and_refreshes_active() {
+        use std::process::Command;
+
+        let tmp = TempDir::new().unwrap();
+        let config = Arc::new(test_config(&tmp));
+        open_state_db(&config.state_root).unwrap();
+
+        // A self-contained git worktree (directory .git) passes the
+        // gitdir validator without needing to point at a project repo.
+        let repo_path = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo_path).unwrap();
+        let run = |args: &[&str]| {
+            let status = Command::new("git")
+                .current_dir(&repo_path)
+                .args(args)
+                .status()
+                .expect("execute git command");
+            assert!(status.success());
+        };
+        run(&["init", "-b", "main"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "user.email", "test@test.com"]);
+        std::fs::write(repo_path.join("tracked.txt"), "v1\n").unwrap();
+        run(&["add", "tracked.txt"]);
+        run(&["commit", "-m", "initial"]);
+        // Dirty worktree: an untracked file so the diff is non-empty.
+        std::fs::write(repo_path.join("untracked.txt"), "new\n").unwrap();
+
+        // A finished job whose worktree is the repo, seen first through a
+        // broadcast poll: it has never been diffed, so no git runs and no
+        // diff artifact appears (avoiding constant load for finished jobs).
+        let done = JobMetadata {
+            job_id: "done-job".to_string(),
+            project: "test-proj".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "fast".to_string(),
+            add_dirs: Vec::new(),
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: repo_path.clone(),
+            branch: "agent-run/done-job".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            exit_code: Some(0),
+            status: Some(JobStatus::Done),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            compact_before_retry: Some(false),
+            sandbox_info: None,
+            engine: None,
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+        };
+        done.save(&config.state_root).unwrap();
+
+        // The job's sandbox policy (written at job start): the diff's git
+        // commands run in the job's sandbox, with the worktree as the job's
+        // writable path.
+        let log_dir = crate::core::job::JobMetadata::log_dir(&config.state_root);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let policy = crate::sandbox::SandboxPolicy::for_job(
+            "done-job",
+            &repo_path,
+            None,
+            None,
+            Some(vec![]),
+        );
+        crate::sandbox::SandboxPolicy::write_policy_file(
+            &policy,
+            &crate::core::git::job_policy_path(&config.state_root, "done-job"),
+        )
+        .unwrap();
+        // The diff runs through the job sandbox: the harness is not the agent
+        // binary, so point the launcher at the built one.
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            crate::core::git::test_support::agent_binary_for_tests(),
+        );
+
+        let backend = JobTaskBackend::new(config.clone());
+
+        // A broadcast poll (requested=false) of a finished job must NOT
+        // compute a diff: nothing was cached, so no diff artifact.
+        let listed = backend.list_tasks(None, None).unwrap();
+        let listed_done = listed.iter().find(|t| t.id == "done-job").unwrap();
+        assert_eq!(listed_done.artifacts, None);
+
+        // An explicit get_task (requested=true) DOES compute and attach it.
+        let fetched = backend.get_task("done-job").unwrap();
+        let arts = fetched
+            .artifacts
+            .expect("explicit request must attach the diff");
+        assert!(arts
+            .iter()
+            .any(|a| a.name.as_deref() == Some("changes.diff")));
     }
 
     #[tokio::test]
@@ -1073,6 +1551,123 @@ mod tests {
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 
+    #[tokio::test]
+    async fn test_server_routed_deliver() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let tmp = TempDir::new().unwrap();
+        let config = Arc::new(test_config(&tmp));
+        open_state_db(&config.state_root).unwrap();
+        create_test_job(&config, "job-rcv", JobStatus::Running);
+        // The sink refuses a job whose worktree is missing; create it.
+        std::fs::create_dir_all(config.workspace_root.join("job-rcv")).unwrap();
+
+        let sink = Arc::new(JobMessageSink::new(config));
+        sink.set_test_ladder_disabled(true);
+        let app = deliver_router(sink);
+
+        // A server-stamped delivery to an existing running job enqueues and
+        // answers delivered:true. The sender is trusted as stamped by the
+        // server (from.kind/from.name), not derived by the client.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-1","from":{"namespace":"default","agent":"ag-1","kind":"session","name":"s-1"},"to":{"namespace":"default","agent":"worker-a","kind":"job","name":"job-rcv"},"contextId":"ctx-1","text":"hello","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["delivered"], true);
+        assert_eq!(body["delivery"], "queued");
+
+        // The message landed in the job's inbox with the server-stamped
+        // sender (the receive/inbox path reads it back).
+        let inbox = crate::core::a2a::inbox::Inbox::new(crate::core::a2a::inbox::inbox_dir_for(
+            tmp.path(),
+            "job-rcv",
+        ));
+        let pending = inbox.pending();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].sender, "default/ag-1/session/s-1");
+        assert!(pending[0].framed.starts_with(
+            "--- A2A INCOMING MESSAGE (claimed sender: default/ag-1/session/s-1, hop: 0) ---\n"
+        ));
+        assert!(pending[0]
+            .framed
+            .contains(") ---\nhello\n--- END CONTENT ("));
+
+        // A repeated message id is idempotent (single enqueue).
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-1","from":{"namespace":"default","agent":"ag-1","kind":"session","name":"s-1"},"to":{"namespace":"default","agent":"worker-a","kind":"job","name":"job-rcv"},"contextId":"ctx-1","text":"hello","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let pending = inbox.pending();
+        assert_eq!(pending.len(), 1);
+
+        // An unknown job answers 404 unknown_target.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-miss","from":{"kind":"session","name":"s-1"},"to":{"kind":"job","name":"no-such-job"},"text":"hi","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "unknown_target");
+
+        // A `to.kind == "session"` on a WORKER is an unknown target (a worker
+        // has no sessions), never a 400.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-sess","from":{"kind":"job","name":"job-1"},"to":{"kind":"session","name":"s-1"},"text":"hi","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "unknown_target");
+    }
+
     #[test]
     fn test_cancel_task_exact_match_only() {
         let tmp = TempDir::new().unwrap();
@@ -1127,6 +1722,19 @@ mod tests {
         crate::core::spawn::write_executable_script(bin, &script).unwrap();
     }
 
+    /// A fake claude that records its argv and its framed first stdin line and
+    /// prints a structured SUCCESS. Same shape as the fake antigravity: the
+    /// turn prompt travels as one physical NDJSON line, captured to
+    /// `stdin.txt`.
+    fn write_fake_claude(bin: &std::path::Path, worktree: &std::path::Path) {
+        let script = format!(
+            "#!/bin/sh\n{{ printf '%s\\n' \"$@\" > {argv}; head -n 1 > {stdin} 2>/dev/null; cat >/dev/null 2>&1; echo '{{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n}}\n",
+            argv = worktree.join("argv.txt").display(),
+            stdin = worktree.join("stdin.txt").display(),
+        );
+        crate::core::spawn::write_executable_script(bin, &script).unwrap();
+    }
+
     /// Decodes the framed first stdin line the fake antigravity recorded into
     /// `worktree/stdin.txt` (empty when the job was launched without a piped
     /// stdin) and returns its user message content. The turn prompt travels as
@@ -1160,9 +1768,18 @@ mod tests {
     ) -> (Config, std::path::PathBuf) {
         let state_root = temp.path().join("state");
         let worktree = temp.path().join("wt");
+        let home = temp.path().join("home");
+        let agy_cache = home.join(".gemini/antigravity-cli/cache");
         std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::create_dir_all(&agy_cache).unwrap();
+        std::fs::write(
+            agy_cache.join("onboarding.json"),
+            r#"{"onboardingComplete":true}"#,
+        )
+        .unwrap();
         let config = Config {
             state_root: state_root.clone(),
+            home,
             workspace_root: temp.path().join("ws"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             antigravity_path: temp.path().join("fake-antigravity"),
@@ -1205,11 +1822,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: Some(false),
             finished_at: None,
             sandbox_info: None,
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&state_root).unwrap();
         let log_path = JobMetadata::log_path(&state_root, job_id);
@@ -1282,10 +1901,12 @@ mod tests {
             finished_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: Some(false),
             sandbox_info: None,
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&state_root).unwrap();
 
@@ -1351,10 +1972,12 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: Some(false),
             sandbox_info: None,
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&state_root).unwrap();
 
@@ -1376,9 +1999,10 @@ mod tests {
         let interrupt = DeliveryMeta {
             hop: 1,
             interrupt: true,
+            ..Default::default()
         };
         assert!(
-            sink.deliver_with_meta("ratelimit", "sender", "first", "m1", interrupt)
+            sink.deliver_with_meta("ratelimit", "sender", "first", "m1", interrupt.clone())
                 .is_ok(),
             "the first interrupt must resume the job"
         );
@@ -1398,8 +2022,9 @@ mod tests {
             !sink.is_seen("ratelimit", "m2"),
             "a rate-limited interrupt must not consume the message id"
         );
+        let pending = sink.inbox("ratelimit").pending();
         assert!(
-            sink.inbox("ratelimit").pending().is_empty(),
+            pending.iter().all(|m| m.message_id != "m2"),
             "a rate-limited interrupt must not enqueue before the storm limit check"
         );
     }
@@ -1414,7 +2039,7 @@ mod tests {
 
         let plain = DeliveryMeta::default();
         assert!(sink
-            .deliver_with_meta("idem", "sender", "hello", "m1", plain)
+            .deliver_with_meta("idem", "sender", "hello", "m1", plain.clone())
             .is_ok());
         // The same A2A message id delivered again is a no-op (not re-queued).
         assert!(
@@ -1469,20 +2094,121 @@ mod tests {
         assert_eq!(sink.inbox("e2e").pending().len(), 1);
 
         // Age past the ack window: the ladder escalates to the idle turn (the
-        // job is done, so the next turn is a fresh resume) and the injection
-        // is the ack. force_secs=0: never an interrupt.
+        // job is done, so the next turn is a fresh resume) with the wake line;
+        // the message waits for the hook. force_secs=0: never an interrupt.
         age_pending_message(&sink.inbox("e2e"), 301);
         let slot = JobSlot::new();
         assert_eq!(
             JobMessageSink::ladder_pass(&sink.config, &slot, "e2e", false),
             LadderStep::IdleTurn
         );
-        assert!(sink.inbox("e2e").pending().is_empty());
+        assert_eq!(sink.inbox("e2e").pending().len(), 1);
 
-        // The row moved to a new attempt carrying the message as the follow-up
+        // The row moved to a new attempt with the wake line as the follow-up
         // prompt, and the conversation id is preserved (the same conversation
         // continues).
         let after = JobMetadata::load(&state_root, "e2e").unwrap();
+        assert_eq!(after.retry_count, 1, "the resume must claim a new attempt");
+        assert!(
+            after
+                .retry_prompt
+                .as_deref()
+                .is_some_and(|p| p.starts_with(WAKE_LINE) && !p.contains("fix the flake")),
+            "the follow-up prompt is the wake line only, got: {:?}",
+            after.retry_prompt
+        );
+        assert_eq!(
+            after.conversation_id.as_deref(),
+            Some(CONV),
+            "the resume must continue the same conversation"
+        );
+
+        // The resumed turn actually ran: the fake antigravity received the wake line
+        // as the first stdin line and its SUCCESS line lands in the log.
+        let log_path = JobMetadata::log_path(&state_root, "e2e");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let content = framed_first_stdin_content(&worktree);
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            if content.contains(WAKE_LINE) && log.contains("SUCCESS") {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the resumed turn never reached antigravity / its SUCCESS line never landed"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+
+        // The hook did not collect the message: the job is not resumed again
+        // right away.
+        assert_eq!(
+            JobMessageSink::ladder_pass(&sink.config, &slot, "e2e", false),
+            LadderStep::Queued
+        );
+        let after = JobMetadata::load(&state_root, "e2e").unwrap();
+        assert_eq!(after.retry_count, 1, "no resume within the cooldown");
+    }
+
+    #[test]
+    fn only_antigravity_is_woken_without_the_message() {
+        let temp = TempDir::new().unwrap();
+        let mut meta = create_test_job(&test_config(&temp), "woken", JobStatus::Done);
+        for (engine, woken) in [
+            (None, true),
+            (Some("antigravity"), true),
+            (Some("claude-code"), false),
+            (Some("opencode"), false),
+        ] {
+            meta.engine = engine.map(str::to_string);
+            assert_eq!(JobMessageSink::is_woken_by_hook(&meta), woken, "{engine:?}");
+        }
+    }
+
+    #[test]
+    fn the_ladder_resumes_a_done_claude_job_with_a_synthetic_line() {
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        let temp = TempDir::new().unwrap();
+        let (mut config, worktree) = save_resumable_done_job(&temp, "claude-e2e", 0);
+        // The resume spawns the claude binary: point it at a fake.
+        let claude_bin = temp.path().join("fake-claude");
+        config.claude_code_path = claude_bin.clone();
+        let config = Config {
+            a2a_ack_secs: 300,
+            ..config
+        };
+        write_fake_claude(&claude_bin, &worktree);
+        // Mark the row as a Claude Code job so the resume renders the
+        // isSynthetic line instead of the antigravity frame.
+        let mut meta = JobMetadata::load(&config.state_root, "claude-e2e").unwrap();
+        meta.engine = Some("claude-code".to_string());
+        meta.save(&config.state_root).unwrap();
+        let state_root = config.state_root.clone();
+        let sink = JobMessageSink::new(Arc::new(config));
+        sink.set_test_ladder_disabled(true);
+
+        assert!(sink
+            .deliver_with_meta(
+                "claude-e2e",
+                "other-agent",
+                "please fix the flake",
+                "m1",
+                DeliveryMeta::default()
+            )
+            .is_ok());
+        assert_eq!(sink.inbox("claude-e2e").pending().len(), 1);
+
+        age_pending_message(&sink.inbox("claude-e2e"), 301);
+        let slot = JobSlot::new();
+        assert_eq!(
+            JobMessageSink::ladder_pass(&sink.config, &slot, "claude-e2e", false),
+            LadderStep::IdleTurn
+        );
+        assert!(sink.inbox("claude-e2e").pending().is_empty());
+
+        // The resume claimed a new attempt carrying the message as the
+        // follow-up prompt.
+        let after = JobMetadata::load(&state_root, "claude-e2e").unwrap();
         assert_eq!(after.retry_count, 1, "the resume must claim a new attempt");
         assert!(
             after
@@ -1492,29 +2218,35 @@ mod tests {
             "the follow-up prompt must carry the delivered message, got: {:?}",
             after.retry_prompt
         );
-        assert_eq!(
-            after.conversation_id.as_deref(),
-            Some(CONV),
-            "the resume must continue the same conversation"
-        );
 
-        // The resumed turn actually ran: the fake antigravity received the delivered
-        // message as the framed first stdin line (the prompt no longer travels
-        // on the command line) and its SUCCESS line lands in the log.
-        let log_path = JobMetadata::log_path(&state_root, "e2e");
+        // The resumed turn ran the fake claude: the first stdin line is the
+        // MARKED synthetic line (content string, isSynthetic true,
+        // parent_tool_use_id null) carrying the message.
+        let log_path = JobMetadata::log_path(&state_root, "claude-e2e");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        loop {
-            let content = framed_first_stdin_content(&worktree);
+        let raw = loop {
             let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-            if content.contains("please fix the flake") && log.contains("SUCCESS") {
-                break;
+            let first = std::fs::read_to_string(worktree.join("stdin.txt")).unwrap_or_default();
+            if log.contains("SUCCESS") && !first.trim().is_empty() {
+                break first;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the resumed turn never reached antigravity / its SUCCESS line never landed"
+                "the resumed claude turn never reached the fake / its SUCCESS line never landed"
             );
             std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(raw.trim_end()).expect("the claude first stdin line is JSON");
+        assert_eq!(v["type"], "user");
+        assert!(
+            v["message"]["content"]
+                .as_str()
+                .is_some_and(|c| c.contains("please fix the flake")),
+            "the claude resume line carries the framed message as a string: {raw}"
+        );
+        assert_eq!(v["isSynthetic"], true);
+        assert_eq!(v["parent_tool_use_id"], serde_json::Value::Null);
     }
 
     /// Ages every pending message past `seconds` (rewrites the stored
@@ -1605,16 +2337,13 @@ mod tests {
                 after
                     .retry_prompt
                     .as_deref()
-                    .is_some_and(|p| p.contains("please fix the concurrency flake")),
-                "iteration {i}: the winner's resume must carry the pending message, got: {:?}",
+                    .is_some_and(|p| p.starts_with(WAKE_LINE)),
+                "iteration {i}: the winner's resume carries the wake line, got: {:?}",
                 after.retry_prompt
             );
-            // Both passes draining here must leave nothing claimed or queued
-            // (the loser's drain is over the already-injected row).
-            assert!(
-                sink.inbox(&job_id).pending().is_empty(),
-                "iteration {i}: the message must be acknowledged (injected), not left pending"
-            );
+            // The message stays queued and unclaimed for the hook of the woken
+            // turn.
+            assert_eq!(sink.inbox(&job_id).pending().len(), 1, "iteration {i}");
         }
     }
 
@@ -1673,7 +2402,7 @@ mod tests {
         // The first attempt addresses a job that does not exist: rejected,
         // nothing stored.
         assert!(sink
-            .deliver_with_meta("ghost", "sender", "hello", "m1", plain)
+            .deliver_with_meta("ghost", "sender", "hello", "m1", plain.clone())
             .is_err());
         // The rejected attempt must not be remembered as delivered, and the
         // idempotency key is scoped to the addressed job: the same message id
@@ -1732,7 +2461,7 @@ mod tests {
         // A BUSY job: nothing is delivered, the message runs into the TTL.
         save_running_job(&config, "unblock", &worktree);
         let plain = DeliveryMeta::default();
-        sink.deliver_with_meta("unblock", "sender", "first", "m1", plain)
+        sink.deliver_with_meta("unblock", "sender", "first", "m1", plain.clone())
             .unwrap();
         // Past the TTL (3601 s >= 3600 s): the first message expires.
         age_pending_message(&sink.inbox("unblock"), 3601);
@@ -1848,10 +2577,12 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: Some(false),
             sandbox_info: None,
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&config.state_root).unwrap();
         let log_path = JobMetadata::log_path(&config.state_root, job_id);
@@ -1875,6 +2606,7 @@ mod tests {
         job_id: &str,
         meta: &JobMetadata,
         worktree: &std::path::Path,
+        frame: crate::core::a2a_live::LiveFrame,
     ) -> std::process::Child {
         let received = worktree.join("received.txt");
         let received_s = received.to_string_lossy().into_owned();
@@ -1893,6 +2625,7 @@ mod tests {
             meta.pid_start_time,
             stdin,
             JobMetadata::log_path(&config.state_root, job_id),
+            frame,
         );
         child
     }
@@ -1922,7 +2655,13 @@ mod tests {
             };
             let meta = save_running_job(&config, "livedel", &worktree);
             write_fake_antigravity_live(&config.antigravity_path, &worktree);
-            let mut reader = register_live_channel_for_test(&config, "livedel", &meta, &worktree);
+            let mut reader = register_live_channel_for_test(
+                &config,
+                "livedel",
+                &meta,
+                &worktree,
+                crate::core::a2a_live::LiveFrame::Antigravity,
+            );
 
             let sink = JobMessageSink::new(Arc::new(config));
             // Drive the ladder only through the explicit pass below: without
@@ -1947,18 +2686,18 @@ mod tests {
                 JobMessageSink::ladder_pass(&sink.config, &slot, "livedel", false),
                 LadderStep::IdleTurn
             );
-            assert!(sink.inbox("livedel").pending().is_empty());
-            // The running process actually received the framed user line.
+            assert_eq!(sink.inbox("livedel").pending().len(), 1);
+            // The running process received the wake line, not the message.
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             loop {
                 let content =
                     std::fs::read_to_string(worktree.join("received.txt")).unwrap_or_default();
-                if content.contains("please live-deliver") {
+                if content.contains(WAKE_LINE) {
                     break;
                 }
                 assert!(
                     std::time::Instant::now() < deadline,
-                    "the live process never received the message; got: {content:?}"
+                    "the live process never received the wake line; got: {content:?}"
                 );
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
@@ -1967,6 +2706,7 @@ mod tests {
                 let v: serde_json::Value = serde_json::from_str(line).unwrap();
                 assert_eq!(v["event"], "user");
             }
+            assert!(!content.contains("please live-deliver"));
             // No resume was triggered: retry_count is unchanged.
             let after = JobMetadata::load(&state_root, "livedel").unwrap();
             assert_eq!(
@@ -1981,6 +2721,273 @@ mod tests {
             let _ = reader.wait();
             crate::core::a2a_live::close_for("livedel");
         });
+    }
+
+    #[test]
+    fn sink_live_delivery_writes_a_synthetic_line_for_a_claude_job() {
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        crate::core::a2a_live::with_isolated_live(|| {
+            let temp = TempDir::new().unwrap();
+            let state_root = temp.path().join("state");
+            let worktree = temp.path().join("wt");
+            std::fs::create_dir_all(&worktree).unwrap();
+            crate::core::job::ensure_state_store(&state_root).unwrap();
+            let config = Config {
+                state_root: state_root.clone(),
+                workspace_root: temp.path().join("ws"),
+                repos_root: temp.path().join("ws").join(".agent-repos"),
+                antigravity_path: temp.path().join("fake-antigravity"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                opencode_path: std::path::PathBuf::from("opencode"),
+                a2a_interrupt_min_secs: 0,
+                a2a_live_stdin: true,
+                a2a_ack_secs: 300,
+                ..Default::default()
+            };
+            let mut meta = save_running_job(&config, "livedel-claude", &worktree);
+            // A Claude Code job: the live line is the isSynthetic user line, not
+            // the antigravity event envelope.
+            meta.engine = Some("claude-code".to_string());
+            meta.save(&state_root).unwrap();
+            let mut reader = register_live_channel_for_test(
+                &config,
+                "livedel-claude",
+                &meta,
+                &worktree,
+                crate::core::a2a_live::LiveFrame::Claude,
+            );
+
+            let sink = JobMessageSink::new(Arc::new(config));
+            sink.set_test_ladder_disabled(true);
+            assert!(sink
+                .deliver_with_meta(
+                    "livedel-claude",
+                    "peer",
+                    "please live-deliver",
+                    "m1",
+                    DeliveryMeta::default()
+                )
+                .is_ok());
+            age_pending_message(&sink.inbox("livedel-claude"), 301);
+            let slot = JobSlot::new();
+            assert_eq!(
+                JobMessageSink::ladder_pass(&sink.config, &slot, "livedel-claude", false),
+                LadderStep::IdleTurn
+            );
+            assert!(sink.inbox("livedel-claude").pending().is_empty());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let content = loop {
+                let c = std::fs::read_to_string(worktree.join("received.txt")).unwrap_or_default();
+                if c.contains("please live-deliver") {
+                    break c;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the live claude process never received the message; got: {c:?}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            };
+            // The running claude process received the MARKED synthetic line:
+            // content is a STRING (not the antigravity array), isSynthetic is
+            // true, parent_tool_use_id is null.
+            let line = content
+                .lines()
+                .find(|l| l.contains("please live-deliver"))
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(v["type"], "user");
+            assert_eq!(
+                v["message"]["content"].as_str(),
+                Some("please live-deliver"),
+                "the claude live line carries the text as a plain string: {line}"
+            );
+            assert_eq!(v["isSynthetic"], true);
+            assert_eq!(v["parent_tool_use_id"], serde_json::Value::Null);
+            // No resume was triggered: the line went straight into the live
+            // process.
+            let after = JobMetadata::load(&state_root, "livedel-claude").unwrap();
+            assert_eq!(after.retry_count, 0);
+            let _ = reader.kill();
+            let _ = reader.wait();
+            crate::core::a2a_live::close_for("livedel-claude");
+        });
+    }
+
+    #[test]
+    fn sink_live_delivery_writes_a_wake_line_for_an_antigravity_job() {
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        crate::core::a2a_live::with_isolated_live(|| {
+            let temp = TempDir::new().unwrap();
+            let state_root = temp.path().join("state");
+            let worktree = temp.path().join("wt");
+            std::fs::create_dir_all(&worktree).unwrap();
+            crate::core::job::ensure_state_store(&state_root).unwrap();
+            let config = Config {
+                state_root: state_root.clone(),
+                workspace_root: temp.path().join("ws"),
+                repos_root: temp.path().join("ws").join(".agent-repos"),
+                antigravity_path: temp.path().join("fake-antigravity"),
+                claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
+                opencode_path: std::path::PathBuf::from("opencode"),
+                a2a_interrupt_min_secs: 0,
+                a2a_live_stdin: true,
+                a2a_ack_secs: 300,
+                ..Default::default()
+            };
+            // engine None = antigravity.
+            let meta = save_running_job(&config, "livedel-antigravity", &worktree);
+            let mut reader = register_live_channel_for_test(
+                &config,
+                "livedel-antigravity",
+                &meta,
+                &worktree,
+                crate::core::a2a_live::LiveFrame::Antigravity,
+            );
+
+            let sink = JobMessageSink::new(Arc::new(config));
+            sink.set_test_ladder_disabled(true);
+            assert!(sink
+                .deliver_with_meta(
+                    "livedel-antigravity",
+                    "peer",
+                    "please live-deliver",
+                    "m1",
+                    DeliveryMeta::default()
+                )
+                .is_ok());
+            age_pending_message(&sink.inbox("livedel-antigravity"), 301);
+            let slot = JobSlot::new();
+            assert_eq!(
+                JobMessageSink::ladder_pass(&sink.config, &slot, "livedel-antigravity", false),
+                LadderStep::IdleTurn
+            );
+            // The running antigravity process receives the FIXED content-free
+            // wake line (a plain user event), NOT the framed message: the
+            // message itself is claimed and acknowledged by the PreInvocation
+            // hook of the woken turn.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let content = loop {
+                let c = std::fs::read_to_string(worktree.join("received.txt")).unwrap_or_default();
+                if c.contains("New agent messages are waiting") {
+                    break c;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the live antigravity process never received the wake line; got: {c:?}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            };
+            let line = content
+                .lines()
+                .find(|l| l.contains("New agent messages are waiting"))
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(v["event"], "user");
+            assert_eq!(
+                v["message"]["content"].as_str(),
+                Some(crate::core::a2a::delivery::WAKE_LINE),
+                "the antigravity live line is the fixed wake line: {line}"
+            );
+            assert!(
+                !content.contains("please live-deliver"),
+                "the wake line carries NOTHING from the message: {content}"
+            );
+            // The framed message was NOT injected: it stays queued (the claim
+            // was released for the PreInvocation hook of the woken turn).
+            assert_eq!(
+                sink.inbox("livedel-antigravity").uninjected_count(),
+                1,
+                "the message stays pending for the pre-invocation hook"
+            );
+            // No resume was triggered.
+            let after = JobMetadata::load(&state_root, "livedel-antigravity").unwrap();
+            assert_eq!(after.retry_count, 0);
+            let _ = reader.kill();
+            let _ = reader.wait();
+            crate::core::a2a_live::close_for("livedel-antigravity");
+        });
+    }
+
+    #[test]
+    fn the_ladder_resumes_a_done_antigravity_job_with_a_wake_line() {
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+        let temp = TempDir::new().unwrap();
+        let (config, worktree) = save_resumable_done_job(&temp, "antigravity-e2e", 0);
+        let config = Config {
+            a2a_ack_secs: 300,
+            ..config
+        };
+        write_fake_antigravity(&config.antigravity_path, &worktree);
+        let state_root = config.state_root.clone();
+        let sink = JobMessageSink::new(Arc::new(config));
+        sink.set_test_ladder_disabled(true);
+
+        assert!(sink
+            .deliver_with_meta(
+                "antigravity-e2e",
+                "other-agent",
+                "please fix the flake",
+                "m1",
+                DeliveryMeta::default()
+            )
+            .is_ok());
+        assert_eq!(sink.inbox("antigravity-e2e").pending().len(), 1);
+
+        age_pending_message(&sink.inbox("antigravity-e2e"), 301);
+        let slot = JobSlot::new();
+        assert_eq!(
+            JobMessageSink::ladder_pass(&sink.config, &slot, "antigravity-e2e", false),
+            LadderStep::IdleTurn
+        );
+
+        // The resume claimed a new attempt, but its follow-up prompt is the
+        // FIXED content-free wake line -- NOT the framed message. (The prompt
+        // may carry a per-turn reference line, so match on the wake line's
+        // presence and the framed message's absence, like the antigravity
+        // resume test above.)
+        let after = JobMetadata::load(&state_root, "antigravity-e2e").unwrap();
+        assert_eq!(after.retry_count, 1, "the resume must claim a new attempt");
+        assert!(
+            after.retry_prompt.as_deref().is_some_and(|p| {
+                p.contains(crate::core::a2a::delivery::WAKE_LINE)
+                    && !p.contains("please fix the flake")
+            }),
+            "the follow-up prompt is the wake line, not the framed message: {:?}",
+            after.retry_prompt
+        );
+        // The framed message was NOT injected: it stays queued for the
+        // PreInvocation hook of the woken turn (the HookAck releases the
+        // claim without marking injected).
+        assert_eq!(
+            sink.inbox("antigravity-e2e").uninjected_count(),
+            1,
+            "the message stays pending for the pre-invocation hook"
+        );
+
+        // The resumed turn ran the fake antigravity: its first stdin line is
+        // the wake line (a plain antigravity user event).
+        let log_path = JobMetadata::log_path(&state_root, "antigravity-e2e");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let raw = loop {
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            let first = std::fs::read_to_string(worktree.join("stdin.txt")).unwrap_or_default();
+            if log.contains("SUCCESS") && !first.trim().is_empty() {
+                break first;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the resumed antigravity turn never ran / its SUCCESS line never landed"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(raw.trim_end()).expect("the first stdin line is JSON");
+        assert_eq!(v["event"], "user");
+        let content = v["message"]["content"].as_str().unwrap();
+        assert!(
+            content.starts_with(WAKE_LINE) && !content.contains("fix the flake"),
+            "the resume's first stdin line is the wake line: {raw}"
+        );
     }
 
     #[test]
@@ -2016,5 +3023,41 @@ mod tests {
         drop(map);
         let recreated = sink.slot("j0");
         assert!(recreated.gate.try_lock().is_ok());
+    }
+
+    #[test]
+    fn test_enqueue_preserves_context_and_task_ids() {
+        let dir = TempDir::new().unwrap();
+        let config = test_config(&dir);
+        let sink = JobMessageSink::new(Arc::new(config));
+        let meta = DeliveryMeta {
+            hop: 1,
+            interrupt: false,
+            context_id: Some("ctx-42".to_string()),
+            task_id: Some("task-99".to_string()),
+        };
+        sink.enqueue("job1", "peer-a", "hello", "m-ctx", meta)
+            .unwrap();
+        let pending = sink.inbox("job1").pending();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].context_id.as_deref(), Some("ctx-42"));
+        assert_eq!(pending[0].task_id.as_deref(), Some("task-99"));
+    }
+
+    #[test]
+    fn test_slot_map_does_not_evict_held_slot() {
+        let dir = TempDir::new().unwrap();
+        let config = test_config(&dir);
+        let sink = JobMessageSink::new(Arc::new(config));
+
+        let held = sink.slot("held-job");
+        for i in 0..(MAX_SLOTS + 10) {
+            sink.slot(&format!("other-{i}"));
+        }
+        let same = sink.slot("held-job");
+        assert!(
+            Arc::ptr_eq(&held, &same),
+            "a held slot must not be evicted while referenced"
+        );
     }
 }

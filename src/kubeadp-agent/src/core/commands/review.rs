@@ -19,14 +19,86 @@ const MAX_DIFF_CHARS: usize = 24_000;
 /// reported on stderr and never replace the caller's error.
 fn discard_new_job_row(config: &Config, job_id: &str) {
     if let Err(e) = JobMetadata::delete(&config.state_root, job_id) {
-        eprintln!(
-            "Warning: failed to delete job record '{}' of a failed review: {}",
-            job_id, e
+        tracing::warn!(
+            component = "review",
+            job = %job_id,
+            error = %e,
+            action = "degraded",
+            "failed to delete job record of a failed review"
         );
     }
 }
 
 pub fn run(config: &Config, args: &ReviewArgs) -> Result<CommandOutput> {
+    run_with_idempotency(config, args, None)
+}
+
+/// Builds the reviewer prompt embedding the original prompt and diff.
+pub(crate) fn build_review_prompt(
+    job_id: &str,
+    project: &str,
+    base_ref: &str,
+    original_prompt: &str,
+    diff_text: &str,
+) -> String {
+    let diff_embedded = if diff_text.chars().count() > MAX_DIFF_CHARS {
+        let head: String = diff_text.chars().take(MAX_DIFF_CHARS).collect();
+        format!(
+            "{}\n... (diff truncated at {} of {} characters) ...\n",
+            head,
+            MAX_DIFF_CHARS,
+            diff_text.chars().count()
+        )
+    } else {
+        diff_text.to_string()
+    };
+
+    format!(
+        "You are reviewing changes produced by kubeadp-agent job '{job_id}' (project '{project}', base branch '{base_ref}').\n\
+Original prompt of the producing job:\n>\n{original}\n\n\
+Review the diff below. Do not modify any files. Report:\n\
+1. Correctness issues or bugs introduced by the diff\n\
+2. Security concerns\n\
+3. Code quality / maintainability problems worth fixing\n\
+4. Whether the changes appear to fulfill the original prompt\n\
+Be specific: cite file and line. If the diff is fine, say so.\n\n\
+=== DIFF (base: {base_ref}) ===\n{diff}",
+        job_id = job_id,
+        project = project,
+        base_ref = base_ref,
+        original = original_prompt.replace('\n', "\n> "),
+        diff = diff_embedded,
+    )
+}
+
+/// Runs a read-only review job over `args.job_id`'s worktree. When
+/// `idempotency_key` is given and already bound to a job row, that existing job
+/// is returned instead of starting a second review.
+pub fn run_with_idempotency(
+    config: &Config,
+    args: &ReviewArgs,
+    idempotency_key: Option<&str>,
+) -> Result<CommandOutput> {
+    let key = idempotency_key.filter(|k| !k.is_empty());
+    if let Some(k) = key {
+        if let Some((existing_id, existing_wt)) =
+            crate::core::commands::start::find_key_holder(config, k)?
+        {
+            let log_path = JobMetadata::log_path(&config.state_root, &existing_id);
+            let mut output = CommandOutput::new(json!({
+                "job_id": existing_id,
+                "worktree_path": existing_wt,
+                "log_path": log_path.to_string_lossy().to_string(),
+                "idempotent_replay": true,
+            }));
+            output.push_out(format!(
+                "Review job '{}' already exists for this idempotency key.",
+                existing_id
+            ));
+            return Ok(output);
+        }
+    }
+
     let target = JobMetadata::resolve(&config.state_root, &args.job_id)?;
 
     if !target.worktree_path.exists() {
@@ -57,8 +129,9 @@ pub fn run(config: &Config, args: &ReviewArgs) -> Result<CommandOutput> {
         )?;
     }
 
-    let (diff_text, _fell_back) = crate::core::commands::diff::job_diff_text(&target)
-        .context("Failed to compute diff for review")?;
+    let (diff_text, _fell_back) =
+        crate::core::commands::diff::job_diff_text(&target, &config.state_root)
+            .context("Failed to compute diff for review")?;
     if diff_text.trim().is_empty() {
         return Err(crate::core::error::AgentRunError::invalid(
             "review_no_diff",
@@ -70,39 +143,18 @@ pub fn run(config: &Config, args: &ReviewArgs) -> Result<CommandOutput> {
         .into());
     }
 
-    let diff_embedded = if diff_text.chars().count() > MAX_DIFF_CHARS {
-        let head: String = diff_text.chars().take(MAX_DIFF_CHARS).collect();
-        format!(
-            "{}\n... (diff truncated at {} of {} characters) ...\n",
-            head,
-            MAX_DIFF_CHARS,
-            diff_text.chars().count()
-        )
-    } else {
-        diff_text
-    };
-
     let original_prompt = if !target.prompt.trim().is_empty() {
         target.prompt.clone()
     } else {
         target.resolved_prompt.clone()
     };
 
-    let prompt = format!(
-        "You are reviewing changes produced by agent-run job '{job_id}' (project '{project}', base branch '{base_ref}').\n\
-Original prompt of the producing job:\n>\n{original}\n\n\
-Review the diff below. Do not modify any files. Report:\n\
-1. Correctness issues or bugs introduced by the diff\n\
-2. Security concerns\n\
-3. Code quality / maintainability problems worth fixing\n\
-4. Whether the changes appear to fulfill the original prompt\n\
-Be specific: cite file and line. If the diff is fine, say so.\n\n\
-=== DIFF (base: {base_ref}) ===\n{diff}",
-        job_id = args.job_id,
-        project = target.project,
-        base_ref = target.base_ref,
-        original = original_prompt.replace('\n', "\n> "),
-        diff = diff_embedded,
+    let prompt = build_review_prompt(
+        &args.job_id,
+        &target.project,
+        &target.base_ref,
+        &original_prompt,
+        &diff_text,
     );
 
     let review_job_id = generate_unique_job_id(&config.state_root)?;
@@ -139,7 +191,7 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
         auto_recall: Some(false),
         auto_retain: Some(false),
         retry_prompt: None,
-        read_only: false,
+        read_only: true,
         external_worktree: true,
         hindsight_bank: target.hindsight_bank.clone(),
         proxy: target.proxy.clone(),
@@ -147,6 +199,7 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
         started_at: None,
         hindsight_query: None,
         hindsight_turn_sync: None,
+        compact_before_retry: None,
         sandbox_info: None,
         // The review job runs on the same engine as the target job it
         // reviews (an antigravity review of a claude job must drive claude).
@@ -154,6 +207,7 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
         finished_at: None,
 
         forked_from: None,
+        continuation_count: 0,
     };
 
     // Enforce the same max-parallel limit `start` applies before
@@ -166,7 +220,7 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
     // (`launch_background_job_with_timeout` -> `save`, an upsert) which is
     // also used by `retry`, so that shared `save` stays untouched and the
     // later save remains a plain upsert).
-    meta.insert_new(&config.state_root)?;
+    meta.insert_new(&config.state_root, key)?;
 
     let pid = match launch_background_job(config, &mut meta) {
         Ok(pid) => pid,
@@ -197,4 +251,92 @@ Be specific: cite file and line. If the diff is fine, say so.\n\n\
         review_job_id
     ));
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_review_prompt_includes_original_prompt_and_diff() {
+        let prompt = build_review_prompt(
+            "job-123",
+            "proj-a",
+            "main",
+            "add auth check\nsecond line",
+            "diff --git a/x b/x\n+hello",
+        );
+        assert!(prompt.contains("job-123"));
+        assert!(prompt.contains("proj-a"));
+        assert!(prompt.contains("main"));
+        assert!(prompt.contains("add auth check\n> second line"));
+        assert!(prompt.contains("Do not modify any files."));
+        assert!(prompt.contains("diff --git a/x b/x\n+hello"));
+    }
+
+    #[test]
+    fn run_with_idempotency_replays_existing_job_row() {
+        let dir = std::env::temp_dir().join(format!("kubeadp-review-idem-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = Config {
+            state_root: dir.clone(),
+            ..Config::default()
+        };
+        let meta = JobMetadata {
+            job_id: "existing-review-1".to_string(),
+            project: "proj".to_string(),
+            prompt: "Review changes for job parent".to_string(),
+            resolved_prompt: "prompt".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "plan".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: Utc::now(),
+            worktree_path: dir.join("wt"),
+            branch: String::new(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            pid_start_time: None,
+            exit_code: None,
+            status: None,
+            hindsight: Some(false),
+            auto_recall: Some(false),
+            auto_retain: Some(false),
+            retry_prompt: None,
+            read_only: true,
+            external_worktree: true,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            compact_before_retry: None,
+            sandbox_info: None,
+            engine: None,
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+        };
+        meta.insert_new(&dir, Some("job-uid-42")).unwrap();
+
+        let out = run_with_idempotency(
+            &cfg,
+            &ReviewArgs {
+                job_id: "missing-target".to_string(),
+                reviewer_model: None,
+            },
+            Some("job-uid-42"),
+        )
+        .expect("idempotent replay must succeed without starting a second review");
+        assert_eq!(out.data["job_id"], "existing-review-1");
+        assert_eq!(out.data["idempotent_replay"], true);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

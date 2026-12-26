@@ -7,10 +7,11 @@
 //!
 //! - claude reads the global `~/.claude/CLAUDE.md` and the per-session
 //!   `CLAUDE.md` in the run's working directory,
-//! - antigravity reads the global `<antigravity-home>/.gemini/config/AGENTS.md` (the config
-//!   file that already holds the MCP configuration),
+//! - antigravity reads the global `<antigravity-home>/.gemini/config/AGENTS.md`
+//!   (the config file that already holds the MCP configuration) and the
+//!   per-session `GEMINI.md` in the run's working directory,
 //! - opencode reads the global `~/.config/opencode/AGENTS.md` and the
-//!   per-session `AGENTS.md` in the run's working directory (KA-4: opencode
+//!   per-session `AGENTS.md` in the run's working directory (opencode
 //!   auto-loads `AGENTS.md` walking up from the working directory, and also
 //!   loads the global user `AGENTS.md`).
 //!
@@ -240,7 +241,7 @@ pub fn materialize(
     } else if let Ok(eng) = registry.resolve(crate::engine::RunKind::Session, Some(engine), None) {
         eng.materialize_instructions(home, workdir, global_text, per_session_text, &mut log)
     } else {
-        materialize_antigravity(home, global_text, per_session_text, &mut log)
+        materialize_antigravity(home, workdir, global_text, per_session_text, &mut log)
     };
     let outcome = if written {
         MaterializeOutcome::Written
@@ -330,47 +331,92 @@ pub fn materialize_claude_code(
     written
 }
 
-/// Materialises the antigravity witness file: `<home>/.gemini/config/AGENTS.md`. The
-/// managed block holds the global text first and the per-session text after
-/// it; the file may carry other user content (it doubles as the MCP
-/// configuration) which is left untouched.
+/// Materialises the antigravity witness files: the global
+/// `<home>/.gemini/config/AGENTS.md` and the per-session `GEMINI.md` in
+/// `workdir`. Each holds a managed block (see [`BLOCK_BEGIN`]) so user content
+/// outside the block is kept; the workdir file is excluded via
+/// `.git/info/exclude` (a tracked `GEMINI.md` is never touched). Writing only
+/// the global level to the shared home file also cleans any legacy combined
+/// block that previously included per-session text.
 pub fn materialize_antigravity(
     home: &Path,
+    workdir: &Path,
     global_text: Option<(PathBuf, String)>,
     per_session_text: Option<(PathBuf, String)>,
     log: &mut Vec<String>,
 ) -> bool {
-    let target = home.join(".gemini").join("config").join("AGENTS.md");
-    let inner = block_content(render_inner(
-        global_text.iter().chain(per_session_text.iter()),
-    ));
-    let set = inner.is_some();
-    match write_managed(&target, inner) {
+    let mut written = false;
+    // Global level -> <home>/.gemini/config/AGENTS.md (managed block; user
+    // content outside the block is kept, and any legacy combined block is
+    // replaced with only the global level or removed when absent).
+    let global_target = home.join(".gemini").join("config").join("AGENTS.md");
+    let global_src = global_text.as_ref().map(|(s, _)| s.display().to_string());
+    let global_inner = block_content(render_inner(global_text.iter()));
+    let global_set = global_inner.is_some();
+    match write_managed(&global_target, global_inner) {
         Ok(true) => {
-            log.push(if set {
-                format!("instructions: antigravity written: {}", target.display())
+            written = true;
+            log.push(if global_set {
+                format!(
+                    "instructions: antigravity global written: {} -> {}",
+                    global_src.as_deref().unwrap_or_default(),
+                    global_target.display()
+                )
             } else {
                 format!(
-                    "instructions: antigravity managed block removed: {}",
-                    target.display()
+                    "instructions: antigravity global managed block removed: {}",
+                    global_target.display()
                 )
             });
-            true
         }
-        Ok(false) => false,
-        Err(e) => {
-            log.push(format!(
-                "ERROR: instructions: antigravity write failed: {} (continuing without it)",
-                e
-            ));
-            false
-        }
+        Ok(false) => {}
+        Err(e) => log.push(format!(
+            "ERROR: instructions: antigravity global write failed: {} (continuing without it)",
+            e
+        )),
     }
+    // Per-session/per-project level -> <workdir>/GEMINI.md (managed block,
+    // git-excluded; a tracked GEMINI.md is never touched).
+    let per_target = workdir.join("GEMINI.md");
+    let per_src = per_session_text
+        .as_ref()
+        .map(|(s, _)| s.display().to_string());
+    let per_inner = block_content(render_inner(per_session_text.iter()));
+    let per_set = per_inner.is_some();
+    match inject_entry(workdir, &per_target, &per_inner) {
+        Ok(InjectOutcome::Written) => {
+            written = true;
+            log.push(if per_set {
+                format!(
+                    "instructions: antigravity per-session written: {} -> {}",
+                    per_src.as_deref().unwrap_or_default(),
+                    per_target.display()
+                )
+            } else {
+                format!(
+                    "instructions: antigravity per-session managed block removed: {}",
+                    per_target.display()
+                )
+            });
+        }
+        Ok(InjectOutcome::Unchanged) => {}
+        Ok(InjectOutcome::Tracked) => {
+            log.push(format!(
+                "ERROR: instructions: per-session GEMINI.md {} is tracked in the repository; not touched",
+                per_target.display()
+            ));
+        }
+        Err(e) => log.push(format!(
+            "ERROR: instructions: antigravity per-session write failed: {} (continuing without it)",
+            e
+        )),
+    }
+    written
 }
 
 /// Materialises the opencode witness files: the global `~/.config/opencode/
 /// AGENTS.md` and the per-session `AGENTS.md` in the run's working directory
-/// (KA-4, SPEC §4.10 targets). opencode auto-loads `AGENTS.md` walking up
+/// (SPEC §4.10 targets). opencode auto-loads `AGENTS.md` walking up
 /// from the working directory and also loads the global user `AGENTS.md`, so
 /// the two levels map to the same global -> per-session hierarchy the other
 /// engines use. Each holds a managed block (see [`BLOCK_BEGIN`]) so user
@@ -682,8 +728,13 @@ fn inject_entry(
 /// `Ok(None)` when git reports it is not inside a work tree, and `Err` on any
 /// other failure.
 fn git_in_workdir(workdir: &Path, args: &[&str]) -> Result<Option<String>, String> {
-    let mut cmd = crate::core::git::hardened_git();
-    cmd.arg("-C").arg(workdir);
+    // Instruction materialisation prepares the run's workdir before the run
+    // starts (worktree-creation phase): the engine is launched afterwards,
+    // so nothing it could plant exists yet and the creation exception
+    // applies. Once the run is live, git in the workdir runs in the run's
+    // sandbox (worktree_git_command with the run's policy).
+    let mut cmd = crate::core::git::fresh_worktree_git(workdir)
+        .map_err(|e| format!("failed to build git in '{}': {}", workdir.display(), e))?;
     cmd.args(args);
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::null());
@@ -800,17 +851,10 @@ pub fn job_materialize(
             None
         }
     };
-    // The job's home as the job child sees it: the launcher's process HOME
-    // (the sandbox passes HOME through `env_allow`, so the witness lands at
-    // exactly the path the engine reads). `sandbox_home` is only the sandbox's
-    // writable-path grant, not the child's `$HOME`; it is the fallback when
-    // HOME is unset.
-    let home = std::env::var("HOME")
-        .ok()
-        .filter(|h| !h.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| config.sandbox_home.clone());
-    let (_, lines) = materialize(engine, &home, &meta.worktree_path, global, per);
+    // The job's home as configured on the worker/runner (`Config::load`
+    // reads `HOME` once at startup).
+    let home = &config.home;
+    let (_, lines) = materialize(engine, home, &meta.worktree_path, global, per);
     for line in lines {
         append_to_log_file(log_path, &line);
     }
@@ -990,24 +1034,41 @@ mod tests {
     }
 
     #[test]
-    fn test_antigravity_appends_per_session_after_global() {
+    fn test_antigravity_writes_global_to_home_and_per_session_to_workdir() {
         let root = unique_temp_dir("antigravity");
         let home = root.join("home");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        git_init(&work);
         let (outcome, log) = materialize(
             "antigravity",
             &home,
-            &root.join("work"),
+            &work,
             Some((PathBuf::from("/g.md"), "global rule\n".to_string())),
             Some((PathBuf::from("/p.md"), "per rule\n".to_string())),
         );
         assert_eq!(outcome, MaterializeOutcome::Written);
-        let combined = std::fs::read_to_string(home.join(".gemini/config/AGENTS.md")).unwrap();
-        assert!(combined.contains("global rule"), "{combined}");
-        assert!(combined.contains("per rule"), "{combined}");
-        let gi = combined.find("global rule").unwrap();
-        let pi = combined.find("per rule").unwrap();
-        assert!(gi < pi, "per-session must follow global:\n{combined}");
-        assert!(log.iter().any(|l| l.contains("antigravity written")));
+        let global_file = std::fs::read_to_string(home.join(".gemini/config/AGENTS.md")).unwrap();
+        assert!(global_file.contains("global rule"), "{global_file}");
+        assert!(
+            !global_file.contains("per rule"),
+            "per-session rule must not be written to shared home AGENTS.md:\n{global_file}"
+        );
+        let per_file = std::fs::read_to_string(work.join("GEMINI.md")).unwrap();
+        assert!(per_file.contains("per rule"), "{per_file}");
+        assert!(
+            !per_file.contains("global rule"),
+            "global rule must not be duplicated into workdir GEMINI.md:\n{per_file}"
+        );
+        let exclude = std::fs::read_to_string(work.join(".git/info/exclude")).unwrap();
+        assert!(
+            exclude.lines().any(|l| l.trim() == "/GEMINI.md"),
+            "GEMINI.md must be git-excluded:\n{exclude}"
+        );
+        assert!(log.iter().any(|l| l.contains("antigravity global written")));
+        assert!(log
+            .iter()
+            .any(|l| l.contains("antigravity per-session written")));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1015,9 +1076,11 @@ mod tests {
     fn test_antigravity_no_levels_is_noop() {
         let root = unique_temp_dir("antigravity-none");
         let home = root.join("home");
-        let (outcome, log) = materialize("antigravity", &home, &root.join("work"), None, None);
+        let work = root.join("work");
+        let (outcome, log) = materialize("antigravity", &home, &work, None, None);
         assert_eq!(outcome, MaterializeOutcome::Noop);
         assert!(!home.join(".gemini/config/AGENTS.md").exists());
+        assert!(!work.join("GEMINI.md").exists());
         assert!(log.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1047,6 +1110,7 @@ mod tests {
         let root = unique_temp_dir("antigravity-idem");
         let home = root.join("home");
         let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
         let levels = (
             Some((PathBuf::from("/g.md"), "global rule\n".to_string())),
             Some((PathBuf::from("/p.md"), "per rule\n".to_string())),
@@ -1060,62 +1124,182 @@ mod tests {
                 levels.1.clone(),
             );
         }
-        let f = home.join(".gemini/config/AGENTS.md");
-        let first = std::fs::read(&f).unwrap();
-        // Two more runs with identical inputs must leave the file byte-identical.
-        materialize(
+        let g = home.join(".gemini/config/AGENTS.md");
+        let p = work.join("GEMINI.md");
+        let first_g = std::fs::read(&g).unwrap();
+        let first_p = std::fs::read(&p).unwrap();
+        // Two more runs with identical inputs must leave both files byte-identical.
+        let (outcome, _) = materialize(
             "antigravity",
             &home,
             &work,
             levels.0.clone(),
             levels.1.clone(),
         );
-        let second = std::fs::read(&f).unwrap();
-        assert_eq!(first, second, "same inputs must be byte-identical");
+        assert_eq!(outcome, MaterializeOutcome::Noop);
         assert_eq!(
-            std::fs::read_to_string(&f).unwrap(),
-            format!(
-                "{BLOCK_BEGIN}\n## kubeadp-agent instructions (source: /g.md)\nglobal rule\n\n## kubeadp-agent instructions (source: /p.md)\nper rule\n{BLOCK_END}\n"
-            )
+            first_g,
+            std::fs::read(&g).unwrap(),
+            "global file must be byte-identical"
+        );
+        assert_eq!(
+            first_p,
+            std::fs::read(&p).unwrap(),
+            "workdir GEMINI.md must be byte-identical"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&g).unwrap(),
+            format!("{BLOCK_BEGIN}\n## kubeadp-agent instructions (source: /g.md)\nglobal rule\n{BLOCK_END}\n")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            format!("{BLOCK_BEGIN}\n## kubeadp-agent instructions (source: /p.md)\nper rule\n{BLOCK_END}\n")
         );
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn test_antigravity_project_switch_no_cross_leak() {
-        let root = unique_temp_dir("antigravity-switch");
+    fn test_antigravity_concurrent_runs_isolated_per_workdir() {
+        let root = unique_temp_dir("antigravity-concurrent");
         let home = root.join("home");
-        let work = root.join("work");
-        // Project A runs with its own per-project text.
+        let work_a = root.join("work-a");
+        let work_b = root.join("work-b");
+        std::fs::create_dir_all(&work_a).unwrap();
+        std::fs::create_dir_all(&work_b).unwrap();
+        // Run A and Run B share one home but have distinct workdirs and project rules.
         materialize(
             "antigravity",
             &home,
-            &work,
+            &work_a,
             Some((PathBuf::from("/g.md"), "shared global\n".to_string())),
             Some((
                 PathBuf::from("/proj-a.md"),
                 "PROJECT-A-SECRET\n".to_string(),
             )),
         );
-        // Project B runs with a different per-project text; the shared
-        // persistent antigravity home must now show B's text and none of A's.
         materialize(
             "antigravity",
             &home,
-            &work,
+            &work_b,
             Some((PathBuf::from("/g.md"), "shared global\n".to_string())),
             Some((
                 PathBuf::from("/proj-b.md"),
                 "PROJECT-B-SECRET\n".to_string(),
             )),
         );
-        let text = std::fs::read_to_string(home.join(".gemini/config/AGENTS.md")).unwrap();
-        assert!(text.contains("PROJECT-B-SECRET"), "expected B: {text}");
+        let global_text = std::fs::read_to_string(home.join(".gemini/config/AGENTS.md")).unwrap();
+        assert!(global_text.contains("shared global"), "{global_text}");
         assert!(
-            !text.contains("PROJECT-A-SECRET"),
-            "A leaked into B: {text}"
+            !global_text.contains("PROJECT-A-SECRET") && !global_text.contains("PROJECT-B-SECRET"),
+            "project instructions leaked into shared home AGENTS.md: {global_text}"
         );
-        assert!(text.contains("shared global"), "{text}");
+        let text_a = std::fs::read_to_string(work_a.join("GEMINI.md")).unwrap();
+        let text_b = std::fs::read_to_string(work_b.join("GEMINI.md")).unwrap();
+        assert!(text_a.contains("PROJECT-A-SECRET"), "expected A: {text_a}");
+        assert!(
+            !text_a.contains("PROJECT-B-SECRET"),
+            "B leaked into A: {text_a}"
+        );
+        assert!(text_b.contains("PROJECT-B-SECRET"), "expected B: {text_b}");
+        assert!(
+            !text_b.contains("PROJECT-A-SECRET"),
+            "A leaked into B: {text_b}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_antigravity_upgrade_cleans_legacy_combined_home_block() {
+        let root = unique_temp_dir("antigravity-upgrade");
+        let home = root.join("home");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let g = home.join(".gemini/config/AGENTS.md");
+        std::fs::create_dir_all(g.parent().unwrap()).unwrap();
+        let foreign = "mcpServers:\n  my-tool:\n    cmd: 'x'\n";
+        let legacy = format!(
+            "{foreign}\n{BLOCK_BEGIN}\n## kubeadp-agent instructions (source: /g.md)\nglobal rule\n\n## kubeadp-agent instructions (source: /old-session.md)\nSTALE-SESSION-RULE\n{BLOCK_END}\n"
+        );
+        std::fs::write(&g, &legacy).unwrap();
+
+        // Next run with global + new per-session replaces the legacy combined block
+        // in home AGENTS.md with only the global level, and writes per-session to workdir.
+        let (outcome, _) = materialize(
+            "antigravity",
+            &home,
+            &work,
+            Some((PathBuf::from("/g.md"), "global rule\n".to_string())),
+            Some((
+                PathBuf::from("/new-session.md"),
+                "NEW-SESSION-RULE\n".to_string(),
+            )),
+        );
+        assert_eq!(outcome, MaterializeOutcome::Written);
+        let after_g = std::fs::read_to_string(&g).unwrap();
+        assert!(
+            after_g.starts_with(foreign),
+            "foreign content lost: {after_g}"
+        );
+        assert!(after_g.contains("global rule"), "{after_g}");
+        assert!(
+            !after_g.contains("STALE-SESSION-RULE") && !after_g.contains("NEW-SESSION-RULE"),
+            "per-session content must be cleaned from home AGENTS.md: {after_g}"
+        );
+        let after_p = std::fs::read_to_string(work.join("GEMINI.md")).unwrap();
+        assert!(after_p.contains("NEW-SESSION-RULE"), "{after_p}");
+
+        // Legacy combined block when global is None: block is removed from home, foreign kept.
+        std::fs::write(&g, &legacy).unwrap();
+        let (outcome2, _) = materialize(
+            "antigravity",
+            &home,
+            &work,
+            None,
+            Some((
+                PathBuf::from("/new-session.md"),
+                "NEW-SESSION-RULE\n".to_string(),
+            )),
+        );
+        assert_eq!(outcome2, MaterializeOutcome::Written);
+        assert_eq!(std::fs::read_to_string(&g).unwrap(), foreign);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_antigravity_tracked_gemini_md_never_overwritten() {
+        let root = unique_temp_dir("antigravity-tracked");
+        let home = root.join("home");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        git_init(&work);
+        let tracked = work.join("GEMINI.md");
+        std::fs::write(&tracked, "# Repo-owned GEMINI.md\n").unwrap();
+        let status = std::process::Command::new("git")
+            .args(["add", "GEMINI.md"])
+            .current_dir(&work)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let (outcome, log) = materialize(
+            "antigravity",
+            &home,
+            &work,
+            Some((PathBuf::from("/g.md"), "global rule\n".to_string())),
+            Some((PathBuf::from("/p.md"), "per rule\n".to_string())),
+        );
+        assert_eq!(outcome, MaterializeOutcome::Written);
+        assert_eq!(
+            std::fs::read_to_string(&tracked).unwrap(),
+            "# Repo-owned GEMINI.md\n"
+        );
+        assert!(
+            log.iter()
+                .any(|l| l.contains("is tracked in the repository; not touched")),
+            "expected tracked refusal log, got: {log:?}"
+        );
+        let g = std::fs::read_to_string(home.join(".gemini/config/AGENTS.md")).unwrap();
+        assert!(g.contains("global rule"), "{g}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1123,40 +1307,55 @@ mod tests {
     fn test_antigravity_preserves_foreign_content_and_replaces_block() {
         let root = unique_temp_dir("antigravity-foreign");
         let home = root.join("home");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
         let f = home.join(".gemini/config/AGENTS.md");
-        // Pre-existing user content (the file doubles as the MCP config).
-        let foreign = "mcpServers:\n  my-tool:\n    cmd: 'x'\nuser note (keep me)\n";
+        let p = work.join("GEMINI.md");
+        // Pre-existing user content in both home AGENTS.md and workdir GEMINI.md.
+        let foreign_home = "mcpServers:\n  my-tool:\n    cmd: 'x'\nuser note (keep me)\n";
+        let foreign_work = "# local gemini notes\nkeep this too\n";
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(&f, foreign).unwrap();
+        std::fs::write(&f, foreign_home).unwrap();
+        std::fs::write(&p, foreign_work).unwrap();
         materialize(
             "antigravity",
             &home,
-            &root.join("work"),
+            &work,
             Some((PathBuf::from("/g.md"), "global rule\n".to_string())),
             Some((PathBuf::from("/p.md"), "per rule\n".to_string())),
         );
-        let after = std::fs::read_to_string(&f).unwrap();
-        assert!(after.starts_with(foreign), "foreign prefix lost: {after}");
+        let after_home = std::fs::read_to_string(&f).unwrap();
         assert!(
-            after.contains("global rule") && after.contains("per rule"),
-            "{after}"
+            after_home.starts_with(foreign_home),
+            "foreign home prefix lost: {after_home}"
         );
-        // Replacing the block with different content keeps the foreign part.
+        assert!(
+            after_home.contains("global rule") && !after_home.contains("per rule"),
+            "{after_home}"
+        );
+        let after_work = std::fs::read_to_string(&p).unwrap();
+        assert!(
+            after_work.starts_with(foreign_work),
+            "foreign workdir prefix lost: {after_work}"
+        );
+        assert!(after_work.contains("per rule"), "{after_work}");
+        // Replacing the blocks keeps foreign content in both files.
         materialize(
             "antigravity",
             &home,
-            &root.join("work"),
+            &work,
             None,
             Some((PathBuf::from("/p2.md"), "per rule two\n".to_string())),
         );
-        let after2 = std::fs::read_to_string(&f).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), foreign_home);
+        let after_work2 = std::fs::read_to_string(&p).unwrap();
         assert!(
-            after2.starts_with(foreign),
-            "foreign prefix lost on replace: {after2}"
+            after_work2.starts_with(foreign_work),
+            "foreign workdir prefix lost on replace: {after_work2}"
         );
         assert!(
-            after2.contains("per rule two") && !after2.contains("global rule"),
-            "{after2}"
+            after_work2.contains("per rule two") && !after_work2.contains("per rule\n"),
+            "{after_work2}"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1165,31 +1364,43 @@ mod tests {
     fn test_antigravity_no_levels_removes_block_keeps_foreign() {
         let root = unique_temp_dir("antigravity-remove");
         let home = root.join("home");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
         let f = home.join(".gemini/config/AGENTS.md");
+        let p = work.join("GEMINI.md");
         let foreign = "mcpServers: {}\n";
+        let foreign_work = "# local notes\n";
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(&f, foreign).unwrap();
-        // Run 1: with a level, the block is appended after the foreign content.
+        std::fs::write(&p, foreign_work).unwrap();
+        // Run 1: with both levels, blocks are appended after foreign content.
         materialize(
             "antigravity",
             &home,
-            &root.join("work"),
+            &work,
             Some((PathBuf::from("/g.md"), "global rule\n".to_string())),
-            None,
+            Some((PathBuf::from("/p.md"), "per rule\n".to_string())),
         );
-        let with = std::fs::read_to_string(&f).unwrap();
+        let with_home = std::fs::read_to_string(&f).unwrap();
         assert!(
-            with.starts_with(foreign) && with.contains("global rule"),
-            "{with}"
+            with_home.starts_with(foreign) && with_home.contains("global rule"),
+            "{with_home}"
         );
-        // Run 2: no levels -> the block is removed, foreign content survives.
-        let (outcome, _log) = materialize("antigravity", &home, &root.join("work"), None, None);
+        let with_work = std::fs::read_to_string(&p).unwrap();
+        assert!(
+            with_work.starts_with(foreign_work) && with_work.contains("per rule"),
+            "{with_work}"
+        );
+        // Run 2: no levels -> both blocks are removed, foreign content survives.
+        let (outcome, _log) = materialize("antigravity", &home, &work, None, None);
         assert_eq!(outcome, MaterializeOutcome::Written);
         assert_eq!(std::fs::read_to_string(&f).unwrap(), foreign);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), foreign_work);
         // A third run (still no levels) is a no-op and byte-identical.
-        let (outcome2, _log2) = materialize("antigravity", &home, &root.join("work"), None, None);
+        let (outcome2, _log2) = materialize("antigravity", &home, &work, None, None);
         assert_eq!(outcome2, MaterializeOutcome::Noop);
         assert_eq!(std::fs::read_to_string(&f).unwrap(), foreign);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), foreign_work);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1383,7 +1594,7 @@ mod tests {
             original_repo_agents
         );
 
-        // For antigravity: global + per-session text combined in ~/.gemini/config/AGENTS.md
+        // For antigravity: global in ~/.gemini/config/AGENTS.md, per-session in <workdir>/GEMINI.md
         let (outcome_antigravity, _log_antigravity) = materialize(
             "antigravity",
             &home,
@@ -1395,7 +1606,9 @@ mod tests {
         let antigravity_agents =
             std::fs::read_to_string(home.join(".gemini/config/AGENTS.md")).unwrap();
         assert!(antigravity_agents.contains("GLOBAL-RULE"));
-        assert!(antigravity_agents.contains("PER-RULE"));
+        assert!(!antigravity_agents.contains("PER-RULE"));
+        let antigravity_per = std::fs::read_to_string(work.join("GEMINI.md")).unwrap();
+        assert!(antigravity_per.contains("PER-RULE"));
         assert_eq!(
             std::fs::read_to_string(&repo_agents).unwrap(),
             original_repo_agents

@@ -20,7 +20,6 @@
 //! the user's other plugins.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Name of the plugin under the run state root (`<state_root>/a2a-plugin/`).
@@ -141,7 +140,12 @@ pub fn install(
             dir.display()
         ));
     }
-    let mut cmd = Command::new(antigravity_path);
+    let mut cmd = crate::core::program::engine_program(
+        antigravity_path,
+        antigravity_home,
+        std::slice::from_ref(&dir),
+    )
+    .map_err(|e| format!("cannot start `antigravity plugin install`: {e}"))?;
     cmd.arg("plugin")
         .arg("install")
         .arg(&dir)
@@ -150,6 +154,18 @@ pub fn install(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Put the child in its own process group so a timeout kills the entire
+        // tree rather than leaving grandchildren alive.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setpgid(0, 0);
+                Ok(())
+            });
+        }
+    }
     let child = crate::core::spawn::spawn_command_tracked(&mut cmd, "antigravity plugin install")
         .map_err(|e| format!("failed to run `antigravity plugin install {dir:?}`: {e}"))?;
     match wait_with_timeout(child, INSTALL_TIMEOUT) {
@@ -174,21 +190,39 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// Waits for `child` up to `timeout`, killing it on expiry.
+/// Kills a child's process group (falling back to the single PID) and reaps it.
+fn kill_and_reap(child: &mut std::process::Child) {
+    let pid = child.id();
+    #[cfg(unix)]
+    let _ = crate::core::commands::kill::send_signal(pid, "KILL");
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Waits for `child` up to `timeout`, killing its process group and reaping it
+/// on expiry or wait error.
 fn wait_with_timeout(
     mut child: std::process::Child,
     timeout: Duration,
 ) -> Result<std::process::ExitStatus, ()> {
+    let tracked = crate::core::reaper::TrackedChild::new(child.id());
     let deadline = std::time::Instant::now() + timeout;
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) => {}
-            Err(_) => return Err(()),
+        let poll_status = match child.try_wait() {
+            Ok(status) => status,
+            Err(e) => match tracked.recover_echild(&e) {
+                Some(status) => Some(status),
+                None => {
+                    kill_and_reap(&mut child);
+                    return Err(());
+                }
+            },
+        };
+        if let Some(status) = poll_status {
+            return Ok(status);
         }
         if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_and_reap(&mut child);
             return Err(());
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -324,5 +358,71 @@ mod tests {
             }
         }
         assert_eq!(crate::sandbox::shell_quote("/opt/a'b"), "'/opt/a'\\''b'");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_with_timeout_kills_process_group_and_reaps_grandchild() {
+        use std::os::unix::process::CommandExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let pid_file = tmp.path().join("grandchild.pid");
+        let script = tmp.path().join("spawn-grandchild.sh");
+        crate::core::spawn::write_executable_script(
+            &script,
+            &format!(
+                "#!/bin/sh\nsleep 60 &\necho $! > '{}'\nwait\n",
+                pid_file.display()
+            ),
+        )
+        .unwrap();
+
+        let mut cmd = std::process::Command::new(&script);
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setpgid(0, 0);
+                Ok(())
+            });
+        }
+        let child =
+            crate::core::spawn::spawn_command_tracked(&mut cmd, "spawn-grandchild").unwrap();
+        let child_pid = child.id();
+
+        // Wait until the grandchild PID is completely written before timing out:
+        // the shell creates the file before it writes the number.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let grandchild_pid: u32 = loop {
+            let text = std::fs::read_to_string(&pid_file).unwrap_or_default();
+            if text.ends_with('\n') {
+                break text.trim().parse().expect("valid grandchild pid");
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "grandchild pid was not written"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+
+        let res = wait_with_timeout(child, Duration::from_millis(150));
+        assert!(res.is_err(), "expected timeout error");
+
+        // Both the child and its grandchild in the same process group must be gone.
+        let check_deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while crate::core::job::is_pid_alive(grandchild_pid)
+            && std::time::Instant::now() < check_deadline
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !crate::core::job::is_pid_alive(child_pid),
+            "child {child_pid} still alive after timeout"
+        );
+        assert!(
+            !crate::core::job::is_pid_alive(grandchild_pid),
+            "grandchild {grandchild_pid} still alive after timeout"
+        );
     }
 }

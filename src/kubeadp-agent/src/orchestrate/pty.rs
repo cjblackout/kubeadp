@@ -1,6 +1,6 @@
 use std::io;
 use std::os::raw::c_int;
-use std::os::unix::io::{FromRawFd, RawFd};
+use std::os::unix::io::{FromRawFd, IntoRawFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -23,25 +23,11 @@ impl Pty {
     pub fn open() -> io::Result<Self> {
         #[cfg(test)]
         let _open_guard = OPEN_GUARD.read().unwrap_or_else(|e| e.into_inner());
-        let mut master: c_int = -1;
-        let mut slave: c_int = -1;
-        let ret = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        if ret != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        unsafe {
-            libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
-            libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
-        }
-        Ok(Self { master, slave })
+        let (master, slave) = crate::core::pty::open_pty()?;
+        Ok(Self {
+            master: master.into_raw_fd(),
+            slave: slave.into_raw_fd(),
+        })
     }
 
     pub fn set_master_nonblocking(&self) -> io::Result<()> {
@@ -163,6 +149,9 @@ pub const PTY_WRITE_TOTAL_DEADLINE: Duration = Duration::from_secs(2);
 
 pub struct PtyInput {
     master: RawFd,
+    /// The window size (rows, cols) as last set on the pty; (0, 0) when no
+    /// size has been reported yet.
+    size: (u16, u16),
     broadcaster: Option<Arc<crate::orchestrate::session_control::PtyBroadcaster>>,
     state_notify: Option<Arc<tokio::sync::Notify>>,
 }
@@ -171,6 +160,7 @@ impl PtyInput {
     pub fn new(master: RawFd) -> Self {
         Self {
             master,
+            size: (0, 0),
             broadcaster: None,
             state_notify: None,
         }
@@ -203,6 +193,9 @@ impl PtyInput {
 
     pub fn put(&mut self, master: RawFd) {
         self.master = master;
+        // A fresh pty has no window size yet; read whatever the new pty
+        // reports. The default applies until the viewer reports a size.
+        self.size = read_winsize(master);
     }
 
     pub fn take(&mut self) -> Option<RawFd> {
@@ -216,7 +209,7 @@ impl PtyInput {
     }
 
     /// Sets the PTY window size (`TIOCSWINSZ`).
-    pub fn set_winsize(&self, cols: u16, rows: u16) -> io::Result<()> {
+    pub fn set_winsize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
         if self.master < 0 {
             return Err(io::Error::new(
                 io::ErrorKind::NotConnected,
@@ -231,9 +224,21 @@ impl PtyInput {
         };
         let rc = unsafe { libc::ioctl(self.master, libc::TIOCSWINSZ, &ws) };
         if rc == 0 {
+            self.size = (rows, cols);
             Ok(())
         } else {
             Err(io::Error::last_os_error())
+        }
+    }
+
+    /// The current window size (rows, cols). A pty that has not reported a
+    /// size yet (a fresh pty is 0×0) reports the conventional 80×24 default.
+    pub fn size(&self) -> (u16, u16) {
+        let (rows, cols) = self.size;
+        if rows == 0 || cols == 0 {
+            (24, 80)
+        } else {
+            (rows, cols)
         }
     }
 
@@ -524,6 +529,26 @@ pub fn poll_and_read_pty(
     }
 
     Ok(None)
+}
+
+/// Reads the current window size of a pty (`TIOCGWINSZ`); (0, 0) when the
+/// pty has no size yet or the read fails.
+fn read_winsize(fd: RawFd) -> (u16, u16) {
+    if fd < 0 {
+        return (0, 0);
+    }
+    let mut ws = libc::winsize {
+        ws_row: 0,
+        ws_col: 0,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let rc = unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &mut ws) };
+    if rc == 0 {
+        (ws.ws_row, ws.ws_col)
+    } else {
+        (0, 0)
+    }
 }
 
 #[cfg(test)]
@@ -828,5 +853,18 @@ mod tests {
 
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    /// The pty input remembers the window size: a fresh pty (0×0) reports
+    /// the conventional default, and a set winsize is reported as set.
+    #[test]
+    fn the_pty_input_remembers_the_winsize() {
+        let pty = Pty::open().expect("pty");
+        let mut input = PtyInput::new(pty.master);
+        input.put(pty.master);
+        // No size reported yet: the conventional 80×24 default.
+        assert_eq!(input.size(), (24, 80));
+        input.set_winsize(200, 40).expect("set_winsize");
+        assert_eq!(input.size(), (40, 200));
     }
 }

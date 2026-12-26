@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/cjblackout/kubeadp/internal/logging"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
 
@@ -38,7 +40,10 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/jobs", Resource: "jobs", Verb: "list"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/", Resource: "jobs", Verb: "list"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/", Resource: "jobs", Verb: "create"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/name-preview", Resource: "jobs", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}", Resource: "jobs", Verb: "get"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}", Resource: "jobs", Verb: "update"},
+	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/access", Resource: "jobs", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}", Resource: "jobs", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/stop", Resource: "jobs", Verb: "update", Subresource: "stop"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/logs", Resource: "jobs", Verb: "get", Subresource: "logs"},
@@ -61,6 +66,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/fork", Resource: "jobs", Verb: "update", Subresource: "fork"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/revert", Resource: "jobs", Verb: "update", Subresource: "revert"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/quota-override", Resource: "jobs", Verb: "update", Subresource: "quota-override"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/quota-override/right", Resource: "jobs", Verb: "get", Subresource: ""},
 
 	// Job inspections
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/export", Resource: "jobs", Verb: "get", Subresource: "export"},
@@ -68,6 +74,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/files", Resource: "jobs", Verb: "get", Subresource: "files"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/cat", Resource: "jobs", Verb: "get", Subresource: "files"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/job-log", Resource: "jobs", Verb: "get", Subresource: "logs"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/report", Resource: "jobs", Verb: "get", Subresource: "logs"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/events", Resource: "jobs", Verb: "get", Subresource: "events"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/todo", Resource: "jobs", Verb: "get", Subresource: "todo"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/jobs/{name}/permissions", Resource: "jobs", Verb: "get", Subresource: "permissions"},
@@ -78,6 +85,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/", Resource: "cronjobs", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}", Resource: "cronjobs", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}", Resource: "cronjobs", Verb: "update"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}", Resource: "cronjobs", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}", Resource: "cronjobs", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}/suspend", Resource: "cronjobs", Verb: "update"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/cronjobs/{name}/resume", Resource: "cronjobs", Verb: "update"},
@@ -90,13 +98,17 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agenttemplates/", Resource: "agenttemplates", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agenttemplates/{name}", Resource: "agenttemplates", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/agenttemplates/{name}", Resource: "agenttemplates", Verb: "update"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/agenttemplates/{name}", Resource: "agenttemplates", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agenttemplates/{name}", Resource: "agenttemplates", Verb: "delete"},
 
 	// AgentSession endpoints
 	{Method: http.MethodGet, Pattern: "/api/v1/agentsessions", Resource: "agentsessions", Verb: "list"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/", Resource: "agentsessions", Verb: "list"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/", Resource: "agentsessions", Verb: "create"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/name-preview", Resource: "agentsessions", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}", Resource: "agentsessions", Verb: "get"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}", Resource: "agentsessions", Verb: "update"},
+	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/access", Resource: "agentsessions", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}", Resource: "agentsessions", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/start", Resource: "agentsessions", Verb: "update"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/stop", Resource: "agentsessions", Verb: "update"},
@@ -112,14 +124,11 @@ var RouteAuthzTable = []AuthzRule{
 	// Config endpoints
 	{Method: http.MethodGet, Pattern: "/api/v1/config", Resource: "kubeadpconfigs", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/config", Resource: "kubeadpconfigs", Verb: "update"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/config", Resource: "kubeadpconfigs", Verb: "update"},
 
-	// Registry endpoints
-	{Method: http.MethodGet, Pattern: "/api/v1/registries", Resource: "registries", Verb: "list"},
-	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/registries/", Resource: "registries", Verb: "list"},
-	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/registries/", Resource: "registries", Verb: "create"},
-	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/registries/{name}", Resource: "registries", Verb: "get"},
-	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/registries/{name}", Resource: "registries", Verb: "update"},
-	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/registries/{name}", Resource: "registries", Verb: "delete"},
+	// System control-plane log endpoints (cluster-scoped; administrators only)
+	{Method: http.MethodGet, Pattern: "/api/v1/system/logs", Resource: "kubeadpconfigs", Verb: "get", Subresource: "logs"},
+	{Method: http.MethodGet, Pattern: "/api/v1/system/logs/{pod}", Resource: "kubeadpconfigs", Verb: "get", Subresource: "logs"},
 
 	// Agent endpoints
 	{Method: http.MethodGet, Pattern: "/api/v1/agents", Resource: "agents", Verb: "list"},
@@ -127,12 +136,14 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/", Resource: "agents", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "update"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}", Resource: "agents", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/suspend", Resource: "agents", Verb: "update"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/resume", Resource: "agents", Verb: "update"},
-	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/share", Resource: "agents", Verb: "get", Subresource: "share"},
-	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/share", Resource: "agents", Verb: "update", Subresource: "share"},
-	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/share", Resource: "agents", Verb: "update", Subresource: "share"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/update-now", Resource: "agents", Verb: "update"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/share", Resource: "agentsessions", Verb: "get", Subresource: "share"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/share", Resource: "agentsessions", Verb: "update", Subresource: "share"},
+	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agentsessions/{name}/share", Resource: "agentsessions", Verb: "update", Subresource: "share"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/terminal", Resource: "agents", Verb: "create", Subresource: "terminal"},
 
 	// Agent provider quota v2 endpoints (subresource quota)
@@ -143,7 +154,6 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/info", Resource: "agents", Verb: "get", Subresource: "worker/info"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities", Resource: "agents", Verb: "get", Subresource: "worker/capabilities"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/models", Resource: "agents", Verb: "get", Subresource: "worker/models"},
-	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/logs", Resource: "agents", Verb: "get", Subresource: "worker/logs"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/quota", Resource: "agents", Verb: "get", Subresource: "worker/quota"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/projects", Resource: "agents", Verb: "get", Subresource: "worker/projects"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/pods", Resource: "agents", Verb: "get", Subresource: "pods"},
@@ -152,7 +162,6 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs", Resource: "agents", Verb: "update", Subresource: "worker/jobs"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status", Resource: "agents", Verb: "get", Subresource: "worker/auth"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods", Resource: "agents", Verb: "get", Subresource: "worker/auth"},
-	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status", Resource: "agents", Verb: "get", Subresource: "worker/auth"},
 
 	// Agent worker proxy endpoints (mutations)
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start", Resource: "agents", Verb: "update", Subresource: "worker/auth"},
@@ -160,8 +169,6 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel", Resource: "agents", Verb: "update", Subresource: "worker/auth"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials", Resource: "agents", Verb: "update", Subresource: "worker/auth"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}", Resource: "agents", Verb: "update", Subresource: "worker/auth"},
-	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable", Resource: "agents", Verb: "update", Subresource: "worker/auth"},
-	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable", Resource: "agents", Verb: "update", Subresource: "worker/auth"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/gc", Resource: "agents", Verb: "update", Subresource: "worker/maintenance"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/init", Resource: "agents", Verb: "update", Subresource: "worker/maintenance"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair", Resource: "agents", Verb: "update", Subresource: "worker/jobs"},
@@ -171,22 +178,27 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/projects", Resource: "projects", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "get"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "update"},
+	{Method: http.MethodPatch, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}", Resource: "projects", Verb: "delete"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches", Resource: "projects", Verb: "get"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/projects/{name}/contexts/{context}", Resource: "projects", Verb: "get", Subresource: "contexts"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/teams", Resource: "teams", Verb: "create"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}", Resource: "teams", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}", Resource: "teams", Verb: "delete"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move", Resource: "teams", Verb: "update"},
 	{Method: http.MethodGet, Pattern: "/api/v1/schemas/{kind}", Resource: "agents", Verb: "list"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/references/{kind}", Resource: "agents", Verb: "list"},
+	// StorageClasses are read with the server's client only after the handler
+	// checks that the caller may create or update agents in the namespace.
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/storageclasses", Resource: "agents", Verb: "create"},
 
-	// A2A mesh control plane (M1/M2)
-	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/a2a/tokens/renew", Resource: "agents", Verb: "get"},
-	// The directory is mounted outside the authz middleware so daemons can
-	// present kubeadp-mesh tokens; this entry documents the user/dashboard RBAC
-	// contract enforced by the handler itself (agents "list").
+	// A2A mesh control plane. The directory is mounted outside the authz
+	// middleware so daemons can present kubeadp-mesh tokens; this entry
+	// documents the user/dashboard RBAC contract enforced by the handler itself
+	// (agents "list").
 	{Method: http.MethodGet, Pattern: "/api/v1/a2a/v1/directory", Resource: "agents", Verb: "list"},
 
-	// A2A mesh control plane (M5): the audit sink. The POST route is
+	// A2A mesh control plane: the audit sink. The POST route is
 	// mesh-token only (authenticated by the handler itself, like the
 	// directory) and deliberately has no table entry. The GET route is the
 	// user/dashboard read path; the handler enforces the same RBAC itself
@@ -194,18 +206,41 @@ var RouteAuthzTable = []AuthzRule{
 	// per namespace) because it is mounted outside the authz middleware.
 	{Method: http.MethodGet, Pattern: "/api/v1/a2a/v1/audit", Resource: "agents", Verb: "get", Subresource: "a2a/audit"},
 
-	// A2APolicies (M7)
+	// A2A mesh control plane: messages and job worktree reads. Both POST
+	// routes are mesh-token only (authenticated by the handlers themselves,
+	// like the directory) and deliberately have no table entry: the server is
+	// the central authority that applies the A2A policy and audits every row.
+
+	// A2APolicies
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/", Resource: "a2apolicies", Verb: "list"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/{name}", Resource: "a2apolicies", Verb: "get"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies", Resource: "a2apolicies", Verb: "create"},
 	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/{name}", Resource: "a2apolicies", Verb: "update"},
 	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/a2apolicies/{name}", Resource: "a2apolicies", Verb: "delete"},
+	// The console question "Can A message B?": reading a policy decision
+	// requires the same permission as reading the policies themselves.
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/a2a/can-message", Resource: "a2apolicies", Verb: "get"},
 
-	// ServiceAccounts
-	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts", Resource: "serviceaccounts", Verb: "list"},
-	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts", Resource: "serviceaccounts", Verb: "create"},
-	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts/{name}", Resource: "serviceaccounts", Verb: "get"},
-	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/serviceaccounts/{name}", Resource: "serviceaccounts", Verb: "delete"},
+	// Access
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/roles", Resource: "access", Verb: "list", Subresource: "roles"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/discovery", Resource: "access", Verb: "list", Subresource: "discovery"},
+
+	// Roles and ClusterRoles (rbac.authorization.k8s.io). Reads and writes run
+	// as the caller through the impersonated client, so no permission here can
+	// let the server act on roles itself: the kubeadp.io rule only gates the
+	// endpoint and the Kubernetes API authorizes the actual object access.
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/roles/", Resource: "roles", Verb: "list"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/roles/", Resource: "roles", Verb: "create"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/roles/{name}", Resource: "roles", Verb: "get"},
+	{Method: http.MethodPut, Pattern: "/api/v1/namespaces/{namespace}/roles/{name}", Resource: "roles", Verb: "update"},
+	{Method: http.MethodDelete, Pattern: "/api/v1/namespaces/{namespace}/roles/{name}", Resource: "roles", Verb: "delete"},
+	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/roles/{name}/available", Resource: "roles", Verb: "update", Subresource: "available"},
+	{Method: http.MethodGet, Pattern: "/api/v1/clusterroles", Resource: "clusterroles", Verb: "list"},
+	{Method: http.MethodPost, Pattern: "/api/v1/clusterroles", Resource: "clusterroles", Verb: "create"},
+	{Method: http.MethodGet, Pattern: "/api/v1/clusterroles/{name}", Resource: "clusterroles", Verb: "get"},
+	{Method: http.MethodPut, Pattern: "/api/v1/clusterroles/{name}", Resource: "clusterroles", Verb: "update"},
+	{Method: http.MethodDelete, Pattern: "/api/v1/clusterroles/{name}", Resource: "clusterroles", Verb: "delete"},
+	{Method: http.MethodPost, Pattern: "/api/v1/clusterroles/{name}/available", Resource: "clusterroles", Verb: "update", Subresource: "available"},
 }
 
 var routeAuthzIndex = func() map[string]AuthzRule {
@@ -275,11 +310,20 @@ func RequireSubjectAccess(w http.ResponseWriter, r *http.Request, clientset kube
 		if subresource != "" {
 			perm = resource + "/" + subresource
 		}
+		var message string
 		if namespace != "" {
-			http.Error(w, fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io) in namespace %s", verb, perm, namespace), http.StatusForbidden)
+			message = fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io) in namespace %s", verb, perm, namespace)
 		} else {
-			http.Error(w, fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io)", verb, perm), http.StatusForbidden)
+			message = fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io)", verb, perm)
 		}
+		// A 4xx refusal is info, not an error: the caller's problem, with the
+		// user, the resource and the verb named.
+		logging.RequestLog(r, logging.LevelInfo, "refuse the request: the caller is not allowed",
+			errors.New(message),
+			logging.Object("Request", namespace, perm),
+			logging.Str("user", authmiddleware.GetUserInfo(r.Context()).Username),
+			logging.Str("verb", verb), logging.Int("status", http.StatusForbidden), logging.Action("ignored"))
+		http.Error(w, message, http.StatusForbidden)
 		return false
 	}
 	return true

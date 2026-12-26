@@ -83,8 +83,26 @@ spec:
         {{- end }}
         {{- end }}
         {{- end }}
-        {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled }}
+        {{- if .Values.server.tls.secretName }}
+        - --tls-cert=/etc/kubeadp-tls/tls.crt
+        - --tls-key=/etc/kubeadp-tls/tls.key
+        {{- end }}
         env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: KUBEADP_ACCESS_GRANT_ANY
+          value: {{ coalesce .Values.controller.access.grantAny false | quote }}
+        - name: KUBEADP_ACCESS_GRANTABLE_ROLES
+          value: {{ join "," (coalesce .Values.controller.access.grantableRoles (list)) | quote }}
+        - name: KUBEADP_CONTROLLER_SERVICE_ACCOUNT
+          value: {{ include "kubeadp.controller.serviceAccountName" . | quote }}
+        {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled }}
         - name: KUBEADP_OIDC_COOKIE_SECRET
           valueFrom:
             secretKeyRef:
@@ -96,10 +114,17 @@ spec:
               name: {{ .Values.server.auth.oidc.secretName }}
               key: {{ .Values.server.auth.oidc.clientSecretKey }}
               optional: true
-        {{- if .Values.server.auth.oidc.caSecretName }}
+        {{- end }}
+        {{- if or (and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName) .Values.server.tls.secretName }}
         volumeMounts:
+        {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName }}
         - name: oidc-ca
           mountPath: /etc/oidc-ca
+          readOnly: true
+        {{- end }}
+        {{- if .Values.server.tls.secretName }}
+        - name: tls
+          mountPath: /etc/kubeadp-tls
           readOnly: true
         {{- end }}
         {{- end }}
@@ -108,20 +133,29 @@ spec:
         livenessProbe:
           httpGet:
             path: /health
-            port: http
+            port: {{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}
+            {{- if .Values.server.tls.secretName }}
+            scheme: HTTPS
+            {{- end }}
           initialDelaySeconds: 10
           periodSeconds: 20
+          timeoutSeconds: 10
+          failureThreshold: 6
         readinessProbe:
           httpGet:
             path: /ready
-            port: http
+            port: {{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}
+            {{- if .Values.server.tls.secretName }}
+            scheme: HTTPS
+            {{- end }}
           initialDelaySeconds: 5
           periodSeconds: 10
+          timeoutSeconds: 5
         resources:
           {{- toYaml .Values.server.resources | nindent 10 }}
         ports:
         - containerPort: {{ .Values.server.containerPort }}
-          name: http
+          name: {{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}
           protocol: TCP
       {{- with .Values.server.nodeSelector }}
       nodeSelector:
@@ -135,11 +169,18 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName }}
+      {{- if or (and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName) .Values.server.tls.secretName }}
       volumes:
+      {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName }}
       - name: oidc-ca
         secret:
           secretName: {{ .Values.server.auth.oidc.caSecretName }}
+      {{- end }}
+      {{- if .Values.server.tls.secretName }}
+      - name: tls
+        secret:
+          secretName: {{ .Values.server.tls.secretName }}
+      {{- end }}
       {{- end }}
       terminationGracePeriodSeconds: 30
 {{- end }}

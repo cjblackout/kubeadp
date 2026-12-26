@@ -4,14 +4,14 @@ This document provides a sequential walkthrough of executing an agent task from 
 
 ## Prerequisites
 - Executable `kubeadp-cli` client binary.
-- Network access to the server (`export AGENT_RUN_REMOTE="http://kubeadp-agent-worker.default.svc:8002"`).
+- Network access to the kubeadp server (`export KUBEADP_SERVER="https://kubeadp.example.org"`, or log in with `kubeadp-cli auth login`).
 - Authenticated engine credentials on the server instance (for the default job engine `antigravity`, credentials under `/home/agent/.gemini/antigravity-cli`).
 
 ## Execution Workflow
 ### 1. Job Launch
 Submit a task targeting a repository project under the workspace root:
 ```bash
-kubeadp-cli job start project-a "Update documentation links"
+kubeadp-cli job start --model <model> project-a "Update documentation links"
 ```
 Output:
 ```text

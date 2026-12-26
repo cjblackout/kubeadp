@@ -34,22 +34,38 @@ from lib.wait import poll_until
 MOCK_ENGINES = ["antigravity", "claude-code", "opencode"]
 MOCK_FILES = ["antigravity", "claude-code", "opencode", "common.py", "scenarios.py"]
 MOCK_CONFIGMAP = "sys-mock-engines"
-MOCK_SERVICEACCOUNT = "sys-mock-sa"
 MOCK_MOUNT = "/mocks"
+# The mock engines are Python and the agent image has none: the interpreter
+# comes from an image volume, under /usr so that a job sees it too.
+PYTHON_IMAGE = "docker.io/library/python:3.13-slim-bookworm"
+PYTHON_MOUNT = "/usr/local/mock-python"
+MOCK_SHEBANG = ("#!/usr/bin/env -S LD_LIBRARY_PATH={0}/lib PYTHONHOME={0} PYTHONDONTWRITEBYTECODE=1 {0}/bin/python3"
+                .format(PYTHON_MOUNT + "/usr/local"))
+MOCK_VOLUME_MOUNTS = [{"name": "mocks", "mountPath": MOCK_MOUNT},
+                      {"name": "python", "mountPath": PYTHON_MOUNT, "readOnly": True}]
+
+
+def mock_volumes(sources: list) -> list:
+    return [{"name": "mocks", "projected": {"defaultMode": 0o755, "sources": sources}},
+            {"name": "python", "image": {"reference": PYTHON_IMAGE, "pullPolicy": "IfNotPresent"}}]
+
+
+def mock_file(path: str) -> str:
+    """The text of a mock as the pod runs it."""
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read().replace("#!/usr/bin/env python3", MOCK_SHEBANG, 1)
+
 # Only a namespace carrying this label was created by a run and may be reused
 # or deleted by one.
 OWNER_LABEL = "kubeadp.io/system-test"
 
 
 def agent_image() -> Dict[str, str]:
-    """KUBEADP_AGENT_IMAGE selects the agent image under test and
-    KUBEADP_EXECUTOR_IMAGE the executor image, which must provide python3 for
-    the mock engines; unset uses the operator's defaults."""
+    """KUBEADP_AGENT_IMAGE selects the agent image under test; unset uses the
+    operator's default."""
     spec: Dict[str, str] = {}
-    for key, var in (("kubeadpImage", "KUBEADP_AGENT_IMAGE"),
-                      ("executorImage", "KUBEADP_EXECUTOR_IMAGE")):
-        if os.environ.get(var):
-            spec[key] = os.environ[var]
+    if os.environ.get("KUBEADP_AGENT_IMAGE"):
+        spec["kubeadpImage"] = os.environ["KUBEADP_AGENT_IMAGE"]
     return spec
 
 
@@ -67,8 +83,7 @@ def duration_str(seconds: float) -> str:
 # "cronjob" alone name the built-in batch resources.
 _OWN_KINDS = {"job": "jobs", "cronjob": "cronjobs", "agent": "agents",
               "agenttemplate": "agenttemplates", "agentsession": "agentsessions",
-              "project": "projects", "registry": "registries",
-              "team": "teams", "kubeadpconfig": "kubeadpconfigs"}
+              "project": "projects", "team": "teams", "kubeadpconfig": "kubeadpconfigs"}
 
 
 def resource(kind: str) -> str:
@@ -93,11 +108,32 @@ def real_agent_name(agent: str, engine: str) -> str:
     return name or "sys-mock"
 
 
+def agent_sa_name(agent_name: str) -> str:
+    """The operator-managed per-Agent ServiceAccount name for an Agent
+    (mirrors internal/a2a AgentSAName): kubeadp-agent-<name>, truncated with
+    an 8-hex SHA-256 suffix when the name would exceed the 63-char limit."""
+    import hashlib as _hashlib
+
+    prefix = "kubeadp-agent-"
+    full = prefix + (agent_name or "")
+    if len(full) <= 63:
+        return full
+    suffix = "-" + _hashlib.sha256(full.encode("utf-8")).hexdigest()[:8]
+    keep = max(63 - len(suffix), len(prefix))
+    return full[:keep].rstrip("-") + suffix
+
+
 def mock_agent_resources() -> Dict[str, Any]:
     """Small limits for Agents that only run mock engines, so a run fits a
     namespace or cluster memory quota. A case may set its own."""
     return {"requests": {"cpu": "50m", "memory": "128Mi"},
             "limits": {"cpu": "500m", "memory": "1Gi"}}
+
+
+# The Project of Agents and Jobs of cases that do not care about projects.
+DEFAULT_PROJECT = "mock-project"
+# Every job and session names its model; the mock programs accept any.
+DEFAULT_MODEL = "mock-model-a"
 
 
 class Cluster:
@@ -162,8 +198,7 @@ class Cluster:
     def agent_server_pod(self, agent: str, namespace: str) -> tuple:
         """The Agent's server (executor) pod as (pod_name, container_name).
 
-        Job worktrees live in the Agent server Deployment pod, not in the
-        Job's submit pod (status.podName). The server pod is labelled
+        Job worktrees live in the Agent server Deployment pod, which is labelled
         app.kubernetes.io/component=server + app.kubernetes.io/instance=<agent>
         + kubeadp.io/agent=<agent>; the executor container is "kubeadp-agent".
         """
@@ -192,7 +227,7 @@ class Cluster:
                         "-o", "name", allow_fail=True)
         return out is not None and out.strip() != ""
 
-    def _ensure_team(self, namespace: str, name: str = "default") -> str:
+    def _ensure_team(self, namespace: str, name: str = "journeys") -> str:
         """Ensure a Team exists in `namespace` so Agent.spec.teamRef is valid."""
         self.apply({
             "apiVersion": "kubeadp.io/v1alpha1",
@@ -202,20 +237,22 @@ class Cluster:
         })
         return name
 
-    def _ensure_team(self, namespace: str, name: str = "default") -> str:
-        """Ensure a Team exists in `namespace` so Agent.spec.teamRef is valid."""
-        self.apply({
-            "apiVersion": "kubeadp.io/v1alpha1",
-            "kind": "Team",
-            "metadata": {"name": name, "namespace": namespace},
-            "spec": {},
-        })
+    def _ensure_project(self, namespace: str, name: str = DEFAULT_PROJECT) -> str:
+        """Ensure the Project of Agents that name none exists in `namespace`.
+        It lists no repository: its jobs run in an empty one of the same name."""
+        if not self._exists("project", name, namespace):
+            self.apply({
+                "apiVersion": "kubeadp.io/v1alpha1",
+                "kind": "Project",
+                "metadata": {"name": name, "namespace": namespace},
+                "spec": {},
+            })
         return name
 
     def provision_agent(self, namespace: str, agent: str, engine: str,
                         mocks_dir: str) -> str:
         """Make the run self-contained: ensure the namespace + the mock-engine
-        delivery (ConfigMap, ServiceAccount, RBAC) and one Agent for `engine`
+        delivery (ConfigMap, RBAC) and one Agent for `engine`
         that runs the mock binaries, all via product features. Idempotent.
         Returns the Agent name the Job should set in spec.agentRef.
 
@@ -232,29 +269,29 @@ class Cluster:
             sources.append({"configMap": {"name": cm}})
             if self._exists("configmap", cm, namespace):
                 continue
-            with open(os.path.join(mocks_dir, fn), "r", encoding="utf-8") as f:
-                data = {fn: f.read()}
+            data = {fn: mock_file(os.path.join(mocks_dir, fn))}
             self.apply({"apiVersion": "v1", "kind": "ConfigMap",
                         "metadata": {"name": cm, "namespace": namespace},
                         "data": data}, server_side=True)
-        self.apply({"apiVersion": "v1", "kind": "ServiceAccount",
-                    "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace}})
+        # The operator always creates the per-Agent ServiceAccount
+        # (kubeadp-agent-<name>); extra rights are bound to it with a Role.
+        sa = agent_sa_name(real_agent_name(agent, engine))
         self.apply({
             "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
-            "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace},
+            "metadata": {"name": sa, "namespace": namespace},
             "rules": [{"apiGroups": ["kubeadp.io"], "resources": ["jobs"],
                        "verbs": ["get"]}],
         })
         self.apply({
             "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
-            "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace},
+            "metadata": {"name": sa, "namespace": namespace},
             "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
-                        "name": MOCK_SERVICEACCOUNT},
-            "subjects": [{"kind": "ServiceAccount", "name": MOCK_SERVICEACCOUNT,
+                        "name": sa},
+            "subjects": [{"kind": "ServiceAccount", "name": sa,
                           "namespace": namespace}],
         })
         team_name = self._ensure_team(namespace)
-        team_name = self._ensure_team(namespace)
+        project_name = self._ensure_project(namespace)
         name = real_agent_name(agent, engine)
         self.apply({
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
@@ -263,20 +300,18 @@ class Cluster:
                 **agent_image(),
                 "engine": engine,
                 "teamRef": {"name": team_name},
-                "teamRef": {"name": team_name},
+                "projects": [{"name": project_name}],
                 "workspaceDir": "/workspace",
-                "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {
                     "extraEnv": [
                         {"name": "AGENT_RUN_ANTIGRAVITY_PATH", "value": MOCK_MOUNT + "/antigravity"},
                         {"name": "AGENT_RUN_CLAUDE_CODE_PATH", "value": MOCK_MOUNT + "/claude-code"},
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
-                    "extraVolumeMounts": [{"name": "mocks", "mountPath": MOCK_MOUNT}],
+                    "extraVolumeMounts": MOCK_VOLUME_MOUNTS,
                     "resources": mock_agent_resources(),
                     # 0o755: the engine binaries must be executable
-                    "extraVolumes": [{"name": "mocks",
-                                      "projected": {"defaultMode": 0o755, "sources": sources}}],
+                    "extraVolumes": mock_volumes(sources),
                 },
             },
         })
@@ -453,10 +488,14 @@ class Cluster:
         o["metadata"] = meta
         return self.apply(o)
 
+    def _terminating(self, kind: str, name: str, namespace: str) -> bool:
+        obj = self.get(kind, name, namespace) or {}
+        return bool((obj.get("metadata") or {}).get("deletionTimestamp"))
+
     def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
         """Provision (or re-configure) an Agent the case names by its literal
         name, self-contained like provision_agent: the mock-engine delivery
-        (ConfigMap, SA, RBAC) is ensured and the Agent runs the mock binaries.
+        (ConfigMap, RBAC) is ensured and the Agent runs the mock binaries.
         A Job on this Agent must name it; the Job's engine picks the mock.
 
         The case's spec (engine, role, maxConcurrentJobs, quota, persistence,
@@ -472,45 +511,42 @@ class Cluster:
             sources.append({"configMap": {"name": cm}})
             if self._exists("configmap", cm, namespace):
                 continue
-            with open(os.path.join(_MOCKS_DIR, fn), "r", encoding="utf-8") as f:
-                self.apply({"apiVersion": "v1", "kind": "ConfigMap",
+            self.apply({"apiVersion": "v1", "kind": "ConfigMap",
                             "metadata": {"name": cm, "namespace": namespace},
-                            "data": {fn: f.read()}}, server_side=True)
-        self.apply({"apiVersion": "v1", "kind": "ServiceAccount",
-                    "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace}})
+                            "data": {fn: mock_file(os.path.join(_MOCKS_DIR, fn))}}, server_side=True)
+        # The operator always creates the per-Agent ServiceAccount
+        # (kubeadp-agent-<name>); extra rights are bound to it with a Role.
+        sa = agent_sa_name(name)
         self.apply({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
-                    "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace},
+                    "metadata": {"name": sa, "namespace": namespace},
                     "rules": [{"apiGroups": ["kubeadp.io"], "resources": ["jobs"],
                                "verbs": ["get"]}]})
         self.apply({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
-                    "metadata": {"name": MOCK_SERVICEACCOUNT, "namespace": namespace},
+                    "metadata": {"name": sa, "namespace": namespace},
                     "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
-                                "name": MOCK_SERVICEACCOUNT},
-                    "subjects": [{"kind": "ServiceAccount", "name": MOCK_SERVICEACCOUNT,
+                                "name": sa},
+                    "subjects": [{"kind": "ServiceAccount", "name": sa,
                                   "namespace": namespace}]})
-        team_name = (spec.get("teamRef") or {}).get("name") or "default"
+        team_name = (spec.get("teamRef") or {}).get("name") or "journeys"
         self._ensure_team(namespace, team_name)
-        team_name = (spec.get("teamRef") or {}).get("name") or "default"
-        self._ensure_team(namespace, team_name)
+        if not spec.get("projects"):
+            spec["projects"] = [{"name": self._ensure_project(namespace)}]
         agent = {
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
             "metadata": {"name": name, "namespace": namespace},
             "spec": {
                 **agent_image(),
                 "teamRef": {"name": team_name},
-                "teamRef": {"name": team_name},
                 "workspaceDir": "/workspace",
-                "serviceAccountName": MOCK_SERVICEACCOUNT,
                 "podSpec": {
                     "extraEnv": [
                         {"name": "AGENT_RUN_ANTIGRAVITY_PATH", "value": MOCK_MOUNT + "/antigravity"},
                         {"name": "AGENT_RUN_CLAUDE_CODE_PATH", "value": MOCK_MOUNT + "/claude-code"},
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
-                    "extraVolumeMounts": [{"name": "mocks", "mountPath": MOCK_MOUNT}],
+                    "extraVolumeMounts": MOCK_VOLUME_MOUNTS,
                     "resources": mock_agent_resources(),
-                    "extraVolumes": [{"name": "mocks",
-                                      "projected": {"defaultMode": 0o755, "sources": sources}}],
+                    "extraVolumes": mock_volumes(sources),
                 },
             },
         }
@@ -521,7 +557,7 @@ class Cluster:
                 agent["spec"][key] = merged
             else:
                 agent["spec"][key] = value
-        if spec.get("role") == "orchestrator":
+        if "sessions" in (spec.get("hosts") or ["jobs", "sessions"]):
             pod_spec = agent["spec"].setdefault("podSpec", {})
             extra_env = list(pod_spec.get("extraEnv") or [])
             if not any(e.get("name") == "PATH" for e in extra_env):
@@ -530,6 +566,10 @@ class Cluster:
                     "value": MOCK_MOUNT + ":/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                 })
             pod_spec["extraEnv"] = extra_env
+        # The Agent of the case before may still be going under the same name.
+        if self._terminating("agent", name, namespace):
+            self._run("kubectl", "wait", "--for=delete", resource("agent") + "/" + name, "-n", namespace,
+                      "--timeout=110s", allow_fail=True)
         self.apply(agent)
         self.wait_agent_ready(name, namespace)
         self._agents.setdefault(namespace, [])
@@ -671,30 +711,39 @@ class Cluster:
                            persist: bool = True) -> Dict[str, Any]:
         """Restart the Agent's server Deployment (the product's only worker
         restart) and wait for the controller's verdict on the job. Every Agent
-        is persistent: the worker's job row survives the restart and the job
-        converges to its persisted outcome (typically Completed via the
-        worker's self-terminated classification), never lost. `persist` only
-        selects what this helper waits for: True waits for a Running
-        re-attach, False for terminal convergence (Completed/Failed)."""
+        is persistent: the worker's job row survives the restart and the
+        worker continues the interrupted job, never lost. `persist` only
+        selects what this helper waits for: True waits for any Running
+        state, False until the job runs on in the new worker or has ended."""
         job = self.get("job", name, namespace)
         if job is None:
             raise ClusterError("no such job %s" % name)
         agent = job_spec_agent(job)
         if not agent:
             raise ClusterError("job %s has no spec.agentRef; cannot restart its worker" % name)
+        # The controller records the start id of the worker a moment after the
+        # job runs; without it the new worker cannot be told from the old one.
+        if (job.get("status") or {}).get("phase") == "Running":
+            job = poll_until(
+                lambda: (lambda j: j if job_worker(j).get("bootId") else None)(
+                    self.get("job", name, namespace) or {}),
+                timeout=90.0, interval=2.0, desc=f"job {name} worker start id")
         self._run("kubectl", "rollout", "restart", "deployment/%s-server" % agent,
                   "-n", namespace)
         self.wait_agent_ready(agent, namespace)
         last_cur: List[Dict[str, Any]] = [job]
+        boot_before = job_worker(job).get("bootId")
 
         def _converged() -> Optional[Dict[str, Any]]:
             cur = self.get("job", name, namespace) or job
+            cur["bootIdBefore"] = boot_before
             last_cur[0] = cur
             status = cur.get("status") or {}
             phase = status.get("phase", "")
             if persist and phase == "Running":
                 return cur
-            if not persist and phase in ("Completed", "Failed"):
+            if not persist and (phase in ("Completed", "Failed")
+                                or job_continued(cur)):
                 return cur
             return None
 
@@ -843,7 +892,7 @@ class Cluster:
             return [
                 {"apiGroups": self._RBAC_GROUPS,
                  "resources": ["jobs", "cronjobs", "agents", "agenttemplates",
-                               "projects", "agentsessions", "registries", "kubeadpconfigs"],
+                               "projects", "agentsessions", "kubeadpconfigs"],
                  "verbs": ["get", "list", "watch"]},
                 {"apiGroups": self._RBAC_GROUPS,
                  "resources": ["agents/teams"], "verbs": ["get", "list"]},
@@ -955,20 +1004,24 @@ def scenario_expected(scenario: str, scenarios: Dict[str, Any]) -> Dict[str, Any
 
 
 def job_spec_agent(job: Dict[str, Any]) -> str:
-    """spec.agentRef/templateRef are OBJECTS ({name}); return the name."""
-    spec = job.get("spec", {}) or {}
-    for key in ("agentRef", "templateRef"):
-        ref = spec.get(key)
-        if isinstance(ref, dict) and ref.get("name"):
-            return ref["name"]
-        if isinstance(ref, str) and ref:
-            return ref
-    return ""
+    """The name of the Agent the Job runs on."""
+    return ((job.get("spec") or {}).get("agentRef") or {}).get("name", "")
 
 
 def job_worker(job: Dict[str, Any]) -> Dict[str, Any]:
     status = job.get("status", {}) or {}
     return status.get("worker") or {}
+
+
+def job_continued(job: Dict[str, Any]) -> bool:
+    """Whether a job returned by `restart_worker_job` runs on in the new worker:
+    a restarted worker continues the jobs the restart interrupted."""
+    worker = job_worker(job)
+    boot_id = worker.get("bootId")
+    boot_id_before = job.get("bootIdBefore")
+    return bool((job.get("status") or {}).get("phase") == "Running"
+                and worker.get("status") == "running"
+                and boot_id_before and boot_id and boot_id != boot_id_before)
 
 
 def expected_usage_for_engine(engine: str, usage: Dict[str, Any]) -> Dict[str, Any]:

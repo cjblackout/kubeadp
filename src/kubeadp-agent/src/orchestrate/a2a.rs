@@ -29,7 +29,10 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use crate::core::a2a::delivery::{sender_task_state, LadderConfig, LadderStep, SenderTaskState};
+use crate::core::a2a::deliver_message::DeliverMessage;
+use crate::core::a2a::delivery::{
+    sender_task_state, ApplyOutcome, LadderConfig, LadderStep, SenderTaskState,
+};
 use crate::core::a2a::inbox::{Inbox, QueuedMessage};
 use crate::core::a2a::inject::join_framed;
 #[cfg(test)]
@@ -37,11 +40,13 @@ use crate::core::a2a::AuthVerifier;
 use crate::core::a2a::DeliveryMeta;
 use crate::core::a2a::{
     advertised_url, pod_name, role_description, role_skills, A2AError, A2aModel, A2aTask,
-    TaskBackend, ROLE_ORCHESTRATOR,
+    MessageSink, TaskBackend, ROLE_ORCHESTRATOR,
 };
 use crate::orchestrate::sessions_api;
 use a2a::TaskState;
-use axum::Router;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
 
 use crate::orchestrate::session_control::{set_paused, SessionControlRegistry};
 use crate::orchestrate::state::{SessionState, SessionStatus, SupervisorState};
@@ -136,7 +141,7 @@ pub fn map_session_status(status: SessionStatus, paused: bool) -> TaskState {
                 TaskState::Completed
             }
         }
-        SessionStatus::Failed => TaskState::Failed,
+        SessionStatus::Failed | SessionStatus::StartBlocked => TaskState::Failed,
     }
 }
 
@@ -216,7 +221,7 @@ impl TaskBackend for SupervisorTaskBackend {
 /// escalates to the queued PTY input past `a2a_ack_secs` with the session
 /// running, or immediately for `interrupt: true` / past `a2a_force_secs`.
 /// Nothing is killed.
-struct SessionMessageSink {
+pub(crate) struct SessionMessageSink {
     state: Arc<sessions_api::SessionsApiState>,
     /// Root under which each session's durable inbox lives.
     inbox_root: PathBuf,
@@ -231,7 +236,7 @@ struct SessionMessageSink {
 }
 
 impl SessionMessageSink {
-    fn new(
+    pub(crate) fn new(
         state: Arc<sessions_api::SessionsApiState>,
         inbox_root: PathBuf,
         ladder: LadderConfig,
@@ -250,9 +255,14 @@ impl SessionMessageSink {
     /// watcher. Starts one for every run that still holds an uninjected
     /// message and prunes the acknowledged rows past their retention.
     /// Called once when the router is built.
-    fn recover_pending(&self) {
+    /// With `sessions_only` the messages of other runs are left to the sink of
+    /// the jobs, which share the inbox.
+    fn recover_pending(&self, sessions_only: bool) {
         crate::core::a2a::inbox::sweep_retention(&self.inbox_root);
         for run in crate::core::a2a::inbox::runs_with_uninjected(&self.inbox_root) {
+            if sessions_only && !is_session(&self.state, &run) {
+                continue;
+            }
             self.ensure_ladder(&run);
         }
     }
@@ -334,12 +344,16 @@ impl SessionMessageSink {
 /// The orchestrator's [`crate::core::a2a::sink::AgentSink`] adapter
 /// (stream-3 C3): what the SHARED ladder ([`crate::core::a2a::sink::ladder_pass`])
 /// drives on the session path, replacing the old in-sink ladder. The
-/// `idle_turn` and `interrupt` steps BOTH apply the queued PTY input (a
-/// bracketed paste; nothing is ever killed on the session path) with the
-/// shared A2A message budget charged at acceptance (N7), and a session is
-/// idle only while it is Running (Starting/Backoff are not idle). The
-/// `undeliverable` predicate: a session that no longer exists must never be
-/// woken.
+/// `idle_turn` and `interrupt` steps both deliver the queued input (nothing is
+/// ever killed on the session path) with the shared A2A message budget charged
+/// at acceptance (N7); the channel depends on the session's engine: opencode
+/// posts each message as its own synthetic message over the serve API,
+/// claude-code sessions are woken by the asyncRewake waiter (`a2a-wait`, which
+/// claims the message and wakes the session as a system notification), and any
+/// other engine uses the historical joined bracketed-paste PTY write. A
+/// session is idle only while it is Running (Starting/Backoff are not idle).
+/// The `undeliverable` predicate: a session that no longer exists must never
+/// be woken.
 struct SessionLadder<'a> {
     state: &'a sessions_api::SessionsApiState,
     inbox_root: &'a std::path::Path,
@@ -356,12 +370,7 @@ impl crate::core::a2a::sink::AgentSink for SessionLadder<'_> {
     }
 
     fn undeliverable(&self, run_id: &str) -> Option<String> {
-        let st = self
-            .state
-            .supervisor_state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if st.sessions.contains_key(run_id) {
+        if is_session(self.state, run_id) {
             None
         } else {
             Some(format!(
@@ -381,22 +390,73 @@ impl crate::core::a2a::sink::AgentSink for SessionLadder<'_> {
             .is_some_and(|s| s.status == SessionStatus::Running)
     }
 
-    fn apply_idle_turn(&self, run_id: &str, claimed: &[QueuedMessage]) -> bool {
-        // The queued PTY input: a bracketed paste queues the message as the
-        // next user input; nothing is killed.
-        let joined = join_framed(claimed);
-        // N7: the A2A sink charged this message at acceptance, so the
-        // ladder's PTY write does not charge again.
-        matches!(
-            sessions_api::deliver_message(self.state, run_id, &claimed[0].sender, &joined, false,),
-            sessions_api::DeliverOutcome::Accepted { .. }
-        )
+    fn apply_idle_turn(&self, run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
+        // The `idle_turn` step applies the queued input. The channel depends on
+        // the session's engine: a server-backed engine (opencode) posts EACH
+        // claimed message as its own synthetic message (never a user message);
+        // a claude-code session is woken by the asyncRewake waiter (`a2a-wait`),
+        // which long-polls the inbox and wakes the session as a system
+        // notification (the message stays queued for the waiter to claim);
+        // every other engine uses the historical joined bracketed-paste PTY
+        // write. Nothing is killed.
+        let (server_backed, claude_session) = {
+            let st = self
+                .state
+                .supervisor_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let engine = st.sessions.get(run_id).and_then(|s| s.engine.as_deref());
+            (engine == Some("opencode"), engine == Some("claude-code"))
+        };
+        if server_backed {
+            // One synthetic message per claimed message, oldest first, with a
+            // stable id derived from the A2A message id (a repeated delivery is
+            // not added twice). All-or-nothing: the ladder acks the whole claim
+            // only when every message is posted; otherwise it releases and
+            // retries. N7: charged at acceptance, so no charge here.
+            if claimed
+                .iter()
+                .all(|m| deliver_one_synthetic(self.state, run_id, m))
+            {
+                ApplyOutcome::Applied
+            } else {
+                ApplyOutcome::Held
+            }
+        } else if claude_session {
+            // The claude session idle delivery is the asyncRewake waiter
+            // (`a2a-wait`): it long-polls the inbox, prints the framed text to
+            // stderr and exits 2, waking the session as a system notification.
+            // The ladder must NOT paste (that would look like user input); it
+            // releases the claim so the waiter can claim the message. If no
+            // waiter is running, the message stays queued for the next hook.
+            ApplyOutcome::Held
+        } else {
+            // The queued PTY input: a bracketed paste queues the message as the
+            // next user input; nothing is killed.
+            let joined = join_framed(claimed);
+            // N7: the A2A sink charged this message at acceptance, so the
+            // ladder's PTY write does not charge again.
+            if matches!(
+                sessions_api::deliver_message(
+                    self.state,
+                    run_id,
+                    &claimed[0].sender,
+                    &joined,
+                    false
+                ),
+                sessions_api::DeliverOutcome::Accepted { .. }
+            ) {
+                ApplyOutcome::Applied
+            } else {
+                ApplyOutcome::Held
+            }
+        }
     }
 
-    fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> bool {
-        // On the session path the `interrupt` step is the SAME queued PTY
-        // input, delivered immediately for `interrupt: true`; nothing is
-        // killed (a session has no kill-and-resume).
+    fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
+        // On the session path the `interrupt` step is the SAME queued input as
+        // the `idle_turn` step, delivered immediately for `interrupt: true`;
+        // nothing is killed (a session has no kill-and-resume).
         self.apply_idle_turn(run_id, claimed)
     }
 
@@ -404,6 +464,58 @@ impl crate::core::a2a::sink::AgentSink for SessionLadder<'_> {
         // A session's watchers re-poll while a lease is held (Starting/Backoff
         // candidates), so an empty claim stays Queued, not Injected.
         LadderStep::Queued
+    }
+}
+
+/// Posts ONE claimed A2A message to the session as its own synthetic message
+/// (the opencode channel): the text is the framed text, unchanged; the id is
+/// derived from the A2A message id (stable, so a repeated delivery is not added
+/// twice); the description names the sender and hop (the sender is the claimed
+/// sender, the same one the frame carries); the metadata records the source and
+/// identity. Returns `true` only when the delivery was accepted (a 409 for the
+/// same id counts as delivered, so a repeated message still returns true).
+fn deliver_one_synthetic(
+    state: &sessions_api::SessionsApiState,
+    run_id: &str,
+    m: &QueuedMessage,
+) -> bool {
+    let id = format!("msg_{}", sanitize_synthetic_id(&m.message_id));
+    let description = format!("A2A from {} (hop {})", m.sender, m.hop);
+    let metadata = serde_json::json!({
+        "source": "a2a",
+        "sender": m.sender,
+        "message_id": m.message_id,
+        "hop": m.hop,
+    });
+    matches!(
+        sessions_api::deliver_synthetic_message(
+            state,
+            run_id,
+            &m.sender,
+            &id,
+            &m.framed,
+            &description,
+            &metadata,
+            false,
+        ),
+        sessions_api::DeliverOutcome::Accepted { .. }
+    )
+}
+
+/// Derives a stable opencode synthetic-message id (`msg_` plus the A2A message
+/// id) from an arbitrary A2A message id: only ASCII alphanumerics, `_` and `-`
+/// are kept (opencode only requires the `msg_` prefix, but the id must be safe
+/// to store and compare), so a repeated delivery of the same message yields the
+/// same id.
+fn sanitize_synthetic_id(message_id: &str) -> String {
+    let cleaned: String = message_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if cleaned.is_empty() {
+        "a2a".to_string()
+    } else {
+        cleaned
     }
 }
 
@@ -457,8 +569,8 @@ impl crate::core::a2a::MessageSink for SessionMessageSink {
                 message_id: message_id.to_string(),
                 sender: sender.to_string(),
                 hop: meta.hop,
-                context_id: None,
-                task_id: None,
+                context_id: meta.context_id.clone(),
+                task_id: meta.task_id.clone(),
                 framed: text.to_string(),
                 queued_at: crate::core::a2a::inbox::now_unix(),
             })
@@ -506,12 +618,13 @@ impl crate::core::a2a::MessageSink for SessionMessageSink {
 
 /// The model, sink and backend of the orchestrator's A2A surface (shared by
 /// the production builder and the test builder).
-fn orchestrator_parts(
+pub(crate) fn orchestrator_parts(
     state: Arc<std::sync::Mutex<SupervisorState>>,
     controls: SessionControlRegistry,
     api_state: Arc<sessions_api::SessionsApiState>,
     a2a_inbox_root: PathBuf,
     ladder: LadderConfig,
+    hosts: crate::daemon::Hosts,
 ) -> (
     A2aModel,
     Arc<SupervisorTaskBackend>,
@@ -526,8 +639,14 @@ fn orchestrator_parts(
     let model = A2aModel {
         name: pod_name(ROLE_ORCHESTRATOR),
         description: role_description(ROLE_ORCHESTRATOR).to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        skills: role_skills(ROLE_ORCHESTRATOR),
+        version: crate::build_version().to_string(),
+        skills: {
+            let mut skills = role_skills(ROLE_ORCHESTRATOR);
+            if hosts.jobs {
+                skills.extend(role_skills(crate::core::a2a::ROLE_WORKER));
+            }
+            skills
+        },
         url: advertised_url(&format!("http://{listen}")),
     };
 
@@ -538,28 +657,179 @@ fn orchestrator_parts(
     ));
     // Messages queued before a restart have no ladder watcher: start one per
     // session that still holds an uninjected message.
-    sink.recover_pending();
+    sink.recover_pending(hosts.jobs);
     let backend = Arc::new(SupervisorTaskBackend::new(state, controls, a2a_inbox_root));
     (model, backend, sink)
 }
 
-/// Builds the orchestrator's A2A router: every route except the public agent
-/// card sits behind mesh token + policy authorization: no operator bearer and
-/// no open mode.
-///
-/// `api_state` is the SAME [`sessions_api::SessionsApiState`] the REST
-/// `/api/v1/sessions` router uses: the A2A `SendMessage` sink and the REST
-/// `POST .../message` handler therefore share ONE rate limiter.
-pub fn a2a_router_mesh(
-    state: Arc<std::sync::Mutex<SupervisorState>>,
-    controls: SessionControlRegistry,
-    api_state: Arc<sessions_api::SessionsApiState>,
-    a2a_inbox_root: PathBuf,
-    ladder: LadderConfig,
-) -> Router {
-    let (model, backend, sink) =
-        orchestrator_parts(state, controls, api_state, a2a_inbox_root, ladder);
-    crate::core::a2a::a2a_router_mesh(model, backend, Some(sink))
+/// `POST /api/v1/a2a/deliver` handler on the orchestrator: enqueues a
+/// server-routed message into the addressed SESSION's inbox with the
+/// server-stamped sender. The body is the shared
+/// [`crate::core::a2a::deliver_message::DeliverMessage`] wire contract.
+/// Answers:
+/// - `200 {"delivered": true, "delivery": "queued"|"injected"}` on success,
+/// - `404 unknown_target` when the addressed kind is not a session on this
+///   orchestrator, or the session does not exist,
+/// - `503 target_unreachable` for ANY other failure inside the sink (an
+///   internal failure is never reported as a 400).
+async fn session_deliver(
+    State(sink): State<Arc<SessionMessageSink>>,
+    Json(req): Json<DeliverMessage>,
+) -> Response {
+    // An orchestrator serves sessions, not jobs: a `to.kind != "session"`
+    // (e.g. "job") is an unknown target, never a 400.
+    if req.to.kind != "session" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "code": "unknown_target",
+                "message": format!("no such session (kind '{}' is not served by an orchestrator)", req.to.kind),
+            })),
+        )
+            .into_response();
+    }
+
+    let session = req.to.name.clone();
+    let sender = req.from.address();
+    let meta = crate::core::a2a::DeliveryMeta {
+        hop: req.hop,
+        interrupt: false,
+        ..Default::default()
+    };
+    match MessageSink::deliver_with_meta(
+        &*sink,
+        &session,
+        &sender,
+        &req.framed(),
+        &req.message_id,
+        meta,
+    ) {
+        Ok(()) => (
+            axum::http::StatusCode::OK,
+            axum::Json(serde_json::json!({ "delivered": true, "delivery": "queued" })),
+        )
+            .into_response(),
+        Err(e) if e.code == a2a::error_code::TASK_NOT_FOUND => (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "code": "unknown_target",
+                "message": "no such session",
+            })),
+        )
+            .into_response(),
+        Err(e) => (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({
+                "code": "target_unreachable",
+                "message": e.message,
+            })),
+        )
+            .into_response(),
+    }
+}
+
+/// Builds the orchestrator's server-routed delivery router (`POST
+/// /api/v1/a2a/deliver`, feature `a2a.deliver`): enqueues a server-routed
+/// message into the addressed session's inbox behind the SAME sink the mesh
+/// ingest uses, so server-routed and mesh messages follow the identical
+/// escalation ladder. The caller mounts this behind the operator bearer layer.
+pub(crate) fn session_deliver_router(sink: Arc<SessionMessageSink>) -> Router {
+    Router::new()
+        .route("/api/v1/a2a/deliver", axum::routing::post(session_deliver))
+        .with_state(sink)
+}
+
+/// Whether the agent has a session of that name. The control handles exist
+/// before the API starts; the state row of a session that was applied through
+/// the API follows only when its thread runs.
+fn is_session(state: &sessions_api::SessionsApiState, name: &str) -> bool {
+    state.controls.contains_key(name)
+        || state
+            .supervisor_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .contains_key(name)
+}
+
+/// The runs of an agent that hosts jobs and sessions: a task id that names a
+/// session is that session, every other id is a job.
+pub(crate) struct AgentRuns {
+    pub(crate) state: Arc<sessions_api::SessionsApiState>,
+    pub(crate) session_backend: Arc<SupervisorTaskBackend>,
+    pub(crate) session_sink: Arc<SessionMessageSink>,
+    pub(crate) job_backend: crate::worker::a2a::JobTaskBackend,
+    pub(crate) job_sink: Arc<crate::worker::a2a::JobMessageSink>,
+}
+
+impl AgentRuns {
+    pub(crate) fn is_session(&self, name: &str) -> bool {
+        is_session(&self.state, name)
+    }
+
+    fn backend(&self, task_id: &str) -> &dyn TaskBackend {
+        if self.is_session(task_id) {
+            &*self.session_backend
+        } else {
+            &self.job_backend
+        }
+    }
+}
+
+impl TaskBackend for AgentRuns {
+    fn get_task(&self, task_id: &str) -> Result<A2aTask, A2AError> {
+        self.backend(task_id).get_task(task_id)
+    }
+
+    fn list_tasks(
+        &self,
+        context_id: Option<&str>,
+        state: Option<&TaskState>,
+    ) -> Result<Vec<A2aTask>, A2AError> {
+        let mut tasks = self.session_backend.list_tasks(context_id, state)?;
+        tasks.extend(self.job_backend.list_tasks(context_id, state)?);
+        Ok(tasks)
+    }
+
+    fn cancel_task(&self, task_id: &str) -> Result<A2aTask, A2AError> {
+        self.backend(task_id).cancel_task(task_id)
+    }
+}
+
+impl MessageSink for AgentRuns {
+    fn deliver_with_meta(
+        &self,
+        task_id: &str,
+        sender: &str,
+        text: &str,
+        message_id: &str,
+        meta: DeliveryMeta,
+    ) -> Result<(), a2a::A2AError> {
+        if self.is_session(task_id) {
+            self.session_sink
+                .deliver_with_meta(task_id, sender, text, message_id, meta)
+        } else {
+            self.job_sink
+                .deliver_with_meta(task_id, sender, text, message_id, meta)
+        }
+    }
+}
+
+/// `POST /api/v1/a2a/deliver` of an agent that hosts jobs and sessions: the
+/// kind of the target decides.
+async fn deliver(State(runs): State<Arc<AgentRuns>>, req: Json<DeliverMessage>) -> Response {
+    if req.to.kind == "job" {
+        crate::worker::a2a::deliver(State(Arc::clone(&runs.job_sink)), req).await
+    } else {
+        session_deliver(State(Arc::clone(&runs.session_sink)), req).await
+    }
+}
+
+/// The delivery router of an agent that hosts jobs and sessions.
+pub(crate) fn deliver_router(runs: Arc<AgentRuns>) -> Router {
+    Router::new()
+        .route("/api/v1/a2a/deliver", axum::routing::post(deliver))
+        .with_state(runs)
 }
 
 /// Test-harness builder with the operator-bearer verifier (the handler and
@@ -574,14 +844,21 @@ pub fn a2a_router(
     a2a_inbox_root: PathBuf,
     ladder: LadderConfig,
 ) -> Router {
-    let (model, backend, sink) =
-        orchestrator_parts(state, controls, api_state, a2a_inbox_root, ladder);
+    let (model, backend, sink) = orchestrator_parts(
+        state,
+        controls,
+        api_state,
+        a2a_inbox_root,
+        ladder,
+        crate::daemon::Hosts::SESSIONS,
+    );
     crate::core::a2a::a2a_router(model, backend, Some(sink), auth)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::a2a::sink::AgentSink;
     use crate::orchestrate::session_control::SessionControl;
 
     fn make_test_backend() -> (
@@ -624,6 +901,11 @@ mod tests {
                 kill_wait_secs: 2.0,
                 sandbox: true,
                 grants: None,
+                access: false,
+                remote_control: None,
+                remote_name: None,
+                accept_terms: None,
+                model: None,
                 base_backoff_secs: 1.0,
                 max_backoff_secs: 10.0,
                 healthy_run_secs: 30.0,
@@ -644,6 +926,68 @@ mod tests {
             std::path::PathBuf::from("/tmp/test-a2a-inbox-root-0"),
         ));
         (backend, st, controls)
+    }
+
+    #[test]
+    fn test_session_ladder_claude_idle_keeps_queued_for_the_waiter() {
+        // A claude-code session's `idle_turn` is the asyncRewake waiter
+        // (`a2a-wait`): the ladder must NOT paste the message into the PTY
+        // (that would look like user input); it releases the claim so the
+        // waiter can claim the message and wake the session as a system
+        // notification. `apply_idle_turn` therefore returns `Held` (the claim
+        // is released, the message stays queued), and the opencode
+        // server-backed and bracketed-paste branches are distinct.
+        let (backend, st, controls) = make_test_backend();
+        // A claude-code session that is Running (idle for the ladder).
+        {
+            let mut s = st.lock().unwrap();
+            let mut cs = SessionState::new("sess-claude".to_string());
+            cs.status = SessionStatus::Running;
+            cs.engine = Some("claude-code".to_string());
+            s.sessions.insert("sess-claude".to_string(), cs);
+        }
+        let api_state = sessions_api::SessionsApiState::new(
+            st,
+            controls,
+            Arc::new(crate::orchestrate::session_log::SessionLogs::from_env()),
+        );
+        let ladder = SessionLadder {
+            state: &api_state,
+            inbox_root: &backend.a2a_inbox_root,
+            ladder: &Default::default(),
+        };
+        let claimed = [QueuedMessage {
+            message_id: "m-claude".to_string(),
+            sender: "peer".to_string(),
+            hop: 1,
+            context_id: None,
+            task_id: None,
+            framed: "--- A2A INCOMING MESSAGE ---\nhello claude".to_string(),
+            queued_at: crate::core::a2a::inbox::now_unix(),
+        }];
+        // The claude session is idle (Running) but the idle_turn must not
+        // paste: it returns Held so the ladder releases the claim and the
+        // message stays queued for the asyncRewake waiter.
+        assert!(ladder.is_idle("sess-claude"));
+        assert_eq!(
+            ladder.apply_idle_turn("sess-claude", &claimed),
+            ApplyOutcome::Held,
+            "the claude idle turn must not bracket-paste (the waiter is the channel)"
+        );
+        // The existing opencode/bracketed-paste sessions are not claude, so the
+        // claude branch does not fire for them (sess-1 has no engine set).
+        assert!(
+            ladder
+                .state
+                .supervisor_state
+                .lock()
+                .unwrap()
+                .sessions
+                .get("sess-1")
+                .and_then(|s| s.engine.as_deref())
+                .is_none(),
+            "sess-1 has no engine, so the claude branch does not fire for it"
+        );
     }
 
     #[test]
@@ -1127,6 +1471,7 @@ mod tests {
             DeliveryMeta {
                 hop: 0,
                 interrupt: true,
+                ..Default::default()
             },
         )
         .expect("the message is accepted into the inbox");
@@ -1188,6 +1533,11 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1228,6 +1578,7 @@ mod tests {
             DeliveryMeta {
                 hop: 0,
                 interrupt: true,
+                ..Default::default()
             },
         )
         .expect("accepted into inbox");
@@ -1269,5 +1620,570 @@ mod tests {
             !sink.interrupt_pending.lock().unwrap().contains(session),
             "interrupt_pending must be cleared after injection"
         );
+    }
+
+    /// The opencode synthetic id is derived from the A2A message id so a
+    /// repeated delivery yields the same opencode id (and is not added twice):
+    /// only ASCII alphanumerics, `_` and `-` survive; an empty result falls
+    /// back to a non-empty placeholder.
+    #[test]
+    fn sanitize_synthetic_id_keeps_safe_chars_and_never_yields_empty() {
+        assert_eq!(sanitize_synthetic_id("abc-123_XYZ"), "abc-123_XYZ");
+        // Junk (spaces, unicode, punctuation) is stripped.
+        assert_eq!(sanitize_synthetic_id("a b/c:dé"), "abcd");
+        // An all-junk id would otherwise be empty: the fallback keeps the
+        // synthetic id non-empty (opencode requires the `msg_` prefix plus a
+        // name).
+        assert_eq!(sanitize_synthetic_id("///"), "a2a");
+    }
+
+    /// A small loopback stand-in for the supervised `opencode serve` of an
+    /// opencode session: it answers the readiness probe, reuses the persisted
+    /// session, stores each `/synthetic` post as its own message (a duplicate
+    /// id is accepted, matching the real server's idempotent answer), and
+    /// records every request so a test can prove a user `/prompt` was never
+    /// created.
+    struct MockServe {
+        port: u16,
+        /// (request_line, body) for every request received.
+        seen: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    }
+
+    impl MockServe {
+        fn new(session_id: &str) -> Self {
+            let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                .expect("bind mock opencode serve");
+            let port = listener.local_addr().unwrap().port();
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let seen_c = seen.clone();
+            let session_id = session_id.to_string();
+            std::thread::spawn(move || {
+                use std::io::{BufRead, Read, Write};
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else {
+                        continue;
+                    };
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                    let mut request_line = String::new();
+                    let _ = reader.read_line(&mut request_line);
+                    let mut content_length = 0usize;
+                    loop {
+                        let mut line = String::new();
+                        match reader.read_line(&mut line) {
+                            Ok(0) => break,
+                            Ok(_) => {}
+                            Err(_) => break,
+                        }
+                        if line == "\r\n" || line.is_empty() {
+                            break;
+                        }
+                        if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                            content_length = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    let mut body = vec![0u8; content_length];
+                    let _ = reader.read_exact(&mut body);
+                    let body = String::from_utf8_lossy(&body).to_string();
+                    seen_c
+                        .lock()
+                        .unwrap()
+                        .push((request_line.clone(), body.clone()));
+
+                    // The path is the second token of the request line
+                    // (`POST /api/session/ses_test1/synthetic HTTP/1.1`).
+                    let method = request_line
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .to_string();
+                    let path = request_line
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("")
+                        .to_string();
+
+                    let (status, resp_body) = if path == "/api/session/active" {
+                        ("200 OK", String::from("{}"))
+                    } else if method == "GET" && path.starts_with("/api/session/") {
+                        // Reuse the known session.
+                        (
+                            "200 OK",
+                            format!("{{\"data\":{{\"id\":\"{session_id}\"}}}}"),
+                        )
+                    } else if method == "POST" && path == "/api/session" {
+                        (
+                            "200 OK",
+                            format!("{{\"data\":{{\"id\":\"{session_id}\"}}}}"),
+                        )
+                    } else if path.ends_with("/synthetic") {
+                        // Echo the posted synthetic message back as stored: its
+                        // own kind, never a user message. A repeated id is
+                        // idempotent (the real server answers 200, not 409, when
+                        // already running).
+                        (
+                            "200 OK",
+                            format!(
+                                "{{\"data\":{{\"id\":\"{}\",\"type\":\"synthetic\",\"payload\":{}}}}}",
+                                extract_json_string(&body, "id"),
+                                body
+                            ),
+                        )
+                    } else if path.ends_with("/prompt") {
+                        // A user message: the test asserts this never happens.
+                        ("200 OK", String::from("{}"))
+                    } else {
+                        ("404 Not Found", String::from("{}"))
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status} Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                }
+            });
+            Self { port, seen }
+        }
+
+        fn requests(&self) -> Vec<(String, String)> {
+            self.seen.lock().unwrap().clone()
+        }
+    }
+
+    /// Extract a top-level JSON string field (`"id":"..."`) from a body; used
+    /// by the mock to echo the synthetic id back.
+    fn extract_json_string(body: &str, field: &str) -> String {
+        let needle = format!("\"{field}\":\"");
+        let Some(start) = body.find(&needle) else {
+            return String::new();
+        };
+        let rest = &body[start + needle.len()..];
+        let end = rest.find('"').unwrap_or(0);
+        rest[..end].to_string()
+    }
+
+    /// A server-backed opencode session delivers each claimed A2A message as
+    /// its own synthetic message (never a user `/prompt`): ordered, exactly
+    /// once (a repeated delivery is not added twice), acknowledged only after
+    /// the server accepted it.
+    #[test]
+    fn opencode_session_delivers_each_message_as_its_own_synthetic_not_a_user_message() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state-root");
+        let session = "opencode-sess";
+
+        // A live loopback mock `opencode serve` reusing a known session.
+        let mock = MockServe::new("ses_test1");
+
+        // Persist the serve state so `deliver_synthetic` finds the port.
+        crate::engine::opencode::serve::write_state(
+            &crate::engine::opencode::serve::state_path(&root, session),
+            &crate::engine::opencode::serve::ServeState {
+                port: mock.port,
+                session_id: Some("ses_test1".to_string()),
+                ready: true,
+                password: None,
+            },
+        )
+        .unwrap();
+
+        // A Running opencode session with a taken PTY slot (a serve session
+        // always has one; the synthetic path never writes it).
+        let mut state = SupervisorState::new(100);
+        let mut s = SessionState::new(session.to_string());
+        s.status = SessionStatus::Running;
+        s.engine = Some("opencode".to_string());
+        state.sessions.insert(session.to_string(), s);
+        let controls = SessionControlRegistry::new();
+        let sess_cfg = crate::orchestrate::config::SessionConfig {
+            name: session.to_string(),
+            workdir: std::path::PathBuf::from("/tmp"),
+            session_id: "id-1".to_string(),
+            claude_code_binary: std::path::PathBuf::from("claude"),
+            claude_args: vec![],
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
+            env: std::collections::HashMap::new(),
+            session_file: None,
+            transcript_path: None,
+            memory_file: None,
+            instructions_file: None,
+            readiness_poll_secs: 5.0,
+            hang_timeout_secs: 0.0,
+            kill_grace_secs: 5.0,
+            pty_eof_grace_secs: 10.0,
+            kill_wait_secs: 15.0,
+            sandbox: true,
+            grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
+            base_backoff_secs: 2.0,
+            max_backoff_secs: 60.0,
+            healthy_run_secs: 30.0,
+            max_crashes: 5,
+            crash_window_secs: 60.0,
+            prefix_output: false,
+            failed_cooldown_secs: 300.0,
+            backoff_window_secs: 600.0,
+            resume_fail_quarantine_after: 5,
+            resume_fail_uptime_secs: 5.0,
+        };
+        let control = Arc::new(SessionControl::new(sess_cfg));
+        control.pty_input.lock().unwrap().put(3);
+        controls.insert(Arc::clone(&control));
+        let api_state = sessions_api::SessionsApiState::new(
+            Arc::new(std::sync::Mutex::new(state)),
+            controls,
+            Arc::new(crate::orchestrate::session_log::SessionLogs::from_env()),
+        );
+
+        // A temp state root keeps `Config::load()` away from the real one.
+        let root_str = root.to_str().unwrap().to_string();
+        let _env = crate::core::a2a::testenv::Guard::set(&[
+            ("AGENT_RUN_STATE_ROOT", Some(&root_str)),
+            ("AGENT_RUN_WORKSPACE_ROOT", Some(&root_str)),
+        ]);
+
+        let ladder = LadderConfig {
+            ack_secs: 3600,
+            force_secs: 7200,
+            ttl_secs: 14400,
+        };
+        let sink = SessionMessageSink::new(Arc::clone(&api_state), root.clone(), ladder);
+        let inbox = |dir: &std::path::Path| {
+            Inbox::new(crate::core::a2a::inbox::inbox_dir_for(dir, session))
+        };
+
+        // Two messages, oldest first.
+        crate::core::a2a::MessageSink::deliver_with_meta(
+            &sink,
+            session,
+            "peer-a",
+            "first message",
+            "m-1",
+            DeliveryMeta {
+                hop: 1,
+                interrupt: true,
+                ..Default::default()
+            },
+        )
+        .expect("accepted");
+        crate::core::a2a::MessageSink::deliver_with_meta(
+            &sink,
+            session,
+            "peer-a",
+            "second message",
+            "m-2",
+            DeliveryMeta {
+                hop: 1,
+                interrupt: true,
+                ..Default::default()
+            },
+        )
+        .expect("accepted");
+
+        // Each message is acknowledged once the server accepted it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let inbox = inbox(&root);
+        while (!inbox.injected("m-1") || !inbox.injected("m-2"))
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(inbox.injected("m-1"), "the first message is acknowledged");
+        assert!(inbox.injected("m-2"), "the second message is acknowledged");
+
+        // The server received exactly one `/synthetic` post per message, in
+        // order, with stable derived ids and the sender/hop description. The
+        // recorded request line is `<METHOD> <path> HTTP/1.1`, so match the
+        // path token.
+        let reqs = mock.requests();
+        // The path is the second token of the request line (owned, so the
+        // helper closure has no lifetime to tie to its argument).
+        let path_of =
+            |line: &str| -> String { line.split_whitespace().nth(1).unwrap_or("").to_string() };
+        let synthetics: Vec<&String> = reqs
+            .iter()
+            .filter(|(line, _)| path_of(line).ends_with("/synthetic"))
+            .map(|(_, body)| body)
+            .collect();
+        assert_eq!(
+            synthetics.len(),
+            2,
+            "one synthetic per message, none doubled: {reqs:?}"
+        );
+        let v1: serde_json::Value = serde_json::from_str(synthetics[0]).unwrap();
+        let v2: serde_json::Value = serde_json::from_str(synthetics[1]).unwrap();
+        assert_eq!(
+            v1["id"], "msg_m-1",
+            "the id is derived from the A2A message id"
+        );
+        assert_eq!(v1["description"], "A2A from peer-a (hop 1)");
+        assert_eq!(v1["text"], "first message", "the framed text is unchanged");
+        assert_eq!(v1["metadata"]["source"], "a2a");
+        assert_eq!(v2["id"], "msg_m-2");
+        assert_eq!(v2["text"], "second message");
+
+        // Crucially, NO user message was ever created: no `/prompt` post.
+        assert!(
+            !reqs
+                .iter()
+                .any(|(line, _)| path_of(line).ends_with("/prompt")),
+            "an opencode A2A delivery must never create a user /prompt: {reqs:?}"
+        );
+
+        // A repeated delivery of the same message id is a no-op at the inbox
+        // (the durable dedupe store), so it is not added a second time.
+        crate::core::a2a::MessageSink::deliver_with_meta(
+            &sink,
+            session,
+            "peer-a",
+            "first message",
+            "m-1",
+            DeliveryMeta {
+                hop: 1,
+                interrupt: true,
+                ..Default::default()
+            },
+        )
+        .expect("re-delivery accepted into the inbox (no-op)");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let after = mock.requests();
+        let synthetic_after: Vec<&String> = after
+            .iter()
+            .filter(|(line, _)| path_of(line).ends_with("/synthetic"))
+            .map(|(_, body)| body)
+            .collect();
+        assert_eq!(
+            synthetic_after.len(),
+            2,
+            "a repeated message id must not add a second synthetic message: {after:?}"
+        );
+    }
+
+    /// A server-backed opencode session whose `serve` is cold or not yet
+    /// started is NOT a user-message fallback: a delivery that cannot reach
+    /// the server stays queued (acknowledged later), it never becomes a user
+    /// `/prompt`.
+    #[test]
+    fn opencode_session_with_no_serve_state_keeps_the_message_queued_not_user() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state-root");
+        let session = "opencode-cold";
+
+        let mut state = SupervisorState::new(100);
+        let mut s = SessionState::new(session.to_string());
+        s.status = SessionStatus::Running;
+        s.engine = Some("opencode".to_string());
+        state.sessions.insert(session.to_string(), s);
+        let controls = SessionControlRegistry::new();
+        let sess_cfg = crate::orchestrate::config::SessionConfig {
+            name: session.to_string(),
+            workdir: std::path::PathBuf::from("/tmp"),
+            session_id: "id-1".to_string(),
+            claude_code_binary: std::path::PathBuf::from("claude"),
+            claude_args: vec![],
+            antigravity_binary: std::path::PathBuf::from("antigravity"),
+            env: std::collections::HashMap::new(),
+            session_file: None,
+            transcript_path: None,
+            memory_file: None,
+            instructions_file: None,
+            readiness_poll_secs: 5.0,
+            hang_timeout_secs: 0.0,
+            kill_grace_secs: 5.0,
+            pty_eof_grace_secs: 10.0,
+            kill_wait_secs: 15.0,
+            sandbox: true,
+            grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
+            base_backoff_secs: 2.0,
+            max_backoff_secs: 60.0,
+            healthy_run_secs: 30.0,
+            max_crashes: 5,
+            crash_window_secs: 60.0,
+            prefix_output: false,
+            failed_cooldown_secs: 300.0,
+            backoff_window_secs: 600.0,
+            resume_fail_quarantine_after: 5,
+            resume_fail_uptime_secs: 5.0,
+        };
+        let control = Arc::new(SessionControl::new(sess_cfg));
+        control.pty_input.lock().unwrap().put(3);
+        controls.insert(Arc::clone(&control));
+        let api_state = sessions_api::SessionsApiState::new(
+            Arc::new(std::sync::Mutex::new(state)),
+            controls,
+            Arc::new(crate::orchestrate::session_log::SessionLogs::from_env()),
+        );
+
+        // No serve state file exists for this session (the serve has not been
+        // started). The message is delivered via the ladder as a synthetic;
+        // with no state it cannot reach the server, so it stays queued.
+        let root_str = root.to_str().unwrap().to_string();
+        let _env = crate::core::a2a::testenv::Guard::set(&[
+            ("AGENT_RUN_STATE_ROOT", Some(&root_str)),
+            ("AGENT_RUN_WORKSPACE_ROOT", Some(&root_str)),
+        ]);
+        let ladder = LadderConfig {
+            ack_secs: 3600,
+            force_secs: 7200,
+            ttl_secs: 14400,
+        };
+        let sink = SessionMessageSink::new(Arc::clone(&api_state), root.clone(), ladder);
+        crate::core::a2a::MessageSink::deliver_with_meta(
+            &sink,
+            session,
+            "peer-a",
+            "queued while cold",
+            "m-cold-1",
+            DeliveryMeta {
+                hop: 1,
+                interrupt: true,
+                ..Default::default()
+            },
+        )
+        .expect("accepted into the inbox");
+
+        // It is not acknowledged (the server never accepted it) and stays in
+        // the inbox for the watcher to retry; no user prompt was written.
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let inbox = Inbox::new(crate::core::a2a::inbox::inbox_dir_for(&root, session));
+        assert!(
+            !inbox.injected("m-cold-1"),
+            "a message that did not reach the server must not be acknowledged"
+        );
+        assert_eq!(
+            inbox.uninjected_count(),
+            1,
+            "the cold message stays queued (retryable), never lost or turned into a user prompt"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_session_server_routed_deliver() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("state-root");
+        let session = "sess-1";
+        let mut state = SupervisorState::new(100);
+        let mut s = SessionState::new(session.to_string());
+        s.status = SessionStatus::Running;
+        state.sessions.insert(session.to_string(), s);
+        let api_state = sessions_api::SessionsApiState::new(
+            Arc::new(std::sync::Mutex::new(state)),
+            SessionControlRegistry::new(),
+            Arc::new(crate::orchestrate::session_log::SessionLogs::from_env()),
+        );
+        let sink = Arc::new(SessionMessageSink::new(
+            api_state,
+            root.clone(),
+            Default::default(),
+        ));
+        let app = session_deliver_router(sink);
+
+        // A server-stamped delivery to an existing session enqueues and
+        // answers delivered:true with the server-stamped sender.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-1","from":{"namespace":"default","agent":"ag-1","kind":"job","name":"job-1"},"to":{"namespace":"default","agent":"orch-a","kind":"session","name":"sess-1"},"contextId":"ctx-1","text":"hello","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["delivered"], true);
+
+        // The message landed in the session's inbox with the server-stamped
+        // sender `default/ag-1/job/job-1` (the full source address).
+        let inbox = Inbox::new(crate::core::a2a::inbox::inbox_dir_for(&root, session));
+        let pending = inbox.pending();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].sender, "default/ag-1/job/job-1");
+        assert!(pending[0].framed.starts_with(
+            "--- A2A INCOMING MESSAGE (claimed sender: default/ag-1/job/job-1, hop: 0) ---\n"
+        ));
+        assert!(pending[0]
+            .framed
+            .contains(") ---\nhello\n--- END CONTENT ("));
+
+        // Idempotency: a repeated message id is still 200 with no duplicate.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-1","from":{"kind":"job","name":"job-1"},"to":{"kind":"session","name":"sess-1"},"text":"hello","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(inbox.pending().len(), 1);
+
+        // An unknown session answers 404 unknown_target.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-miss","from":{"kind":"job","name":"job-1"},"to":{"kind":"session","name":"no-such-session"},"text":"hi","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "unknown_target");
+
+        // A `to.kind == "job"` on an ORCHESTRATOR is an unknown target (the
+        // orchestrator serves sessions, not jobs), never a 400.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/a2a/deliver")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"messageId":"m-job","from":{"kind":"session","name":"s-1"},"to":{"kind":"job","name":"job-1"},"text":"hi","hop":0}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "unknown_target");
     }
 }

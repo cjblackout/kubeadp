@@ -25,7 +25,7 @@ use crate::core::output::CommandOutput;
 use crate::engine::capability::{CapEndpointKey, Capability};
 use crate::engine::emulate::EmulatingEngine;
 use crate::engine::errors::EngineError;
-use crate::engine::run::Run;
+use crate::engine::run::{Compaction, Run};
 use crate::engine::{Engine, EngineRegistry, RunKind};
 use crate::server::{ApiJson, ApiPath, AppState};
 use crate::state::RunRegistry;
@@ -85,7 +85,7 @@ fn resolve_run_control(
 ) -> Result<(Run, Arc<EmulatingEngine>), EngineError> {
     let run = runs
         .get(run_id)
-        .map_err(|e| EngineError::Internal(e.to_string()))?
+        .map_err(|e| EngineError::Internal(format!("{e:#}")))?
         .ok_or_else(|| EngineError::NotFound {
             run: run_id.to_string(),
         })?;
@@ -168,6 +168,9 @@ pub async fn interrupt_run(
 pub struct PauseBody {
     #[serde(default)]
     paused: bool,
+    /// Prompt for the turn that follows a resume (jobs only).
+    #[serde(default)]
+    prompt: String,
 }
 
 /// `POST /api/v1/runs/{id}/pause` -- pause/resume a run. `{"paused": true}`
@@ -188,19 +191,56 @@ pub async fn pause_run(
     }
 }
 
-/// `POST /api/v1/runs/{id}/compact` -- compact a run's context (native or
-/// emulated summarise-then-restart).
+/// Builds the JSON body for a compact endpoint answer from the engine's
+/// [`Compaction`] outcome.
+fn compact_answer(
+    run_id: Option<String>,
+    job_id: Option<String>,
+    outcome: Compaction,
+) -> serde_json::Value {
+    let (compacted, tokens_before, tokens_after) = match outcome {
+        Compaction::Done {
+            tokens_before,
+            tokens_after,
+        } => (true, tokens_before, tokens_after),
+        Compaction::NothingToCompact => (false, None, None),
+    };
+    let mut obj = serde_json::Map::new();
+    if let Some(run_id) = run_id {
+        obj.insert("run_id".to_string(), json!(run_id));
+    }
+    if let Some(job_id) = job_id {
+        obj.insert("job_id".to_string(), json!(job_id));
+    }
+    obj.insert("compacted".to_string(), json!(compacted));
+    if let Some(t) = tokens_before {
+        obj.insert("tokens_before".to_string(), json!(t));
+    }
+    if let Some(t) = tokens_after {
+        obj.insert("tokens_after".to_string(), json!(t));
+    }
+    serde_json::Value::Object(obj)
+}
+
+/// `POST /api/v1/runs/{id}/compact` -- compact a run's context (engine-native
+/// compaction; every engine compacts natively). The request carries no
+/// instructions, so the compact gets the agent's live compaction instructions.
 pub async fn compact_run(
     Extension(registry): Extension<Arc<EngineRegistry>>,
     Extension(runs): Extension<Arc<RunRegistry>>,
     ApiPath(run_id): ApiPath<String>,
 ) -> Response {
     let result = match resolve_run_control(&registry, &runs, &run_id, "compact") {
-        Ok((run, engine)) => engine.compact(&run).await,
+        Ok((run, engine)) => {
+            let instructions = crate::core::config::live_compaction()
+                .current()
+                .instructions;
+            engine.compact(&run, instructions.as_deref()).await
+        }
         Err(err) => Err(err),
     };
     match result {
-        Ok(()) => Json(json!({ "run_id": run_id, "compacted": true })).into_response(),
+        Ok(outcome) => Json(compact_answer(Some(run_id), None, outcome)).into_response(),
         Err(err) => crate::engine::errors::to_response(&err),
     }
 }
@@ -290,7 +330,7 @@ pub async fn permissions_run(
 ) -> Response {
     let run = match runs
         .get(&run_id)
-        .map_err(|e| EngineError::Internal(e.to_string()))
+        .map_err(|e| EngineError::Internal(format!("{e:#}")))
     {
         Ok(Some(r)) => r,
         Ok(None) => {
@@ -364,7 +404,14 @@ pub async fn pause_job(
         &registry,
         &job_id,
         "pause",
-        move |engine, run| async move { engine.pause(&run, paused).await },
+        move |engine, run| async move {
+            match body.prompt.trim() {
+                prompt if !paused && !prompt.is_empty() => {
+                    engine.resume_with_prompt(&run, prompt).await
+                }
+                _ => engine.pause(&run, paused).await,
+            }
+        },
     )
     .await;
     match result {
@@ -389,8 +436,10 @@ pub struct MessageBody {
 }
 
 /// `POST /api/v1/jobs/{id}/message` -- deliver a message to a running job.
-/// Engines without a native mid-run channel (the batch harnesses) queue it to
-/// the job worktree's `.engine-message-queue`, delivered at the next turn.
+/// Engines without a native mid-run channel (the batch harnesses) queue it,
+/// delivered at the next turn boundary. The result distinguishes the two:
+/// `delivered` (a live mid-run channel carried the message) vs `queued` (it
+/// was parked for the next turn).
 pub async fn message_job(
     State(config): State<AppState>,
     Extension(registry): Extension<Arc<EngineRegistry>>,
@@ -398,48 +447,67 @@ pub async fn message_job(
     ApiJson(body): ApiJson<MessageBody>,
 ) -> Response {
     let message = body.message;
-    let result = engine_run_blocking(
-        &config,
-        &registry,
-        &job_id,
-        "a2a.send_message",
-        move |engine, run| async move { engine.send_message(&run, &message).await },
-    )
+    // Resolve the run + emulation wrapper once, so we can report whether the
+    // engine carries a native mid-run channel before dispatching.
+    let resolved = tokio::task::spawn_blocking({
+        let config = config.clone();
+        let registry = Arc::clone(&registry);
+        let job_id = job_id.clone();
+        move || resolve_job_run_control(&config, &registry, &job_id, "a2a.send_message")
+    })
     .await;
+    let (run, engine, delivered) = match resolved {
+        Ok(Ok((run, engine))) => {
+            let live = engine.capability("a2a.send_message") == Capability::Native;
+            (run, engine, live)
+        }
+        Ok(Err(err)) => return crate::engine::errors::to_response(&err),
+        Err(e) => {
+            return crate::engine::errors::to_response(&EngineError::Internal(format!(
+                "job '{job_id}' message task failed: {e}"
+            )))
+        }
+    };
+    let result = engine.send_message(&run, &message).await;
     match result {
         Ok(()) => {
-            let mut output = CommandOutput::new(json!({
-                "job_id": job_id,
-                "queued": true,
-            }));
-            output.push_out(format!("Message queued for job '{job_id}'."));
+            let mut payload = serde_json::Map::new();
+            payload.insert("job_id".to_string(), json!(job_id));
+            payload.insert("delivered".to_string(), json!(delivered));
+            payload.insert("queued".to_string(), json!(!delivered));
+            let mut output = CommandOutput::new(serde_json::Value::Object(payload));
+            if delivered {
+                output.push_out(format!("Message delivered to job '{job_id}'."));
+            } else {
+                output.push_out(format!(
+                    "Message queued for job '{job_id}'; it will be delivered at the next turn."
+                ));
+            }
             Json(output).into_response()
         }
         Err(err) => crate::engine::errors::to_response(&err),
     }
 }
 
-/// `POST /api/v1/jobs/{id}/compact` -- compact a job's context (emulated
-/// summarise-then-restart).
+/// `POST /api/v1/jobs/{id}/compact` -- compact a job's context (engine-native
+/// compaction; every engine compacts natively). The request carries no
+/// instructions, so the compact gets the agent's live compaction instructions.
 pub async fn compact_job(
     State(config): State<AppState>,
     Extension(registry): Extension<Arc<EngineRegistry>>,
     ApiPath(job_id): ApiPath<String>,
 ) -> Response {
-    let result = engine_run_blocking(
-        &config,
-        &registry,
-        &job_id,
-        "compact",
-        |engine, run| async move { engine.compact(&run).await },
-    )
+    let result = engine_run_blocking(&config, &registry, &job_id, "compact", |engine, run| {
+        let instructions = crate::core::config::live_compaction()
+            .current()
+            .instructions;
+        async move { engine.compact(&run, instructions.as_deref()).await }
+    })
     .await;
     match result {
-        Ok(()) => {
-            let mut output = CommandOutput::new(json!({
-                "job_id": job_id,
-                "compacted": true,
-            }));
+        Ok(outcome) => {
+            let mut output =
+                CommandOutput::new(compact_answer(None, Some(job_id.clone()), outcome));
             output.push_out(format!("Job '{job_id}' compacted."));
             Json(output).into_response()
         }
@@ -609,7 +677,7 @@ mod tests {
     use crate::engine::capability::CapabilityTable;
     use crate::engine::run::{RunKind, RunStatus, TodoItem};
     use crate::engine::Engine;
-    use crate::server::{obs, RemoteControlState};
+    use crate::server::obs;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use axum::Router;
@@ -726,7 +794,6 @@ mod tests {
             crate::server::router_with_engines_and_runs(
                 std::sync::Arc::new(Config::default()),
                 std::sync::Arc::new(AuthManager::new()),
-                RemoteControlState::default(),
                 registry,
                 runs,
             ),

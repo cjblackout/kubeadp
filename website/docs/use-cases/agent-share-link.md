@@ -1,23 +1,23 @@
-# Sharing Agent Terminals
+# Sharing Agent Session Terminals
 
-This guide walks through common patterns for sharing AI agent terminal access with team members, stakeholders, and external collaborators.
+This guide walks through common patterns for sharing AI agent session terminal access with team members, stakeholders, and external collaborators.
 
 ## Overview
 
-kubeadp's share link feature generates a unique URL that provides direct terminal access to an Agent — no Kubernetes credentials, no admin UI, no login. The consumer opens the URL in a browser and gets a full-screen terminal.
+kubeadp's share link feature generates a unique URL that provides direct terminal access to an `AgentSession` — no Kubernetes credentials, no admin UI, no login. The consumer opens the URL in a browser and gets a full-screen terminal. Links are read-only unless `spec.share.readOnly` is `false`.
 
 This is useful when:
 
-- A platform team manages the cluster but product teams need agent access
+- A platform team manages the cluster but product teams need session access
 - A developer wants QA to verify agent behavior interactively
 - A manager or stakeholder needs to see a live demo
 - External contractors need temporary terminal access
 
 ## Scenario 1: Developer → QA Handoff
 
-The developer sets up an agent with the project codebase, enables sharing, and posts the link in the team's Slack channel.
+The developer runs a session on an Agent that hosts sessions, enables sharing, and posts the link in the team's Slack channel.
 
-### Agent Configuration
+### Agent and Session Configuration
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -26,49 +26,57 @@ metadata:
   name: qa-review-agent
   namespace: qa
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "QA review agent for feature-xyz"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
-  contexts:
-    - name: codebase
-      type: Git
-      git:
-        repository: https://github.com/your-org/your-repo.git
-        ref: feature/xyz
-      mountPath: code
   credentials:
     - name: api-key
       secretRef:
         name: ai-credentials
         key: api-key
       env: OPENCODE_API_KEY
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: qa-review-session
+  namespace: qa
+spec:
+  agentRef:
+    name: qa-review-agent
+  project: web-app
+  model: opencode/big-pickle
   share:
     enabled: true
     expiresAt: "2026-04-20T00:00:00Z"   # Expire after the sprint
 ```
 
-### Sharing via CLI
+Or enable sharing on an existing session via CLI:
 
 ```bash
-kubeadp-cli agent share qa-review-agent -n qa
+kubeadp-cli session share qa-review-session -n qa --expires-in 24h
 # Output:
-# Share link enabled for agent qa/qa-review-agent
-# Token:  abc123...
-# Path:   /s/abc123...
+# Link:   https://kubeadp.example.com/s/abc123...
+# State:  active
+# Mode:   read-only
+# Expiry: 2026-04-20T00:00:00Z
 ```
 
-Post in Slack: *"QA review agent for feature-xyz is ready: https://kubeadp.example.com/s/abc123..."*
+Post in Slack: *"QA review session for feature-xyz is ready: https://kubeadp.example.com/s/abc123..."*
 
 ### After QA is done
 
 ```bash
-kubeadp-cli agent unshare qa-review-agent -n qa
+kubeadp-cli session unshare qa-review-session -n qa
 ```
 
 ## Scenario 2: External Access with IP Restriction
 
-Grant access to external contractors while restricting to their office IP range.
+Grant access to external contractors while restricting to their office IP range:
 
 ```yaml
 spec:
@@ -82,32 +90,32 @@ spec:
 
 Access from any IP outside these ranges returns a `403 Forbidden` error.
 
-## Scenario 3: GitOps-Managed Shared Agent
+## Scenario 3: GitOps-Managed Shared Session
 
 For teams using GitOps (Argo CD, Flux), the share configuration is declarative and version-controlled:
 
 ```yaml
-# team-agent.yaml (in your GitOps repo)
+# team-session.yaml (in your GitOps repo)
 apiVersion: kubeadp.io/v1alpha1
-kind: Agent
+kind: AgentSession
 metadata:
-  name: team-agent
+  name: team-session
   namespace: platform
 spec:
-  profile: "Platform team shared agent"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
-  workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  agentRef:
+    name: team-agent
+  project: web-app
+  model: opencode/big-pickle
   share:
     enabled: true
     # No expiry — always available
     # No IP restriction — internal network only (enforced by Ingress/NetworkPolicy)
 ```
 
-The share token is generated automatically and stored in a Secret. The ready-to-use URL is reported in the Agent's status; team members retrieve it with:
+The share token is generated automatically and stored in the Secret `{session-name}-share`. The ready-to-use URL is reported in the session's status; team members retrieve it with:
 
 ```bash
-kubeadp-cli get agent team-agent -n platform -o json | jq -r '.status.share.url'
+kubeadp-cli get session team-session -n platform -o json | jq -r '.status.share.url'
 ```
 
 ## Tips
@@ -117,7 +125,8 @@ kubeadp-cli get agent team-agent -n platform -o json | jq -r '.status.share.url'
 - The URL itself is the credential — treat it like a password
 - Use `expiresAt` to limit the window of access
 - Use `allowedIPs` when sharing with external parties
-- Rotate tokens by disabling and re-enabling: `kubeadp-cli agent unshare <name> && kubeadp-cli agent share <name>`
+- Keep links read-only (`readOnly` defaults to `true`) unless the consumer must type; the CLI `--allow-typing` flag switches to read-write
+- Rotate tokens by disabling and re-enabling: `kubeadp-cli session unshare <name> && kubeadp-cli session share <name>`
 
 ### Networking
 
@@ -127,14 +136,10 @@ kubeadp-cli get agent team-agent -n platform -o json | jq -r '.status.share.url'
 
 ### Monitoring
 
-Share link access is logged as Kubernetes Events on the Agent object:
-
-```bash
-kubectl get events --field-selector involvedObject.name=team-agent -n platform
-```
+Share link access is logged in the kubeadp server's logs: the server writes a line with the session, the agent, the mode and the client IP when a shared terminal connection starts, and a line for every denial (expired token, unknown share, IP not allowed). No Kubernetes Events are recorded.
 
 ## Related
 
-- [Agent Share Link (Feature Reference)](../features/share-link.md) — Field reference and status details
+- [Session Share Link (Feature Reference)](../features/share-link.md) — Field reference and status details
 - [Live Agents](../features/live-agents.md) — Agent deployment and lifecycle
 - [Persistence & Lifecycle](../features/persistence.md) — Suspend, resume, and standby

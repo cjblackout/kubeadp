@@ -3,6 +3,7 @@
 package v1alpha1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -30,6 +31,12 @@ type ProjectRepo struct {
 	// Git is the repository (URL, ref, depth, credentials Secret, sync).
 	// +required
 	Git GitContext `json:"git"`
+
+	// BaseBranch is the default base branch for jobs that do not set spec.gitRef.
+	// When unset, the worker starts from the default branch of the remote.
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	BaseBranch string `json:"baseBranch,omitempty"`
 }
 
 // ProjectSpec defines the configuration a Project gives to every Agent it is attached to.
@@ -56,13 +63,28 @@ type ProjectSpec struct {
 	// +optional
 	Skills []SkillSource `json:"skills,omitempty"`
 
+	// Grants specifies default sandbox grants (env, roPaths, rwPaths) for every run of this Project.
+	// +optional
+	Grants *SessionGrants `json:"grants,omitempty"`
+
+	// MCPServers configures MCP servers for every run of this Project.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	MCPServers []MCPServerSpec `json:"mcpServers,omitempty"`
+
+	// Instructions selects a ConfigMap key holding project-wide instructions,
+	// joined between the Agent's instructions and the run's instructions.
+	// +optional
+	Instructions *corev1.ConfigMapKeySelector `json:"instructions,omitempty"`
+
 	// Plugins are added to every attached Agent, before the Agent's own plugins.
 	// +optional
 	Plugins []PluginSpec `json:"plugins,omitempty"`
 
-	// Credentials attach Secrets of the namespace (as environment variables or files) to every
-	// attached Agent, before the Agent's own credentials. A credential's env name is passed on to the
-	// job sandbox, like an Agent credential. The Secret can be one of ExternalSecrets below.
+	// Credentials attach Secrets of the namespace to every run (Job or AgentSession)
+	// of this Project over the daemon's private per-run directory. They are not
+	// mounted into attached Agent pods. The Secret can be one of ExternalSecrets below.
 	// +optional
 	Credentials []Credential `json:"credentials,omitempty"`
 
@@ -80,13 +102,13 @@ type ProjectSpec struct {
 	Hindsight *ProjectHindsight `json:"hindsight,omitempty"`
 }
 
-// ProjectHindsight configures Hindsight memory defaults for a Project or Session.
+// ProjectHindsight configures Hindsight memory defaults for a Project.
 type ProjectHindsight struct {
 	// Enabled toggles Hindsight memory for this Project (inherits worker default when unset).
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// Bank is the Hindsight memory bank name.
+	// Bank is the Hindsight memory bank name. Defaults to the Project name when empty.
 	// +optional
 	// +kubebuilder:validation:MaxLength=64
 	Bank string `json:"bank,omitempty"`
@@ -105,6 +127,29 @@ type ProjectHindsight struct {
 	AutoRetain *bool `json:"autoRetain,omitempty"`
 
 	// TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+	// +optional
+	TurnSync *bool `json:"turnSync,omitempty"`
+}
+
+// SessionHindsight configures Hindsight memory settings for an AgentSession.
+// The memory bank always comes from the session's Project.
+type SessionHindsight struct {
+	// Enabled toggles Hindsight memory for this session (inherits Project/worker default when unset).
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Tag specifies the project tag used for Hindsight recall/retain filtering.
+	// +optional
+	// +kubebuilder:validation:MaxLength=64
+	Tag string `json:"tag,omitempty"`
+
+	// AutoRetain specifies whether Hindsight memory should automatically retain learnings at session end.
+	// +optional
+	AutoRetain *bool `json:"autoRetain,omitempty"`
+
+	// TurnSync specifies whether per-turn Hindsight retain is enabled.
+	// It defaults on once memory (Enabled) is switched on; an explicit false
+	// turns it off. Sessions never recall Hindsight context by themselves.
 	// +optional
 	TurnSync *bool `json:"turnSync,omitempty"`
 }

@@ -4,10 +4,10 @@ Mirrors the real orchestrator AgentSession semantics verified against the
 product sources (agentsession_handler.go / agentsession_controller.go /
 orchestrator.go):
 
-- create requires the referenced Agent to exist and carry role=orchestrator
+- create requires the referenced Agent to exist and to host sessions
   (422 otherwise); the response is the just-created CRD and the controller
   converges status (phase Pending, engine = the agent's engine, sessionId =
-  deterministic UUIDv5 of the name, remoteName = <agent>-<name>).
+  deterministic UUIDv5 of the name).
 - start/stop/restart forward to the worker and the CRD status reflects the
   transition (Stopped / Running + restartCount++ / Running).
 - message appends to the session log; log serves it (tail = last N lines).
@@ -97,7 +97,6 @@ class FakeSessionBackend:
             "phase": "Pending",
             "engine": engine,
             "sessionId": session_uuid5(name),
-            "remoteName": (crd["spec"]["agentRef"] or {}).get("name", "") + "-" + name,
             "restartCount": 0,
             "configHash": "cfg-" + name,
             "paused": False,
@@ -109,6 +108,12 @@ class FakeSessionBackend:
     # -- ops (each returns {code, obj, text}) ------------------------------
     def create(self, body: Dict[str, Any]) -> Dict[str, Any]:
         body = body or {}
+        # The API decodes strictly: any other setting belongs into "spec".
+        unknown = set(body) - {"name", "displayName", "agentName", "project", "model", "sandbox", "access",
+                               "repoURL", "repoRef", "instructionsName", "instructionsKey", "spec"}
+        if unknown:
+            return {"code": 400, "obj": {"error": "Invalid request body",
+                                         "message": 'json: unknown field "%s"' % sorted(unknown)[0], "code": 400}}
         name = body.get("name", "")
         agent_name = body.get("agentName", "")
         if not name or not agent_name:
@@ -118,15 +123,18 @@ class FakeSessionBackend:
         if agent is None:
             return {"code": 404, "obj": {"error": "Agent %s not found" % agent_name,
                                          "message": "", "code": 404}}
-        role = (agent.get("spec") or {}).get("role", "worker")
-        if role != "orchestrator":
+        hosts = (agent.get("spec") or {}).get("hosts") or ["jobs", "sessions"]
+        if "sessions" not in hosts:
             return {"code": 422, "obj": {
-                "error": "agent %s is a worker; sessions run on orchestrator agents" % agent_name,
+                "error": "Agent %s does not host sessions" % agent_name,
                 "message": "", "code": 422}}
         if self._get(name) is not None:
             return {"code": 409, "obj": {"error": "Session already exists",
                                          "message": "", "code": 409}}
-        spec: Dict[str, Any] = {"agentRef": {"name": agent_name}}
+        spec: Dict[str, Any] = {**(body.get("spec") or {}), "agentRef": {"name": agent_name}}
+        for key in ("project", "model"):
+            if key in body:
+                spec[key] = body[key]
         if body.get("sandbox") is not None:
             spec["sandbox"] = bool(body.get("sandbox"))
         spec["suspended"] = bool(body.get("suspended", False))

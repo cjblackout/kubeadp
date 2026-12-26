@@ -7,4 +7,4 @@ pub mod policy;
 pub mod providers;
 pub mod tap;
 
-pub use policy::{admit, recent_decisions, OnStale, QuotaDecision, QuotaMode, QuotaPolicyConfig};
+pub use policy::{admit, recent_decisions, QuotaDecision, QuotaMode, QuotaPolicyConfig};

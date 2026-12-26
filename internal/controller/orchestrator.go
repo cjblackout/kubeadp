@@ -3,7 +3,6 @@
 package controller
 
 import (
-	"context"
 	"crypto/sha1" //nolint:gosec // UUIDv5 is defined with SHA-1
 	"crypto/sha256"
 	"encoding/json"
@@ -20,6 +19,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	namesutil "github.com/cjblackout/kubeadp/internal/names"
 )
 
 const (
@@ -39,8 +39,6 @@ const (
 	PreviewServiceSuffix = "-preview"
 	// DefaultA2APort is the default orchestrator listen port.
 	DefaultA2APort int32 = 8002
-	// DefaultWebTerminalPort is the default ttyd port.
-	DefaultWebTerminalPort int32 = 8443
 	// OrchestratorHomeDir is the HOME of an orchestrator (a subdirectory of the session volume).
 	OrchestratorHomeDir = "/home/agent"
 
@@ -48,26 +46,23 @@ const (
 	instructionsVolume       = "instructions"
 	sessionsDirName          = "sessions"
 	defaultSessionArgs       = "--dangerously-skip-permissions"
+	// sessionRemoteControlFeature is the daemon capability that renders remote
+	// control as its own session fields (remote_control/remote_name); an older
+	// daemon that predates it still receives --remote-control in the args.
+	sessionRemoteControlFeature = "session.remote_control"
+	// sessionModelFeature is the daemon capability that reads the model of a session.
+	sessionModelFeature = "session.model"
 )
 
-// agentRole returns the role of an Agent (worker unless set otherwise).
-func agentRole(agent *kubeadpv1alpha1.Agent) kubeadpv1alpha1.AgentRole {
-	if agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
-		return kubeadpv1alpha1.AgentRoleOrchestrator
-	}
-	return kubeadpv1alpha1.AgentRoleWorker
-}
-
-// IsOrchestrator reports whether the Agent runs the orchestrator daemon.
+// IsOrchestrator reports whether the Agent hosts sessions.
+// Kept as a thin wrapper around HostsSessions so existing orchestrator helpers
+// keep reading cleanly without checking the removed role field.
 func IsOrchestrator(agent *kubeadpv1alpha1.Agent) bool {
-	return agentRole(agent) == kubeadpv1alpha1.AgentRoleOrchestrator
+	return HostsSessions(agent)
 }
 
 func orchestratorSpec(agent *kubeadpv1alpha1.Agent) *kubeadpv1alpha1.OrchestratorConfig {
-	if agent.Spec.Orchestrator == nil {
-		return &kubeadpv1alpha1.OrchestratorConfig{}
-	}
-	return agent.Spec.Orchestrator
+	return sessionsConfig(agent)
 }
 
 func a2aEnabled(o *kubeadpv1alpha1.OrchestratorConfig) bool {
@@ -80,13 +75,6 @@ func orchestratorPort(agent *kubeadpv1alpha1.Agent) int32 {
 		return a.Port
 	}
 	return DefaultA2APort
-}
-
-func webTerminalPort(o *kubeadpv1alpha1.OrchestratorConfig) int32 {
-	if o.WebTerminal != nil && o.WebTerminal.Port != 0 {
-		return o.WebTerminal.Port
-	}
-	return DefaultWebTerminalPort
 }
 
 // OrchestratorConfigMapName returns the ConfigMap name of the supervisor configuration.
@@ -127,11 +115,83 @@ func SessionRemoteName(s *kubeadpv1alpha1.AgentSession) string {
 	return s.Spec.AgentRef.Name + "-" + s.Name
 }
 
+// sessionEngine returns the effective engine of the agent a session runs on.
+// The Agent status records the engine the Agent controller resolved with
+// ResolveEffectiveEngine (agent > worker default > template > cluster default),
+// which covers an engine that comes from the AgentTemplate (agent.Spec.Engine
+// is then nil); while the status is not populated yet the spec engine applies.
+func sessionEngine(agent *kubeadpv1alpha1.Agent) kubeadpv1alpha1.AgentEngine {
+	if agent == nil {
+		return ""
+	}
+	if agent.Status.Engine != "" {
+		return agent.Status.Engine
+	}
+	if agent.Spec.Engine != nil {
+		return *agent.Spec.Engine
+	}
+	return ""
+}
+
+// sessionRemoteControlEnabled reports the effective remote-control state of a
+// session: the spec override wins, otherwise it defaults to true for the
+// Claude Code and Antigravity engines and is always off for OpenCode.
+func sessionRemoteControlEnabled(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession) bool {
+	if sessionEngine(agent) == kubeadpv1alpha1.AgentEngineOpenCode {
+		return false
+	}
+	if s.Spec.RemoteControl != nil {
+		return *s.Spec.RemoteControl
+	}
+	return true
+}
+
+// sessionRemoteControlStatus reports the deterministic remote-control state of a
+// session from its spec and the agent's engine: NotSupported when the engine
+// cannot do remote control (OpenCode), Off when it is switched off, and Pending
+// when it is switched on but the daemon has not reported the connection yet.
+// The daemon updates the entry to On or Unavailable and fills in Name and URL.
+func sessionRemoteControlStatus(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession) *kubeadpv1alpha1.AgentSessionRemoteControlStatus {
+	if sessionEngine(agent) == kubeadpv1alpha1.AgentEngineOpenCode {
+		return &kubeadpv1alpha1.AgentSessionRemoteControlStatus{
+			State:   kubeadpv1alpha1.RemoteControlStateNotSupported,
+			Message: "Remote control is not supported by OpenCode",
+		}
+	}
+	if s.Spec.RemoteControl != nil && !*s.Spec.RemoteControl {
+		return &kubeadpv1alpha1.AgentSessionRemoteControlStatus{
+			State: kubeadpv1alpha1.RemoteControlStateOff,
+		}
+	}
+	return &kubeadpv1alpha1.AgentSessionRemoteControlStatus{
+		State: kubeadpv1alpha1.RemoteControlStatePending,
+	}
+}
+
+// stripRemoteControlArgs removes the --remote-control option from a list of
+// session args, in both the two-token form (--remote-control <name>, where the
+// value is removed as well) and the --remote-control=<name> form. A following
+// option (a token starting with "-") is not the value and is kept.
+func stripRemoteControlArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--remote-control":
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++ // drop the option's value as well
+			}
+		case strings.HasPrefix(args[i], "--remote-control="):
+		default:
+			out = append(out, args[i])
+		}
+	}
+	return out
+}
+
 type supervisorGrants struct {
-	ServiceAccount bool     `json:"serviceaccount,omitempty"`
-	ROPaths        []string `json:"ro_paths,omitempty"`
-	RWPaths        []string `json:"rw_paths,omitempty"`
-	Env            []string `json:"env,omitempty"`
+	ROPaths []string `json:"ro_paths,omitempty"`
+	RWPaths []string `json:"rw_paths,omitempty"`
+	Env     []string `json:"env,omitempty"`
 }
 
 type supervisorSession struct {
@@ -148,38 +208,86 @@ type supervisorSession struct {
 	FailedCooldownSecs *int32            `json:"failed_cooldown_secs,omitempty"`
 	Sandbox            *bool             `json:"sandbox,omitempty"`
 	Grants             *supervisorGrants `json:"grants,omitempty"`
+	Access             bool              `json:"access,omitempty"`
+	RemoteControl      *bool             `json:"remote_control,omitempty"`
+	RemoteName         string            `json:"remote_name,omitempty"`
+	AcceptTerms        *bool             `json:"accept_terms,omitempty"`
+	Model              string            `json:"model,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
 }
 
+type supervisorEngineTerms struct {
+	DataSharing bool `json:"data_sharing"`
+}
+
 type supervisorConfig struct {
-	HeartbeatIntervalSecs *int32              `json:"heartbeat_interval_secs,omitempty"`
-	StaleHeartbeatSecs    *int32              `json:"stale_heartbeat_secs,omitempty"`
-	ShutdownGraceSecs     *int32              `json:"shutdown_grace_secs,omitempty"`
-	DefaultSandbox        *bool               `json:"default_sandbox,omitempty"`
-	ClaudeConfigDir       string              `json:"claude_config_dir,omitempty"`
-	Sessions              []supervisorSession `json:"sessions"`
+	HeartbeatIntervalSecs *int32                 `json:"heartbeat_interval_secs,omitempty"`
+	StaleHeartbeatSecs    *int32                 `json:"stale_heartbeat_secs,omitempty"`
+	ShutdownGraceSecs     *int32                 `json:"shutdown_grace_secs,omitempty"`
+	DefaultSandbox        *bool                  `json:"default_sandbox,omitempty"`
+	EngineTerms           *supervisorEngineTerms `json:"engine_terms,omitempty"`
+	Sessions              []supervisorSession    `json:"sessions"`
 }
 
 // renderSupervisorSession renders one AgentSession as a supervisor session entry.
-// agent is the orchestrator Agent the session belongs to; it is used to resolve the
-// peer-group api-token file when the session grants team access.
+// agent is the orchestrator Agent the session belongs to; it is used to resolve
+// features such as per-run access tokens.
 func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) supervisorSession {
-	bank, _ := ResolveSessionHindsightBank(context.Background(), nil, agent, s)
-	return renderSupervisorSessionWithBank(agent, s, workspaceDir, bank)
+	return renderSupervisorSessionWithHindsight(agent, s, workspaceDir, "", false)
 }
 
-func renderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) supervisorSession {
+func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string, turnSync bool) supervisorSession {
 	args := s.Spec.ClaudeArgs
-	if len(args) == 0 {
-		args = []string{defaultSessionArgs, "--remote-control", SessionRemoteName(s)}
-	}
 	out := supervisorSession{
-		Name: s.Name, Workdir: SessionWorkDir(workspaceDir, s.Name), SessionID: SessionID(s), ClaudeArgs: args,
+		Name: s.Name, Workdir: SessionWorkDir(workspaceDir, s.Name), SessionID: SessionID(s),
 		ReadinessPollSecs: s.Spec.ReadinessPollSecs, HangTimeoutSecs: s.Spec.HangTimeoutSecs,
 		KillGraceSecs: s.Spec.KillGraceSecs, MaxCrashes: s.Spec.MaxCrashes,
 		CrashWindowSecs: s.Spec.CrashWindowSecs, FailedCooldownSecs: s.Spec.FailedCooldownSecs,
 		Sandbox: s.Spec.Sandbox,
 	}
+	if AgentHasFeature(agent, sessionRemoteControlFeature) {
+		// The daemon understands per-session remote control: it is rendered as
+		// its own session fields and the engine adds its own option, so
+		// --remote-control stays out of the args and the config hash is stable.
+		enabled := sessionRemoteControlEnabled(agent, s)
+		out.RemoteControl = &enabled
+		out.RemoteName = SessionRemoteName(s)
+		if len(args) == 0 {
+			args = []string{defaultSessionArgs}
+		}
+	} else {
+		// Older daemon that predates the feature: the option is rendered into
+		// the args. When enabled (the default for the supported engines) it is
+		// added exactly as before the feature existed, so an existing session's
+		// config hash is unchanged; when switched off it is not added and is
+		// removed from the given claudeArgs, so the option is really off.
+		if sessionRemoteControlEnabled(agent, s) {
+			if len(args) == 0 {
+				args = []string{defaultSessionArgs, "--remote-control", SessionRemoteName(s)}
+			}
+		} else {
+			args = stripRemoteControlArgs(args)
+			if len(args) == 0 {
+				args = []string{defaultSessionArgs}
+			}
+		}
+	}
+	out.ClaudeArgs = args
+	// Absent means accepted, so only a refusal is rendered and the config hash
+	// of every other session stays the same.
+	if s.Spec.AcceptTerms != nil && !*s.Spec.AcceptTerms {
+		out.AcceptTerms = s.Spec.AcceptTerms
+	}
+	// Rendered only for a daemon that knows the field: another one would drop it
+	// and never report the config hash the controller expects.
+	if AgentHasFeature(agent, sessionModelFeature) {
+		out.Model = s.Spec.Model
+	}
+	// Access is only advertised when the daemon understands per-run access
+	// tokens (feature `access.token`): an older daemon would otherwise parse
+	// the field away and compute a config hash that never matches the
+	// controller's, turning every reconcile into a re-apply.
+	out.Access = accessEnabled(s.Spec.Access) && AgentHasFeature(agent, accessTokenFeature)
 	if s.Spec.Instructions != nil {
 		out.InstructionsFile = path.Join(InstructionsMountPath, sessionsDirName, s.Name+".md")
 	}
@@ -187,50 +295,35 @@ func renderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1a
 		roPaths := append([]string(nil), g.ROPaths...)
 		rwPaths := append([]string(nil), g.RWPaths...)
 		env := append([]string(nil), g.Env...)
-		out.Grants = &supervisorGrants{ServiceAccount: g.ServiceAccount, ROPaths: roPaths, RWPaths: rwPaths, Env: env}
-		if g.Team {
-			if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
-				// The session acts as a member of the peer group: it may read the shared
-				// api-token file (the mount path of the group Secret, never the jobset
-				// root key file) and receives KUBEADP_API_TOKEN_FILE.
-				tokenFile := KubeadpSecretMountPath + "/" + KubeadpAPITokenKey
-				out.Grants.ROPaths = append(out.Grants.ROPaths, tokenFile)
-				out.Grants.Env = append(out.Grants.Env, "KUBEADP_API_TOKEN_FILE")
-			}
-		}
+		out.Grants = &supervisorGrants{ROPaths: roPaths, RWPaths: rwPaths, Env: env}
 	}
 	if hindsightBank != "" {
 		out.Env = map[string]string{
 			"AGENT_RUN_HINDSIGHT_BANK": hindsightBank,
 		}
 	}
-	if s.Spec.Hindsight != nil && s.Spec.Hindsight.TurnSync != nil {
+	if turnSync {
 		if out.Env == nil {
 			out.Env = map[string]string{}
 		}
-		if *s.Spec.Hindsight.TurnSync {
-			out.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "true"
-		} else {
-			out.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "false"
-		}
+		out.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "true"
 	}
 	return out
 }
 
-// RenderSupervisorSessionWithBank renders the supervisor configuration entry with an explicit Hindsight bank.
-func RenderSupervisorSessionWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) any {
-	return renderSupervisorSessionWithBank(agent, s, workspaceDir, hindsightBank)
-}
-
-// SessionConfigHashWithBank is the sha256 hex of the canonical JSON of the rendered supervisor entry with an explicit Hindsight bank.
-func SessionConfigHashWithBank(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string) string {
-	b, _ := json.Marshal(renderSupervisorSessionWithBank(agent, s, workspaceDir, hindsightBank))
+func sessionConfigHash(ss supervisorSession) string {
+	b, _ := json.Marshal(ss)
 	var raw any
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return fmt.Sprintf("%x", sha256.Sum256(b))
 	}
 	canonical, _ := json.Marshal(raw)
 	return fmt.Sprintf("%x", sha256.Sum256(canonical))
+}
+
+// SessionConfigHashWithHindsight is the sha256 hex of the canonical JSON of the rendered supervisor entry with explicit resolved Hindsight settings.
+func SessionConfigHashWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string, turnSync bool) string {
+	return sessionConfigHash(renderSupervisorSessionWithHindsight(agent, s, workspaceDir, hindsightBank, turnSync))
 }
 
 // RenderSupervisorSession renders the supervisor configuration entry for a single AgentSession.
@@ -240,13 +333,7 @@ func RenderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.Ag
 
 // SessionConfigHash is the sha256 hex of the canonical JSON (sorted keys) of the rendered supervisor entry of a session.
 func SessionConfigHash(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) string {
-	b, _ := json.Marshal(renderSupervisorSession(agent, s, workspaceDir))
-	var raw any
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return fmt.Sprintf("%x", sha256.Sum256(b))
-	}
-	canonical, _ := json.Marshal(raw)
-	return fmt.Sprintf("%x", sha256.Sum256(canonical))
+	return sessionConfigHash(renderSupervisorSession(agent, s, workspaceDir))
 }
 
 // AgentHasFeature reports whether the Agent's worker status advertises the given feature flag.
@@ -281,48 +368,104 @@ func ClassifySessionChange(oldSess, newSess *kubeadpv1alpha1.AgentSession) Sessi
 	return SessionChangeClass{Live: true}
 }
 
+// sessionRollRepo and sessionRollInstructions are the JSON forms of the
+// roll-affecting parts of a session spec recorded in the session status.
+type sessionRollRepo struct {
+	URL    string `json:"url"`
+	Ref    string `json:"ref"`
+	Secret string `json:"secret,omitempty"`
+}
+
+type sessionRollInstructions struct {
+	Name     string `json:"name"`
+	Key      string `json:"key"`
+	Optional bool   `json:"optional,omitempty"`
+}
+
 // encodeSessionRollSpec serializes the roll-affecting parts of a session spec
 // into a compact status string. repo is "" for a bare session; instructions is ""
 // when the session does not select a per-session instruction file.
 func encodeSessionRollSpec(repo *kubeadpv1alpha1.SessionRepo, instructions *corev1.ConfigMapKeySelector) (repoStr, instructionsStr string) {
-	sep := func(parts ...string) string { return strings.Join(parts, "|") }
 	if repo != nil {
-		secret := ""
+		enc := sessionRollRepo{URL: repo.URL, Ref: repo.Ref}
 		if repo.SecretRef != nil {
-			secret = repo.SecretRef.Name
+			enc.Secret = repo.SecretRef.Name
 		}
-		repoStr = sep(repo.URL, repo.Ref, secret)
+		b, _ := json.Marshal(enc)
+		repoStr = string(b)
 	}
 	if instructions != nil {
-		optional := ""
-		if instructions.Optional != nil && *instructions.Optional {
-			optional = "1"
+		enc := sessionRollInstructions{Name: instructions.Name, Key: instructions.Key}
+		if instructions.Optional != nil {
+			enc.Optional = *instructions.Optional
 		}
-		instructionsStr = sep(instructions.Name, instructions.Key, optional)
+		b, _ := json.Marshal(enc)
+		instructionsStr = string(b)
 	}
 	return repoStr, instructionsStr
 }
 
 // decodeSessionRollSpec reconstructs the roll-affecting spec of a session from
-// the compact status strings recorded on a previous live apply.
+// the status strings recorded on a previous live apply. It understands the JSON
+// form written by the current controller and the legacy pipe-separated form
+// written by older controllers, so an update of the controller does not read
+// recorded specs as a change and roll the pod.
 func decodeSessionRollSpec(repoStr, instructionsStr string) (*kubeadpv1alpha1.SessionRepo, *corev1.ConfigMapKeySelector) {
-	split := func(s string) []string { return strings.SplitN(s, "|", -1) }
 	var repo *kubeadpv1alpha1.SessionRepo
-	if parts := split(repoStr); len(parts) == 3 {
-		repo = &kubeadpv1alpha1.SessionRepo{URL: parts[0], Ref: parts[1]}
+	if repoStr != "" {
+		repo = decodeSessionRollRepo(repoStr)
+	}
+	var instructions *corev1.ConfigMapKeySelector
+	if instructionsStr != "" {
+		instructions = decodeSessionRollInstructions(instructionsStr)
+	}
+	return repo, instructions
+}
+
+func decodeSessionRollRepo(s string) *kubeadpv1alpha1.SessionRepo {
+	if strings.HasPrefix(s, "{") {
+		var enc sessionRollRepo
+		if err := json.Unmarshal([]byte(s), &enc); err != nil {
+			return nil
+		}
+		repo := &kubeadpv1alpha1.SessionRepo{URL: enc.URL, Ref: enc.Ref}
+		if enc.Secret != "" {
+			repo.SecretRef = &kubeadpv1alpha1.GitSecretReference{Name: enc.Secret}
+		}
+		return repo
+	}
+	// Legacy pipe-separated form.
+	if parts := strings.Split(s, "|"); len(parts) == 3 {
+		repo := &kubeadpv1alpha1.SessionRepo{URL: parts[0], Ref: parts[1]}
 		if parts[2] != "" {
 			repo.SecretRef = &kubeadpv1alpha1.GitSecretReference{Name: parts[2]}
 		}
+		return repo
 	}
-	var instructions *corev1.ConfigMapKeySelector
-	if parts := split(instructionsStr); len(parts) == 3 {
+	return nil
+}
+
+func decodeSessionRollInstructions(s string) *corev1.ConfigMapKeySelector {
+	if strings.HasPrefix(s, "{") {
+		var enc sessionRollInstructions
+		if err := json.Unmarshal([]byte(s), &enc); err != nil {
+			return nil
+		}
+		optional := enc.Optional
+		return &corev1.ConfigMapKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: enc.Name},
+			Key:                  enc.Key, Optional: &optional,
+		}
+	}
+	// Legacy pipe-separated form.
+	if parts := strings.Split(s, "|"); len(parts) == 3 {
 		optional := parts[2] == "1"
-		instructions = &corev1.ConfigMapKeySelector{
+		return &corev1.ConfigMapKeySelector{
 			LocalObjectReference: corev1.LocalObjectReference{Name: parts[0]},
 			Key:                  parts[1], Optional: &optional,
 		}
 	}
-	return repo, instructions
+	return nil
 }
 
 // sortedSessions returns the sessions ordered by name.
@@ -334,10 +477,21 @@ func sortedSessions(sessions []kubeadpv1alpha1.AgentSession) []kubeadpv1alpha1.A
 
 // RenderOrchestratorConfig renders the supervisor configuration (config.json).
 func RenderOrchestratorConfig(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1.AgentSession, workspaceDir string) []byte {
+	return RenderOrchestratorConfigWithTerms(agent, sessions, workspaceDir, agent.Spec.EngineTerms)
+}
+
+// RenderOrchestratorConfigWithTerms renders the supervisor configuration
+// (config.json) with the effective (template-merged) engineTerms declaration.
+func RenderOrchestratorConfigWithTerms(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1.AgentSession, workspaceDir string, engineTerms *kubeadpv1alpha1.EngineTermsConfig) []byte {
 	cfg := supervisorConfig{Sessions: []supervisorSession{}}
 	if sv := orchestratorSpec(agent).Supervisor; sv != nil {
 		cfg.HeartbeatIntervalSecs, cfg.StaleHeartbeatSecs, cfg.ShutdownGraceSecs = sv.HeartbeatIntervalSecs, sv.StaleHeartbeatSecs, sv.ShutdownGraceSecs
-		cfg.DefaultSandbox, cfg.ClaudeConfigDir = sv.DefaultSandbox, sv.ClaudeConfigDir
+		cfg.DefaultSandbox = sv.DefaultSandbox
+	}
+	if engineTerms != nil {
+		cfg.EngineTerms = &supervisorEngineTerms{
+			DataSharing: engineTerms.DataSharing,
+		}
 	}
 	if !AgentHasFeature(agent, kubeadp.FeatureSessionsApply) {
 		for _, s := range sortedSessions(sessions) {
@@ -390,19 +544,11 @@ func instructionSources(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1
 	if ins != nil && ins.Global != nil {
 		src(ins.Global.Name, ins.Global.Optional, corev1.KeyToPath{Key: ins.Global.Key, Path: "global.md"})
 	}
-	var flat []corev1.KeyToPath
 	for _, s := range sortedSessions(sessions) {
 		dst := path.Join(sessionsDirName, s.Name+".md")
-		switch {
-		case s.Spec.Instructions != nil:
+		if s.Spec.Instructions != nil {
 			src(s.Spec.Instructions.Name, s.Spec.Instructions.Optional, corev1.KeyToPath{Key: s.Spec.Instructions.Key, Path: dst})
-		case ins != nil && ins.SessionsFrom != nil:
-			flat = append(flat, corev1.KeyToPath{Key: "session-" + s.Name + ".md", Path: dst})
 		}
-	}
-	if len(flat) > 0 {
-		yes := true
-		src(ins.SessionsFrom.Name, &yes, flat...)
 	}
 	return out
 }
@@ -435,10 +581,18 @@ rm -rf "$SESSION_DIR.tmp"
 if [ -n "$REPO_REF" ]; then git clone -q --branch "$REPO_REF" "$REPO_URL" "$SESSION_DIR.tmp"; else git clone -q "$REPO_URL" "$SESSION_DIR.tmp"; fi
 mv "$SESSION_DIR.tmp" "$SESSION_DIR"`
 	return corev1.Container{
-		Name: "session-clone-" + s.Name, Image: image, ImagePullPolicy: inferImagePullPolicy(image),
+		Name: sessionCloneInitName(s.Name), Image: image, ImagePullPolicy: inferImagePullPolicy(image),
 		Command: []string{"sh", "-c", script}, Env: env, SecurityContext: defaultSecurityContext(),
 		VolumeMounts: []corev1.VolumeMount{{Name: WorkspaceVolumeName, MountPath: workspaceDir}},
 	}
+}
+
+// sessionCloneInitName is the name of the repo-clone init container of an
+// orchestrator pod. It carries the session name, bounded to the 63-character
+// DNS label limit with a deterministic hash suffix so two long session names
+// stay distinct (the same derivation as the server uses for session names).
+func sessionCloneInitName(sessionName string) string {
+	return namesutil.Bounded("session-clone-" + sessionName)
 }
 
 // buildClearStaleLocksInit removes stale git locks left on the persistent
@@ -487,6 +641,7 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 
 	env := []corev1.EnvVar{
 		{Name: "HOME", Value: OrchestratorHomeDir}, {Name: "KUBEADP_SANDBOX_HOME", Value: OrchestratorHomeDir},
+		{Name: "KUBEADP_AGENT_NAME", Value: agent.Name},
 		{Name: "CLAUDE_DEFAULT_SESSION", Value: "0"},
 		{Name: "AGENT_ORCHESTRATE_CONFIG", Value: path.Join(OrchestratorConfigMountDir, OrchestratorConfigKey)},
 		{Name: "AGENT_ORCHESTRATE_LISTEN", Value: fmt.Sprintf("0.0.0.0:%d", port)},
@@ -506,9 +661,6 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 		if sv.ClaudeSessionArgs != "" {
 			env = append(env, corev1.EnvVar{Name: "CLAUDE_SESSION_ARGS", Value: sv.ClaudeSessionArgs})
 		}
-		if sv.LegacySessionPrefix != "" {
-			env = append(env, corev1.EnvVar{Name: "CLAUDE_LEGACY_SESSION_PREFIX", Value: sv.LegacySessionPrefix})
-		}
 	}
 	main.Env = setEnv(main.Env, env...)
 	main.VolumeMounts = append(main.VolumeMounts,
@@ -522,15 +674,7 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 		main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{Name: instructionsVolume, MountPath: InstructionsMountPath, ReadOnly: true})
 	}
 
-	if o.WebTerminal != nil && o.WebTerminal.Enabled {
-		wp := webTerminalPort(o)
-		if len(main.Command) > 2 {
-			main.Command[2] = fmt.Sprintf("ttyd -W -p %d bash >/dev/null 2>&1 & %s", wp, main.Command[2])
-		}
-		main.Ports = append(main.Ports, corev1.ContainerPort{Name: "web", ContainerPort: wp, Protocol: corev1.ProtocolTCP})
-	}
-
-	// Init containers: stale locks first, session clones last (after repo-sync and kubeadp-init).
+	// Init containers: stale locks first, session clones last (after repo-sync).
 	// When sessions.apply is active, bare sessions are managed live via API and must not alter
 	// the Deployment pod template (which would roll the orchestrator pod).
 	liveApply := AgentHasFeature(agent, kubeadp.FeatureSessionsApply)
@@ -586,10 +730,6 @@ func orchestratorServiceExtras(svc *corev1.Service, agent *kubeadpv1alpha1.Agent
 		for k, v := range o.A2A.Labels {
 			svc.Labels[k] = v
 		}
-	}
-	if o.WebTerminal != nil && o.WebTerminal.Enabled {
-		wp := webTerminalPort(o)
-		svc.Spec.Ports = append(svc.Spec.Ports, corev1.ServicePort{Name: "web", Port: wp, TargetPort: intstr.FromInt32(wp), Protocol: corev1.ProtocolTCP})
 	}
 }
 

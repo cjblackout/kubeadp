@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Breadcrumbs, { BreadcrumbItem } from './Breadcrumbs';
-import CollapsibleSection from './CollapsibleSection';
+import ConfirmDialog from './ConfirmDialog';
+import CollapsibleSection, { SectionBadge } from './CollapsibleSection';
 
 export interface FormSectionConfig {
   id: string;
@@ -9,8 +10,83 @@ export interface FormSectionConfig {
   hasError?: boolean;
   badge?: React.ReactNode;
   hidden?: boolean;
+  /**
+   * Heading of the card that holds this optional section. Sections without a
+   * group are the ones everybody fills in: they stand first and stay open.
+   */
+  group?: string;
+  /** How many values of an optional section are set, see `countSet`. */
+  setCount?: number;
+  /** Open on the first visit; by default only the first section is. */
+  defaultOpen?: boolean;
+  /** The few fields that nearly everybody sets. */
+  render: () => React.ReactNode;
+  /** Everything else of the section, in a closed part named Advanced. */
+  advanced?: AdvancedPartConfig;
+}
+
+export interface AdvancedPartConfig {
+  /** How many of its fields have a value, see `countSet`. */
+  setCount: number;
+  hasError?: boolean;
   render: () => React.ReactNode;
 }
+
+/** A field that has to be filled in or corrected before the form can be sent. */
+export interface OpenField {
+  /** Element id of its control. */
+  id: string;
+  label: string;
+}
+
+/** The open fields of a form from its errors, in the order of `fields`. */
+export function openFields(errors: Record<string, string>, fields: Record<string, [string, string]>): OpenField[] {
+  return Object.entries(fields)
+    .filter(([key]) => errors[key])
+    .map(([, [id, label]]) => ({ id, label }));
+}
+
+/** Number of values that are set; blank text, empty lists and empty objects are not. */
+export function countSet(...values: unknown[]): number {
+  return values.filter((value) => {
+    if (value === undefined || value === null || value === false) return false;
+    if (typeof value === 'string') return value.trim() !== '';
+    if (Array.isArray(value)) return value.length > 0;
+    if (typeof value === 'object') return Object.values(value).some((v) => countSet(v) > 0);
+    return true;
+  }).length;
+}
+
+/** The Advanced part of a form section or of an entry in a list. */
+export function AdvancedPart({
+  id,
+  persistKey,
+  setCount,
+  hasError,
+  children,
+}: {
+  id: string;
+  persistKey?: string;
+  setCount: number;
+  hasError?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <CollapsibleSection
+      id={id}
+      persistKey={persistKey}
+      level="subsection"
+      title="Advanced"
+      hasError={hasError}
+      badge={setCount > 0 ? <SectionBadge>{setCount} Set</SectionBadge> : undefined}
+    >
+      {children}
+    </CollapsibleSection>
+  );
+}
+
+const sectionHasError = (section: FormSectionConfig): boolean =>
+  !!section.hasError || !!section.advanced?.hasError;
 
 export interface FormShellProps {
   /** Resource kind identifier used to persist section collapse state per kind. */
@@ -20,7 +96,6 @@ export interface FormShellProps {
   subtitle?: string;
   breadcrumbs?: BreadcrumbItem[];
   headerActions?: React.ReactNode;
-  banner?: React.ReactNode;
   sections: FormSectionConfig[];
   onSubmit: (e: React.FormEvent) => void;
   onCancel: () => void;
@@ -33,6 +108,10 @@ export interface FormShellProps {
   changes?: string[];
   /** Validation summary items shown above the action bar when present. */
   validationSummary?: string[];
+  /** Fields that keep the form from being sent; named beside the submit button. */
+  open?: OpenField[];
+  /** What the form will do, beside the submit button once nothing is open. */
+  summary?: React.ReactNode;
   formError?: string | null;
   noValidate?: boolean;
   /** Compact mode omits the wide-screen sidebar navigator (for drawers/dialogs). */
@@ -94,7 +173,6 @@ export default function FormShell({
   subtitle,
   breadcrumbs,
   headerActions,
-  banner,
   sections,
   onSubmit,
   onCancel,
@@ -105,26 +183,39 @@ export default function FormShell({
   isDirty = false,
   changes = [],
   validationSummary = [],
+  open = [],
+  summary,
   formError = null,
   noValidate = true,
   compact = false,
   className = '',
 }: FormShellProps) {
-  const visibleSections = useMemo(
-    () => sections.filter((s) => !s.hidden),
-    [sections],
-  );
+  // The main sections first, then the optional ones by group.
+  const visibleSections = useMemo(() => {
+    const shown = sections.filter((s) => !s.hidden);
+    const groups = [undefined, ...new Set(shown.flatMap((s) => s.group ?? []))];
+    return groups.flatMap((g) => shown.filter((s) => s.group === g));
+  }, [sections]);
+  const groups = useMemo(() => {
+    const out: { name?: string; sections: FormSectionConfig[] }[] = [];
+    for (const s of visibleSections) {
+      const last = out[out.length - 1];
+      if (last && last.name === s.group) last.sections.push(s);
+      else out.push({ name: s.group, sections: [s] });
+    }
+    return out;
+  }, [visibleSections]);
 
   const [openMap, setOpenMap] = useState<Record<string, boolean>>(() => {
     const saved = loadSectionState(kind);
     const initial: Record<string, boolean> = {};
     visibleSections.forEach((sec, idx) => {
-      if (sec.hasError) {
+      if (sectionHasError(sec)) {
         initial[sec.id] = true;
       } else if (saved && typeof saved[sec.id] === 'boolean') {
         initial[sec.id] = saved[sec.id];
       } else {
-        initial[sec.id] = idx === 0;
+        initial[sec.id] = sec.defaultOpen ?? (sec.group === undefined && idx === 0);
       }
     });
     return initial;
@@ -134,6 +225,17 @@ export default function FormShell({
     () => visibleSections[0]?.id ?? '',
   );
   const [showChanges, setShowChanges] = useState(false);
+  // Any input of a create form counts, also in fields its isDirty does not know.
+  const [touched, setTouched] = useState(false);
+  const [openDraft, setOpenDraft] = useState('');
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const summaryRef = useRef<HTMLDivElement | null>(null);
+  const hasSummary = validationSummary.length > 0;
+
+  // In a dialog the summary appears after a refused submit, possibly out of view.
+  useEffect(() => {
+    if (compact && hasSummary) summaryRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [compact, hasSummary]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const suppressSpyRef = useRef(false);
   const suppressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -308,7 +410,7 @@ export default function FormShell({
 
   // Auto-expand any section that acquires a validation error
   useEffect(() => {
-    const errorIds = visibleSections.filter((s) => s.hasError).map((s) => s.id);
+    const errorIds = visibleSections.filter(sectionHasError).map((s) => s.id);
     if (errorIds.length === 0) return;
     setOpenMap((prev) => {
       let changed = false;
@@ -343,10 +445,9 @@ export default function FormShell({
     setOpenMap((prev) => ({ ...prev, [id]: nextOpen }));
   }, []);
 
-  const allExpanded = useMemo(
-    () => visibleSections.length > 0 && visibleSections.every((s) => !!openMap[s.id]),
-    [visibleSections, openMap],
-  );
+  const isFixed = (sec: FormSectionConfig) => !sec.group;
+  const collapsible = visibleSections.filter((s) => !isFixed(s));
+  const allExpanded = collapsible.length > 0 && collapsible.every((s) => !!openMap[s.id]);
 
   const handleToggleAll = useCallback(() => {
     const target = !allExpanded;
@@ -356,6 +457,30 @@ export default function FormShell({
     }
     setOpenMap(next);
   }, [allExpanded, visibleSections]);
+
+  const goToField = (id: string) => {
+    const el = document.getElementById(id);
+    const section = el?.closest('section[data-collapsible-level="section"]');
+    if (section?.id) setSectionOpen(section.id, true);
+    setTimeout(() => {
+      el?.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+      el?.focus({ preventScroll: true });
+    }, 0);
+  };
+
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    // An entry that is still being typed would be lost: it has to be added or cancelled first.
+    const draft = e.currentTarget.querySelector<HTMLElement>('[data-open-draft]');
+    setOpenDraft(draft?.dataset.openDraft ?? '');
+    if (draft) {
+      e.preventDefault();
+      draft.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+      draft.focus({ preventScroll: true });
+      return;
+    }
+    onSubmit(e);
+    if (open.length > 0) goToField(open[0].id);
+  };
 
   const handleNavClick = useCallback((id: string) => {
     setActiveSectionId(id);
@@ -395,19 +520,19 @@ export default function FormShell({
 
       <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
         <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900 dark:text-stone-100 tracking-tight">
+          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">
             {title}
           </h2>
           {subtitle && (
-            <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">{subtitle}</p>
+            <p className="mt-1 text-sm text-stone-500">{subtitle}</p>
           )}
         </div>
         <div className="flex items-center gap-2">
-          {visibleSections.length > 1 && (
+          {collapsible.length > 1 && (
             <button
               type="button"
               onClick={handleToggleAll}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 bg-white text-stone-600 hover:bg-stone-50 transition-colors"
             >
               {allExpanded ? 'Collapse All' : 'Expand All'}
             </button>
@@ -416,60 +541,101 @@ export default function FormShell({
         </div>
       </div>
 
-      {banner && <div className="mb-5">{banner}</div>}
-
-      <form onSubmit={onSubmit} noValidate={noValidate}>
+      <form onSubmit={handleSubmit} noValidate={noValidate} onChange={() => setTouched(true)}
+        onClick={() => openDraft && setOpenDraft('')}>
         <div className={showNav ? 'lg:grid lg:grid-cols-[220px_1fr] lg:gap-6 items-start' : ''}>
           {showNav && (
             <nav
               aria-label={mode === 'edit' ? 'Settings sections' : 'Form sections'}
-              className="hidden lg:block sticky top-6 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800/60 p-2 space-y-0.5"
+              className="hidden lg:block sticky top-6 rounded-xl border border-stone-200 bg-white p-2"
             >
-              {visibleSections.map((sec) => {
-                const isActive = activeSectionId === sec.id;
-                return (
-                  <button
-                    key={sec.id}
-                    type="button"
-                    aria-current={isActive ? 'location' : undefined}
-                    onClick={() => handleNavClick(sec.id)}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-lg text-left transition-colors ${
-                      isActive
-                        ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300'
-                        : 'text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800'
-                    }`}
-                  >
-                    <span className="truncate">{sec.title}</span>
-                    {sec.hasError && (
-                      <span
-                        className="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0"
-                        aria-label="Section has errors"
-                      />
-                    )}
-                  </button>
-                );
-              })}
+              {groups.map((group) => (
+                <div key={group.name ?? ''} className="space-y-0.5">
+                  {group.name && (
+                    <p className="px-3 pt-3 pb-1 text-[11px] font-medium text-stone-500">{group.name}</p>
+                  )}
+                  {group.sections.map((sec) => {
+                    const isActive = activeSectionId === sec.id;
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        aria-current={isActive ? 'location' : undefined}
+                        onClick={() => handleNavClick(sec.id)}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-lg text-left transition-colors ${
+                          isActive
+                            ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300'
+                            : 'text-stone-600 hover:bg-stone-50'
+                        }`}
+                      >
+                        <span className="truncate">{sec.title}</span>
+                        {!sectionHasError(sec) && !!sec.setCount && (
+                          <span className="text-[11px] tabular-nums text-stone-500">{sec.setCount}</span>
+                        )}
+                        {sectionHasError(sec) && (
+                          <span
+                            className="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0"
+                            aria-label="Section has errors"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </nav>
           )}
 
           <div className="space-y-4 min-w-0">
-            {visibleSections.map((sec) => (
-              <CollapsibleSection
-                key={sec.id}
-                id={sec.id}
-                title={sec.title}
-                description={sec.description}
-                open={!!openMap[sec.id]}
-                onOpenChange={(next) => {
-                  setSectionOpen(sec.id, next);
-                  if (next) setActiveSectionId(sec.id);
-                }}
-                hasError={sec.hasError}
-                badge={sec.badge}
+            {groups.map((group) => {
+              const items = group.sections.map((sec) => (
+                <CollapsibleSection
+                  key={sec.id}
+                  id={sec.id}
+                  title={sec.title}
+                  description={sec.description}
+                  open={!!openMap[sec.id]}
+                  onOpenChange={(next) => {
+                    setSectionOpen(sec.id, next);
+                    if (next) setActiveSectionId(sec.id);
+                  }}
+                  hasError={sectionHasError(sec)}
+                  badge={sec.badge ?? (sec.setCount ? <SectionBadge>{sec.setCount} Set</SectionBadge> : undefined)}
+                  fixed={isFixed(sec)}
+                  flat={!!sec.group}
+                >
+                  {sec.render()}
+                  {sec.advanced && (
+                    <AdvancedPart
+                      id={`${sec.id}-advanced`}
+                      persistKey={`${kind}:${sec.id}-advanced`}
+                      setCount={sec.advanced.setCount}
+                      hasError={sec.advanced.hasError}
+                    >
+                      {sec.advanced.render()}
+                    </AdvancedPart>
+                  )}
+                </CollapsibleSection>
+              ));
+              if (!group.name) return <React.Fragment key="">{items}</React.Fragment>;
+              return (
+                <div key={group.name} role="group" aria-label={group.name}>
+                  <p className="mb-2 mt-6 px-1 text-[13px] font-medium text-stone-500">{group.name}</p>
+                  <div className="rounded-xl border border-stone-200 bg-white overflow-hidden divide-y divide-stone-100">
+                    {items}
+                  </div>
+                </div>
+              );
+            })}
+
+            {openDraft && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-300"
               >
-                {sec.render()}
-              </CollapsibleSection>
-            ))}
+                The {openDraft} is not added yet. Add or cancel it first.
+              </div>
+            )}
 
             {formError && (
               <div
@@ -480,8 +646,9 @@ export default function FormShell({
               </div>
             )}
 
-            {validationSummary.length > 0 && (
+            {validationSummary.length > 0 && open.length === 0 && (
               <div
+                ref={summaryRef}
                 role="alert"
                 className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-xs text-red-700 dark:text-red-300"
               >
@@ -495,18 +662,18 @@ export default function FormShell({
             )}
 
             {/* Sticky action bar */}
-            <div className="sticky bottom-0 z-10 rounded-xl border border-stone-200 dark:border-stone-700 bg-white/95 dark:bg-stone-900/95 backdrop-blur px-4 py-3 shadow-card">
+            <div className="sticky bottom-0 z-10 rounded-xl border border-stone-200 bg-white/95 backdrop-blur px-4 py-3 shadow-card">
               {mode === 'edit' && showChanges && changes.length > 0 && (
                 <div
                   data-testid={`${kind}-edit-changes-summary`}
-                  className="mb-3 pb-3 border-b border-stone-100 dark:border-stone-800"
+                  className="mb-3 pb-3 border-b border-stone-100"
                 >
-                  <p className="text-xs font-display font-semibold text-stone-700 dark:text-stone-200 mb-1.5">
+                  <p className="text-xs font-display font-semibold text-stone-700 mb-1.5">
                     Pending Changes ({changes.length})
                   </p>
-                  <ul className="text-xs text-stone-600 dark:text-stone-300 space-y-1 max-h-40 overflow-y-auto">
+                  <ul className="text-xs text-stone-600 space-y-1 max-h-40 overflow-y-auto">
                     {changes.map((c) => (
-                      <li key={c} className="font-mono text-[11px]">
+                      <li key={c} className="break-words">
                         • {c}
                       </li>
                     ))}
@@ -515,8 +682,27 @@ export default function FormShell({
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3 text-xs text-stone-500 dark:text-stone-400">
-                  {isDirty && (
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500">
+                  {open.length > 0 ? (
+                    <p data-testid="form-open-fields">
+                      To complete:{' '}
+                      {open.map((f, i) => (
+                        <React.Fragment key={f.id}>
+                          {i > 0 && ', '}
+                          <button
+                            type="button"
+                            onClick={() => goToField(f.id)}
+                            className="font-medium text-stone-700 underline decoration-stone-300 underline-offset-2 hover:decoration-stone-700"
+                          >
+                            {f.label}
+                          </button>
+                        </React.Fragment>
+                      ))}
+                    </p>
+                  ) : (
+                    summary && <p className="truncate text-stone-600" data-testid="form-summary">{summary}</p>
+                  )}
+                  {mode === 'edit' && isDirty && (
                     <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
                       <span className="w-2 h-2 rounded-full bg-amber-500" />
                       Unsaved changes
@@ -536,16 +722,16 @@ export default function FormShell({
                 <div className="flex items-center gap-2 ml-auto">
                   <button
                     type="button"
-                    onClick={onCancel}
+                    onClick={() => (isDirty || (mode === 'create' && touched) ? setConfirmDiscard(true) : onCancel())}
                     disabled={isSubmitting}
-                    className="px-4 py-2 text-sm font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-700 disabled:opacity-50 transition-colors"
+                    className="px-4 py-2 text-sm font-medium rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 disabled:opacity-50 transition-colors"
                   >
                     {cancelLabel}
                   </button>
                   <button
                     type="submit"
                     disabled={isSubmitting || submitDisabled}
-                    className="px-4 py-2 text-sm font-medium rounded-lg bg-primary-500 text-white hover:bg-primary-600 disabled:opacity-50 transition-colors shadow-sm"
+                    className="px-4 py-2 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50 transition-colors shadow-sm"
                   >
                     {isSubmitting ? 'Saving...' : effectiveSubmitLabel}
                   </button>
@@ -555,6 +741,19 @@ export default function FormShell({
           </div>
         </div>
       </form>
+      <ConfirmDialog
+        open={confirmDiscard}
+        title="Discard Changes"
+        message="The changes in this form are lost."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        variant="danger"
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          onCancel();
+        }}
+        onCancel={() => setConfirmDiscard(false)}
+      />
     </div>
   );
 }

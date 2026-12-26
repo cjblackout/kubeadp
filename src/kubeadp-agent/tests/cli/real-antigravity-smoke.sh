@@ -170,7 +170,7 @@ ar() {
   local verb="$1"; shift
   case "$verb" in
     quota) "$AGENT_RUN" --remote "$URL" quota show "$@" ;;
-    init|projects|info|models|repair|gc|auth|remote-control|jobset)
+    init|projects|info|models|repair|gc|auth|jobset)
       "$AGENT_RUN" --remote "$URL" worker "$verb" "$@" ;;
     *) "$AGENT_RUN" --remote "$URL" job "$verb" "$@" ;;
   esac

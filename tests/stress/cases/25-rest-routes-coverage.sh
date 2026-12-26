@@ -1,29 +1,8 @@
 #!/usr/bin/env bash
 # Area X: REST route group coverage (allowed + denied callers for routes not otherwise covered).
 
-# POST /api/v1/namespaces/{namespace}/a2a/tokens/renew (mesh-audience TokenReview)
-case_rest_cov_01_a2a_tokens_renew() {
-  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local path="/api/v1/namespaces/${STRESS_NS}/a2a/tokens/renew"
-  local valid_body='{"kind":"job","name":"stress-job-simple"}'
-
-  rest_call none POST "$path" "$valid_body"
-  assert_http_status "401" "a2a tokens renew unauth returns 401" || return 1
-
-  # Handler validates body before TokenReview: empty body returns 400
-  rest_call no-perm POST "$path" '{}'
-  assert_http_status "400" "a2a tokens renew invalid body returns 400" || return 1
-
-  # Valid body with non-mesh SA token is rejected by mesh-audience TokenReview (401/403)
-  rest_call no-perm POST "$path" "$valid_body"
-  assert_http_in "401 403" "a2a tokens renew non-mesh no-perm rejected" || return 1
-
-  rest_call admin POST "$path" "$valid_body"
-  assert_http_in "401 403" "a2a tokens renew non-mesh admin rejected" || return 1
-}
-
 # GET /api/v1/schemas/{kind} (cluster-scoped agents:list)
-case_rest_cov_02_schemas() {
+case_rest_cov_01_schemas() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   local sa_name="stress-sa-schemas-$$"
   local cr_name="stress-cr-schemas-$$"
@@ -77,87 +56,91 @@ EOF
   assert_http_status "404" "schemas/NonExistentKind returns 404" || return 1
 }
 
-# ServiceAccounts REST CRUD: GET/POST /serviceaccounts, GET/DELETE /serviceaccounts/{name}
-case_rest_cov_03_serviceaccounts_crud() {
+# Access endpoints: GET /access/roles, GET /access/discovery, and removed /serviceaccounts
+case_rest_cov_03_access_endpoints() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local sa_name="stress-sa-cov-$$"
-  local caller_sa="stress-sa-sacrud-$$"
-  local role_name="stress-role-sacrud-$$"
-  local base="/api/v1/namespaces/${STRESS_NS}/serviceaccounts"
-  cleanup_init
-  trap cleanup_run RETURN
-  cleanup_k8s serviceaccount "$sa_name" "$STRESS_NS"
-  cleanup_k8s rolebinding "$role_name" "$STRESS_NS"
-  cleanup_k8s role "$role_name" "$STRESS_NS"
-  cleanup_k8s serviceaccount "$caller_sa" "$STRESS_NS"
+  local roles_path="/api/v1/namespaces/${STRESS_NS}/access/roles"
+  local disc_path="/api/v1/namespaces/${STRESS_NS}/access/discovery"
 
-  kctl -n "$STRESS_NS" create serviceaccount "$caller_sa" >/dev/null
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: ${role_name}
-  namespace: ${STRESS_NS}
-rules:
-  - apiGroups: ["", "kubeadp.io"]
-    resources: ["serviceaccounts"]
-    verbs: ["get", "list", "create", "delete"]
-  - apiGroups: ["kubeadp.io"]
-    resources: ["agents", "agenttemplates"]
-    verbs: ["list"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: ${role_name}
-  namespace: ${STRESS_NS}
-subjects:
-  - kind: ServiceAccount
-    name: ${caller_sa}
-    namespace: ${STRESS_NS}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: ${role_name}
-EOF
-  ROLE_TOKENS[sa_admin]="$(kctl -n "$STRESS_NS" create token "$caller_sa" --duration=10m)"
-  cleanup_register "unset 'ROLE_TOKENS[sa_admin]'"
+  rest_call none GET "$roles_path"
+  assert_http_status "401" "access roles unauth returns 401" || return 1
 
-  rest_call none GET "$base"
-  assert_http_status "401" "list serviceaccounts unauth returns 401" || return 1
+  rest_call no-perm GET "$roles_path"
+  assert_http_status "403" "access roles no-perm returns 403" || return 1
 
-  rest_call no-perm GET "$base"
-  assert_http_status "403" "list serviceaccounts no-perm returns 403" || return 1
+  rest_call admin GET "$roles_path"
+  assert_http_status "200" "access roles admin returns 200" || return 1
 
-  rest_call sa_admin GET "$base"
-  assert_http_status "200" "list serviceaccounts authorized returns 200" || return 1
+  rest_call none GET "$disc_path"
+  assert_http_status "401" "access discovery unauth returns 401" || return 1
 
-  rest_call no-perm POST "$base" "{\"name\":\"${sa_name}\"}"
-  assert_http_status "403" "create serviceaccount no-perm returns 403" || return 1
+  rest_call no-perm GET "$disc_path"
+  assert_http_status "403" "access discovery no-perm returns 403" || return 1
 
-  rest_call viewer POST "$base" "{\"name\":\"${sa_name}\"}"
-  assert_http_status "403" "create serviceaccount viewer returns 403" || return 1
+  rest_call admin GET "$disc_path"
+  assert_http_status "200" "access discovery admin returns 200" || return 1
 
-  rest_call sa_admin POST "$base" "{\"name\":\"${sa_name}\"}"
-  assert_http_in "200 201" "create serviceaccount authorized succeeds" || return 1
-
-  rest_call no-perm GET "${base}/${sa_name}"
-  assert_http_status "403" "get serviceaccount no-perm returns 403" || return 1
-
-  rest_call sa_admin GET "${base}/${sa_name}"
-  assert_http_status "200" "get serviceaccount authorized returns 200" || return 1
-
-  rest_call viewer DELETE "${base}/${sa_name}"
-  assert_http_status "403" "delete serviceaccount viewer returns 403" || return 1
-
-  rest_call sa_admin DELETE "${base}/${sa_name}"
-  assert_http_in "200 204" "delete serviceaccount authorized succeeds" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/serviceaccounts"
+  assert_http_in "403 404" "removed serviceaccounts endpoint is unavailable" || return 1
 }
 
 # GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches (projects:get)
+# Uses a Project of the suite that has a repository and a ready worker: expects
+# exactly 200 with branches for the project's repository and exactly 404 for an
+# unknown repository.
 case_rest_cov_04_project_repo_branches() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local path="/api/v1/namespaces/${STRESS_NS}/projects/default/repos/workspace/branches"
+  cleanup_init
+  trap cleanup_run RETURN
+
+  local proj="stress-br-proj" repo="stress-br-repo" agent="stress-br-agent" pod
+
+  ensure_team "stress-agents"
+  # A dedicated Project (with one repository) and a dedicated ready worker
+  # attached to it, so the endpoint's project/repo/ready-agent checks all pass.
+  {
+    cat <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: ${proj}
+  namespace: ${STRESS_NS}
+spec:
+  displayName: ${proj}
+  repos:
+  - name: ${repo}
+    git:
+      repository: https://github.com/octocat/Hello-World.git
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${agent}
+  namespace: ${STRESS_NS}
+spec:
+  projects:
+  - name: ${proj}
+  teamRef:
+    name: stress-agents
+  workspaceDir: /workspace
+  engine: opencode
+  config: $(mock_config)
+  maxConcurrentJobs: 2
+EOF
+  } | kctl -n "$STRESS_NS" apply -f - >/dev/null
+  cleanup_k8s agents.kubeadp.io "$agent" "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io "$proj" "$STRESS_NS"
+  wait_agent_ready "$agent" 120 || return 1
+
+  pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=${agent}" -o jsonpath='{.items[0].metadata.name}')"
+  [[ -n "$pod" ]] || {
+    fail_case "no pod found for agent ${agent}"
+    return 1
+  }
+  # A branch of its own in the checkout proves that the list is the one of the worker.
+  kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- git -C "/workspace/projects/${repo}" branch feature-x >/dev/null || return 1
+
+  local path="/api/v1/namespaces/${STRESS_NS}/projects/${proj}/repos/${repo}/branches"
 
   rest_call none GET "$path"
   assert_http_status "401" "project repo branches unauth returns 401" || return 1
@@ -166,7 +149,12 @@ case_rest_cov_04_project_repo_branches() {
   assert_http_status "403" "project repo branches no-perm returns 403" || return 1
 
   rest_call admin GET "$path"
-  assert_http_in "200 404 502" "project repo branches admin authorized" || return 1
+  assert_http_status "200" "project repo branches admin authorized returns 200" || return 1
+  assert_jq "$REST_BODY" '.branches | type == "array" and length >= 1' "project repo branches lists the repository branches" || return 1
+  assert_jq "$REST_BODY" '.branches | index("feature-x") != null' "project repo branches includes the seeded branch" || return 1
+
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/projects/${proj}/repos/nope/branches"
+  assert_http_status "404" "project repo branches unknown repository returns 404" || return 1
 }
 
 # Worker maintenance and repair endpoints (worker/gc, worker/init, worker/jobs/repair)

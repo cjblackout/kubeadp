@@ -4,15 +4,21 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/server/types"
@@ -158,6 +164,56 @@ func TestConfigHandler_Update(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConfigHandlerUpdateK8sErrorMapping(t *testing.T) {
+	cfg := &kubeadpv1alpha1.KubeadpConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
+		Spec:       kubeadpv1alpha1.KubeadpConfigSpec{},
+	}
+	body := `{"spec":{"cleanup":{"ttlSecondsAfterFinished":7200}}}`
+
+	t.Run("forbidden read answers 403", func(t *testing.T) {
+		k8sClient := fake.NewClientBuilder().
+			WithScheme(newTestScheme()).
+			WithRuntimeObjects(cfg).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+					return apierrors.NewForbidden(schema.GroupResource{Resource: "kubeadpconfigs"}, "cluster", errors.New("denied"))
+				},
+			}).
+			Build()
+		handler := NewConfigHandler(k8sClient)
+
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPut, "/api/v1/config", bytes.NewBufferString(body))
+		handler.Update(w, r)
+
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403, got %d: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("conflicting update answers 409", func(t *testing.T) {
+		k8sClient := fake.NewClientBuilder().
+			WithScheme(newTestScheme()).
+			WithRuntimeObjects(cfg).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
+					return apierrors.NewConflict(schema.GroupResource{Resource: "kubeadpconfigs"}, "cluster", errors.New("resource version mismatch"))
+				},
+			}).
+			Build()
+		handler := NewConfigHandler(k8sClient)
+
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPut, "/api/v1/config", bytes.NewBufferString(body))
+		handler.Update(w, r)
+
+		if w.Code != http.StatusConflict {
+			t.Fatalf("expected 409, got %d: %s", w.Code, w.Body.String())
+		}
+	})
 }
 
 // int32Ptr returns a pointer to an int32 value.

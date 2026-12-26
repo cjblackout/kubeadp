@@ -2,7 +2,7 @@
 
 A CronJob schedules child Jobs from its ``jobTemplate``. The REST handler
 (``internal/server/handlers/cronjob_handler.go``) validates the schedule, the
-concurrency policy and the agentRef/templateRef; the controller
+concurrency policy and the agentRef; the controller
 (``internal/controller/cronjob_controller.go``) creates a labeled child Job on
 schedule and on manual trigger. The manual-trigger path (the annotation set by
 ``POST .../trigger``) shares its gates with the scheduled path: it is skipped
@@ -23,6 +23,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
+from truth import DEFAULT_MODEL, DEFAULT_PROJECT
 from lib.wait import poll_until
 
 CRON_LABEL = "kubeadp.io/cronjob"
@@ -75,7 +76,7 @@ def _wait_children(ctx, name: str, want: int, timeout_s: Optional[float] = None)
     try:
         poll_until(_check, timeout=timeout_s, interval=2.0, desc=f"cronjob {name} children={want}")
     except TimeoutError:
-        pass
+        return last[0]
     return last[0]
 
 
@@ -94,13 +95,14 @@ def _wait_total(ctx, name: str, want: int, timeout_s: Optional[float] = None) ->
     try:
         poll_until(_check, timeout=timeout_s, interval=2.0, desc=f"cronjob {name} totalExecutions={want}")
     except TimeoutError:
-        pass
+        return last[0]
     return last[0]
 
 
 def _mk(ctx, name: str, **over) -> None:
     body = {"name": name, "schedule": "*/5 * * * *",
-            "agentRef": {"name": AGENT}, "description": DESCRIPTION}
+            "agentRef": {"name": AGENT}, "project": DEFAULT_PROJECT, "model": DEFAULT_MODEL,
+            "description": DESCRIPTION}
     body.update(over)
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace, {"engine": "opencode"})
     code, _ = ctx.env.rest.post_json(_base(ctx), body)
@@ -132,12 +134,12 @@ def run_reject_invalid(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace, {"engine": "opencode"})
     code, _ = ctx.env.rest.post_json(_base(ctx),
                                      {"name": "j8-bad-sched", "schedule": "99 * * * *",
-                                      "agentRef": {"name": AGENT}})
+                                      "agentRef": {"name": AGENT}, "project": DEFAULT_PROJECT})
     ctx.assert_eq("badsched.code", code, 400)
     code, _ = ctx.env.rest.post_json(_base(ctx),
                                      {"name": "j8-bad-policy", "schedule": "* * * * *",
                                       "concurrencyPolicy": "Never",
-                                      "agentRef": {"name": AGENT}})
+                                      "agentRef": {"name": AGENT}, "project": DEFAULT_PROJECT})
     ctx.assert_eq("badpolicy.code", code, 400)
     code, _ = ctx.env.rest.post_json(_base(ctx),
                                      {"name": "j8-no-ref", "schedule": "* * * * *"})
@@ -357,7 +359,7 @@ CASES = [
              run=run_create_valid),
     CaseSpec(case_id="J8-02", title="reject invalid schedule/policy/missing ref",
              journey="J8", description="an invalid schedule, an unknown concurrencyPolicy "
-             "or a missing agentRef/templateRef is 400 and no CRD is created.",
+             "or a missing agentRef is 400 and no CRD is created.",
              run=run_reject_invalid),
     CaseSpec(case_id="J8-03", title="two manual triggers create two child Jobs",
                journey="J8", description="with concurrencyPolicy Allow two back-to-back "

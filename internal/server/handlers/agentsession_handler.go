@@ -5,6 +5,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,9 +15,11 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -75,7 +78,11 @@ func (h *AgentSessionHandler) listSessions(w http.ResponseWriter, r *http.Reques
 
 	var filteredItems []kubeadpv1alpha1.AgentSession
 	for _, s := range sessionList.Items {
-		if !MatchesNameFilter(s.Name, filterOpts.Name) {
+		dn := s.Spec.DisplayName
+		if dn == "" {
+			dn = s.Labels["kubeadp.io/session-name"]
+		}
+		if !MatchesResourceNameFilter(s.Name, dn, filterOpts.Name) {
 			continue
 		}
 		filteredItems = append(filteredItems, s)
@@ -151,14 +158,26 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	var req types.CreateAgentSessionRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
 	}
 
-	if req.Name == "" || req.AgentName == "" {
-		writeError(w, http.StatusBadRequest, "Name and agentName are required", "")
+	if req.Name == "" && req.DisplayName == "" {
+		writeError(w, http.StatusBadRequest, "Name or displayName is required", "")
 		return
+	}
+	if req.AgentName == "" {
+		writeError(w, http.StatusBadRequest, "Missing agentName", "agentName is required")
+		return
+	}
+	if req.DisplayName != "" {
+		if err := validateDisplayName(req.DisplayName); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid displayName", err.Error())
+			return
+		}
 	}
 
 	var agent kubeadpv1alpha1.Agent
@@ -174,13 +193,38 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("Agent %q not found", req.AgentName), "")
 		return
 	}
-	if agent.Spec.Role != kubeadpv1alpha1.AgentRoleOrchestrator {
-		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("agent %s is a worker; sessions run on orchestrator agents", req.AgentName), "")
+	if !agent.HostsSessions() {
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("Agent %s does not host sessions", req.AgentName), "")
+		return
+	}
+	spec, err := buildSessionSpec(&req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+	if !resolveRequestedProject(ctx, k8sClient, w, &agent, namespace, spec.Project, "") {
+		return
+	}
+	if !requireModel(w, spec.Model) {
 		return
 	}
 
 	// The engine is always the Agent's resolved engine; it is not settable on
-	// a session. Any "engine" field in the request body is ignored.
+	// a session and is refused in the request body (strict decode).
+	// The object Name is either the explicit name or, when a display name is
+	// given and no name, derived from the display name once, here in the server.
+	// An explicitly named request keeps its name; a name is never silently
+	// changed when the intended object already exists (the Create below answers
+	// 409 with a clear message instead).
+	resourceName := req.Name
+	if resourceName == "" {
+		computed, err := computeResourceName(req.DisplayName, req.AgentName)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid displayName", err.Error())
+			return
+		}
+		resourceName = computed
+	}
 	const sessionNameLabelKey = "kubeadp.io/session-name"
 	var existingSessions kubeadpv1alpha1.AgentSessionList
 	if err := k8sClient.List(ctx, &existingSessions, client.InNamespace(namespace)); err != nil {
@@ -193,48 +237,32 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		s := &existingSessions.Items[i]
 		taken[s.Name] = true
 		if s.Spec.AgentRef.Name == req.AgentName {
-			dn := s.Labels[sessionNameLabelKey]
+			dn := s.Spec.DisplayName
+			if dn == "" {
+				dn = s.Labels[sessionNameLabelKey]
+			}
 			if dn == "" {
 				dn = s.Name
 			}
-			if dn == req.Name {
-				writeError(w, http.StatusConflict, "Session already exists", fmt.Sprintf("Session %q already exists on agent %q", req.Name, req.AgentName))
+			if req.Name == "" && dn == req.DisplayName {
+				writeError(w, http.StatusConflict, "Session already exists", fmt.Sprintf("Session %q already exists on agent %q", req.DisplayName, req.AgentName))
 				return
 			}
 		}
 	}
-
-	resourceName := req.Name
 	if taken[resourceName] {
-		candidate := fmt.Sprintf("%s-%s", req.AgentName, req.Name)
-		if !taken[candidate] {
-			resourceName = candidate
-		} else {
-			for n := 2; ; n++ {
-				numbered := fmt.Sprintf("%s-%d", candidate, n)
-				if !taken[numbered] {
-					resourceName = numbered
-					break
-				}
-			}
-		}
+		writeError(w, http.StatusConflict, "Session already exists", fmt.Sprintf("Session %q already exists", resourceName))
+		return
 	}
 
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      resourceName,
 			Namespace: namespace,
-			Labels: map[string]string{
-				sessionNameLabelKey: req.Name,
-			},
 		},
-		Spec: kubeadpv1alpha1.AgentSessionSpec{
-			AgentRef: kubeadpv1alpha1.LocalAgentReference{
-				Name: req.AgentName,
-			},
-			Sandbox: req.Sandbox,
-		},
+		Spec: *spec,
 	}
+	session.Spec.DisplayName = req.DisplayName
 
 	if err := k8sClient.Create(ctx, session); err != nil {
 		if apierrors.IsAlreadyExists(err) {
@@ -246,6 +274,138 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, h.toResponse(session))
+}
+
+// buildSessionSpec merges the short create fields into the optional complete
+// spec. A short field takes precedence over the same field in the spec; a
+// request that sets both to different values is refused.
+func buildSessionSpec(req *types.CreateAgentSessionRequest) (*kubeadpv1alpha1.AgentSessionSpec, error) {
+	spec := &kubeadpv1alpha1.AgentSessionSpec{}
+	if req.Spec != nil {
+		*spec = *req.Spec
+	}
+	conflict := func(short, field string) error {
+		return fmt.Errorf("%s conflicts with spec.%s", short, field)
+	}
+	if spec.AgentRef.Name != "" && spec.AgentRef.Name != req.AgentName {
+		return nil, conflict("agentName", "agentRef.name")
+	}
+	spec.AgentRef.Name = req.AgentName
+	if req.Project != "" {
+		if spec.Project != "" && spec.Project != req.Project {
+			return nil, conflict("project", "project")
+		}
+		spec.Project = req.Project
+	}
+	if req.Model != "" {
+		if spec.Model != "" && spec.Model != req.Model {
+			return nil, conflict("model", "model")
+		}
+		spec.Model = req.Model
+	}
+	if req.Sandbox != nil && spec.Sandbox != nil && *req.Sandbox != *spec.Sandbox {
+		return nil, conflict("sandbox", "sandbox")
+	}
+	if req.Sandbox != nil {
+		spec.Sandbox = req.Sandbox
+	}
+	if req.RepoURL != "" || req.RepoRef != "" {
+		if spec.Repo == nil {
+			spec.Repo = &kubeadpv1alpha1.SessionRepo{}
+		}
+		if req.RepoURL != "" {
+			if spec.Repo.URL != "" && spec.Repo.URL != req.RepoURL {
+				return nil, conflict("repoURL", "repo.url")
+			}
+			spec.Repo.URL = req.RepoURL
+		}
+		if req.RepoRef != "" {
+			if spec.Repo.Ref != "" && spec.Repo.Ref != req.RepoRef {
+				return nil, conflict("repoRef", "repo.ref")
+			}
+			spec.Repo.Ref = req.RepoRef
+		}
+	}
+	if req.InstructionsName != "" || req.InstructionsKey != "" {
+		if spec.Instructions == nil {
+			spec.Instructions = &corev1.ConfigMapKeySelector{}
+		}
+		if req.InstructionsName != "" {
+			if spec.Instructions.Name != "" && spec.Instructions.Name != req.InstructionsName {
+				return nil, conflict("instructionsName", "instructions.name")
+			}
+			spec.Instructions.Name = req.InstructionsName
+		}
+		if req.InstructionsKey != "" {
+			if spec.Instructions.Key != "" && spec.Instructions.Key != req.InstructionsKey {
+				return nil, conflict("instructionsKey", "instructions.key")
+			}
+			spec.Instructions.Key = req.InstructionsKey
+		}
+	}
+	if req.Access != nil {
+		normalized := normalizeAccessSpec(req.Access)
+		if spec.Access != nil && !accessSpecsEqual(spec.Access, normalized) {
+			return nil, conflict("access", "access")
+		}
+		spec.Access = normalized
+	} else if spec.Access != nil {
+		spec.Access = normalizeAccessSpec(spec.Access)
+	}
+	return spec, nil
+}
+
+// accessSpecsEqual reports whether two access specs are equal after
+// normalization (defaulted rules compare equal to their explicit form).
+func accessSpecsEqual(a, b *kubeadpv1alpha1.AccessSpec) bool {
+	an, bn := normalizeAccessSpec(a), normalizeAccessSpec(b)
+	aJSON, aErr := json.Marshal(an)
+	bJSON, bErr := json.Marshal(bn)
+	return aErr == nil && bErr == nil && string(aJSON) == string(bJSON)
+}
+
+// UpdateAccess updates an AgentSession's access configuration with optimistic concurrency control.
+func (h *AgentSessionHandler) UpdateAccess(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	ctx := r.Context()
+	k8sClient := h.getClient(r)
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req types.UpdateAccessRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+	if req.Generation == nil {
+		writeError(w, http.StatusBadRequest, "Missing generation", "The current generation is required to update access.")
+		return
+	}
+
+	var existing kubeadpv1alpha1.AgentSession
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
+			return err
+		}
+		if existing.Generation != *req.Generation {
+			return errGenerationConflict
+		}
+		existing.Spec.Access = normalizeAccessSpec(req.Access)
+		return k8sClient.Update(ctx, &existing)
+	})
+	if err != nil {
+		if errors.Is(err, errGenerationConflict) {
+			writeError(w, http.StatusConflict, "Conflict", "This session was modified by someone else. Reload and try again.")
+			return
+		}
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "Session not found", err.Error())
+			return
+		}
+		writeK8sError(w, "Failed to update session access", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h.toResponse(&existing))
 }
 
 // Delete deletes an AgentSession
@@ -382,8 +542,7 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 	if desiredSuspended != nil {
 		var cur kubeadpv1alpha1.AgentSession
 		if err := k8sClient.Get(ctx, clientKey(namespace, name), &cur); err == nil && cur.Spec.Suspended != *desiredSuspended {
-			cur.Spec.Suspended = *desiredSuspended
-			if err := k8sClient.Update(ctx, &cur); err != nil {
+			if err := updateField(ctx, k8sClient, &cur, func() { cur.Spec.Suspended = *desiredSuspended }); err != nil {
 				writeK8sError(w, "Failed to update session suspended state", err)
 				return
 			}
@@ -423,35 +582,94 @@ func clientKey(namespace, name string) client.ObjectKey {
 	return client.ObjectKey{Namespace: namespace, Name: name}
 }
 
+// Patch changes the fields of the AgentSession spec that the request names. The
+// agentRef is immutable (enforced by the CRD), so a patch that changes it is
+// refused by the API server.
+func (h *AgentSessionHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	session, ok := patchSpecValidated[kubeadpv1alpha1.AgentSession](w, r, h.getClient(r), "AgentSession", validateAgentSessionProject)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, h.toResponse(session))
+}
+
+// validateAgentSessionProject validates a session's project against its Agent,
+// like a create would, when the patch names a project.
+func validateAgentSessionProject(w http.ResponseWriter, r *http.Request, c client.Client, session *kubeadpv1alpha1.AgentSession) bool {
+	if session.Spec.Project == "" || session.Spec.AgentRef.Name == "" {
+		return true
+	}
+	var agent kubeadpv1alpha1.Agent
+	if err := c.Get(r.Context(), client.ObjectKey{Namespace: session.Namespace, Name: session.Spec.AgentRef.Name}, &agent); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("Agent %q not found", session.Spec.AgentRef.Name), "")
+			return false
+		}
+		writeK8sError(w, "Failed to get agent", err)
+		return false
+	}
+	return resolveRequestedProject(r.Context(), c, w, &agent, session.Namespace, session.Spec.Project, "")
+}
+
 func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.AgentSessionResponse {
 	var st *time.Time
 	if s.Status.StartTime != nil {
 		st = &s.Status.StartTime.Time
 	}
-	displayName := s.Labels["kubeadp.io/session-name"]
+	displayName := s.Spec.DisplayName
+	if displayName == "" {
+		displayName = s.Labels["kubeadp.io/session-name"]
+	}
 	if displayName == "" {
 		displayName = s.Name
 	}
+	var shareInfo *types.ShareStatusInfo
+	if s.Spec.Share != nil {
+		shareInfo = &types.ShareStatusInfo{
+			Enabled:    s.Spec.Share.Enabled,
+			ReadOnly:   s.Spec.Share.IsReadOnly(),
+			AllowedIPs: s.Spec.Share.AllowedIPs,
+		}
+		if s.Spec.Share.ExpiresAt != nil {
+			t := s.Spec.Share.ExpiresAt.Time
+			shareInfo.ExpiresAt = &t
+		}
+		if s.Status.Share != nil {
+			shareInfo.Active = s.Status.Share.Active
+			shareInfo.SecretName = s.Status.Share.SecretName
+			shareInfo.URL = s.Status.Share.URL
+		}
+	}
 	return types.AgentSessionResponse{
-		Name:             s.Name,
-		DisplayName:      displayName,
-		Namespace:        s.Namespace,
-		AgentName:        s.Spec.AgentRef.Name,
-		Engine:           s.Status.Engine,
-		Phase:            string(s.Status.Phase),
-		PID:              s.Status.PID,
-		StartTime:        st,
-		UptimeSecs:       s.Status.UptimeSecs,
-		RestartCount:     s.Status.RestartCount,
-		LastExitReason:   s.Status.LastExitReason,
-		LastHealthResult: s.Status.LastHealthResult,
-		Paused:           s.Status.Paused,
-		Controlled:       s.Status.Controlled,
-		EngineReady:      s.Status.EngineReady,
-		CreatedAt:        s.CreationTimestamp.Time,
-		Conditions:       conditionsToTypes(s.Status.Conditions),
-		ConfigHash:       s.Status.ConfigHash,
-		Spec:             specToResponse(s.Spec),
+		Name:              s.Name,
+		DisplayName:       displayName,
+		Namespace:         s.Namespace,
+		AgentName:         s.Spec.AgentRef.Name,
+		Engine:            s.Status.Engine,
+		Phase:             string(s.Status.Phase),
+		PID:               s.Status.PID,
+		StartTime:         st,
+		UptimeSecs:        s.Status.UptimeSecs,
+		RestartCount:      s.Status.RestartCount,
+		LastExitReason:    s.Status.LastExitReason,
+		LastHealthResult:  s.Status.LastHealthResult,
+		Paused:            s.Status.Paused,
+		Controlled:        s.Status.Controlled,
+		EngineReady:       s.Status.EngineReady,
+		CreatedAt:         s.CreationTimestamp.Time,
+		Conditions:        conditionsToTypes(s.Status.Conditions),
+		ConfigHash:        s.Status.ConfigHash,
+		ResourceVersion:   s.ResourceVersion,
+		Generation:        s.Generation,
+		Access:            s.Spec.Access,
+		AccessStatus:      s.Status.Access,
+		Credentials:       s.Spec.Credentials,
+		CredentialsStatus: s.Status.Credentials,
+		Share:             shareInfo,
+		RemoteControl:     s.Status.RemoteControl,
+		Spec:              specToResponse(s.Spec),
+		RawSpec:           &s.Spec,
+		Effective:         s.Status.Effective,
 	}
 }
 
@@ -474,6 +692,8 @@ func conditionsToTypes(in []metav1.Condition) []types.Condition {
 func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSpecResponse {
 	resp := &types.AgentSessionSpecResponse{
 		AgentRef:           spec.AgentRef.Name,
+		Project:            spec.Project,
+		Model:              spec.Model,
 		SessionID:          spec.SessionID,
 		RemoteName:         spec.RemoteName,
 		ClaudeArgs:         spec.ClaudeArgs,
@@ -495,7 +715,6 @@ func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSp
 		resp.InstructionsKey = spec.Instructions.Key
 	}
 	if g := spec.Grants; g != nil {
-		resp.GrantsServiceAccount = g.ServiceAccount
 		resp.GrantsROPaths = g.ROPaths
 		resp.GrantsRWPaths = g.RWPaths
 		resp.GrantsEnv = g.Env

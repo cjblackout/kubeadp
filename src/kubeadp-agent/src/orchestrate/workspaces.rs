@@ -1,5 +1,4 @@
 use crate::orchestrate::config::{warn_if_symlink_workdir, SessionConfig, SupervisorConfig};
-use crate::orchestrate::logging::log_event;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -14,7 +13,6 @@ pub struct EnvConfig {
     pub workspaces: Option<String>,
     pub workspace_root: Option<PathBuf>,
     pub remote_prefix: Option<String>,
-    pub legacy_session_prefix: Option<String>,
     pub default_session: Option<String>,
     pub default_session_id: Option<String>,
     pub session_args: Option<String>,
@@ -40,7 +38,6 @@ impl EnvConfig {
             workspaces: get_non_empty_env("CLAUDE_WORKSPACES"),
             workspace_root: get_non_empty_env("CLAUDE_WORKSPACE_ROOT").map(PathBuf::from),
             remote_prefix: get_non_empty_env("CLAUDE_REMOTE_PREFIX"),
-            legacy_session_prefix: get_non_empty_env("CLAUDE_LEGACY_SESSION_PREFIX"),
             default_session: get_non_empty_env("CLAUDE_DEFAULT_SESSION"),
             default_session_id: get_non_empty_env("CLAUDE_DEFAULT_SESSION_ID"),
             session_args: get_non_empty_env("CLAUDE_SESSION_ARGS"),
@@ -52,23 +49,6 @@ impl EnvConfig {
             sandbox: get_non_empty_env("CLAUDE_SANDBOX"),
         }
     }
-}
-
-/// Returns true if a legacy transcript or state file exists for `legacy_id`.
-fn legacy_session_exists(state_root: &Path, workdir: &Path, legacy_id: &str) -> bool {
-    if let Ok(home) = std::env::var("HOME") {
-        let encoded = workdir.to_string_lossy().replace('/', "-");
-        let transcript = PathBuf::from(&home)
-            .join(".claude")
-            .join("projects")
-            .join(encoded)
-            .join(format!("{legacy_id}.jsonl"));
-        if transcript.exists() {
-            return true;
-        }
-    }
-    let marker = state_root.join(format!("{legacy_id}.json"));
-    marker.exists()
 }
 
 /// Generates a stable UUIDv5 for a workspace session based on `kubeadp-<name>`.
@@ -117,13 +97,12 @@ pub fn discover_auto_workspaces(root: &Path) -> Vec<(String, PathBuf)> {
     let read_dir = match std::fs::read_dir(root) {
         Ok(rd) => rd,
         Err(e) => {
-            log_event(
-                "supervisor",
-                &format!(
-                    "Workspace root directory '{}' not accessible: {}",
-                    root.display(),
-                    e
-                ),
+            tracing::warn!(
+                component = "orchestrator",
+                root = %root.display(),
+                error = %e,
+                action = "degraded",
+                "workspace root directory not accessible"
             );
             return results;
         }
@@ -152,12 +131,12 @@ pub fn discover_auto_workspaces(root: &Path) -> Vec<(String, PathBuf)> {
 
         // Validate name format
         if !is_valid_workspace_name(&name_str) {
-            log_event(
-                "supervisor",
-                &format!(
-                    "Skipping workspace '{}': invalid name (must match [a-z0-9][a-z0-9._-]*)",
-                    name_str
-                ),
+            tracing::warn!(
+                component = "orchestrator",
+                workspace = %name_str,
+                error = "invalid workspace name",
+                action = "ignored",
+                "skipping workspace with invalid name"
             );
             continue;
         }
@@ -192,24 +171,24 @@ pub fn parse_explicit_workspaces(root: &Path, ws_str: &str) -> Vec<(String, Path
         };
 
         if !is_valid_workspace_name(&name) {
-            log_event(
-                "supervisor",
-                &format!(
-                    "Skipping workspace '{}': invalid name (must match [a-z0-9][a-z0-9._-]*)",
-                    name
-                ),
+            tracing::warn!(
+                component = "orchestrator",
+                workspace = %name,
+                error = "invalid workspace name",
+                action = "ignored",
+                "skipping workspace with invalid name"
             );
             continue;
         }
 
         if !path.is_dir() {
-            log_event(
-                "supervisor",
-                &format!(
-                    "Skipping workspace '{}': path '{}' does not exist or is not a directory",
-                    name,
-                    path.display()
-                ),
+            tracing::warn!(
+                component = "orchestrator",
+                workspace = %name,
+                path = %path.display(),
+                error = "path does not exist or is not a directory",
+                action = "ignored",
+                "skipping workspace with missing directory"
             );
             continue;
         }
@@ -312,6 +291,11 @@ pub fn resolve_supervisor_config_with_env(
             kill_wait_secs: 15.0,
             sandbox: generated_sandbox,
             grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -344,33 +328,8 @@ pub fn resolve_supervisor_config_with_env(
             };
 
             for (ws_name, ws_path) in discovered {
-                let state_root = base
-                    .state_file
-                    .parent()
-                    .unwrap_or_else(|| Path::new("/tmp"));
-                let legacy_prefix = env
-                    .legacy_session_prefix
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                let (session_id, effective_prefix) = match legacy_prefix {
-                    Some(prefix) => {
-                        let legacy_id = generate_workspace_session_id_with_prefix(&ws_name, prefix);
-                        if legacy_session_exists(state_root, &ws_path, &legacy_id) {
-                            (legacy_id, prefix.to_string())
-                        } else {
-                            (
-                                generate_workspace_session_id(&ws_name),
-                                remote_prefix.clone(),
-                            )
-                        }
-                    }
-                    None => (
-                        generate_workspace_session_id(&ws_name),
-                        remote_prefix.clone(),
-                    ),
-                };
-                let remote_name = format!("{}-{}", effective_prefix, ws_name);
+                let session_id = generate_workspace_session_id(&ws_name);
+                let remote_name = format!("{}-{}", remote_prefix, ws_name);
                 let mut args = vec![
                     "--dangerously-skip-permissions".to_string(),
                     "--remote-control".to_string(),
@@ -397,6 +356,11 @@ pub fn resolve_supervisor_config_with_env(
                     kill_wait_secs: 15.0,
                     sandbox: generated_sandbox,
                     grants: None,
+                    access: false,
+                    remote_control: None,
+                    remote_name: None,
+                    accept_terms: None,
+                    model: None,
                     base_backoff_secs: 2.0,
                     max_backoff_secs: 60.0,
                     healthy_run_secs: 30.0,
@@ -422,12 +386,12 @@ pub fn resolve_supervisor_config_with_env(
 
     for gen in generated_candidates {
         if file_names.contains(&gen.name) || file_ids.contains(&gen.session_id) {
-            log_event(
-                "supervisor",
-                &format!(
-                    "Warning: Skipping generated session '{}' (session_id '{}'): conflicts with file-configured session (file wins)",
-                    gen.name, gen.session_id
-                ),
+            tracing::warn!(
+                component = "orchestrator",
+                session = %gen.name,
+                error = "conflicts with file-configured session",
+                action = "ignored",
+                "skipping generated session"
             );
             continue;
         }
@@ -461,9 +425,7 @@ pub fn resolve_supervisor_config_with_env(
         // E5 cross-use: the supervisor-level antigravity path overrides every
         // session's antigravity binary (the per-session value only matters when no
         // supervisor-wide path is configured).
-        if let Some(antigravity_path) = &base.antigravity_path {
-            sess.antigravity_binary = antigravity_path.clone();
-        }
+        sess.use_supervisor_antigravity(&base);
     }
 
     base.sessions = merged;
@@ -653,105 +615,6 @@ mod tests {
     }
 
     #[test]
-    fn test_legacy_prefix_keeps_stored_state() {
-        let _guard = crate::test_env_lock();
-        let temp_dir =
-            std::env::temp_dir().join(format!("test_ws_legacy_kept_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&temp_dir);
-        let state_dir = temp_dir.join("state");
-        let home = temp_dir.join("home");
-        fs::create_dir_all(&state_dir).unwrap();
-        fs::create_dir_all(&home).unwrap();
-
-        let ws_b = temp_dir.join("ws-b");
-        let ws_c = temp_dir.join("ws-c");
-        let ws_d = temp_dir.join("ws-d");
-        fs::create_dir_all(&ws_b).unwrap();
-        fs::create_dir_all(&ws_c).unwrap();
-        fs::create_dir_all(&ws_d).unwrap();
-
-        let base = SupervisorConfig {
-            state_file: state_dir.join("state.json"),
-            ..Default::default()
-        };
-
-        let legacy_b = generate_workspace_session_id_with_prefix("ws-b", "old-prefix");
-        let legacy_c = generate_workspace_session_id_with_prefix("ws-c", "old-prefix");
-        // ws-b has a legacy state marker, ws-c a legacy transcript under HOME, ws-d nothing.
-        fs::write(state_dir.join(format!("{legacy_b}.json")), "{}").unwrap();
-        let slug_c = ws_c.to_string_lossy().replace('/', "-");
-        let projects_c = home.join(".claude").join("projects").join(&slug_c);
-        fs::create_dir_all(&projects_c).unwrap();
-        fs::write(projects_c.join(format!("{legacy_c}.jsonl")), "{}").unwrap();
-
-        let saved_home = std::env::var("HOME").ok();
-        std::env::set_var("HOME", &home);
-
-        let env = EnvConfig {
-            default_session: Some("off".to_string()),
-            workspaces: Some(format!(
-                "{},{},{}",
-                ws_b.display(),
-                ws_c.display(),
-                ws_d.display()
-            )),
-            legacy_session_prefix: Some("old-prefix".to_string()),
-            ..Default::default()
-        };
-
-        let cfg = resolve_supervisor_config_with_env(base, &env).unwrap();
-        assert_eq!(cfg.sessions.len(), 3);
-
-        let sess_b = cfg.sessions.iter().find(|s| s.name == "ws-b").unwrap();
-        assert_eq!(sess_b.session_id, legacy_b);
-        assert!(sess_b.claude_args.contains(&"old-prefix-ws-b".to_string()));
-
-        let sess_c = cfg.sessions.iter().find(|s| s.name == "ws-c").unwrap();
-        assert_eq!(sess_c.session_id, legacy_c);
-        assert!(sess_c.claude_args.contains(&"old-prefix-ws-c".to_string()));
-
-        let sess_d = cfg.sessions.iter().find(|s| s.name == "ws-d").unwrap();
-        assert_eq!(sess_d.session_id, generate_workspace_session_id("ws-d"));
-        assert!(sess_d.claude_args.contains(&"kubeadp-ws-d".to_string()));
-
-        match saved_home {
-            Some(val) => std::env::set_var("HOME", val),
-            None => std::env::remove_var("HOME"),
-        }
-        let _ = fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn test_legacy_prefix_without_stored_state_uses_current_derivation() {
-        let temp_dir =
-            std::env::temp_dir().join(format!("test_ws_legacy_none_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&temp_dir);
-        let ws_dir = temp_dir.join("proj-y");
-        fs::create_dir_all(&ws_dir).unwrap();
-
-        let base = SupervisorConfig {
-            state_file: temp_dir.join("state").join("state.json"),
-            ..Default::default()
-        };
-
-        let env = EnvConfig {
-            default_session: Some("off".to_string()),
-            workspaces: Some(ws_dir.display().to_string()),
-            legacy_session_prefix: Some("old-prefix".to_string()),
-            ..Default::default()
-        };
-
-        let cfg = resolve_supervisor_config_with_env(base, &env).unwrap();
-        assert_eq!(cfg.sessions.len(), 1);
-        let sess = &cfg.sessions[0];
-        assert_eq!(sess.name, "proj-y");
-        assert_eq!(sess.session_id, generate_workspace_session_id("proj-y"));
-        assert!(sess.claude_args.contains(&"kubeadp-proj-y".to_string()));
-
-        let _ = fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
     fn test_duplicate_name_error() {
         let temp_dir = std::env::temp_dir().join(format!("test_dup_name_{}", std::process::id()));
         let _ = fs::create_dir_all(&temp_dir);
@@ -796,6 +659,11 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -838,6 +706,11 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -879,6 +752,11 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -928,6 +806,11 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1130,6 +1013,11 @@ mod tests {
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

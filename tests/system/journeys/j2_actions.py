@@ -178,11 +178,20 @@ def run_message(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J2-03 compact: compaction is 200 and recorded on the worker + CRD.
+# J2-03 compact: a running job refuses it (one program writes a conversation
+# at a time); a finished job compacts and the action is recorded.
 # ---------------------------------------------------------------------------
 def run_compact(ctx, engine):
-    job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
-                             wait_terminal=False)
+    running = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
+                                 wait_terminal=False)["metadata"]["name"]
+    code, _status, rec = _post_action(ctx, running, "/compact", {}, "compact")
+    ctx.assert_in("compact.running.code", code, (202, 409))
+    refused = rec if code == 202 else (_recorded_actions(
+        ctx.env.cluster.get("job", running, ctx.env.namespace), "compact") or [{}])[-1]
+    ctx.assert_in("compact.running.reason", "still running", refused.get("error") or "")
+    ctx.env.rest.post_json(_job_path(ctx, running) + "/kill", {})
+
+    job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     name = job["metadata"]["name"]
     code, status, _rec = _post_action(ctx, name, "/compact", {}, "compact")
     ctx.assert_in("compact.status.code", code, (200, 202))
@@ -195,7 +204,7 @@ def run_compact(ctx, engine):
 
 # ---------------------------------------------------------------------------
 # J2-04 fork: forking a finished job creates a child Job CR labelled
-# kubeadp.io/forked-from and carrying spec.attach.jobId.
+# kubeadp.io/forked-from that starts from the parent's worktree.
 # ---------------------------------------------------------------------------
 def run_fork(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
@@ -211,14 +220,22 @@ def run_fork(ctx, engine):
     ctx.assert_true("crd.child.fork.exists", len(children) >= 1,
                     "labelled jobs=%r" % [c["metadata"]["name"] for c in ctx.env.cluster.list("job", ctx.env.namespace)])
     child = (children[0] if children else {})
-    # The child ATTACHES to the worker job it carries: spec.attach.jobId is
-    # the child's own status.jobId (an opaque worker job id, not the parent
-    # Job's name).
+    # The child Job is an ordinary Job created first; it starts from the
+    # parent's worker worktree (spec.fromWorktree is the parent worker job id),
+    # then submits itself with the child's UID as idempotency key.
     child_job_id = (child.get("status") or {}).get("jobId")
-    ctx.assert_eq("crd.child.attach.jobId", ((child.get("spec") or {}).get("attach") or {}).get("jobId"),
-                  child_job_id)
+    parent_job_id = (job.get("status") or {}).get("jobId") or name
+    ctx.assert_eq("crd.child.fromWorktree", ((child.get("spec") or {}).get("fromWorktree")),
+                  parent_job_id)
     ctx.assert_regex("crd.child.jobId.format", r"^[0-9A-Za-z._-]{3,}$", child_job_id)
     ctx.assert_in("crd.child.name.prefix", name + "-fork-", child["metadata"]["name"])
+    # Without a prompt of its own the fork repeats the one of its parent and runs.
+    child = _poll_job(ctx, child["metadata"]["name"],
+                      lambda j: (j.get("status") or {}).get("phase") in ("Completed", "Failed"),
+                      timeout=120.0)
+    ctx.assert_eq("crd.child.description", (child.get("spec") or {}).get("description"),
+                  (job.get("spec") or {}).get("description"))
+    ctx.assert_eq("crd.child.worker.status", job_worker(child).get("status"), "done")
 
 
 # ---------------------------------------------------------------------------
@@ -281,15 +298,12 @@ def run_pause_resume(ctx, engine):
     code, status, _rec = _post_action(ctx, name, "/pause", {"paused": True}, "pause")
     ctx.assert_in("pause.status.code", code, (200, 202))
     ctx.assert_eq("pause.status", status, "paused")
-    # Pause is a control-plane action: the worker keeps running (the CRD
-    # worker status has no "paused" value) until the engine itself idles.
     ctx.assert_eq("crd.worker.status.while.paused",
-                  job_worker(ctx.env.cluster.get("job", name, ctx.env.namespace)).get("status"), "running")
-    code, status, _rec = _post_action(ctx, name, "/resume", {"prompt": "go on"}, "resume")
+                  job_worker(_poll_worker_status(ctx, name, "paused")).get("status"), "paused")
+    code, status, _rec = _post_action(ctx, name, "/resume", {"prompt": "scenario:%s" % STALL}, "resume")
     ctx.assert_in("resume.status.code", code, (200, 202))
     ctx.assert_eq("resume.status", status, "resumed")
-    # Both actions are recorded once the controller executes them; the worker
-    # stays running throughout (pause/resume do not change the worker status).
+    # Both actions are recorded once the controller executes them.
     fresh = _poll_job(ctx, name, lambda j: len(_recorded_actions(j, "pause")) >= 1
                              and len(_recorded_actions(j, "resume")) >= 1
                              and job_worker(j).get("status") == "running")
@@ -403,10 +417,10 @@ CASES = [
              description="a message is 200, recorded in status.actions[] and carried on the worker",
              run=run_message),
     CaseSpec(case_id="J2-03", title="compact recorded on worker + CRD", journey="J2",
-             description="compact is 200 and the worker records the compaction",
+             description="a running job refuses the compaction, a finished one compacts",
              run=run_compact),
     CaseSpec(case_id="J2-04", title="fork creates a child Job CR", journey="J2",
-             description="fork is 200 and a child Job CR with the forked-from label + attach.jobId exists",
+             description="fork is 200 and a child Job CR with the forked-from label + fromWorktree exists",
              run=run_fork),
     CaseSpec(case_id="J2-05", title="revert a finished run (unrevert no-op)", journey="J2",
                description="an empty-commit revert of a never-reverted finished run is a graceful 200 no-op and the worktree is untouched",

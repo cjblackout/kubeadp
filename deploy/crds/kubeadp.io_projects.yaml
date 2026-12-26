@@ -125,6 +125,9 @@ spec:
                           description: |-
                             Repository is the Git repository URL.
                             Example: "https://github.com/org/contexts"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
                           description: |-
@@ -174,23 +177,20 @@ spec:
                       type: object
                     mountPath:
                       description: |-
-                        MountPath specifies where this context should be mounted in the agent pod.
+                        MountPath specifies where the content of this context is placed.
 
-                        Path resolution follows Tekton conventions:
-                        - Absolute paths (starting with "/") are used as-is
-                        - Relative paths (NOT starting with "/") are prefixed with the agent's workspaceDir
+                        On an Agent, a relative path is below the workspaceDir of the Agent and an absolute path is
+                        used as it is. On a Job, the path is below the worktree of the job.
 
-                        If not specified, the content is appended to job.md with XML tags.
-
-                        Note: For Runtime context type, MountPath is ignored - content is always
-                        appended to job.md.
+                        If not specified, the content is added to the instructions of the engine with XML tags. A
+                        Runtime context has no path.
                       type: string
                     name:
                       description: |-
                         Name is an optional identifier for this context.
                         Used for:
                           - Logging and debugging (clearer error messages)
-                          - XML tag generation (appears in job.md context blocks)
+                          - XML tag generation (contexts without a mountPath)
                           - Context deduplication (same-named contexts can override each other)
                         If not specified, a default name is generated based on the context type and index.
                       type: string
@@ -200,11 +200,6 @@ spec:
                         Enables kubeadp platform awareness. The controller injects a system prompt
                         that explains the runtime environment to the agent.
                       type: object
-                    text:
-                      description: |-
-                        Text is the text content (required when Type == "Text").
-                        Contains text content defined directly in YAML.
-                      type: string
                     skill:
                       description: |-
                         Skill context (required when Type == "Skill")
@@ -217,7 +212,14 @@ spec:
                             1 means shallow clone (fastest, default), 0 means full clone.
                           type: integer
                         names:
-                          description: Names selects specific skill directories under Path.
+                          description: |-
+                            Names selects specific skill directories under Path.
+                            Each name corresponds to a skill folder name containing SKILL.md.
+                            If omitted, ALL skills found under Path are included.
+                            Each name must be a simple directory name (no path separators or ".." allowed).
+
+                            Example: ["frontend-design", "webapp-testing"] selects only those two skills
+                            from the repository, ignoring all others.
                           items:
                             maxLength: 253
                             minLength: 1
@@ -226,20 +228,40 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         path:
-                          description: Path is the base directory within the repository where skills are located.
+                          description: |-
+                            Path is the base directory within the repository where skills are located.
+                            For example, "skills/" for the anthropics/skills repo structure,
+                            or "engineering/" for domain-organized repos.
+                            If omitted, the repository root is used as the base directory.
                           type: string
                         recurseSubmodules:
-                          description: RecurseSubmodules enables recursive cloning of Git submodules.
+                          description: RecurseSubmodules enables recursive cloning
+                            of Git submodules.
                           type: boolean
                         ref:
                           default: HEAD
-                          description: Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                          description: |-
+                            Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                            Example: "main", "v2.0.0", "abc123"
                           type: string
                         repository:
-                          description: Repository is the Git repository URL.
+                          description: |-
+                            Repository is the Git repository URL.
+                            Supported protocols: https://, http://, git@ (SSH).
+                            Example: "https://github.com/anthropics/skills.git"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
-                          description: SecretRef references a Secret containing Git credentials.
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                            Reuses the same Secret format as context Git.
                           properties:
                             name:
                               description: Name of the Secret containing Git credentials.
@@ -250,9 +272,14 @@ spec:
                       required:
                       - repository
                       type: object
+                    text:
+                      description: |-
+                        Text is the text content (required when Type == "Text").
+                        Contains text content defined directly in YAML.
+                      type: string
                     type:
                       description: 'Type of context source: Text, ConfigMap, Git,
-                        Runtime, Secret, URL, or Skill'
+                        Runtime, Secret, or URL'
                       enum:
                       - Text
                       - ConfigMap
@@ -300,7 +327,9 @@ spec:
                           description: |-
                             Source is the URL to fetch content from.
                             Must be a valid HTTP or HTTPS URL.
-                          pattern: ^https?://.+$
+                            Credentials belong in secretRef, an address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^https?://[^/?#@]+([/?#].*)?$
                           type: string
                         timeout:
                           default: 30
@@ -332,9 +361,9 @@ spec:
                 type: array
               credentials:
                 description: |-
-                  Credentials attach Secrets of the namespace (as environment variables or files) to every
-                  attached Agent, before the Agent's own credentials. A credential's env name is passed on to the
-                  job sandbox, like an Agent credential. The Secret can be one of ExternalSecrets below.
+                  Credentials attach Secrets of the namespace to every run (Job or AgentSession)
+                  of this Project over the daemon's private per-run directory. They are not
+                  mounted into attached Agent pods. The Secret can be one of ExternalSecrets below.
                 items:
                   description: |-
                     Credential represents a secret that should be available to the agent.
@@ -496,6 +525,49 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              grants:
+                description: Grants specifies default sandbox grants (env, roPaths,
+                  rwPaths) for every run of this Project.
+                properties:
+                  env:
+                    description: Env lists environment variable names or trailing-star
+                      globs passed into the sandbox.
+                    items:
+                      maxLength: 128
+                      pattern: ^[A-Za-z_][A-Za-z0-9_]*\*?$
+                      type: string
+                    maxItems: 128
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  roPaths:
+                    description: ROPaths are absolute paths readable inside the sandbox.
+                    items:
+                      maxLength: 1024
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: paths must be absolute and must not be /, /proc, /dev
+                        or contain ..
+                      rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                        && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                        && !p.startsWith('/dev/'))
+                  rwPaths:
+                    description: RWPaths are absolute paths writable inside the sandbox.
+                    items:
+                      maxLength: 1024
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: paths must be absolute and must not be /, /proc, /dev
+                        or contain ..
+                      rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                        && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                        && !p.startsWith('/dev/'))
+                type: object
               hindsight:
                 description: Hindsight configures Hindsight memory defaults for this
                   Project.
@@ -509,7 +581,8 @@ spec:
                       automatically retain learnings at job end.
                     type: boolean
                   bank:
-                    description: Bank is the Hindsight memory bank name.
+                    description: Bank is the Hindsight memory bank name. Defaults
+                      to the Project name when empty.
                     maxLength: 64
                     type: string
                   enabled:
@@ -522,9 +595,102 @@ spec:
                     maxLength: 64
                     type: string
                   turnSync:
-                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+                    description: TurnSync specifies whether per-turn Hindsight recall/retain
+                      is enabled (off by default).
                     type: boolean
                 type: object
+              instructions:
+                description: |-
+                  Instructions selects a ConfigMap key holding project-wide instructions,
+                  joined between the Agent's instructions and the run's instructions.
+                properties:
+                  key:
+                    description: The key to select.
+                    type: string
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                  optional:
+                    description: Specify whether the ConfigMap or its key must be
+                      defined
+                    type: boolean
+                required:
+                - key
+                type: object
+                x-kubernetes-map-type: atomic
+              mcpServers:
+                description: MCPServers configures MCP servers for every run of this
+                  Project.
+                items:
+                  description: |-
+                    MCPServerSpec defines a Model Context Protocol server that is installed from
+                    the npm registry and wired into every engine of the Agent.
+
+                    The controller installs the package with the same plugin-init container and
+                    shared /plugins volume used for plugins, and passes the server list to the
+                    worker, which resolves the package's bin entry and starts it with `node`.
+                    Each engine receives the server in its own configuration format
+                    (opencode `mcp`, claude-code and antigravity `mcpServers`), so one
+                    declaration works for all three engines.
+
+                    Prefer a shared HTTP MCP server when one is available: several Agents then
+                    share one running server, and no per-Agent install or process is needed.
+                    Use spec.mcpServers for servers that must run next to the Agent (local
+                    files, private network, npm-only distribution).
+                  properties:
+                    args:
+                      description: Args are passed to the server entry point after
+                        it.
+                      items:
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    env:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Env sets environment variables for the server process. The server also
+                        inherits the environment of its engine (including the Agent's
+                        spec.credentials env vars).
+                      maxProperties: 32
+                      type: object
+                    name:
+                      description: |-
+                        Name is the identifier of the MCP server in the engine configuration.
+                        Engines list servers under this name; it must be a unique identifier
+                        made of letters, digits, hyphens and underscores.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]*$
+                      type: string
+                    package:
+                      description: |-
+                        Package is the npm package specifier of the MCP server.
+                        Supports standard npm specifier formats:
+                          "server-filesystem"                — latest version
+                          "server-filesystem@0.3.0"          — specific version
+                          "@org/server-filesystem"           — scoped package
+                          "@org/server-filesystem@^1.2.0"    — version range
+
+                        The package must ship a `bin` entry; the server is started as
+                        `node <bin-entry>` from the shared /plugins volume.
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  - package
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               plugins:
                 description: Plugins are added to every attached Agent, before the
                   Agent's own plugins.
@@ -586,6 +752,12 @@ spec:
                     checks it out at ${WORKSPACE_DIR}/<name> and keeps it current, and the name is the
                     worker project name that Jobs use (Job.spec.project).
                   properties:
+                    baseBranch:
+                      description: |-
+                        BaseBranch is the default base branch for jobs that do not set spec.gitRef.
+                        When unset, the worker starts from the default branch of the remote.
+                      maxLength: 256
+                      type: string
                     description:
                       description: Description documents what the repository is for.
                       type: string
@@ -627,6 +799,9 @@ spec:
                           description: |-
                             Repository is the Git repository URL.
                             Example: "https://github.com/org/contexts"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
                           description: |-
@@ -750,6 +925,9 @@ spec:
                             Repository is the Git repository URL.
                             Supported protocols: https://, http://, git@ (SSH).
                             Example: "https://github.com/anthropics/skills.git"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
                           description: |-

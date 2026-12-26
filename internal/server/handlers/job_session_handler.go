@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	corev1 "k8s.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -16,6 +17,8 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 var sessionLog = ctrl.Log.WithName("job-session")
@@ -105,20 +108,23 @@ func (h *JobSessionHandler) GetSession(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	serverURL, sessionID, token, err := h.resolveJobSessionURL(ctx, namespace, jobName)
 	if err != nil {
-		sessionLog.Error(err, "Failed to resolve session", "namespace", namespace, "job", jobName)
+		logging.RequestFail(r, logging.LevelError, "resolve the session of the job:"+namespace+"/"+jobName,
+			"resolve the session", err, logging.Object("Job", namespace, jobName), logging.Action("gave-up"))
 		writeResolveError(w, err)
 		return
 	}
 
 	client, err := kubeadp.New(serverURL, token)
 	if err != nil {
-		sessionLog.Error(err, "Failed to create worker client", "jobID", sessionID)
+		logging.RequestFail(r, logging.LevelError, "build the worker client of the job session:"+sessionID,
+			"create the worker client", err, logging.Object("Job", namespace, jobName), logging.Action("gave-up"))
 		writeError(w, http.StatusBadGateway, "Worker client initialization failed", err.Error())
 		return
 	}
 	wjob, err := client.Get(ctx, sessionID)
 	if err != nil {
-		sessionLog.Error(err, "Failed to get job from worker", "jobID", sessionID)
+		logging.RequestFail(r, logging.LevelError, "read the job session from the worker:"+sessionID,
+			"read the session from the worker", err, logging.Object("Job", namespace, jobName), logging.Action("gave-up"))
 		writeWorkerError(w, err)
 		return
 	}
@@ -136,25 +142,53 @@ func (h *JobSessionHandler) GetSessionMessages(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 	serverURL, sessionID, token, err := h.resolveJobSessionURL(ctx, namespace, jobName)
 	if err != nil {
-		sessionLog.Error(err, "Failed to resolve session", "namespace", namespace, "job", jobName)
+		logging.RequestFail(r, logging.LevelError, "resolve the session of the job:"+namespace+"/"+jobName,
+			"resolve the session", err, logging.Object("Job", namespace, jobName), logging.Action("gave-up"))
 		writeResolveError(w, err)
 		return
 	}
 
 	client, err := kubeadp.New(serverURL, token)
 	if err != nil {
-		sessionLog.Error(err, "Failed to create worker client", "jobID", sessionID)
+		logging.RequestFail(r, logging.LevelError, "build the worker client of the job session:"+sessionID,
+			"create the worker client", err, logging.Object("Job", namespace, jobName), logging.Action("gave-up"))
 		writeError(w, http.StatusBadGateway, "Worker client initialization failed", err.Error())
 		return
 	}
-	logText, _, err := client.Log(ctx, sessionID, 0)
+
+	// Do the first read before writing the status so a worker error (for
+	// example a missing session) is relayed as its proper status, not a 200
+	// with the error text in the body.
+	offset := uint64(0)
+	chunk, nextOffset, hasMore, err := client.LogPortion(ctx, sessionID, offset, kubeadp.DefaultLogLimit)
 	if err != nil {
-		sessionLog.Error(err, "Failed to get job log from worker", "jobID", sessionID)
+		logging.RequestFail(r, logging.LevelError, "read the job log from the worker:"+sessionID,
+			"read the job log from the worker", err, logging.Object("Job", namespace, jobName), logging.Action("gave-up"))
 		writeWorkerError(w, err)
 		return
 	}
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(logText))
+
+	// Read the log in byte portions (default 256 KiB) so a very long log never
+	// needs to be buffered whole in memory. Each read resumes at the returned
+	// offset until the worker reports no more.
+	for {
+		if chunk != "" {
+			if _, werr := w.Write([]byte(chunk)); werr != nil {
+				return
+			}
+		}
+		if !hasMore || nextOffset <= offset {
+			return
+		}
+		offset = nextOffset
+		chunk, nextOffset, hasMore, err = client.LogPortion(ctx, sessionID, offset, kubeadp.DefaultLogLimit)
+		if err != nil {
+			logging.RequestFail(r, logging.LevelError, "read the job log from the worker:"+sessionID,
+				"read the job log from the worker", err, logging.Object("Job", namespace, jobName), logging.Action("gave-up"))
+			return
+		}
+	}
 }

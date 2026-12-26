@@ -1,18 +1,21 @@
 # Multi-AI Support
 
-Use different Agents with different executorImages for various use cases:
+Use different Agents with different kubeadpImages for various use cases:
 
 ```yaml
-# Standard OpenCode agent with devbox
+# Standard OpenCode agent with kubeadp-agent
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
-  name: opencode-devbox
+  name: opencode-kubeadp-agent
 spec:
-  profile: "Standard OpenCode agent with devbox environment"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  profile: "Standard OpenCode agent with kubeadp-agent environment"
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
 ---
 # Job sent to a running Agent
 apiVersion: kubeadp.io/v1alpha1
@@ -21,20 +24,24 @@ metadata:
   name: job-with-opencode
 spec:
   agentRef:
-    name: opencode-devbox
+    name: opencode-kubeadp-agent
+  project: web-app
+  model: opencode/big-pickle
   description: "Update dependencies and create a PR"
 ```
 
-Jobs can also reference an AgentTemplate for ephemeral execution without a running Agent:
+Jobs run on an Agent via `agentRef`; point a Job at whichever Agent fits the task:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
-  name: ephemeral-job
+  name: linting-job
 spec:
-  templateRef:
-    name: team-config
+  agentRef:
+    name: opencode-kubeadp-agent
+  project: web-app
+  model: opencode/big-pickle
   description: "Run linting and formatting checks"
 ```
 

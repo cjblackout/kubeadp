@@ -52,25 +52,34 @@ type Worker struct {
 	failures map[string]InjectedFailure
 
 	// In-memory state
-	jobSeq       uint64
-	jobs         map[string]*kubeadp.Job
-	jobLogs      map[string][]byte
-	jobResults   map[string]*kubeadp.JobResult
-	jobFiles     map[string][]string
-	jobTodos     map[string][]kubeadp.TodoItem
-	jobDiffs     map[string]string
-	jobCommits   map[string]string
-	sessions     map[string]*kubeadp.Session
-	sessionLogs  map[string]string
-	models       []kubeadp.ModelEntry
-	projects     []kubeadp.ProjectEntry
-	capabilities *kubeadp.CapabilitiesResponse
-	quota        *kubeadp.QuotaResponse
-	quotaV2      kubeadpQuotaState
-	serverInfo   *kubeadp.ServerInfo
-	rcStatus     kubeadp.RemoteControlStatus
-	authStatus   kubeadp.AuthStatusResponse
-	authStart    *kubeadp.AuthStartResponse
+	jobSeq              uint64
+	jobs                map[string]*kubeadp.Job
+	jobLogs             map[string][]byte
+	jobResults          map[string]*kubeadp.JobResult
+	jobFiles            map[string][]string
+	jobTodos            map[string][]kubeadp.TodoItem
+	jobDiffs            map[string]string
+	jobCommits          map[string]string
+	sessions            map[string]*kubeadp.Session
+	sessionLogs         map[string]string
+	models              []kubeadp.ModelEntry
+	projects            []kubeadp.ProjectEntry
+	capabilities        *kubeadp.CapabilitiesResponse
+	quota               *kubeadp.QuotaResponse
+	quotaV2             kubeadpQuotaState
+	serverInfo          *kubeadp.ServerInfo
+	authStatus          kubeadp.AuthStatusResponse
+	authStart           *kubeadp.AuthStartResponse
+	jobAccessTokens     map[string]kubeadp.AccessTokenSpec
+	sessionAccessTokens map[string]kubeadp.AccessTokenSpec
+	// jobStartCompactBeforeRetry records the compact_before_retry value received
+	// in each job's start request (nil when the request did not set it).
+	jobStartCompactBeforeRetry map[string]*bool
+	// jobRetryCompact records the compact value received in each job's retry
+	// request (nil when the request did not set it).
+	jobRetryCompact map[string]*bool
+	jobRunCreds     map[string]kubeadp.RunCredsPayload
+	sessionRunCreds map[string]kubeadp.RunCredsPayload
 }
 
 // kubeadpQuotaState holds the quota.v2 snapshot/decision/decisions for the fake worker.
@@ -85,21 +94,24 @@ type kubeadpQuotaState struct {
 // New creates and starts a new in-memory fake Worker.
 func New(token string) *Worker {
 	w := &Worker{
-		Token:       token,
-		requests:    make([]RequestRecord, 0),
-		failures:    make(map[string]InjectedFailure),
-		jobs:        make(map[string]*kubeadp.Job),
-		jobLogs:     make(map[string][]byte),
-		jobResults:  make(map[string]*kubeadp.JobResult),
-		jobFiles:    make(map[string][]string),
-		jobTodos:    make(map[string][]kubeadp.TodoItem),
-		jobDiffs:    make(map[string]string),
-		jobCommits:  make(map[string]string),
-		sessions:    make(map[string]*kubeadp.Session),
-		sessionLogs: make(map[string]string),
-		rcStatus: kubeadp.RemoteControlStatus{
-			Enabled: false,
-		},
+		Token:                      token,
+		requests:                   make([]RequestRecord, 0),
+		failures:                   make(map[string]InjectedFailure),
+		jobs:                       make(map[string]*kubeadp.Job),
+		jobLogs:                    make(map[string][]byte),
+		jobResults:                 make(map[string]*kubeadp.JobResult),
+		jobFiles:                   make(map[string][]string),
+		jobTodos:                   make(map[string][]kubeadp.TodoItem),
+		jobDiffs:                   make(map[string]string),
+		jobCommits:                 make(map[string]string),
+		sessions:                   make(map[string]*kubeadp.Session),
+		sessionLogs:                make(map[string]string),
+		jobAccessTokens:            make(map[string]kubeadp.AccessTokenSpec),
+		sessionAccessTokens:        make(map[string]kubeadp.AccessTokenSpec),
+		jobRunCreds:                make(map[string]kubeadp.RunCredsPayload),
+		sessionRunCreds:            make(map[string]kubeadp.RunCredsPayload),
+		jobStartCompactBeforeRetry: make(map[string]*bool),
+		jobRetryCompact:            make(map[string]*bool),
 		authStatus: kubeadp.AuthStatusResponse{
 			Authenticated: true,
 		},
@@ -139,6 +151,22 @@ func (w *Worker) SetResult(jobID string, res *kubeadp.JobResult) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.jobResults[jobID] = res
+}
+
+// StartCompactBeforeRetry returns the compact_before_retry value the fake worker
+// received in the start request of the given job (nil when it was not set).
+func (w *Worker) StartCompactBeforeRetry(jobID string) *bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.jobStartCompactBeforeRetry[jobID]
+}
+
+// RetryCompact returns the compact value the fake worker received in the most
+// recent retry request of the given job (nil when it was not set).
+func (w *Worker) RetryCompact(jobID string) *bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.jobRetryCompact[jobID]
 }
 
 // SetTodos sets the todo items for a job.
@@ -226,13 +254,6 @@ func (w *Worker) SetServerInfo(info *kubeadp.ServerInfo) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.serverInfo = info
-}
-
-// SetRemoteControlStatus sets remote control status on the worker.
-func (w *Worker) SetRemoteControlStatus(rc kubeadp.RemoteControlStatus) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.rcStatus = rc
 }
 
 // SetAuthStatus sets auth status on the worker.
@@ -464,23 +485,6 @@ func (w *Worker) handleHTTP(rw http.ResponseWriter, req *http.Request) {
 	case m == http.MethodPost && p == "/api/v1/auth/cancel":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"cancelled": true}})
 
-	// Remote Control
-	case m == http.MethodPost && p == "/api/v1/remote-control/enable":
-		w.mu.Lock()
-		w.rcStatus.Enabled = true
-		w.mu.Unlock()
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"enabled": true}})
-	case m == http.MethodPost && p == "/api/v1/remote-control/disable":
-		w.mu.Lock()
-		w.rcStatus.Enabled = false
-		w.mu.Unlock()
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"enabled": false}})
-	case m == http.MethodGet && p == "/api/v1/remote-control/status":
-		w.mu.RLock()
-		st := w.rcStatus
-		w.mu.RUnlock()
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": st})
-
 	// Sessions
 	case strings.HasPrefix(p, "/api/v1/sessions"):
 		w.handleSessionRoutes(rw, req, p, m, body)
@@ -508,12 +512,13 @@ func (w *Worker) handleJobStart(rw http.ResponseWriter, body []byte) {
 
 	id := fmt.Sprintf("%08x", atomic.AddUint64(&w.jobSeq, 1))
 	job := &kubeadp.Job{
-		JobID:     id,
-		Status:    "running",
-		Project:   req.Project,
-		Prompt:    req.Prompt,
-		Engine:    req.Engine,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		JobID:          id,
+		Status:         "running",
+		Project:        req.Project,
+		Prompt:         req.Prompt,
+		Engine:         req.Engine,
+		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
+		IdempotencyKey: req.IdempotencyKey,
 	}
 	if job.Engine == "" {
 		job.Engine = "opencode"
@@ -521,6 +526,13 @@ func (w *Worker) handleJobStart(rw http.ResponseWriter, body []byte) {
 
 	w.mu.Lock()
 	w.jobs[id] = job
+	w.jobStartCompactBeforeRetry[id] = req.CompactBeforeRetry
+	if req.Access != nil {
+		w.jobAccessTokens[id] = *req.Access
+	}
+	if req.Credentials != nil {
+		w.jobRunCreds[id] = *req.Credentials
+	}
 	w.jobLogs[id] = []byte("starting job...\n")
 	w.jobResults[id] = &kubeadp.JobResult{
 		JobID:    id,
@@ -635,14 +647,64 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 		delete(w.jobs, jobID)
 		w.mu.Unlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"cleaned": true}})
+	case m == http.MethodPut && action == "access-token":
+		var spec kubeadp.AccessTokenSpec
+		if err := json.Unmarshal(body, &spec); err != nil {
+			w.writeError(rw, http.StatusBadRequest, "invalid_body", "failed to parse request")
+			return
+		}
+		w.mu.Lock()
+		w.jobAccessTokens[jobID] = spec
+		w.mu.Unlock()
+		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"installed": true}})
+	case m == http.MethodDelete && action == "access-token":
+		w.mu.Lock()
+		delete(w.jobAccessTokens, jobID)
+		w.mu.Unlock()
+		rw.WriteHeader(http.StatusNoContent)
+	case m == http.MethodPut && action == "credentials":
+		w.mu.RLock()
+		st := job.Status
+		w.mu.RUnlock()
+		if st == "done" || st == "completed" || st == "failed" || st == "killed" || st == "self-terminated" || st == "incomplete" {
+			w.writeError(rw, http.StatusConflict, "job_finished", "cannot deliver credentials to a finished job")
+			return
+		}
+		var payload kubeadp.RunCredsPayload
+		if err := json.Unmarshal(body, &payload); err != nil {
+			w.writeError(rw, http.StatusBadRequest, "invalid_body", "failed to parse request")
+			return
+		}
+		w.mu.Lock()
+		w.jobRunCreds[jobID] = payload
+		w.mu.Unlock()
+		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"installed": true}})
+	case m == http.MethodDelete && action == "credentials":
+		w.mu.Lock()
+		delete(w.jobRunCreds, jobID)
+		w.mu.Unlock()
+		rw.WriteHeader(http.StatusNoContent)
 	case m == http.MethodPost && action == "kill":
 		w.mu.Lock()
 		job.Status = "killed"
 		w.mu.Unlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"killed": true}})
 	case m == http.MethodPost && action == "retry":
+		var retryReq struct {
+			Compact     *bool                    `json:"compact"`
+			Credentials *kubeadp.RunCredsPayload `json:"credentials"`
+		}
+		_ = json.Unmarshal(body, &retryReq)
 		w.mu.Lock()
 		job.Status = "running"
+		w.jobRetryCompact[jobID] = retryReq.Compact
+		if retryReq.Credentials != nil {
+			if len(retryReq.Credentials.Items) == 0 {
+				delete(w.jobRunCreds, jobID)
+			} else {
+				w.jobRunCreds[jobID] = *retryReq.Credentials
+			}
+		}
 		w.mu.Unlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"retried": true}})
 	case m == http.MethodPost && action == "repair":
@@ -659,7 +721,16 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 	case m == http.MethodPost && action == "review":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"reviewed": true}})
 	case m == http.MethodPost && action == "message":
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"queued": true}})
+		// Mirrors the worker: a message reaches the running turn of a running
+		// job and is queued for the next turn otherwise.
+		w.mu.RLock()
+		running := job.Status == "running"
+		w.mu.RUnlock()
+		if running {
+			w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"delivered": true}})
+		} else {
+			w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"queued": true}})
+		}
 	case m == http.MethodGet && action == "result":
 		w.mu.RLock()
 		res := w.jobResults[jobID]
@@ -679,6 +750,15 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 		}
 		slice := logs[offset:]
 		nextOffset := offset + uint64(len(slice))
+
+		if req.URL.Query().Get("format") == "json" {
+			entries := []map[string]string{}
+			if text := strings.TrimSpace(string(slice)); text != "" {
+				entries = append(entries, map[string]string{"plane": "data", "kind": "assistant", "text": text})
+			}
+			w.writeJSON(rw, http.StatusOK, map[string]any{"entries": entries, "offset": nextOffset})
+			return
+		}
 
 		rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		rw.Header().Set("Agent-Run-Log-Offset", strconv.FormatUint(nextOffset, 10))
@@ -922,6 +1002,36 @@ func (w *Worker) handleSessionRoutes(rw http.ResponseWriter, req *http.Request, 
 		rw.WriteHeader(http.StatusNoContent)
 	case m == http.MethodGet && action == "":
 		w.writeJSON(rw, http.StatusOK, sess)
+	case m == http.MethodPut && action == "access-token":
+		var spec kubeadp.AccessTokenSpec
+		if err := json.Unmarshal(body, &spec); err != nil {
+			w.writeError(rw, http.StatusBadRequest, "invalid_body", "failed to parse request")
+			return
+		}
+		w.mu.Lock()
+		w.sessionAccessTokens[name] = spec
+		w.mu.Unlock()
+		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"installed": true}})
+	case m == http.MethodDelete && action == "access-token":
+		w.mu.Lock()
+		delete(w.sessionAccessTokens, name)
+		w.mu.Unlock()
+		rw.WriteHeader(http.StatusNoContent)
+	case m == http.MethodPut && action == "credentials":
+		var payload kubeadp.RunCredsPayload
+		if err := json.Unmarshal(body, &payload); err != nil {
+			w.writeError(rw, http.StatusBadRequest, "invalid_body", "failed to parse request")
+			return
+		}
+		w.mu.Lock()
+		w.sessionRunCreds[name] = payload
+		w.mu.Unlock()
+		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"installed": true}})
+	case m == http.MethodDelete && action == "credentials":
+		w.mu.Lock()
+		delete(w.sessionRunCreds, name)
+		w.mu.Unlock()
+		rw.WriteHeader(http.StatusNoContent)
 	case m == http.MethodPost && action == "start":
 		sess.Status = "running"
 		sess.Paused = false
@@ -1006,6 +1116,39 @@ func (w *Worker) writeError(rw http.ResponseWriter, status int, code, msg string
 }
 
 // SetFeatures configures the feature flags returned by GET /api/v1/capabilities.
+// JobAccessToken returns the last access token payload delivered for a job.
+func (w *Worker) JobAccessToken(jobID string) (kubeadp.AccessTokenSpec, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	spec, ok := w.jobAccessTokens[jobID]
+	return spec, ok
+}
+
+// SessionAccessToken returns the last access token payload delivered for a session.
+func (w *Worker) SessionAccessToken(name string) (kubeadp.AccessTokenSpec, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	spec, ok := w.sessionAccessTokens[name]
+	return spec, ok
+}
+
+// JobRunCreds returns the last per-run credentials payload delivered for a job.
+func (w *Worker) JobRunCreds(jobID string) (kubeadp.RunCredsPayload, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	p, ok := w.jobRunCreds[jobID]
+	return p, ok
+}
+
+// SessionRunCreds returns the last per-run credentials payload delivered for a session.
+func (w *Worker) SessionRunCreds(name string) (kubeadp.RunCredsPayload, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	p, ok := w.sessionRunCreds[name]
+	return p, ok
+}
+
+// SetFeatures sets the feature flags returned by GET /api/v1/capabilities.
 func (w *Worker) SetFeatures(features []string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

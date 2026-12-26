@@ -20,7 +20,7 @@ export default function JobDiffViewer({ namespace, name }: JobDiffViewerProps) {
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden bg-white">
       <div className="px-4 py-3 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-3">
-        <h4 className="text-xs font-semibold text-stone-600 uppercase tracking-wider">Worktree Changes (Diff)</h4>
+        <h4 className="text-xs font-semibold text-stone-600">Worktree Changes (Diff)</h4>
         <Checkbox
           checked={showStat}
           onChange={setShowStat}

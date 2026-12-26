@@ -153,12 +153,12 @@ func (h *AgentSessionHandler) ServeSessionTerminal(w http.ResponseWriter, r *htt
 	}
 	if !controller.IsOrchestrator(agent) {
 		writeError(w, http.StatusConflict, "Not attachable",
-			fmt.Sprintf("agent %q is not an orchestrator; session terminals are only available on orchestrator agents", agent.Name))
+			fmt.Sprintf("agent %q does not host sessions; session terminals are only available on agents that host sessions", agent.Name))
 		return
 	}
 	if !agent.Status.Ready {
 		writeError(w, http.StatusServiceUnavailable, "Not ready",
-			fmt.Sprintf("orchestrator %q is not ready yet", agent.Name))
+			fmt.Sprintf("agent %q is not ready yet", agent.Name))
 		return
 	}
 

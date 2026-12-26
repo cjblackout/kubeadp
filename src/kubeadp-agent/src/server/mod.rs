@@ -1,5 +1,5 @@
-//! HTTP API for agent-run: every command of the `agent-run` CLI, served over
-//! HTTP for `agent-run --remote <url>` clients.
+//! HTTP API for kubeadp-agent: every command of the `kubeadp-cli`, served over
+//! HTTP for the kubeadp server and operator control plane.
 //!
 //! Handlers deserialize requests into the core's clap arg structs and call
 //! the same `commands::<x>::run(config, args)` the local CLI uses, so the job
@@ -7,11 +7,14 @@
 //! hindsight recall/retain, PR/commit/clean/gc semantics) is identical by
 //! construction. `log` and `diff` return raw text (mirroring local stdout);
 //! `log?offset=` additionally sends the `Agent-Run-Log-Offset` response
-//! header so the remote client's tail loop can resume.
+//! header so the remote client's tail loop can resume, and `log?limit=` bounds
+//! each read to a byte portion (cut at a full line) with the
+//! `Agent-Run-Log-Has-More` response header.
 
 #[cfg(feature = "engine")]
 pub mod attach;
 pub mod auth;
+pub mod bind;
 pub mod capabilities;
 mod events;
 pub mod obs;
@@ -46,20 +49,24 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{Read, Seek};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// Response header carrying the offset just past the bytes returned by a
 /// `log?offset=` read (the remote client resumes from it).
 pub const LOG_OFFSET_HEADER: &str = "Agent-Run-Log-Offset";
 
-pub(crate) type AppState = Arc<Config>;
+/// Response header stating whether more of the log remains past the returned
+/// portion (a `limit=` read returns `true` while the end of the log is not
+/// reached).
+pub const LOG_HAS_MORE_HEADER: &str = "Agent-Run-Log-Has-More";
 
-/// In-memory state tracking for remote control supervision.
-#[derive(Clone, Default)]
-pub struct RemoteControlState {
-    pub suppressed: Arc<AtomicBool>,
-}
+/// Default `log?limit=` when the caller does not provide one.
+pub const LOG_LIMIT_DEFAULT: u64 = 256 * 1024;
+/// Maximum `log?limit=` (bytes) a single read may return.
+pub const LOG_LIMIT_MAX: u64 = 4 * 1024 * 1024;
+
+pub(crate) type AppState = Arc<Config>;
 
 /// Builds the axum router for all authenticated API routes (contract §4.1
 /// endpoint map), gated as one sub-router by
@@ -75,7 +82,7 @@ pub struct RemoteControlState {
 /// path) the auth layer passes requests through untouched.
 #[allow(dead_code)]
 pub fn router(state: AppState, auth: Arc<AuthManager>) -> Router {
-    router_with_rc(state, auth, RemoteControlState::default())
+    router_with_rc(state, auth)
 }
 
 /// Builds the router with an explicit remote control supervisor state extension.
@@ -88,17 +95,16 @@ pub fn router(state: AppState, auth: Arc<AuthManager>) -> Router {
 /// [`obs::add_observability`] after the auth layer). With no bearer token
 /// configured (only the explicit `api_allow_unauthenticated` path) the layer
 /// passes requests through untouched.
-pub fn router_with_rc(
-    state: AppState,
-    auth: Arc<AuthManager>,
-    rc_state: RemoteControlState,
-) -> Router {
+pub fn router_with_rc(state: AppState, auth: Arc<AuthManager>) -> Router {
     // E1: the engine registry defaults to empty (no engines registered yet);
     // the role entry points pass their configured registry through
     // `router_with_engines` in E3/E5.
     let api_v1 = Router::new()
         // start (POST body) / list (GET query)
-        .route("/jobs", post(start_job).get(list_jobs))
+        .route(
+            "/jobs",
+            post(start_job).get(list_jobs).layer(START_BODY_LIMIT),
+        )
         // wait -- registered before `{job_id}` so the static segment wins
         .route("/jobs/wait", post(wait_jobs))
         // repair --all, likewise before `{job_id}`
@@ -106,6 +112,16 @@ pub fn router_with_rc(
         .route("/jobs/{job_id}", get(job_status))
         .route("/jobs/{job_id}/clean", delete(clean_job))
         .route("/jobs/{job_id}/kill", post(kill_job))
+        .route(
+            "/jobs/{job_id}/access-token",
+            put(job_access_token_put).delete(job_access_token_delete),
+        )
+        .route(
+            "/jobs/{job_id}/credentials",
+            put(job_run_creds_put).delete(job_run_creds_delete).layer(
+                axum::extract::DefaultBodyLimit::max(crate::core::run_creds::MAX_CREDS_BODY_BYTES),
+            ),
+        )
         .route("/jobs/{job_id}/retry", post(retry_job))
         .route("/jobs/{job_id}/repair", post(repair_job))
         .route("/jobs/{job_id}/commit", post(commit_job))
@@ -113,7 +129,6 @@ pub fn router_with_rc(
         .route("/jobs/{job_id}/export", get(export_job))
         .route("/jobs/{job_id}/review", post(review_job))
         .route("/jobs/{job_id}/log", get(log_job))
-        .route("/logs", get(logs_agent))
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
@@ -131,9 +146,6 @@ pub fn router_with_rc(
         .route("/quota", get(quota_cmd))
         .route("/quota/refresh", post(quota_refresh))
         .route("/quota/decisions", get(quota_decisions))
-        .route("/remote-control/enable", post(remote_control_enable))
-        .route("/remote-control/disable", post(remote_control_disable))
-        .route("/remote-control/status", get(remote_control_status))
         .route("/auth", post(start_auth))
         .route("/auth/code", post(submit_auth_code))
         .route("/auth/cancel", post(cancel_auth))
@@ -146,8 +158,7 @@ pub fn router_with_rc(
         .fallback(api_v1_not_found)
         .with_state(state.clone())
         .layer(Extension(state.clone()))
-        .layer(Extension(auth.clone()))
-        .layer(Extension(rc_state));
+        .layer(Extension(auth.clone()));
 
     #[cfg(feature = "engine")]
     let api_v1 = api_v1
@@ -180,11 +191,10 @@ pub fn router_with_rc(
 pub fn router_with_engines(
     state: AppState,
     auth: Arc<AuthManager>,
-    rc_state: RemoteControlState,
     engines: Arc<EngineRegistry>,
 ) -> Router {
     let runs = Arc::new(crate::state::RunRegistry::lazy(&state.state_root));
-    router_with_engines_and_runs(state, auth, rc_state, engines, runs)
+    router_with_engines_and_runs(state, auth, engines, runs)
 }
 
 /// Extends a router with the `/api/v1/sessions` supervisor endpoints when a
@@ -207,17 +217,29 @@ pub fn router_with_sessions(
 pub fn router_with_engines_and_runs(
     state: AppState,
     auth: Arc<AuthManager>,
-    rc_state: RemoteControlState,
     engines: Arc<EngineRegistry>,
     runs: Arc<crate::state::RunRegistry>,
 ) -> Router {
     let api_v1 = Router::new()
-        .route("/jobs", post(start_job).get(list_jobs))
+        .route(
+            "/jobs",
+            post(start_job).get(list_jobs).layer(START_BODY_LIMIT),
+        )
         .route("/jobs/wait", post(wait_jobs))
         .route("/jobs/repair", post(repair_all))
         .route("/jobs/{job_id}", get(job_status))
         .route("/jobs/{job_id}/clean", delete(clean_job))
         .route("/jobs/{job_id}/kill", post(kill_job))
+        .route(
+            "/jobs/{job_id}/access-token",
+            put(job_access_token_put).delete(job_access_token_delete),
+        )
+        .route(
+            "/jobs/{job_id}/credentials",
+            put(job_run_creds_put).delete(job_run_creds_delete).layer(
+                axum::extract::DefaultBodyLimit::max(crate::core::run_creds::MAX_CREDS_BODY_BYTES),
+            ),
+        )
         .route("/jobs/{job_id}/retry", post(retry_job))
         .route("/jobs/{job_id}/repair", post(repair_job))
         .route("/jobs/{job_id}/commit", post(commit_job))
@@ -225,7 +247,6 @@ pub fn router_with_engines_and_runs(
         .route("/jobs/{job_id}/export", get(export_job))
         .route("/jobs/{job_id}/review", post(review_job))
         .route("/jobs/{job_id}/log", get(log_job))
-        .route("/logs", get(logs_agent))
         .route("/jobs/{job_id}/diff", get(diff_job))
         .route("/jobs/{job_id}/files", get(files_job))
         .route("/jobs/{job_id}/cat", get(cat_job))
@@ -242,9 +263,6 @@ pub fn router_with_engines_and_runs(
         .route("/quota", get(quota_cmd))
         .route("/quota/refresh", post(quota_refresh))
         .route("/quota/decisions", get(quota_decisions))
-        .route("/remote-control/enable", post(remote_control_enable))
-        .route("/remote-control/disable", post(remote_control_disable))
-        .route("/remote-control/status", get(remote_control_status))
         .route("/auth", post(start_auth))
         .route("/auth/code", post(submit_auth_code))
         .route("/auth/cancel", post(cancel_auth))
@@ -286,7 +304,6 @@ pub fn router_with_engines_and_runs(
         .with_state(state.clone())
         .layer(Extension(state.clone()))
         .layer(Extension(auth))
-        .layer(Extension(rc_state))
         .layer(Extension(engines));
 
     Router::new().nest("/api/v1", api_v1)
@@ -321,18 +338,18 @@ fn typed_error(err: &anyhow::Error) -> Option<&crate::core::error::AgentRunError
 /// is the error's Display form (the top-level message) -- never the Debug
 /// form -- so any `anyhow` "Caused by:" chain or embedded absolute path stays
 /// out of the client-facing body. The FULL chain (including causes) is logged
-/// server-side with `eprintln!` so nothing is lost for operators. Errors
+/// server-side with `tracing::error!` so nothing is lost for operators. Errors
 /// carrying an [`AgentRunError`](crate::core::error::AgentRunError)
 /// are classified by its `kind` (404/409/400/500) and carry its stable
 /// `code`; anything else (unexpected I/O/spawn/DB failures, server
 /// misconfiguration) is a 500 with `code: "internal"`.
 pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
-    // Log the whole chain (Caused-by included) server-side. The body carries
-    // the typed error's own user-facing message when there is one (that is
-    // the text the CLI prints, e.g. "No such job found ..."), and only the
-    // top-level Display message for an untyped (internal) error, so internal
-    // causes and paths never reach a client.
-    eprintln!("[agent-run-api] error: {err:#}");
+    let req_ctx = obs::current_request();
+    let method = req_ctx.as_ref().map(|c| c.method.as_str());
+    let route = req_ctx.as_ref().map(|c| c.route.as_str());
+    let request_id = req_ctx.as_ref().map(|c| c.request_id.as_str());
+    let err_text = crate::logging::error_value(&format!("{err:#}"));
+
     let Some(typed) = typed_error(&err) else {
         // Engine-layer errors carry their own response mapping (the 501
         // `{"error", "code":"unsupported", "engine"}` contract body). Nothing
@@ -343,8 +360,46 @@ pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
             .chain()
             .find_map(|e| e.downcast_ref::<crate::engine::errors::EngineError>())
         {
-            return crate::engine::errors::to_response(engine_err);
+            let resp = crate::engine::errors::to_response(engine_err);
+            let status = resp.status().as_u16();
+            if status >= 500 {
+                obs::mark_current_request_failure_logged();
+                tracing::error!(
+                    component = "server",
+                    method = method,
+                    route = route,
+                    request_id = request_id,
+                    status = status,
+                    action = "gave-up",
+                    error = %err_text,
+                    "request failed"
+                );
+            } else {
+                tracing::info!(
+                    component = "server",
+                    method = method,
+                    route = route,
+                    request_id = request_id,
+                    status = status,
+                    action = "ignored",
+                    error = %err_text,
+                    "request rejected"
+                );
+            }
+            return resp;
         }
+        obs::mark_current_request_failure_logged();
+        tracing::error!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = 500u16,
+            code = "internal",
+            action = "gave-up",
+            error = %err_text,
+            "request failed"
+        );
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": err.to_string(), "code": "internal" })),
@@ -354,6 +409,57 @@ pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
     let message = strip_state_path(&typed.message);
     let status =
         StatusCode::from_u16(typed.kind.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let code_num = status.as_u16();
+    if code_num >= 500 {
+        obs::mark_current_request_failure_logged();
+        tracing::error!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "gave-up",
+            error = %err_text,
+            "request failed"
+        );
+    } else if status == StatusCode::CONFLICT {
+        tracing::debug!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "ignored",
+            error = %err_text,
+            "request conflict"
+        );
+    } else if status == StatusCode::TOO_MANY_REQUESTS {
+        tracing::warn!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "retry",
+            error = %err_text,
+            "request rate limited"
+        );
+    } else {
+        tracing::info!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "ignored",
+            error = %err_text,
+            "request rejected"
+        );
+    }
     (
         status,
         Json(json!({ "error": message, "code": typed.code })),
@@ -388,6 +494,10 @@ where
 // omitted by the client -- all optional fields therefore default).
 // ---------------------------------------------------------------------------
 
+/// A start request carries the contexts and the patch of the job.
+const START_BODY_LIMIT: axum::extract::DefaultBodyLimit =
+    axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024);
+
 /// `start` body. Differs from the core `StartArgs` only in `from_patch`:
 /// the client sends the patch *content* (`from_patch_content`, resolved
 /// against the caller's cwd), which the server materializes to a temp file
@@ -398,6 +508,9 @@ struct StartRequest {
     prompt: String,
     #[serde(default)]
     idempotency_key: Option<String>,
+    /// Worker job id whose diff this start request reviews read-only.
+    #[serde(default)]
+    review_of: Option<String>,
     #[serde(default)]
     git_ref: Option<String>,
     #[serde(default)]
@@ -430,6 +543,15 @@ struct StartRequest {
     /// File contents for `--from-patch` (client resolves the file locally).
     #[serde(default)]
     pub from_patch_content: Option<String>,
+    #[serde(default)]
+    pub hindsight_turn_sync: Option<bool>,
+    /// Whether the agent should compact the conversation before a retry of
+    /// this job (from the Job compaction.beforeRetry; unset = agent default).
+    #[serde(default)]
+    pub compact_before_retry: Option<bool>,
+    /// Files and repositories written into the worktree before the launch.
+    #[serde(default)]
+    pub contexts: crate::core::contexts::JobContexts,
     /// Opt-in max runtime (same syntax as `wait --timeout`), wins over the
     /// server-wide `AGENT_RUN_MAX_RUNTIME` default.
     #[serde(default)]
@@ -440,6 +562,17 @@ struct StartRequest {
     /// unregistered engine the server refuses with 400.
     #[serde(default)]
     pub engine: Option<String>,
+    /// Kubernetes access credentials the operator issued for this run
+    /// (`spec.access`): written to the run's private access directory before
+    /// the process starts, renewed over `PUT .../access-token`. Never
+    /// serialized back by any API.
+    #[serde(default)]
+    pub access: Option<crate::core::access_token::AccessTokenPayload>,
+    /// Per-run credentials delivered by the operator (`Project/Job.spec.credentials`).
+    /// Written to the run's private directory before launch; renewed over
+    /// `PUT .../credentials`. Never serialized back by any API.
+    #[serde(default)]
+    pub credentials: Option<crate::core::run_creds::RunCredsPayload>,
 }
 
 /// Per-process sequence for unique temp patch file names.
@@ -466,36 +599,21 @@ fn materialize_patch(config: &Config, content: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// `log?offset=&plane=&format=&follow=` query (offset absent or 0 = full log).
+/// `log?offset=&limit=&plane=&format=&follow=` query (offset absent or 0 =
+/// full log; limit absent = no cap, otherwise at most `limit` bytes cut at a
+/// full line).
 #[derive(Debug, Deserialize)]
 struct LogQuery {
     #[serde(default)]
     offset: Option<u64>,
+    #[serde(default)]
+    limit: Option<u64>,
     #[serde(default)]
     plane: Option<String>,
     #[serde(default)]
     format: Option<String>,
     #[serde(default)]
     follow: Option<String>,
-}
-
-/// `GET /api/v1/logs?plane=control&job=&level=&since=&q=&follow=1` query.
-#[derive(Debug, Deserialize)]
-struct AgentLogsQuery {
-    #[serde(default)]
-    plane: Option<String>,
-    #[serde(default)]
-    job: Option<String>,
-    #[serde(default)]
-    level: Option<String>,
-    #[serde(default)]
-    since: Option<String>,
-    #[serde(default)]
-    q: Option<String>,
-    #[serde(default)]
-    follow: Option<String>,
-    #[serde(default)]
-    limit: Option<usize>,
 }
 
 /// Parsed `diff?base=true&stat=true&only=<p>&exclude=<g>` query (only/exclude
@@ -827,6 +945,35 @@ async fn start_job(
         Err(err) => return crate::engine::errors::to_response(&err),
     };
     let _ = resolved_engine;
+    // Review jobs created by the operator carry `review_of`: delegate to the
+    // native read-only review command with the Job UID as idempotency key so
+    // the diff instruction and plan-mode read-only contract stay intact.
+    if let Some(target_job_id) = req
+        .review_of
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+    {
+        let review_args = ReviewArgs {
+            job_id: target_job_id,
+            reviewer_model: req.model.clone(),
+        };
+        let idempotency_key = req.idempotency_key.clone();
+        let config = Arc::clone(&config);
+        let output = run_blocking(move || {
+            commands::review::run_with_idempotency(
+                &config,
+                &review_args,
+                idempotency_key.as_deref(),
+            )
+        })
+        .await;
+        return match output {
+            Ok(output) => Json(output).into_response(),
+            Err(err) => error_to_response(err),
+        };
+    }
     // Materialize --from-patch content before running (the core applies the
     // patch file path, not content); delete it when run returns, success or
     // error.
@@ -850,13 +997,17 @@ async fn start_job(
         hindsight: req.hindsight,
         hindsight_bank: req.hindsight_bank,
         hindsight_query: req.hindsight_query,
-        hindsight_turn_sync: None,
+        hindsight_turn_sync: req.hindsight_turn_sync,
+        compact_before_retry: req.compact_before_retry,
         proxy: req.proxy,
         from_worktree: req.from_worktree.map(PathBuf::from),
         from_patch: temp_patch.clone(),
         plan: req.plan,
         max_runtime: req.max_runtime,
         engine: Some(resolved_engine.id()),
+        contexts: req.contexts,
+        access: req.access,
+        credentials: req.credentials,
     };
     let config = Arc::clone(&config);
     let output = run_blocking(move || commands::start::run(&config, &args)).await;
@@ -878,7 +1029,13 @@ async fn start_job(
                     if let Err(e) =
                         crate::core::a2a::policy::register_attested_job(job_id, &ns, &tok).await
                     {
-                        eprintln!("kubeadp-agent: warning: attested job registration failed: {e}");
+                        tracing::warn!(
+                            component = "server",
+                            job = %job_id,
+                            error = %e,
+                            action = "degraded",
+                            "attested job registration failed"
+                        );
                     }
                 }
             }
@@ -1145,8 +1302,9 @@ async fn quota_refresh(State(config): State<AppState>, body: axum::body::Bytes) 
             true,
             now,
         );
+        let (snapshots_json, _) = quota_snapshots_json(&snaps, config.quota.stale_after_secs, now);
         Ok::<_, anyhow::Error>(serde_json::json!({
-            "snapshots": snaps,
+            "snapshots": snapshots_json,
             "decision": decision,
             "fetched_at": now.to_rfc3339(),
         }))
@@ -1164,6 +1322,55 @@ async fn quota_decisions() -> Response {
         "decisions": crate::core::quota::recent_decisions(),
     }))
     .into_response()
+}
+
+/// Builds the JSON value for one quota snapshot in API responses. The snapshot
+/// and its windows are annotated with computed staleness: a window is stale
+/// when its reset time has already passed, a snapshot when it is older than
+/// `stale_after_secs` or any of its windows is stale. Stale snapshots are
+/// reported so displays can mark them instead of presenting them as current.
+fn quota_snapshot_json(
+    snap: &crate::core::quota::model::QuotaSnapshot,
+    stale_after_secs: u64,
+    now: chrono::DateTime<chrono::Utc>,
+) -> serde_json::Value {
+    let mut v = serde_json::to_value(snap).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(windows) = v.get_mut("windows").and_then(|w| w.as_array_mut()) {
+        for (i, wv) in windows.iter_mut().enumerate() {
+            if let Some(w) = snap.windows.get(i) {
+                if crate::core::quota::policy::window_reset_passed(w, now) {
+                    wv["stale"] = serde_json::json!(true);
+                }
+            }
+        }
+    }
+    if crate::core::quota::policy::snapshot_is_stale(snap, now, stale_after_secs) {
+        v["stale"] = serde_json::json!(true);
+    }
+    v
+}
+
+/// Annotates every snapshot for API responses and returns the time of the
+/// newest snapshot (RFC3339) for the top-level `fetched_at` field.
+fn quota_snapshots_json(
+    snapshots: &[crate::core::quota::model::QuotaSnapshot],
+    stale_after_secs: u64,
+    now: chrono::DateTime<chrono::Utc>,
+) -> (Vec<serde_json::Value>, Option<String>) {
+    let annotated: Vec<serde_json::Value> = snapshots
+        .iter()
+        .map(|s| quota_snapshot_json(s, stale_after_secs, now))
+        .collect();
+    let fetched_at = snapshots
+        .iter()
+        .filter_map(|s| {
+            chrono::DateTime::parse_from_rfc3339(&s.fetched_at)
+                .ok()
+                .map(|t| t.with_timezone(&now.timezone()))
+        })
+        .max()
+        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    (annotated, fetched_at)
 }
 
 fn quota_cached_response_with_refreshed(
@@ -1190,7 +1397,14 @@ fn quota_cached_response_with_refreshed(
                 chrono::Utc::now(),
             ) {
                 let now_ts = chrono::Utc::now().timestamp();
-                let _ = crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now_ts);
+                if let Err(e) = crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now_ts) {
+                    tracing::warn!(
+                        component = "quota",
+                        error = %e,
+                        action = "degraded",
+                        "failed to persist quota snapshot"
+                    );
+                }
                 if let Some(pos) = snapshots
                     .iter()
                     .position(|s| s.engine == engine && &s.account_key == account_key)
@@ -1202,13 +1416,16 @@ fn quota_cached_response_with_refreshed(
             }
         }
     }
+    let now = chrono::Utc::now();
+    let (snapshots_json, fetched_at) =
+        quota_snapshots_json(&snapshots, config.quota.stale_after_secs, now);
     let decision = crate::core::quota::policy::evaluate_snapshots(
         &config.quota,
         engine,
         config.default_model.as_deref(),
         &snapshots,
         refreshed,
-        chrono::Utc::now(),
+        now,
     );
     let (state, message) = if snapshots.is_empty() {
         match engine {
@@ -1226,9 +1443,9 @@ fn quota_cached_response_with_refreshed(
     };
     let mut resp = serde_json::json!({
         "buckets": [],
-        "fetched_at": serde_json::Value::Null,
+        "fetched_at": fetched_at,
         "pacing": {},
-        "snapshots": snapshots,
+        "snapshots": snapshots_json,
         "decision": decision,
     });
     if let (Some(st), Some(msg)) = (state, message) {
@@ -1247,33 +1464,62 @@ fn quota_refresh_sync(
     let now = chrono::Utc::now();
     let now_ts = now.timestamp();
     let registry = EngineRegistry::with_builtin(config);
-    let snaps = if let Some(eng) = registry.engine(engine) {
+    let refresh_key = format!("quota:refresh:{engine}:{account_key}");
+    let snaps_res = if let Some(eng) = registry.engine(engine) {
         eng.refresh_quota(config, &conn, account_key)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?
+            .map_err(|e| anyhow::anyhow!(e.to_string()))
     } else {
-        vec![crate::core::quota::providers::ledger::snapshot_from_ledger(
+        crate::core::quota::providers::ledger::snapshot_from_ledger(
             &conn,
             engine,
             account_key,
             &config.quota.budgets,
             now,
-        )?]
+        )
+        .map(|s| vec![s])
     };
+    let snaps = match snaps_res {
+        Ok(snaps) => {
+            crate::logging::succeeded(&refresh_key);
+            snaps
+        }
+        Err(e) => {
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                &refresh_key,
+                &crate::logging::FailureContext {
+                    component: "quota",
+                    msg: "quota refresh failed",
+                    ..Default::default()
+                },
+                "retry",
+                &format!("{e:#}"),
+            );
+            return Err(e);
+        }
+    };
+    let snap_key = format!("quota:snapshot:{engine}:{account_key}");
+    let mut snap_ok = true;
     for s in &snaps {
-        let _ = crate::core::quota::ledger::upsert_snapshot(&conn, s, now_ts);
+        if let Err(e) = crate::core::quota::ledger::upsert_snapshot(&conn, s, now_ts) {
+            snap_ok = false;
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                &snap_key,
+                &crate::logging::FailureContext {
+                    component: "quota",
+                    msg: "failed to persist quota snapshot",
+                    ..Default::default()
+                },
+                "retry",
+                &format!("{e:#}"),
+            );
+        }
+    }
+    if snap_ok {
+        crate::logging::succeeded(&snap_key);
     }
     Ok(snaps)
-}
-
-fn unsupported_remote_control_response(engine_id: &str) -> Response {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({
-            "error": format!("remote control is not supported by engine {engine_id}"),
-            "code": "unsupported"
-        })),
-    )
-        .into_response()
 }
 
 fn unsupported_auth_response(engine_id: &str) -> Response {
@@ -1290,107 +1536,6 @@ fn unsupported_auth_response(engine_id: &str) -> Response {
         })),
     )
         .into_response()
-}
-
-/// `POST /api/v1/remote-control/enable` -- enable and start the remote-control daemon.
-async fn remote_control_enable(
-    State(config): State<AppState>,
-    Extension(rc_state): Extension<RemoteControlState>,
-    Extension(engines): Extension<Arc<EngineRegistry>>,
-) -> Response {
-    let engine_id = config
-        .default_engine
-        .as_deref()
-        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
-    let engine = match engines.engine(engine_id) {
-        Some(e) => e,
-        None => return unsupported_remote_control_response(engine_id),
-    };
-    if !engine.supports_remote_control() {
-        return unsupported_remote_control_response(engine_id);
-    }
-    let rc_enabled = config.remote_control;
-    let config = Arc::clone(&config);
-    match run_blocking(move || {
-        engine
-            .remote_control_enable(&config)
-            .map_err(anyhow::Error::new)
-    })
-    .await
-    {
-        Ok(output) => {
-            rc_state.suppressed.store(false, Ordering::SeqCst);
-            Json(output).into_response()
-        }
-        Err(err) => {
-            if rc_enabled {
-                rc_state.suppressed.store(false, Ordering::SeqCst);
-            }
-            error_to_response(err)
-        }
-    }
-}
-
-/// `POST /api/v1/remote-control/disable` -- stop the remote-control daemon.
-async fn remote_control_disable(
-    State(config): State<AppState>,
-    Extension(rc_state): Extension<RemoteControlState>,
-    Extension(engines): Extension<Arc<EngineRegistry>>,
-) -> Response {
-    let engine_id = config
-        .default_engine
-        .as_deref()
-        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
-    let engine = match engines.engine(engine_id) {
-        Some(e) => e,
-        None => return unsupported_remote_control_response(engine_id),
-    };
-    if !engine.supports_remote_control() {
-        return unsupported_remote_control_response(engine_id);
-    }
-    let config = Arc::clone(&config);
-    match run_blocking(move || {
-        engine
-            .remote_control_disable(&config)
-            .map_err(anyhow::Error::new)
-    })
-    .await
-    {
-        Ok(output) => {
-            rc_state.suppressed.store(true, Ordering::SeqCst);
-            Json(output).into_response()
-        }
-        Err(err) => error_to_response(err),
-    }
-}
-
-/// `GET /api/v1/remote-control/status` -- status of the remote-control daemon.
-async fn remote_control_status(
-    State(config): State<AppState>,
-    Extension(engines): Extension<Arc<EngineRegistry>>,
-) -> Response {
-    let engine_id = config
-        .default_engine
-        .as_deref()
-        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
-    let engine = match engines.engine(engine_id) {
-        Some(e) => e,
-        None => return unsupported_remote_control_response(engine_id),
-    };
-    if !engine.supports_remote_control() {
-        return unsupported_remote_control_response(engine_id);
-    }
-    let config = Arc::clone(&config);
-    match run_blocking(move || {
-        engine
-            .remote_control_status(&config)
-            .map_err(anyhow::Error::new)
-    })
-    .await
-    {
-        Ok(output) => Json(output).into_response(),
-        Err(err) => error_to_response(err),
-    }
 }
 
 /// `GET /api/v1/jobs/{id}` -- status (`{id}` may be a unique prefix).
@@ -1428,6 +1573,139 @@ async fn kill_job(State(config): State<AppState>, ApiPath(job_id): ApiPath<Strin
         Ok(output) => Json(output).into_response(),
         Err(err) => error_to_response(err),
     }
+}
+
+/// `PUT /api/v1/jobs/{id}/access-token` -- the operator delivers or renews
+/// the Kubernetes access token of one run. The job must exist; the payload
+/// lands in the run's private access directory only (never in the state
+/// database, never in a response).
+async fn job_access_token_put(
+    State(config): State<AppState>,
+    ApiPath(job_id): ApiPath<String>,
+    ApiJson(payload): ApiJson<crate::core::access_token::AccessTokenPayload>,
+) -> Response {
+    let config = Arc::clone(&config);
+    match run_blocking(move || job_access_token_write(&config, &job_id, &payload)).await {
+        Ok(body) => Json(body).into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// `DELETE /api/v1/jobs/{id}/access-token` -- the run's access was revoked,
+/// removed or the run ended; dropping the files is idempotent.
+async fn job_access_token_delete(
+    State(config): State<AppState>,
+    ApiPath(job_id): ApiPath<String>,
+) -> Response {
+    let config = Arc::clone(&config);
+    match run_blocking(move || {
+        crate::core::access_token::remove_job(&config.state_root, &job_id);
+        Ok::<_, anyhow::Error>(StatusCode::NO_CONTENT)
+    })
+    .await
+    {
+        Ok(status) => status.into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// Validates and stores one job access-token payload: the job must exist (a
+/// token for an unknown job has no owner) and the files are written through
+/// [`crate::core::access_token::install_job`].
+fn job_access_token_write(
+    config: &Config,
+    job_id: &str,
+    payload: &crate::core::access_token::AccessTokenPayload,
+) -> anyhow::Result<serde_json::Value> {
+    let meta = JobMetadata::load(&config.state_root, job_id)
+        .or_else(|_| JobMetadata::resolve(&config.state_root, job_id))?;
+    crate::core::access_token::install_job(&config.state_root, &meta.job_id, payload)
+        .map_err(|e| anyhow::anyhow!("cannot write the run's access credentials: {e}"))?;
+    Ok(serde_json::json!({"status": "ok"}))
+}
+
+/// `PUT /api/v1/jobs/{id}/credentials` -- the operator delivers or renews
+/// the per-run credentials of one job. Refuses finished jobs (409) and bodies
+/// larger than [`crate::core::run_creds::MAX_CREDS_BODY_BYTES`] (413).
+async fn job_run_creds_put(
+    State(config): State<AppState>,
+    ApiPath(job_id): ApiPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if body.len() > crate::core::run_creds::MAX_CREDS_BODY_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(serde_json::json!({
+                "error": "credentials payload exceeds maximum allowed size",
+                "code": "too_large",
+                "max_bytes": crate::core::run_creds::MAX_CREDS_BODY_BYTES,
+            })),
+        )
+            .into_response();
+    }
+    let payload: crate::core::run_creds::RunCredsPayload = match serde_json::from_slice(&body) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("invalid credentials payload: {e}"),
+                    "code": "invalid_body",
+                })),
+            )
+                .into_response();
+        }
+    };
+    let config = Arc::clone(&config);
+    match run_blocking(move || {
+        let meta = JobMetadata::load(&config.state_root, &job_id)
+            .or_else(|_| JobMetadata::resolve(&config.state_root, &job_id))?;
+        let awaiting =
+            crate::core::run_creds::is_job_creds_awaiting(&config.state_root, &meta.job_id);
+        if meta.status.is_some_and(|s| s.is_terminal()) && !awaiting {
+            return Ok::<_, anyhow::Error>(Err(
+                "cannot deliver credentials to a finished job".to_string()
+            ));
+        }
+        if payload.items.is_empty() {
+            crate::core::run_creds::remove_job_creds_and_marks(&config.state_root, &meta.job_id);
+        } else {
+            crate::core::run_creds::install_job_creds(&config.state_root, &meta.job_id, &payload)
+                .map_err(|e| anyhow::anyhow!("cannot write the run's credentials: {e}"))?;
+            if awaiting {
+                if let Err(e) = commands::retry::resume_waiting_job(&config, &meta.job_id) {
+                    tracing::warn!(
+                        component = "worker",
+                        job = %meta.job_id,
+                        error = %e,
+                        action = "retry",
+                        "failed to resume job waiting for credentials"
+                    );
+                }
+            }
+        }
+        Ok(Ok(serde_json::json!({"status": "ok"})))
+    })
+    .await
+    {
+        Ok(Ok(body)) => Json(body).into_response(),
+        Ok(Err(msg)) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": msg,
+                "code": "job_finished",
+            })),
+        )
+            .into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// `DELETE /api/v1/jobs/{id}/credentials` -- removes per-run credential files
+/// for a job (idempotent).
+async fn job_run_creds_delete(ApiPath(job_id): ApiPath<String>) -> Response {
+    crate::core::run_creds::remove_job_creds(&job_id);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `POST /api/v1/jobs/{id}/retry` -- retry.
@@ -1618,7 +1896,16 @@ async fn review_job(
 /// Reads the job's log file from `offset` (seek) and returns the raw bytes
 /// plus the new end offset. The missing-log-file error text is identical to
 /// the local `log` command's.
-pub(crate) fn read_log_bytes(config: &Config, job_id: &str, offset: u64) -> Result<(Vec<u8>, u64)> {
+///
+/// When `limit` is `Some`, at most that many bytes are returned (clamped to
+/// [`LOG_LIMIT_MAX`]), or one whole line when it is longer; `has_more` reports whether log bytes remain past the
+/// returned portion. Without a limit the whole rest of the log is returned.
+pub(crate) fn read_log_bytes(
+    config: &Config,
+    job_id: &str,
+    offset: u64,
+    limit: Option<u64>,
+) -> Result<(Vec<u8>, u64, bool)> {
     let meta = JobMetadata::resolve(&config.state_root, job_id)?;
     let log_path = JobMetadata::log_path(&config.state_root, &meta.job_id);
     if !log_path.exists() {
@@ -1644,11 +1931,47 @@ pub(crate) fn read_log_bytes(config: &Config, job_id: &str, offset: u64) -> Resu
         .seek(std::io::SeekFrom::Start(start))
         .with_context(|| format!("Failed to seek in log file at {}", log_path.display()))?;
     let mut bytes = Vec::new();
-    reader
-        .read_to_end(&mut bytes)
-        .with_context(|| format!("Failed to read log file at {}", log_path.display()))?;
-    let new_offset = start + bytes.len() as u64;
-    Ok((bytes, new_offset))
+    let read = match limit {
+        Some(limit) => {
+            let limit = limit.clamp(1, LOG_LIMIT_MAX);
+            let read = (&mut reader).take(limit).read_to_end(&mut bytes);
+            if bytes.len() as u64 == limit && !bytes.contains(&b'\n') {
+                // One line longer than the limit is never split.
+                read.and_then(|_| std::io::BufRead::read_until(&mut reader, b'\n', &mut bytes))
+            } else {
+                read
+            }
+        }
+        None => reader.read_to_end(&mut bytes),
+    };
+    read.with_context(|| format!("Failed to read log file at {}", log_path.display()))?;
+    let end = start + bytes.len() as u64;
+    let has_more = limit.is_some() && end < len;
+    Ok((bytes, end, has_more))
+}
+
+/// Cuts a log that is still being written after its last complete line and
+/// returns the offset the next read starts from.
+fn complete_lines(bytes: &mut Vec<u8>, new_offset: u64) -> u64 {
+    let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let rest = bytes.len() - end;
+    bytes.truncate(end);
+    new_offset - rest as u64
+}
+
+/// The typed entries of one log line that belong to the wanted plane.
+fn line_entries(
+    engine: Option<&Arc<dyn crate::engine::Engine>>,
+    line: &str,
+    job_id: &str,
+    plane: Option<crate::engine::logs::LogPlane>,
+) -> Vec<crate::engine::logs::LogEntry> {
+    let mut entries = match engine {
+        Some(engine) => engine.parse_log_line(line, job_id),
+        None => vec![crate::engine::logs::parse_plain_control_line(line, job_id)],
+    };
+    entries.retain(|entry| plane.is_none_or(|p| entry.plane == p));
+    entries
 }
 
 /// `GET /api/v1/jobs/{id}/log?offset=<n>&plane=data|control|all&format=raw|json&follow=1`
@@ -1696,38 +2019,49 @@ async fn log_job(
             loop {
                 let c = Arc::clone(&cfg);
                 let id = jid.clone();
-                let res = run_blocking(move || read_log_bytes(&c, &id, cur_offset)).await;
+                let res = run_blocking(move || read_log_bytes(&c, &id, cur_offset, None)).await;
                 match res {
-                    Ok((bytes, new_offset)) => {
+                    Ok((mut bytes, new_offset, _)) => {
+                        let new_offset = complete_lines(&mut bytes, new_offset);
                         if new_offset > cur_offset {
                             cur_offset = new_offset;
                             idle_ticks = 0;
                             let text = String::from_utf8_lossy(&bytes);
-                            let engine = JobMetadata::resolve(&cfg.state_root, &jid)
-                                .ok()
-                                .and_then(|m| eng_reg.for_job(&m).ok());
+                            // The job's engine comes from the state store
+                            // (SQLite): resolve it on the blocking pool so a
+                            // busy state store cannot stall a worker thread
+                            // for the whole poll interval.
+                            let c = Arc::clone(&cfg);
+                            let id = jid.clone();
+                            let reg = Arc::clone(&eng_reg);
+                            let engine = run_blocking(move || {
+                                Ok(JobMetadata::resolve(&c.state_root, &id)
+                                    .ok()
+                                    .and_then(|m| reg.for_job(&m).ok()))
+                            })
+                            .await
+                            .ok()
+                            .flatten();
                             for line in text.lines() {
                                 if line.trim().is_empty() {
                                     continue;
                                 }
-                                let entry = match &engine {
-                                    Some(eng) => eng.parse_log_line(line, &jid),
-                                    None => {
-                                        crate::engine::logs::parse_plain_control_line(line, &jid)
-                                    }
-                                };
-                                if let Some(pf) = plane_filter {
-                                    if entry.plane != pf {
-                                        continue;
-                                    }
-                                }
-                                let data = if is_json {
-                                    serde_json::to_string(&entry).unwrap_or_default()
+                                let entries =
+                                    line_entries(engine.as_ref(), line, &jid, plane_filter);
+                                let events: Vec<String> = if is_json {
+                                    entries
+                                        .iter()
+                                        .map(|e| serde_json::to_string(e).unwrap_or_default())
+                                        .collect()
+                                } else if entries.is_empty() {
+                                    Vec::new()
                                 } else {
-                                    line.to_string()
+                                    vec![line.to_string()]
                                 };
-                                if tx.send(Ok(Event::default().data(data))).await.is_err() {
-                                    return;
+                                for data in events {
+                                    if tx.send(Ok(Event::default().data(data))).await.is_err() {
+                                        return;
+                                    }
                                 }
                             }
                         } else {
@@ -1750,8 +2084,15 @@ async fn log_job(
     let cfg = Arc::clone(&config);
     let eng_reg = Arc::clone(&engines);
     let jid = job_id.clone();
-    match run_blocking(move || read_log_bytes(&cfg, &jid, offset)).await {
-        Ok((bytes, new_offset)) => {
+    match run_blocking(move || read_log_bytes(&cfg, &jid, offset, q.limit)).await {
+        Ok((mut bytes, new_end, has_more)) => {
+            let whole = !is_json && plane_filter.is_none();
+            // Raw text keeps an unfinished last line; everything else ends at a full line.
+            let new_offset = if whole && !has_more {
+                new_end
+            } else {
+                complete_lines(&mut bytes, new_end)
+            };
             let mut headers = axum::http::HeaderMap::new();
             headers.insert(
                 LOG_OFFSET_HEADER,
@@ -1760,8 +2101,14 @@ async fn log_job(
                     .parse()
                     .expect("numeric header value"),
             );
+            headers.insert(
+                LOG_HAS_MORE_HEADER,
+                if has_more { "true" } else { "false" }
+                    .parse()
+                    .expect("static header value"),
+            );
 
-            if !is_json && plane_filter.is_none() {
+            if whole {
                 headers.insert(
                     "Content-Type",
                     "text/plain; charset=utf-8"
@@ -1781,18 +2128,10 @@ async fn log_job(
                 if line.trim().is_empty() {
                     continue;
                 }
-                let entry = match &engine {
-                    Some(eng) => eng.parse_log_line(line, &job_id),
-                    None => crate::engine::logs::parse_plain_control_line(line, &job_id),
-                };
-                if let Some(pf) = plane_filter {
-                    if entry.plane != pf {
-                        continue;
-                    }
-                }
+                let parsed = line_entries(engine.as_ref(), line, &job_id, plane_filter);
                 if is_json {
-                    entries.push(entry);
-                } else {
+                    entries.extend(parsed);
+                } else if !parsed.is_empty() {
                     filtered_lines.push(line);
                 }
             }
@@ -1804,6 +2143,7 @@ async fn log_job(
                     Json(json!({
                         "entries": entries,
                         "offset": new_offset,
+                        "has_more": has_more,
                         "unknown_lines": crate::engine::logs::unknown_log_line_count(),
                     })),
                 )
@@ -1825,142 +2165,6 @@ async fn log_job(
         }
         Err(err) => error_to_response(err),
     }
-}
-
-/// `GET /api/v1/logs?plane=control&job=&level=&since=&q=&follow=1`
-/// Agent-level log endpoint returning control-plane entries across all jobs
-/// (and daemon logs), each tagged with `job_id` and `level`.
-async fn logs_agent(
-    State(config): State<AppState>,
-    Extension(engines): Extension<Arc<EngineRegistry>>,
-    ApiQuery(q): ApiQuery<AgentLogsQuery>,
-) -> Response {
-    let plane_str = q.plane.as_deref().unwrap_or("control");
-    let plane_filter: Option<crate::engine::logs::LogPlane> = match plane_str {
-        "data" => Some(crate::engine::logs::LogPlane::Data),
-        "control" => Some(crate::engine::logs::LogPlane::Control),
-        "all" => None,
-        other => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "error": format!("invalid plane '{other}': expected data, control, or all"),
-                    "code": "invalid_query"
-                })),
-            )
-                .into_response();
-        }
-    };
-    let level_filter = q.level.as_deref().map(str::to_ascii_lowercase);
-    let job_filter = q.job.clone();
-    let since_filter = q.since.clone();
-    let text_filter = q.q.as_deref().map(str::to_ascii_lowercase);
-    let limit = q.limit.unwrap_or(500).min(5000);
-
-    let cfg = Arc::clone(&config);
-    let eng_reg = Arc::clone(&engines);
-    let entries = run_blocking(move || {
-        let logs_dir = cfg.state_root.join("logs");
-        let mut out = Vec::new();
-        let Ok(read_dir) = std::fs::read_dir(&logs_dir) else {
-            return Ok(out);
-        };
-        let mut files: Vec<_> = read_dir
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("log"))
-            .collect();
-        files.sort_by_key(|e| e.file_name());
-        for entry in files {
-            let path = entry.path();
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let jid = stem.to_string();
-            if let Some(jf) = &job_filter {
-                if !jf.is_empty() && &jid != jf {
-                    continue;
-                }
-            }
-            let Ok(content) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let engine = JobMetadata::resolve(&cfg.state_root, &jid)
-                .ok()
-                .and_then(|m| eng_reg.for_job(&m).ok());
-            for line in content.lines() {
-                if line.trim().is_empty() {
-                    continue;
-                }
-                let parsed = match &engine {
-                    Some(eng) => eng.parse_log_line(line, &jid),
-                    None => crate::engine::logs::parse_plain_control_line(line, &jid),
-                };
-                if let Some(pf) = plane_filter {
-                    if parsed.plane != pf {
-                        continue;
-                    }
-                }
-                if let Some(lf) = &level_filter {
-                    if !lf.is_empty() && format!("{:?}", parsed.level).to_ascii_lowercase() != *lf {
-                        continue;
-                    }
-                }
-                if let Some(sf) = &since_filter {
-                    if !sf.is_empty() {
-                        if let Some(ts) = &parsed.ts {
-                            if ts.as_str() < sf.as_str() {
-                                continue;
-                            }
-                        }
-                    }
-                }
-                if let Some(tf) = &text_filter {
-                    if !tf.is_empty() && !parsed.text.to_ascii_lowercase().contains(tf) {
-                        continue;
-                    }
-                }
-                out.push(parsed);
-            }
-        }
-        if out.len() > limit {
-            out.drain(0..out.len() - limit);
-        }
-        Ok(out)
-    })
-    .await;
-
-    let entries = match entries {
-        Ok(v) => v,
-        Err(err) => return error_to_response(err),
-    };
-
-    if matches!(q.follow.as_deref(), Some("1" | "true")) {
-        use axum::response::sse::{Event, KeepAlive, Sse};
-        use std::convert::Infallible;
-        use tokio_stream::wrappers::ReceiverStream;
-
-        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(64);
-        tokio::spawn(async move {
-            for entry in entries {
-                let data = serde_json::to_string(&entry).unwrap_or_default();
-                if tx.send(Ok(Event::default().data(data))).await.is_err() {
-                    break;
-                }
-            }
-        });
-        return Sse::new(ReceiverStream::new(rx))
-            .keep_alive(KeepAlive::default())
-            .into_response();
-    }
-
-    (
-        StatusCode::OK,
-        Json(json!({
-            "entries": entries,
-            "unknown_lines": crate::engine::logs::unknown_log_line_count(),
-        })),
-    )
-        .into_response()
 }
 
 /// `GET /api/v1/jobs/{id}/diff?base=true` -- raw diff text (NOT a
@@ -2760,40 +2964,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_remote_control_enable_disabled_returns_403() {
-        let res = test_router()
-            .oneshot(post_json_request("/api/v1/remote-control/enable", "{}"))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        let body = body_string(res.into_body()).await;
-        let value: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(value["code"], "remote_control_disabled");
-        assert!(value["error"]
-            .as_str()
-            .unwrap()
-            .contains("AGENT_RUN_REMOTE_CONTROL"));
-    }
-
-    #[tokio::test]
-    async fn test_remote_control_suppression_flag_toggle() {
-        let rc_state = RemoteControlState::default();
-        assert!(!rc_state.suppressed.load(Ordering::SeqCst));
-
-        let app = router_with_rc(
-            Arc::new(Config::default()),
-            Arc::new(AuthManager::new()),
-            rc_state.clone(),
-        );
-        let res = app
-            .oneshot(post_json_request("/api/v1/remote-control/enable", "{}"))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        assert!(!rc_state.suppressed.load(Ordering::SeqCst));
-    }
-
-    #[tokio::test]
     async fn test_unknown_route_is_404() {
         let res = test_router()
             .oneshot(get_request("/api/v1/nope"))
@@ -3354,11 +3524,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         }
     }
 
@@ -3633,13 +3805,6 @@ mod tests {
             "authentication is already in progress on this server",
             409,
         );
-        // ---- 403 (Forbidden) ----
-        assert_typed(
-            "remote_control_disabled",
-            ErrorKind::Forbidden,
-            "remote control is disabled on the server (set AGENT_RUN_REMOTE_CONTROL=1 or true to enable)",
-            403,
-        );
         // ---- 400 (Invalid / validation refusals) ----
         assert_typed(
             "job_id_ambiguous",
@@ -3784,20 +3949,13 @@ mod tests {
         std::fs::remove_file(&p2).expect("remove 2");
     }
 
-    // -- auth routes (fake antigravity scripts; HOME pointed at temp dirs) --------
-
-    /// The auth tests below mutate the process `HOME` env var; serialize
-    /// them (the other suite tests don't read HOME).
-    static AUTH_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    fn set_test_home(home: &std::path::Path) {
-        std::env::set_var("HOME", home);
-    }
+    // -- auth routes (fake antigravity scripts; per-test temp homes) --------
 
     fn auth_test_config(tmp: &std::path::Path, antigravity: &std::path::Path) -> Arc<Config> {
         Arc::new(Config {
             workspace_root: tmp.join("ws"),
             state_root: tmp.join("state"),
+            home: tmp.join("home"),
             antigravity_path: antigravity.to_path_buf(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
@@ -3856,21 +4014,6 @@ mod tests {
         crate::core::spawn::write_executable_script(path, &script).unwrap();
     }
 
-    /// Takes `AUTH_TEST_LOCK` for the duration of the calling test, so the
-    /// auth tests (which each mutate the global `HOME`) serialize. If a
-    /// prior test panicked while holding the lock the mutex is poisoned;
-    /// recover via `PoisonError::into_inner` and proceed rather than fail
-    /// with a `PoisonError` (a std mutex cannot be re-locked once poisoned,
-    /// so on that fallback path the returned guard is `None`). This keeps
-    /// one flaky test from turning every later auth test into a
-    /// `PoisonError` that masks the real failure.
-    fn test_lock() -> Option<std::sync::MutexGuard<'static, ()>> {
-        AUTH_TEST_LOCK
-            .lock()
-            .map_err(|poisoned| poisoned.into_inner())
-            .ok()
-    }
-
     /// Polls until `path` exists and is non-empty (the fake antigravity writes
     /// asynchronously and its writes may land after the flow call
     /// returned), up to 10 s in 25 ms steps.
@@ -3927,11 +4070,9 @@ mod tests {
 
     #[test]
     fn test_auth_status_reflects_home_credentials() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap(); // empty: no server creds
-        set_test_home(&home);
 
         let antigravity = tmp.path().join("fake-antigravity");
         write_fake_antigravity_success(&antigravity);
@@ -3969,7 +4110,6 @@ mod tests {
 
     #[test]
     fn test_auth_already_authenticated_noop() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(home.join(".gemini")).unwrap();
@@ -3978,7 +4118,6 @@ mod tests {
             r#"{"refresh_token":"rt"}"#,
         )
         .unwrap();
-        set_test_home(&home);
 
         // A sleeper antigravity proves no child is spawned on the no-op path.
         let pid_file = tmp.path().join("never.pid");
@@ -4013,11 +4152,9 @@ mod tests {
 
     #[test]
     fn test_auth_full_flow_no_credential_bytes_on_wire() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap(); // empty: no server creds
-        set_test_home(&home);
 
         let antigravity = tmp.path().join("fake-antigravity");
         write_fake_antigravity_success(&antigravity);
@@ -4131,11 +4268,9 @@ mod tests {
 
     #[test]
     fn test_auth_second_start_is_409_conflict() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        set_test_home(&home);
 
         let pid_file = tmp.path().join("sleeper.pid");
         let antigravity = tmp.path().join("fake-antigravity");
@@ -4205,11 +4340,9 @@ mod tests {
 
     #[test]
     fn test_auth_failure_exit_one_is_500_with_output() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        set_test_home(&home);
 
         let antigravity = tmp.path().join("fake-antigravity");
         write_fake_antigravity_failure(&antigravity);
@@ -4246,11 +4379,9 @@ mod tests {
 
     #[test]
     fn test_auth_url_timeout_is_server_error() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        set_test_home(&home);
 
         // Fake antigravity that never prints a URL.
         let antigravity = tmp.path().join("fake-antigravity");
@@ -4298,11 +4429,9 @@ mod tests {
 
     #[test]
     fn test_auth_cancel_parked_flow_is_200_and_frees_the_slot() {
-        let _lock = test_lock();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
-        set_test_home(&home);
 
         let pid_file = tmp.path().join("sleeper.pid");
         let antigravity = tmp.path().join("fake-antigravity");
@@ -4395,7 +4524,6 @@ mod tests {
             crate::server::router_with_engines(
                 Arc::new(Config::default()),
                 Arc::new(AuthManager::new()),
-                RemoteControlState::default(),
                 engines,
             ),
             auth::AuthState::none(),
@@ -4539,11 +4667,10 @@ mod tests {
 
     #[tokio::test]
     #[cfg(feature = "engine")]
-    async fn test_models_and_remote_control_engine_aware() {
+    async fn test_models_engine_aware() {
         struct FakeEngineWithModels {
             id: &'static str,
             models: Vec<(String, String)>,
-            rc: bool,
         }
         #[async_trait::async_trait]
         impl crate::engine::Engine for FakeEngineWithModels {
@@ -4628,16 +4755,12 @@ mod tests {
             ) -> Result<Vec<(String, String)>, crate::engine::errors::EngineError> {
                 Ok(self.models.clone())
             }
-            fn supports_remote_control(&self) -> bool {
-                self.rc
-            }
         }
 
         let mut reg = crate::engine::EngineRegistry::new();
         reg.register(std::sync::Arc::new(FakeEngineWithModels {
             id: "opencode",
             models: vec![("vllm/qwen-3-8-27b".to_string(), "Qwen 3.8 27B".to_string())],
-            rc: false,
         }));
         let config = Config {
             default_engine: Some("opencode".to_string()),
@@ -4646,7 +4769,6 @@ mod tests {
         let app = crate::server::router_with_engines(
             Arc::new(config),
             Arc::new(AuthManager::new()),
-            RemoteControlState::default(),
             Arc::new(reg),
         );
 
@@ -4660,18 +4782,6 @@ mod tests {
             serde_json::from_str(&body_string(models_res.into_body()).await).unwrap();
         assert_eq!(models_val["data"]["models"][0]["id"], "vllm/qwen-3-8-27b");
         assert_eq!(models_val["data"]["models"][0]["label"], "Qwen 3.8 27B");
-
-        let rc_res = app
-            .oneshot(get_request("/api/v1/remote-control/status"))
-            .await
-            .unwrap();
-        assert_eq!(rc_res.status(), StatusCode::NOT_IMPLEMENTED);
-        let rc_val: Value = serde_json::from_str(&body_string(rc_res.into_body()).await).unwrap();
-        assert_eq!(rc_val["code"], "unsupported");
-        assert_eq!(
-            rc_val["error"],
-            "remote control is not supported by engine opencode"
-        );
     }
 
     #[tokio::test]
@@ -4770,7 +4880,6 @@ mod tests {
         let app = crate::server::router_with_engines(
             Arc::new(config),
             Arc::new(AuthManager::new()),
-            RemoteControlState::default(),
             Arc::new(reg),
         );
 
@@ -4806,7 +4915,6 @@ mod tests {
             crate::server::router_with_engines(
                 Arc::new(Config::default()),
                 Arc::new(AuthManager::new()),
-                RemoteControlState::default(),
                 reg,
             ),
             auth::AuthState::token("sekret-token".to_string()),
@@ -4891,7 +4999,6 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         let app = super::router_with_rc(
             Arc::new(cfg),
             Arc::new(crate::core::auth::AuthManager::new()),
-            Default::default(),
         );
 
         // 1. fresh=false never invokes provider -> empty snapshots, refreshed=false
@@ -5123,14 +5230,11 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         // The opencode engine is NATIVE for auth: with a fake opencode binary
         // the /auth* routes must drive it end to end (status probe, start with
         // provider/method, submit_code self-completing note, cancel).
-        let _lock = test_lock();
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         let state = dir.path().join("state");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&state).unwrap();
-        let original_home = std::env::var("HOME").ok();
-        set_test_home(&home);
 
         // A fake opencode: `auth list` reports 0 credentials; `auth login -p
         // openai -m X` prints a URL + device code and then sleeps
@@ -5142,6 +5246,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         let cfg = Config {
             workspace_root: dir.path().join("ws"),
             state_root: state.clone(),
+            home: home.clone(),
             antigravity_path: dir.path().join("no-antigravity"),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: opencode,
@@ -5155,7 +5260,6 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         let app = crate::server::router_with_engines(
             Arc::new(cfg.clone()),
             Arc::new(AuthManager::new()),
-            RemoteControlState::default(),
             Arc::new(reg),
         );
 
@@ -5186,7 +5290,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             .clone()
             .oneshot(post_json_request(
                 "/api/v1/auth",
-                r#"{"provider":"openai","method":"ChatGPT Pro/Plus (headless)"}"#,
+                r#"{"provider":"openai","method":"chatgpt-headless"}"#,
             ))
             .await
             .unwrap();
@@ -5211,10 +5315,382 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
+    }
 
-        match original_home {
-            Some(h) => std::env::set_var("HOME", h),
-            None => std::env::remove_var("HOME"),
+    #[test]
+    fn quota_snapshots_json_marks_stale_windows_and_sets_fetch_time() {
+        use crate::core::quota::model::{ProviderStatus, QuotaSnapshot, QuotaVia, WindowName};
+
+        let now = Utc::now();
+        let stale_after = 21_600u64;
+        let snap = QuotaSnapshot {
+            engine: "antigravity".to_string(),
+            account_key: "default".to_string(),
+            source: crate::core::quota::model::QuotaSource::Native,
+            via: QuotaVia::Probe,
+            fetched_at: now.to_rfc3339(),
+            windows: vec![
+                crate::core::quota::model::QuotaWindow {
+                    name: WindowName::Weekly,
+                    group: "Gemini Models".to_string(),
+                    used_percent: 33.0,
+                    remaining_percent: 67.0,
+                    resets_at: (now + chrono::Duration::days(4)).to_rfc3339(),
+                    provider_status: ProviderStatus::Allowed,
+                    enforced: true,
+                },
+                crate::core::quota::model::QuotaWindow {
+                    name: WindowName::FiveHour,
+                    group: "Gemini Models".to_string(),
+                    used_percent: 73.0,
+                    remaining_percent: 27.0,
+                    resets_at: (now - chrono::Duration::hours(3)).to_rfc3339(),
+                    provider_status: ProviderStatus::Allowed,
+                    enforced: true,
+                },
+            ],
+            provider: None,
+            note: None,
+        };
+
+        let (annotated, fetched_at) = quota_snapshots_json(&[snap], stale_after, now);
+        assert_eq!(annotated.len(), 1);
+        let windows = annotated[0]["windows"].as_array().unwrap();
+        assert_eq!(windows[0]["stale"], serde_json::Value::Null);
+        assert_eq!(windows[1]["stale"], serde_json::json!(true));
+        assert_eq!(annotated[0]["stale"], serde_json::json!(true));
+        let top = fetched_at.expect("top-level fetched_at from snapshot");
+        let snap_time =
+            chrono::DateTime::parse_from_rfc3339(annotated[0]["fetched_at"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(
+            chrono::DateTime::parse_from_rfc3339(&top)
+                .unwrap()
+                .timestamp(),
+            snap_time.timestamp(),
+            "top-level fetched_at is the snapshot time (second precision)"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_quota_response_marks_expired_windows_stale() {
+        use crate::core::quota::model::{ProviderStatus, QuotaSnapshot, QuotaVia, WindowName};
+
+        // Seed the state DB with a snapshot whose weekly window reset three
+        // days ago; the response must report the snapshot time and mark the
+        // expired window (and the snapshot) stale.
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        ensure_state_store(&state_root).unwrap();
+        let conn = crate::core::job::open_state_db(&state_root).unwrap();
+        let now = Utc::now();
+        let snap = QuotaSnapshot {
+            engine: "antigravity".to_string(),
+            account_key: "default".to_string(),
+            source: crate::core::quota::model::QuotaSource::Native,
+            via: QuotaVia::Probe,
+            fetched_at: (now - chrono::Duration::hours(1)).to_rfc3339(),
+            windows: vec![crate::core::quota::model::QuotaWindow {
+                name: WindowName::Weekly,
+                group: "Gemini Models".to_string(),
+                used_percent: 73.0,
+                remaining_percent: 27.0,
+                resets_at: (now - chrono::Duration::days(3)).to_rfc3339(),
+                provider_status: ProviderStatus::Allowed,
+                enforced: true,
+            }],
+            provider: None,
+            note: None,
+        };
+        crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now.timestamp()).unwrap();
+        drop(conn);
+
+        let config = Config {
+            workspace_root: tmp.path().join("ws"),
+            state_root,
+            ..Default::default()
+        };
+        let resp = quota_cached_response_with_refreshed(&config, false).unwrap();
+        let snaps = resp["snapshots"].as_array().unwrap();
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(snaps[0]["stale"], serde_json::json!(true));
+        assert_eq!(snaps[0]["windows"][0]["stale"], serde_json::json!(true));
+        assert!(
+            resp["fetched_at"].is_string(),
+            "top-level fetched_at reports the snapshot time, got {:?}",
+            resp["fetched_at"]
+        );
+    }
+
+    // -- per-run Kubernetes access credentials --------------------------------
+
+    fn access_router(state_root: &Path) -> Router {
+        let config = Config {
+            state_root: state_root.to_path_buf(),
+            ..Default::default()
+        };
+        obs::add_observability(
+            router(Arc::new(config), Arc::new(AuthManager::new())),
+            auth::AuthState::none(),
+            Arc::new(|| Ok(())),
+            Arc::new(Vec::new),
+        )
+    }
+
+    fn access_payload_json(token: &str) -> String {
+        serde_json::json!({
+            "token": token,
+            "expires_at": "2026-12-24T12:00:00Z",
+            "server": "https://kubernetes.default.svc.cluster.local",
+            "ca": "-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n",
+            "namespace": "team-a"
+        })
+        .to_string()
+    }
+
+    fn access_request(
+        method: &str,
+        uri: &str,
+        body: Option<&str>,
+    ) -> axum::http::Request<axum::body::Body> {
+        let builder = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Content-Type", "application/json");
+        match body {
+            Some(b) => builder.body(axum::body::Body::from(b.to_string())).unwrap(),
+            None => builder.body(axum::body::Body::empty()).unwrap(),
         }
+    }
+
+    #[tokio::test]
+    async fn job_access_token_put_rejects_unknown_job_without_echoing_the_token() {
+        let tmp = TempDir::new().unwrap();
+        let app = access_router(tmp.path());
+        let res = app
+            .oneshot(access_request(
+                "PUT",
+                "/api/v1/jobs/nope/access-token",
+                Some(&access_payload_json(
+                    "eyJhbGciOiJSUzI1NiJ9.secret-value.sig",
+                )),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let body = body_string(res.into_body()).await;
+        assert!(!body.contains("secret-value"), "{body}");
+    }
+
+    #[test]
+    fn job_access_token_put_writes_files_delete_removes() {
+        // A sync test with its own runtime: the env guard for KUBEADP_ACCESS_ROOT
+        // must not be held across an await point (clippy await_holding_lock).
+        let _guard = crate::core::access_token::lock_access_root_env();
+        let tmp = TempDir::new().unwrap();
+        let state_root = tmp.path().join("state");
+        std::env::set_var("KUBEADP_ACCESS_ROOT", tmp.path().join("runtime"));
+        let run = tokio::runtime::Runtime::new().unwrap();
+        run.block_on(async {
+            ensure_state_store(&state_root).unwrap();
+            let mut meta = fake_list_meta("acc-job", "p");
+            meta.status = Some(JobStatus::Running);
+            meta.save(&state_root).unwrap();
+            let app = access_router(&state_root);
+
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/acc-job/access-token",
+                    Some(&access_payload_json("eyJhbGciOiJSUzI1NiJ9.first-token.sig")),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body = body_string(res.into_body()).await;
+            assert!(!body.contains("first-token"), "{body}");
+
+            let dir = crate::core::access_token::job_access_dir("acc-job").unwrap();
+            assert_eq!(
+                fs::read_to_string(dir.join(crate::core::access_token::TOKEN_FILE)).unwrap(),
+                "eyJhbGciOiJSUzI1NiJ9.first-token.sig\n"
+            );
+            assert!(dir
+                .join(crate::core::access_token::KUBECONFIG_FILE)
+                .exists());
+
+            // A renewal replaces the file in place.
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/acc-job/access-token",
+                    Some(&access_payload_json(
+                        "eyJhbGciOiJSUzI1NiJ9.renewed-token.sig",
+                    )),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(
+                fs::read_to_string(dir.join(crate::core::access_token::TOKEN_FILE)).unwrap(),
+                "eyJhbGciOiJSUzI1NiJ9.renewed-token.sig\n"
+            );
+
+            // Revocation drops the directory, idempotently.
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "DELETE",
+                    "/api/v1/jobs/acc-job/access-token",
+                    None,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(!dir.exists());
+            let res = app
+                .oneshot(access_request(
+                    "DELETE",
+                    "/api/v1/jobs/acc-job/access-token",
+                    None,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        });
+        std::env::remove_var("KUBEADP_ACCESS_ROOT");
+    }
+
+    #[test]
+    fn job_run_creds_router_refuses_finished_allows_awaiting_and_clears_on_empty() {
+        let _guard = crate::core::access_token::lock_access_root_env();
+        let tmp = TempDir::new().unwrap();
+        let state = tmp.path().join("state");
+        let root = tmp.path().join("runtime");
+        crate::core::job::ensure_state_store(&state).unwrap();
+        let mut meta = JobMetadata {
+            job_id: "cred-job".to_string(),
+            compact_before_retry: None,
+            project: "p".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "accept-edits".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: tmp.path().join("wt"),
+            branch: "agent-run/cred-job".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: Some(1),
+            exit_code: None,
+            status: Some(crate::core::job::JobStatus::Done),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            hindsight_turn_sync: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: Some(chrono::Utc::now()),
+            hindsight_query: None,
+            sandbox_info: None,
+            engine: None,
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+        };
+        meta.save(&state).unwrap();
+
+        let body = serde_json::json!({
+            "items": [{
+                "name": "api",
+                "env": "API_TOKEN",
+                "value_b64": "c2VjcmV0LXYx"
+            }]
+        })
+        .to_string();
+
+        std::env::set_var("KUBEADP_ACCESS_ROOT", &root);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let app = access_router(&state);
+
+            // 1. Finished job without awaiting marker => 409 Conflict.
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/cred-job/credentials",
+                    Some(&body),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+
+            // 2. Retry without credentials while expected marker is set => refused and marks awaiting.
+            crate::core::run_creds::set_job_creds_expected_for_test(&state, "cred-job");
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "POST",
+                    "/api/v1/jobs/cred-job/retry",
+                    Some(r#"{"prompt":"continue"}"#),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+            assert!(crate::core::run_creds::is_job_creds_awaiting(
+                &state, "cred-job"
+            ));
+
+            // 3. PUT while awaiting => 200 OK, installs credentials, clears awaiting.
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/cred-job/credentials",
+                    Some(&body),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert!(!crate::core::run_creds::is_job_creds_awaiting(
+                &state, "cred-job"
+            ));
+            assert_eq!(
+                crate::core::run_creds::load_job_env("cred-job"),
+                vec![("API_TOKEN".to_string(), "secret-v1".to_string())]
+            );
+
+            // 4. Empty payload on a running job clears expected marker and removes files.
+            meta.status = Some(crate::core::job::JobStatus::Running);
+            meta.save(&state).unwrap();
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/cred-job/credentials",
+                    Some(r#"{"items":[]}"#),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert!(!crate::core::run_creds::has_job_creds_expected(
+                &state, "cred-job"
+            ));
+            assert!(crate::core::run_creds::load_job_env("cred-job").is_empty());
+        });
+        std::env::remove_var("KUBEADP_ACCESS_ROOT");
     }
 }

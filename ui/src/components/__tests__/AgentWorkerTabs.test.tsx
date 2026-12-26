@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../../contexts/ToastContext';
@@ -14,7 +14,6 @@ vi.mock('../../api/client', async () => {
     getAgentWorkerModels: vi.fn(),
     getAgentWorkerJobs: vi.fn(),
     listJobs: vi.fn(),
-    getAgentWorkerRemoteControlStatus: vi.fn(),
     getAgentWorkerQuota: vi.fn(),
     getAgentWorkerAuthStatus: vi.fn(),
     getAgentWorkerAuthMethods: vi.fn(),
@@ -36,9 +35,7 @@ const mockAgent: Agent = {
   namespace: 'default',
   engine: 'opencode',
   workspaceDir: '/workspace',
-  contextsCount: 0,
   credentialsCount: 0,
-  skillsCount: 0,
   pluginsCount: 0,
   serverStatus: { ready: true, suspended: false },
   createdAt: '2026-01-01T00:00:00Z',
@@ -79,15 +76,6 @@ describe('AgentWorkerTabs', () => {
     });
     await waitFor(() => {
       expect(api.getAgentWorkerModels).toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested');
-    });
-  });
-
-  it('shows the not-available text when remote-control status returns 501', async () => {
-    const err = Object.assign(new Error('remote control is not supported by engine opencode'), { status: 501 });
-    vi.mocked(api.getAgentWorkerRemoteControlStatus).mockRejectedValue(err);
-    renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="maintenance" />);
-    await waitFor(() => {
-      expect(screen.getByText('Not available for this engine')).toBeInTheDocument();
     });
   });
 
@@ -144,7 +132,12 @@ describe('AgentWorkerTabs', () => {
     });
     await waitFor(() => expect(apiInput.value).toBe(''));
 
+    // Removing configured credentials asks for confirmation first; the button
+    // in the dialog carries the same label, so click it a second time.
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    const dialog = (screen.getByRole('heading', { name: 'Remove Credentials' }).closest('dialog')) as HTMLElement;
+    expect(api.deleteAgentWorkerAuthCredentials).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     await waitFor(() => {
       expect(api.deleteAgentWorkerAuthCredentials).toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested', 'anthropic');
     });
@@ -239,7 +232,7 @@ describe('AgentWorkerTabs', () => {
       ],
     };
 
-    for (const tab of ['models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance']) {
+    for (const tab of ['models', 'quota', 'projects', 'jobs', 'auth', 'maintenance']) {
       const { unmount } = renderWithProviders(<AgentWorkerTabs agent={notReadyAgent} tab={tab} />);
       expect(screen.getByTestId('agent-worker-not-ready')).toHaveTextContent(
         'Agent is not ready: Team "default" not found in namespace "default"'
@@ -251,6 +244,5 @@ describe('AgentWorkerTabs', () => {
     expect(api.getAgentWorkerQuota).not.toHaveBeenCalled();
     expect(api.getAgentWorkerJobs).not.toHaveBeenCalled();
     expect(api.getAgentWorkerAuthStatus).not.toHaveBeenCalled();
-    expect(api.getAgentWorkerRemoteControlStatus).not.toHaveBeenCalled();
   });
 });

@@ -506,6 +506,90 @@ fn usage_ledger_retry_count_v10(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Adds `paused_at` to `run_meta` (migration 14) so resume can exclude the
+/// paused duration from a job's `max_runtime` clock.
+fn session_remote_control_v17(conn: &Connection) -> Result<()> {
+    let columns: Vec<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(session_state)")
+            .context("Failed to inspect the session_state table")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .context("Failed to read the session_state table columns")?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    if !columns.iter().any(|c| c == "remote_control") {
+        if let Err(e) =
+            conn.execute_batch("ALTER TABLE session_state ADD COLUMN remote_control TEXT;")
+        {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e).context("Failed to add session_state.remote_control column");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run_meta_paused_at_v15(conn: &Connection) -> Result<()> {
+    let columns: Vec<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(run_meta)")
+            .context("Failed to inspect the run_meta table")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .context("Failed to read the run_meta table columns")?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    if !columns.iter().any(|c| c == "paused_at") {
+        if let Err(e) = conn.execute_batch("ALTER TABLE run_meta ADD COLUMN paused_at INTEGER;") {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e).context("Failed to add run_meta.paused_at column");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Adds compaction status columns (`compact_cause`, `compact_tokens_before`,
+/// `compact_tokens_after`) to `run_meta` (migration 16) so a job or session can
+/// report its last compaction: when it happened, why (automatic / action /
+/// retry), and the token counts the engine reported when it provides them.
+fn run_meta_compact_status_v16(conn: &Connection) -> Result<()> {
+    let columns: Vec<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(run_meta)")
+            .context("Failed to inspect the run_meta table")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .context("Failed to read the run_meta table columns")?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    let add = |column: &str, sql: &str| -> Result<()> {
+        if columns.iter().any(|c| c == column) {
+            return Ok(());
+        }
+        if let Err(e) = conn.execute_batch(sql) {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e).context(format!("Failed to add run_meta.{column} column"));
+            }
+        }
+        Ok(())
+    };
+    add(
+        "compact_cause",
+        "ALTER TABLE run_meta ADD COLUMN compact_cause TEXT;",
+    )?;
+    add(
+        "compact_tokens_before",
+        "ALTER TABLE run_meta ADD COLUMN compact_tokens_before INTEGER;",
+    )?;
+    add(
+        "compact_tokens_after",
+        "ALTER TABLE run_meta ADD COLUMN compact_tokens_after INTEGER;",
+    )?;
+    Ok(())
+}
+
 /// Every declared migration, in application order. Append new migrations at
 /// the end (additive, ascending version); see the module docs.
 pub const MIGRATIONS: &[Migration] = &[
@@ -569,7 +653,92 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "drop jobset and jobset_member tables",
         apply: drop_jobset_tables_v12,
     },
+    Migration {
+        version: 13,
+        name: "jobs continuation_count column",
+        apply: jobs_continuation_count_v13,
+    },
+    Migration {
+        version: 14,
+        name: "usage_ledger attempt-unique index",
+        apply: usage_ledger_attempt_unique_v14,
+    },
+    Migration {
+        version: 15,
+        name: "run_meta paused_at column",
+        apply: run_meta_paused_at_v15,
+    },
+    Migration {
+        version: 16,
+        name: "run_meta compaction status columns",
+        apply: run_meta_compact_status_v16,
+    },
+    Migration {
+        version: 17,
+        name: "session_state remote_control column",
+        apply: session_remote_control_v17,
+    },
+    Migration {
+        version: 18,
+        name: "jobs compact_before_retry column",
+        apply: jobs_compact_before_retry_v18,
+    },
 ];
+
+/// One usage row per (job, retry attempt) so that concurrent recorders of the
+/// same attempt cannot double-record: duplicates that already exist are
+/// collapsed to the earliest row, then a partial unique index enforces it.
+fn usage_ledger_attempt_unique_v14(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "DELETE FROM usage_ledger
+         WHERE job_id IS NOT NULL
+           AND id NOT IN (
+               SELECT MIN(id) FROM usage_ledger
+               WHERE job_id IS NOT NULL
+               GROUP BY job_id, COALESCE(retry_count, -1)
+           );
+         CREATE UNIQUE INDEX IF NOT EXISTS usage_ledger_attempt_unique
+             ON usage_ledger (job_id, COALESCE(retry_count, -1))
+             WHERE job_id IS NOT NULL;",
+    )
+    .context("Failed to make the usage ledger attempt-unique")
+}
+
+/// How many times a job was continued after a worker restart interrupted it.
+fn jobs_continuation_count_v13(conn: &Connection) -> Result<()> {
+    if job_columns(conn)?.iter().any(|c| c == "continuation_count") {
+        return Ok(());
+    }
+    conn.execute_batch("ALTER TABLE jobs ADD COLUMN continuation_count INTEGER NOT NULL DEFAULT 0;")
+        .context("Failed to add jobs.continuation_count column")
+}
+
+/// Whether the job was started with compaction before a retry (nullable 0/1
+/// INTEGER, NULL = unset/not stored). Deliberately its own migration and not
+/// part of the migration-1 column list: a live database whose `user_version`
+/// is already at or above 1 never re-runs the migration-1 column upgrades, so
+/// the column has to arrive as a later, dedicated migration for existing
+/// databases to pick it up.
+fn jobs_compact_before_retry_v18(conn: &Connection) -> Result<()> {
+    if job_columns(conn)?
+        .iter()
+        .any(|c| c == "compact_before_retry")
+    {
+        return Ok(());
+    }
+    conn.execute_batch("ALTER TABLE jobs ADD COLUMN compact_before_retry INTEGER;")
+        .context("Failed to add jobs.compact_before_retry column")
+}
+
+fn job_columns(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(jobs)")
+        .context("Failed to inspect the jobs table")?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .context("Failed to read the jobs table columns")?;
+    Ok(rows.filter_map(|r| r.ok()).collect())
+}
 
 fn drop_jobset_tables_v12(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -580,15 +749,7 @@ fn drop_jobset_tables_v12(conn: &Connection) -> Result<()> {
 }
 
 fn jobs_idempotency_key_v11(conn: &Connection) -> Result<()> {
-    let columns: Vec<String> = {
-        let mut stmt = conn
-            .prepare("PRAGMA table_info(jobs)")
-            .context("Failed to inspect the jobs table")?;
-        let rows = stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .context("Failed to read the jobs table columns")?;
-        rows.filter_map(|r| r.ok()).collect()
-    };
+    let columns = job_columns(conn)?;
     if !columns.iter().any(|c| c == "idempotency_key") {
         if let Err(e) = conn.execute_batch("ALTER TABLE jobs ADD COLUMN idempotency_key TEXT;") {
             if !e.to_string().contains("duplicate column") {
@@ -684,9 +845,6 @@ mod tests {
                 "migrations must be declared in strictly ascending order"
             );
         }
-        // The parallel stream-3 C1 step owns version 6 (JobsetStore), so this
-        // branch's array is expected to read [1..5, 7] until C1 lands. Every
-        // version below the highest must be unique.
         let mut seen = std::collections::BTreeSet::new();
         for m in MIGRATIONS {
             assert!(
@@ -695,11 +853,21 @@ mod tests {
                 m.version
             );
         }
-        assert_eq!(
-            MIGRATIONS.last().map(|m| m.version),
-            Some(12),
-            "the highest migration must be 12 (drop jobset tables)"
-        );
+    }
+
+    #[test]
+    fn an_older_jobs_table_gets_the_continuation_count() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE jobs (job_id TEXT PRIMARY KEY);")
+            .unwrap();
+        jobs_continuation_count_v13(&conn).unwrap();
+        jobs_continuation_count_v13(&conn).unwrap();
+        conn.execute("INSERT INTO jobs (job_id) VALUES ('old')", [])
+            .unwrap();
+        let count: i64 = conn
+            .query_row("SELECT continuation_count FROM jobs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
     }
 
     #[test]
@@ -726,6 +894,61 @@ mod tests {
                 .unwrap();
             assert!(exists, "table {table} must exist after migrate");
         }
+    }
+
+    #[test]
+    fn migrate_upgrades_a_v16_database_adds_compact_before_retry() -> Result<()> {
+        let conn = Connection::open_in_memory().unwrap();
+        // Build a database exactly at version 16, as a live deployment that
+        // migrated before the compaction column existed would have. It must
+        // NOT carry compact_before_retry yet.
+        for m in MIGRATIONS.iter().filter(|m| m.version <= 16) {
+            (m.apply)(&conn).unwrap();
+            conn.pragma_update(None, "user_version", m.version).unwrap();
+        }
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            16
+        );
+        assert!(
+            !job_columns(&conn)?
+                .iter()
+                .any(|c| c == "compact_before_retry"),
+            "a version 16 database must not have the column yet"
+        );
+
+        // An existing job row survives the upgrade.
+        conn.execute(
+            "INSERT INTO jobs (job_id, project, prompt, resolved_prompt, sandbox, mode, add_dirs, created_at, worktree_path, branch, base_ref, retry_count)
+             VALUES ('v16job', 'p', 'pr', 'pr', 0, 'plan', '[]', 0, '/wt', 'b', 'main', 0)",
+            [],
+        )
+        .unwrap();
+
+        let version = migrate(&conn).unwrap();
+        assert_eq!(version, current_version());
+
+        assert!(
+            job_columns(&conn)?
+                .iter()
+                .any(|c| c == "compact_before_retry"),
+            "the upgrade must add the compact_before_retry column"
+        );
+        // The column is NULL (unset) for the pre-existing row.
+        let val: Option<i64> = conn
+            .query_row(
+                "SELECT compact_before_retry FROM jobs WHERE job_id = 'v16job'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(val, None);
+
+        // Idempotent: a second migrate is a no-op and keeps the column.
+        let again = migrate(&conn).unwrap();
+        assert_eq!(again, current_version());
+        Ok(())
     }
 
     #[test]
@@ -846,6 +1069,70 @@ mod tests {
             )
             .unwrap();
         assert_eq!(outcome, "queued");
+    }
+
+    #[test]
+    fn migrate_usage_ledger_attempt_unique_collapses_existing_duplicates() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Build a v13 database (before the attempt-unique index) that already
+        // holds a double-recorded attempt.
+        for m in MIGRATIONS.iter().filter(|m| m.version <= 13) {
+            (m.apply)(&conn).unwrap();
+            conn.pragma_update(None, "user_version", m.version).unwrap();
+        }
+        conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (1, 'opencode', 'm1', 10, 1, 'j-dup', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (2, 'opencode', 'm1', 10, 1, 'j-dup', 0)",
+            [],
+        )
+        .unwrap();
+        // Rows without a job_id never participate in the uniqueness.
+        conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (3, 'opencode', 'm1', 10, 1, NULL, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (4, 'opencode', 'm1', 10, 1, NULL, 0)",
+            [],
+        )
+        .unwrap();
+
+        let version = migrate(&conn).unwrap();
+        assert_eq!(version, current_version());
+
+        // The double-recorded attempt is collapsed to its earliest row, the
+        // job-less rows are kept, and raw duplicates are now rejected.
+        let rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM usage_ledger WHERE job_id = 'j-dup'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1);
+        let nulls: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM usage_ledger WHERE job_id IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(nulls, 2);
+        let dup = conn.execute(
+            "INSERT INTO usage_ledger (ts, engine, model, input_tokens, output_tokens, job_id, retry_count)
+             VALUES (5, 'opencode', 'm1', 10, 1, 'j-dup', 0)",
+            [],
+        );
+        assert!(dup.is_err(), "the index must reject a duplicate attempt");
     }
 
     #[test]

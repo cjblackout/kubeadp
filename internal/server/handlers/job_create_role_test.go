@@ -11,7 +11,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes/fake"
 	crfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -20,21 +19,27 @@ import (
 func TestJobCreateAgentRole(t *testing.T) {
 	orchAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}},
 	}
 	workerAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Hosts:    []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
 	}
 	defaultRoleAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "default-role", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
 	}
 
 	c := crfake.NewClientBuilder().
 		WithScheme(newTestScheme()).
 		WithObjects(orchAgent, workerAgent, defaultRoleAgent).
 		Build()
-	h := NewJobHandler(c, fake.NewSimpleClientset(), nil)
+	h := NewJobHandler(c)
 
 	tests := []struct {
 		name     string
@@ -44,24 +49,30 @@ func TestJobCreateAgentRole(t *testing.T) {
 	}{
 		{
 			name:     "worker ok",
-			body:     `{"name":"j1","description":"hi","agentRef":{"name":"worker"}}`,
+			body:     `{"name":"j1","description":"hi","agentRef":{"name":"worker"},"project":"web","model":"m"}`,
 			wantCode: http.StatusCreated,
 		},
 		{
 			name:     "empty role treated as worker ok",
-			body:     `{"name":"j2","description":"hi","agentRef":{"name":"default-role"}}`,
+			body:     `{"name":"j2","description":"hi","agentRef":{"name":"default-role"},"project":"web","model":"m"}`,
 			wantCode: http.StatusCreated,
 		},
 		{
 			name:     "orchestrator rejected with 422",
-			body:     `{"name":"j3","description":"hi","agentRef":{"name":"orch"}}`,
+			body:     `{"name":"j3","description":"hi","agentRef":{"name":"orch"},"project":"web","model":"m"}`,
 			wantCode: http.StatusUnprocessableEntity,
-			wantBody: "agent orch is an orchestrator; jobs run on worker agents (use a session on an orchestrator)",
+			wantBody: "Agent orch does not host jobs",
 		},
 		{
 			name:     "missing agent allowed with 201",
-			body:     `{"name":"j4","description":"hi","agentRef":{"name":"missing"}}`,
+			body:     `{"name":"j4","description":"hi","agentRef":{"name":"missing"},"project":"web","model":"m"}`,
 			wantCode: http.StatusCreated,
+		},
+		{
+			name:     "project is required",
+			body:     `{"name":"j5","description":"hi","agentRef":{"name":"worker"}}`,
+			wantCode: http.StatusBadRequest,
+			wantBody: "project is required",
 		},
 	}
 

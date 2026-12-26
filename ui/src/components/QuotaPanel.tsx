@@ -8,6 +8,8 @@ import api, {
   QuotaWindow,
   QuotaEnforcement,
 } from '../api/client';
+import { toTitleCase } from '../lib/conditions';
+import { formatDateTime } from '../utils/time';
 
 const STALE_MS = 6 * 60 * 60 * 1000;
 
@@ -28,7 +30,7 @@ export function enforcementExplain(mode: QuotaEnforcement | undefined): string {
 }
 
 const MODE_STYLES: Record<QuotaEnforcement, string> = {
-  Off: 'bg-stone-100 text-stone-700 dark:bg-stone-800 dark:text-stone-300',
+  Off: 'bg-stone-100 text-stone-700',
   Audit: 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300',
   Warn: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
   Strict: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
@@ -95,9 +97,17 @@ function isWindowExpired(resetsAt: string, now: number): boolean {
 }
 
 export function isSnapshotStale(snap: QuotaSnapshot | undefined, now: number): boolean {
+  // Prefer the server-computed marker; fall back to the client-side criteria
+  // (fetch age past the stale threshold, or a window whose reset has passed).
+  if (snap?.stale !== undefined) return snap.stale;
   if (!snap || !snap.fetched_at) return true;
   if (snapshotAgeMs(snap.fetched_at, now) > STALE_MS) return true;
   return (snap.windows || []).some((w) => isWindowExpired(w.resets_at, now));
+}
+
+export function isWindowStale(w: QuotaWindow, now: number): boolean {
+  if (w.stale !== undefined) return w.stale;
+  return isWindowExpired(w.resets_at, now);
 }
 
 function formatSourceLabel(snap?: QuotaSnapshot): string {
@@ -108,7 +118,7 @@ function formatSourceLabel(snap?: QuotaSnapshot): string {
   if (src === 'native' && via === 'passive') return 'Native Passive';
   if (src === 'headers' || via === 'tap') return 'Header Tap';
   if (src === 'ledger') return 'Usage Ledger';
-  if (src) return src.charAt(0).toUpperCase() + src.slice(1);
+  if (src) return toTitleCase(src);
   return 'Unknown';
 }
 
@@ -133,10 +143,7 @@ function formatWindowTitle(name: string): string {
     case 'budget':
       return 'Budget';
     default:
-      return name
-        .split('_')
-        .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : p))
-        .join(' ');
+      return toTitleCase(name);
   }
 }
 
@@ -163,13 +170,7 @@ function formatTimestamp(iso: string | undefined): string {
   if (!iso) return 'Never';
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return iso;
-  return d.toLocaleString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  return formatDateTime(d);
 }
 
 type LimitStatus = {
@@ -179,7 +180,7 @@ type LimitStatus = {
 };
 
 function getLimitStatus(w: QuotaWindow, stale: boolean, pace: number | undefined, now: number): LimitStatus {
-  if (stale || isWindowExpired(w.resets_at, now)) {
+  if (stale || isWindowStale(w, now)) {
     return {
       label: 'Stale',
       badgeClass: 'text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-900/40',
@@ -228,9 +229,9 @@ const LimitRow: React.FC<{
   const title = formatWindowTitle(w.name);
 
   return (
-    <div className="p-3.5 border-t border-stone-200 dark:border-stone-700 flex flex-col gap-2.5">
+    <div className="p-3.5 border-t border-stone-200 flex flex-col gap-2.5">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="m-0 text-sm font-semibold text-stone-900 dark:text-stone-100">{title}</h3>
+        <h3 className="m-0 text-sm font-semibold text-stone-900">{title}</h3>
         <span
           className={`inline-block px-2 py-0.5 rounded text-xs font-semibold whitespace-nowrap ${status.badgeClass}`}
         >
@@ -244,13 +245,13 @@ const LimitRow: React.FC<{
         aria-valuemin={0}
         aria-valuemax={100}
         aria-label={`${w.name} window: ${used} percent used`}
-        className="relative h-2 w-full rounded bg-stone-200 dark:bg-stone-700"
+        className="relative h-2 w-full rounded bg-stone-200"
       >
         <div className={`h-2 rounded ${status.barClass}`} style={{ width: `${used}%` }} />
         {paceRounded !== undefined && (
           <div
             aria-hidden="true"
-            className="absolute -top-[3px] w-0.5 h-3.5 bg-stone-900 dark:bg-stone-100"
+            className="absolute -top-[3px] w-0.5 h-3.5 bg-stone-900"
             style={{ left: `${paceRounded}%` }}
             title={`Pace Target ${paceRounded}%`}
           />
@@ -259,22 +260,22 @@ const LimitRow: React.FC<{
 
       <div className="grid grid-cols-3 gap-2">
         <div className="flex flex-col gap-0.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <span className="text-[11px] font-semibold text-stone-500">
             Used
           </span>
-          <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">{used}%</span>
+          <span className="text-sm font-semibold text-stone-900">{used}%</span>
         </div>
         <div className="flex flex-col gap-0.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <span className="text-[11px] font-semibold text-stone-500">
             Remaining
           </span>
-          <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">{remaining}%</span>
+          <span className="text-sm font-semibold text-stone-900">{remaining}%</span>
         </div>
         <div className="flex flex-col gap-0.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <span className="text-[11px] font-semibold text-stone-500">
             {paceRounded !== undefined ? 'Pace Target' : 'Window'}
           </span>
-          <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+          <span className="text-sm font-semibold text-stone-900">
             {paceRounded !== undefined ? `${paceRounded}%` : formatWindowDuration(w.name)}
           </span>
         </div>
@@ -282,10 +283,10 @@ const LimitRow: React.FC<{
 
       {w.resets_at && (
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <span className="text-[11px] font-semibold text-stone-500">
             Resets
           </span>
-          <span className="text-[13px] text-stone-700 dark:text-stone-300">
+          <span className="text-[13px] text-stone-700">
             {formatTimestamp(w.resets_at)} ({resetCountdown(w.resets_at, now)})
           </span>
         </div>
@@ -319,7 +320,7 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
 
   const header = (
     <div className="flex items-center justify-between gap-3">
-      <h2 className="m-0 text-lg font-bold text-stone-900 dark:text-stone-100">
+      <h2 className="m-0 text-lg font-bold text-stone-900">
         Provider Quota
       </h2>
       {canRefresh && onRefresh && (
@@ -333,7 +334,7 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
             type="button"
             onClick={onRefresh}
             disabled={Boolean(refreshing)}
-            className="h-11 px-4 rounded-md text-sm font-semibold bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-600 text-stone-900 dark:text-stone-100 hover:bg-stone-50 dark:hover:bg-stone-800 disabled:opacity-50 cursor-pointer inline-flex items-center gap-2"
+            className="h-11 px-4 rounded-md text-sm font-semibold bg-white border border-stone-300 text-stone-900 hover:bg-stone-50 disabled:opacity-50 cursor-pointer inline-flex items-center gap-2"
           >
             {refreshing && (
               <span
@@ -352,10 +353,10 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
     return (
       <div
         data-testid="quota-panel"
-        className="p-4 flex flex-col gap-4 bg-stone-50 dark:bg-stone-950/40"
+        className="p-4 flex flex-col gap-4 bg-stone-50"
       >
         {header}
-        <div className="text-sm text-stone-500 dark:text-stone-400">
+        <div className="text-sm text-stone-500">
           Loading provider quota...
         </div>
       </div>
@@ -366,7 +367,7 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
     return (
       <div
         data-testid="quota-panel"
-        className="p-4 flex flex-col gap-4 bg-stone-50 dark:bg-stone-950/40"
+        className="p-4 flex flex-col gap-4 bg-stone-50"
       >
         {header}
         <div
@@ -420,9 +421,9 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
       const idx = groupIndex.get(groupName);
       if (idx === undefined) {
         groupIndex.set(groupName, groups.length);
-        groups.push({ name: groupName, stale: snapStale, windows: [w] });
+        groups.push({ name: groupName, stale: snapStale || isWindowStale(w, now), windows: [w] });
       } else {
-        groups[idx].stale = groups[idx].stale || snapStale;
+        groups[idx].stale = groups[idx].stale || snapStale || isWindowStale(w, now);
         groups[idx].windows.push(w);
       }
     }
@@ -431,19 +432,19 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
   return (
     <div
       data-testid="quota-panel"
-      className="p-4 flex flex-col gap-4 bg-stone-50 dark:bg-stone-950/40"
+      className="p-4 flex flex-col gap-4 bg-stone-50"
     >
       {header}
 
-      <div className="border border-stone-200 dark:border-stone-700 rounded-md bg-white dark:bg-stone-900 p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+      <div className="border border-stone-200 rounded-md bg-white p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3.5">
         <div className="flex flex-col gap-1 items-start">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <span className="text-[11px] font-semibold text-stone-500">
             Enforcement
           </span>
           <EnforcementBadge mode={enforcement} />
         </div>
         <div className="flex flex-col gap-1 items-start">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <span className="text-[11px] font-semibold text-stone-500">
             Last Decision
           </span>
           <span
@@ -453,7 +454,7 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
           </span>
         </div>
         <div className="flex flex-col gap-1 items-start">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <span className="text-[11px] font-semibold text-stone-500">
             Source
           </span>
           <span className="inline-block px-2 py-0.5 rounded text-xs font-semibold whitespace-nowrap text-blue-800 bg-blue-100 dark:text-blue-300 dark:bg-blue-900/40">
@@ -461,22 +462,22 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
           </span>
         </div>
         <div className="flex flex-col gap-0.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <span className="text-[11px] font-semibold text-stone-500">
             Last Updated
           </span>
-          <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+          <span className="text-sm font-semibold text-stone-900">
             {formatTimestamp(primarySnap?.fetched_at)}
           </span>
         </div>
       </div>
 
       {(hasAuditCounts || decisionReasons.length > 0) && (
-        <div className="border border-stone-200 dark:border-stone-700 rounded-md bg-white dark:bg-stone-900 px-3.5 py-2.5 text-xs text-stone-700 dark:text-stone-300 flex flex-wrap items-center gap-3">
+        <div className="border border-stone-200 rounded-md bg-white px-3.5 py-2.5 text-xs text-stone-700 flex flex-wrap items-center gap-3">
           {holdCount > 0 && <span>Held: {holdCount}</span>}
           {denyCount > 0 && <span>Denied: {denyCount}</span>}
           {auditCount > 0 && <span>Recorded: {auditCount}</span>}
           {decisionReasons.length > 0 && (
-            <span className="text-stone-600 dark:text-stone-400">
+            <span className="text-stone-600">
               {decisionReasons.join('; ')}
             </span>
           )}
@@ -484,17 +485,17 @@ export const QuotaPanel: React.FC<QuotaPanelProps> = ({
       )}
 
       {groups.length === 0 ? (
-        <div className="border border-stone-200 dark:border-stone-700 rounded-md bg-white dark:bg-stone-900 p-4 text-sm text-stone-500 dark:text-stone-400">
+        <div className="border border-stone-200 rounded-md bg-white p-4 text-sm text-stone-500">
           No provider quota snapshot reported.
         </div>
       ) : (
         groups.map((group) => (
           <section
             key={group.name}
-            className="border border-stone-200 dark:border-stone-700 rounded-md overflow-hidden bg-white dark:bg-stone-900"
+            className="border border-stone-200 rounded-md overflow-hidden bg-white"
           >
-            <div className="px-3.5 py-2.5 bg-stone-100 dark:bg-stone-800">
-              <h2 className="m-0 text-[13px] font-bold uppercase tracking-wide text-stone-800 dark:text-stone-200">
+            <div className="px-3.5 py-2.5 bg-stone-100">
+              <h2 className="m-0 text-[13px] font-bold text-stone-800">
                 {group.name}
               </h2>
             </div>
@@ -603,8 +604,8 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
       />
       {quota && (!quota.snapshots || quota.snapshots.length === 0) && (
         <div className="px-4 pb-5 space-y-2">
-          <div className="text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider">
-            Worker Quota &amp; Rate Limits
+          <div className="text-xs font-semibold text-stone-500">
+            Quota &amp; Rate Limits
           </div>
           {legacyLoading ? (
             <p className="text-xs text-stone-400">Loading quota...</p>
@@ -613,14 +614,14 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
               {legacyQuota.buckets.map((entry) => (
                 <div
                   key={entry.name}
-                  className="bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-md p-3"
+                  className="bg-stone-50 border border-stone-200 rounded-md p-3"
                 >
                   <div className="flex items-center justify-between gap-3 mb-1">
-                    <span className="text-xs font-medium text-stone-800 dark:text-stone-200">
+                    <span className="text-xs font-medium text-stone-800">
                       {entry.name}
                     </span>
                     {entry.remaining !== undefined && entry.limit !== undefined && (
-                      <span className="text-xs text-stone-600 dark:text-stone-400 font-semibold">
+                      <span className="text-xs text-stone-600 font-semibold">
                         {entry.remaining} / {entry.limit}
                       </span>
                     )}

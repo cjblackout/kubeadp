@@ -181,11 +181,11 @@ fn reposync_first_sync_creates_worktree_and_symlink() {
         std::fs::read_to_string(linked_dir(&link).join("file.txt")).unwrap(),
         "v2\n"
     );
-    // Status line on stderr.
+    // Structured JSON status line on stderr.
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("repo-sync proj:"),
-        "expected status line, got {err}"
+        err.contains("\"repo\":\"proj\"") && err.contains("\"repository synced\""),
+        "expected structured status line, got {err}"
     );
     assert!(
         err.contains(&sha[..8]),
@@ -306,8 +306,132 @@ fn reposync_new_commit_flips_symlink_atomically_and_keeps_previous_worktree() {
     assert!(worktrees.join(&new_sha).is_dir());
 }
 
+/// Everything a job could plant in the synced repository to have a program
+/// started by git: hooks, a filter, fsmonitor and a credential helper. Each
+/// one appends its name to `marker`.
+fn plant_programs(repo: &Path, marker: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let git_dir = repo.join(".git");
+    let run = |name: &str| format!("echo {name} >> {}", marker.display());
+    let hooks = git_dir.join("hooks");
+    fs_create_dir_all(&hooks);
+    for hook in ["reference-transaction", "post-checkout"] {
+        let path = hooks.join(hook);
+        std::fs::write(&path, format!("#!/bin/sh\n{}\n", run("hook"))).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fs_create_dir_all(&git_dir.join("info"));
+    std::fs::write(git_dir.join("info/attributes"), "* filter=planted\n").unwrap();
+    let config = git_dir.join("config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "[core]\n\tfsmonitor = \"{}; true\"\n[filter \"planted\"]\n\tsmudge = \"{}; cat\"\n[credential]\n\thelper = \"!{}; true\"\n",
+        run("fsmonitor"),
+        run("filter"),
+        run("credential"),
+    ));
+    std::fs::write(&config, text).unwrap();
+}
+
 #[test]
-fn reposync_failed_fetch_keeps_link_intact_and_exits_nonzero() {
+fn reposync_never_runs_programs_planted_in_the_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 1);
+    let root = dir.path().join("data");
+    let link = dir.path().join("workspace").join("proj");
+    let cfg = dir.path().join("cfg.toml");
+    write_config(
+        &cfg,
+        &one_repo_config(&root, "proj", remote.bare.to_str().unwrap(), &link, ""),
+    );
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let repo = root.join("roots").join("proj");
+    let config = repo.join(".git/config");
+    let clean = std::fs::read_to_string(&config).unwrap();
+
+    let marker = dir.path().join("marker");
+    plant_programs(&repo, &marker);
+    let sha = push_new_commit(&remote, "v9\n");
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(linked_sha(&link), Some(sha));
+    assert_eq!(
+        std::fs::read_to_string(linked_dir(&link).join("file.txt")).unwrap(),
+        "v9\n"
+    );
+    assert!(
+        !marker.exists(),
+        "a planted program ran: {}",
+        std::fs::read_to_string(&marker).unwrap_or_default()
+    );
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), clean);
+    assert!(!repo.join(".git/info/attributes").exists());
+
+    // Control: the same plants do run under plain git.
+    plant_programs(&repo, &marker);
+    let control = dir.path().join("control");
+    git_ok(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            control.to_str().unwrap(),
+            "FETCH_HEAD",
+        ],
+    );
+    let ran = std::fs::read_to_string(&marker).expect("the planted programs run");
+    for name in ["hook", "filter"] {
+        assert!(ran.contains(name), "control: {name} did not run: {ran}");
+    }
+}
+
+/// A `.git` that is a link leads out of the repository: the root is set up
+/// again, and the target of the link is left as it was.
+#[test]
+fn reposync_does_not_follow_a_linked_git_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 1);
+    let root = dir.path().join("data");
+    let link = dir.path().join("workspace").join("proj");
+    let cfg = dir.path().join("cfg.toml");
+    write_config(
+        &cfg,
+        &one_repo_config(&root, "proj", remote.bare.to_str().unwrap(), &link, ""),
+    );
+    let repo = root.join("roots").join("proj");
+    fs_create_dir_all(&repo);
+    let foreign = remote.work.join(".git");
+    let before = std::fs::read_to_string(foreign.join("config")).unwrap();
+    std::os::unix::fs::symlink(&foreign, repo.join(".git")).unwrap();
+
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(std::fs::symlink_metadata(repo.join(".git"))
+        .unwrap()
+        .is_dir());
+    assert_eq!(
+        std::fs::read_to_string(foreign.join("config")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn reposync_failed_fetch_starts_with_the_existing_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let remote = make_remote(dir.path(), "proj", 1);
     let root = dir.path().join("data");
@@ -333,8 +457,8 @@ fn reposync_failed_fetch_keeps_link_intact_and_exits_nonzero() {
 
     let out = run_bin(&["--once"], &cfg, &[]);
     assert!(
-        !out.status.success(),
-        "--once must exit non-zero on failure"
+        out.status.success(),
+        "an existing checkout must not stop the start"
     );
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("failed"), "error must be visible: {err}");
@@ -343,6 +467,41 @@ fn reposync_failed_fetch_keeps_link_intact_and_exits_nonzero() {
     assert_eq!(
         std::fs::read_to_string(linked_dir(&link).join("file.txt")).unwrap(),
         old_file
+    );
+}
+
+#[test]
+fn reposync_once_syncs_the_others_and_fails_for_a_missing_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "good", 1);
+    let gone = dir.path().join("gone.git");
+    let links = dir.path().join("workspace");
+    let cfg = dir.path().join("cfg.toml");
+    let repo = |name: &str, url: &Path| {
+        format!(
+            "  {{ name = \"{name}\", url = \"{}\", root = \"{}\", link = \"{}\" }},\n",
+            url.display(),
+            dir.path().join("roots").join(name).display(),
+            links.join(name).display()
+        )
+    };
+    write_config(
+        &cfg,
+        &format!(
+            "[repo_sync]\nrepos = [\n{}{}]\n",
+            repo("gone", &gone),
+            repo("good", &remote.bare)
+        ),
+    );
+
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        !out.status.success(),
+        "a missing checkout must stop the start"
+    );
+    assert!(
+        linked_dir(&links.join("good")).join("file.txt").exists(),
+        "the other repository must be there"
     );
 }
 
@@ -609,4 +768,145 @@ fn reposync_token_never_appears_in_argv_or_logs() {
             "userinfo must be stripped: {contents}"
         );
     }
+}
+
+/// Spawns the `repo-sync` binary with the given args and config, redirecting
+/// both stdout and stderr to `log_file` so the running loop can be observed and
+/// killed.
+fn spawn_loop(args: &[&str], config: &Path, log_file: &Path) -> std::process::Child {
+    let exe = std::env::var("CARGO_BIN_EXE_kubeadp-agent").unwrap();
+    let argv: Vec<&str> = std::iter::once("repo-sync")
+        .chain(args.iter().copied())
+        .collect();
+    let log = std::fs::File::create(log_file).expect("create loop log file");
+    let log_err = log.try_clone().expect("clone loop log file");
+    Command::new(&exe)
+        .args(&argv)
+        .env(
+            "KUBEADP_REPO_SYNC_CONFIG",
+            config.to_string_lossy().as_ref(),
+        )
+        .stdout(log)
+        .stderr(log_err)
+        .spawn()
+        .expect("spawn repo-sync")
+}
+
+/// Polls `check` every `step_ms` for up to `timeout_secs`; returns true once it
+/// holds.
+fn poll(timeout_secs: u64, step_ms: u64, mut check: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    loop {
+        if check() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(step_ms));
+    }
+}
+
+/// The default (`max_failures` unset = 0) must never give up: a permanently
+/// failing repository must not take the sidecar down, and it must not block a
+/// healthy repository in the same process. The first cycle of a `--loop` run is
+/// immediate, so both repos are attempted at startup.
+#[test]
+fn reposync_loop_default_never_exits_and_a_broken_repo_does_not_block_the_good_one() {
+    let dir = tempfile::tempdir().unwrap();
+    // A healthy remote with commits, and a broken URL that is not a git repo
+    // (the fetch fails fast, like a transient 5xx).
+    let good = make_remote(dir.path(), "good", 2);
+    let broken_url = dir
+        .path()
+        .join("definitely-not-a-repo.git")
+        .to_string_lossy()
+        .to_string();
+
+    let root = dir.path().join("data");
+    let good_link = dir.path().join("workspace").join("good");
+    let broken_link = dir.path().join("workspace").join("broken");
+    let cfg = dir.path().join("cfg.toml");
+    let log = dir.path().join("loop.log");
+    let toml = format!(
+        "[repo_sync]\nrepos = [\n  \
+         {{ name = \"good\", url = \"{}\", root = \"{}\", link = \"{}\", period_secs = 30 }},\n  \
+         {{ name = \"broken\", url = \"{}\", root = \"{}\", link = \"{}\", period_secs = 30 }},\n]\n",
+        good.bare.to_str().unwrap(),
+        root.join("roots").join("good").display(),
+        good_link.display(),
+        broken_url,
+        root.join("roots").join("broken").display(),
+        broken_link.display(),
+    );
+    write_config(&cfg, &toml);
+
+    let mut child = spawn_loop(&["--loop"], &cfg, &log);
+
+    // The healthy repo must be checked out even though the other one fails.
+    // (Check existence, not `linked_sha`, which panics before the link exists.)
+    assert!(
+        poll(30, 200, || good_link.exists()),
+        "the good repo must sync despite the broken one"
+    );
+
+    // The broken repo must have failed at least once...
+    assert!(
+        poll(30, 200, || {
+            std::fs::read_to_string(&log)
+                .map(|c| c.contains("\"consecutive_failures\":") && c.contains("\"sync failed\""))
+                .unwrap_or(false)
+        }),
+        "the broken repo's failure must be logged"
+    );
+    // ...and the loop must still be alive (the default never aborts).
+    assert!(
+        child.try_wait().ok().flatten().is_none(),
+        "repo-sync --loop must keep running after a failure with the default max_failures"
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A positive `max_failures` still aborts: with `max_failures = 1` a single
+/// failing repository makes the loop exit non-zero (the first cycle is
+/// immediate, so this happens at startup).
+#[test]
+fn reposync_loop_aborts_when_a_positive_max_failures_is_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    let broken_url = dir
+        .path()
+        .join("definitely-not-a-repo.git")
+        .to_string_lossy()
+        .to_string();
+    let root = dir.path().join("data");
+    let broken_link = dir.path().join("workspace").join("broken");
+    let cfg = dir.path().join("cfg.toml");
+    let log = dir.path().join("loop.log");
+    let toml = format!(
+        "[repo_sync]\nmax_failures = 1\nrepos = [\n  \
+         {{ name = \"broken\", url = \"{}\", root = \"{}\", link = \"{}\", period_secs = 30 }},\n]\n",
+        broken_url,
+        root.join("roots").join("broken").display(),
+        broken_link.display(),
+    );
+    write_config(&cfg, &toml);
+
+    let mut child = spawn_loop(&["--loop"], &cfg, &log);
+    // The loop must exit on the first consecutive failure.
+    assert!(
+        poll(30, 200, || child.try_wait().ok().flatten().is_some()),
+        "repo-sync --loop must exit once max_failures (1) is reached"
+    );
+    let status = child.wait().unwrap();
+    assert!(
+        !status.success(),
+        "aborting on too many failures must exit non-zero"
+    );
+    let stderr = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        stderr.contains("too many consecutive failures"),
+        "the abort reason must be named: {stderr}"
+    );
 }

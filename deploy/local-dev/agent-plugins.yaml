@@ -11,11 +11,11 @@ metadata:
   name: plugin-test-agent
 spec:
   teamRef:
-    name: default
+    name: local
+  projects:
+  - name: plugins
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:dev
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
 
   plugins:
     # Server plugin: safety-net — blocks destructive commands

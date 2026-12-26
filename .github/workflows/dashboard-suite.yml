@@ -1,0 +1,93 @@
+name: dashboard-suite
+
+# Runs the type check and the unit tests of the console (ui), and the Playwright
+# dashboard suite (tests/ui) against the built React UI
+# (ui/dist) served with deterministic API fixtures (tests/ui/serve-fixtures.js).
+# All four projects (desktop/mobile x light/dark) run; screenshot baseline
+# comparison is not part of this workflow.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ui/**'
+      - 'tests/ui/**'
+      - '.github/workflows/dashboard-suite.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ui/**'
+      - 'tests/ui/**'
+      - '.github/workflows/dashboard-suite.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dashboard-suite-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Install
+        run: cd ui && pnpm install --frozen-lockfile
+      - name: Type check
+        run: cd ui && pnpm exec tsc --noEmit -p .
+      - name: Unit tests
+        run: cd ui && pnpm exec vitest run --testTimeout=60000
+
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Build UI
+        run: cd ui && pnpm install --frozen-lockfile && pnpm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-build
+          path: ui/dist/
+          retention-days: 3
+      - name: Install test dependencies
+        run: cd tests/ui && npm ci
+      - name: Install Chromium
+        run: cd tests/ui && npx playwright install --with-deps chromium
+      - name: Serve the built dashboard with fixtures
+        run: |
+          set -euo pipefail
+          cd tests/ui
+          PORT=2746 nohup node serve-fixtures.js > /tmp/serve-fixtures.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:2746/ > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://localhost:2746/ > /dev/null
+      - name: Run the dashboard suite (all four projects)
+        run: cd tests/ui && BASE_URL=http://localhost:2746 npx playwright test --reporter=html,dot
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: tests/ui/playwright-report/
+          if-no-files-found: ignore

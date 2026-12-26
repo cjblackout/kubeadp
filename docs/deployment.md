@@ -1,6 +1,6 @@
 # Deployment Guide for KubeADP
 
-This guide details how to deploy and operate KubeADP in a Kubernetes cluster (k3s, Kind, or bare-metal), covering all components: the operator, the dashboard/REST server, and `kubeadp-agent` workers and orchestrators. Keep deployment-specific values (hosts, registries, identity providers) in your own values file or deployment repository.
+This guide details how to deploy and operate KubeADP in a Kubernetes cluster (k3s, Kind, or bare-metal), covering all components: the operator, the dashboard/REST server, and the `kubeadp-agent` daemon that runs on every Agent. Keep deployment-specific values (hosts, registries, identity providers) in your own values file or deployment repository.
 
 ---
 
@@ -20,9 +20,8 @@ Ensure the following image versions (or your registry mirror) are accessible by 
 
 | Component | Default Image Pin | Notes |
 |---|---|---|
-| **Operator & Server** | `ghcr.io/<owner>/kubeadp:<release tag>` (for example `2026.12.1`) | Controller and dashboard/REST server (the chart default follows the chart `appVersion`) |
-| **Worker Daemon** | `ghcr.io/<owner>/kubeadp-agent:<calendar version>` | `kubeadp-agent worker` or `orchestrate` daemon + tools (pin the version you tested) |
-| **Default Executor** | `ghcr.io/<owner>/kubeadp-devbox:latest` | Devbox environment with toolchains |
+| **Operator & Server** | `ghcr.io/cjblackout/kubeadp:<release tag>` (for example `2026.12.2`) | Controller and dashboard/REST server in one image (the chart default follows the chart `appVersion`) |
+| **Agent** | `ghcr.io/cjblackout/kubeadp-agent:<calendar version>` | The `kubeadp-agent` daemon + engine toolchains on every Agent (`spec.kubeadpImage`; the chart value pins a digest) |
 
 ---
 
@@ -49,10 +48,10 @@ Deploy KubeADP using the chart in `charts/kubeadp` (or the OCI chart) with one r
 ```yaml
 # values.yaml
 controller:
-  image: {tag: 2026.12.1}
+  image: {tag: 2026.12.2}
 server:
   enabled: true
-  image: {tag: 2026.12.1}
+  image: {tag: 2026.12.2}
   auth:
     enabled: true            # callers need a Kubernetes token or an OIDC login
     # oidc: {...}            # see website/docs/security.md
@@ -77,26 +76,48 @@ The dashboard Service is `<release>-server` on port 2746 (`server.service.name`,
 
 ## 5. Minimal Agent & Job Manifests
 
-### 5.1 Agent with Multi-Engine Support
+### 5.1 Agent
+
+The Team and Project must exist before the Agent.
 
 ```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: platform
+  namespace: default
+spec:
+  displayName: Platform
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+  namespace: default
+spec:
+  displayName: Web App
+  repos:
+    - name: web-app
+      git:
+        repository: https://github.com/example/web-app.git
+        path: web-app
+        ref: main
+---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: my-agent
   namespace: default
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   engine: claude-code # Supported: opencode, antigravity, claude-code
   workspaceDir: /workspace
-  serviceAccountName: default
+  maxConcurrentJobs: 4
   worker:
-    maxParallel: 4
-    defaultModel: claude-3-5-sonnet-20241022
     defaultEffort: medium
-    sandbox:
-      roPaths:
-        - /opt/tools
-        - /etc/ssl
   persistence:
     workspace:
       size: 10Gi
@@ -109,6 +130,8 @@ Apply the agent:
 ```bash
 kubectl apply -f agent.yaml
 ```
+
+The operator creates a dedicated ServiceAccount `kubeadp-agent-my-agent` for the Agent and runs its pods with it (token automount disabled). Grant extra rights by binding a Role to that account — see [Agent setup](../website/docs/setting-up-agent.md#per-agent-serviceaccount).
 
 Wait until the agent is ready:
 
@@ -127,21 +150,25 @@ metadata:
 spec:
   agentRef:
     name: my-agent
-  project: workspace
+  project: web-app
   description: "Investigate and fix the failing unit test in pkg/utils"
   model: claude-3-5-sonnet-20241022
   effort: high
   plan: false
+  grants:
+    roPaths:
+      - /opt/tools
+      - /etc/ssl
 ```
 
 ```bash
 kubectl apply -f job.yaml
-kubectl get jobs fix-bug-1 -n default -w     # JOB ID is the worker job; WORKER its state
+kubectl get jobs.kubeadp.io fix-bug-1 -n default -w     # JOB ID is the worker job; WORKER its state
 ```
 
 ### 5.3 Supervised Interactive Session
 
-An `AgentSession` needs an orchestrator Agent (`spec.role: orchestrator`); a session on a worker Agent is refused. See [Agent roles](../website/docs/features/agent-roles.md).
+An `AgentSession` runs on an Agent that hosts sessions (`spec.hosts: [sessions]`, or both). See [Agent roles](../website/docs/features/agent-roles.md).
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -151,7 +178,9 @@ metadata:
   namespace: default
 spec:
   agentRef:
-    name: my-orchestrator
+    name: my-agent
+  project: web-app
+  model: opencode/big-pickle
   sandbox: true
 ```
 
@@ -172,10 +201,10 @@ Open `http://localhost:2746` in your browser and sign in with a Kubernetes token
 ## 7. Verification and Smoke Checklist
 
 - [ ] Operator controller and server pods are in `Running` state.
-- [ ] Agent deployment becomes `Ready` (`GET /ready` health check on the server succeeds).
+- [ ] Agent deployment becomes `Ready` (`/readyz` probe on the agent port succeeds).
 - [ ] Submitting a test Job initiates a job worktree and logs progress in `status.worker`.
 - [ ] Job diff and file inspection endpoints respond with patch statistics.
-- [ ] Stopping a job (`kubectl annotate job <name> kubeadp.io/stop=true`) gracefully aborts the worker job.
+- [ ] Stopping a job (`kubectl annotate job.kubeadp.io <name> kubeadp.io/stop=true`) gracefully aborts the worker job.
 - [ ] Session supervisor allows sending interactive messages and displays ring logs.
 
 ---
@@ -184,5 +213,5 @@ Open `http://localhost:2746` in your browser and sign in with a Kubernetes token
 
 - **Persistence:** enable `persistence.sessions` (job records and conversations) and `persistence.workspace` (worktrees) on Agents whose jobs must survive a pod restart; otherwise a restart marks every Job `lost`.
 - **Access control:** bind the example ClusterRoles (or your own) to users and groups; the server authorizes every route per capability. Use OIDC login for people and ServiceAccount tokens for automation.
-- **Upgrades from Task/CronTask:** follow the migration guide in [Upgrading](../website/docs/operations/upgrading.md); removing the old CRDs deletes the old resources.
-- **Networking:** restrict ingress to the worker and orchestrator API ports (8002 and 4096) to the operator and the orchestrator with NetworkPolicies; the worker API authenticates independently, but is not meant to be reachable from untrusted pods.
+- **Upgrades:** follow the per-release notes in [Upgrading](../website/docs/operations/upgrading.md).
+- **Networking:** restrict ingress to the Agent API ports (A2A 8002 and server 4096) with NetworkPolicies; the Agent API authenticates independently, but is not meant to be reachable from untrusted pods.

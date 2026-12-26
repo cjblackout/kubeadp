@@ -1,9 +1,12 @@
-import { engineDisplayName, type Job } from '../api/client';
+import { type Job } from '../api/client';
+import { runStatusLabel } from '../utils/jobStatus';
+import { EngineLabel } from './EngineLabel';
+import { formatDateTime } from '../utils/time';
 
 function fmt(t?: string) {
   if (!t) return '-';
   const d = new Date(t);
-  return isNaN(d.getTime()) ? t : d.toLocaleString();
+  return isNaN(d.getTime()) ? t : formatDateTime(d);
 }
 
 // JobWorkerPanel shows the worker job the Job CR is bound to (status.worker).
@@ -12,8 +15,8 @@ export function JobWorkerPanel({ job }: { job: Job }) {
   if (!w || !job.jobId) return null;
   const rows: [string, React.ReactNode][] = [
     ['Job ID', <span className="font-mono">{job.jobId}</span>],
-    ['Status', w.status || '-'],
-    ['Engine', w.engine ? engineDisplayName(w.engine) : '-'],
+    ['Status', w.status ? runStatusLabel(w.status) : '-'],
+    ['Engine', w.engine ? <EngineLabel engine={w.engine} /> : '-'],
     ['Model', w.model || '-'],
     ['Started', fmt(w.startedAt)],
     ['Finished', fmt(w.finishedAt)],
@@ -29,8 +32,8 @@ export function JobWorkerPanel({ job }: { job: Job }) {
   if (w.cost) rows.push(['Cost', w.cost]);
   return (
     <div data-testid="job-worker-panel">
-      <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2 flex items-center gap-2">
-        <span>Worker Job</span>
+      <dt className="text-xs font-display font-semibold text-stone-500 mb-2 flex items-center gap-2">
+        <span>Execution</span>
         {w.pendingPermissions != null && w.pendingPermissions > 0 && (
           <span
             role="status"
@@ -47,9 +50,9 @@ export function JobWorkerPanel({ job }: { job: Job }) {
             data-testid="worker-job-lost-banner"
             className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
           >
-            <p className="font-semibold">Worker job lost</p>
+            <p className="font-semibold">Job Lost</p>
             <p className="mt-1">
-              The worker no longer has a record of this job. Create a new Job to run it again.
+              The runtime no longer has a record of this job. Create a new Job to run it again.
             </p>
           </div>
         )}
@@ -66,11 +69,6 @@ export function JobWorkerPanel({ job }: { job: Job }) {
           <p className="mt-3 text-xs text-stone-500 break-all">
             Commits: {w.commits.map((c) => c.slice(0, 8)).join(', ')}
           </p>
-        )}
-        {w.result && (
-          <pre className="mt-3 text-xs text-stone-700 whitespace-pre-wrap font-mono bg-white rounded-md p-3 border border-stone-100 max-h-60 overflow-auto">
-            {w.result}
-          </pre>
         )}
       </dd>
     </div>
@@ -117,9 +115,18 @@ export function JobActionsPanel({ job }: { job: Job }) {
   const requests = job.actionRequests || [];
   if (requests.length === 0) return null;
   const done = new Map((job.actions || []).map((a) => [a.id, a]));
+  // Message results get plain words: the worker reports where the message landed.
+  const messageResultText: Record<string, string> = {
+    delivered: 'Delivered',
+    queued: 'Waits for the next turn',
+  };
+  const resultText = (type: string, result?: string) => {
+    if (type !== 'message' || !result) return result;
+    return messageResultText[result] ?? result;
+  };
   return (
     <div data-testid="job-actions-panel">
-      <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Actions</dt>
+      <dt className="text-xs font-display font-semibold text-stone-500 mb-2">Actions</dt>
       <dd className="bg-stone-50 rounded-lg border border-stone-100 divide-y divide-stone-100">
         {requests.map((r) => {
           const res = done.get(r.id);
@@ -132,8 +139,8 @@ export function JobActionsPanel({ job }: { job: Job }) {
                 <span className="font-mono text-stone-800">{r.type}</span>
                 <span className="ml-2 text-xs text-stone-500 break-all">{r.id}</span>
                 {(res?.by || r.by) && <span className="ml-2 text-xs text-stone-500">by {res?.by || r.by}</span>}
-                {(res?.error || res?.result) && (
-                  <p className="text-xs text-stone-500 break-words">{res.error || res.result}</p>
+                {(res?.error || resultText(r.type, res?.result)) && (
+                  <p className="text-xs text-stone-500 break-words">{res?.error || resultText(r.type, res?.result)}</p>
                 )}
               </div>
               <span className={`text-xs font-medium ${color}`}>{state}</span>

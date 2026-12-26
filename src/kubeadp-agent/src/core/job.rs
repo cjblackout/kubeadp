@@ -1,15 +1,21 @@
 use anyhow::{bail, Result};
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, Row};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
-/// Status of an agent-run job.
+/// Status of a kubeadp-agent job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum JobStatus {
     Running,
+    /// Paused by the operator: the running turn was interrupted, the worktree
+    /// and conversation are preserved, no parallel slot is held, and stall/max-runtime
+    /// timers do not count until resumed.
+    Paused,
     Done,
     Failed,
     SelfTerminated,
@@ -26,6 +32,7 @@ impl JobStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
             JobStatus::Running => "running",
+            JobStatus::Paused => "paused",
             JobStatus::Done => "done",
             JobStatus::Failed => "failed",
             JobStatus::SelfTerminated => "self-terminated",
@@ -39,6 +46,7 @@ impl JobStatus {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "running" => Some(JobStatus::Running),
+            "paused" => Some(JobStatus::Paused),
             "done" => Some(JobStatus::Done),
             "failed" => Some(JobStatus::Failed),
             "self-terminated" => Some(JobStatus::SelfTerminated),
@@ -62,8 +70,9 @@ impl JobStatus {
     }
 
     /// The valid status names, in enum order, for error messages.
-    pub const ALL_NAMES: [&'static str; 7] = [
+    pub const ALL_NAMES: [&'static str; 8] = [
         "running",
+        "paused",
         "done",
         "failed",
         "self-terminated",
@@ -79,7 +88,187 @@ impl fmt::Display for JobStatus {
     }
 }
 
-/// Metadata for a single agent-run job, stored as one row in the `jobs` table
+/// Job ids whose `start` is actively in flight in this process (row claimed,
+/// engine process not yet confirmed running). A claimed row has no pid yet, so
+/// without this the row is indistinguishable from a phantom left behind by a
+/// crashed or failed start: the registry is what `compute_status` checks before
+/// it decides an old pidless `running` row is a dead orphan to end as `failed`.
+///
+/// A claim is registered before the row is written and unregistered once the
+/// launch is confirmed (pid recorded) or on any error path that rolls the claim
+/// back, so an entry here always means a start is genuinely still progressing.
+static ACTIVE_STARTS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Marks `job_id` as having a start in progress in this process.
+pub fn register_active_start(job_id: &str) {
+    if let Ok(mut set) = ACTIVE_STARTS.lock() {
+        set.insert(job_id.to_string());
+    }
+}
+
+/// Clears the in-progress mark for `job_id`. Safe to call more than once.
+pub fn unregister_active_start(job_id: &str) {
+    if let Ok(mut set) = ACTIVE_STARTS.lock() {
+        set.remove(job_id);
+    }
+}
+
+/// Whether a start for `job_id` is currently in flight in this process.
+pub fn is_active_start(job_id: &str) -> bool {
+    ACTIVE_STARTS
+        .lock()
+        .map(|set| set.contains(job_id))
+        .unwrap_or(false)
+}
+
+/// The kind of program that is currently (re)writing a job's conversation in
+/// this process. Exactly one of these may hold a job at a time: either the
+/// job's own program (started or retried) or a compaction serve that rewrites
+/// the ended conversation. The marker lives here in the core, consulted by
+/// start/retry and by every engine's compaction path, so two programs never
+/// write the same conversation concurrently no matter which engine produced it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ConversationWriter {
+    /// A `start`/`retry` that launched (or is launching) the job's program.
+    Start,
+    /// A compaction serve that is rewriting the ended job's conversation.
+    Compact,
+}
+
+impl ConversationWriter {
+    /// A short label used in conflict messages to say who already holds the job.
+    pub fn label(&self) -> &'static str {
+        match self {
+            ConversationWriter::Start => "a start or retry",
+            ConversationWriter::Compact => "a compaction",
+        }
+    }
+}
+
+/// Jobs whose conversation is currently being written in this process and by
+/// which kind of program. Keyed by job id. Held for the whole duration of the
+/// write (a launched program, or a compaction serve), so a concurrent writer
+/// of the same conversation is refused with a conflict instead of letting two
+/// programs append to one conversation.
+static CONVERSATION_WRITERS: LazyLock<Mutex<HashMap<String, ConversationWriter>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Tries to mark `job_id` as currently being written by `writer`.
+///
+/// Returns `Ok(())` when the job was free and this call holds it now. Returns
+/// `Err(existing)` when another writer already holds the job; the caller turns
+/// that into a conflict that names the holder.
+pub fn begin_conversation_write(
+    job_id: &str,
+    writer: ConversationWriter,
+) -> Result<(), ConversationWriter> {
+    let mut map = CONVERSATION_WRITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = map.get(job_id).copied() {
+        return Err(existing);
+    }
+    map.insert(job_id.to_string(), writer);
+    Ok(())
+}
+
+/// Releases the write mark for `job_id`. Safe to call more than once.
+pub fn end_conversation_write(job_id: &str) {
+    CONVERSATION_WRITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(job_id);
+}
+
+/// Whether a program of this process writes the conversation of `job_id` now.
+pub fn is_conversation_written(job_id: &str) -> bool {
+    CONVERSATION_WRITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(job_id)
+}
+
+/// RAII guard that holds the per-job conversation-write mark for as long as it
+/// lives and releases it on drop, so a start/retry (or a compaction) holds the
+/// marker for its whole duration -- including on every early-return error path
+/// -- and a concurrent writer of the same conversation is refused. The owner
+/// decides, via the error, what conflict text to surface.
+pub struct ConversationWriterGuard {
+    job_id: String,
+}
+
+impl ConversationWriterGuard {
+    /// Tries to mark `job_id` as being written by `writer`. Returns the guard
+    /// on success, or `Err(existing)` when another writer already holds the job.
+    pub fn begin(job_id: &str, writer: ConversationWriter) -> Result<Self, ConversationWriter> {
+        begin_conversation_write(job_id, writer)?;
+        Ok(Self {
+            job_id: job_id.to_string(),
+        })
+    }
+}
+
+impl Drop for ConversationWriterGuard {
+    fn drop(&mut self) {
+        end_conversation_write(&self.job_id);
+    }
+}
+
+/// Jobs this process is ending because it shuts down itself.
+static INTERRUPTED_BY_SHUTDOWN: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Starts the log line that says why an attempt was not started: after a
+/// restart of the worker, or because the compaction before it failed.
+pub const RECOVERY_LINE_PREFIX: &str = "[recovery] ";
+
+/// Why the last attempt in `log` was not started, when the agent noted that.
+pub fn not_started_reason(log: &str) -> Option<&str> {
+    last_attempt_log(log)
+        .lines()
+        .rev()
+        .find_map(|line| {
+            // The log line may start with the time in brackets.
+            let (time, reason) = line.split_once(RECOVERY_LINE_PREFIX)?;
+            (time.is_empty() || (time.starts_with('[') && time.ends_with("] "))).then_some(reason)
+        })
+        .map(str::trim)
+}
+
+/// Marks a job as ended by the shutdown of the worker. Its failure is then not
+/// stored: the row stays `running`, which is what makes the next worker start
+/// continue it.
+pub fn mark_interrupted_by_shutdown(job_id: &str) {
+    if let Ok(mut set) = INTERRUPTED_BY_SHUTDOWN.lock() {
+        set.insert(job_id.to_string());
+    }
+}
+
+fn interrupted_by_shutdown(job_id: &str) -> bool {
+    INTERRUPTED_BY_SHUTDOWN
+        .lock()
+        .map(|set| set.contains(job_id))
+        .unwrap_or(false)
+}
+
+/// Whether an ending can be the effect of a worker restart: not a success, an
+/// explicit kill or an exhausted quota.
+pub fn is_restart_interrupt(status: JobStatus) -> bool {
+    matches!(
+        status,
+        JobStatus::SelfTerminated | JobStatus::Failed | JobStatus::Incomplete
+    )
+}
+
+/// Maximum number of times a job is automatically continued (same conversation,
+/// same worktree) after a worker restart interrupted it while running. A job
+/// whose process died with the worker is resumed up to this many times; once
+/// the bound is reached it is left terminal with a clear reason instead of
+/// being continued again.
+pub const MAX_RESTART_CONTINUATIONS: u32 = 3;
+
+/// Metadata for a single kubeadp-agent job, stored as one row in the `jobs` table
 /// of `<state_root>/state.sqlite`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct JobMetadata {
@@ -107,6 +296,8 @@ pub struct JobMetadata {
     pub auto_retain: Option<bool>,
     #[serde(default)]
     pub hindsight_turn_sync: Option<bool>,
+    #[serde(default)]
+    pub compact_before_retry: Option<bool>,
     pub retry_prompt: Option<String>,
     /// Started with `--plan`: a read-only investigation where the agent must
     /// not modify files. Jobs are never removed by `result`; they are
@@ -173,6 +364,14 @@ pub struct JobMetadata {
     /// source job (SPEC 3.6). `None` for every non-fork job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<String>,
+    /// How many times this job has been automatically continued after a
+    /// worker restart interrupted it (shutdown or crash). `0` for a job never
+    /// interrupted mid-run, and for rows written before the column existed.
+    /// Bounded at [`crate::core::job::MAX_RESTART_CONTINUATIONS`]; a job that
+    /// reaches the bound is left terminal with a clear reason instead of being
+    /// continued again.
+    #[serde(default)]
+    pub continuation_count: u32,
 }
 
 /// Serde hook for [`JobMetadata::proxy`]: every JSON rendering carries the
@@ -197,7 +396,7 @@ pub fn state_db_path(state_root: &Path) -> PathBuf {
 /// [`crate::core::migrations`], applied exactly once per database) if they do
 /// not exist yet.
 ///
-/// WAL journal mode is enabled so multiple concurrent `agent-run` processes
+/// WAL journal mode is enabled so multiple concurrent `kubeadp-agent` processes
 /// (e.g. a running internal runner plus status/tail/kill commands) can safely
 /// share the database with SQLite's own locking.
 pub fn open_state_db(state_root: &Path) -> Result<Connection> {
@@ -305,6 +504,8 @@ pub(crate) fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobMetadata> {
             )
         }),
         forked_from: row.get(34)?,
+        continuation_count: row.get::<_, u32>(35)?,
+        compact_before_retry: row.get::<_, Option<i64>>(36)?.map(|b| b != 0),
     })
 }
 
@@ -334,9 +535,12 @@ impl JobMetadata {
         db.jobs().save(self)
     }
 
-    pub fn insert_new(&self, state_root: &Path) -> Result<()> {
+    /// Inserts a new job row. When `idempotency_key` is `Some` it is written in
+    /// the same INSERT, so the row and its key are created atomically. Fails if
+    /// the job id already exists or the key is already claimed by another row.
+    pub fn insert_new(&self, state_root: &Path, idempotency_key: Option<&str>) -> Result<()> {
         let db = crate::state::StateDb::open(state_root)?;
-        db.jobs().insert_new(self)
+        db.jobs().insert_new(self, idempotency_key)
     }
 
     pub fn load(state_root: &Path, job_id: &str) -> Result<Self> {
@@ -366,6 +570,41 @@ pub fn set_job_sandbox(
 ) -> Result<()> {
     let db = crate::state::StateDb::open(state_root)?;
     db.jobs().set_job_sandbox(job_id, sandbox)
+}
+
+/// Returns whether `run_meta.paused` is set for `job_id` in the state database.
+pub fn is_job_paused(state_root: &Path, job_id: &str) -> bool {
+    let Ok(conn) = open_state_db(state_root) else {
+        return false;
+    };
+    conn.query_row(
+        "SELECT paused FROM run_meta WHERE run_id = ?1",
+        rusqlite::params![job_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|p| p != 0)
+    .unwrap_or(false)
+}
+
+/// Returns the epoch-second timestamp at which `job_id` was paused, if paused.
+pub fn job_paused_at(state_root: &Path, job_id: &str) -> Option<i64> {
+    let Ok(conn) = open_state_db(state_root) else {
+        return None;
+    };
+    conn.query_row(
+        "SELECT paused_at FROM run_meta WHERE run_id = ?1 AND paused != 0",
+        rusqlite::params![job_id],
+        |row| row.get::<_, Option<i64>>(0),
+    )
+    .ok()
+    .flatten()
+}
+
+/// Persists the `paused` flag (and `paused_at` timestamp when pausing) in `run_meta`.
+pub fn set_job_paused(state_root: &Path, job_id: &str, paused: bool) -> Result<()> {
+    let db = crate::state::StateDb::open(state_root)?;
+    db.runs_meta()
+        .set_paused(job_id, crate::engine::run::RunKind::Job, paused)
 }
 
 /// Atomically writes a job's final status, exit code, and conversation ID,
@@ -400,6 +639,14 @@ pub fn save_final_status_unless_killed(
     expected_retry_count: Option<u32>,
 ) -> Result<bool> {
     let db = crate::state::StateDb::open(state_root)?;
+    if (is_restart_interrupt(status) && interrupted_by_shutdown(job_id))
+        || (status != JobStatus::Killed && is_job_paused(state_root, job_id))
+    {
+        if let Some(conversation_id) = conversation_id {
+            db.jobs().restore_conversation_id(job_id, conversation_id)?;
+        }
+        return Ok(false);
+    }
     db.jobs().save_final_status_unless_killed(
         job_id,
         status,
@@ -453,7 +700,13 @@ pub fn save_final_status_unless_killed(
 /// (status `done`/`killed` or a recorded exit code of 0).
 pub fn mark_job_killed(state_root: &Path, job_id: &str, expected_retry_count: u32) -> Result<bool> {
     let db = crate::state::StateDb::open(state_root)?;
-    db.jobs().mark_job_killed(job_id, expected_retry_count)
+    let marked = db.jobs().mark_job_killed(job_id, expected_retry_count)?;
+    if marked {
+        let _ = db
+            .runs_meta()
+            .set_paused(job_id, crate::engine::run::RunKind::Job, false);
+    }
+    Ok(marked)
 }
 
 /// Records a recovered `conversation_id` on a job row that has none.
@@ -648,6 +901,13 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
         return JobStatus::Killed;
     }
 
+    // 2a-paused. If the job is paused in `run_meta` and not stored as terminal,
+    //            report `Paused` (survives worker restarts, releases the slot,
+    //            and pauses stall/max-runtime timers).
+    if !meta.status.is_some_and(|s| s.is_terminal()) && is_job_paused(state_root, &meta.job_id) {
+        return JobStatus::Paused;
+    }
+
     // 2a. A fork job record is a finished, idle copy of the source worktree:
     //     it has no engine log of its own (an empty log with exit 0 would
     //     classify Incomplete, which wrongly lets a bare retry re-run it).
@@ -667,10 +927,22 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     //     only (created < 2 min ago): an OLD pidless 'running' row is an
     //     orphan of a dead server and must still classify from the log so
     //     `retry` can resume it (and so gc can consider it).
+    //
+    //     A start that is genuinely still in flight in THIS process (registered
+    //     in `ACTIVE_STARTS` by the atomic claim) is protected past the 2-minute
+    //     window as well: a slow first clone can legitimately take longer than
+    //     that, and the pid is only recorded once the engine has actually
+    //     spawned. Without the mark, an old pidless 'running' row is a phantom
+    //     left by a crashed or failed start and is let through to the log
+    //     classification below, which ends it with a clear terminal status
+    //     (an empty log -> `SelfTerminated`) so it is recognised, stops
+    //     occupying a parallel slot, `kill` reports it cleanly, and a later
+    //     retry with the same idempotency key can take the key over.
     if meta.pid.is_none()
         && meta.exit_code.is_none()
         && meta.status == Some(JobStatus::Running)
-        && Utc::now() - meta.started_at.unwrap_or(meta.created_at) < Duration::minutes(2)
+        && (Utc::now() - meta.started_at.unwrap_or(meta.created_at) < Duration::minutes(2)
+            || is_active_start(&meta.job_id))
     {
         return JobStatus::Running;
     }
@@ -759,15 +1031,17 @@ pub struct LiveJobInfo {
     /// when the job has no live descendants; `None` when `/proc` is
     /// unavailable. This is the busy-child evidence the operator consumes.
     pub busy_child: Option<bool>,
+    /// The agent compacts the conversation before a retry starts.
+    #[serde(default)]
+    pub compacting: bool,
 }
 
 /// Computes live process and activity info for non-terminal jobs; returns `None`
 /// (serialized as `null`) for terminal jobs.
-pub fn compute_live_info_with_home(
+pub fn compute_live_info(
     meta: &JobMetadata,
     status: JobStatus,
     state_root: &Path,
-    job_home: Option<&Path>,
 ) -> Option<LiveJobInfo> {
     if status.is_terminal() {
         return None;
@@ -791,50 +1065,63 @@ pub fn compute_live_info_with_home(
         .ok()
         .and_then(|m| m.modified().ok())
         .map(|t| DateTime::<Utc>::from(t).to_rfc3339());
+    let job_home = crate::core::run_home::job_home(state_root, &meta.job_id);
     let ctx = crate::core::activity::McpLookupContext {
-        job_home,
+        job_home: Some(&job_home),
         worktree_path: Some(&meta.worktree_path),
     };
     let child_count = meta
         .pid
         .and_then(|pid| crate::core::activity::live_children_in_proc_with_context(pid, &ctx));
-    let busy_child = child_count.map(|c| c > 0);
+    // A job that compacts before a retry has no process of its own: the agent
+    // works for it, so it is neither lost nor stalled.
+    let compacting = crate::core::compacting::is_compacting(&meta.job_id);
+    let busy_child = child_count.map(|c| c > 0).or(compacting.then_some(true));
     Some(LiveJobInfo {
-        pid_alive,
-        pid_start_time_match,
+        pid_alive: pid_alive || compacting,
+        pid_start_time_match: pid_start_time_match || compacting,
         last_activity_at,
         child_count,
         busy_child,
+        compacting,
     })
 }
 
-pub fn compute_live_info(
+/// Serializes `JobMetadata` to JSON using a pre-loaded [`MemoryStatusSnapshot`]
+/// so list endpoints read `memory_status.json` and `retain_queue.json` once per request.
+pub fn job_to_json_with_memory(
     meta: &JobMetadata,
     status: JobStatus,
     state_root: &Path,
-) -> Option<LiveJobInfo> {
-    compute_live_info_with_home(meta, status, state_root, None)
-}
-
-/// Serializes `JobMetadata` to JSON with `status` set to the computed
-/// `JobStatus` and `live` set to `compute_live_info_with_home`.
-pub fn job_to_json_with_home(
-    meta: &JobMetadata,
-    status: JobStatus,
-    state_root: &Path,
-    job_home: Option<&Path>,
+    memory_snapshot: &crate::core::hindsight_queue::MemoryStatusSnapshot,
 ) -> Result<serde_json::Value> {
     let mut value = serde_json::to_value(meta)?;
     value["status"] = serde_json::json!(status.as_str());
-    value["live"] = serde_json::to_value(compute_live_info_with_home(
-        meta, status, state_root, job_home,
-    ))?;
-    // The empty default repository is not a listed project: jobs that run on
-    // it are shown as having no project (the stored name is kept in the state
-    // store and still accepted for worktree resolution).
-    value["project"] = serde_json::json!(crate::core::workspace_layout::display_project(
-        &meta.project
-    ));
+    value["live"] = serde_json::to_value(compute_live_info(meta, status, state_root))?;
+    // Every project is reported under its own name: there is no longer an
+    // internal default repository whose name is hidden. The stored name is
+    // kept in the state store and still accepted for worktree resolution.
+    value["project"] = serde_json::json!(&meta.project);
+
+    let mem = memory_snapshot.for_key(&meta.job_id, meta.hindsight_bank.as_deref());
+    let expect_save = meta.hindsight == Some(true)
+        && meta.auto_retain != Some(false)
+        && !matches!(status, JobStatus::Killed);
+    if !mem.is_empty() {
+        let mut mem_json = mem.to_api_json();
+        if mem_json.get("state").is_none() {
+            mem_json["state"] = serde_json::json!(if expect_save { "pending" } else { "skipped" });
+        }
+        value["hindsight_memory"] = mem_json;
+    } else if expect_save {
+        value["hindsight_memory"] = serde_json::json!({
+            "bank": meta.hindsight_bank,
+            "waiting": 0,
+            "last_success_at": null,
+            "last_error": null,
+            "state": "pending",
+        });
+    }
 
     // `finished_at` rides along from the record via serde (omitted when unset).
     // `elapsed_seconds` and the `commit`/`commits` worktree facts are NOT
@@ -851,7 +1138,8 @@ pub fn job_to_json(
     status: JobStatus,
     state_root: &Path,
 ) -> Result<serde_json::Value> {
-    job_to_json_with_home(meta, status, state_root, None)
+    let memory_snapshot = crate::core::hindsight_queue::MemoryStatusSnapshot::load(state_root);
+    job_to_json_with_memory(meta, status, state_root, &memory_snapshot)
 }
 
 /// Wall-clock seconds a job has run, for the status route's `elapsed_seconds`.
@@ -1041,8 +1329,9 @@ enum LogPlane {
 }
 
 /// Case-insensitive markers that indicate the upstream model provider rejected
-/// the request because of quota or rate limiting.
-const QUOTA_MARKERS: &[&str] = &[
+/// the request because of quota or rate limiting. The single list shared by
+/// the job status classification and the engine log view, so the two agree.
+pub const QUOTA_MARKERS: &[&str] = &[
     "resource_exhausted",
     "insufficient_quota",
     "quota exceeded",
@@ -1053,7 +1342,8 @@ const QUOTA_MARKERS: &[&str] = &[
     "too many requests",
 ];
 
-fn text_has_quota_marker(text: &str) -> bool {
+/// Checks whether `text` contains one of the shared [`QUOTA_MARKERS`].
+pub fn text_has_quota_marker(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     QUOTA_MARKERS.iter().any(|m| lower.contains(m))
 }
@@ -1277,7 +1567,7 @@ const RETRY_AT_MARKER: &str = "==================== RETRY AT";
 /// scan) must only look at the latest attempt, otherwise a signal from a
 /// superseded attempt (e.g. a rate-limit error in attempt 1 that attempt 2
 /// then overcame) misclassifies the whole job.
-fn last_attempt_log(log: &str) -> &str {
+pub(crate) fn last_attempt_log(log: &str) -> &str {
     let Some(marker) = log.rfind(RETRY_AT_MARKER) else {
         return log;
     };
@@ -1377,6 +1667,53 @@ pub fn has_pending_background_task_signal(log: &str) -> bool {
     })
 }
 
+/// Whether a final response is not a conclusion but a tool call that never ran:
+/// raw tool-call markup of a model's chat template, or a last line that only
+/// announces the call. Code spans and fenced blocks do not count, so a report
+/// that quotes such markup stays a report.
+pub fn final_response_has_leaked_tool_markup(response: &str) -> bool {
+    const MARKUP: &[&str] = &[
+        "<dsml",
+        "<|dsml",
+        "<\u{ff5c}dsml",
+        "<invoke name=",
+        "</invoke>",
+        "<parameter name=",
+        "<antml:invoke",
+        "</antml:invoke>",
+        "<antml:parameter",
+        "<tool_call>",
+        "<tool_calls>",
+        "</tool_calls>",
+        "<use_mcp_tool>",
+    ];
+    const ANNOUNCEMENTS: &[&str] = &[
+        "i will now call the",
+        "i will call the",
+        "i'm about to call the",
+        "i am about to call the",
+        "let's call the",
+        "let me call the",
+    ];
+    let mut fenced = false;
+    let mut last = String::new();
+    for line in response.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced || line.trim().is_empty() {
+            continue;
+        }
+        let prose: String = line.split('`').step_by(2).collect();
+        last = prose.trim().to_ascii_lowercase();
+        if MARKUP.iter().any(|m| last.contains(m)) {
+            return true;
+        }
+    }
+    last.contains("tool") && ANNOUNCEMENTS.iter().any(|m| last.starts_with(m))
+}
+
 /// Pure logic to determine status from recorded exit code (if any) and log output.
 ///
 /// Anchors status detection specifically to antigravity's structured JSON output
@@ -1414,9 +1751,21 @@ pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobSt
     // A complete structured SUCCESS is the only thing that counts as Done --
     // unless antigravity cut the turn off with background tasks still pending, in
     // which case the non-empty response is a "will wait" promise, not a
-    // final answer.
+    // final answer. A SUCCESS whose response text has leaked raw tool-call
+    // markup (or only announces it will call a tool) is likewise not a real
+    // answer: the model emitted an internal template fragment instead of a
+    // conclusion, so the job must not be reported done. It stays
+    // `Incomplete` so the corrective continuation (a single short follow-up)
+    // is offered by retry rather than silently accepted as finished.
     if success_complete && !pending_bg_task {
-        return JobStatus::Done;
+        let leaked_markup = matches!(
+            structured,
+            Some((StructuredStatus::Success, ref response))
+                if final_response_has_leaked_tool_markup(response)
+        );
+        if !leaked_markup {
+            return JobStatus::Done;
+        }
     }
 
     // Quota/rate-limit exhaustion from the upstream provider is a distinct,
@@ -1734,7 +2083,7 @@ pub fn determine_status_from_claude(exit_code: Option<i32>, log: &str) -> JobSta
     }
 }
 
-/// Status classification for an opencode JSON-event job log (KA-4).
+/// Status classification for an opencode JSON-event job log.
 ///
 /// opencode `run --format json` emits one NDJSON event per line: `step_start`,
 /// `text`, `step_finish`, `tool_use` and (on failure, before exit 1)
@@ -2272,6 +2621,18 @@ pub fn list_jobs(state_root: &Path, project_filter: Option<&str>) -> Result<Vec<
     db.jobs().list(project_filter)
 }
 
+/// Returns the idempotency key persisted for each job that has one, keyed by
+/// job id. The controller sets the key to the UID of the Job CR that submitted
+/// the job, so a worker job can be matched back to its Job CR even before
+/// `status.jobId` is written. Only jobs that have a key are returned; the map
+/// is empty when none do (older workers / jobs started without a key).
+pub fn list_idempotency_keys(
+    state_root: &Path,
+) -> Result<std::collections::HashMap<String, String>> {
+    let db = crate::state::StateDb::open(state_root)?;
+    db.jobs().idempotency_keys()
+}
+
 /// The effective max-runtime limit for a job: the per-job value wins over
 /// the server-wide default; when neither is set there is NO limit (both
 /// default to `None` -- a limit only ever exists when explicitly set).
@@ -2458,6 +2819,47 @@ mod tests {
         let progress_log = "Running tests with go test -race ./...\nRunning background task...\nChecking compiler output...";
         let status = determine_status_from_signals(Some(0), progress_log);
         assert_eq!(status, JobStatus::Incomplete);
+    }
+    #[test]
+    fn test_final_response_leaked_tool_markup_is_not_done() {
+        // A structured SUCCESS whose response text carried leaked tool-call
+        // markup is never Done: the model emitted an internal template
+        // fragment instead of a conclusion. It classifies Incomplete (exit 0,
+        // no other terminal signal) so a corrective follow-up is offered.
+        let cases = [
+            // DSML block
+            r#"{"status":"SUCCESS","response":"<dsml><parameter name=\"path\">x</parameter></dsml>"}"#,
+            // antml invoke tag
+            r#"{"status":"SUCCESS","response":"I will <antml:invoke name=\"bash\">ls</antml:invoke> now"}"#,
+            // antml parameter tag
+            r#"{"status":"SUCCESS","response":"<antml:parameter name=\"cmd\">ls</antml:parameter>"}"#,
+            // generic invoke close
+            r#"{"status":"SUCCESS","response":"</invoke> leftover closing tag"}"#,
+            // will-call-a-tool announcement without an actual tool call
+            r#"{"status":"SUCCESS","response":"I will now call the bash tool to list files"}"#,
+        ];
+        for log in cases {
+            assert_eq!(
+                determine_status_from_signals(Some(0), log),
+                JobStatus::Incomplete,
+                "leaked tool-call markup must not be Done: {log}"
+            );
+        }
+
+        // Sanity: a normal complete SUCCESS response is still Done.
+        let clean = r#"{"status":"SUCCESS","response":"Done: tests pass."}"#;
+        assert_eq!(
+            determine_status_from_signals(Some(0), clean),
+            JobStatus::Done
+        );
+        for clean in [
+            "I called the bash tool and it returned the listing.",
+            "The parser now drops `<invoke name=\"x\">` and `</invoke>`.",
+            "Example:\n```xml\n<tool_call>\n```\nAll tests pass.",
+            "Next time I will call the release tool first.\nAll tests pass.",
+        ] {
+            assert!(!final_response_has_leaked_tool_markup(clean), "{clean}");
+        }
     }
     #[test]
     fn test_status_incomplete_and_quota_exhausted() {
@@ -3076,6 +3478,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             started_at: None,
             hindsight_query: Some("remember the migration".to_string()),
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: Some(crate::sandbox::SandboxInfo {
                 backend: "gvisor".to_string(),
                 runtime: "gvisor".to_string(),
@@ -3085,6 +3488,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
 
         meta.save(temp_dir.path()).unwrap();
@@ -3428,11 +3832,13 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             finished_at: None,
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         }
     }
 
@@ -3582,7 +3988,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         });
 
         // Newest first; the newest (== the job's tip) is what becomes `commit`.
-        let commits = crate::core::git::worktree_job_commits(&wt, "main");
+        let commits = crate::core::git::worktree_job_commits(&wt, "main", None);
         assert_eq!(commits.len(), 2, "two job commits: {commits:?}");
         assert_eq!(commits[0], tip, "newest commit is the tip: {commits:?}");
         // The base commit is never reported as one of the job's commits.
@@ -3602,14 +4008,15 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             git_in(&empty, &["commit", "-q", "-m", "base"]).ok_or(())?;
             Ok(())
         });
-        let none = crate::core::git::worktree_job_commits(&empty, "main");
+        let none = crate::core::git::worktree_job_commits(&empty, "main", None);
         assert!(none.is_empty(), "no job commits -> empty: {none:?}");
 
         // A missing worktree and an empty base ref both yield none.
         assert!(
-            crate::core::git::worktree_job_commits(&temp.path().join("nope"), "main").is_empty()
+            crate::core::git::worktree_job_commits(&temp.path().join("nope"), "main", None)
+                .is_empty()
         );
-        assert!(crate::core::git::worktree_job_commits(&wt, "").is_empty());
+        assert!(crate::core::git::worktree_job_commits(&wt, "", None).is_empty());
     }
 
     #[test]
@@ -3801,10 +4208,12 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             finished_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
 
         let status = compute_status(&meta, temp_dir.path());
@@ -4009,7 +4418,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     fn test_insert_new_fails_on_existing_id() {
         let temp_dir = tempfile::tempdir().unwrap();
         let meta = make_test_metadata("ins01", "p", 0);
-        meta.insert_new(temp_dir.path()).unwrap();
+        meta.insert_new(temp_dir.path(), None).unwrap();
         assert_eq!(
             JobMetadata::load(temp_dir.path(), "ins01").unwrap().job_id,
             "ins01"
@@ -4019,7 +4428,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         // a generated-id collision (upsert via save) would silently
         // destroy the first job's row.
         let other_row = make_test_metadata("ins01", "OVERRUN", 0);
-        let err = other_row.insert_new(temp_dir.path()).unwrap_err();
+        let err = other_row.insert_new(temp_dir.path(), None).unwrap_err();
         let msg = format!("{:#}", err);
         assert!(
             msg.contains("already exists"),
@@ -4038,7 +4447,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         let temp_dir = tempfile::tempdir().unwrap();
         assert!(!job_id_exists(temp_dir.path(), "aaaabbbb").unwrap());
         make_test_metadata("aaaabbbb", "p", 0)
-            .insert_new(temp_dir.path())
+            .insert_new(temp_dir.path(), None)
             .unwrap();
         assert!(job_id_exists(temp_dir.path(), "aaaabbbb").unwrap());
         assert!(!job_id_exists(temp_dir.path(), "ffffffff").unwrap());
@@ -5120,7 +5529,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     }
 
     // ---------------------------------------------------------------------
-    // opencode engine classification (KA-4): `compute_status` on an opencode
+    // opencode engine classification: `compute_status` on an opencode
     // row goes through `determine_status_from_opencode`, whose rules are
     // unit-tested here on `run --format json` event shapes (captured live
     // from opencode 1.19.4). The black-box / conformance suites drive the
@@ -5517,10 +5926,12 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             started_at: Some(Utc::now() - Duration::minutes(10)),
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         dead_meta.save(state_root).unwrap();
 
@@ -5614,10 +6025,12 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             started_at: Some(Utc::now() - Duration::minutes(10)),
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
 

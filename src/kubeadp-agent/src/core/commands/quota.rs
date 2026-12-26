@@ -5,15 +5,14 @@
 //! environment the job runner gives antigravity (the server's own environment,
 //! including `HOME`, plus the resolved proxy variables -- `apply_proxy`),
 //! but with no prompt file and no worktree:
-//! `<antigravity_path> -p "/usage" --output-format json`, cwd = `config.workspace_root`,
+//! `<antigravity_path> -p "/usage" --output-format json`, cwd = `config.home`, in the sandbox,
 //! stdin closed. antigravity's `response` field carries one tab-separated line per
 //! bucket: `<group>\t<limit name>\t<remaining>%\t<reset time RFC3339 UTC>`.
 //!
 //! The last successful result is cached in memory for 60 s per process so
 //! repeated calls do not hammer antigravity; `--fresh` bypasses the cache.
 
-use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -190,7 +189,7 @@ struct QuotaCacheEntry {
 static QUOTA_CACHE: Mutex<Option<QuotaCacheEntry>> = Mutex::new(None);
 
 /// Queries antigravity's `/usage`: `<antigravity_path> -p "/usage" --output-format json` with
-/// cwd = `config.workspace_root`, stdin closed, stdout+stderr captured, the
+/// cwd = `config.home`, in the sandbox, stdin closed, stdout+stderr captured, the
 /// inherited server environment (including `HOME`) with the job-runner proxy
 /// settings applied (`apply_proxy`, so an upstream behind the corporate proxy
 /// is reached), and a kill on timeout. `timeout` is a parameter so tests can
@@ -199,68 +198,27 @@ pub fn fetch_quota(
     config: &Config,
     timeout: Duration,
 ) -> Result<(DateTime<Utc>, Vec<QuotaBucket>)> {
-    let mut cmd = Command::new(&config.antigravity_path);
+    let mut cmd =
+        crate::core::program::engine_program(&config.antigravity_path, &config.home, &[])?;
     cmd.args(["-p", "/usage", "--output-format", "json"])
-        .current_dir(&config.workspace_root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdin(Stdio::null());
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), None);
 
-    let started = Instant::now();
-    let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "antigravity")
+    let out = crate::core::reaper::output_tracked_timeout(&mut cmd, "antigravity", timeout)
         .with_context(|| {
             format!(
-                "could not spawn antigravity at {}",
+                "could not run antigravity at {}",
                 config.antigravity_path.display()
             )
         })?;
-    // Register the child so the in-server zombie reaper (PID 1) can never
-    // steal this helper's exit status between the `try_wait()` polls; on the
-    // rare TOCTOU ECHILD the status is handed back from the reaper's stash.
-    let tracked = crate::core::reaper::TrackedChild::new(child.id());
-
-    // Poll without blocking: reaping with try_wait() (the only std way to
-    // poll) would make a later wait_with_output() fail with ECHILD on its
-    // final wait, so the pipes are drained manually after the exit is seen.
-    let status = loop {
-        // Recover an ECHILD (the reaper won the TOCTOU race) into its stashed
-        // exit status; a genuine wait error propagates unchanged.
-        let poll_status = match child.try_wait() {
-            Ok(status) => status,
-            Err(e) => match tracked.recover_echild(&e) {
-                Some(status) => Some(status),
-                None => return Err(e.into()),
-            },
-        };
-        match poll_status {
-            Some(status) => break status,
-            None => {
-                if started.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    bail!(
-                        "antigravity /usage did not finish within {}s",
-                        timeout.as_secs()
-                    );
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-        }
+    let Some(status) = out.status else {
+        bail!(
+            "antigravity /usage did not finish within {}s",
+            timeout.as_secs()
+        );
     };
-
-    let mut stdout_buf = Vec::new();
-    let mut stderr_buf = Vec::new();
-    if let Some(mut so) = child.stdout.take() {
-        so.read_to_end(&mut stdout_buf)
-            .context("could not read antigravity /usage stdout")?;
-    }
-    if let Some(mut se) = child.stderr.take() {
-        se.read_to_end(&mut stderr_buf)
-            .context("could not read antigravity /usage stderr")?;
-    }
-    let stdout = String::from_utf8_lossy(&stdout_buf);
-    let stderr = String::from_utf8_lossy(&stderr_buf);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
 
     if !status.success() {
         let detail = if stderr.trim().is_empty() {
@@ -815,6 +773,43 @@ mod tests {
         assert!(
             err.to_string().contains("did not finish within 1s"),
             "got: {err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_kills_antigravity_process_group_on_timeout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        let pid_file = dir.join("grandchild.pid");
+        let script = dir.join("fake-antigravity-grandchild");
+        crate::core::spawn::write_executable_script(
+            &script,
+            &format!(
+                "#!/bin/sh\nsleep 60 &\necho $! > '{}'\nwait\n",
+                pid_file.display()
+            ),
+        )
+        .unwrap();
+        let config = test_config(&dir, &script);
+
+        let err = fetch_quota(&config, Duration::from_secs(1)).unwrap_err();
+        assert!(
+            err.to_string().contains("did not finish within 1s"),
+            "got: {err}"
+        );
+        let grandchild_pid: u32 = std::fs::read_to_string(&pid_file)
+            .expect("grandchild pid file written")
+            .trim()
+            .parse()
+            .expect("valid grandchild pid");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while crate::core::job::is_pid_alive(grandchild_pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !crate::core::job::is_pid_alive(grandchild_pid),
+            "grandchild {grandchild_pid} still alive after quota timeout"
         );
     }
 

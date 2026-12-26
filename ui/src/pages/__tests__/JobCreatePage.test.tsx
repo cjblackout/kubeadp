@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
+import { openSection, pick } from '../../test/forms';
 import JobCreatePage from '../JobCreatePage';
 
 // Mock TimeAgo to avoid timing issues
@@ -11,224 +11,119 @@ vi.mock('../../components/TimeAgo', () => ({
   default: ({ date }: { date: string }) => <span>{date}</span>,
 }));
 
+const render = (query = '?namespace=default') =>
+  renderWithProviders(<JobCreatePage />, { initialEntries: [`/jobs/create${query}`] });
+
+const create = () => fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+const type = (id: string, value: string) =>
+  fireEvent.change(document.getElementById(id)!, { target: { value } });
+
+async function fill(prompt: string) {
+  type('description', prompt);
+  await pick('agent', 'opencode-agent');
+  // The only project of the agent is chosen for the user.
+  await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('Web App'));
+  await pick('job-model', /big-pickle/);
+}
+
+function captureJobs() {
+  const bodies: Record<string, unknown>[] = [];
+  const namespaces: unknown[] = [];
+  server.use(
+    http.post('/api/v1/namespaces/:namespace/jobs', async ({ request, params }) => {
+      bodies.push((await request.json()) as Record<string, unknown>);
+      namespaces.push(params.namespace);
+      return HttpResponse.json({ name: 'my-job', namespace: 'default', phase: 'Pending', createdAt: new Date().toISOString() });
+    }),
+  );
+  return { bodies, namespaces };
+}
+
 describe('JobCreatePage', () => {
-  it('renders the create job form', async () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
-
-    // Use heading role to avoid matching breadcrumb text
+  it('asks for the task first and does not ask for a namespace', () => {
+    render();
     expect(screen.getByRole('heading', { name: 'New Job' })).toBeInTheDocument();
-    expect(screen.getByText('Namespace')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Auto-generated/)).toBeInTheDocument();
-    expect(screen.getByText('Description')).toBeInTheDocument();
+    const titles = [...document.querySelectorAll('[data-section-title]')].map((e) => e.textContent);
+    expect(titles.slice(0, 2)).toEqual(['Task', 'Agent and Code']);
+    expect(screen.queryByLabelText('Namespace')).toBeNull();
   });
 
-  it('loads namespaces from API', async () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
-
-    await waitFor(() => {
-      // SearchableSelect renders the namespace. The page should have "default" visible.
-      expect(screen.getByText('Namespace')).toBeInTheDocument();
-    });
+  it('names what is missing and shows the errors at the fields after submit', () => {
+    render();
+    expect(screen.getByTestId('form-open-fields')).toHaveTextContent('To complete: Prompt, Agent, Project, Model');
+    expect(screen.queryByText('Prompt is required.')).toBeNull();
+    create();
+    expect(screen.getByText('Prompt is required.')).toBeInTheDocument();
   });
 
-  it('loads agents from API', async () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
-
-    await waitFor(() => {
-      expect(screen.getByText(/\d+ agents? available/)).toBeInTheDocument();
-    });
-  });
-
-  it('disables Create Job button when form is invalid', async () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
-
-    // Wait for agents to load so the page is ready
-    await waitFor(() => {
-      expect(screen.getByText(/agents? available/)).toBeInTheDocument();
-    });
-
-    const submitButton = screen.getByRole('button', { name: 'Create Job' });
-    await userEvent.click(submitButton);
-    expect(screen.getByText(/Please fix the following before submitting/i)).toBeInTheDocument();
+  it('offers the agents of all namespaces and creates the job in the one of the agent', async () => {
+    const { namespaces } = captureJobs();
+    render('');
+    await pick('agent', 'opencode-agent');
+    expect(await screen.findByText(/namespace default/)).toBeInTheDocument();
+    await fill('Fix the bug');
+    create();
+    await waitFor(() => expect(namespaces).toEqual(['default']));
   });
 
   it('shows a warn quota warning when the selected agent has a violation', async () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?agent=default/opencode-agent'] });
-
+    render('?agent=default/opencode-agent');
     // opencode-agent is Warn with a current violation in the mock data
-    await waitFor(() => {
-      expect(screen.getByRole('status')).toHaveTextContent(/will be held/);
-    });
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/will be held/));
     expect(screen.getByRole('status')).toHaveTextContent('opencode-agent');
   });
 
   it('shows a strict denial warning when the selected agent is exhausted', async () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?agent=production/prod-agent'] });
-
+    render('?agent=production/prod-agent');
     // prod-agent is Strict with 0% available in the mock data
-    await waitFor(() => {
-      expect(screen.getByRole('status')).toHaveTextContent(/will be denied/);
-    });
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/will be denied/));
   });
 
-  it('enables Create Job button when description and agent are set', async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
-
-    // Wait for agents to load
-    await waitFor(() => {
-      expect(screen.getByText(/agents? available/)).toBeInTheDocument();
+  it('submits only what was filled in', async () => {
+    const { bodies } = captureJobs();
+    render();
+    await fill('Fix the bug');
+    fireEvent.click(screen.getByRole('button', { name: 'Set Name' }));
+    type('name', 'my-job');
+    openSection('section-limits');
+    type('job-timeout', '2');
+    expect(screen.getByTestId('form-summary')).toHaveTextContent('opencode-agent · web');
+    create();
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({
+      name: 'my-job',
+      description: 'Fix the bug',
+      agentRef: { name: 'opencode-agent' },
+      project: 'web',
+      model: 'opencode/big-pickle',
+      timeout: '2h',
     });
-
-    // Fill description
-    const descriptionInput = screen.getByPlaceholderText('Describe what you want the AI agent to do...');
-    await user.type(descriptionInput, 'Fix the login bug');
-
-    // Open agent SearchableSelect and pick one
-    const agentButton = screen.getByText('Select an agent...');
-    await user.click(agentButton);
-
-    // Wait for dropdown options to appear and click the first agent
-    await waitFor(() => {
-      const options = screen.getAllByRole('option').filter(
-        (btn) => btn.textContent?.includes('/')
-      );
-      expect(options.length).toBeGreaterThan(0);
-    });
-
-    const agentOptions = screen.getAllByRole('option').filter(
-      (btn) => btn.textContent?.includes('/')
-    );
-    await user.click(agentOptions[0]);
-
-    // Button should be enabled
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Create Job' })).not.toBeDisabled();
-    });
+    expect(bodies[0]).not.toHaveProperty('access');
+    expect(bodies[0]).not.toHaveProperty('contexts');
   });
 
-  it('submits form with correct data', async () => {
-    const user = userEvent.setup();
-    let capturedBody: Record<string, unknown> | null = null;
-
-    server.use(
-      http.post('/api/v1/namespaces/:namespace/jobs', async ({ request }) => {
-        capturedBody = await request.json() as Record<string, unknown>;
-        return HttpResponse.json({
-          name: 'my-job',
-          namespace: 'default',
-          phase: 'Pending',
-          createdAt: new Date().toISOString(),
-        });
-      })
-    );
-
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
-
-    await waitFor(() => {
-      expect(screen.getByText(/agents? available/)).toBeInTheDocument();
-    });
-
-    // Fill form
-    await user.type(screen.getByPlaceholderText(/Auto-generated/), 'my-job');
-    await user.type(screen.getByPlaceholderText('Describe what you want the AI agent to do...'), 'Fix the bug');
-
-    // Select agent via SearchableSelect
-    const agentButton = screen.getByText('Select an agent...');
-    await user.click(agentButton);
-
-    await waitFor(() => {
-      const options = screen.getAllByRole('option').filter(
-        (btn) => btn.textContent?.includes('/')
-      );
-      expect(options.length).toBeGreaterThan(0);
-    });
-
-    const agentOptions = screen.getAllByRole('option').filter(
-      (btn) => btn.textContent?.includes('/')
-    );
-    await user.click(agentOptions[0]);
-
-    // Submit
-    await user.click(screen.getByRole('button', { name: 'Create Job' }));
-
-    await waitFor(() => {
-      expect(capturedBody).not.toBeNull();
-      expect(capturedBody!.name).toBe('my-job');
-      expect(capturedBody!.description).toBe('Fix the bug');
-      expect(capturedBody!.agentRef).toBeDefined();
-    });
+  it('refuses a wrong object name at the field', async () => {
+    render();
+    fireEvent.click(screen.getByRole('button', { name: 'Set Name' }));
+    type('name', 'My Job');
+    create();
+    expect(screen.getByText('Lowercase letters, digits and hyphens only.')).toBeInTheDocument();
   });
 
   it('shows error message when creation fails', async () => {
-    const user = userEvent.setup();
-
     server.use(
-      http.post('/api/v1/namespaces/:namespace/jobs', () => {
-        return HttpResponse.json({ message: 'Agent not found' }, { status: 400 });
-      })
+      http.post('/api/v1/namespaces/:namespace/jobs', () =>
+        HttpResponse.json({ message: 'Agent not found' }, { status: 400 }),
+      ),
     );
-
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
-
-    await waitFor(() => {
-      expect(screen.getByText(/agents? available/)).toBeInTheDocument();
-    });
-
-    await user.type(screen.getByPlaceholderText('Describe what you want the AI agent to do...'), 'Test');
-
-    // Select agent
-    const agentButton = screen.getByText('Select an agent...');
-    await user.click(agentButton);
-    await waitFor(() => {
-      const options = screen.getAllByRole('option').filter(
-        (btn) => btn.textContent?.includes('/')
-      );
-      expect(options.length).toBeGreaterThan(0);
-    });
-    const agentOptions = screen.getAllByRole('option').filter(
-      (btn) => btn.textContent?.includes('/')
-    );
-    await user.click(agentOptions[0]);
-
-    await user.click(screen.getByRole('button', { name: 'Create Job' }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/Agent not found/)).toBeInTheDocument();
-    });
+    render();
+    await fill('Test');
+    create();
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/Agent not found/));
   });
 
-  it('renders Cancel link back to jobs', () => {
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
-    const cancelButton = screen.getByRole('button', { name: 'Cancel' });
-    expect(cancelButton).toBeInTheDocument();
-  });
-
-  it('disables attach worker job dropdown until an agent is chosen, then populates it', async () => {
-    const user = userEvent.setup();
-    const apiMod = await import('../../api/client');
-    const workerJobsSpy = vi.spyOn(apiMod.default, 'getAgentWorkerJobs').mockResolvedValue([
-      { job_id: 'wj-1', status: 'running', prompt: 'Fix auth\nMore details', created_at: '2026-12-10T08:00:00Z' },
-      { job_id: 'wj-2', status: 'completed', prompt: 'Add tests', created_at: '2026-12-10T07:00:00Z' },
-    ]);
-
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
-
-    const schedButtons = screen.getAllByRole('button', { name: /Scheduling and Attach/i });
-    await user.click(schedButtons[schedButtons.length - 1]);
-    const attachBtn = screen.getByRole('button', { name: /Attach existing worker job/i });
-    expect(attachBtn).toBeDisabled();
-
-    await waitFor(() => expect(screen.getByText(/\d+ agents? available/)).toBeInTheDocument());
-    await user.click(document.getElementById('agent')!);
-    const agentOptions = screen.getAllByRole('option').filter((btn) => btn.textContent?.includes('/'));
-    await user.click(agentOptions[0]);
-
-    await waitFor(() => expect(attachBtn).not.toBeDisabled());
-    await user.click(attachBtn);
-
-    expect(screen.getByRole('option', { name: /wj-1 — Running — Fix auth/ })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /wj-2 — Completed — Add tests/ })).toBeInTheDocument();
-    expect(workerJobsSpy).toHaveBeenCalledWith('default', expect.not.stringContaining('/'));
+  it('renders Cancel', () => {
+    render();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 });

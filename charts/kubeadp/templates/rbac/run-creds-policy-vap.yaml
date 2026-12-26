@@ -1,0 +1,112 @@
+{{- if .Values.controller.enabled }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-credentials-policy
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kubeadp.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["agentsessions", "jobs", "cronjobs", "projects"]
+  matchConditions:
+    # CronJob-created Jobs are exempt because the CronJob itself was checked at create/update.
+    # Forked Jobs created by the controller pass the authorizer check below via the
+    # controller ServiceAccount's get permission on Secrets; createChildJob strictly copies
+    # parent.Spec.Credentials on fork and sets none on review.
+    - name: skip-cronjob-controller-jobs
+      expression: >-
+        !(request.operation == "CREATE" &&
+          request.resource.resource == "jobs" &&
+          request.userInfo.username == "system:serviceaccount:{{ include "kubeadp.namespace" . }}:{{ include "kubeadp.controller.serviceAccountName" . }}" &&
+          has(object.metadata.ownerReferences) &&
+          object.metadata.ownerReferences.exists(r, r.kind == "CronJob" && has(r.controller) && r.controller == true))
+  variables:
+    - name: newCreds
+      expression: >-
+        request.resource.resource == "cronjobs"
+          ? (has(object.spec.jobTemplate.spec.credentials) ? object.spec.jobTemplate.spec.credentials : [])
+          : (has(object.spec.credentials) ? object.spec.credentials : [])
+    - name: oldCreds
+      expression: >-
+        request.operation == "UPDATE"
+          ? (request.resource.resource == "cronjobs"
+              ? (has(oldObject.spec.jobTemplate.spec.credentials) ? oldObject.spec.jobTemplate.spec.credentials : [])
+              : (has(oldObject.spec.credentials) ? oldObject.spec.credentials : []))
+          : []
+    - name: changedCreds
+      expression: >-
+        request.operation == "CREATE"
+          ? variables.newCreds
+          : variables.newCreds.filter(c, !variables.oldCreds.exists(o, o.secretRef.name == c.secretRef.name && (has(o.secretRef.key) ? o.secretRef.key : "") == (has(c.secretRef.key) ? c.secretRef.key : "")))
+    - name: newContexts
+      expression: >-
+        request.resource.resource == "cronjobs"
+          ? (has(object.spec.jobTemplate.spec.contexts) ? object.spec.jobTemplate.spec.contexts : [])
+          : (has(object.spec.contexts) ? object.spec.contexts : [])
+    - name: oldContexts
+      expression: >-
+        request.operation == "UPDATE"
+          ? (request.resource.resource == "cronjobs"
+              ? (has(oldObject.spec.jobTemplate.spec.contexts) ? oldObject.spec.jobTemplate.spec.contexts : [])
+              : (has(oldObject.spec.contexts) ? oldObject.spec.contexts : []))
+          : []
+    - name: changedContextSecrets
+      expression: >-
+        (request.operation == "CREATE"
+          ? variables.newContexts
+          : variables.newContexts.filter(c, !variables.oldContexts.exists(o, o == c)))
+          .filter(c, (has(c.url) && has(c.url.secretRef)) || (has(c.git) && has(c.git.secretRef)))
+          .map(c, has(c.url) && has(c.url.secretRef) ? c.url.secretRef.name : c.git.secretRef.name)
+    - name: newSkills
+      expression: >-
+        request.resource.resource == "cronjobs"
+          ? (has(object.spec.jobTemplate.spec.skills) ? object.spec.jobTemplate.spec.skills : [])
+          : (has(object.spec.skills) ? object.spec.skills : [])
+    - name: oldSkills
+      expression: >-
+        request.operation == "UPDATE"
+          ? (request.resource.resource == "cronjobs"
+              ? (has(oldObject.spec.jobTemplate.spec.skills) ? oldObject.spec.jobTemplate.spec.skills : [])
+              : (has(oldObject.spec.skills) ? oldObject.spec.skills : []))
+          : []
+    - name: changedSkillSecrets
+      expression: >-
+        (request.operation == "CREATE"
+          ? variables.newSkills
+          : variables.newSkills.filter(s, !variables.oldSkills.exists(o, o == s)))
+          .filter(s, has(s.git) && has(s.git.secretRef))
+          .map(s, s.git.secretRef.name)
+  validations:
+    - expression: >-
+        variables.newCreds.size() <= 12
+      message: "credentials may contain at most 12 entries"
+    {{- range $i := until 12 }}
+    - expression: >-
+        variables.changedCreds.size() <= {{ $i }} ||
+        authorizer.group("").resource("secrets").namespace(request.namespace).name(variables.changedCreds[{{ $i }}].secretRef.name).check("get").allowed()
+      message: "credentials[{{ $i }}]: requester must hold the get verb on the referenced Secret"
+    {{- end }}
+    - expression: >-
+        variables.changedContextSecrets.all(n,
+          authorizer.group("").resource("secrets").namespace(request.namespace).name(n).check("get").allowed())
+      message: "contexts secretRef: requester must hold the get verb on every referenced Secret for new or modified entries"
+    - expression: >-
+        variables.changedSkillSecrets.all(n,
+          authorizer.group("").resource("secrets").namespace(request.namespace).name(n).check("get").allowed())
+      message: "skills secretRef: requester must hold the get verb on every referenced Secret for new or modified entries"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-credentials-policy
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "kubeadp.fullname" . }}-credentials-policy
+  validationActions: ["Deny"]
+{{- end }}

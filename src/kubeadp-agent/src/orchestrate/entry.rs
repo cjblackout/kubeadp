@@ -4,7 +4,6 @@
 //! binary wrapper run identical code with identical behaviour.
 
 use std::collections::HashMap;
-use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,14 +11,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::orchestrate::config::SupervisorConfig;
-use crate::orchestrate::logging::log_event;
+use crate::orchestrate::logging::{log_error, log_event};
 use crate::orchestrate::session::run_session_loop;
 use crate::orchestrate::session_control::{take_restart, SessionControl, SessionControlRegistry};
+use crate::orchestrate::session_log::SessionLogs;
 use crate::orchestrate::state::{
-    check_status, import_legacy_state, load_supervisor_state, save_supervisor_state, SessionState,
+    check_status, import_legacy_state, load_supervisor_state, save_shared_state, SessionState,
     SessionStatus, StatusCheckError, SupervisorState,
 };
-use crate::orchestrate::stdout_writer::StdoutWriter;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
@@ -53,12 +52,9 @@ fn print_help() {
     );
 }
 
-pub fn run() {
-    let args: Vec<String> = env::args().collect();
-    run_with_args(&args[1..]);
-}
-
-pub fn run_with_args(args: &[String]) {
+/// Runs the supervisor or one of its commands. `hosts.jobs` makes the agent
+/// host jobs next to the sessions.
+pub fn run_with_args(args: &[String], hosts: crate::daemon::Hosts) {
     let mut cmd = "run";
     let mut config_path: Option<PathBuf> = None;
     let mut state_file_override: Option<PathBuf> = None;
@@ -125,7 +121,7 @@ pub fn run_with_args(args: &[String]) {
 
     match cmd {
         "print-config" => print_supervisor_config(config_path),
-        "run" => run_supervisor(config_path),
+        "run" => run_supervisor(config_path, hosts),
         "status" => {
             check_supervisor_status(config_path, state_file_override, stale_thresh_override)
         }
@@ -158,12 +154,28 @@ fn check_supervisor_status(
     };
     let state = match load_supervisor_state(&state_root) {
         Ok(Some(s)) => s,
+        // Inside a supervised session the state root is the session's own and
+        // holds no supervisor state: ask the daemon on its loopback address.
         Ok(None) => {
-            eprintln!(
-                "Failed to read supervisor state from {}: no supervisor state in the state database (is the supervisor running?)",
-                crate::core::job::state_db_path(&state_root).display()
-            );
-            std::process::exit(3);
+            let listen = crate::orchestrate::http_server::listen_addr_from_env();
+            let addr = probe_addr_from_listen(&listen);
+            match query_local_readyz(&addr) {
+                Ok((code, body)) => {
+                    println!("{}", format_readyz_output(&addr, code, &body));
+                    if code == 200 {
+                        std::process::exit(0);
+                    }
+                    eprintln!("Probe check failed: http://{addr}/readyz returned HTTP {code}");
+                    std::process::exit(1);
+                }
+                Err(e) => {
+                    eprintln!(
+                        "Failed to read supervisor status: no supervisor state in {} and http://{addr}/readyz is unreachable ({e})",
+                        crate::core::job::state_db_path(&state_root).display()
+                    );
+                    std::process::exit(3);
+                }
+            }
         }
         Err(e) => {
             eprintln!("Failed to read supervisor state: {}", e);
@@ -226,6 +238,65 @@ fn check_supervisor_status(
     }
 }
 
+/// Converts a bind address (such as `0.0.0.0:8002` or `[::]:8002`) into a
+/// loopback address suitable for probing the local daemon.
+fn probe_addr_from_listen(listen: &str) -> String {
+    if let Some(port) = listen.strip_prefix("0.0.0.0:") {
+        format!("127.0.0.1:{port}")
+    } else if let Some(port) = listen.strip_prefix("[::]:") {
+        format!("[::1]:{port}")
+    } else if let Some(port) = listen.strip_prefix(':') {
+        format!("127.0.0.1:{port}")
+    } else {
+        listen.to_string()
+    }
+}
+
+/// Sends a plain HTTP/1.1 `GET /readyz` request to `addr` and returns
+/// `(status_code, body)`.
+fn query_local_readyz(addr: &str) -> std::io::Result<(u16, String)> {
+    use std::io::{Read, Write};
+    use std::net::{TcpStream, ToSocketAddrs};
+    let sock_addr = addr.to_socket_addrs()?.next().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "no socket address")
+    })?;
+    let mut stream = TcpStream::connect_timeout(&sock_addr, Duration::from_secs(2))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let req = format!("GET /readyz HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    stream.write_all(req.as_bytes())?;
+    let mut buf = String::new();
+    stream.read_to_string(&mut buf)?;
+    let (head, body) = buf
+        .split_once("\r\n\r\n")
+        .or_else(|| buf.split_once("\n\n"))
+        .unwrap_or((buf.as_str(), ""));
+    let code = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|tok| tok.parse::<u16>().ok())
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid HTTP status")
+        })?;
+    Ok((code, body.trim().to_string()))
+}
+
+fn format_readyz_output(addr: &str, code: u16, body: &str) -> String {
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Ok(pretty) = serde_json::to_string_pretty(&val) {
+            return pretty;
+        }
+    }
+    serde_json::to_string_pretty(&serde_json::json!({
+        "status": if code == 200 { "ok" } else { "error" },
+        "httpStatus": code,
+        "endpoint": format!("http://{}/readyz", addr),
+        "detail": body,
+    }))
+    .unwrap_or_else(|_| body.to_string())
+}
+
 /// Whether the process `pid` is running: a missing /proc entry or a zombie
 /// (process state `Z`, killed but not yet reaped by its parent) is a dead
 /// process. A zombie still answers `kill(pid, 0)` like a live process, so
@@ -251,34 +322,35 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
     ) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Configuration error: {}", e);
-            log_event("supervisor", &format!("Configuration error: {}", e));
+            log_error(
+                "supervisor",
+                "gave-up",
+                &e.to_string(),
+                "configuration error",
+            );
             std::process::exit(1);
         }
     };
     if let Err(e) = cfg.validate_durations() {
-        eprintln!("{}", e);
-        log_event("supervisor", &e);
+        log_error("supervisor", "gave-up", &e, "configuration error");
         std::process::exit(1);
     }
     // The antigravity binary for cross-engine sessions (E5): env wins over the
     // config file's `antigravity_path`, mirroring `AGENT_RUN_ANTIGRAVITY_PATH` on the worker.
-    if cfg.antigravity_path.is_none() {
-        if let Ok(p) = std::env::var("AGENT_ORCHESTRATE_ANTIGRAVITY_PATH") {
-            cfg.antigravity_path = Some(PathBuf::from(p));
-        }
+    if let Some(p) =
+        std::env::var_os("AGENT_ORCHESTRATE_ANTIGRAVITY_PATH").filter(|p| !p.is_empty())
+    {
+        cfg.antigravity_path = Some(PathBuf::from(p));
     }
     for s in &mut cfg.sessions {
         if let Err(e) = s.validate_durations() {
-            eprintln!("{}", e);
-            log_event("supervisor", &e);
+            log_error("supervisor", "gave-up", &e, "configuration error");
             std::process::exit(1);
         }
         // A forbidden grant is dropped, not fatal: the session still starts.
         let name = s.name.clone();
         if let Some(g) = s.grants.as_mut() {
             for w in g.sanitize(&name) {
-                eprintln!("{}", w);
                 log_event(&name, &w);
             }
         }
@@ -313,37 +385,39 @@ fn print_supervisor_config(config_path: Option<PathBuf>) {
 #[allow(clippy::too_many_arguments)]
 fn spawn_session_thread(
     name: &str,
-    session: crate::orchestrate::config::SessionConfig,
     config: &SupervisorConfig,
     state_root: &Path,
     state: &Arc<Mutex<SupervisorState>>,
     _shutdown_flag: &Arc<AtomicBool>,
-    control: &SessionControl,
-    stdout_writer: &StdoutWriter,
+    control: &Arc<SessionControl>,
+    session_logs: &Arc<SessionLogs>,
 ) -> Option<thread::JoinHandle<()>> {
+    // The session thread reads its config from the shared slot at the start
+    // of every iteration, so a live remote-control switch (which updates the
+    // slot in place) is picked up by the next engine spawn.
+    control
+        .config_slot
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .use_supervisor_antigravity(config);
     let cfg_clone = config.clone();
     let state_root_clone = state_root.to_path_buf();
     let state_clone = Arc::clone(state);
     let shut_clone = Arc::clone(&control.stop_requested);
-    let paused_flag = control.paused.clone();
-    let pty_input = control.pty_input.clone();
-    let child_start_tracker = control.child_start_tracker.clone();
     control.running.store(true, Ordering::SeqCst);
-    let stdout_sender = stdout_writer.sender();
+    let session_logs = session_logs.clone();
+    let control_clone = Arc::clone(control);
 
     let handle = thread::Builder::new()
         .name(format!("session-{name}"))
         .spawn(move || {
             run_session_loop(
-                session,
+                control_clone,
                 cfg_clone,
                 state_root_clone,
                 state_clone,
                 shut_clone,
-                paused_flag,
-                pty_input,
-                child_start_tracker,
-                stdout_sender,
+                session_logs,
             );
         });
 
@@ -351,9 +425,11 @@ fn spawn_session_thread(
         Ok(h) => Some(h),
         Err(e) => {
             control.running.store(false, Ordering::SeqCst);
-            log_event(
+            log_error(
                 "supervisor",
-                &format!("Failed to spawn thread for session {name}: {e}"),
+                "gave-up",
+                &e.to_string(),
+                "failed to spawn the session thread",
             );
             None
         }
@@ -366,7 +442,7 @@ struct SupervisorDynamicManager {
     state: Arc<Mutex<SupervisorState>>,
     shutdown_flag: Arc<AtomicBool>,
     controls: SessionControlRegistry,
-    stdout_writer: Arc<StdoutWriter>,
+    session_logs: Arc<SessionLogs>,
     handles: Arc<Mutex<HashMap<String, thread::JoinHandle<()>>>>,
 }
 
@@ -394,12 +470,46 @@ impl SupervisorDynamicManager {
     }
 }
 
+/// True when the only difference between the two configs is the remote
+/// control setting and its name. Such a change is applied to a running
+/// session without restarting it (see `SupervisorDynamicManager::apply_session`).
+pub(crate) fn differs_only_in_remote_control(
+    old: &crate::orchestrate::config::SessionConfig,
+    new: &crate::orchestrate::config::SessionConfig,
+) -> bool {
+    if old.remote_control == new.remote_control && old.remote_name == new.remote_name {
+        return false;
+    }
+    let mut probe = old.clone();
+    probe.remote_control = new.remote_control;
+    probe.remote_name = new.remote_name.clone();
+    probe.config_hash().ok() == new.config_hash().ok()
+}
+
 impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager {
     fn apply_session(
         &self,
         name: &str,
         session_cfg: crate::orchestrate::config::SessionConfig,
     ) -> Result<(), String> {
+        // A change of the remote-control setting alone must not restart the
+        // session: update the shared config slot and let the running session
+        // thread switch the engine live (the engine's remote-control command
+        // once it is quiet, or an engine process restart after a timeout).
+        if let Some(ctrl) = self.controls.get(name) {
+            if differs_only_in_remote_control(&ctrl.config, &session_cfg) {
+                let mut cfg = session_cfg;
+                cfg.use_supervisor_antigravity(&self.config);
+                {
+                    let mut slot = ctrl.config_slot.lock().unwrap_or_else(|e| e.into_inner());
+                    slot.clone_from(&cfg);
+                }
+                *ctrl.config_hash.lock().unwrap_or_else(|e| e.into_inner()) =
+                    cfg.config_hash().unwrap_or_default();
+                ctrl.rc_switch.store(true, Ordering::SeqCst);
+                return Ok(());
+            }
+        }
         let timeout = Duration::from_secs_f64(
             (session_cfg.kill_wait_secs + session_cfg.kill_grace_secs + 2.0).max(5.0),
         );
@@ -421,13 +531,12 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
 
         if let Some(h) = spawn_session_thread(
             name,
-            session_cfg,
             &self.config,
             &self.state_root,
             &self.state,
             &self.shutdown_flag,
             &ctrl,
-            &self.stdout_writer,
+            &self.session_logs,
         ) {
             self.handles.lock().unwrap().insert(name.to_string(), h);
         }
@@ -447,19 +556,29 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
         self.stop_and_join(name, timeout);
         self.controls.remove(name);
         self.state.lock().unwrap().sessions.remove(name);
+        // The session is gone; its access credentials must not outlive it.
+        crate::core::access_token::remove_session(name);
+        crate::engine::setup::remove_engine_setup(name);
         Ok(())
     }
 }
 
-fn run_supervisor(config_path: Option<PathBuf>) {
+fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
     register_signals();
+    if crate::core::reaper::is_pid1() {
+        crate::core::reaper::start_reaper_thread();
+    }
 
     let base_config = load_base_config(config_path);
     let config = match crate::orchestrate::workspaces::resolve_supervisor_config(base_config) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Configuration error: {}", e);
-            log_event("supervisor", &format!("Configuration error: {}", e));
+            log_error(
+                "supervisor",
+                "gave-up",
+                &e.to_string(),
+                "configuration error",
+            );
             std::process::exit(1);
         }
     };
@@ -480,22 +599,90 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     // The supervisor is the only writer of the supervisor/session rows.
     // Loaded once; a store that cannot be opened (corrupt database, bad core
     // config) is a clear fatal error instead of silent state loss.
-    let core_config = match crate::core::config::Config::load() {
+    // With jobs, the jobs a restart interrupted are continued below; the scan
+    // that ends them must not run before that.
+    let loaded = if hosts.jobs {
+        crate::core::config::Config::load_skipping_startup_scan()
+    } else {
+        crate::core::config::Config::load()
+    };
+    let core_config = match loaded {
         Ok(c) => c,
         Err(e) => {
-            let mut msg = format!("Failed to open the state store: {e:#}");
+            let mut msg = format!("{e:#}");
             if let Some(hint) = crate::core::job::permission_denied_hint(
                 &e,
                 std::path::Path::new("the state directory"),
             ) {
                 msg.push_str(&format!(" ({hint})"));
             }
-            eprintln!("{msg}");
-            log_event("supervisor", &msg);
+            log_error(
+                "supervisor",
+                "gave-up",
+                &msg,
+                "failed to open the state store",
+            );
             std::process::exit(1);
         }
     };
     let state_root = core_config.state_root.clone();
+    if hosts.jobs {
+        crate::daemon::prepare_jobs(&core_config);
+    }
+
+    // Periodic engine-home log sweep: without jobs there is no per-job data
+    // (with jobs their own cleanup does this too), so this only removes
+    // the stale engine logs the engines write into the shared HOME (for example
+    // the Antigravity CLI logs). It runs shortly after start (a random delay of
+    // up to 10 minutes), then every 6 hours, on its own thread (off any async
+    // runtime). It never touches sign-in files, settings or session data.
+    // Set `gc_max_age_days: 0` to switch the timer off.
+    if core_config.gc_max_age_days > 0 && !hosts.jobs {
+        let sweep_config = core_config.clone();
+        let sweep_max_age_days = core_config.gc_max_age_days;
+        thread::Builder::new()
+            .name("gc-log-sweep".to_string())
+            .spawn(move || {
+                thread::sleep(Duration::from_secs(rand::random::<u64>() % 600));
+                loop {
+                    if SHUTDOWN.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let cutoff = chrono::Utc::now()
+                        - chrono::Duration::days(sweep_max_age_days as i64);
+                    let removed = crate::core::commands::gc::sweep_engine_home_logs(
+                        &sweep_config,
+                        cutoff,
+                        false,
+                        &mut |_stderr, _line| {},
+                    );
+                    match removed {
+                        Ok(n) if n > 0 => {
+                            log_event(
+                                "supervisor",
+                                &format!(
+                                    "Periodic engine log sweep removed {n} stale log file(s) (gc_max_age_days = {}d)",
+                                    sweep_max_age_days
+                                ),
+                            );
+                        }
+                        Err(e) => {
+                            log_error("supervisor", "retry", &e.to_string(), "engine log sweep failed");
+                        }
+                        _ => {}
+                    }
+                    // Sleep in small steps so the sweep thread notices shutdown
+                    // promptly instead of blocking for a full 6 hours.
+                    for _ in 0..(6 * 3600) {
+                        if SHUTDOWN.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            })
+            .ok();
+    }
 
     // Initialize session states. There is no per-session engine and no silent
     // fallback: every session runs on the Agent's resolved engine, passed by
@@ -517,7 +704,12 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         }
         Ok(None) => {}
         Err(e) => {
-            log_event("supervisor", &format!("Legacy state import skipped: {}", e));
+            log_error(
+                "supervisor",
+                "ignored",
+                &e.to_string(),
+                "legacy state import skipped",
+            );
         }
     }
 
@@ -535,9 +727,12 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             }
             Ok(None) => SupervisorState::new(std::process::id()),
             Err(e) => {
-                let msg = format!("Failed to read the supervisor state: {}", e);
-                eprintln!("{msg}");
-                log_event("supervisor", &msg);
+                log_error(
+                    "supervisor",
+                    "gave-up",
+                    &e.to_string(),
+                    "failed to read the supervisor state",
+                );
                 std::process::exit(1);
             }
         };
@@ -580,21 +775,11 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     };
 
     // Write initial state (into the state database)
-    let st_snapshot = state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Err(e) = save_supervisor_state(&state_root, &st_snapshot) {
-        log_event(
-            "supervisor",
-            &format!("Failed to write initial supervisor state: {}", e),
-        );
-    }
+    save_shared_state(&state_root, &state);
 
-    // Initialize dedicated non-blocking stdout writer thread (keeps a shared
-    // per-session output ring buffer for the sessions REST API).
-    let session_logs =
-        std::sync::Arc::new(crate::orchestrate::session_log::SessionLogs::from_env());
-    let stdout_writer = crate::orchestrate::stdout_writer::StdoutWriter::with_session_logs(Some(
-        session_logs.clone(),
-    ));
+    // Terminal output of the sessions goes to their own ring buffers (read by
+    // the sessions REST API), never to the output of the daemon.
+    let session_logs = Arc::new(SessionLogs::from_env());
 
     // Registry of live per-session control handles, shared with the sessions
     // REST API (pause / resume / restart / tail).
@@ -607,9 +792,11 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     let session_store = crate::state::StateDb::open(&state_root)
         .map(|db| Arc::new(crate::state::sessions::SessionStore::new(db)))
         .map_err(|e| {
-            log_event(
+            log_error(
                 "supervisor",
-                &format!("Failed to open session store: {e:#}"),
+                "degraded",
+                &format!("{e:#}"),
+                "failed to open the session store; applied sessions are not restored",
             );
             e
         })
@@ -668,21 +855,22 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                             ));
                         }
                         Err(e) => {
-                            log_event(
+                            log_error(
                                 "supervisor",
-                                &format!(
-                                    "Failed to deserialize persisted session '{}': {}; skipping",
-                                    row.name, e
-                                ),
+                                "gave-up",
+                                &format!("session '{}': {e}", row.name),
+                                "failed to read a persisted session; it is skipped",
                             );
                         }
                     }
                 }
             }
             Err(e) => {
-                log_event(
+                log_error(
                     "supervisor",
-                    &format!("Failed to load persisted applied_sessions: {e}"),
+                    "degraded",
+                    &e.to_string(),
+                    "failed to load the persisted sessions",
                 );
             }
         }
@@ -692,24 +880,49 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     let handles: Arc<Mutex<HashMap<String, thread::JoinHandle<()>>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
-    let stdout_writer = Arc::new(stdout_writer);
-
     // Spawn the initial thread for each session (file + persisted API).
     for ctrl in controls.all() {
         let name = ctrl.config.name.clone();
         let handle = spawn_session_thread(
             &name,
-            ctrl.config.clone(),
             &config,
             &state_root,
             &state,
             &shutdown_flag,
             &ctrl,
-            &stdout_writer,
+            &session_logs,
         );
         if let Some(h) = handle {
             handles.lock().unwrap().insert(name, h);
         }
+    }
+
+    // Periodic per-session access-credential sweep: the token directory of a
+    // session the supervisor no longer knows (deleted while the API was down,
+    // or left behind by a crashed run) is dropped at most a minute later.
+    {
+        let sweep_controls = controls.clone();
+        thread::Builder::new()
+            .name("access-token-sweep".to_string())
+            .spawn(move || loop {
+                thread::sleep(Duration::from_secs(60));
+                if SHUTDOWN.load(Ordering::SeqCst) {
+                    break;
+                }
+                let active: std::collections::HashSet<String> = sweep_controls
+                    .all()
+                    .into_iter()
+                    .map(|c| c.config.name.clone())
+                    .collect();
+                let removed = crate::core::access_token::sweep_sessions(&active);
+                if removed > 0 {
+                    log_event(
+                        "supervisor",
+                        &format!("Dropped access credentials of {removed} unknown session(s)"),
+                    );
+                }
+            })
+            .ok();
     }
 
     let dynamic_manager: Arc<dyn crate::server::sessions::DynamicSessionManager> =
@@ -719,29 +932,36 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             state: state.clone(),
             shutdown_flag: shutdown_flag.clone(),
             controls: controls.clone(),
-            stdout_writer: stdout_writer.clone(),
+            session_logs: session_logs.clone(),
             handles: handles.clone(),
         });
 
     let api_state = crate::server::sessions::SessionsApiState::with_dynamic(
         state.clone(),
         controls.clone(),
-        session_logs,
+        session_logs.clone(),
         session_store,
         Some(dynamic_manager),
         shadowed_sessions,
     );
 
-    // Start the HTTP API: the copied agent-run router plus the sessions group,
+    // Start the HTTP API: the copied kubeadp-agent router plus the sessions group,
     // on its own tokio runtime in a background thread.
     let http_shutdown = Arc::new(AtomicBool::new(false));
     let _http_thread = match crate::orchestrate::http_server::spawn_http_server_with_state(
         api_state,
         http_shutdown.clone(),
+        Arc::new(core_config.clone()),
+        hosts,
     ) {
         Ok(t) => Some(t),
         Err(e) => {
-            log_event("supervisor", &format!("Failed to start HTTP server: {e:#}"));
+            tracing::error!(
+                component = "orchestrator",
+                error = %format!("{e:#}"),
+                action = "gave-up",
+                "failed to start HTTP server"
+            );
             None
         }
     };
@@ -768,29 +988,30 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                 .get(&name)
                 .is_some_and(|h| h.is_finished());
             if finished {
-                let st_snapshot = {
+                let changed = {
                     let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(sess_st) = st.sessions.get_mut(&name) {
                         if sess_st.status != SessionStatus::Stopped
                             && sess_st.status != SessionStatus::Failed
                         {
-                            log_event(
-                                "supervisor",
-                                &format!(
-                                    "Session thread for '{name}' exited unexpectedly. Marking session failed."
-                                ),
+                            tracing::error!(
+                                component = "supervisor",
+                                session = %name,
+                                error = "session thread exited unexpectedly",
+                                action = "gave-up",
+                                "session thread exited unexpectedly; marking session failed"
                             );
                             sess_st.status = SessionStatus::Failed;
                             sess_st.pid = None;
                             sess_st.last_exit_reason = Some("thread-exited".to_string());
                         }
-                        Some(st.clone())
+                        true
                     } else {
-                        None
+                        false
                     }
                 };
-                if let Some(st) = st_snapshot {
-                    let _ = save_supervisor_state(&state_root, &st);
+                if changed {
+                    save_shared_state(&state_root, &state);
                 }
                 handles.lock().unwrap().remove(&name);
                 control.running.store(false, Ordering::SeqCst);
@@ -801,35 +1022,47 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                 log_event(&name, "Restart requested; spawning fresh session thread.");
                 // Fresh control: the paused flag is an Arc that cannot be
                 // swapped in place, so the fresh thread gets its own.
-                let fresh = SessionControl::with_source(control.config.clone(), control.source);
+                // The fresh control starts from the shared slot, so a live
+                // remote-control switch that updated it is kept across the
+                // respawn.
+                let fresh = Arc::new(SessionControl::with_source(
+                    control
+                        .config_slot
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone(),
+                    control.source,
+                ));
                 if let Some(h) = spawn_session_thread(
                     &name,
-                    control.config.clone(),
                     &config,
                     &state_root,
                     &state,
                     &shutdown_flag,
                     &fresh,
-                    &stdout_writer,
+                    &session_logs,
                 ) {
-                    controls.insert(Arc::new(fresh));
+                    controls.insert(fresh);
                     handles.lock().unwrap().insert(name.clone(), h);
                 } else {
-                    log_event(&name, "Failed to spawn fresh session thread (spawn error).");
+                    tracing::error!(
+                        component = "supervisor",
+                        session = %name,
+                        error = "thread spawn failed",
+                        action = "gave-up",
+                        "failed to spawn fresh session thread"
+                    );
                 }
             }
         }
 
         // 2. Periodic heartbeat write + stale-handle sweep.
         if last_heartbeat.elapsed() >= heartbeat_interval {
-            let st_snapshot = {
+            {
                 let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.update_heartbeat();
-                st.clone()
-            };
-            if let Err(e) = save_supervisor_state(&state_root, &st_snapshot) {
-                log_event("supervisor", &format!("Failed to write state: {}", e));
             }
+            save_shared_state(&state_root, &state);
             last_heartbeat = Instant::now();
         }
 
@@ -849,6 +1082,12 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     if let Some(t) = _http_thread {
         let _ = t.join();
     }
+
+    // The jobs get their own grace period, at the same time as the sessions.
+    let job_drain = hosts.jobs.then(|| {
+        let config = core_config.clone();
+        thread::spawn(move || crate::daemon::drain_jobs(&config))
+    });
 
     // Collect all active child PIDs and their start times from controls / state
     let active_targets: Vec<(u32, Option<u64>)> = {
@@ -944,7 +1183,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     }
 
     // Update state to stopped
-    let st_snapshot = {
+    {
         let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
         st.status = "stopped".to_string();
         for sess in st.sessions.values_mut() {
@@ -954,9 +1193,11 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             sess.pid = None;
         }
         st.update_heartbeat();
-        st.clone()
-    };
-    let _ = save_supervisor_state(&state_root, &st_snapshot);
+    }
+    save_shared_state(&state_root, &state);
+    if let Some(drain) = job_drain {
+        let _ = drain.join();
+    }
 
     log_event("supervisor", "Shutdown complete. Clean exit.");
     std::process::exit(0);
@@ -1039,5 +1280,41 @@ mod tests {
             evaluate_status_at(&state, 1.0, now_ms),
             Err(StatusCheckError::StaleHeartbeat { .. })
         ));
+    }
+
+    #[test]
+    fn test_probe_addr_from_listen_maps_wildcards_to_loopback() {
+        assert_eq!(probe_addr_from_listen("0.0.0.0:8002"), "127.0.0.1:8002");
+        assert_eq!(probe_addr_from_listen("[::]:8002"), "[::1]:8002");
+        assert_eq!(probe_addr_from_listen(":8002"), "127.0.0.1:8002");
+        assert_eq!(probe_addr_from_listen("127.0.0.1:9000"), "127.0.0.1:9000");
+    }
+
+    #[test]
+    fn test_query_local_readyz_reads_status_and_body() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 512];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"status":"ready"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let (code, body) = query_local_readyz(&addr).unwrap();
+        handle.join().unwrap();
+        assert_eq!(code, 200);
+        assert_eq!(body, r#"{"status":"ready"}"#);
+        let formatted = format_readyz_output(&addr, code, &body);
+        assert!(formatted.contains("\"ready\""));
     }
 }

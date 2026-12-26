@@ -4,12 +4,13 @@ package teams
 
 import (
 	"context"
-	"strings"
+	"slices"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1 "k8s.io/api/core/v1"
@@ -24,14 +25,14 @@ func testScheme() *runtime.Scheme {
 	return s
 }
 
-func agent(name, ns, group string, role kubeadpv1alpha1.AgentRole, ready bool) *kubeadpv1alpha1.Agent {
+func agent(name, ns, group string, hosts []kubeadpv1alpha1.AgentHost, ready bool) *kubeadpv1alpha1.Agent {
 	var teamRef *kubeadpv1alpha1.TeamReference
 	if group != "" {
 		teamRef = &kubeadpv1alpha1.TeamReference{Name: group}
 	}
 	a := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
-		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: teamRef, Role: role},
+		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: teamRef, Hosts: hosts},
 	}
 	a.Status.Ready = ready
 	return a
@@ -60,7 +61,7 @@ func session(name, ns, agentName string, phase kubeadpv1alpha1.AgentSessionPhase
 func TestLoadAllOmitsAgentsWithoutTeamRef(t *testing.T) {
 	ctx := context.Background()
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(
-		agent("solo", "ns1", "", kubeadpv1alpha1.AgentRoleWorker, true),
+		agent("solo", "ns1", "", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, true),
 	).Build()
 
 	all, err := LoadAll(ctx, c, "ns1")
@@ -82,16 +83,16 @@ func TestLoadAllOmitsAgentsWithoutTeamRef(t *testing.T) {
 func TestLoadAllComputesTeam(t *testing.T) {
 	ctx := context.Background()
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(
-		agent("orch", "ns1", "team-a", kubeadpv1alpha1.AgentRoleOrchestrator, true),
-		agent("w1", "ns1", "team-a", kubeadpv1alpha1.AgentRoleWorker, true),
-		agent("w2", "ns1", "team-a", kubeadpv1alpha1.AgentRoleWorker, false),
-		agent("w3", "ns1", "team-b", kubeadpv1alpha1.AgentRoleWorker, true),
-		agent("solo", "ns1", "", kubeadpv1alpha1.AgentRoleWorker, true),
+		agent("orch", "ns1", "team-a", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true),
+		agent("w1", "ns1", "team-a", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, true),
+		agent("w2", "ns1", "team-a", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, false),
+		agent("w3", "ns1", "team-b", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, true),
+		agent("solo", "ns1", "", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, true),
 		session("s1", "ns1", "orch", kubeadpv1alpha1.AgentSessionPhaseRunning, "claude-code", 2),
-		job("adopted-1", "ns1", "w1", kubeadpv1alpha1.JobPhaseRunning, map[string]string{
+		job("job-1", "ns1", "w1", kubeadpv1alpha1.JobPhaseRunning, map[string]string{
 			"kubeadp.io/origin": "session", "kubeadp.io/team": "team-a", "kubeadp.io/origin-session": "s1",
 		}),
-		job("adopted-2", "ns1", "w2", kubeadpv1alpha1.JobPhaseQueued, map[string]string{
+		job("job-2", "ns1", "w2", kubeadpv1alpha1.JobPhaseQueued, map[string]string{
 			"kubeadp.io/origin": "external", "kubeadp.io/origin-session": "s1",
 		}),
 		job("direct-1", "ns1", "w1", kubeadpv1alpha1.JobPhasePending, nil),
@@ -110,9 +111,6 @@ func TestLoadAllComputesTeam(t *testing.T) {
 	}
 
 	ta := all[0]
-	if ta.SecretName != "kubeadp-group-team-a" {
-		t.Errorf("secretName = %q, want kubeadp-group-team-a", ta.SecretName)
-	}
 	if ta.Valid {
 		t.Error("valid = true, want false (w2 not ready)")
 	}
@@ -122,8 +120,8 @@ func TestLoadAllComputesTeam(t *testing.T) {
 	if len(ta.Conditions) != 1 || ta.Conditions[0].Type != "TeamValid" || ta.Conditions[0].Status != "False" {
 		t.Errorf("unexpected conditions: %+v", ta.Conditions)
 	}
-	if ta.Jobs.Running != 1 || ta.Jobs.Queued != 2 || ta.Jobs.Adopted != 2 {
-		t.Errorf("jobs = %+v, want running=1 queued=2 adopted=2", ta.Jobs)
+	if ta.Jobs.Running != 1 || ta.Jobs.Queued != 2 {
+		t.Errorf("jobs = %+v, want running=1 queued=2", ta.Jobs)
 	}
 
 	byName := map[string]Member{}
@@ -131,17 +129,17 @@ func TestLoadAllComputesTeam(t *testing.T) {
 		byName[m.Name] = m
 	}
 	orch := byName["orch"]
-	if orch.Role != "orchestrator" || !orch.Ready || orch.ActiveJobs != 0 || len(orch.Sessions) != 1 {
+	if !slices.Contains(orch.Hosts, "sessions") || !orch.Ready || orch.ActiveJobs != 0 || len(orch.Sessions) != 1 {
 		t.Errorf("orchestrator member = %+v", orch)
 	}
 	if orch.Sessions[0].Name != "s1" || orch.Sessions[0].Phase != "Running" || orch.Sessions[0].Engine != "claude-code" || orch.Sessions[0].Restart != 2 {
 		t.Errorf("session = %+v", orch.Sessions[0])
 	}
 	if len(orch.Sessions[0].Jobs) != 2 {
-		t.Errorf("session jobs = %+v, want 2 (adopted from s1)", orch.Sessions[0].Jobs)
+		t.Errorf("session jobs = %+v, want 2 (started from s1)", orch.Sessions[0].Jobs)
 	}
 	w1 := byName["w1"]
-	if w1.Role != "worker" || !w1.Ready || w1.ActiveJobs != 2 || w1.Suspended {
+	if !slices.Contains(w1.Hosts, "jobs") || !w1.Ready || w1.ActiveJobs != 2 || w1.Suspended {
 		t.Errorf("w1 = %+v, want role=worker ready activeJobs=2", w1)
 	}
 	w2 := byName["w2"]
@@ -149,15 +147,14 @@ func TestLoadAllComputesTeam(t *testing.T) {
 		t.Errorf("w2 = %+v, want not ready activeJobs=1", w2)
 	}
 
-	// team-b has one ready worker and no orchestrator: every member is ready, but the team is
-	// not formed correctly. The REST view must agree with the Agents' TeamValid condition
-	// (the same shared shape function), so it is invalid with reason NoOrchestrator.
+	// team-b has one ready worker and no orchestrator: workers alone are a
+	// complete team.
 	tb := all[1]
-	if tb.Valid || tb.Jobs.Adopted != 0 || len(tb.Members) != 1 {
-		t.Errorf("team-b = %+v, want invalid (no orchestrator) with no jobs", tb)
+	if !tb.Valid || tb.Status != "Healthy" || len(tb.Members) != 1 {
+		t.Errorf("team-b = %+v, want a healthy single-member team", tb)
 	}
-	if tb.Conditions[0].Reason != "NoOrchestrator" {
-		t.Errorf("team-b condition reason = %q, want NoOrchestrator", tb.Conditions[0].Reason)
+	if tb.Conditions[0].Reason != ReasonAllMembersReady {
+		t.Errorf("team-b condition reason = %q, want %q", tb.Conditions[0].Reason, ReasonAllMembersReady)
 	}
 }
 
@@ -170,36 +167,52 @@ func TestLoadUnknownGroupIsNotFound(t *testing.T) {
 	}
 }
 
-func TestLoadDefaultsEmptyRoleToWorker(t *testing.T) {
+func TestLoadDefaultsEmptyHostsToBoth(t *testing.T) {
 	ctx := context.Background()
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(
-		agent("plain", "ns1", "g", "", true),
+		agent("plain", "ns1", "g", nil, true),
 	).Build()
 	team, err := Load(ctx, c, "ns1", "g")
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if team.Members[0].Role != "worker" {
-		t.Errorf("role = %q, want worker", team.Members[0].Role)
+	if !slices.Contains(team.Members[0].Hosts, "jobs") || !slices.Contains(team.Members[0].Hosts, "sessions") {
+		t.Errorf("hosts = %v, want [jobs sessions]", team.Members[0].Hosts)
 	}
 }
 
-func TestLoadWorkerOnlyNotReadyKeepsNoOrchestrator(t *testing.T) {
-	ctx := context.Background()
-	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(
-		agent("w1", "ns1", "g", kubeadpv1alpha1.AgentRoleWorker, false),
-	).Build()
-	team, err := Load(ctx, c, "ns1", "g")
-	if err != nil {
-		t.Fatalf("Load: %v", err)
+func TestLoadReadinessOfWorkerOnlyTeams(t *testing.T) {
+	suspended := func(name string) *kubeadpv1alpha1.Agent {
+		a := agent(name, "ns1", "g", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, false)
+		a.Spec.Suspend = true
+		return a
 	}
-	if team.Valid {
-		t.Fatalf("expected Valid=false, got true")
+	cases := []struct {
+		name       string
+		agents     []client.Object
+		wantStatus string
+		wantReason string
+	}{
+		{"not ready", []client.Object{agent("w1", "ns1", "g", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, false)}, "Unavailable", ReasonSomeMembersNotReady},
+		{"ready next to a suspended member", []client.Object{agent("w1", "ns1", "g", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, true), suspended("w2")}, "Healthy", ReasonAllMembersReady},
+		{"not ready next to a suspended member", []client.Object{agent("w1", "ns1", "g", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, false), suspended("w2")}, "Unavailable", ReasonSomeMembersNotReady},
+		{"all suspended", []client.Object{suspended("w1"), suspended("w2")}, "Unavailable", ReasonAllMembersSuspended},
 	}
-	if len(team.Conditions) != 1 || team.Conditions[0].Reason != ReasonNoOrchestrator {
-		t.Fatalf("expected reason %q, got %+v", ReasonNoOrchestrator, team.Conditions)
-	}
-	if !strings.Contains(team.Conditions[0].Message, "no orchestrator") {
-		t.Fatalf("expected message to contain 'no orchestrator', got %q", team.Conditions[0].Message)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(tc.agents...).Build()
+			team, err := Load(context.Background(), c, "ns1", "g")
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if team.Status != tc.wantStatus || team.Conditions[0].Reason != tc.wantReason {
+				t.Fatalf("got %s/%s, want %s/%s", team.Status, team.Conditions[0].Reason, tc.wantStatus, tc.wantReason)
+			}
+			for _, m := range team.Members {
+				if m.Suspended != (tc.name == "all suspended" || m.Name == "w2") {
+					t.Errorf("member %s suspended = %v", m.Name, m.Suspended)
+				}
+			}
+		})
 	}
 }

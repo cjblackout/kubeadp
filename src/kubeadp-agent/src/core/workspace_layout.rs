@@ -2,23 +2,23 @@
 //! and how a pre-upgrade ("flat") workspace is migrated in place.
 //!
 //! The canonical layout keeps the checkout of every Git context with a
-//! relative (single-component) mount path -- and of the default project -- in
-//! the `projects/` directory below the workspace root, so
-//! `<workspace>/projects/<name>`. The legacy direct path
-//! `<workspace>/<name>` is kept as a compatibility symlink to the `projects/`
-//! checkout so that existing prompts, jobs, worktrees, and session transcripts
-//! that reference the old path keep working. Absolute mount paths are never
-//! moved.
+//! relative (single-component) mount path in the `projects/` directory below
+//! the workspace root, so `<workspace>/projects/<name>`. The legacy direct
+//! path `<workspace>/<name>` is kept as a compatibility symlink to the
+//! `projects/` checkout so that existing prompts, jobs, worktrees, and session
+//! transcripts that reference the old path keep working. Absolute mount paths
+//! are never moved.
 //!
 //! [`should_list_project`] decides which workspace entries are listed projects
-//! (git repositories, never the default project, never the `projects/` dir
-//! itself). [`project_source`] reports a checkout's origin for the dashboard.
-//! [`migrate_workspace_layout`] is the worker-startup safety net that relocates
-//! the legacy default repository (`<workspace>/workspace`) into
-//! `<workspace>/projects/workspace` and leaves a compat symlink behind; Git
-//! context checkouts are re-linked by the operator through repo-sync, and stray
-//! repositories at the root are intentionally left alone (they are not
-//! projects).
+//! (git repositories, never the `projects/` dir itself). [`project_source`]
+//! reports a checkout's origin for the dashboard. [`migrate_workspace_layout`]
+//! is the worker-startup safety net that relocates the legacy default
+//! repository (`<workspace>/workspace`) into `<workspace>/projects/workspace`
+//! and leaves a compat symlink behind; Git context checkouts are re-linked by
+//! the operator through repo-sync, and stray repositories at the root are
+//! intentionally left alone (they are not projects). A pre-existing
+//! `projects/workspace` is now listed like every other repository; only the
+//! one-time migration of the flat legacy checkout is special.
 
 use std::fs;
 use std::io::Read;
@@ -29,9 +29,9 @@ use std::time::{Duration, Instant};
 /// Directory name below the workspace root that holds the project checkouts.
 pub const PROJECTS_DIR_NAME: &str = "projects";
 
-/// Internal name of the default project (a job without a project). It matches
-/// the operator's `DefaultJobProject` constant; the two must stay in sync.
-pub const DEFAULT_PROJECT_NAME: &str = "workspace";
+/// Internal name of the legacy default repository, kept only for the one-time
+/// migration of a pre-upgrade (`<workspace>/workspace`) checkout.
+const LEGACY_REPOSITORY_NAME: &str = "workspace";
 
 /// Hard cap for one `git` lookup, mirroring the `projects` command.
 const GIT_TIMEOUT: Duration = Duration::from_secs(4);
@@ -39,6 +39,18 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(4);
 /// Resolved path of the `projects/` directory of a workspace.
 pub fn projects_dir(workspace_root: &Path) -> PathBuf {
     workspace_root.join(PROJECTS_DIR_NAME)
+}
+
+/// The repository a project is checked out from: `<workspace>/projects/<project>`,
+/// or the direct path `<workspace>/<project>` of a workspace without the
+/// `projects/` layout.
+pub fn project_checkout(workspace_root: &Path, project: &str) -> PathBuf {
+    let checkout = projects_dir(workspace_root).join(project);
+    if checkout.exists() {
+        checkout
+    } else {
+        workspace_root.join(project)
+    }
 }
 
 /// Whether a git context mount path belongs in the `projects/` directory: it
@@ -58,11 +70,10 @@ pub fn is_relative_projects_mount(workspace_root: &Path, mount_path: &Path) -> b
 
 /// Whether an entry of the workspace root is a listed project: a git
 /// repository (a directory containing `.git`, symlink followed) that is not
-/// the default project and is not nested under the `projects/` directory
-/// (those are listed by name separately). The default project is never listed;
-/// its internal name is still accepted for jobs.
+/// nested under the `projects/` directory (those are listed by name
+/// separately).
 pub fn should_list_project(name: &str, dir: &Path) -> bool {
-    if name.starts_with('.') || name == PROJECTS_DIR_NAME || name == DEFAULT_PROJECT_NAME {
+    if name.starts_with('.') || name == PROJECTS_DIR_NAME {
         return false;
     }
     dir.is_dir() && dir.join(".git").exists()
@@ -75,19 +86,6 @@ pub fn project_source(project_dir: &Path) -> String {
     match git_stdout(project_dir, &["remote", "get-url", "origin"]) {
         Some(url) => crate::core::repos::strip_url_userinfo(&url),
         None => "created in the workspace".to_string(),
-    }
-}
-
-/// The project name as shown to users. The empty default repository (a job
-/// without a project) is not a listed project, so jobs that run on it are
-/// reported as having no project: its internal name maps to the empty string,
-/// every other name is returned unchanged. The stored value is left untouched;
-/// only the display is blanked.
-pub fn display_project(project: &str) -> String {
-    if project == DEFAULT_PROJECT_NAME {
-        String::new()
-    } else {
-        project.to_string()
     }
 }
 
@@ -106,8 +104,8 @@ pub fn display_project(project: &str) -> String {
 /// only on an IO failure mid-move; a missing workspace or an already-migrated
 /// layout is `Ok(0)`.
 pub fn migrate_workspace_layout(workspace_root: &Path) -> Result<usize, std::io::Error> {
-    let legacy = workspace_root.join(DEFAULT_PROJECT_NAME);
-    let target = projects_dir(workspace_root).join(DEFAULT_PROJECT_NAME);
+    let legacy = workspace_root.join(LEGACY_REPOSITORY_NAME);
+    let target = projects_dir(workspace_root).join(LEGACY_REPOSITORY_NAME);
 
     // Only a real repository still at the legacy path is migrated; an absent
     // path or a symlink (already migrated) is a no-op.
@@ -130,8 +128,25 @@ pub fn migrate_workspace_layout(workspace_root: &Path) -> Result<usize, std::io:
 /// process exits zero within `GIT_TIMEOUT`. `None` on spawn failure, timeout,
 /// or non-zero exit.
 fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut child = crate::core::git::hardened_git()
-        .current_dir(dir)
+    // A project checkout is session-writable: a session whose workdir is the
+    // checkout can point its `.git` file at a repository of its own config,
+    // so while a session owns the checkout the call runs in that session's
+    // sandbox (session_owned_git); with no owning session no run can write
+    // it and the guarded plain command applies.
+    let mut cmd = match crate::core::git::session_owned_git(dir) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(
+                component = "workspace_layout",
+                dir = %dir.display(),
+                error = %e,
+                action = "degraded",
+                "cannot run git in the project checkout; reporting unknown"
+            );
+            return None;
+        }
+    };
+    let mut child = cmd
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -232,8 +247,8 @@ mod tests {
             "app",
             &ws.join(PROJECTS_DIR_NAME).join("app")
         ));
-        // The default project is never listed.
-        assert!(!should_list_project("workspace", &ws.join("workspace")));
+        // A pre-existing workspace repository is listed like any other.
+        assert!(should_list_project("workspace", &ws.join("workspace")));
         // Scratch / non-repository directories are not listed.
         assert!(!should_list_project("scratch", &ws.join("scratch")));
         // The projects dir itself is not a project by name.

@@ -1,36 +1,42 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import Checkbox from '../components/Checkbox';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { engineDisplayName } from '../api/client';
+import api, { Job } from '../api/client';
+import { EngineLabel } from '../components/EngineLabel';
 import StatusBadge from '../components/StatusBadge';
 import { jobStateLabel } from '../utils/jobStatus';
+import { formatDateTime } from '../utils/time';
 import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
-import OriginChip from '../components/OriginChip';
+import { DisplayName, displayNameText } from '../components/DisplayName';
 import { formatTokens, formatCost } from '../components/SessionPanel';
 import ResourceFilter from '../components/ResourceFilter';
-import MultiSelect from '../components/MultiSelect';
-import Select from '../components/Select';
-import SortableHeader from '../components/SortableHeader';
 import ConfirmDialog from '../components/ConfirmDialog';
 import EmptyState, { JobIcon } from '../components/EmptyState';
-import { TableSkeleton } from '../components/Skeleton';
-import { useFilterState } from '../hooks/useFilterState';
+import ResourceTable, {
+  ResourceColumn,
+  RowActionButton,
+  DeleteActionIcon,
+} from '../components/ResourceTable';
+import {
+  useFilterState,
+  useSortState,
+  useListParam,
+} from '../hooks/useFilterState';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
-import { LABEL_AGENT, LABEL_AGENT_TEMPLATE, LABEL_CRONJOB, appendLabelSelector } from '../utils/labels';
+import { LABEL_AGENT, LABEL_CRONJOB, appendLabelSelector } from '../utils/labels';
+import CreateButton from '../components/CreateButton';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50];
-const PHASE_OPTIONS = [
+const STATE_OPTIONS = [
   { value: 'Pending', label: 'Pending' },
   { value: 'Queued', label: 'Queued' },
   { value: 'Running', label: 'Running' },
   { value: 'Completed', label: 'Completed' },
   { value: 'Failed', label: 'Failed' },
+  { value: 'Killed', label: 'Killed' },
 ];
-
-type SourceFilter = '' | 'agent' | 'template';
 
 function JobsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
@@ -38,27 +44,20 @@ function JobsPage() {
   const { addToast } = useToast();
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [phaseFilter, setPhaseFilter] = useState<string[]>([]);
-  const [agentFilter, setAgentFilter] = useState<string[]>([]);
-  const [cronJobFilter, setCronJobFilter] = useState<string[]>([]);
-  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('');
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-  const [filters, setFilters] = useFilterState();
+  const [stateFilter] = useListParam('state');
+  const [agentFilter] = useListParam('agent');
+  const [cronJobFilter] = useListParam('cronjob');
+  const [sort, toggleSort] = useSortState('created', 'desc');
+  const [filters] = useFilterState();
   const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
   const [batchAction, setBatchAction] = useState<'delete' | 'stop' | null>(null);
   const [batchProcessing, setBatchProcessing] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Job | null>(null);
 
   useEffect(() => {
     setCurrentPage(1);
     setSelectedJobs(new Set());
-  }, [namespace, phaseFilter, agentFilter, cronJobFilter, sourceFilter, filters.name, filters.labelSelector]);
-
-  // Reset filters when namespace changes
-  useEffect(() => {
-    setAgentFilter([]);
-    setCronJobFilter([]);
-    setSourceFilter('');
-  }, [namespace]);
+  }, [namespace, stateFilter.join(','), agentFilter.join(','), cronJobFilter.join(','), filters.name, filters.labelSelector, sort.key, sort.order]);
 
   const { data: agentsData } = useQuery({
     queryKey: ['agents-for-filter', namespace],
@@ -69,10 +68,10 @@ function JobsPage() {
     staleTime: 60_000,
   });
 
-  const uniqueAgentNames = useMemo(
-    () => agentsData ? [...new Set(agentsData.agents.map((a) => a.name))] : [],
-    [agentsData]
-  );
+  const agentOptions = useMemo(() => {
+    const names = agentsData ? [...new Set(agentsData.agents.map((a) => a.name))] : [];
+    return names.map((name) => ({ value: name, label: name }));
+  }, [agentsData]);
 
   const { data: cronJobsData } = useQuery({
     queryKey: ['cronjobs-for-filter', namespace],
@@ -83,23 +82,15 @@ function JobsPage() {
     staleTime: 60_000,
   });
 
-  const uniqueCronJobNames = useMemo(
-    () => cronJobsData ? [...new Set(cronJobsData.cronJobs.map((ct) => ct.name))] : [],
-    [cronJobsData]
-  );
+  const cronJobOptions = useMemo(() => {
+    const names = cronJobsData ? [...new Set(cronJobsData.cronJobs.map((ct) => ct.name))] : [];
+    return names.map((name) => ({ value: name, label: name }));
+  }, [cronJobsData]);
 
-  const agentOptions = useMemo(
-    () => uniqueAgentNames.map((name) => ({ value: name, label: name })),
-    [uniqueAgentNames]
-  );
-
-  const cronJobOptions = useMemo(
-    () => uniqueCronJobNames.map((name) => ({ value: name, label: name })),
-    [uniqueCronJobNames]
-  );
+  const serverSort = sort.key === 'created';
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['jobs', namespace, currentPage, pageSize, phaseFilter, agentFilter, cronJobFilter, sourceFilter, sortOrder, filters.name, filters.labelSelector],
+    queryKey: ['jobs', namespace, currentPage, pageSize, stateFilter.join(','), agentFilter.join(','), cronJobFilter.join(','), sort.order, filters.name, filters.labelSelector],
     queryFn: () => {
       let labelSelector = filters.labelSelector || '';
       if (agentFilter.length === 1) {
@@ -112,18 +103,13 @@ function JobsPage() {
       } else if (cronJobFilter.length > 1) {
         labelSelector = appendLabelSelector(labelSelector, `${LABEL_CRONJOB} in (${cronJobFilter.join(',')})`);
       }
-      if (sourceFilter === 'agent') {
-        labelSelector = appendLabelSelector(labelSelector, LABEL_AGENT);
-      } else if (sourceFilter === 'template') {
-        labelSelector = appendLabelSelector(labelSelector, `!${LABEL_AGENT}`);
-      }
       const params = {
         limit: pageSize,
         offset: (currentPage - 1) * pageSize,
-        sortOrder,
+        sortOrder: sort.order,
         name: filters.name || undefined,
         labelSelector: labelSelector || undefined,
-        phase: phaseFilter.length > 0 ? phaseFilter.join(',') : undefined,
+        state: stateFilter.length > 0 ? stateFilter.join(',') : undefined,
       };
       return isAllNamespaces
         ? api.listAllJobs(params)
@@ -131,18 +117,17 @@ function JobsPage() {
     },
     refetchInterval: (query) => {
       const jobs = query.state.data?.jobs;
-      // Poll frequently while jobs are in active states, slow down otherwise
       if (jobs?.some((t) => ['Running', 'Queued', 'Pending'].includes(t.phase))) return 5000;
       return 30000;
     },
   });
 
   const currentJobs = data?.jobs || [];
-  const allSelected = currentJobs.length > 0 && currentJobs.every(t => selectedJobs.has(`${t.namespace}/${t.name}`));
+  const allSelected = currentJobs.length > 0 && currentJobs.every((t) => selectedJobs.has(`${t.namespace}/${t.name}`));
 
-  const toggleJob = (ns: string, name: string) => {
-    const key = `${ns}/${name}`;
-    setSelectedJobs(prev => {
+  const toggleJob = (job: Job) => {
+    const key = `${job.namespace}/${job.name}`;
+    setSelectedJobs((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key); else next.add(key);
       return next;
@@ -153,7 +138,7 @@ function JobsPage() {
     if (allSelected) {
       setSelectedJobs(new Set());
     } else {
-      setSelectedJobs(new Set(currentJobs.map(t => `${t.namespace}/${t.name}`)));
+      setSelectedJobs(new Set(currentJobs.map((t) => `${t.namespace}/${t.name}`)));
     }
   };
 
@@ -183,103 +168,244 @@ function JobsPage() {
     if (failed === 0) {
       addToast(`${success} job(s) ${action === 'delete' ? 'deleted' : 'stopped'} successfully`, 'success');
     } else {
-      addToast(`${success} succeeded, ${failed} failed`, failed > 0 ? 'error' : 'success');
+      addToast(`${success} succeeded, ${failed} failed`, 'error');
     }
   };
 
+  const handleDeleteOne = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api.deleteJob(deleteTarget.namespace, deleteTarget.name);
+      addToast(`Job ${deleteTarget.name} deleted`, 'success');
+      queryClient.invalidateQueries({ queryKey: ['jobs'] });
+    } catch (err) {
+      addToast(`Failed to delete job: ${(err as Error).message}`, 'error');
+    } finally {
+      setDeleteTarget(null);
+    }
+  };
+
+  const hasLabels = currentJobs.some((j) => Object.keys(j.labels ?? {}).length > 0);
+  const columns = useMemo<ResourceColumn<Job>[]>(() => {
+    const cols: ResourceColumn<Job>[] = [
+      {
+        key: 'name',
+        label: 'Name',
+        mobileRole: 'name',
+        sortValue: (job) => displayNameText(job.name, job.displayName),
+        render: (job) => (
+          <div className="flex items-center gap-2 min-w-0">
+            <Link
+              to={`/jobs/${job.namespace}/${job.name}`}
+              className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors truncate"
+            >
+              <DisplayName name={job.name} displayName={job.displayName} />
+            </Link>
+          </div>
+        ),
+      },
+    ];
+    if (isAllNamespaces) {
+      cols.push({
+        key: 'namespace',
+        label: 'Namespace',
+        mobileLabel: 'NS',
+        sortValue: (job) => job.namespace,
+        render: (job) => <span className="text-sm text-stone-400 font-mono text-xs">{job.namespace}</span>,
+      });
+    }
+    cols.push(
+      {
+        key: 'state',
+        label: 'State',
+        mobileRole: 'state',
+        sortValue: (job) => jobStateLabel(job),
+        render: (job) => (
+          <div className="flex items-center gap-1.5">
+            <StatusBadge phase={jobStateLabel(job)} />
+            {job.labels?.['kubeadp.io/quota-warning'] ? (
+              <span
+                title={
+                  job.quotaNextCheck
+                    ? `Held for quota. Next check: ${formatDateTime(job.quotaNextCheck)}`
+                    : 'Held for quota'
+                }
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-100 text-amber-700"
+              >
+                Held
+              </span>
+            ) : job.conditions?.some((c) => c.type === 'QuotaDenied' && c.status === 'True') ? (
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-rose-100 text-rose-700">
+                Denied
+              </span>
+            ) : null}
+          </div>
+        ),
+      },
+      {
+        key: 'project',
+        label: 'Project',
+        mobileLabel: 'Project',
+        hideBelow: 'md',
+        sortValue: (job) => job.project || '',
+        render: (job) =>
+          job.project ? (
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Link
+                to={`/projects/${job.namespace}/${job.project}`}
+                className="text-xs text-stone-500 hover:text-primary-600 font-mono transition-colors truncate"
+              >
+                {job.project}
+              </Link>
+              {job.repository && job.repository !== job.project ? (
+                <span className="text-[11px] text-stone-400 font-mono truncate max-w-[120px]" title={job.repository}>
+                  {job.repository}
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            <span className="text-xs text-stone-400 font-mono">—</span>
+          ),
+      },
+      {
+        key: 'worker',
+        label: 'Engine',
+        hideBelow: 'md',
+        mobileRole: 'hidden',
+        render: (job) => (
+          <div className="flex flex-col gap-0.5">
+            {job.worker?.engine && (
+              <EngineLabel engine={job.worker.engine} className="text-xs font-mono text-stone-600" />
+            )}
+            {job.worker?.model && (
+              <span className="text-[11px] text-stone-500 font-mono max-w-[140px] truncate" title={job.worker.model}>
+                {job.worker.model}
+              </span>
+            )}
+            {job.worker?.diff && ((job.worker.diff.files ?? 0) > 0 || (job.worker.diff.additions ?? 0) > 0 || (job.worker.diff.deletions ?? 0) > 0) ? (
+              <div className="flex items-center gap-1 text-[11px] font-mono">
+                <span className="text-stone-500">{job.worker.diff.files} files</span>
+                <span className="text-emerald-600 font-semibold">+{job.worker.diff.additions}</span>
+                <span className="text-rose-600 font-semibold">-{job.worker.diff.deletions}</span>
+              </div>
+            ) : null}
+          </div>
+        ),
+      },
+      {
+        key: 'labels',
+        label: 'Labels',
+        hideBelow: 'lg',
+        mobileRole: 'hidden',
+        render: (job) => <Labels labels={job.labels} maxDisplay={2} />,
+      },
+      {
+        key: 'source',
+        label: 'Agent',
+        mobileLabel: 'Agent',
+        sortValue: (job) => job.agentRef?.name || '',
+        render: (job) => (
+          job.agentRef ? (
+            <Link to={`/agents/${job.namespace}/${job.agentRef.name}`} className="text-xs text-stone-500 hover:text-primary-600 font-mono transition-colors">
+              {job.agentRef.name}
+            </Link>
+          ) : (
+            <span className="text-xs text-stone-400 font-mono">—</span>
+          )
+        ),
+      },
+      {
+        key: 'duration',
+        label: 'Duration',
+        hideBelow: 'md',
+        mobileLabel: 'Duration',
+        render: (job) => <span className="text-stone-500 font-mono text-xs">{job.duration || '—'}</span>,
+      },
+      {
+        key: 'cost',
+        label: 'Cost',
+        hideBelow: 'lg',
+        mobileRole: 'hidden',
+        align: 'right',
+        sortValue: (job) => job.session?.summary?.cost ?? 0,
+        render: (job) => (
+          <span className="text-xs text-stone-500 font-mono">
+            {job.session?.summary ? (
+              <span title={job.session.summary.tokenUsage ? `${formatTokens(job.session.summary.tokenUsage.input || 0)} in / ${formatTokens(job.session.summary.tokenUsage.output || 0)} out tokens` : ''}>
+                {formatCost(job.session.summary.cost)}
+              </span>
+            ) : '—'}
+          </span>
+        ),
+      },
+      {
+        key: 'created',
+        label: 'Age',
+        mobileLabel: 'Age',
+        sortable: true,
+        sortValue: (job) => (job.createdAt ? new Date(job.createdAt).getTime() : 0),
+        render: (job) => <span className="text-xs text-stone-500"><TimeAgo date={job.createdAt} /></span>,
+      }
+    );
+    // Without labels the column would only push the others out of view.
+    return hasLabels ? cols : cols.filter((c) => c.key !== 'labels');
+  }, [isAllNamespaces, hasLabels]);
+
   return (
     <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6 [&>a:last-child]:mt-4 sm:[&>a:last-child]:mt-0">
+      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Jobs</h2>
           <p className="mt-1 text-sm text-stone-500">
-            Manage and monitor AI agent jobs
+            Manage and monitor AI agent jobs.
           </p>
         </div>
         <div className="mt-4 sm:mt-0">
-          <Link
-            to="/jobs/create"
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-            </svg>
-            New Job
-          </Link>
+          <CreateButton items={[{ label: 'Job', to: '/jobs/create' }]} />
         </div>
       </div>
 
-      {/* Filter bar */}
       <div className="mb-4">
         <ResourceFilter
-          filters={filters}
-          onFilterChange={setFilters}
-          placeholder="Filter jobs by name..."
-        >
-          <MultiSelect
-            options={PHASE_OPTIONS}
-            selected={phaseFilter}
-            onChange={setPhaseFilter}
-            label="Status"
-          />
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-stone-400 font-medium">Source:</span>
-            <Select
-              size="sm"
-              aria-label="Filter by source"
-              className="w-32"
-              value={sourceFilter}
-              onChange={(v) => setSourceFilter(v as SourceFilter)}
-              options={[
-                { value: '', label: 'All' },
-                { value: 'agent', label: 'Agent' },
-                { value: 'template', label: 'Template' },
-              ]}
-            />
-          </div>
-          {agentOptions.length > 0 && (
-            <MultiSelect
-              options={agentOptions}
-              selected={agentFilter}
-              onChange={setAgentFilter}
-              label="Agent"
-            />
-          )}
-          {cronJobOptions.length > 0 && (
-            <MultiSelect
-              options={cronJobOptions}
-              selected={cronJobFilter}
-              onChange={setCronJobFilter}
-              label="CronJob"
-            />
-          )}
-        </ResourceFilter>
+          placeholder="Filter jobs by name"
+          selects={[
+            { param: 'state', label: 'State', options: STATE_OPTIONS },
+            { param: 'agent', label: 'Agent', options: agentOptions },
+            { param: 'cronjob', label: 'Cron Job', options: cronJobOptions },
+          ]}
+        />
       </div>
 
-      {isLoading ? (
-        <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-          <TableSkeleton rows={5} cols={isAllNamespaces ? 9 : 8} />
-        </div>
-      ) : error ? (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-5">
-          <p className="text-red-700 text-sm">Error loading jobs: {(error as Error).message}</p>
-          <button
-            onClick={() => refetch()}
-            className="mt-3 text-sm text-red-600 hover:text-red-800 font-medium"
-          >
-            Retry
-          </button>
-        </div>
-      ) : (
-        <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-          {/* Batch action bar */}
-          {selectedJobs.size > 0 && (
-            <div className="bg-primary-50 border-b border-primary-200 px-5 py-2.5 flex items-center justify-between gap-3">
+      <ResourceTable
+        rows={currentJobs}
+        columns={columns}
+        getRowKey={(j) => `${j.namespace}/${j.name}`}
+        isLoading={isLoading}
+        error={error as Error | null}
+        errorTitle="Error loading jobs"
+        onRetry={() => refetch()}
+        sortKey={sort.key}
+        sortOrder={sort.order}
+        onSort={(key) => {
+          toggleSort(key);
+          setCurrentPage(1);
+        }}
+        serverSort={serverSort}
+        ariaLabel="Jobs"
+        selectedKeys={selectedJobs}
+        onToggleRow={toggleJob}
+        onToggleAll={toggleAll}
+        selectAllLabel="Select all jobs"
+        getSelectLabel={(j) => `Select job ${j.name}`}
+        batchBar={
+          selectedJobs.size > 0 ? (
+            <div className="bg-primary-50 border-b border-primary-200 px-4 py-2.5 flex items-center justify-between gap-3">
               <span className="text-xs font-medium text-primary-700">
                 {selectedJobs.size} job(s) selected
               </span>
               <div className="flex items-center gap-2">
                 <button
+                  type="button"
                   onClick={() => setBatchAction('stop')}
                   disabled={batchProcessing}
                   className="px-3 py-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors disabled:opacity-50"
@@ -287,6 +413,7 @@ function JobsPage() {
                   Stop Selected
                 </button>
                 <button
+                  type="button"
                   onClick={() => setBatchAction('delete')}
                   disabled={batchProcessing}
                   className="px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors disabled:opacity-50"
@@ -294,6 +421,7 @@ function JobsPage() {
                   Delete Selected
                 </button>
                 <button
+                  type="button"
                   onClick={() => setSelectedJobs(new Set())}
                   className="px-3 py-1.5 text-xs font-medium text-stone-500 hover:text-stone-700 transition-colors"
                 >
@@ -301,245 +429,70 @@ function JobsPage() {
                 </button>
               </div>
             </div>
-          )}
-
-          <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-stone-100">
-            <thead className="bg-stone-50/60">
-              <tr>
-                <th className="px-3 py-3 w-8">
-                  <Checkbox
-                    checked={allSelected}
-                    onChange={() => toggleAll()}
-                    aria-label="Select all jobs"
-                  />
-                </th>
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
-                  Name
-                </th>
-                {isAllNamespaces && (
-                  <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
-                    Namespace
-                  </th>
-                )}
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
-                  Status
-                </th>
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider hidden md:table-cell">
-                  Worker / Diff
-                </th>
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider hidden lg:table-cell">
-                  Labels
-                </th>
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
-                  Source
-                </th>
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider hidden sm:table-cell">
-                  Duration
-                </th>
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider hidden lg:table-cell">
-                  Cost
-                </th>
-                <SortableHeader
-                  label="Created"
-                  active={true}
-                  order={sortOrder}
-                  onToggle={() => { setSortOrder(o => o === 'desc' ? 'asc' : 'desc'); setCurrentPage(1); }}
-                />
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-stone-100">
-              {data?.jobs.length === 0 ? (
-                <tr>
-                  <td colSpan={isAllNamespaces ? 9 : 8}>
-                    <EmptyState
-                      icon={<JobIcon />}
-                      title="No jobs found"
-                      description="Jobs are units of work sent to AI agents. Create a job to get started with automated coding, code review, or any AI-powered workflow."
-                      action={{ label: 'Create Job', to: '/jobs/create' }}
-                      secondaryAction={{ label: 'View Agents', to: '/agents' }}
-                    />
-                  </td>
-                </tr>
-              ) : (
-                data?.jobs.map((job) => (
-                  <tr key={`${job.namespace}/${job.name}`} className={`hover:bg-stone-50/60 transition-colors ${selectedJobs.has(`${job.namespace}/${job.name}`) ? 'bg-primary-50/40' : ''}`}>
-                    <td className="px-3 py-3.5 w-8">
-                      <Checkbox
-                        checked={selectedJobs.has(`${job.namespace}/${job.name}`)}
-                        onChange={() => toggleJob(job.namespace, job.name)}
-                        aria-label={`Select job ${job.name}`}
-                      />
-                    </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap">
-                      <div className="flex items-center gap-2">
-                        <Link
-                          to={`/jobs/${job.namespace}/${job.name}`}
-                          className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
-                        >
-                          {job.name}
-                        </Link>
-                        <OriginChip job={job} />
-                      </div>
-                    </td>
-                    {isAllNamespaces && (
-                      <td className="px-5 py-3.5 whitespace-nowrap text-sm text-stone-400">
-                        {job.namespace}
-                      </td>
-                    )}
-                    <td className="px-5 py-3.5 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <StatusBadge phase={jobStateLabel(job)} />
-                        {job.labels?.['kubeadp.io/quota-warning'] ? (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold bg-amber-100 text-amber-700">
-                            held
-                          </span>
-                        ) : job.conditions?.some((c) => c.type === 'QuotaDenied' && c.status === 'True') ? (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold bg-rose-100 text-rose-700">
-                            denied
-                          </span>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap hidden md:table-cell">
-                      <div className="flex flex-col gap-0.5">
-                        <div className="flex items-center gap-1.5">
-                          {job.worker?.engine && (
-                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 font-mono font-medium">
-                              {engineDisplayName(job.worker.engine)}
-                            </span>
-                          )}
-                          {job.worker?.model && (
-                            <span className="text-[11px] text-stone-500 font-mono truncate max-w-[120px]" title={job.worker.model}>
-                              {job.worker.model}
-                            </span>
-                          )}
-                        </div>
-                        {job.worker?.diff && ((job.worker.diff.files ?? 0) > 0 || (job.worker.diff.additions ?? 0) > 0 || (job.worker.diff.deletions ?? 0) > 0) ? (
-                          <div className="flex items-center gap-1 text-[11px] font-mono">
-                            <span className="text-stone-500">{job.worker.diff.files} files</span>
-                            <span className="text-emerald-600 font-semibold">+{job.worker.diff.additions}</span>
-                            <span className="text-rose-600 font-semibold">-{job.worker.diff.deletions}</span>
-                          </div>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5 hidden lg:table-cell">
-                      <Labels labels={job.labels} maxDisplay={2} />
-                    </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap text-xs">
-                      {job.agentRef ? (
-                        <Link to={`/agents/${job.namespace}/${job.agentRef.name}`} className="text-stone-500 hover:text-primary-600 font-mono transition-colors">
-                          {job.agentRef.name}
-                        </Link>
-                      ) : job.templateRef ? (
-                        <Link to={`/templates/${job.namespace}/${job.templateRef.name}`} className="text-amber-600 hover:text-amber-700 font-mono transition-colors">
-                          {job.templateRef.name}
-                        </Link>
-                      ) : (
-                        <span className="text-stone-400 font-mono">-</span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap text-sm text-stone-400 hidden sm:table-cell font-mono text-xs">
-                      {job.duration || '-'}
-                    </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-400 hidden lg:table-cell font-mono">
-                      {job.session?.summary ? (
-                        <span title={job.session.summary.tokenUsage ? `${formatTokens(job.session.summary.tokenUsage.input || 0)} in / ${formatTokens(job.session.summary.tokenUsage.output || 0)} out tokens` : ''}>
-                          {formatCost(job.session.summary.cost)}
-                        </span>
-                      ) : '-'}
-                    </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-400">
-                      <TimeAgo date={job.createdAt} />
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-          </div>
-
-          {/* Pagination */}
-          {data?.pagination && data.pagination.totalCount > 0 && (
-            <div className="bg-white px-5 py-3 flex items-center justify-between gap-3 border-t border-stone-100">
-              <div className="flex-1 flex justify-between sm:hidden">
-                <button
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  className="px-3 py-1.5 text-sm font-medium text-stone-600 bg-stone-100 rounded-lg hover:bg-stone-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                >
-                  Previous
-                </button>
-                <button
-                  onClick={() => setCurrentPage(p => p + 1)}
-                  disabled={!data.pagination.hasMore}
-                  className="ml-3 px-3 py-1.5 text-sm font-medium text-stone-600 bg-stone-100 rounded-lg hover:bg-stone-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                >
-                  Next
-                </button>
-              </div>
-              <div className="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between gap-3">
-                <div className="flex items-center space-x-4">
-                  <p className="text-xs text-stone-400">
-                    <span className="font-medium text-stone-600">{data.pagination.offset + 1}</span>
-                    {' '}-{' '}
-                    <span className="font-medium text-stone-600">
-                      {Math.min(data.pagination.offset + data.jobs.length, data.pagination.totalCount)}
-                    </span>
-                    {' '}of{' '}
-                    <span className="font-medium text-stone-600">{data.pagination.totalCount}</span>
-                  </p>
-                  <Select
-                    size="sm"
-                    aria-label="Page size"
-                    className="w-20"
-                    value={String(pageSize)}
-                    onChange={(v) => {
-                      setPageSize(Number(v));
-                      setCurrentPage(1);
-                    }}
-                    options={PAGE_SIZE_OPTIONS.map((size) => ({
-                      value: String(size),
-                      label: String(size),
-                    }))}
-                  />
-                </div>
-                <div className="flex items-center space-x-1">
-                  <button
-                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                    disabled={currentPage === 1}
-                    className="px-3 py-1.5 text-xs font-medium text-stone-500 bg-stone-50 border border-stone-200 rounded-lg hover:bg-stone-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                  >
-                    Prev
-                  </button>
-                  <span className="px-3 py-1.5 text-xs font-mono text-stone-500">
-                    {currentPage}/{Math.ceil(data.pagination.totalCount / pageSize)}
-                  </span>
-                  <button
-                    onClick={() => setCurrentPage(p => p + 1)}
-                    disabled={!data.pagination.hasMore}
-                    className="px-3 py-1.5 text-xs font-medium text-stone-500 bg-stone-50 border border-stone-200 rounded-lg hover:bg-stone-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+          ) : null
+        }
+        emptyState={
+          <EmptyState
+            icon={<JobIcon />}
+            title="No Jobs Found"
+            description="Units of work sent to an AI agent."
+            action={{ label: 'New Job', to: '/jobs/create' }}
+            secondaryAction={{ label: 'View Agents', to: '/agents' }}
+          />
+        }
+        rowActions={(job) => (
+          <RowActionButton
+            variant="danger"
+            title={`Delete ${job.name}`}
+            onClick={() => setDeleteTarget(job)}
+          >
+            <DeleteActionIcon />
+          </RowActionButton>
+        )}
+        pagination={
+          data?.pagination
+            ? {
+                page: currentPage,
+                pageSize,
+                totalCount: data.pagination.totalCount,
+                hasMore: data.pagination.hasMore,
+                onPageChange: setCurrentPage,
+                onPageSizeChange: (size) => {
+                  setPageSize(size);
+                  setCurrentPage(1);
+                },
+                pageSizeOptions: PAGE_SIZE_OPTIONS,
+              }
+            : undefined
+        }
+      />
 
       <ConfirmDialog
         open={batchAction !== null}
         title={batchAction === 'delete' ? 'Delete Jobs' : 'Stop Jobs'}
-        message={`Are you sure you want to ${batchAction} ${selectedJobs.size} job(s)? ${batchAction === 'delete' ? 'This action cannot be undone.' : 'Running jobs will be stopped.'}`}
+        message={`Are you sure you want to ${batchAction} ${selectedJobs.size} job(s)? ${batchAction === 'delete' ? 'This action cannot be undone.' : 'Running and waiting jobs will be stopped.'}`}
         confirmLabel={batchAction === 'delete' ? 'Delete All' : 'Stop All'}
         variant={batchAction === 'delete' ? 'danger' : 'warning'}
         onConfirm={() => {
           if (batchAction) executeBatch(batchAction);
         }}
         onCancel={() => setBatchAction(null)}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete Job"
+        message={
+          <>
+            Are you sure you want to delete job{' '}
+            <DisplayName name={deleteTarget?.name ?? ''} displayName={deleteTarget?.displayName} />
+            ? This action cannot be undone.
+          </>
+        }
+        confirmLabel="Delete"
+        variant="danger"
+        onConfirm={handleDeleteOne}
+        onCancel={() => setDeleteTarget(null)}
       />
     </div>
   );

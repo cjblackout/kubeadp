@@ -36,7 +36,7 @@ func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	var config kubeadpv1alpha1.KubeadpConfig
 	if err := k8sClient.Get(ctx, client.ObjectKey{Name: "cluster"}, &config); err != nil {
-		writeError(w, http.StatusNotFound, "Config not found", err.Error())
+		writeK8sError(w, "Failed to get the configuration", err)
 		return
 	}
 
@@ -68,18 +68,27 @@ func (h *ConfigHandler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Config not found", "Create a KubeadpConfig named 'cluster' first")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get config", err.Error())
+		writeK8sError(w, "Failed to get the configuration", err)
 		return
 	}
 
-	existing.Spec = submitted.Spec
-	if err := k8sClient.Update(ctx, &existing); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to update config", err.Error())
+	if err := updateSpec(ctx, k8sClient, &existing, func() { existing.Spec = submitted.Spec }); err != nil {
+		writeK8sError(w, "Failed to update the configuration", err)
 		return
 	}
 
 	resp := configToResponse(&existing)
 	writeResourceOutput(w, r, http.StatusOK, &existing, resp)
+}
+
+// Patch changes the fields of the KubeadpConfig spec that the request names.
+func (h *ConfigHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	key := client.ObjectKey{Name: "cluster"}
+	config, ok := applySpecPatch[kubeadpv1alpha1.KubeadpConfig](w, r, h.getClient(r.Context()), "Config", key, nil)
+	if !ok {
+		return
+	}
+	writeResourceOutput(w, r, http.StatusOK, config, configToResponse(config))
 }
 
 func configToResponse(config *kubeadpv1alpha1.KubeadpConfig) *types.ConfigResponse {
@@ -113,6 +122,8 @@ func configToResponse(config *kubeadpv1alpha1.KubeadpConfig) *types.ConfigRespon
 
 	resp.WorkerDefaults = config.Spec.WorkerDefaults
 	resp.JobDefaults = config.Spec.JobDefaults
+	resp.Generation = config.Generation
+	resp.RawSpec = &config.Spec
 
 	return resp
 }

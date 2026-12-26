@@ -1,0 +1,143 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { formatSeconds } from '../utils/time';
+import { EngineLabel } from './EngineLabel';
+import { DisplayName } from './DisplayName';
+import { formatDateTime } from '../utils/time';
+import { runStatusLabel } from '../utils/jobStatus';
+import StatusBadge from './StatusBadge';
+
+export interface AgentJobRow {
+  key: string;
+  crName?: string;
+  displayName?: string;
+  agentName?: string;
+  /** The session that started the job, and the agent that hosts this session. */
+  startedBy?: { agent: string; name: string };
+  localJobId?: string;
+  status: string;
+  engine?: string;
+  startedAt?: string;
+  completedAt?: string;
+  duration?: string;
+}
+
+export interface AgentJobsTableProps {
+  namespace: string;
+  rows: AgentJobRow[];
+  showAgentColumn?: boolean;
+  emptyMessage?: string;
+}
+
+function formatDuration(status: string, startedAt?: string, completedAt?: string, fallback?: string): string {
+  if (fallback) return fallback;
+  // Only a running job has a duration without an end.
+  if (!startedAt || (!completedAt && status.toLowerCase() !== 'running')) return '-';
+  const startMs = new Date(startedAt).getTime();
+  const endMs = completedAt ? new Date(completedAt).getTime() : Date.now();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return '-';
+  return formatSeconds((endMs - startMs) / 1000);
+}
+
+export default function AgentJobsTable({
+  namespace,
+  rows,
+  showAgentColumn = false,
+  emptyMessage = 'No jobs found on the agent storage.',
+}: AgentJobsTableProps) {
+  if (rows.length === 0) {
+    return <p className="text-xs text-stone-400 font-mono">{emptyMessage}</p>;
+  }
+
+  return (
+    <div className="border border-stone-200 rounded-lg overflow-x-auto bg-white dark:bg-transparent">
+      <table className="min-w-full divide-y divide-stone-200 text-xs">
+        <thead className="bg-stone-50">
+          <tr>
+            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
+              Job
+            </th>
+            {showAgentColumn && (
+              <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
+                Agent
+              </th>
+            )}
+            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
+              Local Job ID
+            </th>
+            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
+              Status
+            </th>
+            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
+              Model / Engine
+            </th>
+            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
+              Started
+            </th>
+            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
+              Duration
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-stone-100">
+          {rows.map((row) => (
+            <tr key={row.key} className="hover:bg-stone-50/60">
+              <td className="px-3 py-2.5 whitespace-nowrap">
+                {row.crName ? (
+                  <div className="flex items-center gap-2">
+                    <Link
+                      to={`/jobs/${namespace}/${row.crName}`}
+                      className="font-medium text-primary-600 hover:text-primary-700 hover:underline dark:text-primary-400"
+                    >
+                      <DisplayName name={row.crName} displayName={row.displayName} />
+                    </Link>
+                    {row.startedBy && (
+                      <Link
+                        to={`/agents/${namespace}/${row.startedBy.agent}?session=${row.startedBy.name}`}
+                        title="Started by this session"
+                        className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 hover:text-primary-600"
+                      >
+                        {row.startedBy.name}
+                      </Link>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-stone-400">Direct</span>
+                )}
+              </td>
+              {showAgentColumn && (
+                <td className="px-3 py-2.5 whitespace-nowrap">
+                  {row.agentName ? (
+                    <Link
+                      to={`/agents/${namespace}/${row.agentName}`}
+                      className="font-medium text-stone-700 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
+                    >
+                      {row.agentName}
+                    </Link>
+                  ) : (
+                    <span className="text-stone-400">-</span>
+                  )}
+                </td>
+              )}
+              <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-800">
+                {row.localJobId || '-'}
+              </td>
+              <td className="px-3 py-2.5 whitespace-nowrap">
+                <StatusBadge phase={runStatusLabel(row.status)} />
+              </td>
+              <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-600">
+                {row.engine ? <EngineLabel engine={row.engine} /> : '-'}
+              </td>
+              <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
+                {row.startedAt ? formatDateTime(row.startedAt) : '-'}
+              </td>
+              <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
+                {formatDuration(row.status, row.startedAt, row.completedAt, row.duration)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

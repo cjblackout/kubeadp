@@ -1,4 +1,4 @@
-//! Shared observability endpoints for the agent-run HTTP servers:
+//! Shared observability endpoints for the kubeadp-agent HTTP servers:
 //!
 //! - `GET /readyz` -- unauthenticated (like `/healthz`); answers
 //!   `{"status":"ready"}` when the server is ready to serve, otherwise
@@ -17,16 +17,71 @@
 //! bearer-auth layer and appends the unauthenticated `public` routes last.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use axum::extract::Request;
-use axum::http::StatusCode;
+use axum::extract::{MatchedPath, Request};
+use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use serde_json::json;
+
+/// Per-request metadata carried in a task-local so response helpers (like
+/// `error_to_response`) log method, route, and requestId without changing
+/// their signature, and avoid duplicate 5xx lines.
+#[derive(Clone)]
+pub struct RequestContext {
+    pub method: String,
+    pub route: String,
+    pub request_id: String,
+    failure_logged: Arc<AtomicBool>,
+}
+
+impl RequestContext {
+    pub fn mark_failure_logged(&self) {
+        self.failure_logged.store(true, Ordering::Relaxed);
+    }
+
+    pub fn has_failure_logged(&self) -> bool {
+        self.failure_logged.load(Ordering::Relaxed)
+    }
+}
+
+tokio::task_local! {
+    static CURRENT_REQUEST: RequestContext;
+}
+
+/// Returns the current request's logging context when running inside the
+/// observability middleware.
+pub fn current_request() -> Option<RequestContext> {
+    CURRENT_REQUEST.try_with(Clone::clone).ok()
+}
+
+/// Marks the current request as having already emitted its failure log line.
+pub fn mark_current_request_failure_logged() {
+    let _ = CURRENT_REQUEST.try_with(|ctx| ctx.mark_failure_logged());
+}
+
+fn resolve_request_id(request: &Request) -> String {
+    request
+        .headers()
+        .get(crate::logging::REQUEST_ID_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(|c| c.is_control()))
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+}
+
+fn request_route(request: &Request) -> String {
+    if let Some(matched) = request.extensions().get::<MatchedPath>() {
+        return matched.as_str().to_string();
+    }
+    crate::logging::safe_path(request.uri().path())
+}
 
 /// Readiness probe for `/readyz`: `Ok(())` means ready, `Err(reason)` is
 /// returned to the operator via the 503 body and a server-side log line.
@@ -126,8 +181,69 @@ pub fn add_observability(
         move |request: Request, next: Next| {
             let metrics = Arc::clone(&metrics);
             async move {
-                let response = next.run(request).await;
-                metrics.record(response.status().as_u16());
+                let method = request.method().as_str().to_string();
+                let route = request_route(&request);
+                let request_id = resolve_request_id(&request);
+                let ctx = RequestContext {
+                    method: method.clone(),
+                    route: route.clone(),
+                    request_id: request_id.clone(),
+                    failure_logged: Arc::new(AtomicBool::new(false)),
+                };
+                let mut response = CURRENT_REQUEST.scope(ctx.clone(), next.run(request)).await;
+                let status = response.status().as_u16();
+                metrics.record(status);
+                if let Ok(val) = HeaderValue::from_str(&request_id) {
+                    response.headers_mut().insert(
+                        HeaderName::from_static(crate::logging::REQUEST_ID_HEADER),
+                        val,
+                    );
+                }
+                if status >= 500 && !ctx.has_failure_logged() {
+                    tracing::error!(
+                        component = "http",
+                        method = %method,
+                        route = %route,
+                        request_id = %request_id,
+                        status = status,
+                        action = "gave-up",
+                        error = %format!("HTTP {status}"),
+                        "request failed"
+                    );
+                } else if status == StatusCode::TOO_MANY_REQUESTS.as_u16()
+                    && !ctx.has_failure_logged()
+                {
+                    tracing::warn!(
+                        component = "http",
+                        method = %method,
+                        route = %route,
+                        request_id = %request_id,
+                        status = status,
+                        action = "retry",
+                        error = %format!("HTTP {status}"),
+                        "request rate limited"
+                    );
+                } else if status == StatusCode::CONFLICT.as_u16() {
+                    tracing::debug!(
+                        component = "http",
+                        method = %method,
+                        route = %route,
+                        request_id = %request_id,
+                        status = status,
+                        action = "ignored",
+                        "request conflict"
+                    );
+                } else if status >= 400 && !ctx.has_failure_logged() {
+                    tracing::info!(
+                        component = "http",
+                        method = %method,
+                        route = %route,
+                        request_id = %request_id,
+                        status = status,
+                        action = "ignored",
+                        "request rejected"
+                    );
+                }
                 response
             }
         }
@@ -148,7 +264,12 @@ async fn readyz_handler(Extension(ready): Extension<Readiness>) -> Response {
     match result {
         Ok(()) => Json(json!({ "status": "ready" })).into_response(),
         Err(reason) => {
-            eprintln!("[agent-run] readyz: not ready ({reason})");
+            tracing::warn!(
+                component = "readyz",
+                error = %reason,
+                action = "degraded",
+                "readiness check failed"
+            );
             (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(json!({ "error": "not ready", "code": "not_ready" })),
@@ -218,4 +339,82 @@ async fn metrics_handler(
         out,
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Method;
+    use tower::ServiceExt;
+
+    const TEST_FAIL_PATH: &str = "/test/fail";
+
+    fn test_router() -> Router {
+        let api = Router::new().route(
+            TEST_FAIL_PATH,
+            get(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "boom") }),
+        );
+        add_observability(
+            api,
+            super::super::auth::AuthState::none(),
+            Arc::new(|| Ok(())),
+            Arc::new(Vec::new),
+        )
+    }
+
+    #[tokio::test]
+    async fn echoes_valid_operator_request_id_and_logs_it() {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/test/fail")
+            .header(crate::logging::REQUEST_ID_HEADER, "op-req-12345")
+            .body(Body::empty())
+            .unwrap();
+        let resp = test_router().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            resp.headers()
+                .get(crate::logging::REQUEST_ID_HEADER)
+                .and_then(|v| v.to_str().ok()),
+            Some("op-req-12345")
+        );
+    }
+
+    #[tokio::test]
+    async fn replaces_invalid_or_oversized_request_id() {
+        let long = "a".repeat(129);
+        for bad in [long.as_str(), ""] {
+            let req = Request::builder()
+                .method(Method::GET)
+                .uri("/test/fail")
+                .header(crate::logging::REQUEST_ID_HEADER, bad)
+                .body(Body::empty())
+                .unwrap();
+            let resp = test_router().oneshot(req).await.unwrap();
+            let got = resp
+                .headers()
+                .get(crate::logging::REQUEST_ID_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .unwrap();
+            assert!(!got.is_empty());
+            assert!(got.len() <= 128);
+            assert_ne!(got, bad);
+            assert!(uuid::Uuid::parse_str(got).is_ok(), "got={got}");
+        }
+
+        // Control chars / newlines rejected at resolve_request_id directly.
+        let nl = Request::builder()
+            .method(Method::GET)
+            .uri("/test/fail")
+            .body(Body::empty())
+            .unwrap();
+        let mut nl_req = nl;
+        nl_req.headers_mut().insert(
+            HeaderName::from_static(crate::logging::REQUEST_ID_HEADER),
+            HeaderValue::from_bytes(b"bad\nid").unwrap_or_else(|_| HeaderValue::from_static("")),
+        );
+        let resolved = resolve_request_id(&nl_req);
+        assert!(uuid::Uuid::parse_str(&resolved).is_ok(), "got={resolved}");
+    }
 }

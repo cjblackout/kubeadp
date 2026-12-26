@@ -153,8 +153,8 @@ J2J4 = {
 # Surfaces proven by journey J5 (job failures) and J6 (hand-found defect
 # regressions), keyed (kind, surface) -> case ids, same shape as J1/J2J4. The
 # J6 cases drive the worker's own surfaces (models / auth / quota / info /
-# remote-control / projects / todo / files) through the controller's
-# agent-worker proxy, so a case lands on the proxy surface the product exposes.
+# projects / todo / files) through the controller's agent-worker proxy, so a
+# case lands on the proxy surface the product exposes.
 J5J6 = {
     # J5: job status after failure / stall / restart / lost
     ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}"):
@@ -189,12 +189,6 @@ J5J6 = {
         ["J6-04"],
     ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/info"):
         ["J6-06", "J6-13", "J6-14"],
-    ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities"):
-        ["J6-11"],
-    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable"):
-        ["J6-11"],
-    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable"):
-        ["J6-11"],
     ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh"):
         ["J6-08"],
     # J6: CRD spec fields the defect cases exercise
@@ -372,10 +366,6 @@ CAPABILITY = {
     ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/info"): "worker.info",
     ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities"):
         "worker.capabilities",
-    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable"):
-        "worker.remote-control",
-    ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable"):
-        "worker.remote-control",
     ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh"):
         "worker.quota",
     # J5/J6: CRD spec fields
@@ -479,7 +469,7 @@ J2J4_NOTE = {
                 "job log) + the to-do file",
     "job.message": "a message is 200, recorded in status.actions[] and carried on the worker",
     "job.compact": "compact records the compaction on the worker and in status.actions[]",
-    "job.fork": "fork creates a child Job CR labelled kubeadp.io/forked-from with attach.jobId",
+    "job.fork": "fork creates a child Job CR labelled kubeadp.io/forked-from that starts from the parent's worktree",
     "job.revert": "revert clears the worktree back to the base; unrevert restores it",
     "job.unrevert": "unrevert restores exactly the files the job wrote",
     "job.interrupt": "interrupt a running job records a Stopped/UserStopped condition",
@@ -511,12 +501,9 @@ J5J6_NOTE = {
                    "(df), the global-instructions state (loaded/missing/not_configured), and "
                    "its mounts -- none of them empty or hidden",
     "worker.capabilities": "the per-engine capability table drives which surfaces the worker "
-                           "supports; remote control is enabled for its own engine (antigravity) and "
-                           "a 501 for the others (KA-123)",
-    "worker.remote-control": "remote control enable/disable uses the Agent's OWN engine and is "
-                             "explicitly unsupported (501) for the others -- never another "
-                             "engine's binary; expected to fail on the real product until the "
-                             "per-engine native endpoint lands (KA-123)",
+                           "supports (native login per engine); the orchestrator additionally "
+                           "advertises the session remote-control feature, whose state is "
+                           "reported per session in the AgentSession status",
     "worker.quota": "a quota refresh returns snapshots + a decision (data present), not an "
                     "empty response",
     "Agent.engine": "the session/worker runs the engine of its Agent (spec.engine), never "
@@ -622,8 +609,6 @@ J13 = {
     ("crd", "Team.spec.displayName"): ["J13-01"],
     ("crd", "Team.spec.description"): ["J13-01"],
     ("crd", "Team.spec.a2a"): ["J13-01"],
-    ("crd", "Team.spec.defaults"): ["J13-01"],
-    ("crd", "Team.spec.suspend"): ["J13-01"],
     ("controller", "Post /api/v1/namespaces/{namespace}/a2a/credentials"): ["J13-02"],
     ("controller", "Get /api/v1/a2a/jwks.json"): ["J13-02"],
 }
@@ -664,8 +649,6 @@ CAPABILITY.update({
     ("crd", "Team.spec.displayName"): "Team.lifecycle",
     ("crd", "Team.spec.description"): "Team.lifecycle",
     ("crd", "Team.spec.a2a"): "Team.lifecycle",
-    ("crd", "Team.spec.defaults"): "Team.lifecycle",
-    ("crd", "Team.spec.suspend"): "Team.lifecycle",
     ("controller", "Post /api/v1/namespaces/{namespace}/a2a/credentials"): "Team.a2a",
     ("controller", "Get /api/v1/a2a/jwks.json"): "Team.a2a",
     ("controller", "Post /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs"): "Agent.worker-jobs",

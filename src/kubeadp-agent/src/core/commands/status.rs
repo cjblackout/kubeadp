@@ -7,10 +7,29 @@ use crate::core::args::JobIdArg;
 use crate::core::config::Config;
 use crate::core::git::worktree_job_commits;
 use crate::core::job::{
-    compute_and_persist_status, extract_conversation_id_from_log, job_elapsed_seconds, JobMetadata,
-    JobStatus,
+    compute_and_persist_status, extract_conversation_id_from_log, job_elapsed_seconds,
+    last_attempt_log, not_started_reason, JobMetadata, JobStatus,
 };
 use crate::core::output::CommandOutput;
+
+/// Why the last attempt ended, for an ending that is neither a success nor a
+/// kill: what the agent noted when it did not start the attempt, else the error
+/// of the engine.
+fn ending_reason(config: &Config, meta: &JobMetadata, status: JobStatus) -> Option<String> {
+    if !status.is_terminal() || matches!(status, JobStatus::Done | JobStatus::Killed) {
+        return None;
+    }
+    let bytes = std::fs::read(JobMetadata::log_path(&config.state_root, &meta.job_id)).ok()?;
+    let log = String::from_utf8_lossy(&bytes);
+    let log = last_attempt_log(&log);
+    if let Some(reason) = not_started_reason(log) {
+        return Some(reason.to_string());
+    }
+    crate::engine::EngineRegistry::with_builtin(config)
+        .for_job(meta)
+        .ok()?
+        .extract_error(log)
+}
 
 pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     let mut meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
@@ -28,22 +47,26 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     crate::core::repos::auto_repair_worktree(config, &meta);
 
     let now = Utc::now();
-    let elapsed_duration = now.signed_duration_since(meta.created_at);
-    let total_secs = elapsed_duration.num_seconds().max(0);
-    let elapsed_str = format_duration_secs(total_secs as u64);
+    let elapsed = job_elapsed_seconds(&meta, status, now);
+    let elapsed_str = elapsed.map_or_else(
+        || "n/a".to_string(),
+        |secs| format_duration_secs(secs as u64),
+    );
 
     // Job record only: the worktree facts are status-route-only, so the list
     // route (shared job_to_json) stays free of per-job git calls.
-    let mut job = crate::core::job::job_to_json_with_home(
-        &meta,
-        status,
-        &config.state_root,
-        Some(&config.sandbox_home),
-    )?;
-    if let Some(elapsed) = job_elapsed_seconds(&meta, status, now) {
+    let mut job = crate::core::job::job_to_json(&meta, status, &config.state_root)?;
+    if let Some(elapsed) = elapsed {
         job["elapsed_seconds"] = json!(elapsed);
     }
-    let commits = worktree_job_commits(&meta.worktree_path, &meta.base_ref);
+    if let Some(reason) = ending_reason(config, &meta, status) {
+        job["reason"] = json!(reason);
+    }
+    // `git log` executes no worktree program, but it follows the worktree's
+    // (job-tamperable) gitdir: run it in the job's sandbox while the job's
+    // policy file is still available.
+    let policy = crate::core::git::existing_job_policy(&config.state_root, &meta.job_id);
+    let commits = worktree_job_commits(&meta.worktree_path, &meta.base_ref, policy.as_deref());
     if !commits.is_empty() {
         // Newest of base_ref..HEAD is the job's own tip (never the base).
         job["commit"] = json!(commits[0].clone());
@@ -174,7 +197,10 @@ fn fill_running_activity(output: &mut CommandOutput, config: &Config, meta: &Job
         &meta.worktree_path,
         meta.pid,
         fallback,
-        Some(&config.sandbox_home),
+        Some(&crate::core::run_home::job_home(
+            &config.state_root,
+            &meta.job_id,
+        )),
     );
     let stall = activity::assess_stall(
         act.last_activity,
@@ -298,11 +324,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
     }
@@ -336,6 +364,36 @@ mod tests {
             "status with a unique ID prefix should resolve: {:?}",
             res.err()
         );
+    }
+
+    #[test]
+    fn status_says_why_an_attempt_ended() {
+        let temp = tempdir().unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            ..Default::default()
+        };
+        save_job(&config.state_root, "why1");
+        let mut meta = JobMetadata::load(&config.state_root, "why1").unwrap();
+        meta.status = Some(JobStatus::Failed);
+        meta.save(&config.state_root).unwrap();
+        let log = JobMetadata::log_path(&config.state_root, "why1");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let reason = |text: &str| {
+            std::fs::write(&log, text).unwrap();
+            let args = JobIdArg {
+                job_id: "why1".to_string(),
+            };
+            run(&config, &args).unwrap().data["job"]["reason"].clone()
+        };
+
+        assert_eq!(
+            reason("[recovery] interrupted by a restart\n"),
+            "interrupted by a restart"
+        );
+        assert!(reason("nothing to say\n").is_null());
+        let retried = "[recovery] old\n==================== RETRY AT 2026-01-01T00:00:00Z ====================\n";
+        assert!(reason(retried).is_null());
     }
 
     #[test]
@@ -659,6 +717,12 @@ mod tests {
             "finished job elapsed is finished_at - started_at: {}",
             out.data["job"]
         );
+        let line = format!("Elapsed:      {}", format_duration_secs(expected as u64));
+        assert!(
+            out.stdout_lines.contains(&line),
+            "the text shows the same time: {:?}",
+            out.stdout_lines
+        );
 
         // Polling again later must not change the finished job's elapsed.
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -721,6 +785,69 @@ mod tests {
             out.data["job"].get("commits").is_none(),
             "no commits when the job made none: {}",
             out.data["job"]
+        );
+    }
+
+    #[test]
+    fn test_status_reports_per_job_hindsight_memory_contract() {
+        let temp = tempdir().unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            ..Default::default()
+        };
+        save_job(&config.state_root, "memjob1");
+        // No bank, queue, or saved status: field is omitted.
+        let out = run(
+            &config,
+            &JobIdArg {
+                job_id: "memjob1".to_string(),
+            },
+        )
+        .unwrap();
+        assert!(out.data["job"].get("hindsight_memory").is_none());
+
+        // Enqueue a waiting retain item for this job; status emits hindsight_memory.
+        let mut queue =
+            crate::core::hindsight_queue::HindsightRetainQueue::load(&config.state_root).unwrap();
+        queue
+            .enqueue_document_with_tags("memjob1", "bank-alpha", vec!["job".into()], "res", "ctx")
+            .unwrap();
+
+        let out = run(
+            &config,
+            &JobIdArg {
+                job_id: "memjob1".to_string(),
+            },
+        )
+        .unwrap();
+        let mem = &out.data["job"]["hindsight_memory"];
+        assert_eq!(mem["bank"], json!("bank-alpha"));
+        assert_eq!(mem["waiting"], json!(1));
+        assert_eq!(mem["state"], json!("waiting"));
+        assert!(mem["last_success_at"].is_null());
+        assert!(mem["last_error"].is_null());
+
+        // Job with hindsight enabled and auto_retain enabled reports pending before retain runs.
+        save_job(&config.state_root, "memjob2");
+        let mut meta2 = JobMetadata::load(&config.state_root, "memjob2").unwrap();
+        meta2.hindsight = Some(true);
+        meta2.auto_retain = Some(true);
+        meta2.hindsight_bank = Some("bank-beta".to_string());
+        meta2.save(&config.state_root).unwrap();
+        let out2 = run(
+            &config,
+            &JobIdArg {
+                job_id: "memjob2".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            out2.data["job"]["hindsight_memory"]["state"],
+            json!("pending")
+        );
+        assert_eq!(
+            out2.data["job"]["hindsight_memory"]["bank"],
+            json!("bank-beta")
         );
     }
 }

@@ -9,32 +9,53 @@ import {
   mockAgentSessions,
   mockCronJobs,
   mockCronJobHistory,
-  mockRegistries,
   mockConfig,
+  mockSystemLogSources,
+  mockSystemLogLines,
   mockAgentQuota,
   mockProjects,
   mockProjectBranches,
-  mockServiceAccounts,
+  mockAccessRoles,
+  mockAccessDiscovery,
   mockA2ADirectory,
   mockA2APolicies,
   mockA2AAuditRows,
+  mockRoleItems,
   paginateList,
 } from './data';
-import type { Job, Agent, AgentTemplate, CronJob, Registry, Team, AgentSession } from '../api/client';
+import type { Job, Agent, AgentTemplate, CronJob, Team, AgentSession } from '../api/client';
 
 const API_BASE = '/api/v1';
 
 // Tracks the last agent-quota refresh to enforce the 5s rate limit in the mock.
 let lastAgentQuotaRefresh = 0;
 
-function filterByName<T extends { name: string }>(items: T[], name?: string | null): T[] {
+function filterByName<T extends { name: string; displayName?: string }>(items: T[], name?: string | null): T[] {
   if (!name) return items;
-  return items.filter((item) => item.name.includes(name));
+  return items.filter(
+    (item) => item.name.includes(name) || (item.displayName != null && item.displayName.includes(name)),
+  );
 }
 
 function filterByNamespace<T extends { namespace: string }>(items: T[], namespace?: string): T[] {
   if (!namespace) return items;
   return items.filter((item) => item.namespace === namespace);
+}
+
+// previewName mirrors the server's display-name → object-name derivation in the
+// mock layer only, so the console create forms can show a live preview while
+// running against mocked data. The real naming rule lives on the server.
+function previewName(displayName: string, agentName: string): string {
+  const label = displayName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!label) return '';
+  const candidate = `${label}-${agentName}`;
+  if (candidate.length <= 63) return candidate;
+  return candidate.slice(0, 54) + '-' + candidate.length.toString(16).padStart(8, '0');
 }
 
 function filterByLabels<T extends { labels?: Record<string, string> }>(items: T[], selector?: string | null): T[] {
@@ -57,13 +78,15 @@ function filterByLabels<T extends { labels?: Record<string, string> }>(items: T[
 }
 
 function parseListParams(url: URL) {
+  // Mirror the server: limit is clamped to at most 100 and defaults to 20.
+  const limit = parseInt(url.searchParams.get('limit') || '20', 10);
   return {
     name: url.searchParams.get('name'),
     labelSelector: url.searchParams.get('labelSelector'),
-    limit: parseInt(url.searchParams.get('limit') || '20', 10),
+    limit: Number.isFinite(limit) ? Math.min(limit, 100) : 20,
     offset: parseInt(url.searchParams.get('offset') || '0', 10),
     sortOrder: url.searchParams.get('sortOrder') || 'desc',
-    phase: url.searchParams.get('phase'),
+    state: url.searchParams.get('state'),
   };
 }
 
@@ -78,8 +101,10 @@ function buildJobListResponse(jobs: Job[], url: URL) {
   const params = parseListParams(url);
   let filtered = filterByName(jobs, params.name);
   filtered = filterByLabels(filtered, params.labelSelector);
-  if (params.phase) {
-    filtered = filtered.filter((t) => t.phase === params.phase);
+  if (params.state) {
+    // The server matches a comma-separated list of states case-insensitively.
+    const wanted = params.state.split(',').map((p) => p.trim().toLowerCase());
+    filtered = filtered.filter((t) => wanted.includes((t.phase || '').toLowerCase()));
   }
   filtered = sortByCreatedAt(filtered, params.sortOrder);
   const { items, pagination } = paginateList(filtered, params.limit, params.offset);
@@ -113,15 +138,6 @@ function buildTemplateListResponse(templates: AgentTemplate[], url: URL) {
   return { templates: items, total: filtered.length, pagination };
 }
 
-function buildRegistryListResponse(registries: Registry[], url: URL) {
-  const params = parseListParams(url);
-  let filtered = filterByName(registries, params.name);
-  filtered = filterByLabels(filtered, params.labelSelector);
-  filtered = sortByCreatedAt(filtered, params.sortOrder);
-  const { items, pagination } = paginateList(filtered, params.limit, params.offset);
-  return { registries: items, total: filtered.length, pagination };
-}
-
 // computeTeams derives the team view for a namespace from the mock Agents,
 // AgentSessions and Jobs, mirroring the server's internal/teams computation.
 function computeTeams(namespace: string): Team[] {
@@ -144,16 +160,12 @@ function computeTeams(namespace: string): Team[] {
     const memberSessions = sessions.filter((s) => memberNames.has(s.agentName));
     const sessionNames = new Set(memberSessions.map((s) => s.name));
 
-    const isAdopted = (j: Job) => {
-      const origin = j.labels?.['kubeadp.io/origin'];
-      if (origin !== 'session' && origin !== 'external') return false;
-      if (j.labels?.['kubeadp.io/team'] === group) return true;
+    const isSessionJob = (j: Job) => {
       const os = j.labels?.['kubeadp.io/origin-session'];
       return !!os && sessionNames.has(os);
     };
 
     const memberJobs = jobs.filter((j) => j.agentRef && memberNames.has(j.agentRef.name));
-    const adopted = memberJobs.filter(isAdopted).length;
     const running = memberJobs.filter((j) => j.phase === 'Running').length;
     const queued = memberJobs.filter((j) => j.phase === 'Pending' || j.phase === 'Queued').length;
 
@@ -169,12 +181,12 @@ function computeTeams(namespace: string): Team[] {
             engine: s.engine,
             restarts: s.restartCount ?? 0,
             jobs: memberJobs
-              .filter((j) => isAdopted(j) && j.labels?.['kubeadp.io/origin-session'] === s.name)
+              .filter((j) => isSessionJob(j) && j.labels?.['kubeadp.io/origin-session'] === s.name)
               .map((j) => ({ name: j.name, state: j.phase })),
           }));
         return {
           name: m.name,
-          role: (m.role || 'worker') as 'worker' | 'orchestrator',
+          hosts: (m.hosts && m.hosts.length > 0 ? m.hosts : ['jobs', 'sessions']) as ('jobs' | 'sessions')[],
           ready: !!m.serverStatus?.ready,
           suspended: !!m.serverStatus?.suspended,
           activeJobs: active,
@@ -186,10 +198,9 @@ function computeTeams(namespace: string): Team[] {
     const valid = membersView.every((m) => m.ready);
     teams.push({
       group,
-      secretName: `kubeadp-group-${group}`,
       valid,
       members: membersView,
-      jobs: { running, queued, adopted },
+      jobs: { running, queued },
       conditions: [
         {
           type: 'TeamValid',
@@ -206,12 +217,18 @@ function computeTeams(namespace: string): Team[] {
 function buildAgentSessionListResponse(sessions: AgentSession[], url: URL) {
   const params = parseListParams(url);
   let filtered = filterByName(sessions, params.name);
-  if (params.phase) {
-    filtered = filtered.filter((s) => s.phase === params.phase);
+  const phase = url.searchParams.get('phase');
+  if (phase) {
+    filtered = filtered.filter((s) => s.phase === phase);
   }
   filtered = sortByCreatedAt(filtered, params.sortOrder);
   const { items, pagination } = paginateList(filtered, params.limit, params.offset);
   return { sessions: items, total: filtered.length, pagination };
+}
+
+/** The stored spec of a mock agent or template: its spec fields under their own names. */
+function storedSpec({ hosts, engine, profile, workspaceDir, teamRef, projects, worker, podSpec }: Partial<Agent>) {
+  return { hosts, engine, profile, workspaceDir, teamRef, projects, worker, podSpec };
 }
 
 export const handlers = [
@@ -239,6 +256,44 @@ export const handlers = [
       );
     }
     return HttpResponse.json(mockConfig);
+  }),
+
+  // === System control-plane logs ===
+  http.get(`${API_BASE}/system/logs`, () => {
+    return HttpResponse.json(mockSystemLogSources);
+  }),
+
+  http.get(`${API_BASE}/system/logs/:pod`, ({ request }) => {
+    const url = new URL(request.url);
+    const follow = url.searchParams.get('follow') === 'true';
+    if (follow) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          let i = 0;
+          let timer: ReturnType<typeof setTimeout>;
+          const tick = () => {
+            if (i < mockSystemLogLines.length) {
+              controller.enqueue(
+                encoder.encode(`data: ${JSON.stringify({ type: 'log', content: mockSystemLogLines[i] })}\n\n`),
+              );
+              i++;
+              timer = setTimeout(tick, 25);
+            } else {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done' })}\n\n`));
+              controller.close();
+            }
+          };
+          timer = setTimeout(tick, 25);
+        },
+      });
+      return new HttpResponse(stream, {
+        headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
+      });
+    }
+    return new HttpResponse(mockSystemLogLines.join('\n'), {
+      headers: { 'Content-Type': 'text/plain' },
+    });
   }),
 
   // === Jobs ===
@@ -283,6 +338,23 @@ export const handlers = [
     return HttpResponse.json(newJob, { status: 201 });
   }),
 
+  http.post(`${API_BASE}/namespaces/:namespace/jobs/name-preview`, async ({ request }) => {
+    const body = await request.json() as { displayName?: string; agentName?: string };
+    return HttpResponse.json({ name: previewName(body.displayName || '', body.agentName || '') });
+  }),
+
+  http.patch(`${API_BASE}/namespaces/:namespace/jobs/:name`, async ({ params, request }) => {
+    const { namespace, name } = params;
+    const body = await request.json() as { spec?: { displayName?: string } };
+    const job = mockJobs.find((t) => t.namespace === namespace && t.name === name);
+    if (!job) {
+      return HttpResponse.json({ error: 'job not found' }, { status: 404 });
+    }
+    job.displayName = body.spec?.displayName;
+    job.generation = (job.generation ?? 0) + 1;
+    return HttpResponse.json(job);
+  }),
+
   http.delete(`${API_BASE}/namespaces/:namespace/jobs/:name`, ({ params }) => {
     const { namespace, name } = params;
     const job = mockJobs.find((t) => t.namespace === namespace && t.name === name);
@@ -310,6 +382,10 @@ export const handlers = [
     return HttpResponse.json({ overridden: true });
   }),
 
+  http.get(`${API_BASE}/namespaces/:namespace/jobs/:name/quota-override/right`, () => {
+    return HttpResponse.json({ allowed: true });
+  }),
+
   // Job logs - SSE stream
   http.get(`${API_BASE}/namespaces/:namespace/jobs/:name/logs`, ({ params }) => {
     const { name } = params;
@@ -317,7 +393,7 @@ export const handlers = [
     const stream = new ReadableStream({
       start(controller) {
         const lines = [
-          `data: ${JSON.stringify({ type: 'status', phase: 'Running', podPhase: 'Running' })}\n\n`,
+          `data: ${JSON.stringify({ type: 'status', phase: 'Running' })}\n\n`,
           `data: ${JSON.stringify({ type: 'log', content: `[${name}] Starting job execution...` })}\n\n`,
           `data: ${JSON.stringify({ type: 'log', content: `[${name}] Cloning repository...` })}\n\n`,
           `data: ${JSON.stringify({ type: 'log', content: `[${name}] Running opencode agent...` })}\n\n`,
@@ -377,21 +453,20 @@ export const handlers = [
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
-    return HttpResponse.json(agent);
+    return HttpResponse.json({ ...agent, spec: storedSpec(agent) });
   }),
 
   http.post(`${API_BASE}/namespaces/:namespace/agents`, async ({ params, request }) => {
     const { namespace } = params;
     const body = await request.json() as Record<string, unknown>;
-    const agentName = body.name as string;
+    const { metadata, spec } = body as { metadata: { name: string }; spec: Record<string, unknown> };
+    const agentName = metadata.name;
     const newAgent: Agent = {
       name: agentName,
       namespace: namespace as string,
-      profile: body.profile as string,
-      workspaceDir: (body.workspaceDir as string) || '/workspace',
-      contextsCount: 0,
+      profile: spec.profile as string,
+      workspaceDir: (spec.workspaceDir as string) || '/workspace',
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: new Date().toISOString(),
       serverStatus: {
@@ -413,6 +488,16 @@ export const handlers = [
       return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
     }
     return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.patch(`${API_BASE}/namespaces/:namespace/agents/:name`, async ({ params, request }) => {
+    const { namespace, name } = params;
+    const found = mockAgents.find((x) => x.namespace === namespace && x.name === name);
+    if (!found) {
+      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    }
+    const { spec } = await request.json() as { spec: Record<string, unknown> };
+    return HttpResponse.json({ ...found, ...spec });
   }),
 
   http.put(`${API_BASE}/namespaces/:namespace/agents/:name`, async ({ params, request }) => {
@@ -453,40 +538,42 @@ export const handlers = [
     return HttpResponse.json(mockAgentQuota);
   }),
 
-  http.get(`${API_BASE}/namespaces/:namespace/agents/:name/share`, ({ params }) => {
+  http.get(`${API_BASE}/namespaces/:namespace/agentsessions/:name/share`, ({ params }) => {
     const { namespace, name } = params;
-    const agent = mockAgents.find((a) => a.namespace === namespace && a.name === name);
-    if (!agent) {
-      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'session not found' }, { status: 404 });
     }
     return HttpResponse.json({
-      enabled: agent.share?.enabled || false,
-      url: agent.share?.url || '',
-      active: agent.share?.active || false,
+      enabled: session.share?.enabled || false,
+      readOnly: session.share?.readOnly ?? true,
+      url: session.share?.url || '',
+      active: session.share?.active || false,
     });
   }),
 
-  http.post(`${API_BASE}/namespaces/:namespace/agents/:name/share`, async ({ params, request }) => {
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/:name/share`, async ({ params, request }) => {
     const { namespace, name } = params;
-    const agent = mockAgents.find((a) => a.namespace === namespace && a.name === name);
-    if (!agent) {
-      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'session not found' }, { status: 404 });
     }
     const body = await request.json() as Record<string, unknown>;
     return HttpResponse.json({
       enabled: body.enabled ?? true,
+      readOnly: body.readOnly ?? true,
       url: `http://localhost:2746/s/mock-token-${name}`,
       active: true,
     });
   }),
 
-  http.delete(`${API_BASE}/namespaces/:namespace/agents/:name/share`, ({ params }) => {
+  http.delete(`${API_BASE}/namespaces/:namespace/agentsessions/:name/share`, ({ params }) => {
     const { namespace, name } = params;
-    const agent = mockAgents.find((a) => a.namespace === namespace && a.name === name);
-    if (!agent) {
-      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'session not found' }, { status: 404 });
     }
-    return HttpResponse.json({ enabled: false, url: '', active: false });
+    return HttpResponse.json({ enabled: false, readOnly: true, url: '', active: false });
   }),
 
   http.post(`${API_BASE}/namespaces/:namespace/agents/:name/suspend`, ({ params }) => {
@@ -648,6 +735,11 @@ export const handlers = [
   }),
 
   // === CronJobs ===
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/name-preview`, async ({ request }) => {
+    const body = await request.json() as { displayName?: string; agentName?: string };
+    return HttpResponse.json({ name: previewName(body.displayName || '', body.agentName || '') });
+  }),
+
   http.get(`${API_BASE}/cronjobs`, ({ request }) => {
     const url = new URL(request.url);
     return HttpResponse.json(buildCronJobListResponse(mockCronJobs, url));
@@ -692,7 +784,6 @@ export const handlers = [
       jobTemplate: {
         description: body.description as string,
         agentRef: body.agentRef as { name: string },
-        templateRef: body.templateRef as { name: string },
       },
       createdAt: new Date().toISOString(),
       conditions: [
@@ -778,15 +869,13 @@ export const handlers = [
   http.post(`${API_BASE}/namespaces/:namespace/agenttemplates`, async ({ params, request }) => {
     const { namespace } = params;
     const body = await request.json() as Record<string, unknown>;
+    const { metadata, spec } = body as { metadata: { name: string }; spec: Record<string, unknown> };
     const newTemplate: AgentTemplate = {
-      name: (body.name as string) || `template-${Date.now()}`,
+      name: metadata.name,
       namespace: namespace as string,
-      workspaceDir: (body.workspaceDir as string) || '/workspace',
-      serviceAccountName: body.serviceAccountName as string,
+      workspaceDir: (spec.workspaceDir as string) || '/workspace',
       agentCount: 0,
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: new Date().toISOString(),
     };
@@ -800,6 +889,16 @@ export const handlers = [
       return HttpResponse.json({ error: 'agent template not found' }, { status: 404 });
     }
     return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.patch(`${API_BASE}/namespaces/:namespace/agenttemplates/:name`, async ({ params, request }) => {
+    const { namespace, name } = params;
+    const found = mockAgentTemplates.find((x) => x.namespace === namespace && x.name === name);
+    if (!found) {
+      return HttpResponse.json({ error: 'agent template not found' }, { status: 404 });
+    }
+    const { spec } = await request.json() as { spec: Record<string, unknown> };
+    return HttpResponse.json({ ...found, ...spec });
   }),
 
   http.put(`${API_BASE}/namespaces/:namespace/agenttemplates/:name`, async ({ params, request }) => {
@@ -825,54 +924,7 @@ export const handlers = [
         { headers: { 'Content-Type': 'text/plain' } },
       );
     }
-    return HttpResponse.json(template);
-  }),
-
-  // === Registries ===
-  http.get(`${API_BASE}/registries`, ({ request }) => {
-    const url = new URL(request.url);
-    return HttpResponse.json(buildRegistryListResponse(mockRegistries, url));
-  }),
-
-  http.get(`${API_BASE}/namespaces/:namespace/registries`, ({ params, request }) => {
-    const url = new URL(request.url);
-    const filtered = filterByNamespace(mockRegistries, params.namespace as string);
-    return HttpResponse.json(buildRegistryListResponse(filtered, url));
-  }),
-
-  http.get(`${API_BASE}/namespaces/:namespace/registries/:name`, ({ params, request }) => {
-    const { namespace, name } = params;
-    const url = new URL(request.url);
-    const registry = mockRegistries.find((r) => r.namespace === namespace && r.name === name);
-    if (!registry) {
-      return HttpResponse.json({ error: 'registry not found' }, { status: 404 });
-    }
-    if (url.searchParams.get('output') === 'yaml') {
-      return new HttpResponse(
-        `apiVersion: kubeadp.io/v1alpha1\nkind: Registry\nmetadata:\n  name: ${name}\n  namespace: ${namespace}\nspec:\n  images:\n  - name: example\n    image: ghcr.io/cjblackout/example:latest`,
-        { headers: { 'Content-Type': 'text/plain' } },
-      );
-    }
-    return HttpResponse.json(registry);
-  }),
-
-  http.delete(`${API_BASE}/namespaces/:namespace/registries/:name`, ({ params }) => {
-    const { namespace, name } = params;
-    const registry = mockRegistries.find((r) => r.namespace === namespace && r.name === name);
-    if (!registry) {
-      return HttpResponse.json({ error: 'registry not found' }, { status: 404 });
-    }
-    return new HttpResponse(null, { status: 204 });
-  }),
-
-  http.put(`${API_BASE}/namespaces/:namespace/registries/:name`, async ({ params, request }) => {
-    const { namespace, name } = params;
-    const registry = mockRegistries.find((r) => r.namespace === namespace && r.name === name);
-    if (!registry) {
-      return HttpResponse.json({ error: 'registry not found' }, { status: 404 });
-    }
-    const body = await request.text();
-    return new HttpResponse(body, { headers: { 'Content-Type': 'text/plain' } });
+    return HttpResponse.json({ ...template, spec: storedSpec(template) });
   }),
 
   http.get(`${API_BASE}/namespaces/:namespace/projects`, () => {
@@ -953,27 +1005,25 @@ export const handlers = [
     return HttpResponse.json(entry);
   }),
 
-  http.get(`${API_BASE}/namespaces/:namespace/serviceaccounts`, () => {
-    return HttpResponse.json({ serviceAccounts: mockServiceAccounts });
+  http.get(`${API_BASE}/namespaces/:namespace/access/roles`, () => {
+    return HttpResponse.json(mockAccessRoles);
   }),
 
-  http.post(`${API_BASE}/namespaces/:namespace/serviceaccounts`, async ({ request }) => {
-    const body = (await request.json()) as { name: string; labels?: Record<string, string> };
-    return HttpResponse.json(
-      { name: body.name, createdAt: new Date().toISOString(), labels: body.labels || {}, usedBy: [] },
-      { status: 201 },
-    );
+  http.get(`${API_BASE}/namespaces/:namespace/access/discovery`, () => {
+    return HttpResponse.json(mockAccessDiscovery);
   }),
 
-  http.delete(`${API_BASE}/namespaces/:namespace/serviceaccounts/:name`, ({ params }) => {
-    const sa = mockServiceAccounts.find((s) => s.name === params.name);
-    if (sa && sa.usedBy && sa.usedBy.length > 0) {
-      return HttpResponse.json({ error: 'service account is still in use' }, { status: 409 });
-    }
-    return new HttpResponse(null, { status: 204 });
+  http.put(`${API_BASE}/namespaces/:namespace/agentsessions/:name/access`, async ({ request, params }) => {
+    const body = (await request.json()) as { access: unknown };
+    return HttpResponse.json({ name: params.name, namespace: params.namespace, access: body.access });
   }),
 
-  // A2A Mesh handlers
+  http.put(`${API_BASE}/namespaces/:namespace/jobs/:name/access`, async ({ request, params }) => {
+    const body = (await request.json()) as { access: unknown };
+    return HttpResponse.json({ name: params.name, namespace: params.namespace, access: body.access });
+  }),
+
+  // Agent messaging
   http.get(`${API_BASE}/a2a/v1/directory`, ({ request }) => {
     const url = new URL(request.url);
     const ns = url.searchParams.get('namespace');
@@ -989,7 +1039,68 @@ export const handlers = [
     const rows = ns && ns !== '__all__'
       ? mockA2AAuditRows.filter((r) => r.namespace === ns)
       : mockA2AAuditRows;
-    return HttpResponse.json({ rows, total: rows.length, truncated: false });
+    return HttpResponse.json({ rows, total: rows.length, truncated: false, enabled: true });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/a2a/can-message`, ({ params, request }) => {
+    const url = new URL(request.url);
+    const ns = String(params.namespace);
+    const from = url.searchParams.get('from') || '';
+    const to = url.searchParams.get('to') || '';
+    const action = url.searchParams.get('action') || 'send';
+    const toNamespace = url.searchParams.get('toNamespace') || ns;
+    const fromEntry = mockA2ADirectory.find((e) => e.name === from && e.namespace === ns);
+    const toEntry = mockA2ADirectory.find((e) => e.name === to && e.namespace === toNamespace);
+    const runRef = (e: (typeof mockA2ADirectory)[number] | undefined, name: string, namespace: string) => ({
+      kind: e?.kind || 'agent',
+      name,
+      agent: e?.agent || name,
+      namespace,
+    });
+    const base = {
+      from: runRef(fromEntry, from, ns),
+      to: runRef(toEntry, to, toNamespace),
+      action,
+    };
+    if (!fromEntry) {
+      return HttpResponse.json({ ...base, allowed: false, decision: 'unknown_sender', reason: 'The sender does not exist or is not running.' });
+    }
+    if (!toEntry) {
+      return HttpResponse.json({ ...base, allowed: false, decision: 'unknown_receiver', reason: 'The receiver does not exist or is not running.' });
+    }
+    // Mirror the server evaluation on the mock rules: a refusing rule wins,
+    // otherwise an allowing rule, otherwise the default refusal.
+    const matches = (selector: { team?: string; agent?: string; labels?: Record<string, string> } | undefined, entry: (typeof mockA2ADirectory)[number]) => {
+      if (!selector) return true;
+      if (selector.team && selector.team !== entry.team) return false;
+      // The Agent selector names the directory entry itself.
+      if (selector.agent && selector.agent !== entry.name) return false;
+      // The principal's labels are the hosting Agent's labels; directory
+      // entries carry no labels of their own.
+      const hostName = entry.kind === 'agent' ? entry.name : entry.agent;
+      const hostLabels = (mockAgents.find((a) => a.name === hostName)?.labels as Record<string, string> | undefined) || {};
+      if (selector.labels) {
+        return Object.entries(selector.labels).every(([k, v]) => hostLabels[k] === v);
+      }
+      return true;
+    };
+    let denyingRule = '';
+    let allowingRule = '';
+    for (const pol of mockA2APolicies) {
+      for (const rule of pol.spec.rules) {
+        if (!(rule.actions as readonly string[]).includes(action)) continue;
+        if (!matches(rule.from, fromEntry) || !matches(rule.to, toEntry)) continue;
+        if (rule.effect === 'Deny' && !denyingRule) denyingRule = `${pol.namespace}/${pol.name}/${rule.name}`;
+        if (rule.effect === 'Allow' && !allowingRule) allowingRule = `${pol.namespace}/${pol.name}/${rule.name}`;
+      }
+    }
+    if (denyingRule) {
+      return HttpResponse.json({ ...base, allowed: false, decision: 'denied_by_rule', rule: denyingRule, reason: `Refused by rule ${denyingRule}.` });
+    }
+    if (allowingRule) {
+      return HttpResponse.json({ ...base, allowed: true, decision: 'allowed', rule: allowingRule, reason: `Allowed by rule ${allowingRule}.` });
+    }
+    return HttpResponse.json({ ...base, allowed: false, decision: 'denied_by_default', reason: 'No rule allows this; everything that no rule allows is refused.' });
   }),
 
   http.get(`${API_BASE}/namespaces/:namespace/a2apolicies`, ({ params }) => {
@@ -1014,6 +1125,7 @@ export const handlers = [
       labels: body.labels || {},
       spec: body.spec,
       ready: true,
+      generation: 1,
       observedGeneration: 1,
       bundleRevision: 13,
       createdAt: new Date().toISOString(),
@@ -1022,14 +1134,15 @@ export const handlers = [
   }),
 
   http.put(`${API_BASE}/namespaces/:namespace/a2apolicies/:name`, async ({ params, request }) => {
-    const body = (await request.json()) as { labels?: Record<string, string>; spec: { rules: unknown[] } };
+    const body = (await request.json()) as { generation?: number; labels?: Record<string, string>; spec: { rules: unknown[] } };
     return HttpResponse.json({
       name: String(params.name),
       namespace: String(params.namespace),
       labels: body.labels || {},
       spec: body.spec,
       ready: true,
-      observedGeneration: 2,
+      generation: (body.generation ?? 1) + 1,
+      observedGeneration: (body.generation ?? 1) + 1,
       bundleRevision: 13,
       createdAt: new Date().toISOString(),
     });
@@ -1040,6 +1153,15 @@ export const handlers = [
   }),
 
   // Worker Auth routes
+  http.get(`${API_BASE}/namespaces/:namespace/agents/:name/worker/models`, () =>
+    HttpResponse.json([
+      { id: 'opencode/big-pickle', name: 'Big Pickle' },
+      { id: 'anthropic/claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+      { id: 'openai/gpt-5', name: 'GPT-5' },
+      { id: 'google/gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
+    ]),
+  ),
+
   http.get(`${API_BASE}/namespaces/:namespace/agents/:name/worker/auth/status`, () => {
     return HttpResponse.json({
       authenticated: true,
@@ -1059,7 +1181,6 @@ export const handlers = [
           auth_type: 'api',
           methods: [
             { id: 'api', label: 'API Key', type: 'api', fields: [{ name: 'api_key', label: 'Anthropic API Key', secret: true }] },
-            { id: 'Claude Pro/Max', label: 'Claude Pro/Max', type: 'oauth_code' },
           ],
         },
         {
@@ -1068,7 +1189,7 @@ export const handlers = [
           configured: false,
           methods: [
             { id: 'api', label: 'API Key', type: 'api', fields: [{ name: 'api_key', label: 'OpenAI API Key', secret: true }] },
-            { id: 'ChatGPT Pro/Plus (headless)', label: 'ChatGPT Pro/Plus (headless)', type: 'oauth_auto' },
+            { id: 'chatgpt-headless', label: 'ChatGPT Pro/Plus', type: 'oauth_auto' },
           ],
         },
       ],
@@ -1104,5 +1225,184 @@ export const handlers = [
 
   http.post(`${API_BASE}/namespaces/:namespace/agents/:name/worker/auth/cancel`, () => {
     return HttpResponse.json({ status: 'cancelled' });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/references/:kind`, ({ params }) => {
+    const kind = String(params.kind).toLowerCase();
+    const byKind: Record<string, string[]> = {
+      secrets: ['github-token', 'registry-creds', 'corp-ca-secret'],
+      configmaps: ['agent-config', 'ca-bundle', 'mcp-settings'],
+      persistentvolumeclaims: ['shared-skills-pvc', 'datasets-pvc'],
+      runtimeclasses: ['gvisor', 'kata', 'runc'],
+    };
+    return HttpResponse.json({
+      kind,
+      items: byKind[kind] || [],
+    });
+  }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/storageclasses`, () => {
+    return HttpResponse.json({
+      items: [
+        { name: 'standard', provisioner: 'rancher.io/local-path', default: true },
+        { name: 'fast-ssd', provisioner: 'csi.example.io/ssd', default: false },
+      ],
+    });
+  }),
+
+  http.get(`${API_BASE}/schemas/:kind`, ({ params }) => {
+    const kind = String(params.kind);
+    return HttpResponse.json({
+      kind,
+      version: 'v1alpha1',
+      schema: {
+        type: 'object',
+        properties: {
+          podSpec: {
+            type: 'object',
+            properties: {
+              resources: {
+                type: 'object',
+                properties: {
+                  requests: { type: 'object', additionalProperties: { type: 'string' } },
+                  limits: { type: 'object', additionalProperties: { type: 'string' } },
+                },
+              },
+              scheduling: {
+                type: 'object',
+                properties: {
+                  affinity: { type: 'object', 'x-kubernetes-preserve-unknown-fields': true },
+                },
+              },
+              lifecycle: {
+                type: 'object',
+                properties: {
+                  postStart: { type: 'object', 'x-kubernetes-preserve-unknown-fields': true },
+                  preStop: { type: 'object', 'x-kubernetes-preserve-unknown-fields': true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+  }),
+
+  // Roles (namespaced)
+  http.get('/api/v1/namespaces/:namespace/roles', ({ params }) => {
+    const ns = String(params.namespace ?? 'default');
+    return HttpResponse.json({
+      items: mockRoleItems.filter((r) => r.scope === 'namespace' && r.namespace === ns),
+    });
+  }),
+  http.post('/api/v1/namespaces/:namespace/roles', async ({ params, request }) => {
+    const ns = String(params.namespace ?? 'default');
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json(
+      {
+        item: {
+          kind: 'Role',
+          name: body.name,
+          namespace: ns,
+          scope: 'namespace',
+          system: false,
+          availableForAccess: Boolean(body.availableForAccess),
+          releasedHere: true,
+          usedBy: [],
+          usedByIncomplete: false,
+          creationTimestamp: '2026-12-25T00:00:00Z',
+          resourceVersion: '999',
+          rules: (body.rules as unknown[]) ?? [],
+        },
+      },
+      { status: 201 },
+    );
+  }),
+  http.get('/api/v1/namespaces/:namespace/roles/:name', ({ params }) => {
+    const ns = String(params.namespace ?? 'default');
+    const name = String(params.name ?? '');
+    const item = mockRoleItems.find((r) => r.scope === 'namespace' && r.namespace === ns && r.name === name);
+    return item ? HttpResponse.json(item) : HttpResponse.json({ error: 'not found' }, { status: 404 });
+  }),
+  http.put('/api/v1/namespaces/:namespace/roles/:name', async ({ params, request }) => {
+    const ns = String(params.namespace ?? 'default');
+    const name = String(params.name ?? '');
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json({
+      item: {
+        kind: 'Role',
+        name,
+        namespace: ns,
+        scope: 'namespace',
+        system: false,
+        availableForAccess: Boolean(body.availableForAccess),
+        releasedHere: true,
+        usedBy: [],
+        usedByIncomplete: false,
+        creationTimestamp: '2026-12-01T10:00:00Z',
+        resourceVersion: '998',
+        rules: (body.rules as unknown[]) ?? [],
+      },
+    });
+  }),
+  http.delete('/api/v1/namespaces/:namespace/roles/:name', () => HttpResponse.json(null, { status: 204 })),
+  http.post('/api/v1/namespaces/:namespace/roles/:name/available', async ({ request }) => {
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json({ available: Boolean(body.available) });
+  }),
+
+  // Cluster roles
+  http.get('/api/v1/clusterroles', () =>
+    HttpResponse.json({ items: mockRoleItems.filter((r) => r.scope === 'cluster') }),
+  ),
+  http.post('/api/v1/clusterroles', async ({ request }) => {
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json(
+      {
+        item: {
+          kind: 'ClusterRole',
+          name: body.name,
+          scope: 'cluster',
+          system: false,
+          availableForAccess: Boolean(body.availableForAccess),
+          releasedHere: true,
+          usedBy: [],
+          usedByIncomplete: false,
+          creationTimestamp: '2026-12-25T00:00:00Z',
+          resourceVersion: '997',
+          rules: (body.rules as unknown[]) ?? [],
+        },
+      },
+      { status: 201 },
+    );
+  }),
+  http.get('/api/v1/clusterroles/:name', ({ params }) => {
+    const name = String(params.name ?? '');
+    const item = mockRoleItems.find((r) => r.scope === 'cluster' && r.name === name);
+    return item ? HttpResponse.json(item) : HttpResponse.json({ error: 'not found' }, { status: 404 });
+  }),
+  http.put('/api/v1/clusterroles/:name', async ({ params, request }) => {
+    const name = String(params.name ?? '');
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json({
+      item: {
+        kind: 'ClusterRole',
+        name,
+        scope: 'cluster',
+        system: false,
+        availableForAccess: Boolean(body.availableForAccess),
+        releasedHere: true,
+        usedBy: [],
+        usedByIncomplete: false,
+        creationTimestamp: '2026-11-20T08:00:00Z',
+        resourceVersion: '996',
+        rules: (body.rules as unknown[]) ?? [],
+      },
+    });
+  }),
+  http.delete('/api/v1/clusterroles/:name', () => HttpResponse.json(null, { status: 204 })),
+  http.post('/api/v1/clusterroles/:name/available', async ({ request }) => {
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json({ available: Boolean(body.available) });
   }),
 ];

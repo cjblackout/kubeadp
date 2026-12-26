@@ -8,6 +8,7 @@ import RawButton from '../components/RawButton';
 import CopyButton from '../components/CopyButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import ConfigForm from '../components/ConfigForm';
+import ConfigOverview from '../components/ConfigOverview';
 
 type ConfigTabId = 'overview' | 'settings';
 
@@ -70,7 +71,7 @@ function ConfigPage() {
     const isNotFound = isNotFoundError(error);
     return (
       <div className="animate-fade-in">
-        <Breadcrumbs items={[{ label: 'Config' }]} />
+        <Breadcrumbs items={[{ label: 'Configuration' }]} />
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
           <h3 className="font-display text-base font-semibold text-amber-800 mb-2">
             {isNotFound ? 'No Configuration Found' : 'Error Loading Configuration'}
@@ -101,18 +102,18 @@ function ConfigPage() {
 
   return (
     <div className="animate-fade-in">
-      <Breadcrumbs items={[{ label: 'Config' }]} />
+      <Breadcrumbs items={[{ label: 'Configuration' }]} />
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex items-center justify-between gap-3">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
               <h2 className="font-display text-xl font-bold text-stone-900">Cluster Configuration</h2>
               <p className="text-xs text-stone-400 mt-0.5">System-wide settings for kubeadp</p>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium border bg-red-50 text-red-600 border-red-200">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap border bg-red-50 text-red-600 border-red-200">
                 Cluster-scoped
               </span>
               <RawButton
@@ -150,182 +151,15 @@ function ConfigPage() {
 
         {/* Overview Tab */}
         {activeTab === 'overview' && (
-          <div className="px-6 py-5 space-y-6">
-            {/* System Image */}
-            <div>
-              <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-4">
-                System Image
-              </h3>
-              {config.systemImage ? (
-                <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                  {config.systemImage.image && (
-                    <div>
-                      <dt className="text-xs text-stone-400">Image</dt>
-                      <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 break-all">
-                        {config.systemImage.image}
-                      </dd>
-                    </div>
-                  )}
-                  {config.systemImage.imagePullPolicy && (
-                    <div>
-                      <dt className="text-xs text-stone-400">Pull Policy</dt>
-                      <dd className="mt-1 text-sm text-stone-700">{config.systemImage.imagePullPolicy}</dd>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="text-sm text-stone-400">Using default system image</p>
-              )}
-            </div>
-
-            {/* Cleanup */}
-            <div>
-              <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-4">
-                Job Cleanup
-              </h3>
-              {config.cleanup ? (
-                <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                  <div>
-                    <dt className="text-xs text-stone-400">TTL After Finished</dt>
-                    <dd className="mt-1 text-sm text-stone-700">
-                      {config.cleanup.ttlSecondsAfterFinished != null
-                        ? formatDuration(config.cleanup.ttlSecondsAfterFinished)
-                        : <span className="text-stone-400">Not set</span>}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-stone-400">Max Retained Jobs (per namespace)</dt>
-                    <dd className="mt-1 text-sm text-stone-700">
-                      {config.cleanup.maxRetainedJobs != null
-                        ? config.cleanup.maxRetainedJobs
-                        : <span className="text-stone-400">Not set</span>}
-                    </dd>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-sm text-stone-400">No automatic cleanup configured</p>
-              )}
-            </div>
-
-            {/* Proxy */}
-            <div>
-              <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-4">
-                Proxy
-              </h3>
-              {config.proxy ? (
-                <div className="space-y-3">
-                  {config.proxy.httpProxy && (
-                    <div>
-                      <dt className="text-xs text-stone-400">HTTP Proxy</dt>
-                      <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100">
-                        {config.proxy.httpProxy}
-                      </dd>
-                    </div>
-                  )}
-                  {config.proxy.httpsProxy && (
-                    <div>
-                      <dt className="text-xs text-stone-400">HTTPS Proxy</dt>
-                      <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100">
-                        {config.proxy.httpsProxy}
-                      </dd>
-                    </div>
-                  )}
-                  {config.proxy.noProxy && (
-                    <div>
-                      <dt className="text-xs text-stone-400">No Proxy</dt>
-                      <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 break-all">
-                        {config.proxy.noProxy}
-                      </dd>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="text-sm text-stone-400">No proxy configured</p>
-              )}
-            </div>
-
-            {/* Worker & Job Defaults */}
-            {(config.workerDefaults || config.jobDefaults) && (
-              <div>
-                <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-4">
-                  Worker & Job Cluster Defaults
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {config.workerDefaults && (
-                    <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 space-y-2">
-                      <h4 className="text-xs font-semibold text-stone-800">Worker Defaults</h4>
-                      <dl className="text-xs space-y-1 font-mono text-stone-600">
-                        {config.workerDefaults.defaultEngine && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-400">Default Engine:</dt>
-                            <dd>{config.workerDefaults.defaultEngine}</dd>
-                          </div>
-                        )}
-                        {config.workerDefaults.defaultModel && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-400">Default Model:</dt>
-                            <dd>{config.workerDefaults.defaultModel}</dd>
-                          </div>
-                        )}
-                        {config.workerDefaults.maxParallel && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-400">Max Parallel:</dt>
-                            <dd>{config.workerDefaults.maxParallel}</dd>
-                          </div>
-                        )}
-                        {config.workerDefaults.gcMaxAgeDays && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-400">GC Max Age Days:</dt>
-                            <dd>{config.workerDefaults.gcMaxAgeDays}</dd>
-                          </div>
-                        )}
-                      </dl>
-                    </div>
-                  )}
-
-                  {config.jobDefaults && (
-                    <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 space-y-2">
-                      <h4 className="text-xs font-semibold text-stone-800">Job Defaults</h4>
-                      <dl className="text-xs space-y-1 font-mono text-stone-600">
-                        {config.jobDefaults.model && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-400">Default Model:</dt>
-                            <dd>{config.jobDefaults.model}</dd>
-                          </div>
-                        )}
-                        {config.jobDefaults.effort && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-400">Default Effort:</dt>
-                            <dd>{config.jobDefaults.effort}</dd>
-                          </div>
-                        )}
-                        {config.jobDefaults.proxy && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-400">Default Proxy:</dt>
-                            <dd>{config.jobDefaults.proxy}</dd>
-                          </div>
-                        )}
-                        {config.jobDefaults.sandbox !== undefined && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-400">Default Sandbox:</dt>
-                            <dd>{config.jobDefaults.sandbox ? 'true' : 'false'}</dd>
-                          </div>
-                        )}
-                      </dl>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Labels */}
+          <>
+            <ConfigOverview spec={config.rawSpec ?? {}} />
             {config.labels && Object.keys(config.labels).length > 0 && (
-              <div>
-                <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-3">Labels</h3>
+              <div className="px-6 pb-5">
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-2">Labels</h3>
                 <Labels labels={config.labels} />
               </div>
             )}
-          </div>
+          </>
         )}
 
         {activeTab === 'settings' && (
@@ -340,19 +174,6 @@ function ConfigPage() {
       </div>
     </div>
   );
-}
-
-function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-  if (seconds < 86400) {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    return m > 0 ? `${h}h ${m}m` : `${h}h`;
-  }
-  const d = Math.floor(seconds / 86400);
-  const h = Math.floor((seconds % 86400) / 3600);
-  return h > 0 ? `${d}d ${h}h` : `${d}d`;
 }
 
 export default ConfigPage;

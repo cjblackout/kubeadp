@@ -28,6 +28,8 @@ spec:
     spec:
       agentRef:
         name: team-agent
+      project: team
+      model: opencode/big-pickle
       description: |
         Analyze the current workspace and generate a health report:
         1. List all projects and their structure

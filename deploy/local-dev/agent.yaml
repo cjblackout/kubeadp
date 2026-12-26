@@ -1,7 +1,7 @@
 # Copyright Contributors to the kubeadp project
 # Team Agent — the primary agent for demo and local development
 #
-# Full-featured agent with persistence, standby, skills, and context auto-sync.
+# Full-featured agent with persistence and standby.
 #
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -9,13 +9,14 @@ metadata:
   name: team-agent
 spec:
   teamRef:
-    name: default
+    name: local
   templateRef:
     name: team-base
   profile: "Team shared agent"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:dev
+  projects:
+  - name: team
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   port: 4096
 
   # Persistence: session history + workspace files survive pod restarts
@@ -43,39 +44,6 @@ spec:
     small_model: opencode/big-pickle
     share: disabled
     autoupdate: false
-
-  # Skills: import SKILL.md files from Git repositories
-  skills:
-  - name: anthropic-skills
-    git:
-      repository: https://github.com/anthropics/skills.git
-      ref: main
-      path: skills/
-      names:
-      - skill-creator
-      - frontend-design
-      - doc-coauthoring
-  - name: kubeadp-skills
-    git:
-      repository: https://github.com/example/skills.git
-      ref: main
-      path: kubeadp/skills/
-      names:
-      - kubeadp-cli
-
-  # Context: auto-sync from Git repository (HotReload = in-place update, no pod restart)
-  contexts:
-  - name: kubeadp-agent
-    description: "kubeadp agent repo — workflows, SOPs, and project knowledge"
-    type: Git
-    git:
-      repository: https://github.com/example/kubeadp-agent.git
-      ref: main
-      sync:
-        enabled: true
-        interval: "5m"
-        policy: HotReload
-    mountPath: .
 
   # Optional: Mount API credentials for paid models (not needed for free big-pickle model)
   # credentials:

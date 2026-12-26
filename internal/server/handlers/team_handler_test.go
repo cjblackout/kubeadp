@@ -6,28 +6,33 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
-func teamTestAgent(name, ns, group string, role kubeadpv1alpha1.AgentRole, ready bool) *kubeadpv1alpha1.Agent {
+func teamTestAgent(name, ns, group string, hosts []kubeadpv1alpha1.AgentHost, ready bool) *kubeadpv1alpha1.Agent {
 	var teamRef *kubeadpv1alpha1.TeamReference
 	if group != "" {
 		teamRef = &kubeadpv1alpha1.TeamReference{Name: group}
 	}
 	a := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
-		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: teamRef, Role: role},
+		Spec:       kubeadpv1alpha1.AgentSpec{TeamRef: teamRef, Hosts: hosts},
 	}
 	a.Status.Ready = ready
 	return a
@@ -45,16 +50,16 @@ func TestTeamHandlerList(t *testing.T) {
 	}{
 		{
 			name:      "no teams",
-			objects:   []runtime.Object{teamTestAgent("solo", "ns1", "", kubeadpv1alpha1.AgentRoleWorker, true)},
+			objects:   []runtime.Object{teamTestAgent("solo", "ns1", "", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, true)},
 			path:      "/api/v1/namespaces/ns1/teams",
 			wantTotal: 0,
 		},
 		{
 			name: "two teams",
 			objects: []runtime.Object{
-				teamTestAgent("o", "ns1", "a", kubeadpv1alpha1.AgentRoleOrchestrator, true),
-				teamTestAgent("w", "ns1", "a", kubeadpv1alpha1.AgentRoleWorker, true),
-				teamTestAgent("w2", "ns1", "b", kubeadpv1alpha1.AgentRoleWorker, false),
+				teamTestAgent("o", "ns1", "a", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true),
+				teamTestAgent("w", "ns1", "a", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, true),
+				teamTestAgent("w2", "ns1", "b", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, false),
 			},
 			path:      "/api/v1/namespaces/ns1/teams",
 			wantTotal: 2,
@@ -94,10 +99,37 @@ func TestTeamHandlerList(t *testing.T) {
 	}
 }
 
+func TestTeamHandlerListCRListError(t *testing.T) {
+	k8sClient := fake.NewClientBuilder().
+		WithScheme(newTestScheme()).
+		WithRuntimeObjects(teamTestAgent("o", "ns1", "a", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true)).
+		WithInterceptorFuncs(interceptor.Funcs{
+			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if _, ok := list.(*kubeadpv1alpha1.TeamList); ok {
+					return apierrors.NewForbidden(schema.GroupResource{Resource: "teams"}, "", errors.New("denied"))
+				}
+				return c.List(ctx, list, opts...)
+			},
+		}).
+		Build()
+	h := NewTeamHandler(k8sClient)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/ns1/teams", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "ns1")
+	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+	h.List(w, r)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestTeamHandlerGet(t *testing.T) {
 	k8sClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithRuntimeObjects(
-		teamTestAgent("o", "ns1", "g1", kubeadpv1alpha1.AgentRoleOrchestrator, true),
-		teamTestAgent("w", "ns1", "g1", kubeadpv1alpha1.AgentRoleWorker, false),
+		teamTestAgent("o", "ns1", "g1", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true),
+		teamTestAgent("w", "ns1", "g1", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, false),
 	).Build()
 	h := NewTeamHandler(k8sClient)
 
@@ -116,8 +148,8 @@ func TestTeamHandlerGet(t *testing.T) {
 		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if resp.Group != "g1" || resp.SecretName != "kubeadp-group-g1" {
-			t.Errorf("group/secret = %q/%q", resp.Group, resp.SecretName)
+		if resp.Group != "g1" {
+			t.Errorf("group = %q", resp.Group)
 		}
 		if resp.Valid {
 			t.Error("valid = true, want false")
@@ -125,12 +157,14 @@ func TestTeamHandlerGet(t *testing.T) {
 		if len(resp.Members) != 2 {
 			t.Errorf("members = %d, want 2", len(resp.Members))
 		}
-		roles := map[string]bool{}
+		hosts := map[string]bool{}
 		for _, m := range resp.Members {
-			roles[m.Role] = true
+			for _, h := range m.Hosts {
+				hosts[h] = true
+			}
 		}
-		if !roles["orchestrator"] || !roles["worker"] {
-			t.Errorf("roles = %v", roles)
+		if !hosts["sessions"] || !hosts["jobs"] {
+			t.Errorf("hosts = %v", hosts)
 		}
 	})
 
@@ -162,15 +196,15 @@ func TestTeamHandlerCreateUpdateAndGetCR(t *testing.T) {
 		"name": "platform",
 		"displayName": "Platform Team",
 		"description": "Core platform",
-		"suspend": false,
+		"suspend": true,
 		"a2a": {"enabled": true, "maxMessageBytes": 65536, "rateLimit": {"requestsPerMinute": 60, "burst": 10}},
 		"defaults": {
-			"templateRef": {"name": "devbox"},
+			"templateRef": {"name": "default-agent"},
 			"projects": ["demo"],
 			"engine": "opencode",
 			"maxConcurrentJobs": 4,
 			"sandbox": {"roPaths": ["/opt/tools"], "envAllow": ["GOPROXY"]},
-			"quota": {"fiveHour": {"minRemainingPercent": 15, "reservePercent": 5}, "weekly": {"minRemainingPercent": 10, "pacing": true, "reservePercent": 5}}
+			"quota": {"fiveHour": {"minRemainingPercent": 15, "reservePercent": 5}}
 		}
 	}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/ns1/teams", bytes.NewBufferString(createBody))
@@ -190,14 +224,28 @@ func TestTeamHandlerCreateUpdateAndGetCR(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal get: %v", err)
 	}
-	if got.Group != "platform" || got.DisplayName != "Platform Team" || got.Spec == nil || got.Spec.A2A == nil || got.Spec.Defaults == nil {
-		t.Fatalf("expected full team spec in get response, got: %+v", got)
+	if got.Group != "platform" || got.DisplayName != "Platform Team" || got.Spec == nil || got.Spec.A2A == nil || got.Spec.A2A.Enabled == nil || !*got.Spec.A2A.Enabled {
+		t.Fatalf("expected retained fields in get response, got: %+v", got)
+	}
+	// Removed Team fields (suspend, defaults, a2a.maxMessageBytes, a2a.rateLimit)
+	// are dropped silently (structural pruning); serializing the spec must not
+	// contain any of them.
+	specJSON, err := json.Marshal(got.Spec)
+	if err != nil {
+		t.Fatalf("marshal spec: %v", err)
+	}
+	for _, removed := range []string{`"suspend"`, `"defaults"`, `"maxMessageBytes"`, `"rateLimit"`} {
+		if bytes.Contains(specJSON, []byte(removed)) {
+			t.Fatalf("removed team field %q should be dropped, got: %s", removed, specJSON)
+		}
+	}
+	if !bytes.Contains(specJSON, []byte(`"displayName"`)) || !bytes.Contains(specJSON, []byte(`"a2a"`)) {
+		t.Fatalf("retained team fields missing from spec, got: %s", specJSON)
 	}
 
 	updateBody := `{
 		"displayName": "Platform Updated",
-		"description": "Updated desc",
-		"suspend": true
+		"description": "Updated desc"
 	}`
 	req = httptest.NewRequest(http.MethodPut, "/api/v1/namespaces/ns1/teams/platform", bytes.NewBufferString(updateBody))
 	rec = httptest.NewRecorder()
@@ -216,7 +264,7 @@ func TestTeamHandlerCreateUpdateAndGetCR(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatalf("unmarshal list: %v", err)
 	}
-	if list.Total != 1 || list.Teams[0].DisplayName != "Platform Updated" || !list.Teams[0].Suspend {
+	if list.Total != 1 || list.Teams[0].DisplayName != "Platform Updated" {
 		t.Fatalf("unexpected list response: %+v", list)
 	}
 }

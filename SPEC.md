@@ -1,0 +1,363 @@
+# kubeadp — Specification
+
+This document states what kubeadp is meant to do and the rules every part follows. The program in the agent container has its own detailed specification in [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md).
+
+## 1. Principles
+
+### 1.1 The console can do everything the Kubernetes objects can
+
+Anything that can be configured through a kubeadp object can be configured in the console, but in a more coherent and friendlier way.
+
+- **Complete.** Every field of every kubeadp object has a control in the console. A field without one is a defect, not a limitation. The coverage test in `ui/src/forms` compares the forms with the CRD schemas and lists what is missing.
+- **Coherent.** The console follows what a person wants to do, not the structure of the YAML. Settings that belong together are edited together, on the page of the object they affect. Related objects are linked in both directions.
+- **Friendly.** Words instead of field names, choices instead of free text, sensible defaults, checks before saving, and errors that say what to do. The console states when a change takes effect and whether something restarts.
+- **Same rules.** The console has no powers of its own. It writes the same objects as `kubectl`, and the API server and the admission rules decide in both cases. A change made with one is visible in the other.
+- **Raw view as an addition.** The YAML of an object can always be seen and edited, but it is never the only way to change a field.
+- **Honest.** What the user may not change is shown read-only with the reason. State shown in the console comes from the object's status.
+
+### 1.2 What kubeadp is
+
+kubeadp runs AI coding agents as Kubernetes workloads. The Kubernetes API is the only control plane: every agent, job and session is an object that `kubectl`, the console and the REST API can read and write. The system has no external databases; state lives in etcd and in the agent pods.
+
+- Every capability is a Kubernetes object. There is no second registry of truth.
+- Agents run as Deployments. A job runs on the worker of its Agent; the operator submits it to that worker. Deleting an object removes its workload.
+- One controller (the operator) reconciles the objects; one server (the dashboard) exposes the REST API and the console; one binary (`kubeadp-agent`) runs inside every agent pod.
+- Every rule in this document is testable against the running system; section 12 names the tests that prove each group of rules.
+
+### 1.3 Naming
+
+- Resource group `kubeadp.io`, version `v1alpha1`.
+- User-facing text says **Antigravity**, never an abbreviation.
+- An **Agent** is the running unit; an **AgentTemplate** is a reusable base configuration. A **Job** is one unit of work. An **AgentSession** is an interactive session on an orchestrator Agent.
+
+### 1.4 Capitalisation in the console
+
+- **Title Case** for everything that names a thing or an action: page titles, headings, navigation, tabs, buttons, menu entries, table columns, field labels, badges, dialog titles. Articles, conjunctions and prepositions of up to four letters stay lower case (a, an, the, and, or, of, to, in, on, for, with, by, from, per, via), except as the first or last word: "Delete Project", "Add to Team", "Time to Live".
+- **Sentence case** for everything that is read as a sentence: descriptions, help texts, placeholders, tooltips, empty states, notices, errors, questions in dialogs. A full sentence ends with a full stop.
+- **Proper names and abbreviations keep their own spelling**: Kubernetes, GitHub, OpenCode, Claude Code, Antigravity, API, URL, ID, YAML, JSON, CPU, A2A, OIDC, CIDR, MCP.
+- **Objects are written as words**: Agent Template, Cron Job, Agent Session, A2A Policy, Service Account. The spelling of the kind (`CronJob`) appears only in YAML and commands.
+- **Values of the user are shown exactly as stored**: names, namespaces, model ids, paths, labels, branches, commands.
+- The text itself has the right case. Styles never change it (no `uppercase` or `capitalize`). Values of the API such as `self-terminated` or `claude-code` are shown through one shared table of labels ("Self-Terminated", "Claude Code").
+
+### 1.5 Technical language
+
+- The console uses established technical terms, labels, values and tables. It never paraphrases configuration as prose.
+- Help text is at most one short line and states a fact the label does not. No paragraphs, no explanation of how the product works; that belongs into the documentation.
+- Empty states: a title and at most one short line.
+- An agent hosts jobs, sessions or both; the console shows what the agent hosts without a "worker" or "orchestrator" prefix. A page shows only what applies to what the agent hosts.
+
+### 1.6 Lists and navigation
+
+- **Lists instead of cards.** Every resource list page (Jobs, Cron Jobs, Sessions, Agents, Templates, Projects, Teams) uses one shared table component (`ResourceTable`): one row per object, the name links to the detail page, sortable columns, filter, state, age, and icon row actions on the right (deletions use the shared `ConfirmDialog`). A Namespace column is shown only when all namespaces are selected. Filters and sort state persist in URL search parameters. On phones each row becomes a compact two-line entry (name and state, then key values) without horizontal scrolling.
+- **Structure of a form.** Every create and edit form has the same order: first the sections everybody fills in (`FormShell` sections without a `group`), always open, in the order a person decides: what, where, how. Below them the optional sections, closed and in named groups; each title says how many of its values are set. A few rarely used fields of a list entry stand in its Advanced part (`AdvancedPart`); no section is called Advanced. The bar with the button names what is still missing (each name leads to its field) and, once nothing is, what will be created.
+- **Fields.** Every field has a label, its default as placeholder or in the hint, its unit in the control (durations have a number and a unit) and an example where the format is not obvious. What exists in the cluster is chosen from a list, with *Other* for a name that does not exist yet. The display name comes first and the object name follows it until it is changed by hand. A wrong character is reported while typing, a missing value after the first try to save; the message stands at the field and says how to fix it. An optional section with a wrong field opens by itself.
+- **Lists in a form.** Entries stand in a table and are added in a panel below it (`ItemEditorTable`). A form is not sent while an entry is open, so nothing typed is lost.
+- **Dialogs.** A dialog has one task: a title with the verb, one line on what happens, the fields, and a button that repeats the verb. The error of a refused request stands in the dialog and the input stays.
+- **Names.** A job and a session show only their display name (without one, the object name) and their state in lists and headers. Object name, job ID, origin and the rest stand in the overview or the settings.
+- **Filters.** Every filter has the buttons Apply and Clear, always visible; text, dropdowns and switches take effect together with Apply (or Enter) and are kept in the link. Text boxes and dropdowns never end in dots.
+- **Controls.** Dropdowns, multiple choices, suggestions, menus and checkboxes are the components of the console (`Select`, `MultiSelect`, `ChipMultiSelect`, `DropdownMenu`, `Checkbox`) with one style for the open list (`lib/menuStyles.ts`); controls of the browser are not used.
+- **Buttons.** Primary buttons have one colour. A page creates objects with one red button that is only a plus, the first of the actions; its tooltip says `New <Object>`, or `Create` when a menu offers several kinds. Delete (red), Suspend (yellow), Resume (green), Stop, Refresh, Raw and Edit are icon buttons with a tooltip. The run actions of a job are one `Actions` menu. Stop, Kill, Clean and every deletion ask first.
+- **Namespace of a form.** A form starts in the namespace of the filter and does not ask for it; under All Namespaces it asks and starts with the last one that was selected. A missing value reads `<Field> is required.` in every form. Cancel in a changed form asks before the input is lost.
+- **Search.** `Ctrl+K` or the button in the header searches agents, jobs, cron jobs, sessions, templates, projects and teams of all namespaces the caller may list.
+- **Sidebar with collapsible sections.** Navigation is generated from one configuration list (`NAV_SECTIONS` in `Layout.tsx`): Dashboard alone at the top, then **Work** (Jobs, Cron Jobs, Sessions), **Agents** (Agents, Templates, Messaging), **Organisation** (Projects, Teams), and **System** at the bottom (Logs, Configuration). Sections can be collapsed with the choice remembered in `localStorage`; the section containing the open page is always expanded. The collapsed icon rail displays the same groups with dividers and tooltips. Page addresses stay unchanged, and page titles and breadcrumbs match the sidebar labels.
+
+## 2. Objects and how they relate
+
+### 2.1 Agent
+
+An Agent is one AI agent service: a Deployment plus a Service running `kubeadp-agent`. Agents live in user namespaces, not in `kubeadp-system`.
+
+Key spec fields (all validated by the CRD schema and the console):
+
+| Field | Rule |
+|---|---|
+| `engine` | One of `opencode`, `antigravity`, `claude-code`. Selectable only on Agent/AgentTemplate — never per Job, never per session. |
+| `engineTerms` | Optional data-sharing choice of the engine (`dataSharing`, default `false`). Inherited from AgentTemplate; Agent wins. |
+| `role` | `worker` (default) or `orchestrator`; immutable after creation. |
+| `teamRef` | Required. Puts the Agent into a Team (§2.8). |
+| `templateRef` | The template this Agent is an instance of (§2.2). |
+| `projects` | At least one project reference; default `[{name: default}]` (§2.7). |
+| — | Every Agent runs with its own ServiceAccount `kubeadp-agent-<name>`; the account cannot be chosen in the spec. |
+| `workspaceDir` | Absolute path (starts with `/`). |
+| `port` | Server port, default 4096. |
+| `persistence` | PVCs are always created; defaults 1 Gi sessions, 10 Gi workspace. |
+| `suspend`, `standby` | Manual and automatic suspend (§3.1). |
+| `plugins`, `config`/`configRef`, `credentials` | Injection into jobs and sessions; `config` (inline JSON) and `configRef` (ConfigMap) are mutually exclusive. Contexts, skills, MCP servers, instructions and grants belong to the Project, the Job, the Cron Job and the Agent Session (§2.7). |
+| `maxConcurrentJobs` | Job start gate; unlimited when unset. |
+| `quota` | Start-rate quota and provider quota (§6). |
+| `compaction` | Conversation compaction (`auto`, `thresholdTokens`, `keepTokens`, `model`, `instructions`, `beforeRetry`) for every session and job on every engine; fields resolve per field Agent > template > `agentDefaults` > built-in; `beforeRetry` defaults to true (a job is never restarted without compaction unless asked). A job overrides one run with `spec.compaction.beforeRetry`. Engines that cannot apply a field report `CompactionPartlySupported` (`False` naming the unsupported fields). |
+| `share` | Shareable terminal link, page `/s/{token}` (§8). |
+
+Agent status carries: `deploymentName` (`{agent}-server`), `serviceName` (`{agent}`), `url`, `ready`, `suspended`, `idleSince`, `role`, the effective `engine`, `worker` (the daemon's own view: capacity, disk, toolchains, models, quota, projects, instructions), `quota`, `share`, `team` (group, secret name, members), and `hindsightMemory` ( last successful save, items waiting, last error, mirroring the worker's `hindsight_memory`).
+
+Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded`, `MountsVisible`, `StorageBounded` (a volume holds more than it requested, measured hourly), `TemplateValid`, `SandboxReady` (while `False`, new Jobs stay `Queued`), `EngineSetupRequired` (`True` with `SetupRequired`/`SetupBlocked` or `False` with `Ready` when reported by `engine_setup`), `ShareReady`, `QuotaOK`/`QuotaWarning`/`QuotaDenied`, `A2AReady`, `UpdatePending` and `ReconcileError`. A changed pod template of a worker Agent waits while jobs run (`UpdatePending`, at most `spec.updatePolicy.maxWait`, default 60m, inherited from the template); meanwhile new Jobs stay `Queued`, and the annotation `kubeadp.io/update-now` ends the wait. `WorkerReachable` is the single reachability source for the Job and AgentSession controllers.
+
+### 2.2 AgentTemplate
+
+An AgentTemplate is a type of Agent (engine, role and the settings that belong to them); an Agent is an instance of it. A template without a scope is for every Agent of its namespace; `spec.teamRef` or `spec.projectRef` (not both) reserves it for the members of one Team or Project. Engine, role and scope must agree, otherwise the Agent gets `TemplateValid=False` (`TemplateNotFound`, `EngineMismatch`, `RoleMismatch`, `OtherTeam`, `OtherProject`) and its running pod stays unchanged. An Agent without a role takes the one of its template.
+
+Order of values: Agent, template, `KubeadpConfig.spec.agentDefaults`, built-in default. Lists with named entries (credentials, plugins, extraPorts, imagePullSecrets) are combined and the Agent's entry wins; `spec.templateRef.omit` leaves entries of the template out. `config`/`configRef` of the Agent replace the template's completely; blocks such as `podSpec`, `quota` and `persistence` are merged field by field. `status.inherited` lists every inherited value and its source.
+
+### 2.3 Job
+
+A Job is one unit of work, bound one-to-one to a job on the Agent's worker. `spec.agentRef` is required and immutable; a Job that names no Agent fails with reason `AgentRequired`. The operator submits the job to the Agent's worker over its API; the worker's job id appears in `status.jobId`.
+A Job may carry `spec.displayName` (optional human-readable name, at most 128 chars, changeable at any time without restarting the Job). A console or API create that sends a display name and no name lets the server derive the object Name (`<display name as DNS label>-<agent name>`, shortened with a hash suffix past 63 chars); an explicit name is kept as-is.
+
+A Job has no engine of its own — it uses the engine of its Agent.
+
+A Job and a CronJob template name their model (`spec.model`, mandatory). Neither the Agent nor the cluster configuration has a default model. A review or fork of a job keeps the model of that job unless the request names another.
+
+Phases: `Pending`, `Queued`, `Running`, `Completed`, `Failed`. Conditions: `Queued`, `ConfigValid`, `Succeeded`, `Stopped`, `JobLost`, `JobStalled`, `ActionQueued`, `AgentAvailable`, `QuotaDenied`, `WorkerReachable`, `WorkerSyncStale`, `ReconcileError`.
+
+Start options in the spec map one-to-one to worker start options: `project`, `gitRef`, `model`, `effort` (`low`/`medium`/`high`/`max`), `sandbox`, `addDirs` (max 32), `plan`, `printTimeout`, `hindsight`, `proxy`, `fromWorktree`, `fromPatch`, `maxRuntime`, `timeout`, `contexts` (inline files, Git repositories and URLs that become part of the job's worktree or prompt; see `Job.Spec` in `api/v1alpha1/job_types.go`).
+
+Job status also reports the effective Hindsight bank (`hindsightBank`, always the bank of its Project) and the job's own observed `hindsightMemory` (bank, last successful save, waiting items, last error) mirrored from the worker API on every sync.
+
+### 2.4 CronJob
+
+A CronJob creates Jobs on a schedule. `schedule` (cron), `timeZone`, `concurrencyPolicy` (default `Forbid`), `startingDeadlineSeconds`, `maxRetainedJobs` (blocks creation, does not delete; default 10), `suspend`, `jobTemplate`. A manual trigger is the annotation `kubeadp.io/trigger=true` or `POST /trigger`. Generated Jobs are named `{cronjob}-{unix-timestamp}` and labelled `kubeadp.io/cronjob={name}`. A CronJob never deletes Jobs; cleanup is a KubeadpConfig rule (§2.9).
+
+### 2.5 AgentSession
+
+An AgentSession is a supervised interactive session on an **orchestrator** Agent. Rules:
+
+- An Agent hosts jobs, sessions or both (`spec.hosts`, default both). Sessions exist only on Agents that host sessions, jobs run only on Agents that host jobs.
+- `spec.agentRef` is immutable; the session name must not look like a worker job id (8 hex characters are forbidden).
+- A session may carry `spec.displayName` (optional human-readable name, at most 128 chars, changeable at any time without restarting the session). A console or API create that sends a display name and no name lets the server derive the object Name (`<display name as DNS label>-<agent name>`, shortened with a hash suffix past 63 chars and so never a bare 8-hex run id); an explicit name is kept as-is.
+- Sandbox grants require `sandbox: true`; grant paths are absolute and never `/`, `/proc`, `/dev` and never contain `...`.
+- `start`, `stop`, `restart`, log, message and the terminal subresource follow the daemon's session API (see [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §4, §5.4).
+- A session always runs the engine of its Agent.
+- A session names its model (`spec.model`, mandatory).
+- The memory bank of a job or session is always the bank of its Project (`Project.spec.hindsight.bank`, or the Project name when empty). There are no default banks and no overrides. A running job or session keeps its bank until it ends or is retried. Status reports `hindsightBank` and the session's own observed `hindsightMemory` (bank, last successful save, waiting items, last error) mirrored from the sessions API.
+- Sessions never recall Hindsight memory for themselves: a turn's start only records the real user text, and the end of the turn saves that text with the final assistant answer. Saving is on by default once the Project has memory enabled (`turnSync` can switch it off). Jobs, by contrast, still recall at the start (and on retry) and save at the end; see [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §13.
+
+### 2.6 A2APolicy
+
+An A2APolicy is a namespaced set of ordered messaging rules. Each rule has `effect: allow|deny`, `from`/`to` selectors (team, agent, role, principalKind `agent|session|job`, labels, SPIFFE id — at least one field), the actions it covers (`send`, `reply`, `read-task`, `list`, `interrupt`, `jobs:start`, `jobs:control`), an optional CEL `when` expression over request, sender and target, and an optional TTL. Evaluation: deny wins; a request matching no allow is denied. Status: `Ready` condition, `bundleRevision`, `error`.
+
+### 2.7 Project
+
+A Project is a namespaced bundle of shared agent configuration: `displayName`, `description`, `repos`, `contexts`, `skills`, `mcpServers`, `plugins`, `credentials`, `grants`, `instructions`, `externalSecrets`. Every Agent names at least one project (`spec.projects`, required; there is no default, so the Projects must exist before the Agent is created). The controller maintains only the `Valid` condition; the Agent controller takes over the Project's repositories and plugins, and every run of an attached Agent gets the Project's contexts, skills, MCP servers, instructions and grants (a same-named entry of the run wins). Job project resolution: `spec.project` must name a Project attached to the Agent; the repository comes from the Project (`spec.repository`, else the Project's only repository, else the empty repository named after the Project).
+
+### 2.8 Team
+
+A Team is a namespaced record of a group of Agents: `displayName`, `description`, `a2a` (enabled). Agents reference it with `spec.teamRef`. The controller maintains status only (`Ready`, `MembersReady`, `A2AReady`); a finalizer blocks deletion while members exist. Every Agent has its own API token Secret (`<name>-kubeadp`, key `api-token`) read only by the controller, the server and that Agent; there is no shared team Secret. The team is the default messaging domain of the A2A mesh (§7), which authenticates through the server as the central authority.
+
+| Caller | Target | Credential | Allowed Endpoints |
+|---|---|---|---|
+| Controller / kubeadp server | Agent `/api/v1/*` and `/api/v1/a2a/deliver` | That Agent's own `<agent>-kubeadp` `api-token` | All operator routes on that Agent only (`401` for any other Agent's token) |
+| Run (session or job) | kubeadp server `POST /api/v1/namespaces/{ns}/jobs` | Run's pod-bound `kubeadp-mesh` ServiceAccount token | Create jobs in its own namespace, impersonating the run SA (`jobs:start` + `create jobs`; restricted options/contexts checked) |
+| Run (session or job) | kubeadp server `/api/v1/a2a/v1/{directory,messages,read,audit}` | Agent's pod-bound `kubeadp-mesh` token | A2A mesh routes authorized by `A2APolicy` |
+| Run (session or job) | Own Agent HTTP listener (`127.0.0.1`) | None | No route: a run token is not accepted (`401`). Hooks and MCP tools of a run use the Unix delivery socket |
+| User / `kubeadp-cli` | kubeadp server `/api/v1/*` | Kubernetes bearer token or OIDC cookie + CSRF header | Routes authorized by `SubjectAccessReview` |
+| Probes | Agent `/healthz`, `/readyz` | None | Liveness and readiness only |
+
+### 2.9 KubeadpConfig
+
+A cluster-scoped singleton named `cluster`: `systemImage` (image for internal containers), `workerDefaults` (cluster-wide worker settings, lowest stall-policy precedence), `jobDefaults` (effort, sandbox, proxy and memory of Jobs whose own spec and Agent set none), `a2a.audit.enabled` (A2A audit recording, default off), `ttlSecondsAfterFinished` and `maxRetainedJobs` (per-namespace Job cleanup).
+
+## 3. Lifecycle
+
+### 3.1 Agent lifecycle
+
+- Creating an Agent creates a Deployment and a Service; the pod runs `kubeadp-agent worker` (or `orchestrator`). Owner references tie pod resources to the Agent.
+- Changing spec data that the pod consumes rolls the pod; injected ConfigMaps (repo-sync, instructions) are data-owned by the controller.
+- `spec.suspend: true` scales the Deployment to zero; `suspend: false` restores it. `standby.idleTimeout` auto-suspends after idle; any new job auto-resumes. An active web terminal or CLI attach prevents auto-suspend through the heartbeat annotation `kubeadp.io/last-connection-active`.
+- Deleting an Agent removes its access bindings, then its server pod, and only then the rest (finalizer `kubeadp.io/agent`, at most 90 s if the pod does not end). Its volumes go with it, or stay with `persistence.deletionPolicy: Retain`. Its sessions are deleted; a running Job whose Agent stays missing fails with reason `AgentNotFound`.
+
+### 3.2 Job lifecycle
+
+1. `Pending` — controller decisions (quota gate, reachability gate, submission to the worker).
+2. `Queued` — held by the controller until the Agent has capacity (`maxConcurrentJobs`) or its start-rate quota allows the start.
+3. `Running` — the worker runs the engine; `status.startTime` starts any `spec.timeout` clock.
+4. `Completed` or `Failed` — terminal; conditions say how it ended.
+
+Rules that must always hold:
+
+- A non-terminal Job whose worker is unreachable is re-checked with bounded backoff (max 30 s), never dropped.
+- A stalled job (no progress for the stall threshold — default 20 m — and no busy child) is retried with backoff (default 2 retries); after the last retry it fails with reason `JobStalled`. Policy precedence: Job > Agent/template > KubeadpConfig `workerDefaults` > built-in defaults.
+- A Job the worker no longer knows fails with worker status `lost` (condition `JobLost`).
+- Exceeding `spec.timeout` stops the worker job and completes the Job with condition `Stopped`, reason `Timeout`; the worker enforces the same timeout one minute later as a backstop.
+- `kubeadp.io/stop=true` stops a running Job; `kubeadp.io/retry=<nonce>` (with `kubeadp.io/retry-prompt`) retries it.
+- `spec.actionRequests` (append-only, max 100, executed once per id) drive worker actions: retry, kill, interrupt, pause, resume, message, compact, fork, revert, unrevert, commit, discard, review, clean. The controller mirrors results into `status.actions`.
+- Pausing a Job stops the running turn via interrupt (preserving the worktree and conversation), stores `run_meta.paused` and `paused_at`, reports worker status `paused` (non-terminal), frees the parallel slot, pauses stall and timeout clocks, holds messages in the queue until resume, and survives worker restarts. Resuming needs a free slot (same rules as retry) and delivers held messages once in order.
+- Deleting a Job kills and cleans the worker job (finalizer `kubeadp.io/worker-job`); the annotation `kubeadp.io/retain-worker-job: "true"` keeps it. A down worker does not block deletion.
+
+### 3.3 Session lifecycle
+
+- Creating an AgentSession makes the orchestrator start the session; `spec.repo` or `spec.instructions` changes roll the session; deletion stops it.
+- Terminal cockpit: `GET /api/v1/namespaces/{ns}/agentsessions/{name}/terminal` is a WebSocket bridge to the orchestrator (read-only with `get`, read-write with `update`).
+- Session and job state survive a pod restart only with Agent persistence enabled.
+
+## 4. Engines and what each supports
+
+Three engines ship: **Antigravity**, **Claude Code** and **OpenCode**. The worker exposes the same HTTP surface for every engine; what an engine cannot do natively is emulated where possible. A route that an engine does not support answers `501` with `code: unsupported`. The capability table per engine (authoritative in [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §3.5):
+
+| Surface | Antigravity | Claude Code | OpenCode |
+|---|---|---|---|
+| job start/status/list/kill/retry/events/result | native | native | native |
+| workspace ops (diff, commit, files, todo…) | native | native | native |
+| sessions (start/stop/restart/log/message) | emulated | native | emulated |
+| interrupt, pause, fork, compact, revert | emulated | emulated | emulated |
+| A2A message injection (`hook`, `tool_result`, `idle_turn`) | native | native | native |
+| permissions endpoint | unsupported | unsupported | unsupported |
+| native engine login (§8.3) | yes | yes | no (status only) |
+
+The conformance suite (§12) runs the same cases against every engine and must pass for a new engine to be registered.
+
+### 4.1 Engine setup
+
+Agents run headlessly: no session or job may wait silently at an interactive prompt of its engine. Jobs always accept the terms of their engine. A session accepts them with `AgentSession.spec.acceptTerms` (mandatory, default `true`); only a refusal is rendered (`accept_terms: false`), and an Antigravity session with it does not start. When `spec.engineTerms` is set on the Agent or its template, the operator forwards `engine_terms.data_sharing`; when unset, the key is not emitted. Older agent programs that omit `engine_setup` in `GET /api/v1/info` produce no `EngineSetupRequired` condition.
+
+## 5. Workspace and Git sync
+
+- Repository checkouts live under `<workspaceDir>/projects/`; a Project without repositories gets one empty repository `<workspaceDir>/projects/<project>`, created once with an empty initial commit on `main`.
+- A legacy checkout at the old direct path is moved into the projects directory; the old path remains as a compatibility symlink. A context mount that would collide with the projects directory is rejected.
+- A Project's Git contexts are cloned by an init container and kept current by a `repo-sync` sidecar (default period 300 s, minimum 30 s, policy `HotReload`); tokens come from the Git context's `secretRef` and are never on the sandbox allow-list.
+- One credential per Git host: repo-sync gets a per-repository token; the worker gets its own credential set for fetches.
+- A Job's worktree is private to the job; a fork creates a real git worktree at the source HEAD and a finished job record pointing back (`forked_from`).
+
+## 6. Quota
+
+Two independent quota layers exist:
+
+- **Start-rate quota** (per Agent, `spec.quota`): `maxJobStarts` jobs per `windowSeconds` (max 86 400). Denied starts record condition `QuotaDenied`. `status.jobStartHistory` lists recent starts. A namespace admin can override via the `quota-override` route.
+- **Provider quota** (worker-side): the daemon tracks provider usage (five-hour and weekly windows), reports it through `GET /api/v1/quota`, refreshes on demand (rate-limited), and enforces a mode `off|audit|warn|strict` with pacing, reserves and staleness rules (see [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §5a). A snapshot past its window reset is stale: the worker marks it, the operator mirrors it into `status.quota`/`status.worker.quota` and evaluates only the windows that are still running; a stale or unreadable provider quota never starts a Job — `Warn` holds it (starting it by itself when a refresh brings the current period and the quota allows it) and `Strict` refuses the start — and the dashboard and `quota show` display it as stale until a refresh replaces it.
+
+## 7. Messaging between agents
+
+Agents exchange messages over the A2A mesh (full rules in [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §7):
+
+- Identity: every Agent, session and job is a mesh principal with a ServiceAccount; tokens are audience `kubeadp-mesh`, verified offline by every hosting pod against the operator-pushed policy bundle.
+- Authorization: the operator compiles all A2APolicy objects plus built-in team rules into one policy bundle; deny wins, no matching allow is a deny. Members of the same team send, reply and read each other's tasks through the controller-created team policy, but a Team with `spec.a2a.enabled: false` compiles to deny rules that stop those actions regardless of any allow rule.
+- Sending: the `mcp-a2a` tool set inside the agent harness (send_message, reply, get_task, wait_message). Messages are direct (one named recipient), never broadcast. Sends are relayed through the operator at `POST /api/v1/a2a/v1/messages`: the server checks the sending run belongs to the authenticated Agent, resolves the target run, applies policy, stamps the sender, writes audit and hands the message to the receiving Agent's worker over its `a2a.deliver` capability.
+- Delivery: messages queue in the recipient's inbox and are injected at the next safe boundary (hook, tool result, idle turn). Nothing is killed to deliver a message; interrupt escalation is a policy action and is stripped from peer sends.
+- Limits: message text max 8192 bytes, 8 queued messages/8 KiB per recipient, 30 messages per minute per sending run and per receiving run (300 per Agent), hop cap 4, inbox TTL 3600 s.
+- Audit: metadata-only, off by default (`KubeadpConfig.spec.a2a.audit.enabled`), 14-day retention, streamed to the operator, readable at `GET /api/v1/a2a/v1/audit`.
+
+## 8. Identity, login, authorization and sandbox
+
+### 8.1 Caller identity
+
+- REST callers authenticate with a Kubernetes bearer token (TokenReview) or, when `server.auth.oidc` is enabled, an external OIDC id token. The server acts as the caller (impersonation) and checks every route with a SubjectAccessReview.
+- Mesh principals authenticate with their ServiceAccount tokens (audience `kubeadp-mesh`) on the A2A routes only; on `/api/v1` a mesh token is refused, except read-only cross-job worktree reads granted by policy.
+
+### 8.2 Authorization
+
+- Every REST route has exactly one rule in the route authorization table (default deny). A route without a rule is refused. 401 for unauthenticated callers, 403 for callers without permission.
+- The console user sees the full-screen login until the server accepts the caller.
+
+### 8.3 Engine login
+
+- Antigravity and Claude Code support native interactive login through the worker (`/api/v1/auth/*` routes and `kubeadp-cli job auth`); one flow per engine at a time. OpenCode reports auth status only and answers `501 {code:"unsupported"}` for login routes.
+
+### 8.4 Sandbox
+
+- Job and session commands can run sandboxed (`spec.sandbox`, `spec.sandbox: true` for session grants). Backends: the host runtime, gVisor or Kata, detected per node.
+- Sandboxed processes see a reduced filesystem (read-only root, hide paths), a filtered environment (allow-list; operator tokens, Git credentials and root-key-style files are hard-denied) and no network unless granted.
+- The API bearer file and all mesh token material are hidden from sandboxed agents; a grant can re-expose exactly one named path.
+- A run (`AgentSession` or `Job`, including Jobs created from a `CronJob`) with granted `spec.access` receives its own short-lived Kubernetes API token through the daemon: a private per-run directory on a tmpfs (directory `0700`, files `0600`) with `token`, `ca.crt` and a `kubeconfig` using `tokenFile`, mounted read-only into the run with `KUBECONFIG` set. Agents themselves never carry `spec.access` or `status.access`; their `kubeadp-agent-<name>` ServiceAccount is used only for the pod and its A2A identity. The controller issues (audience of the API server, 3600 s) and renews it (at one third of the lifetime left, or at once on a daemon boot change) and revokes it when access is refused, removed or the run ends. The token never appears in logs, conditions, events, API responses or the state database; a daemon without the `access.token` capability receives nothing and the run's `AccessToken` condition reads `False` (`Unsupported`).
+
+### 8.5 Share links
+
+- `spec.share.enabled: true` generates a cryptographic token stored in a Secret `{agent}-share`; the terminal page lives at `/s/{token}` outside the login. Optional `expiresAt` and `allowedIPs`. CLI: `kubeadp-cli agent share/unshare`.
+
+## 9. REST API and CLI
+
+### 9.1 REST API
+
+The server listens on port 2746 (in-cluster `kubeadp-server`). Route groups (details in `internal/server/authz.go`):
+
+- `namespaces`, `jobs` (CRUD + `stop`, `logs`, session, per-action subresources, `quota-override`, inspections: export, diff, files, cat, job-log, report, events, todo, permissions).
+- `cronjobs` (CRUD + suspend, resume, trigger, history), `agenttemplates` (CRUD), `agents` (CRUD + suspend, resume, update-now, share, terminal, quota get/refresh, worker proxy reads and mutations), `agentsessions` (list/create/get/delete + start, stop, restart, log, message, terminal).
+- `projects` (CRUD + repo branches), `teams` (CRUD + member move), `a2apolicies` (CRUD), `serviceaccounts` (list/create/get/delete), `config` (get/put), `schemas/{kind}`.
+- A2A mesh: `GET /api/v1/a2a/v1/directory` (`?watch=1` SSE), `POST /api/v1/a2a/v1/messages` (mesh token only; server-side relay that checks the run, applies policy, stamps the sender, writes audit and delivers to the receiving Agent), `POST /api/v1/a2a/v1/audit` (mesh token only), `GET /api/v1/a2a/v1/audit` (user read), `GET /api/v1/a2a/v1/policy` (bundle pull, deprecated).
+- Writing Agents and Agent Templates: `POST` creates from a manifest (`metadata.name`, `spec`), `PUT` replaces the spec with the one of a manifest (YAML editor), `PATCH` changes only the fields it names (`{"generation": n, "spec": <JSON merge patch>}`, 409 when the object has a newer generation). A field the API does not know is refused with 400, never dropped. The forms of the console use `PATCH`, so a field a form does not show is never changed by saving it.
+- `/api/v1/info` and `/api/v1/features` are authenticated but need no RBAC rule; `/metrics` is auth-gated.
+
+### 9.2 kubeadp-cli
+
+One binary, two planes:
+
+- **Cluster plane** (talks to the operator): `get`, `describe`, `list` (agents, jobs, templates, sessions, projects, teams, cronjobs; `-o table|wide|yaml|json|name`; `--all-namespaces` except projects/teams; `--watch`), `config` (contexts), `auth` (login), plus one group per object (`agent`, `cronjob`, `session`, `team`, `template`), `a2a` (directory, policies, audit), `job` (start, status, stop, logs, wait, result, review, commit, files, cat, discard, export, interrupt, pause, retry, kill, clean, diff, watch, tail), `quota`, `worker`. Global flags: `--server`, `--token`, `--namespace`, `--agent`.
+- **Worker plane** (talks to the agent's own API, locally or through the operator with `--agent`): `init`, `start`, `status`, `log`, `tail`, `diff`, `list`, `projects`, `info`, `models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`, `review`, `commit`, `files`, `cat`, `fetch`, `discard`, `export`, `auth`, `watch`, `interrupt`, `pause`, `message`, `fork`, `compact`, `revert`, `todo`. The server renders the same output as the local CLI, byte-identical.
+
+## 10. Console page by page
+
+The console covers every object (§1.1). Pages:
+
+| Page | Content |
+|---|---|
+| Login | Full-screen login until the server accepts the caller (§8.2). |
+| Dashboard | Namespace overview: agents, jobs, sessions at a glance. |
+| Agents (list/create/detail/edit) | Agent table; create/edit forms that offer only the templates that fit; detail with tabs for worker status, conditions, quota history, jobs, share link, terminal. |
+| Agent Templates | List/create/detail/edit, with who can use the template. |
+| Jobs (list/create/detail) | Job table with phase, worker job id, age; create with project, engine-agnostic options, contexts; detail with log (data/control planes), diff, files, results, the Actions menu (message, retry, fork…), events. |
+| CronJobs | Table with schedule, suspend, last/next run; create/edit; trigger, suspend/resume, history. |
+| Sessions | Session table with state, project, engine, agent, age and start, stop, restart, delete per row; create; detail with terminal (read-only/read-write), log, messages. |
+| Projects | Project list/create/detail/edit: display name, repos, contexts, skills, MCP servers, plugins, credentials, instructions, sandbox grants, external secrets. |
+| Teams | Team list/create/detail/edit: members with readiness and A2A settings; member move. |
+| Messaging | Access policies for traffic between agents, sessions and jobs: the rule table (with the fixed default deny row), the principal directory, the audit log, Test Access and the rule form. |
+| Logs | Control-plane logs for this release. Sources: the Controller, Server and Tracker of this release, and the agents of the namespace (all together or one). One read-only terminal screen for the selected sources (several at once): one log in a single time order across all sources (unstructured lines stay with the entry that started them; reconnecting a stream never shows a line twice), in-screen search, Follow (keeps the screen at the end of the log; switching it off or scrolling up freezes the screen: new lines are counted beside *Paused* and shown when following resumes), Max Lines (200 to 5000, default 1000: loaded per source, kept per level so debug lines never push out warnings, and shown), Clear Screen, Copy and Download of the shown lines (a message is shortened to 1000 characters on the screen only), and Job and Session links in the text. Filters kept in the link and combined with AND: Source (multi-select), Level (minimum, default Info), Object, Job, Session, Time Range, Text (plain or regular expression) and Field (key=value); active filters show as removable chips and a counter shows the shown of the loaded lines. A Previous Container toggle appears for a single selected pod that has restarted. The entry is shown only to callers that may read at least one source; the release pods stay for administrators. |
+| Config | KubeadpConfig view/edit (cluster singleton). |
+| Roles | Native Kubernetes Role and ClusterRole objects: list with a scope filter and a *System Roles* toggle; detail showing the rules, who uses the role, and the raw object; create/edit forms with the shared rule editor and the *Available for Access* switch. |
+| Service Accounts | List/create/delete service accounts for agents. |
+| Share Terminal | Standalone terminal page for share links (no login). |
+
+Form coverage is machine-checked (§12): every CRD field must have a control, be on the list of fields that are not user-configurable, or be on the list of known gaps. A new field that is on none of them fails the coverage test. The known gaps (`ui/src/forms/COVERAGE.md`) are the actions of a job, which the Actions menu starts, and a few fields that are edited in the raw view.
+
+Wherever the console displays an engine name (`Claude Code`, `Antigravity`, `OpenCode`), it uses `EngineLabel` (or `EngineLogo` inside select/multi-select options) with single-color `1em` `currentColor` marks from `ui/src/assets/engines/paths.ts`. A model is chosen from a dropdown of the models its Agent knows (`ModelPicker`, with `Other` for a name).
+
+## 11. Installation, upgrade, release
+
+### 11.1 Installation
+
+- Prerequisites: Kubernetes 1.28+, containerd with cgroups v2, Helm 3.12+; a default StorageClass for PVCs.
+- Install with one Helm release: `helm upgrade --install kubeadp ./charts/kubeadp -n kubeadp-system --create-namespace --skip-crds -f values.yaml`, then `kubectl apply --server-side -f charts/kubeadp/crds/`. Helm does not upgrade CRDs — they are always applied manually.
+- Key values: `controller.image.tag`, `server.enabled` + `server.image.tag` + `server.auth.enabled` (+ OIDC), `rbac.examples.enabled` (viewer/operator/admin ClusterRoles), `agent.image` (kubeadp-agent, pinned by digest in released charts).
+- Provider credentials are referenced with `secretKeyRef` — never inline in CRDs.
+
+### 11.2 Upgrade
+
+- `helm list` → read the release notes of the target version (breaking changes!) → `helm upgrade` → apply CRDs manually → verify pods.
+
+### 11.3 Release
+
+- Calendar versioning `YYYY.M.N`, computed by CI on push to `main`: git tag = image tag = chart version = chart appVersion = Go and kubeadp-cli binary version. PR builds get throwaway tags only.
+- The kubeadp-agent image is versioned separately (`YYYY.MM.X`) and released versions are pinned by digest in the chart and in the controller's fallback image.
+- Every GitHub Release carries all artifacts as files: operator image and agent image (multi-arch OCI archives), Helm chart, `kubeadp-cli` for linux/amd64 and linux/arm64, `SHA256SUMS` over all of them. It is published only when none is missing.
+
+## 12. Tests that prove the rules
+
+| Rule group | Test |
+|---|---|
+| CRD validation, defaults, immutability, status | `make test` unit + `internal/controller` integration tests (`make integration-test`, envtest) |
+| Operator behavior end to end (agents, jobs, actions, sessions, teams, projects, A2A, REST table, resilience, engine parity) | `tests/stress/run.sh` — production-safe, namespace `kubeadp-stress`, mock LLM, report.json + JUnit |
+| Console coverage (pages, forms, states, terminals, theme, accessibility, screenshots) | `tests/ui` (Playwright), desktop + mobile, light + dark, baselines committed |
+| REST route authorization (default deny, per-route verbs) | stress suite route table cases against every role level |
+| Engine parity (same endpoint answers for every engine) | agent conformance suite `tests/conformance.rs` + stress engine matrix |
+| Agent program rules | [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §12 (cargo gates, integration tests, black-box harnesses, image smoke) |
+| Form ↔ CRD field coverage | `ui/src/forms/coverage.ts` against the CRD schemas |
+| System surface inventory | `tests/system/matrix_gen.py` (every REST/CLI surface) |
+
+A release is called done only when the stress suite and the UI suite pass against the deployed release; a failing case blocks closing the release. No case is skipped without a named, open issue in the skip reason.
+
+## 13. Task-tracker bridge
+
+- Subcommand `kubeadp tracker-bridge` (package `internal/tracker`) connects an external task tracker (currently Vikunja REST API v1) to kubeadp Jobs without keeping state of its own.
+- Config YAML is strictly decoded and validated at startup; tokens and webhook secret come from files and are never logged.
+- Link annotations on Jobs: `kubeadp.io/tracker-task`, `kubeadp.io/tracker-url` (exposed on `JobResponse` and rendered in the console only for `http`/`https` URLs), and `kubeadp.io/tracker-reported`.
+- Assignment events (`task.assignee.created`) from `allowedAuthors` (and never from configured bot users) create one Job per `(task, agent)` with a deterministic DNS-safe name and plain-text framed description.
+- Comment events (`task.comment.created`) from `allowedAuthors` append a single `message` (while running) or `retry` (when finished) entry to `spec.actionRequests` keyed by the comment ID. When `spec.actionRequests` already holds 100 entries, the bridge posts one notice comment and returns `200`.
+- Write-back watches linked Jobs, sets the label first (idempotent; `403` on labels is logged once without blocking the comment), then posts one comment (final report truncated to 4 KiB) on `Running`, `Completed`, `Failed`, and `Stalled`, and finally merge-patches only `kubeadp.io/tracker-reported`. A `404` from the tracker records the state and stops write-back. It never closes tasks.
+- HTML descriptions and comments are converted to plain text using the `golang.org/x/net/html` tokenizer (dropping `script`/`style` content, keeping block line breaks, nested lists, code blocks, and literal `a < b`).
+- Health checks live on the controller-runtime manager (`healthz.Ping` for `/healthz`, cache sync for `/readyz`). The webhook server runs as a `manager.Server` runnable that waits for cache sync before serving, with `WriteTimeout` derived strictly above `--http-timeout`.
+- Webhook limits: HMAC-SHA256 verification (`X-Vikunja-Signature`, `401` on bad signature), `204` on unknown events, max 1 MiB body, timeouts on all requests, and no redirects to other hosts.
+- Chart (`tracker.enabled`, default `false`) deploys a single-replica Deployment (`replicas: 1`, `strategy: Recreate`, controller image, `checksum/config` annotation, directory config mount), Service, ConfigMap, ServiceAccount, and one namespaced Role/RoleBinding per configured namespace with only `get`, `list`, `watch`, `create`, `update`, and `patch` on `jobs.kubeadp.io`.
+
+## 14. Agent daemon logging
+
+- The `kubeadp-agent` daemon processes (`worker`, `orchestrator`, `repo-sync`) emit structured JSON lines to stderr via `tracing` with fields `time` (RFC 3339 UTC), `level`, `component`, optional `job` or `session`, `message`, and additional flattened fields. Command-line tools keep plain output.
+- Minimum log level is controlled by `KUBEADP_LOG_LEVEL` (default `info`, falling back to `RUST_LOG`).
+- Engine events, prompts, answers, tool input/output, A2A text, and terminal output are never written to the daemon log. Error texts are truncated to a single redacted reason line. Job and session lifecycle events are logged with their identifier.
+- The legacy agent control-plane log endpoint (`GET /api/v1/logs` on the daemon, `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/logs` on the server) is removed. The console Agent Logs tab and Logs page read the pod log directly and render it in the shared read-only terminal screen, with the filters kept in the page link.

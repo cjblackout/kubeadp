@@ -19,7 +19,6 @@ from truth import job_worker
 
 USAGE = "j9_usage"
 NOOP = "noop"
-ENGINE = "opencode"
 
 # The scripted usage the model reports for j9_usage (input+output = ledger).
 J9_USAGE_IN = 2048
@@ -51,9 +50,8 @@ def _agent_path(ctx, name: str) -> str:
     return "/api/v1/namespaces/%s/agents/%s" % (ctx.env.namespace, name)
 
 
-def _provider_spec(enforcement: str, tokens: int) -> dict:
-    return {"engine": ENGINE,
-            "quota": {"provider": {"enforcement": enforcement,
+def _provider_spec(engine: str, enforcement: str, tokens: int) -> dict:
+    return {"engine": engine, "quota": {"provider": {"enforcement": enforcement,
                                     "budgets": {"fiveHour": {"tokens": tokens}}}}}
 
 
@@ -62,8 +60,8 @@ def _provider_spec(enforcement: str, tokens: int) -> dict:
 # ---------------------------------------------------------------------------
 def run_usage_reported(ctx, engine):
     ns = ctx.env.namespace
-    agent = ctx.env.cluster.create_agent("j9-plain", ns, {"engine": ENGINE})
-    job = ctx.env.create_job(ctx.case.case_id, ENGINE, USAGE, "scenario:%s" % USAGE, agent="j9-plain")
+    agent = ctx.env.cluster.create_agent("j9-plain-" + engine, ns, {"engine": engine})
+    job = ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent="j9-plain-" + engine)
     name = job["metadata"]["name"]
     crd = _fresh(ctx, name)
     ctx.assert_eq("job.phase", crd.get("status", {}).get("phase"), "Completed")
@@ -79,14 +77,14 @@ def run_usage_reported(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_strict_deny(ctx, engine):
     ns = ctx.env.namespace
-    agent_name = "j9-strict"
+    agent_name = "j9-strict-" + engine
     # Budget 2000 < the 2304 the first job's model reports.
-    ctx.env.cluster.create_agent(agent_name, ns, _provider_spec("Strict", 2000))
-    first = ctx.env.create_job(ctx.case.case_id, ENGINE, USAGE, "scenario:%s" % USAGE, agent=agent_name)
+    ctx.env.cluster.create_agent(agent_name, ns, _provider_spec(engine, "Strict", 2000))
+    first = ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
     # The second job is admitted against the ledger (2304) and denied.
-    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name)
+    second = ctx.env.create_job(ctx.case.case_id, engine, NOOP, "scenario:%s" % NOOP, agent=agent_name)
     crd = _fresh(ctx, second["metadata"]["name"])
     status = crd.get("status", {})
     ctx.assert_eq("second.phase", status.get("phase"), "Failed")
@@ -100,13 +98,13 @@ def run_strict_deny(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_strict_allow(ctx, engine):
     ns = ctx.env.namespace
-    agent_name = "j9-strict-ok"
+    agent_name = "j9-strict-ok-" + engine
     # Budget 100000 >> the 2304 the first job's model reports.
-    ctx.env.cluster.create_agent(agent_name, ns, _provider_spec("Strict", 100000))
-    first = ctx.env.create_job(ctx.case.case_id, ENGINE, USAGE, "scenario:%s" % USAGE, agent=agent_name)
+    ctx.env.cluster.create_agent(agent_name, ns, _provider_spec(engine, "Strict", 100000))
+    first = ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
-    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name)
+    second = ctx.env.create_job(ctx.case.case_id, engine, NOOP, "scenario:%s" % NOOP, agent=agent_name)
     crd = _fresh(ctx, second["metadata"]["name"])
     status = crd.get("status", {})
     ctx.assert_eq("second.phase", status.get("phase"), "Completed")
@@ -122,13 +120,13 @@ def run_strict_allow(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_warn_hold_override(ctx, engine):
     ns = ctx.env.namespace
-    agent_name = "j9-warn"
-    ctx.env.cluster.create_agent(agent_name, ns, _provider_spec("Warn", 2000))
-    first = ctx.env.create_job(ctx.case.case_id, ENGINE, USAGE, "scenario:%s" % USAGE, agent=agent_name)
+    agent_name = "j9-warn-" + engine
+    ctx.env.cluster.create_agent(agent_name, ns, _provider_spec(engine, "Warn", 2000))
+    first = ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
     # a held job never finishes on its own: do not wait for a terminal phase
-    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name,
+    second = ctx.env.create_job(ctx.case.case_id, engine, NOOP, "scenario:%s" % NOOP, agent=agent_name,
                                 wait_terminal=False)
     name = second["metadata"]["name"]
     crd = _fresh(ctx, name)
@@ -148,12 +146,12 @@ def run_warn_hold_override(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_audit_runs_stamps(ctx, engine):
     ns = ctx.env.namespace
-    agent_name = "j9-audit"
-    ctx.env.cluster.create_agent(agent_name, ns, _provider_spec("Audit", 2000))
-    first = ctx.env.create_job(ctx.case.case_id, ENGINE, USAGE, "scenario:%s" % USAGE, agent=agent_name)
+    agent_name = "j9-audit-" + engine
+    ctx.env.cluster.create_agent(agent_name, ns, _provider_spec(engine, "Audit", 2000))
+    first = ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
-    second = ctx.env.create_job(ctx.case.case_id, ENGINE, NOOP, "scenario:%s" % NOOP, agent=agent_name)
+    second = ctx.env.create_job(ctx.case.case_id, engine, NOOP, "scenario:%s" % NOOP, agent=agent_name)
     crd = _fresh(ctx, second["metadata"]["name"])
     status = crd.get("status", {})
     ctx.assert_eq("second.phase", status.get("phase"), "Completed")
@@ -168,8 +166,8 @@ def run_worker_quota_ledger(ctx, engine):
     ns = ctx.env.namespace
     agent_name = "j9-ledger-%s" % engine
     # Budget 2304 == the usage the first job's model reports -> 100% used.
-    ctx.env.cluster.create_agent(agent_name, ns, _provider_spec("Strict", J9_LEDGER))
-    first = ctx.env.create_job(ctx.case.case_id, ENGINE, USAGE, "scenario:%s" % USAGE, agent=agent_name)
+    ctx.env.cluster.create_agent(agent_name, ns, _provider_spec(engine, "Strict", J9_LEDGER))
+    first = ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
     code, body = ctx.env.rest.get_json(_agent_path(ctx, agent_name) + "/worker/quota")
@@ -177,7 +175,7 @@ def run_worker_quota_ledger(ctx, engine):
     snaps = (body or {}).get("snapshots") or []
     snap = snaps[0] if snaps else {}
     ctx.assert_eq("snap.source", snap.get("source"), "ledger")
-    ctx.assert_eq("snap.engine", snap.get("engine"), ENGINE)
+    ctx.assert_eq("snap.engine", snap.get("engine"), engine)
     wins = snap.get("windows") or []
     five = next((w for w in wins if (w or {}).get("name") == "five_hour"), {})
     ctx.assert_eq("five.used", five.get("used_percent"), 100.0)

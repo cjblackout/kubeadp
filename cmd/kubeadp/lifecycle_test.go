@@ -48,7 +48,7 @@ func makeCRD(name string, withTeamRef bool) *apiextensionsv1.CustomResourceDefin
 func TestRunPreflight_FreshInstall(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(preflightScheme).Build()
 	var buf bytes.Buffer
-	if err := runPreflight(context.Background(), c, &buf); err != nil {
+	if err := runPreflight(context.Background(), c, testInitLogger(&buf, "preflight")); err != nil {
 		t.Fatalf("expected fresh install to pass, got: %v", err)
 	}
 	if !strings.Contains(buf.String(), "fresh install") {
@@ -62,7 +62,7 @@ func TestRunPreflight_MissingAndOutdatedCRDs(t *testing.T) {
 		WithObjects(makeCRD("agents.kubeadp.io", false)).
 		Build()
 	var buf bytes.Buffer
-	err := runPreflight(context.Background(), c, &buf)
+	err := runPreflight(context.Background(), c, testInitLogger(&buf, "preflight"))
 	if err == nil {
 		t.Fatal("expected preflight to fail on missing/outdated CRDs")
 	}
@@ -101,7 +101,7 @@ func TestRunPreflight_AgentTeamRefChecks(t *testing.T) {
 
 	c := fake.NewClientBuilder().WithScheme(preflightScheme).WithObjects(objs...).Build()
 	var buf bytes.Buffer
-	err := runPreflight(context.Background(), c, &buf)
+	err := runPreflight(context.Background(), c, testInitLogger(&buf, "preflight"))
 	if err == nil {
 		t.Fatal("expected preflight to fail for invalid Agents")
 	}
@@ -135,7 +135,7 @@ func TestRunPreflight_AllValid(t *testing.T) {
 
 	c := fake.NewClientBuilder().WithScheme(preflightScheme).WithObjects(objs...).Build()
 	var buf bytes.Buffer
-	if err := runPreflight(context.Background(), c, &buf); err != nil {
+	if err := runPreflight(context.Background(), c, testInitLogger(&buf, "preflight")); err != nil {
 		t.Fatalf("expected preflight to pass, got: %v", err)
 	}
 }
@@ -151,7 +151,7 @@ func TestRunPreDelete_IdempotentAndPreservesNonKubeadp(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(predeleteScheme).WithObjects(job).Build()
 
 	var buf bytes.Buffer
-	if err := runPreDelete(context.Background(), c, &buf); err != nil {
+	if err := runPreDelete(context.Background(), c, testInitLogger(&buf, "pre-delete")); err != nil {
 		t.Fatalf("first runPreDelete failed: %v", err)
 	}
 
@@ -164,7 +164,7 @@ func TestRunPreDelete_IdempotentAndPreservesNonKubeadp(t *testing.T) {
 	}
 
 	buf.Reset()
-	if err := runPreDelete(context.Background(), c, &buf); err != nil {
+	if err := runPreDelete(context.Background(), c, testInitLogger(&buf, "pre-delete")); err != nil {
 		t.Fatalf("second (idempotent) runPreDelete failed: %v", err)
 	}
 	if !strings.Contains(buf.String(), "nothing to do") {

@@ -37,7 +37,6 @@ metadata:
   name: lc-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: default
 EOF
 
 if helm upgrade "${RELEASE}" "${CHART_DIR}" -n "${NS}" --wait --timeout 120s; then
@@ -53,14 +52,20 @@ metadata:
   name: lc-team
 ---
 apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: lc-project
+---
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: lc-agent
 spec:
   teamRef:
     name: lc-team
+  projects:
+    - name: lc-project
   workspaceDir: /workspace
-  serviceAccountName: default
 EOF
 helm upgrade "${RELEASE}" "${CHART_DIR}" -n "${NS}" --wait --timeout 180s
 
@@ -75,7 +80,9 @@ metadata:
 spec:
   agentRef:
     name: lc-agent
-  prompt: "lifecycle test"
+  project: lc-project
+  model: mock/mock-model
+  description: "lifecycle test"
 EOF
 helm uninstall "${RELEASE}" -n "${NS}" --wait --timeout 180s
 

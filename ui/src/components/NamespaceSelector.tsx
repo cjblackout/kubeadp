@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useDropdownPosition } from '../hooks/useDropdownPosition';
+import { menuClass } from '../lib/menuStyles';
 
 interface NamespaceSelectorProps {
   value: string;
@@ -101,9 +102,9 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
             ref={menuRef}
             style={dropdownStyle}
             data-portal="true"
-            className="bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg shadow-lg py-1 animate-fade-in overflow-hidden"
+            className={`${menuClass} py-1`}
           >
-            <div className="px-3 py-1.5 text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">
+            <div className="px-3 py-1.5 text-[10px] font-display font-medium text-stone-400">
               Namespace
             </div>
             <div className="px-2 pb-1.5">
@@ -112,8 +113,8 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search namespaces..."
-                className="w-full px-2.5 py-1.5 text-sm border border-stone-200 dark:border-stone-600 rounded-md bg-stone-50 dark:bg-stone-900 text-stone-700 dark:text-stone-200 placeholder-stone-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-100"
+                placeholder="Search namespaces"
+                className="w-full px-2.5 py-1.5 text-sm border border-stone-200 rounded-md bg-stone-50 text-stone-700 placeholder-stone-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-100"
               />
             </div>
             <div className="overflow-y-auto" style={{ maxHeight: Math.min(224, maxListHeight) }}>
@@ -123,7 +124,7 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
                   className={`w-full text-left px-3 py-2 text-sm flex items-center gap-2 transition-colors ${
                     isAll
                       ? 'text-primary-700 dark:text-primary-300 bg-primary-50/60 dark:bg-primary-900/30'
-                      : 'text-stone-600 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-700/60'
+                      : 'text-stone-600 hover:bg-stone-50'
                   }`}
                 >
                   <svg className={`w-3.5 h-3.5 shrink-0 ${isAll ? 'text-primary-500' : 'text-transparent'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -133,7 +134,7 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
                 </button>
               )}
               {(showAllNamespaces && filteredNamespaces.length > 0) && (
-                <div className="mx-3 my-1 border-t border-stone-100 dark:border-stone-700" />
+                <div className="mx-3 my-1 border-t border-stone-100" />
               )}
               {filteredNamespaces.map((ns) => {
                 const selected = value === ns;
@@ -144,7 +145,7 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
                     className={`w-full text-left px-3 py-2 text-sm flex items-center gap-2 transition-colors ${
                       selected
                         ? 'text-primary-700 dark:text-primary-300 bg-primary-50/60 dark:bg-primary-900/30'
-                        : 'text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-700/60'
+                        : 'text-stone-700 hover:bg-stone-50'
                     }`}
                   >
                     <svg className={`w-3.5 h-3.5 shrink-0 ${selected ? 'text-primary-500' : 'text-transparent'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">

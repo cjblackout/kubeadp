@@ -26,10 +26,6 @@ pub enum PolicyRole {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GrantsConfig {
-    /// Grants read-only access to the Kubernetes ServiceAccount token directory.
-    #[serde(default)]
-    pub serviceaccount: bool,
-
     /// Absolute paths granted read-only. Entries may be directories (the grant
     /// covers their contents recursively) or single regular files. Must not be
     /// `/`, under `/proc` or `/dev`, contain `..`, or be empty.
@@ -49,25 +45,18 @@ pub struct GrantsConfig {
     pub env: Vec<String>,
 }
 
-/// Describes how one agent's A2A delivery socket becomes a harness mount for
-/// a given policy (SPEC §6.9): the backend-specific mount/grant inputs the
-/// a2a launcher derives from [`SandboxPolicy::delivery_socket_mount`]. Kept
-/// path-only (no `core::a2a` types) because the sandbox library compiles
-/// without the `a2a` feature.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeliverySocketMount {
-    /// The per-agent socket path the host bound before the fork (the OUTER
-    /// path, in the pod filesystem).
-    pub host_sock: PathBuf,
-    /// The in-sandbox path gVisor bind-mounts `host_sock` onto (under the
-    /// private tmp, next to the relay socket); exported as
-    /// `KUBEADP_A2A_LOCAL_SOCKET` for the gVisor backend.
-    pub gvisor_target: PathBuf,
-    /// The paths kata / runc-Landlock grant for the socket's resolution
-    /// (directory traversal only; pathname connect is not Landlock-restricted
-    /// below ABI 9). The launcher adds these to the Landlock domain.
-    pub landlock_paths: Vec<PathBuf>,
+/// Read-only bind mount from a private host `source` onto `dest` inside the
+/// sandbox namespace (used for per-run `mountPath` credentials).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoBind {
+    pub source: PathBuf,
+    pub dest: PathBuf,
 }
+
+/// The folder of the image for credentials of a run. A run with such a
+/// credential gets a private, empty one, so the mount points of its credentials
+/// never appear in the file system that the runs share.
+pub const RUN_CREDENTIALS_DIR: &str = "/etc/kubeadp-run";
 
 /// Sandbox policy matching CONTRACT v1:
 /// Unknown policy keys are an error (`deny_unknown_fields`).
@@ -87,6 +76,8 @@ pub struct SandboxPolicy {
     #[serde(default)]
     pub ro: Vec<PathBuf>,
     #[serde(default)]
+    pub ro_binds: Vec<RoBind>,
+    #[serde(default)]
     pub shared_rw: Vec<PathBuf>,
     #[serde(default)]
     pub hide: Vec<PathBuf>,
@@ -104,6 +95,10 @@ pub struct SandboxPolicy {
     /// runc-Landlock children unshare user+network namespaces).
     #[serde(default = "default_net")]
     pub net: String,
+    /// The program is an `opencode serve` the worker started itself (to compact
+    /// a job): it gets the password the worker talks to it with. A job never does.
+    #[serde(default)]
+    pub serve_password: bool,
 }
 
 fn default_tmp() -> String {
@@ -130,6 +125,23 @@ fn default_env_allow() -> Vec<String> {
         "KUBEADP_A2A_INBOX_URL".to_string(),
         "KUBEADP_A2A_ECHO".to_string(),
         "KUBEADP_SELF_AGENT_ID".to_string(),
+        // The worker resolves the git identity (author and committer name and
+        // e-mail) itself, outside the sandbox, and hands only these values to
+        // the sandboxed commit command. They are plain identifiers, never the
+        // GIT_CONFIG_* set (which can carry tokens and is not allow-listed).
+        "GIT_AUTHOR_NAME".to_string(),
+        "GIT_AUTHOR_EMAIL".to_string(),
+        "GIT_COMMITTER_NAME".to_string(),
+        "GIT_COMMITTER_EMAIL".to_string(),
+        // The operator server CA file, injected by the controller; the run's
+        // CLI trusts the operator TLS certificate over it. The file itself is
+        // readable in the sandbox because /etc is mounted read-only by default.
+        "KUBEADP_SERVER_CA_FILE".to_string(),
+        // The compaction settings the engine launch sets: plain numbers and
+        // flags, which only take effect when they reach the engine.
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(),
+        "DISABLE_AUTO_COMPACT".to_string(),
+        "AGY_CLI_AUTO_COMPACT_OVERRIDE".to_string(),
     ]
 }
 
@@ -229,12 +241,14 @@ impl Default for SandboxPolicy {
                 PathBuf::from("/etc"),
                 PathBuf::from("/opt/tools"),
             ],
+            ro_binds: Vec::new(),
             shared_rw: default_shared_rw(),
             hide: default_hide(),
             tmp: default_tmp(),
             secret: None,
             env_allow: default_env_allow(),
             net: default_net(),
+            serve_password: false,
         }
     }
 }
@@ -291,12 +305,65 @@ impl SandboxPolicy {
         }
     }
 
+    /// Builds the policy for ONE worker-side git command in a place a run can
+    /// write (a job worktree, a session workdir) after the run's own policy is
+    /// gone or the command is a worker-side probe of such a place: the
+    /// worktree and its git dir are readable, nothing else is writable, there
+    /// is no private tmp, the environment carries nothing but `PATH`, and the
+    /// network is relay-only (the caller falls back to the network of the pod
+    /// where the node allows no namespaces). A filter, fsmonitor or hook a run planted in
+    /// the repository's config can then execute -- if at all -- only inside
+    /// this sandbox (no credentials, no network, no writes), never at worker
+    /// privilege.
+    ///
+    /// `dir` is the worktree (or checkout) the command runs in. `own` is its
+    /// private repository and its admin entry there, as
+    /// `core::git::own_worktree_entry` verified them: never a path read from
+    /// a file a run can write, because every grant uncovers its target even
+    /// below a hidden directory. Without `own` a linked worktree fails with
+    /// "not a git repository"; a checkout with its own `.git` directory is
+    /// covered by `dir`. The jobs root and the sessions root are hidden, so
+    /// the command sees no other run.
+    pub fn for_one_command(
+        config: &crate::core::config::Config,
+        dir: &Path,
+        own: Option<&(PathBuf, PathBuf)>,
+    ) -> Self {
+        let mut policy = SandboxPolicy {
+            agent_id: Some("one-command".to_string()),
+            tmp: String::new(),
+            env_allow: vec!["PATH".to_string()],
+            net: "relay".to_string(),
+            ..Default::default()
+        };
+        policy.rw.clear();
+        policy.shared_rw.clear();
+        let mut readable = vec![dir.to_path_buf()];
+        if let Some((repo, entry)) = own {
+            let (rw, ro) = crate::core::runner::project_repo_grants(repo, entry);
+            readable.extend(rw);
+            policy.ro.extend(ro);
+        }
+        policy.ro.extend(readable);
+        policy
+            .with_hidden_path(Some(&config.workspace_root.join(&config.jobs_dir_name)))
+            .with_hidden_path(Some(
+                &config
+                    .workspace_root
+                    .join(crate::core::config::SESSIONS_DIR_NAME),
+            ))
+            .hide_agent_credentials()
+    }
+}
+
+impl SandboxPolicy {
     /// Validates the policy and its grants.
     /// Fails closed (returns Err) if:
     /// - `net` is not one of the accepted values (`host`, `shared`, `relay`).
     /// - `role` is `Worker` but `grants` is set (worker jobs can never have grants).
     /// - Any grant path is non-absolute, empty, root `/`, `/proc`, `/dev`, or contains traversal `..`.
     /// - Any grant env name is invalid.
+    /// - The secret destination is empty, absolute, contains traversal `..`, or contains a NUL byte.
     pub fn validate(&self) -> Result<(), String> {
         validate_net(&self.net)?;
         if self.role == PolicyRole::Worker && self.grants.is_some() {
@@ -311,6 +378,27 @@ impl SandboxPolicy {
             }
             for env in &g.env {
                 validate_policy_grant_env_name(env)?;
+            }
+        }
+        if let Some(ref sec) = self.secret {
+            validate_policy_secret_dest(&sec.dest)?;
+        }
+        for bind in &self.ro_binds {
+            for (label, p) in [("source", &bind.source), ("dest", &bind.dest)] {
+                if !p.is_absolute() {
+                    return Err(format!("ro_binds.{label} {:?} must be absolute", p));
+                }
+                if p.components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return Err(format!(
+                        "ro_binds.{label} {:?} must not contain parent traversal",
+                        p
+                    ));
+                }
+                if p.as_os_str().to_string_lossy().contains('\0') {
+                    return Err(format!("ro_binds.{label} {:?} must not contain NUL", p));
+                }
             }
         }
         Ok(())
@@ -351,9 +439,16 @@ impl SandboxPolicy {
     pub fn write_policy_file(policy: &SandboxPolicy, path: &Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(policy)
             .map_err(|e| format!("failed to serialize sandbox policy: {e}"))?;
-        std::fs::write(path, json)
-            .map_err(|e| format!("failed to write sandbox policy '{}': {e}", path.display()))?;
-        Ok(())
+        // Replaced as a whole and readable for the agent only: a policy names
+        // every path a run may use.
+        let write = || -> std::io::Result<()> {
+            let dir = path.parent().unwrap_or(Path::new("."));
+            let mut file = tempfile::NamedTempFile::new_in(dir)?;
+            std::io::Write::write_all(&mut file, json.as_bytes())?;
+            file.persist(path)?;
+            Ok(())
+        };
+        write().map_err(|e| format!("failed to write sandbox policy '{}': {e}", path.display()))
     }
 
     /// Checks whether an environment variable name matches any pattern in `env_allow`
@@ -364,10 +459,14 @@ impl SandboxPolicy {
         // Hard deny check: operator tokens, root keys, git credentials, and operator secret files.
         // Exception: supervised session processes (`PolicyRole::Session`) may receive
         // `OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD` when explicitly granted so
-        // `opencode serve` starts with the supervisor's per-session password; worker jobs
-        // (`PolicyRole::Worker`) still hard-deny both.
-        let session_opencode_pw = self.role == PolicyRole::Session
-            && (var_name == "OPENCODE_PASSWORD" || var_name == "OPENCODE_SERVER_PASSWORD");
+        // `opencode serve` starts with the supervisor's per-session password; jobs
+        // (`PolicyRole::Worker`) hard-deny both. A server the agent starts for
+        // itself (compaction, sign-in) always gets its password.
+        let opencode_pw = var_name == "OPENCODE_PASSWORD" || var_name == "OPENCODE_SERVER_PASSWORD";
+        if opencode_pw && self.serve_password {
+            return true;
+        }
+        let session_opencode_pw = self.role == PolicyRole::Session && opencode_pw;
         if !session_opencode_pw && is_env_denied(var_name) {
             return false;
         }
@@ -424,42 +523,12 @@ impl SandboxPolicy {
         }
     }
 
-    /// The harness mount of this agent's A2A delivery socket (SPEC §6.9):
-    /// how the per-agent socket path the launcher bound BEFORE the fork
-    /// becomes reachable inside this policy's sandbox.
-    ///
-    /// The sandbox module is compiled without the `a2a` feature, so this
-    /// takes the host socket PATH (never an A2A type) and cannot know the
-    /// exact in-sandbox value the a2a launcher picks for the env -- the three
-    /// fields are the inputs C5 uses per backend:
-    ///
-    /// - gVisor bind-mounts `host_sock` onto [`DeliverySocketMount::gvisor_target`]
-    ///   (under the private tmp, next to the relay socket) and exports that
-    ///   target as `KUBEADP_A2A_LOCAL_SOCKET`;
-    /// - kata / runc-Landlock use `host_sock` DIRECTLY (a pathname unix socket
-    ///   is not namespaced by a netns and needs no bind) and grant
-    ///   [`DeliverySocketMount::landlock_paths`] for the socket's resolution
-    ///   (pathname connect is not Landlock-restricted below ABI 9, so no
-    ///   socket rule is needed -- only directory traversal).
-    pub fn delivery_socket_mount(&self, host_sock: &Path) -> DeliverySocketMount {
-        let gvisor_target = match self.private_tmp_path() {
-            Some(tmp) => tmp.join(".delivery.sock"),
-            None => host_sock.to_path_buf(),
-        };
-        // The socket's private directory: granting it mirrors the private-tmp
-        // grant (access_flags_for_path chooses the directory flag set), so an
-        // agent can resolve `<dir>/delivery.sock`. The socket file itself
-        // needs no rule.
-        let landlock_paths = host_sock
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(|p| vec![p.to_path_buf()])
-            .unwrap_or_default();
-        DeliverySocketMount {
-            host_sock: host_sock.to_path_buf(),
-            gvisor_target,
-            landlock_paths,
-        }
+    /// `true` when a credential of the run is mounted below
+    /// [`RUN_CREDENTIALS_DIR`].
+    pub fn needs_run_credentials_dir(&self) -> bool {
+        self.ro_binds
+            .iter()
+            .any(|b| b.dest.starts_with(RUN_CREDENTIALS_DIR))
     }
 
     /// Normalizes a policy path: absolute paths are used as-is, relative paths
@@ -489,8 +558,10 @@ impl SandboxPolicy {
     ///
     /// Relative writable paths are resolved against `private_tmp` (the agent's
     /// scratch), matching `plan_mounts`; if no private tmp is configured they
-    /// are used as-is. Absolute paths are used verbatim. Returns an error
-    /// naming the first path that could not be created or is not a directory.
+    /// are used as-is. Absolute paths are used verbatim. An existing path
+    /// (directory or regular file) is kept as-is; a missing path is created
+    /// as a directory, and an error names the first path that could not be
+    /// created.
     pub fn ensure_writable_dirs(&self, private_tmp: Option<&Path>) -> Result<(), String> {
         let mut paths: Vec<PathBuf> = Vec::new();
         paths.extend(self.rw.iter().cloned());
@@ -500,6 +571,14 @@ impl SandboxPolicy {
         }
         for p in paths {
             let norm = self.normalize_policy_path(&p, private_tmp);
+            // An existing writable path may be a directory or a single
+            // regular file (e.g. a repository's packed-refs): an existing
+            // file is a valid file grant and is kept as-is -- never created,
+            // replaced or rejected here. A missing path is created as a
+            // directory (the launch still fails closed when it cannot be).
+            if std::fs::metadata(&norm).is_ok() {
+                continue;
+            }
             std::fs::create_dir_all(&norm).map_err(|e| {
                 format!(
                     "sandbox policy writable path {} cannot be created: {e}",
@@ -543,22 +622,46 @@ impl SandboxPolicy {
         Ok(())
     }
 
-    /// Adds the configured operator token file (config `api_token_file`, the
-    /// path named by `KUBEADP_API_TOKEN_FILE`) to the policy's `hide` list so a
-    /// sandboxed agent can never read the operator credential. No-op when the
-    /// token file is not configured (there is then nothing to hide).
-    pub fn hide_operator_token_file(self) -> Self {
-        self.with_hidden_path(operator_token_file_path().as_deref())
-    }
-
-    /// Adds the configured jobset root key file (config
-    /// `jobset_root_key_file`, the path named by
-    /// `KUBEADP_JOBSET_ROOT_KEY_FILE`) to the policy's `hide` list so a
-    /// sandboxed agent can never read the root key (agents only ever see
-    /// their DERIVED per-jobset secret through the `secret` channel). No-op
-    /// when the root key file is not configured.
-    pub fn hide_jobset_root_key_file(self) -> Self {
-        self.with_hidden_path(jobset_root_key_file_path().as_deref())
+    /// Adds every credential of the pod to the policy's `hide` list so a
+    /// sandboxed agent can never read any of them. This is the ONE place the
+    /// launcher hides agent credentials; every sandboxed entry point (jobs,
+    /// sessions, engine starts, `sandbox-exec`) calls it. Hides:
+    /// - the operator token file (`KUBEADP_API_TOKEN_FILE`) - the credential
+    ///   that guards the host's `/api/v1` and A2A surface;
+    /// - the jobset root key file (`KUBEADP_JOBSET_ROOT_KEY_FILE`) - the root
+    ///   of trust that derives every jobset secret (agents only ever see
+    ///   their DERIVED per-jobset secret through the `secret` channel);
+    /// - the DIRECTORY containing the A2A mesh service account token file
+    ///   (`KUBEADP_A2A_SA_TOKEN_FILE`) - the pod's mesh credential for A2A
+    ///   peer traffic;
+    /// - the DIRECTORY containing the operator server token file
+    ///   (`KUBEADP_TOKEN_FILE`) - the pod's credential for the operator REST
+    ///   API.
+    ///
+    /// A run never reads these files: it authenticates with its own per-run
+    /// credentials (its access kubeconfig/token, and the A2A delivery socket,
+    /// which the host stamps and authenticates host-side). Hiding the mesh
+    /// directories - not just the two files - closes the sibling-file
+    /// exposure inside the shared mesh secret mount.
+    ///
+    /// Each part is a no-op when the corresponding file is not configured,
+    /// and `with_hidden_path` is idempotent, so the shared mesh parent
+    /// directory is added at most once.
+    pub fn hide_agent_credentials(self) -> Self {
+        let mut policy = self
+            .with_hidden_path(operator_token_file_path().as_deref())
+            .with_hidden_path(jobset_root_key_file_path().as_deref());
+        for token_file in [mesh_token_file_path(), server_token_file_path()] {
+            let Some(parent) = token_file
+                .as_deref()
+                .and_then(Path::parent)
+                .filter(|p| !p.as_os_str().is_empty())
+            else {
+                continue;
+            };
+            policy = policy.with_hidden_path(Some(parent));
+        }
+        policy
     }
 
     /// Adds `CLAUDE_CODE_OAUTH_TOKEN` to the policy's `env_allow` list so a
@@ -686,7 +789,10 @@ impl SandboxPolicy {
     pub fn filter_missing_ro_paths(&mut self) {
         self.ro.retain(|p| {
             if !p.exists() {
-                eprintln!("sandbox: ro path {} does not exist, skipped", p.display());
+                super::note(&format!(
+                    "sandbox: ro path {} does not exist, skipped",
+                    p.display()
+                ));
                 false
             } else {
                 true
@@ -710,15 +816,21 @@ pub fn expand_hidden_path(path: &Path) -> Vec<PathBuf> {
 /// - KUBEADP_GIT_*
 /// - Any variable ending in _TOKEN_FILE or _ROOT_KEY_FILE
 /// - Any variable whose value in the host environment matches the operator token file or jobset root key file path
+///
+/// Note: `KUBEADP_A2A_INBOX_TOKEN` is deliberately NOT denied. It is the
+/// per-run derived bearer token the sandboxed A2A inbox receive side uses to
+/// authenticate against the pod-local inbox HTTP API, so it must reach the
+/// sandbox (it is in the default `env_allow`). It is not an operator or
+/// root-key secret.
 pub fn is_env_denied(var_name: &str) -> bool {
     if var_name.starts_with("KUBEADP_API_TOKEN")
         || var_name.starts_with("KUBEADP_JOBSET_ROOT_KEY")
         || var_name.starts_with("KUBEADP_GIT_")
         || var_name == "AGENT_ORCHESTRATE_TOKEN"
+        || var_name == "AGENT_RUN_HINDSIGHT_API_KEY"
         || var_name == "OPENCODE_PASSWORD"
         || var_name == "OPENCODE_SERVER_PASSWORD"
         || var_name == "KUBEADP_REPO_SYNC_TOKEN"
-        || var_name == "KUBEADP_A2A_INBOX_TOKEN"
         || var_name.ends_with("_TOKEN_FILE")
         || var_name.ends_with("_ROOT_KEY_FILE")
     {
@@ -791,6 +903,50 @@ const JOBSET_ROOT_KEY_FILE_ENV: &str = "KUBEADP_JOBSET_ROOT_KEY_FILE";
 /// this path. `None` means the host has no root key file configured.
 pub fn jobset_root_key_file_path() -> Option<PathBuf> {
     std::env::var(JOBSET_ROOT_KEY_FILE_ENV)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Environment variable naming the A2A mesh service account token file (the
+/// file the worker pod mounts for A2A peer traffic). Mirrors the operator's
+/// `KUBEADP_A2A_SA_TOKEN_FILE`; duplicated here because the sandbox module is
+/// compiled without the `server` feature (a cli-only build) and so cannot
+/// reference that module.
+const MESH_TOKEN_FILE_ENV: &str = "KUBEADP_A2A_SA_TOKEN_FILE";
+
+/// The absolute path of the A2A mesh service account token file (the file
+/// named by `KUBEADP_A2A_SA_TOKEN_FILE`), if configured.
+///
+/// This is the pod's mesh credential for A2A peer traffic; an agent must
+/// never be able to read it, so every sandbox policy the launcher builds
+/// hides the directory that contains it. `None` means the host has no mesh
+/// token file configured.
+pub fn mesh_token_file_path() -> Option<PathBuf> {
+    std::env::var(MESH_TOKEN_FILE_ENV)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Environment variable naming the operator server token file (the file the
+/// worker pod mounts for calls to the operator REST API). Mirrors the
+/// operator's `KUBEADP_TOKEN_FILE`; duplicated here because the sandbox
+/// module is compiled without the `server` feature (a cli-only build) and so
+/// cannot reference that module.
+const SERVER_TOKEN_FILE_ENV: &str = "KUBEADP_TOKEN_FILE";
+
+/// The absolute path of the operator server token file (the file named by
+/// `KUBEADP_TOKEN_FILE`), if configured.
+///
+/// This is the pod's credential for the operator REST API; an agent must
+/// never be able to read it, so every sandbox policy the launcher builds
+/// hides the directory that contains it. `None` means the host has no server
+/// token file configured.
+pub fn server_token_file_path() -> Option<PathBuf> {
+    std::env::var(SERVER_TOKEN_FILE_ENV)
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -871,7 +1027,7 @@ pub fn parse_sandbox_env_allow(raw: &str) -> Result<Vec<String>, String> {
 
 /// Validates that a granted path in a sandbox policy is absolute, not root or forbidden system dirs,
 /// and has no path traversal components ('..').
-fn validate_policy_grant_path(path: &Path, field: &str) -> Result<(), String> {
+pub fn validate_policy_grant_path(path: &Path, field: &str) -> Result<(), String> {
     if path.as_os_str().is_empty() {
         return Err(format!(
             "Sandbox policy error: field 'grants.{}' contains an empty path entry",
@@ -900,6 +1056,30 @@ fn validate_policy_grant_path(path: &Path, field: &str) -> Result<(), String> {
                 "Sandbox policy error: field 'grants.{}' contains parent traversal '..' in '{}'",
                 field,
                 path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validates that a secret destination is a path relative to the private tmp:
+/// not empty, not absolute, no traversal components, no NUL bytes.
+fn validate_policy_secret_dest(dest: &str) -> Result<(), String> {
+    if dest.is_empty() {
+        return Err("Sandbox policy error: field 'secret.dest' is empty".to_string());
+    }
+    if dest.contains('\0') {
+        return Err("Sandbox policy error: field 'secret.dest' contains a NUL byte".to_string());
+    }
+    if dest.starts_with('/') {
+        return Err(format!(
+            "Sandbox policy error: field 'secret.dest' must be relative to the private tmp, got absolute path '{dest}'"
+        ));
+    }
+    for comp in Path::new(dest).components() {
+        if let std::path::Component::ParentDir = comp {
+            return Err(format!(
+                "Sandbox policy error: field 'secret.dest' contains parent traversal '..' in '{dest}'"
             ));
         }
     }
@@ -1119,6 +1299,9 @@ mod tests {
         let on_disk = std::fs::read_to_string(&path).unwrap();
         let reparsed = SandboxPolicy::parse_json(&on_disk).expect("written policy must reparse");
         assert_eq!(reparsed, policy);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
 
         // A path under a missing directory must fail with a descriptive error.
         let bad_path = dir.path().join("no-such-dir").join("policy.json");
@@ -1263,13 +1446,12 @@ mod tests {
     }
 
     #[test]
-    fn test_hide_operator_token_file_reads_env() {
+    fn test_hide_agent_credentials_reads_env() {
         let _guard = crate::test_env_lock();
-        // `hide_operator_token_file` maps the configured `KUBEADP_API_TOKEN_FILE`
-        // path into the `hide` list. Asserted via the pure `with_hidden_path`
-        // on the same resolved value (avoids mutating the process env, which is
-        // shared with the token tests).
-        let path = std::env::var_os(API_TOKEN_FILE_ENV);
+        // `hide_agent_credentials` maps the configured credential file paths
+        // into the `hide` list. Asserted via the pure `with_hidden_path`
+        // on the same resolved values (avoids mutating the process env, which
+        // is shared with the token tests).
         let base = SandboxPolicy::for_job(
             "job-h",
             Path::new("/w/.agent-jobs/h/job-h"),
@@ -1277,17 +1459,146 @@ mod tests {
             None,
             None,
         );
-        match path {
-            Some(raw) => {
-                let p = base.hide_operator_token_file();
-                assert!(p.hide.iter().any(|h| h.as_path() == Path::new(&raw)));
-            }
-            None => {
-                let unchanged = base.hide.len();
-                let p = base.hide_operator_token_file();
-                assert_eq!(p.hide.len(), unchanged);
+        let p = base.hide_agent_credentials();
+        if let Some(path) = operator_token_file_path() {
+            assert!(p.hide.iter().any(|h| h.as_path() == path.as_path()));
+        }
+        if let Some(path) = jobset_root_key_file_path() {
+            assert!(p.hide.iter().any(|h| h.as_path() == path.as_path()));
+        }
+        for path in [mesh_token_file_path(), server_token_file_path()]
+            .into_iter()
+            .flatten()
+        {
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .expect("token file path has a parent directory");
+            assert!(p.hide.iter().any(|h| h.as_path() == parent));
+        }
+        // The mesh and server token files live in the same directory; the
+        // shared parent must be hidden exactly once.
+        if mesh_token_file_path().is_some() && server_token_file_path().is_some() {
+            let m = mesh_token_file_path().unwrap();
+            let s = server_token_file_path().unwrap();
+            if m.parent() == s.parent() {
+                let parent = m.parent().unwrap();
+                let count = p.hide.iter().filter(|h| h.as_path() == parent).count();
+                assert_eq!(count, 1, "shared mesh directory hidden once");
             }
         }
+    }
+
+    /// Saves the four credential-file env vars, runs `f`, then restores them.
+    fn with_credential_env<R>(f: impl FnOnce() -> R) -> R {
+        let saved = [
+            (MESH_TOKEN_FILE_ENV, std::env::var_os(MESH_TOKEN_FILE_ENV)),
+            (
+                SERVER_TOKEN_FILE_ENV,
+                std::env::var_os(SERVER_TOKEN_FILE_ENV),
+            ),
+            (API_TOKEN_FILE_ENV, std::env::var_os(API_TOKEN_FILE_ENV)),
+            (
+                JOBSET_ROOT_KEY_FILE_ENV,
+                std::env::var_os(JOBSET_ROOT_KEY_FILE_ENV),
+            ),
+        ];
+        let result = f();
+        for (name, prev) in saved {
+            match prev {
+                Some(v) => std::env::set_var(name, v),
+                None => std::env::remove_var(name),
+            }
+        }
+        result
+    }
+
+    // The two mesh token files (SA + server) live in one shared directory of
+    // the pod's mesh secret mount. The DIRECTORY is hidden exactly once; the
+    // operator token and jobset root key stay hidden as files.
+    #[test]
+    fn test_hide_agent_credentials_hides_mesh_directories() {
+        let _guard = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let mesh_dir = dir.path().join("mesh");
+        std::fs::create_dir_all(&mesh_dir).unwrap();
+        let sa_token = mesh_dir.join("token");
+        let server_token = mesh_dir.join("server-token");
+        std::fs::write(&sa_token, b"sa").unwrap();
+        std::fs::write(&server_token, b"server").unwrap();
+        let api_token = dir.path().join("api-token");
+        std::fs::write(&api_token, b"api").unwrap();
+        let root_key = dir.path().join("jobset-root-key");
+        std::fs::write(&root_key, b"root").unwrap();
+
+        with_credential_env(|| {
+            std::env::set_var(MESH_TOKEN_FILE_ENV, &sa_token);
+            std::env::set_var(SERVER_TOKEN_FILE_ENV, &server_token);
+            std::env::set_var(API_TOKEN_FILE_ENV, &api_token);
+            std::env::set_var(JOBSET_ROOT_KEY_FILE_ENV, &root_key);
+
+            let base = SandboxPolicy::for_job(
+                "job-h",
+                Path::new("/w/.agent-jobs/h/job-h"),
+                None,
+                None,
+                None,
+            );
+            let p = base.hide_agent_credentials();
+
+            let count = p
+                .hide
+                .iter()
+                .filter(|h| h.as_path() == mesh_dir.as_path())
+                .count();
+            assert_eq!(
+                count, 1,
+                "shared mesh directory must be hidden exactly once: {:?}",
+                p.hide
+            );
+            for file in [&sa_token, &server_token] {
+                assert!(
+                    !p.hide.iter().any(|h| h.as_path() == file),
+                    "mesh files are hidden via their directory, not named individually"
+                );
+            }
+            assert!(
+                p.hide.iter().any(|h| h.as_path() == api_token.as_path()),
+                "operator token file must be hidden"
+            );
+            assert!(
+                p.hide.iter().any(|h| h.as_path() == root_key.as_path()),
+                "jobset root key file must be hidden"
+            );
+        });
+    }
+
+    // With no credential files configured, `hide_agent_credentials` must not
+    // change the policy at all (each part is a no-op).
+    #[test]
+    fn test_hide_agent_credentials_noop_without_env() {
+        let _guard = crate::test_env_lock();
+        with_credential_env(|| {
+            std::env::remove_var(MESH_TOKEN_FILE_ENV);
+            std::env::remove_var(SERVER_TOKEN_FILE_ENV);
+            std::env::remove_var(API_TOKEN_FILE_ENV);
+            std::env::remove_var(JOBSET_ROOT_KEY_FILE_ENV);
+
+            let base = SandboxPolicy::for_job(
+                "job-h",
+                Path::new("/w/.agent-jobs/h/job-h"),
+                None,
+                None,
+                None,
+            );
+            let unchanged = base.clone().hide.len();
+            let p = base.hide_agent_credentials();
+            assert_eq!(
+                p.hide.len(),
+                unchanged,
+                "no credential files configured: hide list must stay unchanged"
+            );
+        });
     }
 
     #[test]
@@ -1295,7 +1606,7 @@ mod tests {
         let json = r#"{
             "role": "worker",
             "grants": {
-                "serviceaccount": true
+                "ro_paths": ["/opt/tools"]
             }
         }"#;
         let policy: SandboxPolicy = serde_json::from_str(json).unwrap();
@@ -1343,7 +1654,6 @@ mod tests {
 
         // Valid grants
         policy.grants = Some(GrantsConfig {
-            serviceaccount: true,
             ro_paths: vec![
                 PathBuf::from("/opt/tools"),
                 PathBuf::from("/opt/ssh-home-cloud"),
@@ -1355,6 +1665,51 @@ mod tests {
         assert!(policy.is_env_allowed("EXAMPLE_API_TOKEN"));
         assert!(policy.is_env_allowed("GH_TOKEN"));
         assert!(!policy.is_env_allowed("OTHER_SECRET"));
+    }
+
+    // The secret destination is written under the private tmp: an absolute or
+    // traversal destination would escape it and must be rejected.
+    #[test]
+    fn test_secret_dest_validation() {
+        let base = || {
+            let mut p = SandboxPolicy::for_session("s-sec", Path::new("/tmp"), None);
+            p.secret = Some(SecretConfig {
+                fd: 3,
+                dest: "secret".to_string(),
+            });
+            p
+        };
+
+        // A nested relative destination is valid.
+        let mut ok = base();
+        ok.secret.as_mut().unwrap().dest = "secret/creds".to_string();
+        assert!(ok.validate().is_ok());
+
+        // An absolute destination would replace the private tmp base.
+        let mut abs = base();
+        abs.secret.as_mut().unwrap().dest = "/tmp/x".to_string();
+        let err = abs.validate().unwrap_err();
+        assert!(err.contains("must be relative"), "{err}");
+
+        // Parent traversal would escape the private tmp.
+        for dest in ["../x", "a/../../x"] {
+            let mut p = base();
+            p.secret.as_mut().unwrap().dest = dest.to_string();
+            let err = p.validate().unwrap_err();
+            assert!(err.contains("parent traversal"), "{dest}: {err}");
+        }
+
+        // An empty destination is rejected.
+        let mut empty = base();
+        empty.secret.as_mut().unwrap().dest = String::new();
+        let err = empty.validate().unwrap_err();
+        assert!(err.contains("empty"), "{err}");
+
+        // A NUL byte in the destination is rejected.
+        let mut nul = base();
+        nul.secret.as_mut().unwrap().dest = "a\0b".to_string();
+        let err = nul.validate().unwrap_err();
+        assert!(err.contains("NUL"), "{err}");
     }
 
     // Grants entries may be files or directories: a single regular file (e.g. a
@@ -1442,6 +1797,48 @@ mod tests {
         );
     }
 
+    // An ordinary (non-grant) rw path may also be an existing regular file --
+    // the job's own repository's packed-refs is granted writable that way.
+    // `ensure_writable_dirs` must keep it as a file, create a missing rw
+    // directory, and still fail closed on an uncreatable one.
+    #[test]
+    fn test_ensure_writable_dirs_keeps_an_existing_rw_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("packed-refs");
+        std::fs::write(&file, b"ref\n").unwrap();
+        let missing = dir.path().join("created/dir");
+        let policy = SandboxPolicy {
+            rw: vec![file.clone(), missing.clone()],
+            ..Default::default()
+        };
+        policy
+            .ensure_writable_dirs(None)
+            .expect("an existing rw file and a creatable rw dir must both succeed");
+        assert!(
+            file.is_file(),
+            "the existing rw file must be kept as a file"
+        );
+        assert!(
+            std::fs::read_to_string(&file).unwrap() == "ref\n",
+            "the existing rw file must be untouched"
+        );
+        assert!(missing.is_dir(), "the missing rw directory must be created");
+        // Fail-closed is unchanged for a path that cannot be created.
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        let bad = SandboxPolicy {
+            rw: vec![blocker.join("sub")],
+            ..Default::default()
+        };
+        let err = bad
+            .ensure_writable_dirs(None)
+            .expect_err("a writable path under a file must fail closed");
+        assert!(
+            err.contains("cannot be created") || err.contains("not a directory"),
+            "error must explain the writable-path problem: {err}"
+        );
+    }
+
     // The operator API token file stays hidden from every sandboxed agent by
     // default; it may be re-exposed ONLY by a single-file ro_paths grant naming
     // it explicitly (existing behaviour), which must keep validating.
@@ -1449,7 +1846,7 @@ mod tests {
     fn test_operator_token_file_hidden_and_single_file_grant_reexposes() {
         if let Some(token) = operator_token_file_path() {
             let policy = SandboxPolicy::for_session("s-tok", Path::new("/tmp"), None)
-                .hide_operator_token_file();
+                .hide_agent_credentials();
             assert!(
                 policy.hide.iter().any(|h| h == &token),
                 "the token file must be hidden by default"
@@ -1469,7 +1866,7 @@ mod tests {
             explicit.validate().is_ok(),
             "a single-file grant of the token file must validate"
         );
-        assert!(explicit.hide_operator_token_file().validate().is_ok());
+        assert!(explicit.hide_agent_credentials().validate().is_ok());
     }
 
     #[test]
@@ -1586,6 +1983,10 @@ mod tests {
         assert!(policy.is_env_allowed("A2A_INBOX_URL"));
         assert!(policy.is_env_allowed("KUBEADP_JOBSET_ID"));
         assert!(policy.is_env_allowed("KUBEADP_SANDBOX_HOME"));
+        // The operator server CA file: allowed so a run's CLI can trust the
+        // operator TLS certificate (the file is readable via the default
+        // read-only /etc mount).
+        assert!(policy.is_env_allowed("KUBEADP_SERVER_CA_FILE"));
 
         // Strictly denied operator tokens, root keys, and git credentials
         assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN_FILE"));
@@ -1602,6 +2003,52 @@ mod tests {
         assert!(!with_wildcard.is_env_allowed("KUBEADP_API_TOKEN_FILE"));
         assert!(!with_wildcard.is_env_allowed("KUBEADP_GIT_CREDENTIALS"));
         assert!(!with_wildcard.is_env_allowed("FOO_TOKEN_FILE"));
+    }
+
+    #[test]
+    fn test_a2a_inbox_token_is_allowed_but_operator_secrets_are_denied() {
+        let policy = SandboxPolicy::default();
+        // The A2A inbox token is the per-run bearer token the sandboxed inbox
+        // receive side needs to reach the pod-local inbox HTTP API; it must
+        // reach the sandbox (it is in the default env_allow and is NOT
+        // hard-denied). The socket/dir/url siblings share the same fate.
+        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_TOKEN"));
+        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_DIR"));
+        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_URL"));
+        assert!(policy.is_env_allowed("KUBEADP_A2A_LOCAL_SOCKET"));
+        // The operator / root-key / git secrets must stay hard-denied, even
+        // though they look similar (token-shaped names).
+        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN"));
+        assert!(!policy.is_env_allowed("KUBEADP_JOBSET_ROOT_KEY"));
+        assert!(!policy.is_env_allowed("KUBEADP_GIT_TOKEN"));
+        assert!(!policy.is_env_allowed("KUBEADP_REPO_SYNC_TOKEN"));
+        assert!(!policy.is_env_allowed("AGENT_RUN_HINDSIGHT_API_KEY"));
+    }
+
+    #[test]
+    fn session_policy_denies_hindsight_api_key_even_with_wildcard_grant_and_omits_url_and_state_root(
+    ) {
+        let grants = GrantsConfig {
+            ro_paths: vec![],
+            rw_paths: vec![],
+            env: vec!["AGENT_RUN_*".to_string()],
+        };
+        let with_wildcard =
+            SandboxPolicy::for_session("sess-1", Path::new("/tmp/workdir"), Some(grants));
+        assert!(
+            !with_wildcard.is_env_allowed("AGENT_RUN_HINDSIGHT_API_KEY"),
+            "AGENT_RUN_HINDSIGHT_API_KEY must be hard-denied even under AGENT_RUN_* grant"
+        );
+
+        let default_session = SandboxPolicy::for_session("sess-2", Path::new("/tmp/workdir"), None);
+        assert!(
+            !default_session.is_env_allowed("AGENT_RUN_HINDSIGHT_URL"),
+            "AGENT_RUN_HINDSIGHT_URL must not be in the default session allow list"
+        );
+        assert!(
+            !default_session.is_env_allowed("AGENT_RUN_STATE_ROOT"),
+            "AGENT_RUN_STATE_ROOT must not be in the default session allow list"
+        );
     }
 
     #[test]
@@ -1623,5 +2070,47 @@ mod tests {
         let with_root = base.clone().with_program_ro_paths(Path::new("/opencode"));
         assert!(with_root.ro.contains(&PathBuf::from("/opencode")));
         assert!(!with_root.ro.contains(&PathBuf::from("/")));
+    }
+
+    fn one_command_config(root: &Path) -> crate::core::config::Config {
+        crate::core::config::Config {
+            workspace_root: root.to_path_buf(),
+            jobs_dir_name: ".agent-jobs".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn one_command_policy_reads_the_place_and_its_repository_only() {
+        let root = Path::new("/w");
+        let dir = root.join(".agent-jobs/proj/j1");
+        let repo = root.join(".agent-repos/proj.git");
+        let own = (repo.clone(), repo.join("worktrees/j1"));
+        let p = SandboxPolicy::for_one_command(&one_command_config(root), &dir, Some(&own));
+        assert!(p.rw.is_empty() && p.shared_rw.is_empty() && p.tmp.is_empty());
+        assert_eq!(p.env_allow, ["PATH"]);
+        assert_eq!(p.net, "relay");
+        for want in [&dir, &own.1, &repo.join("objects"), &repo.join("config")] {
+            assert!(p.ro.contains(want), "{want:?} must be readable: {:?}", p.ro);
+        }
+        assert!(!p.ro.contains(&repo), "never the repository as a whole");
+        for hidden in [".agent-jobs", "sessions"] {
+            assert!(
+                p.hide.contains(&root.join(hidden)),
+                "{hidden}: {:?}",
+                p.hide
+            );
+        }
+    }
+
+    #[test]
+    fn one_command_policy_without_a_repository_grants_the_place_only() {
+        let root = Path::new("/w");
+        let dir = root.join("sessions/s1");
+        let p = SandboxPolicy::for_one_command(&one_command_config(root), &dir, None);
+        let mut want = SandboxPolicy::default().ro;
+        want.push(dir);
+        assert_eq!(p.ro, want);
+        assert!(p.rw.is_empty());
     }
 }

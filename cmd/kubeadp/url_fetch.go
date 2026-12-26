@@ -14,7 +14,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // Environment variable names for url-fetch
@@ -24,6 +27,7 @@ const (
 	envURLHeaders  = "URL_HEADERS"
 	envURLTimeout  = "URL_TIMEOUT"
 	envURLInsecure = "URL_INSECURE"
+	envURLMode     = "URL_MODE"
 	// Auth credentials from Secret (mounted as env vars)
 	envURLToken    = "URL_AUTH_TOKEN"    //nolint:gosec // This is an env var name, not a credential
 	envURLUsername = "URL_AUTH_USERNAME" //nolint:gosec // This is an env var name, not a credential
@@ -44,7 +48,7 @@ var urlFetchCmd = &cobra.Command{
 	Short: "Fetch content from a URL and write to a file",
 	Long: `url-fetch fetches content from a remote HTTP/HTTPS URL and writes it to a target file.
 
-This command is used as an init container to fetch URL contexts for Jobs.
+This command is used as an init container to fetch the URL contexts of an Agent.
 
 Environment variables:
   URL_SOURCE        The URL to fetch content from (required)
@@ -52,6 +56,7 @@ Environment variables:
   URL_HEADERS       JSON object of HTTP headers to include, e.g., {"X-Custom": "value"}
   URL_TIMEOUT       Request timeout in seconds (default: 30)
   URL_INSECURE      Set to "true" to skip TLS certificate verification
+  URL_MODE          Octal mode of the file, e.g., 644
   URL_AUTH_TOKEN    Bearer token for Authorization header (from Secret)
   URL_AUTH_USERNAME Username for HTTP Basic auth (from Secret)
   URL_AUTH_PASSWORD Password for HTTP Basic auth (from Secret)
@@ -67,10 +72,16 @@ Example:
   URL_TARGET='/workspace/specs/openapi.yaml' \
   URL_TIMEOUT='60' \
   /kubeadp url-fetch`,
-	RunE: runURLFetch,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		logger := initLogger("url-fetch")
+		if err := runURLFetch(cmd, args, logger); err != nil {
+			initFail(logger, "fetch the URL content", err)
+		}
+		return nil
+	},
 }
 
-func runURLFetch(cmd *cobra.Command, args []string) error {
+func runURLFetch(cmd *cobra.Command, args []string, logger logr.Logger) error {
 	// Get configuration from environment variables
 	source := os.Getenv(envURLSource)
 	target := os.Getenv(envURLTarget)
@@ -91,9 +102,8 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("URL_TARGET environment variable is required")
 	}
 
-	fmt.Println("url-fetch: Fetching content from URL...")
-	fmt.Printf("  Source: %s\n", source)
-	fmt.Printf("  Target: %s\n", target)
+	logging.Log(logger, logging.LevelInfo, "fetch the URL content", nil,
+		logging.Str("source", source), logging.Str("target", target))
 
 	// Parse timeout
 	timeout := defaultURLTimeout
@@ -104,12 +114,14 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		}
 		timeout = parsed
 	}
-	fmt.Printf("  Timeout: %ds\n", timeout)
+	logging.Log(logger, logging.LevelInfo, "use the request timeout", nil, logging.Int("timeoutSeconds", timeout))
 
 	// Parse insecure flag
 	insecure := insecureStr == "true" || insecureStr == "1"
 	if insecure {
-		fmt.Println("  WARNING: TLS certificate verification disabled")
+		logging.Log(logger, logging.LevelWarn, "skip the TLS certificate verification", nil,
+			logging.Object("URL", "", source),
+			logging.Action("degraded"), logging.Hint("URL_INSECURE is set; the connection is not verified against certificate authorities"))
 	}
 
 	// Parse headers
@@ -118,7 +130,7 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		if err := json.Unmarshal([]byte(headersJSON), &headers); err != nil {
 			return fmt.Errorf("failed to parse URL_HEADERS: %w", err)
 		}
-		fmt.Printf("  Custom headers: %d\n", len(headers))
+		logging.Log(logger, logging.LevelInfo, "use the custom request headers", nil, logging.Int("headers", len(headers)))
 	}
 
 	// Create HTTP client with TLS configuration
@@ -138,7 +150,7 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		if !rootCAs.AppendCertsFromPEM(caCert) {
 			return fmt.Errorf("failed to parse custom CA certificate from %s", caPath)
 		}
-		fmt.Printf("url-fetch: Using custom CA certificate from %s\n", caPath)
+		logging.Log(logger, logging.LevelInfo, "use the custom CA certificate", nil, logging.Str("path", caPath))
 		transport.TLSClientConfig = &tls.Config{RootCAs: rootCAs} //nolint:gosec // Only RootCAs is set, no insecure options
 	}
 	client := &http.Client{
@@ -161,18 +173,17 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 	switch {
 	case authToken != "":
 		req.Header.Set("Authorization", "Bearer "+authToken)
-		fmt.Println("  Auth: Bearer token")
+		logging.Log(logger, logging.LevelInfo, "authenticate the request", nil, logging.Str("auth", "bearer"))
 	case authUsername != "" && authPassword != "":
 		req.SetBasicAuth(authUsername, authPassword)
-		fmt.Println("  Auth: HTTP Basic")
+		logging.Log(logger, logging.LevelInfo, "authenticate the request", nil, logging.Str("auth", "basic"))
 	case headers["Authorization"] != "":
-		fmt.Println("  Auth: Custom header")
+		logging.Log(logger, logging.LevelInfo, "authenticate the request", nil, logging.Str("auth", "custom header"))
 	default:
-		fmt.Println("  Auth: None")
+		logging.Log(logger, logging.LevelInfo, "authenticate the request", nil, logging.Str("auth", "none"))
 	}
 
 	// Execute request
-	fmt.Println("url-fetch: Executing request...")
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("request failed: %w", err)
@@ -185,7 +196,7 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
-	fmt.Printf("url-fetch: Response status: %s\n", resp.Status)
+	logging.Log(logger, logging.LevelInfo, "received the response", nil, logging.Str("status", resp.Status))
 
 	// Create target directory if needed
 	targetDir := filepath.Dir(target)
@@ -207,7 +218,17 @@ func runURLFetch(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to write content: %w", err)
 	}
 
-	fmt.Printf("url-fetch: Written %d bytes to %s\n", written, target)
-	fmt.Println("url-fetch: Done!")
+	if raw := os.Getenv(envURLMode); raw != "" {
+		mode, err := strconv.ParseUint(raw, 8, 32)
+		if err != nil {
+			return fmt.Errorf("invalid URL_MODE value: %w", err)
+		}
+		if err := os.Chmod(target, os.FileMode(mode)); err != nil {
+			return fmt.Errorf("failed to set the file mode: %w", err)
+		}
+	}
+
+	logging.Log(logger, logging.LevelInfo, "the URL content is written", nil,
+		logging.Int("bytes", int(written)), logging.Str("target", target))
 	return nil
 }

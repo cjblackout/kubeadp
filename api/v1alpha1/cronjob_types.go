@@ -113,6 +113,17 @@ type CronJobSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	MaxRetainedJobs *int32 `json:"maxRetainedJobs,omitempty"`
 
+	// SkipOnFailure controls what happens when a scheduled run is refused
+	// at submission, for example by the provider-quota admission check.
+	//
+	// When true, a refused run creates no Job and is recorded on the
+	// CronJob (condition and event) with the refusal message; the next
+	// scheduled run tries again. When false (the default), the Job is
+	// created as usual and the provider-quota gate at job start applies
+	// (a Warn-mode Job is held, a Strict-mode Job fails).
+	// +optional
+	SkipOnFailure bool `json:"skipOnFailure,omitempty"`
+
 	// JobTemplate is the template for Jobs created by this CronJob.
 	// +required
 	JobTemplate JobTemplateSpec `json:"jobTemplate"`
@@ -126,6 +137,9 @@ type JobTemplateSpec struct {
 	Metadata JobTemplateMeta `json:"metadata,omitempty"`
 
 	// Spec is the JobSpec for created Jobs.
+	// +kubebuilder:validation:XValidation:rule="has(self.agentRef)",message="agentRef is required: a job runs on an Agent"
+	// +kubebuilder:validation:XValidation:rule="has(self.project)",message="project is required: a job runs in a Project"
+	// +kubebuilder:validation:XValidation:rule="has(self.model) && size(self.model) > 0",message="model is required: a job names its model"
 	// +required
 	Spec JobSpec `json:"spec"`
 }

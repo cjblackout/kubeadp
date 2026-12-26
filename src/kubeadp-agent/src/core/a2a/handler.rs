@@ -72,13 +72,17 @@ pub fn a2a_rate_limited(msg: impl Into<String>) -> A2AError {
 /// request (design §7.14, phase 2): the receiver-verified hop count
 /// and the `interrupt: true` escalation request. Never derived from the
 /// framed content.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeliveryMeta {
     /// The hop count of the incoming message (0..=MAX_HOP).
     pub hop: u32,
     /// Whether the message requests the explicit `interrupt` escalation
     /// (kill-and-resume) instead of waiting for a boundary.
     pub interrupt: bool,
+    /// Caller's A2A context id, preserved so a reply continues the context.
+    pub context_id: Option<String>,
+    /// Caller's A2A task id, preserved so a reply continues the task.
+    pub task_id: Option<String>,
 }
 
 /// Destination for a `SendMessage` payload.
@@ -195,12 +199,15 @@ impl RequestHandler for ServerRequestHandler {
             // jobset-authenticated send the auth layer has already verified
             // the signed hop token and rewritten the metadata, so the hop
             // here is the receiver-verified one, never the sender's claimed
-            // `a2a.hop` integer; the interrupt escalation request is the
-            // operator's only (stripped by the layer for any other sender).
+            // `a2a.hop` integer; the interrupt escalation request reaches
+            // this handler only through the operator-relayed deliver endpoint
+            // (guarded by the operator bearer), never from a direct peer.
             let ingress = process_ingress(&req.message.parts, req.message.metadata.as_ref())?;
             let meta = DeliveryMeta {
                 hop: ingress.hop,
                 interrupt: ingress.interrupt,
+                context_id: req.message.context_id.clone(),
+                task_id: req.message.task_id.clone(),
             };
             (ingress.claimed_sender, ingress.framed_text, meta)
         };

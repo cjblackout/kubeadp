@@ -1,9 +1,6 @@
 # Agent Templates
 
-AgentTemplate serves two purposes:
-
-1. **Reusable base configuration for Agents**: Platform teams define shared settings (images, contexts, credentials) in one template. Individual users create Agents that reference it via `templateRef`.
-2. **Blueprint for ephemeral jobs**: Jobs can reference a template directly via `templateRef` to run one-off, ephemeral Pods without a persistent Agent.
+An `AgentTemplate` is a type of Agent: an engine, a role and the settings that belong to them. An `Agent` is an instance of a template and sets only what is its own, for example its name, team, projects and volumes. A Job never uses a template; it runs on an Agent.
 
 ## Creating a Template
 
@@ -11,57 +8,36 @@ AgentTemplate serves two purposes:
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
-  name: team-config
+  name: opencode-worker
 spec:
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
-  workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
-  command: ["opencode", "serve"]
-  contexts:
-    - name: coding-standards
-      type: Text
-      text: "Follow team coding standards..."
+  engine: opencode
+  hosts: [jobs]
+  teamRef:
+    name: platform        # optional: only for Agents of this team
   credentials:
-    - name: github-token
+    - name: model-key
+      env: MODEL_API_KEY
       secretRef:
-        name: shared-github-creds
-        key: token
-      env: GITHUB_TOKEN
-  skills:
-    - name: team-skills
-      git:
-        repository: https://github.com/my-org/ai-skills.git
-        path: skills/
+        name: model-creds
+        key: api-key
   plugins:
     - name: cc-safety-net
   config:
-    $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
-  caBundle:
-    configMapRef:
-      name: corporate-ca-bundle
-      key: ca-bundle.crt
-  proxy:
-    httpProxy: "http://proxy.corp.example.com:8080"
-    httpsProxy: "http://proxy.corp.example.com:8080"
-    noProxy: "localhost,127.0.0.1,.svc,.cluster.local"
-  imagePullSecrets:
-    - name: my-registry-secret
-  podSpec:
-    labels:
-      team: platform
-    securityContext:
-      runAsNonRoot: true
-  extraPorts:
-    - name: docker
-      port: 2375
-      targetPort: 2375
-      protocol: TCP
-  maxConcurrentJobs: 5
-  quota:
-    maxJobStarts: 20
-    windowSeconds: 3600
+  maxConcurrentJobs: 3
 ```
+
+Name the `engine`. A template without one is read as a template for the default engine and says so in its `Ready` condition.
+
+### Who Can Use a Template
+
+| Field | The template is for |
+|-------|---------------------|
+| none | every Agent of the namespace |
+| `teamRef` | the Agents of this team |
+| `projectRef` | the Agents that belong to this project |
+
+A template names a team or a project, not both. Creating and changing templates is a matter of the usual Kubernetes RBAC for `agenttemplates`.
 
 ## Creating an Agent from a Template
 
@@ -72,149 +48,83 @@ metadata:
   name: my-agent
 spec:
   templateRef:
-    name: team-config
-  profile: "My personal development agent"
-  # Agent-only fields (not in template):
+    name: opencode-worker
+    omit: ["model-key"]   # entries of the template this Agent does not take
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   persistence:
-    sessions:
-      size: "1Gi"
-  standby:
-    idleTimeout: "30m"
-  share:
-    enabled: true
-    expiresAt: "2026-12-31T23:59:59Z"
+    workspace:
+      size: 20Gi
 ```
 
-## Running Ephemeral Jobs from a Template
+The Agent takes the engine of its template and inherits `spec.hosts` when it does not set its own. Changing `spec.hosts` on the template applies to inheriting Agents only when no running Jobs or Sessions would be lost.
 
-Jobs can reference a template directly instead of a running Agent. This creates an ephemeral Pod that runs standalone and terminates when done — ideal for batch operations and CI/CD:
+### The Condition `TemplateValid`
+
+An Agent that may not use its template gets `TemplateValid=False`. Its running pod stays as it is and keeps accepting Jobs, but no change reaches it until the cause is fixed.
+
+| Reason | Cause |
+|--------|-------|
+| `TemplateNotFound` | no template of this name in the namespace |
+| `EngineMismatch` | the Agent names another engine than the template |
+| `RoleMismatch` | the Agent has another role than the template |
+| `OtherTeam`, `OtherProject` | the template is reserved for another team or project |
+
+## Which Value Applies
+
+The order is: Agent, template, platform defaults (`KubeadpConfig.spec.agentDefaults`), built-in default.
+
+| Kind of value | Rule |
+|---------------|------|
+| Single values (`workspaceDir`, `kubeadpImage`, `proxy`, `caBundle`, ...) | the first one that is set |
+| Lists with named entries (`credentials`, `plugins`, `extraPorts`, `imagePullSecrets`) | combined; on the same name the Agent's entry is used |
+| `config`, `configRef` | the Agent's own engine configuration replaces the one of the template completely |
+| `podSpec`, `persistence`, `quota`, `worker`, `sessions` | field by field |
+
+Two entries are also the same when they need the same place in the pod: credentials for one environment variable or path, contexts with one mount path, ports with one number. Plugins are compared without their version, so an Agent can use another version of a plugin of its template.
+
+`status.inherited` of the Agent lists every value it does not set itself and where it comes from:
+
+```bash
+kubectl get agent my-agent -o jsonpath='{range .status.inherited[*]}{.from}{"\t"}{.field}{"\n"}{end}'
+```
+
+The dashboard shows the same list on the overview of the Agent.
+
+### Platform Defaults
+
+Settings that every Agent of the cluster shares belong into the `KubeadpConfig`, so that templates do not repeat them:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
-kind: Job
+kind: KubeadpConfig
 metadata:
-  name: one-off-job
+  name: cluster
 spec:
-  templateRef:
-    name: team-config
-  description: |
-    Update all dependencies and run tests.
+  proxy:
+    httpsProxy: http://proxy.example.com:8080
+  agentDefaults:
+    workspaceDir: /workspace
+    podSpec:
+      scheduling:
+        nodeSelector:
+          kubernetes.io/arch: amd64
+      resources:
+        requests: {cpu: 100m, memory: 1Gi}
 ```
 
-The Job controller creates a standalone Pod using the template's configuration. No persistent Agent is needed. Exactly one of `agentRef` or `templateRef` must be set on a Job.
+A change of the defaults or of a template reaches every Agent that uses it; Agents with running Jobs wait for their end (see the `UpdatePending` condition).
 
-## Template Fields Reference
+## Fields Only an Agent Has
 
-### Shareable Fields (Available in Both AgentTemplate and Agent)
+`templateRef`, its own `teamRef` (membership) and `projects`, `profile`, `port`, `suspend`, `standby`.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `kubeadpImage` | string | kubeadp-agent image; /tools provisioning (kubeadp-init) when explicit executorImage |
-| `agentImage` | string | Deprecated, ignored |
-| `executorImage` | string | Main worker container image (defaults to `kubeadpImage`) |
-| `attachImage` | string | Deprecated, ignored |
-| `workspaceDir` | string | Agent working directory (default: `/workspace`) |
-| `command` | []string | Command to run in the worker container |
-| `serviceAccountName` | string | Kubernetes ServiceAccount |
-| `contexts` | []ContextItem | Inline context definitions |
-| `credentials` | []Credential | Secret mounts (env vars or files) |
-| `skills` | []SkillSource | External SKILL.md from Git repos |
-| `plugins` | []PluginSpec | OpenCode plugins to install and load |
-| `config` | *runtime.RawExtension | Inline OpenCode configuration |
-| `configRef` | *OpenCodeConfigSource | OpenCode config from a ConfigMap or Secret (mutually exclusive with `config`) |
-| `caBundle` | *CABundleConfig | Custom CA certificates for TLS |
-| `proxy` | *ProxyConfig | HTTP/HTTPS proxy settings |
-| `imagePullSecrets` | []LocalObjectReference | Private registry authentication |
-| `podSpec` | *AgentPodSpec | Pod-level customization (security, scheduling, volumes) |
-| `extraPorts` | []ExtraPort | Additional Service/Deployment ports |
-| `maxConcurrentJobs` | *int32 | Max concurrent Jobs |
-| `quota` | *QuotaConfig | Rate limiting for Job starts |
-| `engine` | *AgentEngine | Execution engine (`opencode`, `antigravity`, `claude-code`) |
-| `worker` | *WorkerConfig | Worker daemon configuration (sandbox, hindsight, A2A, stall policy, ...) |
-| `role` | AgentRole | `worker` (default) or `orchestrator` |
-| `orchestrator` | *OrchestratorConfig | Orchestrator configuration (only with `role: orchestrator`) |
-| `webTerminal` | *WebTerminalConfig | Authenticated web terminal (ttyd) |
+## Finding the Agents of a Template
 
-### Agent-Only Fields (Not Available in Templates)
-
-| Field | Description |
-|-------|-------------|
-| `profile` | Human-readable agent summary |
-| `port` | OpenCode server port (default: 4096) |
-| `persistence` | Session/workspace PVCs |
-| `suspend` | Manual suspend flag (scale to 0) |
-| `standby` | Auto suspend/resume config |
-| `share` | Shareable terminal link config |
-| `templateRef` | Reference to AgentTemplate |
-
-## Merge Behavior
-
-When an Agent references a template with `templateRef`, fields are merged as follows:
-
-| Field Type | Merge Behavior | Example |
-|-----------|---------------|---------|
-| **Scalar/pointer fields** | Agent wins if set, otherwise template value | `kubeadpImage`, `executorImage`, `workspaceDir`, `command`, `config`, `configRef`, `podSpec`, `caBundle`, `proxy` |
-| **List fields** | Agent's list **replaces** the template's (not appended) | `contexts`, `credentials`, `skills`, `plugins`, `imagePullSecrets`, `extraPorts` |
-| **Agent-only fields** | Always from Agent, ignored in template | `profile`, `port`, `persistence`, `suspend`, `standby`, `share` |
-
-### Merge Examples
-
-**Scalar override** — Agent uses its own image but inherits everything else from the template:
-```yaml
-# Template
-spec:
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
-  workspaceDir: /workspace
-  serviceAccountName: shared-sa
-
-# Agent
-spec:
-  templateRef:
-    name: team-config
-  executorImage: my-registry/custom-devbox:v2  # Overrides template
-  # workspaceDir and serviceAccountName inherited from template
-```
-
-**List replacement** — Agent's `contexts` replace the template's entirely:
-```yaml
-# Template
-spec:
-  contexts:
-    - name: org-standards
-      type: Text
-      text: "Follow org standards..."
-
-# Agent
-spec:
-  templateRef:
-    name: team-config
-  contexts:  # Replaces template's contexts entirely
-    - name: my-context
-      type: Text
-      text: "My personal context..."
-  # org-standards context is NOT included
-```
-
-To include both template and Agent contexts, specify all of them in the Agent:
-```yaml
-spec:
-  templateRef:
-    name: team-config
-  contexts:
-    - name: org-standards      # Manually include from template
-      type: Text
-      text: "Follow org standards..."
-    - name: my-context
-      type: Text
-      text: "My personal context..."
-```
-
-## Tracking
-
-Agents using a template automatically get the label `kubeadp.io/agent-template: <name>`,
-enabling template-based queries:
+Agents carry the label `kubeadp.io/agent-template: <name>`:
 
 ```bash
-# List all agents using a template
-kubectl get agents -l kubeadp.io/agent-template=team-config
+kubectl get agents -l kubeadp.io/agent-template=opencode-worker
 ```

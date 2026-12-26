@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import SessionDrawer from '../SessionDrawer';
-import api from '../../api/client';
+import api, { Agent, AgentSessionRemoteControlStatus } from '../../api/client';
+import { columnTexts } from '../../test/forms';
 
 vi.mock('../SessionTerminal', () => ({
   default: () => <div data-testid="session-terminal" />,
@@ -17,12 +18,10 @@ describe('SessionDrawer', () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'worker-1',
       namespace: 'default',
-      role: 'worker',
+      hosts: ['jobs'],
       engine: 'opencode',
       workspaceDir: '/workspace',
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
@@ -33,20 +32,18 @@ describe('SessionDrawer', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Sessions are only supported on orchestrator agents.')).toBeInTheDocument();
+      expect(screen.getByText('This agent does not host sessions.')).toBeInTheDocument();
     });
   });
 
-  it('renders session create form with read-only engine, validation, and collapsible sections for orchestrator', async () => {
+  it('checks the names in the create form', async () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'orch-1',
       namespace: 'default',
-      role: 'orchestrator',
+      hosts: ['sessions'],
       engine: 'claude-code',
       workspaceDir: '/workspace',
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
@@ -56,6 +53,7 @@ describe('SessionDrawer', () => {
           name: 'existing-session',
           namespace: 'default',
           agentName: 'orch-1',
+          project: 'web',
           phase: 'Running',
           paused: false,
           controlled: true,
@@ -73,23 +71,136 @@ describe('SessionDrawer', () => {
       expect(screen.getByRole('heading', { name: 'New Session' })).toBeInTheDocument();
     });
 
-    await waitFor(() => {
-      expect(screen.getByDisplayValue('Claude Code')).toBeInTheDocument();
-    });
 
-    // Submit with empty name triggers inline validation
-    fireEvent.click(screen.getByRole('button', { name: 'Create Session' }));
-    expect(screen.getAllByText('Session name is required.').length).toBeGreaterThan(0);
+    // Submit with an empty display name triggers inline validation
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(screen.getAllByText('Display name is required.').length).toBeGreaterThan(0);
 
     // Duplicate name triggers inline duplicate error
-    fireEvent.change(screen.getByLabelText(/Session Name/), {
+    fireEvent.click(screen.getByRole('button', { name: 'Set Name' }));
+    fireEvent.change(document.getElementById('session-name')!, {
       target: { value: 'existing-session' },
     });
     expect(screen.getAllByText(/already exists on this agent/i).length).toBeGreaterThan(0);
 
-    // Toggle Repository and Instructions section
-    expect(screen.queryByLabelText('Repository URL')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('Repository and Instructions'));
-    expect(screen.getByLabelText('Repository URL')).toBeInTheDocument();
+    expect(document.getElementById('section-repository')).toHaveTextContent('Repository');
+  });
+
+  it('shows the effective settings table in the config view', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue({
+      name: 'orch-1',
+      namespace: 'default',
+      hosts: ['sessions'],
+      engine: 'opencode',
+      workspaceDir: '/workspace',
+      credentialsCount: 0,
+      pluginsCount: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: [
+        {
+          name: 'sess-1',
+          namespace: 'default',
+          agentName: 'orch-1',
+          phase: 'Running',
+          paused: false,
+          controlled: true,
+          createdAt: '2026-01-01T00:00:00Z',
+          effective: {
+            credentials: [{ name: 'gh', origin: 'agent' }],
+            contexts: [{ name: 'app', origin: 'project' }],
+          },
+        },
+      ],
+      total: 1,
+    });
+
+    renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
+
+    // Expand the session row and open the Config view.
+    await screen.findByRole('button', { name: /Running session sess-1/ });
+    fireEvent.click(screen.getByRole('button', { name: /Running session sess-1/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Config' }));
+
+    expect(await screen.findByRole('heading', { name: 'Effective Settings' })).toBeInTheDocument();
+    expect(screen.getAllByRole('row')).toHaveLength(3);
+    expect(columnTexts(2)).toEqual(['Agent', 'Project']);
+  });
+
+  const orchestrator: Agent = {
+    name: 'orch-1',
+    namespace: 'default',
+    hosts: ['sessions'],
+    engine: 'claude-code',
+    workspaceDir: '/workspace',
+    credentialsCount: 0,
+    pluginsCount: 0,
+    createdAt: '2026-01-01T00:00:00Z',
+  };
+
+  const sessionRow = (remoteControl: AgentSessionRemoteControlStatus | undefined) => ({
+    name: 'rc-session',
+    namespace: 'default',
+    agentName: 'orch-1',
+    project: 'web',
+    phase: 'Running',
+    paused: false,
+    controlled: true,
+    createdAt: '2026-01-01T00:00:00Z',
+    remoteControl,
+  });
+
+  it('links the remote control in the session row', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue(orchestrator);
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: [sessionRow({ state: 'On', name: 'rc-name', url: 'https://rc.example/sessions/rc', message: 'connected' })],
+      total: 1,
+    });
+
+    renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
+
+    // The link opens the reported https address in a new tab.
+    const link = await screen.findByRole('link', { name: /Open remote control/i });
+    expect(link).toHaveAttribute('href', 'https://rc.example/sessions/rc');
+    expect(link).toHaveAttribute('target', '_blank');
+
+    // State and name are in the settings of the session, not in its row.
+    expect(screen.queryByText('rc-name')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /session rc-session$/, expanded: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Config' }));
+    expect(screen.getByTitle('connected')).toHaveTextContent('On');
+    expect(screen.getByRole('link', { name: 'Edit session rc-session' })).toHaveAttribute('href', '/sessions/default/rc-session/edit');
+  });
+
+  it('does not link a remote control address that is not https', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue(orchestrator);
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: [sessionRow({ state: 'On', url: 'http://rc.example/sessions/rc' })],
+      total: 1,
+    });
+
+    renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
+
+    await waitFor(() => {
+      expect(screen.getByText('rc-session')).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('link', { name: /Open remote control/i })).not.toBeInTheDocument();
+  });
+
+  it('shows nothing for the remote control of an engine that does not support it', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue(orchestrator);
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: [sessionRow({ state: 'NotSupported' })],
+      total: 1,
+    });
+
+    renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
+
+    await waitFor(() => {
+      expect(screen.getByText('rc-session')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('NotSupported')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Open remote control/i })).not.toBeInTheDocument();
   });
 });

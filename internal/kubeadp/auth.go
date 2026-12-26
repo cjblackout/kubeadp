@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // AuthProviderStatus reports per-provider authentication state.
@@ -101,12 +102,20 @@ func (c *Client) AuthStatus(ctx context.Context) (*AuthStatusResponse, error) {
 	return &resp, nil
 }
 
+// authStartTimeout is longer than the agent itself waits for the program.
+const authStartTimeout = 3 * time.Minute
+
 // AuthStart starts an OAuth flow or returns already authenticated. `req`
 // carries the engine-specific provider/method selectors; an empty request
 // (all zero fields) is sent as `{}` and selects the engine's default.
 func (c *Client) AuthStart(ctx context.Context, req AuthStartRequest) (*AuthStartResponse, error) {
+	// The program of the engine starts and asks its provider first.
+	ctx, cancel := context.WithTimeout(ctx, authStartTimeout)
+	defer cancel()
+	slow := *c
+	slow.HTTP = c.streamingHTTPClient()
 	var resp AuthStartResponse
-	_, err := c.do(ctx, http.MethodPost, "/api/v1/auth", nil, req, &resp)
+	_, err := slow.do(ctx, http.MethodPost, "/api/v1/auth", nil, req, &resp)
 	if err != nil {
 		return nil, err
 	}

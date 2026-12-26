@@ -27,7 +27,9 @@
 
 use std::path::PathBuf;
 
-use crate::core::a2a::delivery::{next_step, read_expiry, LadderConfig, LadderInput, LadderStep};
+use crate::core::a2a::delivery::{
+    next_step, read_expiry, ApplyOutcome, LadderConfig, LadderInput, LadderStep,
+};
 use crate::core::a2a::inbox::{Inbox, QueuedMessage};
 use crate::engine::capability::InjectChannel;
 
@@ -61,17 +63,20 @@ pub trait AgentSink: Send + Sync {
     fn is_idle(&self, run_id: &str) -> bool;
 
     /// Applies the `idle_turn` escalation to the ATOMICALLY claimed messages:
-    /// starts the run's next turn with the joined framed text, never kills.
-    /// Returns `true` when the messages were handed to the run (the ladder
-    /// then acknowledges them through the `idle_turn` channel); `false` hands
-    /// the claim back (still queued).
-    fn apply_idle_turn(&self, run_id: &str, claimed: &[QueuedMessage]) -> bool;
+    /// starts the run's next turn, never kills. Returns the outcome:
+    /// [`ApplyOutcome::Applied`] when the messages were handed to the run (the
+    /// ladder acknowledges them through the `idle_turn` channel);
+    /// [`ApplyOutcome::HookAck`] when only the wake line was written (Antigravity;
+    /// the ladder releases the claim so the PreInvocation hook of the woken
+    /// turn acknowledges); [`ApplyOutcome::Held`] when the step was not taken
+    /// (the ladder hands the claim back, still queued).
+    fn apply_idle_turn(&self, run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome;
 
     /// Applies the `interrupt` escalation (kill-and-resume, §7.11) to the
-    /// ATOMICALLY claimed messages. Returns `true` when they were handed to
-    /// the run (acknowledged through the `interrupt` channel); `false` hands
-    /// the claim back.
-    fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> bool;
+    /// ATOMICALLY claimed messages. Returns the same outcome (the interrupt is
+    /// always `Applied` or `Held` -- the kill-and-resume carries the framed text
+    /// for both engines, never the wake line).
+    fn apply_interrupt(&self, run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome;
 
     /// The step a ladder pass returns when the atomic claim came back empty
     /// (another channel or pass already claimed/injected the message). The
@@ -156,18 +161,32 @@ where
                 // message: nothing left for THIS pass to resume.
                 return sink.unclaimed_step();
             }
-            if sink.apply_idle_turn(run_id, &claimed) {
-                for msg in &claimed {
-                    inbox.mark_injected(&msg.message_id, InjectChannel::IdleTurn.as_str());
+            match sink.apply_idle_turn(run_id, &claimed) {
+                ApplyOutcome::Applied => {
+                    for msg in &claimed {
+                        inbox.mark_injected(&msg.message_id, InjectChannel::IdleTurn.as_str());
+                    }
+                    LadderStep::IdleTurn
                 }
-                LadderStep::IdleTurn
-            } else {
-                // The escalation did not apply: hand the claim back so a later
-                // pass (or channel) can retry the same message.
-                for msg in &claimed {
-                    inbox.release_claim(&msg.message_id);
+                ApplyOutcome::HookAck => {
+                    // Only the wake line was written: the PreInvocation hook of
+                    // the woken turn acknowledges. Release the claim so the hook
+                    // can claim (a held claim is invisible to the hook for the
+                    // lease window); the watcher keeps polling (IdleTurn) and
+                    // the re-wake gate stops an endless wake series.
+                    for msg in &claimed {
+                        inbox.release_claim(&msg.message_id);
+                    }
+                    LadderStep::IdleTurn
                 }
-                LadderStep::Queued
+                ApplyOutcome::Held => {
+                    // The escalation did not apply: hand the claim back so a
+                    // later pass (or channel) can retry the same message.
+                    for msg in &claimed {
+                        inbox.release_claim(&msg.message_id);
+                    }
+                    LadderStep::Queued
+                }
             }
         }
         LadderStep::Interrupt => {
@@ -175,16 +194,25 @@ where
             if claimed.is_empty() {
                 return sink.unclaimed_step();
             }
-            if sink.apply_interrupt(run_id, &claimed) {
-                for msg in &claimed {
-                    inbox.mark_injected(&msg.message_id, InjectChannel::Interrupt.as_str());
+            match sink.apply_interrupt(run_id, &claimed) {
+                ApplyOutcome::Applied => {
+                    for msg in &claimed {
+                        inbox.mark_injected(&msg.message_id, InjectChannel::Interrupt.as_str());
+                    }
+                    LadderStep::Interrupt
                 }
-                LadderStep::Interrupt
-            } else {
-                for msg in &claimed {
-                    inbox.release_claim(&msg.message_id);
+                ApplyOutcome::HookAck => {
+                    for msg in &claimed {
+                        inbox.release_claim(&msg.message_id);
+                    }
+                    LadderStep::Interrupt
                 }
-                LadderStep::Queued
+                ApplyOutcome::Held => {
+                    for msg in &claimed {
+                        inbox.release_claim(&msg.message_id);
+                    }
+                    LadderStep::Queued
+                }
             }
         }
         other => other,
@@ -210,6 +238,7 @@ mod tests {
         idle: bool,
         applied: std::sync::Mutex<Vec<(&'static str, String)>>,
         apply_ok: bool,
+        hook_ack: bool,
     }
 
     impl FakeSink {
@@ -224,6 +253,7 @@ mod tests {
                 idle: true,
                 applied: std::sync::Mutex::new(Vec::new()),
                 apply_ok: true,
+                hook_ack: false,
             };
             (sink, inbox)
         }
@@ -251,6 +281,19 @@ mod tests {
                 Ok(())
             });
         }
+
+        /// The outcome the fake's escalation applications return: `Held` when
+        /// `apply_ok` is false, `HookAck` when `hook_ack` is set (and `apply_ok`
+        /// is true), `Applied` otherwise.
+        fn outcome(&self) -> ApplyOutcome {
+            if !self.apply_ok {
+                ApplyOutcome::Held
+            } else if self.hook_ack {
+                ApplyOutcome::HookAck
+            } else {
+                ApplyOutcome::Applied
+            }
+        }
     }
 
     impl AgentSink for FakeSink {
@@ -266,19 +309,19 @@ mod tests {
         fn is_idle(&self, _run_id: &str) -> bool {
             self.idle
         }
-        fn apply_idle_turn(&self, _run_id: &str, claimed: &[QueuedMessage]) -> bool {
+        fn apply_idle_turn(&self, _run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
             self.applied
                 .lock()
                 .unwrap()
                 .push(("idle_turn", claimed[0].framed.clone()));
-            self.apply_ok
+            self.outcome()
         }
-        fn apply_interrupt(&self, _run_id: &str, claimed: &[QueuedMessage]) -> bool {
+        fn apply_interrupt(&self, _run_id: &str, claimed: &[QueuedMessage]) -> ApplyOutcome {
             self.applied
                 .lock()
                 .unwrap()
                 .push(("interrupt", claimed[0].framed.clone()));
-            self.apply_ok
+            self.outcome()
         }
     }
 
@@ -391,5 +434,35 @@ mod tests {
         );
         assert_eq!(sink.applied(), vec!["idle_turn"]);
         assert_eq!(inbox.uninjected_count(), 1, "the claim was released");
+    }
+
+    #[test]
+    fn shared_ladder_releases_the_claim_on_a_hook_ack_without_injecting() {
+        // The Antigravity wake line: the harness wrote only the wake line, so
+        // the PreInvocation hook of the woken turn acknowledges. The ladder
+        // must release the claim (so the hook can claim it) and NOT mark the
+        // batch injected, while still reporting the IdleTurn step (the watcher
+        // keeps polling; the re-wake gate in the sink bounds the wake series).
+        let (mut sink, inbox) = FakeSink::new("run-5");
+        sink.ladder = LadderConfig {
+            ack_secs: 45,
+            force_secs: 0,
+            ttl_secs: 3600,
+        };
+        sink.hook_ack = true;
+        inbox.enqueue(msg("m1", "wake me")).unwrap();
+        let now = crate::core::a2a::inbox::now_unix();
+        FakeSink::age(&inbox, "m1", now, 60);
+        assert_eq!(
+            ladder_pass(&sink, "run-5", false, now),
+            LadderStep::IdleTurn,
+            "a hook-ack still reports the idle-turn step (the watcher re-polls)"
+        );
+        assert_eq!(sink.applied(), vec!["idle_turn"]);
+        assert_eq!(
+            inbox.uninjected_count(),
+            1,
+            "the claim was released, not injected"
+        );
     }
 }

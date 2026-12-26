@@ -3,12 +3,13 @@
 Each case is one result-based regression for a defect found by hand (KA-123),
 driven through the same surfaces the product exposes: the Job CRD, the worker
 pod filesystem, and the worker's own REST surfaces (models / auth / quota /
-info / remote-control / projects / todo / files) via the controller's
-agent-worker proxy. The assertions encode INTENDED behaviour -- what the
-product must do once the defect is fixed. The worker's native per-engine
-surfaces (login for antigravity/claude/opencode, and remote control) are now
-implemented on the release fork, so these cases assert that behaviour directly
-(KA-123).
+info / projects / todo / files) via the controller's agent-worker proxy. The
+assertions encode INTENDED behaviour -- what the product must do once the
+defect is fixed. The worker's native per-engine surfaces (login for
+antigravity/claude/opencode) are now implemented on the release fork, so these
+cases assert that behaviour directly (KA-123). Remote control is per-session:
+the worker's old remote-control daemon routes are gone (404) and the session's
+remote-control state is reported in the AgentSession status.
 
 Defect map (KA-123): J6-01 empty model list on a fresh worker; J6-02 a session
 running another engine than its Agent; J6-03 login start with no link/code;
@@ -16,7 +17,8 @@ J6-04 the empty default workspace listed as a project; J6-05 a job's files
 showing another project's files; J6-06 storage numbers differing from df;
 J6-07 an empty job checklist; J6-08 a quota refresh with no data; J6-09 a
 queued retry expiring while the Agent is busy; J6-10 a Job left Running after
-a worker restart; J6-11 remote control calling another engine's binary;
+a worker restart; J6-11 remote control calling another engine's binary (the
+worker's remote-control daemon routes are now gone -- 404);
 J6-12 unparsable / incomplete Job CRD files; J6-13 missing global instructions
 not visible on the Agent; J6-14 mounts invisible to jobs not reported; J6-15 a
 job without a project failing on a fresh workspace.
@@ -35,7 +37,7 @@ from fake_product import ENGINE_MODELS
 from framework import CaseSpec
 from lib.cleanup import CleanupStack
 from lib.wait import poll_until
-from truth import job_worker
+from truth import DEFAULT_PROJECT, job_continued, job_worker
 
 # The worker's default global instruction path (core/instructions.rs): when no
 # KUBEADP_INSTRUCTIONS_FILE is configured, /info reports this path and whether
@@ -48,7 +50,6 @@ STALL = "j4_busy"
 RETRY = "j1_edit_retry"
 RETRY_RESULT = "Retry completed: appended step four (retry)."
 PLAN_MD = "notes/plan.md"
-WORKSPACE = "workspace"
 PROJ = "j6-proj-a"
 PROJ2 = "j6-proj-b"
 REPO_A = "repo-a"
@@ -139,7 +140,7 @@ def run_session_engine_matches_agent(ctx, engine):
 # credentials round-trip through PUT /auth/credentials -> status -> DELETE.
 # ---------------------------------------------------------------------------
 _AUTH_START_BODY = {
-    "opencode": {"provider": "openai", "method": "ChatGPT Pro/Plus (headless)"},
+    "opencode": {"provider": "openai", "method": "chatgpt-headless"},
     "claude-code": {},
     "antigravity": {},
 }
@@ -213,8 +214,8 @@ def run_login_start_link_or_code(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-04 the empty default workspace is NOT listed as a project (an agent with
-# no named project has no project entries at all)
+# J6-04 the project list of an agent names its projects and nothing else; a
+# Project without repositories gets a repository of its own name
 # ---------------------------------------------------------------------------
 def run_default_workspace_not_listed(ctx, engine):
     _agent(ctx, PROJ_AGENT, {"engine": engine})
@@ -222,12 +223,12 @@ def run_default_workspace_not_listed(ctx, engine):
                              agent=PROJ_AGENT)
     code, entries = ctx.env.rest.get_json(_agent_worker_path(ctx, PROJ_AGENT, "projects"))
     ctx.assert_eq("projects.code", code, 200)
-    ctx.assert_eq("projects.listing.empty", entries, [])
-    # The default workspace is checked out (so a job can run) but is not a
-    # listed project.
+    names = [e.get("name") for e in entries or []]
+    ctx.assert_eq("projects.listing.own", names, [DEFAULT_PROJECT])
+    # A Project without repositories gets a repository of its own name.
     pfs = ctx.env.pod_fs(job)
     ctx.assert_true("podfs.default.repo.git",
-                    pfs.exists("projects/%s/.git/HEAD" % WORKSPACE),
+                    pfs.exists("projects/%s/.git/HEAD" % DEFAULT_PROJECT),
                     "ls: %r" % pfs.list_dir("."))
 
 
@@ -237,7 +238,7 @@ def run_default_workspace_not_listed(ctx, engine):
 # ---------------------------------------------------------------------------
 def _repo_source(ctx, repo: str) -> str:
     if ctx.env.mode != "real":
-        return "mock/%s" % repo
+        return "https://git.example/mock/%s.git" % repo
     info = getattr(ctx.env, "_gitea_info", None)
     if info is None:
         from gitea import ensure_gitea
@@ -256,9 +257,9 @@ def run_job_files_scoped(ctx, engine):
     _agent(ctx, SCOPE_AGENT, {"engine": engine,
                               "projects": [{"name": PROJ}, {"name": PROJ2}]})
     job_a = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
-                               agent=SCOPE_AGENT, spec={"project": REPO_A})
+                               agent=SCOPE_AGENT, spec={"project": PROJ})
     job_b = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
-                               agent=SCOPE_AGENT, spec={"project": REPO_B})
+                               agent=SCOPE_AGENT, spec={"project": PROJ2})
     name_a, name_b = job_a["metadata"]["name"], job_b["metadata"]["name"]
 
     def _names(job_name):
@@ -369,8 +370,8 @@ def run_queued_retry_not_expired(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-10 after a worker restart the Job is not left Running nor lost: the
-# persisted run converges to its terminal outcome
+# J6-10 after a worker restart the Job is not left behind nor lost: the new
+# worker continues it, or it has ended
 # ---------------------------------------------------------------------------
 def run_no_stuck_running_after_restart(ctx, engine):
     ns = ctx.env.namespace
@@ -395,27 +396,31 @@ def run_no_stuck_running_after_restart(ctx, engine):
     fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
     status = fresh.get("status", {})
     ctx.assert_true("restart.converged",
-                    status.get("phase") in ("Completed", "Failed"),
-                    "phase=%r" % status.get("phase"))
+                    status.get("phase") in ("Completed", "Failed")
+                    or job_continued(fresh),
+                    "phase=%r worker=%r" % (status.get("phase"), job_worker(fresh)))
     worker_status = job_worker(fresh).get("status")
     ctx.assert_true("restart.not.lost", worker_status not in (None, "", "lost"),
                     "worker.status=%r" % worker_status)
-    ctx.assert_true("restart.not.running", status.get("phase") != "Running",
-                    "phase=%r" % status.get("phase"))
 
 
 # ---------------------------------------------------------------------------
-# J6-11 remote control uses the Agent's OWN engine (antigravity) and is explicitly
-# unsupported for the other engines -- never another engine's binary
+# J6-11 the worker's remote-control daemon routes are gone: the old enable/
+# disable/status surfaces answer 404 for every engine -- no engine's binary
+# can be invoked through them any more. Remote control is per-session: the
+# session's state is reported in the AgentSession status (status.remoteControl).
 # ---------------------------------------------------------------------------
-def run_remote_control_own_engine(ctx, engine):
-    _agent(ctx, RC_AGENT, {"engine": engine, "worker": {"remoteControl": {"enabled": True}}})
+def run_remote_control_route_removed(ctx, engine):
+    _agent(ctx, RC_AGENT, {"engine": engine})
     enable = _agent_worker_path(ctx, RC_AGENT, "remote-control/enable")
     code, body = ctx.env.rest.post_json(enable, {})
-    ctx.assert_eq("rc.enable.code", code, 200)
-    # The operator replies {"status": "enabled"} for a successful
-    # remote-control toggle (agent_worker.go), not a data envelope.
-    ctx.assert_eq("rc.enable.status", (body or {}).get("status"), "enabled")
+    ctx.assert_eq("rc.enable.removed", code, 404)
+    disable = _agent_worker_path(ctx, RC_AGENT, "remote-control/disable")
+    code, body = ctx.env.rest.post_json(disable, {})
+    ctx.assert_eq("rc.disable.removed", code, 404)
+    status = _agent_worker_path(ctx, RC_AGENT, "remote-control/status")
+    code, body = ctx.env.rest.get_json(status)
+    ctx.assert_eq("rc.status.removed", code, 404)
 
 
 # ---------------------------------------------------------------------------
@@ -426,7 +431,7 @@ def run_incomplete_crd_rejected(ctx, engine):
     ns = ctx.env.namespace
     _agent(ctx, INCOMPLETE_AGENT, {"engine": engine})
     # A Job CR with no agentRef violates the CRD's CEL rule (exactly one of
-    # agentRef/templateRef): the API server rejects the create with a 422,
+    # agentRef): the API server rejects the create with a 422,
     # so the create call fails and no Job is stored, dangling or running.
     rejected = False
     try:
@@ -475,8 +480,8 @@ def run_mounts_reported(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-15 a job without a project succeeds on a fresh workspace (the default
-# project is checked out and the job's work lands at the root)
+# J6-15 a job of a Project without repositories succeeds on a fresh workspace
+# (a repository is created for it and the job's work lands at the root)
 # ---------------------------------------------------------------------------
 def run_job_without_project_succeeds(ctx, engine):
     _agent(ctx, NO_PROJ_AGENT, {"engine": engine})
@@ -489,7 +494,7 @@ def run_job_without_project_succeeds(ctx, engine):
     pfs = ctx.env.pod_fs(job)
     ctx.assert_true("noproj.work.exists", pfs.exists(PLAN_MD), "ls: %r" % pfs.list_dir("."))
     ctx.assert_true("noproj.default.repo.git",
-                    pfs.exists("projects/%s/.git/HEAD" % WORKSPACE),
+                    pfs.exists("projects/%s/.git/HEAD" % DEFAULT_PROJECT),
                     "ls: %r" % pfs.list_dir("."))
 
 
@@ -506,9 +511,9 @@ CASES = [
                          "(antigravity, claude, opencode all have a native login, KA-123) -- never a start "
                          "with neither link nor code",
              run=run_login_start_link_or_code),
-    CaseSpec(case_id="J6-04", title="empty default workspace not listed as a project", journey="J6",
-             description="an agent with no named project lists no projects; the default "
-                         "workspace checkout is not a listed project",
+    CaseSpec(case_id="J6-04", title="an agent lists its projects and nothing else", journey="J6",
+             description="the project list of an agent names its projects; a project without "
+                         "repositories has a repository of its own name",
              run=run_default_workspace_not_listed),
     CaseSpec(case_id="J6-05", title="job files scoped to the job's worktree", journey="J6",
              description="a job's /files shows its own work and not a sibling project's files",
@@ -527,16 +532,16 @@ CASES = [
              description="a retry held while the Agent is busy stays ActionQueued, not executed "
                          "and not expired",
              run=run_queued_retry_not_expired),
-    CaseSpec(case_id="J6-10", title="no job left Running after a worker restart", journey="J6",
+    CaseSpec(case_id="J6-10", title="no job left behind after a worker restart", journey="J6",
               description="after a worker restart the Job is not left Running nor lost: the "
                           "persisted run converges to its terminal outcome",
               run=run_no_stuck_running_after_restart),
-    CaseSpec(case_id="J6-11", title="remote control uses the Agent's own engine", journey="J6",
-             description="remote control enable works for its own engine (antigravity) and is a 501 "
-                         "naming the engine for the others -- never another engine's binary; "
-                         "expected to fail on the real product until the per-engine native "
-                         "endpoint lands (KA-123)",
-             run=run_remote_control_own_engine),
+    CaseSpec(case_id="J6-11", title="worker remote-control daemon routes removed", journey="J6",
+             description="the removed daemon's remote-control routes (enable / disable / status) "
+                         "answer 404 for every engine -- the surface is gone with the operator "
+                         "daemon; remote control is per-session and reported in the "
+                         "AgentSession status (status.remoteControl)",
+             run=run_remote_control_route_removed),
     CaseSpec(case_id="J6-12", title="incomplete Job CR is rejected", journey="J6",
              description="a Job without an agentRef is rejected up front (Failed/InvalidSpec), "
                          "not left dangling or silently running",
@@ -549,8 +554,8 @@ CASES = [
              description="the worker's /info lists its mounts (including the job workspace), "
                          "not an empty list",
              run=run_mounts_reported),
-    CaseSpec(case_id="J6-15", title="job without a project succeeds on a fresh workspace", journey="J6",
-             description="a job with no project runs on the default project and completes, with "
+    CaseSpec(case_id="J6-15", title="job of a project without repositories succeeds", journey="J6",
+             description="a job of a project without repositories completes, with "
                          "its work at the worktree root",
              run=run_job_without_project_succeeds),
 ]

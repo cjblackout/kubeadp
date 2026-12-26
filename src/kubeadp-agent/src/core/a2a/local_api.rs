@@ -26,6 +26,13 @@
 //! {"method":"claim","max_bytes":<optional>}
 //! {"method":"drain","channel":"<name>","max_bytes":<optional>}
 //! {"method":"ack","message_id":"<id>","channel":"<name>"}
+//! {"method":"send","target":{...},"text":"<text>","context_id":<optional>}
+//! {"method":"files","job":"<job_id>","path":<optional>}
+//! {"method":"cat","job":"<job_id>","path":"<path>"}
+//! {"method":"fetch","job":"<job_id>","paths":<optional>}
+//! {"method":"memory_turn_start","turn_key":<optional>,"text":"<user text>"}
+//! {"method":"memory_turn_end","turn_key":<optional>,"text":"<assistant text>"}
+//! {"method":"memory_compact"}
 //! ```
 //!
 //! Response:
@@ -33,6 +40,10 @@
 //! ```text
 //! {"ok":true,"messages":[...],"count":<n>}        // peek / claim / drain
 //! {"ok":true,"marked":<bool>}                     // ack
+//! {"ok":true,"delivered":<bool>,"delivery":"<s>"} // send / reply
+//! {"ok":true,"entries":[...]}                     // list
+//! {"ok":true,"content":{...}}                     // files / cat / fetch
+//! {"ok":true}                                     // memory_turn_start / memory_turn_end / memory_compact
 //! {"ok":false,"error":"<reason>"}                 // unknown method / bad args
 //! ```
 //!
@@ -71,17 +82,55 @@ use serde::{Deserialize, Serialize};
 use super::http::ClaimedMessage;
 use super::inbox::{Inbox, QueuedMessage};
 
-/// Upper bound of one request line, well above the queue byte bound
-/// ([`crate::core::a2a::inbox::MAX_QUEUED_BYTES`]) so a bounded queue can
-/// never produce a request that does not fit, and small enough that a broken
-/// client cannot make the server buffer unbounded data.
-pub const MAX_REQUEST_BYTES: usize = 16 * 1024;
+/// Upper bound of one request line, large enough to carry a JSON-escaped
+/// maximum-length hook text payload ([`MAX_HOOK_TEXT_CHARS`]) and small enough
+/// that a broken client cannot make the server buffer unbounded data.
+pub const MAX_REQUEST_BYTES: usize = 512 * 1024;
+
+/// Maximum number of Unicode scalar values accepted for a single memory turn
+/// text payload on the delivery socket.
+pub const MAX_MEMORY_TEXT_CHARS: usize = 64 * 1024;
 
 /// The method names of the delivery socket protocol (§7.14).
 pub const METH_PEEK: &str = "peek";
 pub const METH_CLAIM: &str = "claim";
 pub const METH_DRAIN: &str = "drain";
 pub const METH_ACK: &str = "ack";
+/// `send` -- route an OUTBOUND message from this run to a target through the
+/// kubeadp server on the run's behalf. The run cannot name its own sender:
+/// the daemon fills the sender from the socket context and ignores any
+/// client-supplied `sender` field (a run can never send as another run).
+pub const METH_SEND: &str = "send";
+/// `reply` -- like [`METH_SEND`] but addressed back to the sender of a
+/// message this run received (same server-routed path, reply semantics).
+pub const METH_REPLY: &str = "reply";
+/// `list` -- one compact line per reachable agent, session and running job
+/// (resolved by the daemon against the server directory, never by the run).
+pub const METH_LIST: &str = "list";
+/// `files` -- list the files of a job worktree. The daemon forwards the read
+/// to the kubeadp server (which applies `read-task` policy, audits it, and
+/// serves it from the target job's worktree).
+pub const METH_FILES: &str = "files";
+/// `cat` -- read a file of a job worktree. Bounded by the same size cap as the
+/// HTTP route; the daemon forwards the read to the server.
+pub const METH_CAT: &str = "cat";
+/// `fetch` -- build a read-only tar of a job worktree (or selected paths). The
+/// response carries the archive content (bounded by the same cap as the HTTP
+/// route) and the tool writes it out; the host never writes into a run's
+/// directory. The daemon forwards the read to the server.
+pub const METH_FETCH: &str = "fetch";
+/// `memory_turn_start` -- record the user text of a session turn in the host's
+/// open segment. Sessions never recall memory for themselves; the host supplies
+/// run identity, bank, URL and API key, and the request may never choose a bank.
+pub const METH_MEMORY_TURN_START: &str = "memory_turn_start";
+/// `memory_turn_end` -- record the final assistant answer for a session turn in
+/// the host's open segment and flush when due.
+pub const METH_MEMORY_TURN_END: &str = "memory_turn_end";
+/// `memory_compact` -- the run has compacted the session's conversation and asks
+/// the host's [`LocalMemorySink`] to finalise session memory: enqueue and close
+/// the still-open segment (keeping it under the stable `<session>:<segment>`
+/// document id) and clear the injected-memory IDs, exactly once.
+pub const METH_MEMORY_COMPACT: &str = "memory_compact";
 
 /// One request on the delivery socket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +147,34 @@ pub struct LocalRequest {
     /// The message id to acknowledge (`ack`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
+    /// The target of a `send`/`reply`: `{namespace, agent, kind, name}`.
+    /// The run names the TARGET; the daemon stamps the SENDER.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<serde_json::Value>,
+    /// A client-supplied sender of a `send`. The daemon ALWAYS ignores it (the
+    /// socket address's owner is the sender); accepted only so a run that
+    /// copies its received sender is not rejected for trying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<serde_json::Value>,
+    /// The context id and text of a `send`/`reply`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The job id whose worktree a `files`/`cat`/`fetch` reads (THIS agent
+    /// only). Absent/other-agent jobs and session hosts are refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    /// The relative worktree path of a `files`/`cat` (`None`/`.`) for `files`
+    /// means the worktree root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The relative worktree paths of a `fetch` (empty = the whole worktree).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<String>>,
+    /// Optional deduplication key for `memory_turn_start` / `memory_turn_end`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_key: Option<String>,
 }
 
 impl LocalRequest {
@@ -108,6 +185,14 @@ impl LocalRequest {
             max_bytes: None,
             channel: None,
             message_id: None,
+            target: None,
+            from: None,
+            context_id: None,
+            text: None,
+            job: None,
+            path: None,
+            paths: None,
+            turn_key: None,
         }
     }
 }
@@ -125,6 +210,21 @@ pub struct LocalResponse {
     pub count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marked: Option<bool>,
+    /// `send`/`reply`: whether the message was delivered end-to-end
+    /// (when `delivery` is `injected`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivered: Option<bool>,
+    /// `send`/`reply`: the delivery sink status (`queued` | `injected`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
+    /// `list`: one compact line per reachable agent, session and running job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entries: Option<Vec<String>>,
+    /// `files`/`cat`/`fetch`: the content the host served (a JSON payload; a
+    /// `fetch` carries the archive content). Bounded by the same size caps as
+    /// the HTTP routes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<serde_json::Value>,
 }
 
 impl LocalResponse {
@@ -136,6 +236,10 @@ impl LocalResponse {
             messages: Some(messages),
             count: Some(count),
             marked: None,
+            delivered: None,
+            delivery: None,
+            entries: None,
+            content: None,
         }
     }
 
@@ -146,6 +250,66 @@ impl LocalResponse {
             messages: None,
             count: None,
             marked: Some(marked),
+            delivered: None,
+            delivery: None,
+            entries: None,
+            content: None,
+        }
+    }
+
+    fn ok_sent(delivered: bool, delivery: String) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            messages: None,
+            count: None,
+            marked: None,
+            delivered: Some(delivered),
+            delivery: Some(delivery),
+            entries: None,
+            content: None,
+        }
+    }
+
+    fn ok_list(entries: Vec<String>) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            messages: None,
+            count: None,
+            marked: None,
+            delivered: None,
+            delivery: None,
+            entries: Some(entries),
+            content: None,
+        }
+    }
+
+    fn ok_content(content: serde_json::Value) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            messages: None,
+            count: None,
+            marked: None,
+            delivered: None,
+            delivery: None,
+            entries: None,
+            content: Some(content),
+        }
+    }
+
+    fn ok() -> Self {
+        Self {
+            ok: true,
+            error: None,
+            messages: None,
+            count: None,
+            marked: None,
+            delivered: None,
+            delivery: None,
+            entries: None,
+            content: None,
         }
     }
 
@@ -158,7 +322,99 @@ impl LocalResponse {
             messages: None,
             count: None,
             marked: None,
+            delivered: None,
+            delivery: None,
+            entries: None,
+            content: None,
         }
+    }
+}
+
+/// The result of one outbound `send`/`reply` as performed by the daemon
+/// against the kubeadp server. The receiver's sink answers `queued` when the
+/// message was accepted for later delivery (the receiving run is idle) or
+/// `injected` when it was delivered into a running run's conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendOutcome {
+    pub delivery: String,
+}
+
+/// A structured outbound error: a stable `code` (as the server returns:
+/// `policy_denied`, `unknown_target`, `target_unreachable`, `duplicate`,
+/// `rate_limited`, `server_unreachable`, `invalid`, `too_large`) plus a
+/// human-readable `message`. The tool surfaces both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendError {
+    pub code: String,
+    pub message: String,
+}
+
+impl SendError {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+/// The OUTBOUND side of the delivery socket: what the daemon provides so a
+/// sandboxed run can send/reply/list WITHOUT any server URL, peer list or
+/// token of its own. The daemon stamps the sender from the socket context
+/// and ignores anything the run claims ([`LocalRequest::from`] is never
+/// trusted), so a run can never send as another run.
+pub trait LocalSink: Send + Sync {
+    /// Sends one message from THIS run to `target` through the kubeadp server.
+    /// `target` is `{namespace, agent, kind, name}`. The daemon fills the
+    /// sender from the socket address's owner (the run's own identity), never
+    /// anything the client claims, so a run cannot send as another run.
+    /// `hop` is the message's hop count: the daemon derives it from the inbox
+    /// (a reply, or a send within a context that came from a received message,
+    /// carries that message's hop plus one); a run never sets it.
+    fn send(
+        &self,
+        target: &serde_json::Value,
+        context_id: Option<&str>,
+        text: &str,
+        message_id: &str,
+        hop: u32,
+    ) -> Result<SendOutcome, SendError>;
+
+    /// Lists one compact line per reachable agent, session and running job,
+    /// resolved by the daemon (the run never sees the server directory URL).
+    fn list(&self) -> Result<Vec<String>, SendError>;
+
+    /// Lists the files of a job worktree, authorised and fulfilled by the
+    /// kubeadp server (which applies the `read-task` policy, audits the read,
+    /// and serves it from the target job's worktree). The sink forwards the
+    /// request; a sink without a server route (eg a test double) answers
+    /// `unsupported`.
+    fn files(&self, _job: &str, _path: Option<&str>) -> Result<serde_json::Value, SendError> {
+        Err(SendError::new(
+            "unsupported",
+            "this sink does not serve job worktree reads",
+        ))
+    }
+
+    /// Reads one file of a job worktree, authorised and fulfilled by the
+    /// server, bounded by the same size cap as the HTTP route. The sink
+    /// forwards the request.
+    fn cat(&self, _job: &str, _path: &str) -> Result<serde_json::Value, SendError> {
+        Err(SendError::new(
+            "unsupported",
+            "this sink does not serve job worktree reads",
+        ))
+    }
+
+    /// Builds a read-only archive of a job worktree (or selected paths) on the
+    /// target job, authorised and fulfilled by the server. Returns the archive
+    /// content (bounded by the same cap as the HTTP route); the caller writes
+    /// it out. The sink forwards the request.
+    fn fetch(&self, _job: &str, _paths: &[String]) -> Result<serde_json::Value, SendError> {
+        Err(SendError::new(
+            "unsupported",
+            "this sink does not serve job worktree reads",
+        ))
     }
 }
 
@@ -192,14 +448,44 @@ fn peek_budgeted(inbox: &Inbox, max_bytes: usize) -> Vec<ClaimedMessage> {
     out
 }
 
-/// Dispatches one delivery-socket request against the server's inbox.
+/// Host-side handler for per-turn session memory operations over the delivery
+/// socket. The host supplies run identity, bank, server URL, API key and state
+/// root; the sandboxed request only carries an optional `turn_key` and bounded
+/// turn text.
+pub trait LocalMemorySink: Send + Sync {
+    /// Records `user_text` for the start of a user turn in the host's open
+    /// segment. Sessions never recall memory for themselves.
+    fn turn_start(&self, turn_key: Option<&str>, user_text: &str) -> Result<(), String>;
+
+    /// Records the final `assistant_text` for a turn in the host's open segment
+    /// and flushes when due.
+    fn turn_end(&self, turn_key: Option<&str>, assistant_text: &str) -> Result<(), String>;
+
+    /// Finalises session memory because the session's conversation was
+    /// compacted (user-initiated or program-initiated): the host's open segment
+    /// is enqueued and closed under the stable `<session>:<segment>` document id
+    /// and the injected-memory IDs are cleared. Engines that do not track
+    /// compaction simply accept the notification.
+    fn compaction(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Dispatches one delivery-socket request against the server's inbox,
+/// optional outbound [`LocalSink`], and optional [`LocalMemorySink`].
 ///
 /// The store operations are the same public [`Inbox`] calls the host's own
 /// delivery uses, so the claim/ack semantics (`claimed_at` lease, exactly
 /// once by message id across all channels) hold identically for the socket
 /// and the HTTP API. An unknown method or a missing/invalid argument fails
 /// closed with a clear error instead of guessing.
-pub fn dispatch(inbox: &Inbox, req: &LocalRequest) -> LocalResponse {
+pub fn dispatch(
+    inbox: &Inbox,
+    req: &LocalRequest,
+    sink: Option<&dyn LocalSink>,
+    sender: &str,
+    memory: Option<&dyn LocalMemorySink>,
+) -> LocalResponse {
     match req.method.as_str() {
         METH_PEEK => {
             let budget = req.max_bytes.unwrap_or(usize::MAX);
@@ -242,9 +528,259 @@ pub fn dispatch(inbox: &Inbox, req: &LocalRequest) -> LocalResponse {
             }
             LocalResponse::ok_marked(inbox.mark_injected(message_id, channel))
         }
+        METH_SEND | METH_REPLY => dispatch_send(inbox, req, sink, sender, req.method == METH_REPLY),
+        METH_LIST => dispatch_list(sink),
+        METH_FILES => dispatch_files(sink, req),
+        METH_CAT => dispatch_cat(sink, req),
+        METH_FETCH => dispatch_fetch(sink, req),
+        METH_MEMORY_TURN_START => dispatch_memory_turn_start(memory, req),
+        METH_MEMORY_TURN_END => dispatch_memory_turn_end(memory, req),
+        METH_MEMORY_COMPACT => dispatch_memory_compact(memory, req),
         other => LocalResponse::error(format!(
             "unknown delivery socket method '{other}' (accepted: {METH_PEEK}, {METH_CLAIM}, \
-             {METH_DRAIN}, {METH_ACK})"
+             {METH_DRAIN}, {METH_ACK}, {METH_SEND}, {METH_REPLY}, {METH_LIST}, {METH_FILES}, \
+             {METH_CAT}, {METH_FETCH}, {METH_MEMORY_TURN_START}, {METH_MEMORY_TURN_END}, \
+             {METH_MEMORY_COMPACT})"
+        )),
+    }
+}
+
+fn bound_memory_text(text: &str) -> String {
+    text.chars().take(MAX_MEMORY_TEXT_CHARS).collect()
+}
+
+fn normalized_turn_key(turn_key: Option<&str>) -> Option<&str> {
+    turn_key.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn dispatch_memory_turn_start(
+    memory: Option<&dyn LocalMemorySink>,
+    req: &LocalRequest,
+) -> LocalResponse {
+    let Some(memory) = memory else {
+        return LocalResponse::error("this delivery socket has no session memory capability");
+    };
+    let Some(raw_text) = req.text.as_deref() else {
+        return LocalResponse::error("memory_turn_start requires a `text` argument");
+    };
+    let bounded = bound_memory_text(raw_text);
+    let key = normalized_turn_key(req.turn_key.as_deref());
+    match memory.turn_start(key, &bounded) {
+        Ok(()) => LocalResponse::ok(),
+        Err(e) => LocalResponse::error(e),
+    }
+}
+
+fn dispatch_memory_turn_end(
+    memory: Option<&dyn LocalMemorySink>,
+    req: &LocalRequest,
+) -> LocalResponse {
+    let Some(memory) = memory else {
+        return LocalResponse::error("this delivery socket has no session memory capability");
+    };
+    let Some(raw_text) = req.text.as_deref() else {
+        return LocalResponse::error("memory_turn_end requires a `text` argument");
+    };
+    let bounded = bound_memory_text(raw_text);
+    let key = normalized_turn_key(req.turn_key.as_deref());
+    match memory.turn_end(key, &bounded) {
+        Ok(()) => LocalResponse::ok(),
+        Err(e) => LocalResponse::error(e),
+    }
+}
+
+fn dispatch_memory_compact(
+    memory: Option<&dyn LocalMemorySink>,
+    _req: &LocalRequest,
+) -> LocalResponse {
+    let Some(memory) = memory else {
+        return LocalResponse::error("this delivery socket has no session memory capability");
+    };
+    match memory.compaction() {
+        Ok(()) => LocalResponse::ok(),
+        Err(e) => LocalResponse::error(e),
+    }
+}
+
+/// The shared `send`/`reply` handler: validates the target + text, then hands
+/// the message to the daemon's [`LocalSink`], which routes it through the
+/// kubeadp server with the socket owner as sender.
+///
+/// `inbox` is the run's own inbox: the daemon derives the message's `hop` from
+/// it (a reply, or a send within a context that came from a received message,
+/// carries that message's hop plus one; a fresh send is hop 0). A run can
+/// never set the hop itself.
+fn dispatch_send(
+    inbox: &Inbox,
+    req: &LocalRequest,
+    sink: Option<&dyn LocalSink>,
+    _sender: &str,
+    reply: bool,
+) -> LocalResponse {
+    let Some(sink) = sink else {
+        return LocalResponse::error(
+            "this delivery socket has no outbound send capability (receive-only)",
+        );
+    };
+    let Some(target) = req.target.as_ref() else {
+        return LocalResponse::error("send/reply requires a `target` argument");
+    };
+    let Some(text) = req.text.as_deref() else {
+        return LocalResponse::error("send/reply requires a `text` argument");
+    };
+    if text.is_empty() {
+        return LocalResponse::error("send/reply requires a non-empty `text` argument");
+    }
+    // A size limit on the text before it is handed to the outbound sender: a
+    // run must never be able to push an unbounded payload at the server.
+    if text.len() > crate::core::a2a::ingress::MAX_INGRESS_TEXT_BYTES {
+        return LocalResponse::error(format!(
+            "message text is too large ({} bytes; limit {})",
+            text.len(),
+            crate::core::a2a::ingress::MAX_INGRESS_TEXT_BYTES
+        ));
+    }
+    // The run may generate the message id; the daemon derives a fresh one when
+    // it is absent so a retry carries an explicit id. Owned so the borrow does
+    // not dangle across the sink call.
+    let generated = crate::core::a2a::ingress::fresh_message_id();
+    let message_id = req.message_id.as_deref().unwrap_or(&generated);
+    // The hop is derived from the run's own inbox, never the client. A reply
+    // (or a send within a context that came from a received message) carries
+    // that message's hop plus one; anything else starts at hop 0.
+    let hop = incoming_hop_for(inbox, req, reply)
+        .map(|h| h + 1)
+        .unwrap_or(0);
+    match sink.send(target, req.context_id.as_deref(), text, message_id, hop) {
+        Ok(outcome) => {
+            let injected = outcome.delivery == "injected";
+            LocalResponse::ok_sent(injected, outcome.delivery)
+        }
+        Err(e) => {
+            let message = if e.message.is_empty() {
+                e.code.clone()
+            } else {
+                format!("{}: {}", e.code, e.message)
+            };
+            LocalResponse::error(message)
+        }
+    }
+}
+
+/// Resolves the incoming hop for a `send`/`reply` from the run's inbox: an
+/// incoming message with the same `context_id` (or, for a reply, the same
+/// `message_id`) anchors the chain. Returns `None` for a fresh send.
+fn incoming_hop_for(inbox: &Inbox, req: &LocalRequest, reply: bool) -> Option<u32> {
+    if reply {
+        inbox.incoming_hop(req.context_id.as_deref(), req.message_id.as_deref())
+    } else {
+        inbox.incoming_hop(req.context_id.as_deref(), None)
+    }
+}
+
+/// The `list` handler: asks the daemon's [`LocalSink`] for the current
+/// reachable agents/sessions/jobs (one compact line each).
+fn dispatch_list(sink: Option<&dyn LocalSink>) -> LocalResponse {
+    let Some(sink) = sink else {
+        return LocalResponse::error(
+            "this delivery socket has no outbound list capability (receive-only)",
+        );
+    };
+    match sink.list() {
+        Ok(entries) => LocalResponse::ok_list(entries),
+        Err(e) => LocalResponse::error(format!(
+            "{}: {}",
+            e.code,
+            if e.message.is_empty() {
+                "list failed".to_string()
+            } else {
+                e.message
+            }
+        )),
+    }
+}
+
+/// The `files` handler: asks the daemon's [`LocalSink`] to list a job worktree
+/// on THIS agent. Requires a `job`; the path is optional.
+fn dispatch_files(sink: Option<&dyn LocalSink>, req: &LocalRequest) -> LocalResponse {
+    let Some(sink) = sink else {
+        return LocalResponse::error(
+            "this delivery socket has no outbound files capability (receive-only)",
+        );
+    };
+    let Some(job) = req.job.as_deref() else {
+        return LocalResponse::error("files requires a `job` argument");
+    };
+    if job.is_empty() {
+        return LocalResponse::error("files requires a non-empty `job` argument");
+    }
+    match sink.files(job, req.path.as_deref()) {
+        Ok(content) => LocalResponse::ok_content(content),
+        Err(e) => LocalResponse::error(format!(
+            "{}: {}",
+            e.code,
+            if e.message.is_empty() {
+                "files failed".to_string()
+            } else {
+                e.message
+            }
+        )),
+    }
+}
+
+/// The `cat` handler: asks the daemon's [`LocalSink`] to read one file of a
+/// job worktree on THIS agent. Requires `job` and `path`.
+fn dispatch_cat(sink: Option<&dyn LocalSink>, req: &LocalRequest) -> LocalResponse {
+    let Some(sink) = sink else {
+        return LocalResponse::error(
+            "this delivery socket has no outbound cat capability (receive-only)",
+        );
+    };
+    let (Some(job), Some(path)) = (req.job.as_deref(), req.path.as_deref()) else {
+        return LocalResponse::error("cat requires `job` and `path` arguments");
+    };
+    if job.is_empty() || path.is_empty() {
+        return LocalResponse::error("cat requires non-empty `job` and `path` arguments");
+    }
+    match sink.cat(job, path) {
+        Ok(content) => LocalResponse::ok_content(content),
+        Err(e) => LocalResponse::error(format!(
+            "{}: {}",
+            e.code,
+            if e.message.is_empty() {
+                "cat failed".to_string()
+            } else {
+                e.message
+            }
+        )),
+    }
+}
+
+/// The `fetch` handler: asks the daemon's [`LocalSink`] to build a read-only
+/// archive of a job worktree on THIS agent. Requires `job`; paths optional.
+fn dispatch_fetch(sink: Option<&dyn LocalSink>, req: &LocalRequest) -> LocalResponse {
+    let Some(sink) = sink else {
+        return LocalResponse::error(
+            "this delivery socket has no outbound fetch capability (receive-only)",
+        );
+    };
+    let Some(job) = req.job.as_deref() else {
+        return LocalResponse::error("fetch requires a `job` argument");
+    };
+    if job.is_empty() {
+        return LocalResponse::error("fetch requires a non-empty `job` argument");
+    }
+    let paths = req.paths.as_deref().unwrap_or_default();
+    match sink.fetch(job, paths) {
+        Ok(content) => LocalResponse::ok_content(content),
+        Err(e) => LocalResponse::error(format!(
+            "{}: {}",
+            e.code,
+            if e.message.is_empty() {
+                "fetch failed".to_string()
+            } else {
+                e.message
+            }
         )),
     }
 }
@@ -289,8 +825,8 @@ fn read_request_line(stream: &mut UnixStream) -> Result<Option<LocalRequest>, St
     Ok(Some(req))
 }
 
-/// Serves ONE request on `stream` and answers, then returns. The server's
-/// inbox is the fixed store the socket was bound to.
+/// Serves ONE request on `stream` with optional outbound and session memory
+/// sinks, writes the response, and returns.
 ///
 /// A client that disconnects before writing anything (clean EOF) is ignored.
 /// A client that sends a malformed request (over-long line, non-UTF-8,
@@ -299,7 +835,13 @@ fn read_request_line(stream: &mut UnixStream) -> Result<Option<LocalRequest>, St
 /// guess or buffer unbounded data. The connection is not kept open across
 /// requests: the receive side makes one connection per call, so a stuck
 /// client can never hold a server thread.
-pub fn serve_connection(stream: &mut UnixStream, inbox: &Inbox) {
+pub fn serve_connection(
+    stream: &mut UnixStream,
+    inbox: &Inbox,
+    sink: Option<&dyn LocalSink>,
+    sender: &str,
+    memory: Option<&dyn LocalMemorySink>,
+) {
     let req = match read_request_line(stream) {
         Ok(Some(req)) => req,
         Ok(None) => return, // clean EOF: nothing to answer
@@ -308,7 +850,7 @@ pub fn serve_connection(stream: &mut UnixStream, inbox: &Inbox) {
             return;
         }
     };
-    let resp = dispatch(inbox, &req);
+    let resp = dispatch(inbox, &req, sink, sender, memory);
     let _ = write_response(stream, &resp);
 }
 
@@ -355,14 +897,14 @@ mod tests {
         let (_tmp, inbox, _) = seeded_inbox("m1", "hello");
         // A peek returns the message but never claims or acknowledges it: the
         // message stays pending and claimable afterwards.
-        let resp = dispatch(&inbox, &LocalRequest::new(METH_PEEK));
+        let resp = dispatch(&inbox, &LocalRequest::new(METH_PEEK), None, "", None);
         assert!(resp.ok, "peek answers ok: {resp:?}");
         assert_eq!(resp.count, Some(1));
         assert_eq!(resp.messages.as_ref().unwrap()[0].message_id, "m1");
         assert!(resp.messages.as_ref().unwrap()[0].framed.contains("hello"));
         // Still pending, still claimable, not injected.
         assert_eq!(inbox.pending_count(), 1);
-        let claim = dispatch(&inbox, &LocalRequest::new(METH_CLAIM));
+        let claim = dispatch(&inbox, &LocalRequest::new(METH_CLAIM), None, "", None);
         assert_eq!(claim.messages.as_ref().unwrap().len(), 1);
     }
 
@@ -371,7 +913,7 @@ mod tests {
         let (_tmp, inbox, msg) = seeded_inbox("m1", "hello");
         let mut req = LocalRequest::new(METH_DRAIN);
         req.channel = Some("tool_result".to_string());
-        let resp = dispatch(&inbox, &req);
+        let resp = dispatch(&inbox, &req, None, "", None);
         assert!(resp.ok, "drain answers ok: {resp:?}");
         assert_eq!(resp.count, Some(1));
         assert_eq!(resp.messages.as_ref().unwrap()[0].message_id, "m1");
@@ -390,9 +932,9 @@ mod tests {
         // one second ([`Inbox`]'s `claim_one`), so an immediate re-claim takes
         // nothing -- that is the point: a crashed claimer cannot double-take.
         let (_tmp, inbox, _) = seeded_inbox("m1", "hello");
-        let c1 = dispatch(&inbox, &LocalRequest::new(METH_CLAIM));
+        let c1 = dispatch(&inbox, &LocalRequest::new(METH_CLAIM), None, "", None);
         assert_eq!(c1.messages.as_ref().unwrap().len(), 1);
-        let c2 = dispatch(&inbox, &LocalRequest::new(METH_CLAIM));
+        let c2 = dispatch(&inbox, &LocalRequest::new(METH_CLAIM), None, "", None);
         assert_eq!(
             c2.messages.as_ref().unwrap().len(),
             0,
@@ -404,7 +946,7 @@ mod tests {
         let mut ack = LocalRequest::new(METH_ACK);
         ack.message_id = Some("m1".to_string());
         ack.channel = Some("hook".to_string());
-        assert_eq!(dispatch(&inbox, &ack).marked, Some(true));
+        assert_eq!(dispatch(&inbox, &ack, None, "", None).marked, Some(true));
         assert_eq!(inbox.pending_count(), 0, "acknowledged, no longer pending");
     }
 
@@ -414,14 +956,17 @@ mod tests {
         let mut ack = LocalRequest::new(METH_ACK);
         ack.message_id = Some("m1".to_string());
         ack.channel = Some("hook".to_string());
-        assert_eq!(dispatch(&inbox, &ack).marked, Some(true));
+        assert_eq!(dispatch(&inbox, &ack, None, "", None).marked, Some(true));
         // A second ack is a no-op (another channel won / already injected).
-        assert_eq!(dispatch(&inbox, &ack).marked, Some(false));
+        assert_eq!(dispatch(&inbox, &ack, None, "", None).marked, Some(false));
         // An unknown message id is a no-op, never an error.
         let mut unknown = LocalRequest::new(METH_ACK);
         unknown.message_id = Some("nope".to_string());
         unknown.channel = Some("hook".to_string());
-        assert_eq!(dispatch(&inbox, &unknown).marked, Some(false));
+        assert_eq!(
+            dispatch(&inbox, &unknown, None, "", None).marked,
+            Some(false)
+        );
     }
 
     #[test]
@@ -444,7 +989,7 @@ mod tests {
         // Budget 2 fits only "aa" (the separator counts 0 before the first).
         let mut req = LocalRequest::new(METH_PEEK);
         req.max_bytes = Some(2);
-        let resp = dispatch(&inbox, &req);
+        let resp = dispatch(&inbox, &req, None, "", None);
         let ids = resp
             .messages
             .as_ref()
@@ -456,14 +1001,14 @@ mod tests {
         // A claim with the same budget returns (leases) the same single one.
         let mut claim = LocalRequest::new(METH_CLAIM);
         claim.max_bytes = Some(2);
-        let resp = dispatch(&inbox, &claim);
+        let resp = dispatch(&inbox, &claim, None, "", None);
         assert_eq!(resp.messages.as_ref().unwrap().len(), 1);
     }
 
     #[test]
     fn unknown_method_and_missing_arguments_fail_closed() {
         let (_tmp, inbox, _) = seeded_inbox("m1", "hello");
-        let resp = dispatch(&inbox, &LocalRequest::new("bogus"));
+        let resp = dispatch(&inbox, &LocalRequest::new("bogus"), None, "", None);
         assert!(!resp.ok);
         assert!(resp
             .error
@@ -471,11 +1016,11 @@ mod tests {
             .unwrap()
             .contains("unknown delivery socket method"));
         // drain without a channel is an error, never a guess.
-        let resp = dispatch(&inbox, &LocalRequest::new(METH_DRAIN));
+        let resp = dispatch(&inbox, &LocalRequest::new(METH_DRAIN), None, "", None);
         assert!(!resp.ok);
         assert!(resp.error.as_deref().unwrap().contains("channel"));
         // ack without message_id / channel is an error.
-        let resp = dispatch(&inbox, &LocalRequest::new(METH_ACK));
+        let resp = dispatch(&inbox, &LocalRequest::new(METH_ACK), None, "", None);
         assert!(!resp.ok);
         assert!(resp.error.as_deref().unwrap().contains("message_id"));
     }
@@ -508,7 +1053,7 @@ mod tests {
         let mut client = std::os::unix::net::UnixStream::connect(&sock).unwrap();
         let mut server = listener.accept().unwrap().0;
         client.write_all(b"{\"method\":\"peek\"}\r\n").unwrap();
-        serve_connection(&mut server, &inbox);
+        serve_connection(&mut server, &inbox, None, "", None);
         let text = read_line(&mut client);
         let resp: LocalResponse = serde_json::from_str(&text).unwrap();
         assert!(resp.ok, "the CRLF request parses: {resp:?}");
@@ -518,7 +1063,7 @@ mod tests {
         let mut client = std::os::unix::net::UnixStream::connect(&sock).unwrap();
         let mut server = listener.accept().unwrap().0;
         client.write_all(b"{not-json}\n").unwrap();
-        serve_connection(&mut server, &inbox);
+        serve_connection(&mut server, &inbox, None, "", None);
         let text = read_line(&mut client);
         let resp: LocalResponse = serde_json::from_str(&text).unwrap();
         assert!(!resp.ok);
@@ -538,10 +1083,21 @@ mod tests {
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let mut client = std::os::unix::net::UnixStream::connect(&sock).unwrap();
         let mut server = listener.accept().unwrap().0;
-        // A request line far beyond the bound.
+        // A request line far beyond the bound. Run the writer on a separate
+        // thread so payloads larger than the kernel Unix socket buffer do not
+        // deadlock waiting for the server to read.
         let big = format!("{{\"method\":\"{}\"\n", "x".repeat(MAX_REQUEST_BYTES * 2));
-        client.write_all(big.as_bytes()).unwrap();
-        serve_connection(&mut server, &inbox);
+        let writer = std::thread::spawn(move || {
+            let _ = client.write_all(big.as_bytes());
+            client
+        });
+        serve_connection(&mut server, &inbox, None, "", None);
+        // Shut down the server's read half so the writer thread receives EPIPE
+        // instead of blocking on a full socket buffer; the response written by
+        // `serve_connection` remains buffered for `client` to read.
+        let _ = server.shutdown(std::net::Shutdown::Read);
+        let mut client = writer.join().unwrap();
+        drop(server);
         let mut byte = [0u8; 1];
         let mut buf = Vec::new();
         client

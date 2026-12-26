@@ -35,7 +35,7 @@ describe('CreateMenu', () => {
     fireEvent.click(btn);
 
     const first = screen.getByRole('menuitem', { name: 'Job' });
-    const second = screen.getByRole('menuitem', { name: 'CronJob' });
+    const second = screen.getByRole('menuitem', { name: 'Cron Job' });
     expect(document.activeElement).toBe(first);
 
     fireEvent.keyDown(first, { key: 'ArrowDown' });

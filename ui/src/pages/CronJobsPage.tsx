@@ -1,16 +1,24 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import api from '../api/client';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import api, { CronJob } from '../api/client';
+import StatusBadge from '../components/StatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import ResourceFilter from '../components/ResourceFilter';
-import MultiSelect from '../components/MultiSelect';
-import Select from '../components/Select';
-import SortableHeader from '../components/SortableHeader';
 import EmptyState, { CronIcon } from '../components/EmptyState';
-import { TableSkeleton } from '../components/Skeleton';
-import { useFilterState } from '../hooks/useFilterState';
+import ConfirmDialog from '../components/ConfirmDialog';
+import ResourceTable, {
+  ResourceColumn,
+  RowActionButton,
+  RowActionLink,
+  EditActionIcon,
+  DeleteActionIcon,
+} from '../components/ResourceTable';
+import { useFilterState, useSortState, useListParam } from '../hooks/useFilterState';
+import { fetchAllPages, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { useNamespace } from '../contexts/NamespaceContext';
+import { useToast } from '../contexts/ToastContext';
+import CreateButton from '../components/CreateButton';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50];
 
@@ -21,47 +29,57 @@ const STATUS_OPTIONS = [
 
 function CronJobsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
+  const queryClient = useQueryClient();
+  const { addToast } = useToast();
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-  const [statusFilter, setStatusFilter] = useState<string[]>([]);
-  const [filters, setFilters] = useFilterState();
+  const [sort, toggleSort] = useSortState('age', 'desc');
+  const [statusFilter] = useListParam('status');
+  const [filters] = useFilterState();
+  const [deleteTarget, setDeleteTarget] = useState<CronJob | null>(null);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [namespace, filters.name, filters.labelSelector, statusFilter]);
-
-  // Reset filters when namespace changes
-  useEffect(() => {
-    setStatusFilter([]);
-  }, [namespace]);
+  }, [namespace, filters.name, filters.labelSelector, statusFilter.join(','), sort.key, sort.order]);
 
   const hasStatusFilter = statusFilter.length > 0;
+  const serverSort = sort.key === 'age';
 
   const { data: rawData, isLoading, error, refetch } = useQuery({
-    queryKey: ['cronjobs', namespace, currentPage, pageSize, sortOrder, filters.name, filters.labelSelector, statusFilter],
-    queryFn: () => {
-      // When status filter is active, fetch all items for accurate client-side filtering + pagination.
-      // Without status filter, use normal server-side pagination.
+    queryKey: ['cronjobs', namespace, currentPage, pageSize, sort.order, filters.name, filters.labelSelector, statusFilter.join(',')],
+    queryFn: async () => {
       const params = {
-        limit: hasStatusFilter ? 500 : pageSize,
+        limit: hasStatusFilter ? LIST_PAGE_SIZE : pageSize,
         offset: hasStatusFilter ? 0 : (currentPage - 1) * pageSize,
-        sortOrder,
+        sortOrder: sort.order,
         name: filters.name || undefined,
         labelSelector: filters.labelSelector || undefined,
       };
-      return isAllNamespaces
-        ? api.listAllCronJobs(params)
-        : api.listCronJobs(namespace, params);
+      if (!hasStatusFilter) {
+        return isAllNamespaces
+          ? api.listAllCronJobs(params)
+          : api.listCronJobs(namespace, params);
+      }
+      // The status filter is applied client-side, so page through the whole
+      // list instead of filtering the first page only.
+      const all = await fetchAllPages((offset) =>
+        (isAllNamespaces
+          ? api.listAllCronJobs({ ...params, limit: LIST_PAGE_SIZE, offset })
+          : api.listCronJobs(namespace, { ...params, limit: LIST_PAGE_SIZE, offset })
+        ).then((res) => ({ items: res.cronJobs, total: res.total })),
+      );
+      return {
+        cronJobs: all,
+        total: all.length,
+        pagination: { limit: all.length, offset: 0, totalCount: all.length, hasMore: false },
+      };
     },
     refetchInterval: 30000,
   });
 
-  // Client-side status filtering + pagination (when status filter is active)
   const data = useMemo(() => {
     if (!rawData) return rawData;
     if (!hasStatusFilter) return rawData;
-
     const filtered = rawData.cronJobs.filter((ct) => {
       const status = ct.suspend ? 'suspended' : 'enabled';
       return statusFilter.includes(status);
@@ -81,239 +99,222 @@ function CronJobsPage() {
     };
   }, [rawData, statusFilter, hasStatusFilter, currentPage, pageSize]);
 
+  const columns = useMemo<ResourceColumn<CronJob>[]>(() => {
+    const cols: ResourceColumn<CronJob>[] = [
+      {
+        key: 'name',
+        label: 'Name',
+        mobileRole: 'name',
+        sortValue: (ct) => ct.name,
+        render: (ct) => (
+          <Link
+            to={`/cronjobs/${ct.namespace}/${ct.name}`}
+            className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
+          >
+            {ct.name}
+          </Link>
+        ),
+      },
+    ];
+    if (isAllNamespaces) {
+      cols.push({
+        key: 'namespace',
+        label: 'Namespace',
+        mobileLabel: 'NS',
+        sortValue: (ct) => ct.namespace,
+        render: (ct) => <span className="text-xs font-mono text-stone-500">{ct.namespace}</span>,
+      });
+    }
+    cols.push(
+      {
+        key: 'schedule',
+        label: 'Schedule',
+        mobileLabel: 'Schedule',
+        sortValue: (ct) => ct.schedule,
+        render: (ct) => <span className="text-xs font-mono text-stone-600">{ct.schedule}</span>,
+      },
+      {
+        key: 'source',
+        label: 'Agent',
+        mobileLabel: 'Agent',
+        sortValue: (ct) => ct.jobTemplate.agentRef?.name || '',
+        render: (ct) =>
+          ct.jobTemplate.agentRef ? (
+            <Link to={`/agents/${ct.namespace}/${ct.jobTemplate.agentRef.name}`} className="text-xs text-stone-500 hover:text-primary-600 font-mono transition-colors">
+              {ct.jobTemplate.agentRef.name}
+            </Link>
+          ) : (
+            <span className="text-xs text-stone-400 font-mono">—</span>
+          ),
+      },
+      {
+        key: 'project',
+        label: 'Project',
+        mobileLabel: 'Project',
+        hideBelow: 'md',
+        sortValue: (ct) => ct.jobTemplate.project || '',
+        render: (ct) =>
+          ct.jobTemplate.project ? (
+            <div className="flex flex-col">
+              <Link
+                to={`/projects/${ct.namespace}/${ct.jobTemplate.project}`}
+                className="text-xs text-stone-500 hover:text-primary-600 font-mono transition-colors truncate"
+              >
+                {ct.jobTemplate.project}
+              </Link>
+              {ct.jobTemplate.repository && ct.jobTemplate.repository !== ct.jobTemplate.project && (
+                <span className="text-[11px] text-stone-400 font-mono truncate max-w-[120px]" title={ct.jobTemplate.repository}>
+                  {ct.jobTemplate.repository}
+                </span>
+              )}
+            </div>
+          ) : (
+            <span className="text-xs text-stone-400 font-mono">—</span>
+          ),
+      },
+      {
+        key: 'state',
+        label: 'State',
+        mobileRole: 'state',
+        sortValue: (ct) => (ct.suspend ? 'Suspended' : 'Enabled'),
+        render: (ct) =>
+          <StatusBadge phase={ct.suspend ? 'Suspended' : 'Enabled'} tone={ct.suspend ? 'neutral' : 'ok'} />,
+      },
+      {
+        key: 'lastRun',
+        label: 'Last Run',
+        hideBelow: 'lg',
+        mobileRole: 'hidden',
+        sortValue: (ct) => (ct.lastScheduleTime ? new Date(ct.lastScheduleTime).getTime() : 0),
+        render: (ct) => (
+          <span className="text-xs text-stone-500">
+            {ct.lastScheduleTime ? <TimeAgo date={ct.lastScheduleTime} /> : '—'}
+          </span>
+        ),
+      },
+      {
+        key: 'nextRun',
+        label: 'Next Run',
+        hideBelow: 'lg',
+        mobileRole: 'hidden',
+        sortValue: (ct) => (ct.nextScheduleTime ? new Date(ct.nextScheduleTime).getTime() : 0),
+        render: (ct) => (
+          <span className="text-xs text-stone-500">
+            {ct.nextScheduleTime ? <TimeAgo date={ct.nextScheduleTime} /> : '—'}
+          </span>
+        ),
+      },
+      {
+        key: 'age',
+        label: 'Age',
+        mobileLabel: 'Age',
+        sortable: true,
+        sortValue: (ct) => (ct.createdAt ? new Date(ct.createdAt).getTime() : 0),
+        render: (ct) => <span className="text-xs text-stone-500"><TimeAgo date={ct.createdAt} /></span>,
+      }
+    );
+    return cols;
+  }, [isAllNamespaces]);
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api.deleteCronJob(deleteTarget.namespace, deleteTarget.name);
+      addToast(`Cron job ${deleteTarget.name} deleted`, 'success');
+      queryClient.invalidateQueries({ queryKey: ['cronjobs'] });
+    } catch (err) {
+      addToast(`Failed to delete cron job: ${(err as Error).message}`, 'error');
+    } finally {
+      setDeleteTarget(null);
+    }
+  };
+
   return (
     <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6 [&>a:last-child]:mt-4 sm:[&>a:last-child]:mt-0">
+      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">CronJobs</h2>
+          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Cron Jobs</h2>
           <p className="mt-1 text-sm text-stone-500">
-            Scheduled AI agent jobs running on a cron schedule
+            AI agent jobs running on a cron schedule.
           </p>
         </div>
         <div className="mt-4 sm:mt-0">
-          <Link
-            to="/cronjobs/create"
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-            </svg>
-            New CronJob
-          </Link>
+          <CreateButton items={[{ label: 'Cron Job', to: '/cronjobs/create' }]} />
         </div>
       </div>
 
-      {/* Filter bar */}
       <div className="mb-4">
         <ResourceFilter
-          filters={filters}
-          onFilterChange={setFilters}
-          placeholder="Filter CronJobs by name..."
-        >
-          <MultiSelect
-            label="Status"
-            options={STATUS_OPTIONS}
-            selected={statusFilter}
-            onChange={setStatusFilter}
-            allLabel="All statuses"
-          />
-        </ResourceFilter>
+          placeholder="Filter cron jobs by name"
+          selects={[{ param: 'status', label: 'State', options: STATUS_OPTIONS }]}
+        />
       </div>
 
-      {isLoading ? (
-        <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-          <TableSkeleton rows={5} cols={isAllNamespaces ? 8 : 7} />
-        </div>
-      ) : error ? (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-5">
-          <p className="text-red-700 text-sm">Error loading CronJobs: {(error as Error).message}</p>
-          <button
-            onClick={() => refetch()}
-            className="mt-3 text-sm text-red-600 hover:text-red-800 font-medium"
-          >
-            Retry
-          </button>
-        </div>
-      ) : (
-        <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-          <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-stone-100">
-            <thead className="bg-stone-50/60">
-              <tr>
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
-                  Name
-                </th>
-                {isAllNamespaces && (
-                  <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
-                    Namespace
-                  </th>
-                )}
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
-                  Schedule
-                </th>
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
-                  Source
-                </th>
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
-                  Status
-                </th>
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider hidden lg:table-cell">
-                  Last Run
-                </th>
-                <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider hidden lg:table-cell">
-                  Next Run
-                </th>
-                <SortableHeader
-                  label="Age"
-                  active={true}
-                  order={sortOrder}
-                  onToggle={() => { setSortOrder(o => o === 'desc' ? 'asc' : 'desc'); setCurrentPage(1); }}
-                />
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-stone-100">
-              {data?.cronJobs.length === 0 ? (
-                <tr>
-                  <td colSpan={isAllNamespaces ? 8 : 7}>
-                    <EmptyState
-                      icon={<CronIcon />}
-                      title="No CronJobs found"
-                      description="CronJobs run AI agent jobs on a schedule, like daily code scans, weekly reviews, or periodic cleanups. Set up automated workflows with cron expressions."
-                      action={{ label: 'Create CronJob', to: '/cronjobs/create' }}
-                    />
-                  </td>
-                </tr>
-              ) : (
-                data?.cronJobs.map((ct) => (
-                  <tr key={`${ct.namespace}/${ct.name}`} className="hover:bg-stone-50/60 transition-colors">
-                    <td className="px-5 py-3.5 whitespace-nowrap">
-                      <Link
-                        to={`/cronjobs/${ct.namespace}/${ct.name}`}
-                        className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
-                      >
-                        {ct.name}
-                      </Link>
-                    </td>
-                    {isAllNamespaces && (
-                      <td className="px-5 py-3.5 whitespace-nowrap text-sm text-stone-400">
-                        {ct.namespace}
-                      </td>
-                    )}
-                    <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-stone-600">
-                      {ct.schedule}
-                    </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap text-xs">
-                      {ct.jobTemplate.agentRef ? (
-                        <Link to={`/agents/${ct.namespace}/${ct.jobTemplate.agentRef.name}`} className="text-stone-500 hover:text-primary-600 font-mono transition-colors">
-                          {ct.jobTemplate.agentRef.name}
-                        </Link>
-                      ) : ct.jobTemplate.templateRef ? (
-                        <Link to={`/templates/${ct.namespace}/${ct.jobTemplate.templateRef.name}`} className="text-amber-600 hover:text-amber-700 font-mono transition-colors">
-                          {ct.jobTemplate.templateRef.name}
-                        </Link>
-                      ) : (
-                        <span className="text-stone-400 font-mono">-</span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap">
-                      {ct.suspend ? (
-                        <span className="inline-flex items-center text-xs font-medium text-stone-500">
-                          <span className="mr-1.5 inline-flex rounded-full h-1.5 w-1.5 bg-stone-400" />
-                          Suspended
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center text-xs font-medium text-emerald-700">
-                          <span className="mr-1.5 inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400" />
-                          Enabled
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-400 hidden lg:table-cell">
-                      {ct.lastScheduleTime ? <TimeAgo date={ct.lastScheduleTime} /> : '-'}
-                    </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-400 hidden lg:table-cell">
-                      {ct.nextScheduleTime ? <TimeAgo date={ct.nextScheduleTime} /> : '-'}
-                    </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-400">
-                      <TimeAgo date={ct.createdAt} />
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-          </div>
+      <ResourceTable
+        rows={data?.cronJobs || []}
+        columns={columns}
+        getRowKey={(ct) => `${ct.namespace}/${ct.name}`}
+        isLoading={isLoading}
+        error={error as Error | null}
+        errorTitle="Error loading cron jobs"
+        onRetry={() => refetch()}
+        sortKey={sort.key}
+        sortOrder={sort.order}
+        onSort={(key) => {
+          toggleSort(key);
+          setCurrentPage(1);
+        }}
+        serverSort={serverSort}
+        ariaLabel="Cron Jobs"
+        emptyState={
+          <EmptyState
+            icon={<CronIcon />}
+            title="No Cron Jobs Found"
+            description="Jobs on a cron schedule."
+            action={{ label: 'New Cron Job', to: '/cronjobs/create' }}
+          />
+        }
+        rowActions={(ct) => (
+          <>
+            <RowActionLink to={`/cronjobs/${ct.namespace}/${ct.name}/edit`} title={`Edit ${ct.name}`}>
+              <EditActionIcon />
+            </RowActionLink>
+            <RowActionButton
+              variant="danger"
+              title={`Delete ${ct.name}`}
+              onClick={() => setDeleteTarget(ct)}
+            >
+              <DeleteActionIcon />
+            </RowActionButton>
+          </>
+        )}
+        pagination={
+          data?.pagination
+            ? {
+                page: currentPage,
+                pageSize,
+                totalCount: data.pagination.totalCount,
+                hasMore: data.pagination.hasMore,
+                onPageChange: setCurrentPage,
+                onPageSizeChange: (size) => {
+                  setPageSize(size);
+                  setCurrentPage(1);
+                },
+                pageSizeOptions: PAGE_SIZE_OPTIONS,
+              }
+            : undefined
+        }
+      />
 
-          {/* Pagination */}
-          {data?.pagination && data.pagination.totalCount > 0 && (
-            <div className="bg-white px-5 py-3 flex items-center justify-between gap-3 border-t border-stone-100">
-              <div className="flex-1 flex justify-between sm:hidden">
-                <button
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  className="px-3 py-1.5 text-sm font-medium text-stone-600 bg-stone-100 rounded-lg hover:bg-stone-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                >
-                  Previous
-                </button>
-                <button
-                  onClick={() => setCurrentPage(p => p + 1)}
-                  disabled={!data.pagination.hasMore}
-                  className="ml-3 px-3 py-1.5 text-sm font-medium text-stone-600 bg-stone-100 rounded-lg hover:bg-stone-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                >
-                  Next
-                </button>
-              </div>
-              <div className="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between gap-3">
-                <div className="flex items-center space-x-4">
-                  <p className="text-xs text-stone-400">
-                    <span className="font-medium text-stone-600">{data.pagination.offset + 1}</span>
-                    {' '}-{' '}
-                    <span className="font-medium text-stone-600">
-                      {Math.min(data.pagination.offset + data.cronJobs.length, data.pagination.totalCount)}
-                    </span>
-                    {' '}of{' '}
-                    <span className="font-medium text-stone-600">{data.pagination.totalCount}</span>
-                  </p>
-                  <Select
-                    size="sm"
-                    aria-label="Page size"
-                    className="w-20"
-                    value={String(pageSize)}
-                    onChange={(v) => {
-                      setPageSize(Number(v));
-                      setCurrentPage(1);
-                    }}
-                    options={PAGE_SIZE_OPTIONS.map((size) => ({
-                      value: String(size),
-                      label: String(size),
-                    }))}
-                  />
-                </div>
-                <div className="flex items-center space-x-1">
-                  <button
-                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                    disabled={currentPage === 1}
-                    className="px-3 py-1.5 text-xs font-medium text-stone-500 bg-stone-50 border border-stone-200 rounded-lg hover:bg-stone-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                  >
-                    Prev
-                  </button>
-                  <span className="px-3 py-1.5 text-xs font-mono text-stone-500">
-                    {currentPage}/{Math.ceil(data.pagination.totalCount / pageSize)}
-                  </span>
-                  <button
-                    onClick={() => setCurrentPage(p => p + 1)}
-                    disabled={!data.pagination.hasMore}
-                    className="px-3 py-1.5 text-xs font-medium text-stone-500 bg-stone-50 border border-stone-200 rounded-lg hover:bg-stone-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete Cron Job"
+        message={`Are you sure you want to delete cron job "${deleteTarget?.name}"? This action cannot be undone.`}
+        confirmLabel="Delete"
+        variant="danger"
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

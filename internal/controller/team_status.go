@@ -16,20 +16,14 @@ import (
 
 // Team condition and reason constants.
 const (
-	// AgentConditionTeamValid reports whether the Agent's peer group has at least
-	// one orchestrator and one worker. It is informational only and never gated.
+	// AgentConditionTeamValid reports whether the Agent belongs to a team. It is
+	// informational only and never gated.
 	AgentConditionTeamValid = "TeamValid"
 
 	// TeamReasonValid is the reason set when the team is valid.
 	TeamReasonValid = "Valid"
-	// TeamReasonNoOrchestrator is set when the team has no orchestrator member.
-	TeamReasonNoOrchestrator = "NoOrchestrator"
-	// TeamReasonNoWorker is set when the team has no worker member.
-	TeamReasonNoWorker = "NoWorker"
 	// TeamReasonListError is set when namespace Agents could not be listed.
 	TeamReasonListError = "TeamListError"
-	// TeamReasonSingleMember is set when the team has a single member.
-	TeamReasonSingleMember = "SingleMember"
 	// TeamReasonNoAgents is set when zero Agents reference the team.
 	TeamReasonNoAgents = "NoAgents"
 	// TeamReasonNoTeam is set when the Agent has no teamRef.
@@ -85,22 +79,23 @@ func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha
 	}
 
 	var members []kubeadpv1alpha1.TeamMember
-	orchestrators, workers := 0, 0
+	sessionAgents, jobAgents := 0, 0
 	for i := range all.Items {
 		m := &all.Items[i]
 		if m.Spec.TeamRef == nil || m.Spec.TeamRef.Name != teamName {
 			continue
 		}
-		role := agentRole(m)
+		hosts := m.EffectiveHosts()
 		members = append(members, kubeadpv1alpha1.TeamMember{
 			Name:  m.Name,
-			Role:  role,
+			Hosts: hosts,
 			Ready: m.Status.Ready,
 		})
-		if role == kubeadpv1alpha1.AgentRoleOrchestrator {
-			orchestrators++
-		} else {
-			workers++
+		if kubeadpv1alpha1.HostsContains(hosts, kubeadpv1alpha1.AgentHostSessions) {
+			sessionAgents++
+		}
+		if kubeadpv1alpha1.HostsContains(hosts, kubeadpv1alpha1.AgentHostJobs) {
+			jobAgents++
 		}
 	}
 
@@ -114,12 +109,12 @@ func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha
 		Members:    members,
 	}
 
-	valid, reason, message := teams.TeamValidity(teamName, len(members), orchestrators, workers)
+	valid, reason, message := teams.TeamValidity(len(members))
 	if valid {
 		// Shape is correct; the controller does not gate on member readiness, so
 		// the team is valid. Keep the historical reason and message.
 		reason = TeamReasonValid
-		message = fmt.Sprintf("team %q has %d orchestrator(s) and %d worker(s)", teamName, orchestrators, workers)
+		message = fmt.Sprintf("team %q has %d session host(s) and %d job host(s)", teamName, sessionAgents, jobAgents)
 	}
 	return team, reason, message
 }
@@ -140,7 +135,7 @@ func teamChanged(prev, next *kubeadpv1alpha1.TeamStatus) bool {
 	}
 	for i := range prev.Members {
 		a, b := prev.Members[i], next.Members[i]
-		if a.Name != b.Name || a.Role != b.Role || a.Ready != b.Ready {
+		if a.Name != b.Name || !hostsEqual(a.Hosts, b.Hosts) || a.Ready != b.Ready {
 			return true
 		}
 	}

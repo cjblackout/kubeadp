@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
-
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
@@ -17,8 +15,7 @@ const (
 	// before being flagged unverified or marked lost.
 	JobLivenessGrace = 30 * time.Second
 
-	// JobUnreachableGrace is how long a Job tolerates an unreachable worker
-	// before being marked lost (when persistence is off or the Agent is not ready).
+	// JobUnreachableGrace is how long a Job waits for a missing Agent before it fails.
 	JobUnreachableGrace = 5 * time.Minute
 
 	// JobMaxStaleness is the maximum time a non-terminal Job on a
@@ -61,17 +58,12 @@ type JobStateInput struct {
 
 	CurrentPhase     kubeadpv1alpha1.JobPhase
 	JobID            string
-	HasAttach        bool
 	CreatedAt        time.Time
 	StartTime        *time.Time
 	ObservedAt       *time.Time
 	ObservedBootID   string
 	UnreachableSince *time.Time
 	UnverifiedSince  *time.Time
-
-	SubmitPodExists bool
-	SubmitPodPhase  corev1.PodPhase
-	SubmitPodAge    time.Duration
 
 	AgentReady           bool
 	AgentSuspended       bool
@@ -102,6 +94,7 @@ type JobDecisionKind string
 const (
 	JobDecisionKeepTerminal    JobDecisionKind = "KeepTerminal"
 	JobDecisionRunningVerified JobDecisionKind = "RunningVerified"
+	JobDecisionPaused          JobDecisionKind = "Paused"
 	JobDecisionUnverified      JobDecisionKind = "Unverified"
 	JobDecisionUnreachable     JobDecisionKind = "Unreachable"
 	JobDecisionStalled         JobDecisionKind = "Stalled"
@@ -181,7 +174,7 @@ func decideJobState(in JobStateInput) JobStateDecision {
 			Phase:           kubeadpv1alpha1.JobPhaseFailed,
 			WorkerStatus:    "lost",
 			Reason:          kubeadpv1alpha1.ReasonJobLost,
-			Message:         fmt.Sprintf("Job %s was not found on worker", in.JobID),
+			Message:         fmt.Sprintf("The agent has no record of job %s", in.JobID),
 			WorkerReachable: boolPtr(true),
 		}
 	}
@@ -197,7 +190,7 @@ func decideJobState(in JobStateInput) JobStateDecision {
 			Phase:           phase,
 			WorkerStatus:    in.WorkerStatus,
 			Reason:          workerStatusReason(in.WorkerStatus),
-			Message:         fmt.Sprintf("Worker reported terminal status %s", in.WorkerStatus),
+			Message:         fmt.Sprintf("The agent reported terminal status %s", in.WorkerStatus),
 			WorkerReachable: boolPtr(true),
 		}
 	}
@@ -210,6 +203,20 @@ func decideJobState(in JobStateInput) JobStateDecision {
 		return decideUnreachableJobState(in)
 	}
 
+	// Rule 6b: Worker reports paused -> keep non-terminal Running phase,
+	// preserve WorkerStatus="paused", do not flag unverified, lost, or stalled.
+	if in.WorkerStatus == workerStatusPaused {
+		return JobStateDecision{
+			Kind:            JobDecisionPaused,
+			Phase:           kubeadpv1alpha1.JobPhaseRunning,
+			WorkerStatus:    workerStatusPaused,
+			Reason:          "Paused",
+			Message:         "Job is paused",
+			WorkerReachable: boolPtr(true),
+			RequeueAfter:    JobDefaultPollInterval,
+		}
+	}
+
 	// Rule 7: Worker is reachable and says "running" (or non-terminal).
 	return decideReachableRunningJobState(in, bootChanged)
 }
@@ -220,8 +227,8 @@ func decidePreJobIDState(in JobStateInput) JobStateDecision {
 			Kind:         JobDecisionSubmitFailed,
 			Phase:        kubeadpv1alpha1.JobPhaseFailed,
 			WorkerStatus: "lost",
-			Reason:       kubeadpv1alpha1.ReasonAgentError,
-			Message:      "Referenced Agent was not found beyond grace period",
+			Reason:       kubeadpv1alpha1.ReasonAgentNotFound,
+			Message:      "Referenced Agent was not found; refusing to retry",
 		}
 	}
 
@@ -241,62 +248,6 @@ func decidePreJobIDState(in JobStateInput) JobStateDecision {
 			Reason:       kubeadpv1alpha1.ReasonCapacityAvailable,
 			Message:      "Job queued for admission",
 			RequeueAfter: DefaultQueuedRequeueDelay,
-		}
-	}
-
-	// Running without JobID: check submit pod.
-	if in.CurrentPhase == kubeadpv1alpha1.JobPhaseRunning && !in.HasAttach {
-		if !in.SubmitPodExists {
-			refAge := in.SubmitPodAge
-			if refAge == 0 && in.StartTime != nil {
-				refAge = in.Now.Sub(*in.StartTime)
-			}
-			if refAge > JobLivenessGrace {
-				return JobStateDecision{
-					Kind:         JobDecisionSubmitFailed,
-					Phase:        kubeadpv1alpha1.JobPhaseFailed,
-					WorkerStatus: "lost",
-					Reason:       kubeadpv1alpha1.ReasonPodNotFound,
-					Message:      "Submit pod not found before worker job ID was reported",
-				}
-			}
-			return JobStateDecision{
-				Kind:         JobDecisionUnverified,
-				Phase:        kubeadpv1alpha1.JobPhaseRunning,
-				Reason:       "AwaitingSubmitPod",
-				Message:      "Waiting for submit pod to appear",
-				Unverified:   true,
-				RequeueAfter: JobFastPollInterval,
-			}
-		}
-
-		if in.SubmitPodPhase == corev1.PodFailed {
-			return JobStateDecision{
-				Kind:         JobDecisionSubmitFailed,
-				Phase:        kubeadpv1alpha1.JobPhaseFailed,
-				WorkerStatus: "lost",
-				Reason:       kubeadpv1alpha1.ReasonSubmitFailed,
-				Message:      "Submit pod failed before reporting a worker job ID",
-			}
-		}
-
-		if in.SubmitPodPhase == corev1.PodSucceeded && in.SubmitPodAge > JobLivenessGrace {
-			return JobStateDecision{
-				Kind:         JobDecisionSubmitFailed,
-				Phase:        kubeadpv1alpha1.JobPhaseFailed,
-				WorkerStatus: "lost",
-				Reason:       kubeadpv1alpha1.ReasonSubmitFailed,
-				Message:      "Submit pod exited without reporting a worker job ID",
-			}
-		}
-
-		return JobStateDecision{
-			Kind:         JobDecisionUnverified,
-			Phase:        kubeadpv1alpha1.JobPhaseRunning,
-			Reason:       "AwaitingJobID",
-			Message:      "Waiting for submit pod to report worker job ID",
-			Unverified:   true,
-			RequeueAfter: JobFastPollInterval,
 		}
 	}
 
@@ -321,41 +272,20 @@ func decideUnreachableJobState(in JobStateInput) JobStateDecision {
 		unreachableDur = in.Now.Sub(in.CreatedAt)
 	}
 
-	// Beyond unreachableGrace when the agent is not ready (suspended, deleted
-	// or its server gone) -> lost. Every Agent is persistent, so a reachable
-	// agent never loses a running job: the row survives restarts and the Job
-	// only converges to its persisted outcome.
-	if unreachableDur > JobUnreachableGrace && !in.AgentReady {
-		return JobStateDecision{
-			Kind:            JobDecisionLost,
-			Phase:           kubeadpv1alpha1.JobPhaseFailed,
-			WorkerStatus:    "lost",
-			Reason:          kubeadpv1alpha1.ReasonJobLost,
-			Message:         fmt.Sprintf("Job %s lost: worker unreachable beyond grace period and agent not ready", in.JobID),
-			SyncStale:       in.WorkerSupportsLiveness,
-			WorkerReachable: boolPtr(false),
-		}
-	}
-
-	// Absolute staleness ceiling: unreachable > maxStaleness (10m) -> lost.
-	if unreachableDur > JobMaxStaleness {
-		return JobStateDecision{
-			Kind:            JobDecisionLost,
-			Phase:           kubeadpv1alpha1.JobPhaseFailed,
-			WorkerStatus:    "lost",
-			Reason:          kubeadpv1alpha1.ReasonJobLost,
-			Message:         fmt.Sprintf("Job %s lost: worker unreachable beyond max staleness", in.JobID),
-			SyncStale:       true,
-			WorkerReachable: boolPtr(false),
-		}
-	}
+	// An unreachable worker is never a "lost" job. Every Agent is persistent:
+	// its job rows survive restarts and the Job only converges to its persisted
+	// outcome once the worker reports again. A worker that is down for a while
+	// (for example a node restart during an upgrade) must not fail a job that is
+	// still running; instead keep retrying and report SyncStale/Unverified until
+	// the worker answers. Lost is reserved for a reachable worker that explicitly
+	// says it does not know the job (Rule 3) or for a failed submit (pre-JobID).
 
 	return JobStateDecision{
 		Kind:            JobDecisionUnreachable,
 		Phase:           kubeadpv1alpha1.JobPhaseRunning,
 		WorkerStatus:    in.WorkerStatus,
 		Reason:          kubeadpv1alpha1.ReasonWorkerUnreachable,
-		Message:         "Worker API is currently unreachable",
+		Message:         "The agent does not answer",
 		SyncStale:       unreachableDur > JobLivenessGrace,
 		Unverified:      in.WorkerSupportsLiveness,
 		WorkerReachable: boolPtr(false),
@@ -371,7 +301,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Phase:           kubeadpv1alpha1.JobPhaseRunning,
 			WorkerStatus:    "running",
 			Reason:          "RunningLegacyWorker",
-			Message:         "Worker reported job running",
+			Message:         "The agent reported the job running",
 			WorkerReachable: boolPtr(true),
 			RequeueAfter:    JobDefaultPollInterval,
 		}
@@ -429,7 +359,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Phase:           kubeadpv1alpha1.JobPhaseFailed,
 			WorkerStatus:    "lost",
 			Reason:          kubeadpv1alpha1.ReasonJobLost,
-			Message:         fmt.Sprintf("Job %s lost: worker reports process is no longer alive", in.JobID),
+			Message:         fmt.Sprintf("Job %s lost: the agent reports the process is no longer alive", in.JobID),
 			WorkerReachable: boolPtr(true),
 		}
 	}
@@ -454,7 +384,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 				Phase:           kubeadpv1alpha1.JobPhaseFailed,
 				WorkerStatus:    "lost",
 				Reason:          kubeadpv1alpha1.ReasonJobLost,
-				Message:         fmt.Sprintf("Job %s lost after worker restart", in.JobID),
+				Message:         fmt.Sprintf("Job %s lost after an agent restart", in.JobID),
 				SyncStale:       true,
 				WorkerReachable: boolPtr(true),
 			}
@@ -464,7 +394,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Phase:           kubeadpv1alpha1.JobPhaseRunning,
 			WorkerStatus:    "running",
 			Reason:          "VerifyingAfterRestart",
-			Message:         "Verifying job liveness after worker restart",
+			Message:         "Verifying job liveness after an agent restart",
 			Unverified:      true,
 			WorkerReachable: boolPtr(true),
 			RequeueAfter:    JobFastPollInterval,
@@ -485,7 +415,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 				Phase:           kubeadpv1alpha1.JobPhaseRunning,
 				WorkerStatus:    "running",
 				Reason:          "RunningVerified",
-				Message:         "Worker confirmed job process is alive",
+				Message:         "The agent confirmed the job process is alive",
 				WorkerReachable: boolPtr(true),
 				RequeueAfter:    pollInterval,
 				StallRecovered:  true,
@@ -498,7 +428,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Phase:           kubeadpv1alpha1.JobPhaseRunning,
 			WorkerStatus:    "running",
 			Reason:          "RunningVerified",
-			Message:         "Worker confirmed job process is alive",
+			Message:         "The agent confirmed the job process is alive",
 			WorkerReachable: boolPtr(true),
 			RequeueAfter:    pollInterval,
 		}
@@ -513,7 +443,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 				Phase:           kubeadpv1alpha1.JobPhaseRunning,
 				WorkerStatus:    "running",
 				Reason:          "RunningActivityObserved",
-				Message:         "Worker reported recent job activity",
+				Message:         "The agent reported recent job activity",
 				WorkerReachable: boolPtr(true),
 				RequeueAfter:    pollInterval,
 				StallRecovered:  true,
@@ -526,7 +456,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Phase:           kubeadpv1alpha1.JobPhaseRunning,
 			WorkerStatus:    "running",
 			Reason:          "RunningActivityObserved",
-			Message:         "Worker reported recent job activity",
+			Message:         "The agent reported recent job activity",
 			WorkerReachable: boolPtr(true),
 			RequeueAfter:    pollInterval,
 		}

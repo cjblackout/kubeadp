@@ -21,11 +21,11 @@ function CronJobEditPage() {
     return (
       <ErrorState
         error={error}
-        resource="CronJob"
-        notFoundDetail={`The CronJob "${name}" in namespace "${namespace}" does not exist.`}
-        breadcrumbs={[{ label: 'CronJobs', to: '/cronjobs' }, { label: name || '' }]}
+        resource="Cron Job"
+        notFoundDetail={`The cron job "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Cron Jobs', to: '/cronjobs' }, { label: name || '' }]}
         backTo="/cronjobs"
-        backLabel="CronJobs"
+        backLabel="Cron Jobs"
       />
     );
   }

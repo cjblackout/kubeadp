@@ -1,0 +1,63 @@
+{{- if .Values.controller.enabled }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-project-scope
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kubeadp.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE"]
+        resources: ["jobs"]
+      - apiGroups: ["kubeadp.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["cronjobs"]
+  matchConditions:
+    - name: only-run-service-accounts
+      expression: >-
+        request.userInfo.username.startsWith("system:serviceaccount:") &&
+        request.userInfo.username.split(":").size() == 4 &&
+        (request.userInfo.username.split(":")[3].startsWith("kubeadp-session-") ||
+         request.userInfo.username.split(":")[3].startsWith("kubeadp-job-"))
+  variables:
+    - name: newProject
+      expression: >-
+        request.resource.resource == "cronjobs"
+          ? (has(object.spec.jobTemplate.spec.project) ? object.spec.jobTemplate.spec.project : "")
+          : (has(object.spec.project) ? object.spec.project : "")
+    - name: oldProject
+      expression: >-
+        request.operation == "UPDATE"
+          ? (request.resource.resource == "cronjobs"
+              ? (has(oldObject.spec.jobTemplate.spec.project) ? oldObject.spec.jobTemplate.spec.project : "")
+              : (has(oldObject.spec.project) ? oldObject.spec.project : ""))
+          : ""
+    - name: projectChanged
+      expression: >-
+        request.operation == "CREATE" || variables.newProject != variables.oldProject
+  validations:
+    - expression: >-
+        !variables.projectChanged || variables.newProject != ""
+      reason: Forbidden
+      message: "A session or job must name the project of the session in spec.project"
+    - expression: >-
+        !variables.projectChanged || variables.newProject == "" ||
+        authorizer.group("kubeadp.io").resource("projects").namespace(request.namespace).name(variables.newProject).check("use").allowed()
+      reason: Forbidden
+      message: "The caller is not allowed to use this project; a session or job may only start jobs in its own project"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-project-scope
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "kubeadp.fullname" . }}-project-scope
+  validationActions: ["Deny"]
+{{- end }}

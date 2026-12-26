@@ -30,31 +30,49 @@ metadata:
   name: team-agent
 spec:
   profile: "Team development agent"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
-  port: 4096                      # OpenCode server port (default: 4096)
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   persistence:
     sessions:
       size: "2Gi"                 # Persist conversation history
-  contexts:
-    - name: codebase
-      type: Git
-      git:
-        repository: https://github.com/your-org/your-repo.git
-        ref: main
-      mountPath: code
   credentials:
     - name: api-key
       secretRef:
         name: ai-credentials
         key: api-key
       env: OPENCODE_API_KEY
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+spec:
+  displayName: Web App
+  description: The web application codebase
+  repos:
+    - name: web-app
+      description: Application source
+      git:
+        repository: https://github.com/your-org/your-repo.git
+        ref: main
+      baseBranch: main
 ```
 
+The project's repository is synced into the Agent workspace; every run that
+names the project sees it.
+
 The controller automatically creates:
-- A **Deployment** running `kubeadp-agent worker` (a persistent server that starts the engine harness, `opencode serve` for the opencode engine, and runs the Agent's jobs)
-- A **Service** for in-cluster access to the worker API (e.g., `http://team-agent.kubeadp-system.svc.cluster.local:4096`)
+- A **Deployment** running `kubeadp-agent run`. Every Agent pod runs this
+  daemon; whether it hosts sessions, jobs, or both comes from `spec.hosts` and
+  the environment, not from a different subcommand.
+- A **Service** for in-cluster access to the Agent API. An Agent that hosts
+  sessions listens on `spec.sessions.a2a.port` (default `8002`); one that hosts
+  only jobs listens on `spec.port` (default `4096`). The example above hosts
+  sessions, so the Service is `http://team-agent.kubeadp-system.svc.cluster.local:8002`.
 
 ## Interacting with Live Agents
 
@@ -66,23 +84,21 @@ kubeadp-cli agent attach team-agent -n kubeadp-system
 
 **Web Terminal**: Access the agent's OpenCode TUI directly from the kubeadp dashboard at `http://localhost:2746`.
 
-**Programmatic Jobs**: Submit Jobs referencing the Agent — a `job-submit` pod starts a job on the persistent worker, and the Job stays bound to it (`status.jobId`):
+**Programmatic Jobs**: Submit Jobs referencing the Agent — the operator starts a job on the persistent agent, and the Job stays bound to it (`status.jobId`):
 
 ```bash
 kubectl apply -f job.yaml
 ```
 
-## Agent vs Template Jobs
+## Job Lifecycle
 
-| Aspect | `agentRef` (Agent) | `templateRef` (AgentTemplate) |
-|--------|-------------------|-------------------------------|
-| Lifecycle | Persistent Deployment + lightweight Pod per Job | Ephemeral Pod per Job |
-| Command | `opencode run --attach <url> "job"` | `opencode run "job"` |
-| Cold start | No (server already running) | Yes (container startup) |
-| Context sharing | Shared across Jobs via server | Isolated per Job |
-| Interaction | Web Terminal, CLI attach, API | Logs only |
-| Best for | Interactive coding, team agents | Batch operations, CI/CD, one-off jobs |
-| Concurrency/Quota | Enforced by Agent | Not enforced |
+| Aspect | Behavior |
+|--------|----------|
+| Where it runs | On the referenced Agent (persistent Deployment) |
+| Cold start | No (the server is already running) |
+| Context sharing | Shared across Jobs via the server |
+| Interaction | Web Terminal, CLI attach, API |
+| Concurrency/Quota | Enforced by the Agent |
 
 ## Agent Status
 
@@ -99,7 +115,7 @@ The Agent status includes deployment details:
 status:
   deploymentName: team-agent-server
   serviceName: team-agent
-  url: http://team-agent.kubeadp-system.svc.cluster.local:4096
+  url: http://team-agent.kubeadp-system.svc.cluster.local:8002
   ready: true
   conditions:
     - type: ServerReady
@@ -132,16 +148,16 @@ state. The condition mirrors that state:
 ### Mount visibility condition (`MountsVisible`)
 
 Jobs run inside a sandbox with their own `HOME` and a private `/tmp`, so a file
-mounted into the worker pod is only visible to jobs if the mount is *also* made
-visible through `worker.sandbox.roPaths` / `worker.sandbox.envAllow` — see
-[Job Sandbox Visibility (roPaths and envAllow)](agent-configuration.md). The
+mounted into the worker pod is only visible to jobs when the run's grants make
+it visible — see
+[Job Sandbox Visibility (granting access)](agent-configuration.md). The
 controller inspects the Agent's (and its template's) `podSpec.extraVolumeMounts`,
 `extraEnv`, and credentials, and reports:
 
 | Condition state | `status` / `reason` | Explanation |
 |---|---|---|
 | Everything visible | `True` / `Visible` | All mounted files and environment variables are reachable from jobs. |
-| Something hidden | `False` / `Invisible` | Some mounted file or environment variable is invisible to jobs (e.g. mounted under `/tmp`, which jobs replace with a private tmpfs, without a matching `roPaths` entry). The message names each offending mount / env var and the fix. Emits a `Warning` event `MountsInvisible`. |
+| Something hidden | `False` / `Invisible` | Some mounted file or environment variable is invisible to jobs (e.g. mounted under `/tmp`, which jobs replace with a private tmpfs, without a matching grant entry). The message names each offending mount / env var and the fix. Emits a `Warning` event `MountsInvisible`. |
 
 The dashboard Agent page renders these conditions in plain words.
 
@@ -151,13 +167,14 @@ The dashboard Agent page renders these conditions in plain words.
 |---|---|
 | `ServerReady` / `ServerHealthy` | The server Deployment is rolled out and its API answers. |
 | `Suspended` | The Agent is suspended (`spec.suspend` or standby). |
+| `UpdatePending` | An update of the pod waits for running jobs. See [Persistence](persistence.md#updates-wait-for-running-jobs) |
 | `StandbyConfigWarning` | A standby configuration problem (agent still runs, but the lifecycle is misconfigured). |
 | `WorkerReachable` | Whether the controller can reach the worker API inside the Agent pod. Owned by the worker sync loop (`WorkerReachable=True` / `WorkerUnreachable=False`). It is the single reachability source for the Job and AgentSession controllers: they defer to it instead of probing the worker themselves, so their per-object state is driven by this condition.
 | `WorkerSyncStale` | The worker status the controller mirrors is stale (the worker stopped reporting). |
 | `InstructionsLoaded` | Global instructions state (`Loaded`, `NotConfigured`, `Missing`). |
+| `SandboxReady` | Whether the sandbox of jobs and sessions can start in the pod. While it is `False`, new jobs stay `Queued` with reason `AgentSandboxNotReady`. See [gVisor and seccomp](../security.md#gvisor-and-seccomp). |
 | `MountsVisible` | Whether every mount and allow-listed environment variable is visible to jobs (`Visible`, `Invisible`). |
-| `TeamValid` | Peer-group/team membership checks pass (orchestrator peers). |
-| `AdoptionCapped` | An orchestrator stopped adopting peer jobs because `adoption.maxActiveJobs` is reached. |
+| `TeamValid` | The Agent belongs to a team. |
 | `QuotaOK` | Provider quota state is healthy (flips when quota is exhausted or the provider cannot be reached). |
 
 See [Concurrency & Quota](concurrency-quota.md) for the quota conditions on Jobs (`QuotaWarning`, `QuotaDenied`) and [Job Actions](job-actions.md) for the job lifecycle conditions (`ActionQueued`, `JobStalled`).

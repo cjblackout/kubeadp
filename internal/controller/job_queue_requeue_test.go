@@ -1,7 +1,5 @@
 // Copyright Contributors to the kubeadp project
 
-//go:build !integration
-
 package controller
 
 import (
@@ -42,6 +40,7 @@ func newQueueTestReconciler(t *testing.T) (*fakeWorker.Worker, *JobReconciler) {
 		Spec: kubeadpv1alpha1.AgentSpec{
 			WorkspaceDir:      "/workspace",
 			MaxConcurrentJobs: &maxJobs,
+			Projects:          []kubeadpv1alpha1.ProjectReference{{Name: "default"}},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{
 			URL:   fw.URL(),
@@ -52,10 +51,19 @@ func newQueueTestReconciler(t *testing.T) (*fakeWorker.Worker, *JobReconciler) {
 		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("cap-agent"), Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token-abc")},
 	}
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "default"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{{
+				Name: "default",
+				Git:  kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/default.git"},
+			}},
+		},
+	}
 
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(agent, secret).
+		WithObjects(agent, secret, project).
 		WithStatusSubresource(agent, &kubeadpv1alpha1.Job{}).
 		Build()
 
@@ -111,6 +119,7 @@ func TestInitializeJob_PreoccupiedJobKeepsItsSlot(t *testing.T) {
 		},
 		Spec: kubeadpv1alpha1.JobSpec{
 			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "cap-agent"},
+			Project:  "default",
 		},
 		Status: kubeadpv1alpha1.JobExecutionStatus{
 			Phase: kubeadpv1alpha1.JobPhaseRunning,

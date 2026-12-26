@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { EditIconButton } from './EditIconButton';
 
 export interface ItemEditorColumn<T> {
   key: string;
@@ -22,8 +23,13 @@ export interface ItemEditorTableProps<T> {
     errors: string[],
   ) => React.ReactNode;
   onChange: (nextItems: T[]) => void;
-  onDraftStateChange?: (hasOpenDraft: boolean) => void;
   confirmLastRemove?: boolean;
+  /** Most entries the list may have; the count is shown. */
+  max?: number;
+  /** Entries that are shown only. */
+  isFixed?: (item: T) => boolean;
+  /** Shows the list without any action. */
+  readOnly?: boolean;
 }
 
 /**
@@ -42,24 +48,26 @@ export function ItemEditorTable<T>({
   validateDraft,
   renderEditor,
   onChange,
-  onDraftStateChange,
   confirmLastRemove = false,
+  max,
+  isFixed,
+  readOnly = false,
 }: ItemEditorTableProps<T>) {
+  const itemTitle = itemLabel.replace(/\b[a-z]/g, (c) => c.toUpperCase());
   const [draftMode, setDraftMode] = useState<'add' | 'edit' | null>(null);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [draft, setDraft] = useState<T | null>(null);
+  // An empty entry is no mistake yet: problems show after the first try to add it.
+  const [attempted, setAttempted] = useState(false);
   const [confirmingRemoveIdx, setConfirmingRemoveIdx] = useState<number | null>(null);
 
   const isDraftOpen = draftMode !== null && draft !== null;
-
-  useEffect(() => {
-    onDraftStateChange?.(isDraftOpen);
-  }, [isDraftOpen, onDraftStateChange]);
 
   const errors = isDraftOpen ? validateDraft(draft, editingIndex, items) : [];
   const isValid = errors.length === 0;
 
   const openAdd = () => {
+    setAttempted(false);
     setConfirmingRemoveIdx(null);
     setDraft(createDraft());
     setEditingIndex(null);
@@ -67,6 +75,7 @@ export function ItemEditorTable<T>({
   };
 
   const openEdit = (idx: number) => {
+    setAttempted(false);
     setConfirmingRemoveIdx(null);
     const source = items[idx];
     setDraft(cloneItem ? cloneItem(source) : ({ ...source } as T));
@@ -81,7 +90,11 @@ export function ItemEditorTable<T>({
   };
 
   const confirmDraft = () => {
-    if (!isDraftOpen || !isValid) return;
+    if (!isDraftOpen) return;
+    if (!isValid) {
+      setAttempted(true);
+      return;
+    }
     if (draftMode === 'add') {
       onChange([...items, draft]);
     } else if (draftMode === 'edit' && editingIndex !== null) {
@@ -124,14 +137,14 @@ export function ItemEditorTable<T>({
       {items.length > 0 ? (
         <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
           <table className="min-w-full divide-y divide-stone-200 text-sm">
-            <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
+            <thead className="bg-stone-50 text-left text-xs font-display font-medium text-stone-500">
               <tr>
                 {columns.map((col) => (
                   <th key={col.key} className={`px-3 py-2 ${col.className || ''}`}>
                     {col.header}
                   </th>
                 ))}
-                <th className="px-3 py-2 text-right">Actions</th>
+                {!readOnly && <th className="px-3 py-2 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100">
@@ -145,14 +158,11 @@ export function ItemEditorTable<T>({
                       {col.render(item, idx)}
                     </td>
                   ))}
-                  <td className="px-3 py-2 text-right whitespace-nowrap space-x-2">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(idx)}
-                      className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                    >
-                      Edit
-                    </button>
+                  {isFixed?.(item) && !readOnly && (
+                    <td className="px-3 py-2 text-right text-xs text-stone-500">Read-Only</td>
+                  )}
+                  {!isFixed?.(item) && !readOnly && <td className="px-3 py-2 text-right whitespace-nowrap space-x-2">
+                    <EditIconButton onClick={() => openEdit(idx)} />
                     {confirmingRemoveIdx === idx ? (
                       <>
                         <button
@@ -179,7 +189,7 @@ export function ItemEditorTable<T>({
                         Remove
                       </button>
                     )}
-                  </td>
+                  </td>}
                 </tr>
               ))}
             </tbody>
@@ -194,29 +204,24 @@ export function ItemEditorTable<T>({
       {isDraftOpen && (
         <div
           role="region"
-          aria-label={draftMode === 'add' ? `New ${itemLabel}` : `Edit ${itemLabel}`}
+          data-open-draft={itemLabel}
+          tabIndex={-1}
+          aria-label={`${draftMode === 'add' ? 'New' : 'Edit'} ${itemTitle}`}
           onKeyDown={handleEditorKeyDown}
           className="rounded-xl border border-stone-200 bg-stone-50 p-4 space-y-4"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-display font-semibold text-stone-700 uppercase tracking-wider">
-              {draftMode === 'add' ? `New ${itemLabel}` : `Edit ${itemLabel} #${(editingIndex ?? 0) + 1}`}
+            <span className="text-sm font-semibold text-stone-700">
+              {draftMode === 'add' ? `New ${itemTitle}` : `Edit ${itemTitle} ${(editingIndex ?? 0) + 1}`}
             </span>
-            <button
-              type="button"
-              onClick={cancelDraft}
-              className="text-xs text-stone-500 hover:text-stone-700"
-            >
-              Cancel
-            </button>
           </div>
 
           {renderEditor(draft, setDraft, errors)}
 
-          {errors.length > 0 && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 space-y-0.5">
+          {attempted && errors.length > 0 && (
+            <div role="alert" className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 space-y-0.5">
               {errors.map((err, i) => (
-                <p key={i} className="text-xs text-amber-800">
+                <p key={i} className="text-xs text-red-700 dark:text-red-300">
                   {err}
                 </p>
               ))}
@@ -234,23 +239,30 @@ export function ItemEditorTable<T>({
             <button
               type="button"
               onClick={confirmDraft}
-              disabled={!isValid}
-              className="px-3.5 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="px-3.5 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
             >
-              {draftMode === 'add' ? `Add ${itemLabel}` : `Save ${itemLabel}`}
+              {draftMode === 'add' ? `Add ${itemTitle}` : `Save ${itemTitle}`}
             </button>
           </div>
         </div>
       )}
 
-      {!isDraftOpen && (
+      {!isDraftOpen && !readOnly && (
+        <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
           onClick={openAdd}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors"
+          disabled={max !== undefined && items.length >= max}
+          className="disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors"
         >
           + {addLabel}
         </button>
+        {max !== undefined && items.length > 0 && (
+          <span className="text-xs text-stone-500">
+            {items.length} of at most {max}
+          </span>
+        )}
+        </div>
       )}
     </div>
   );

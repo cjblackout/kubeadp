@@ -31,10 +31,8 @@ const CONDITION_LABELS = {
 
 const REASON_LABELS = {
   Valid: 'Valid',
-  NoOrchestrator: 'No Orchestrator',
-  NoWorker: 'No Worker',
+  AllMembersSuspended: 'All Members Suspended',
   NoAgents: 'No Agents',
-  SingleMember: 'Single Member',
   TeamListError: 'Team List Error',
   NoTeam: 'No Team',
   Loaded: 'Loaded',
@@ -45,6 +43,8 @@ const REASON_LABELS = {
   JobStalled: 'Job Stalled',
   Timeout: 'Timed Out',
   ActionQueued: 'Action Queued',
+  AgentAvailable: 'Agent Available',
+  AgentNotFound: 'Agent Not Found',
 };
 
 const KNOWN_TYPOS = {

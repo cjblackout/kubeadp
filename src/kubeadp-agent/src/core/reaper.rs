@@ -469,9 +469,44 @@ fn read_pipe_to_vec(mut pipe: impl std::io::Read) -> Vec<u8> {
 /// reaper's stash instead of surfacing the spurious error. The pipes are
 /// drained on reader threads and are complete in both outcomes.
 pub fn output_tracked(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    let out = run_tracked(cmd, "command", None)?;
+    Ok(std::process::Output {
+        status: out.status.expect("a run without a time limit has a status"),
+        stdout: out.stdout,
+        stderr: out.stderr,
+    })
+}
+
+/// Outcome of [`output_tracked_timeout`].
+pub struct TimedOutput {
+    /// `None` when the time limit ended the child.
+    pub status: Option<std::process::ExitStatus>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// [`output_tracked`] with a time limit. The child gets its own process group,
+/// and the whole group is killed when the limit is reached. The output is read
+/// while the child runs, so a child that writes more than a pipe holds does not
+/// block until the limit.
+pub fn output_tracked_timeout(
+    cmd: &mut std::process::Command,
+    label: &str,
+    timeout: Duration,
+) -> std::io::Result<TimedOutput> {
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+    run_tracked(cmd, label, Some(timeout))
+}
+
+fn run_tracked(
+    cmd: &mut std::process::Command,
+    label: &str,
+    timeout: Option<Duration>,
+) -> std::io::Result<TimedOutput> {
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn()?;
+    let mut child = crate::core::spawn::spawn_command_tracked(cmd, label)?;
+    let started = Instant::now();
     let tracked = TrackedChild::new(child.id());
     let stdout_pipe = child.stdout.take().expect("stdout is piped");
     let stderr_pipe = child.stderr.take().expect("stderr is piped");
@@ -479,16 +514,33 @@ pub fn output_tracked(cmd: &mut std::process::Command) -> std::io::Result<std::p
     let stdout_reader = std::thread::spawn(move || read_pipe_to_vec(stdout_pipe));
     let stderr_reader = std::thread::spawn(move || read_pipe_to_vec(stderr_pipe));
 
+    // With a time limit the child leads its own process group: end all of it.
+    let end_group = |child: &mut std::process::Child| {
+        if timeout.is_some() {
+            // SAFETY: a plain signal to the group this function created.
+            unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    };
+
     // Poll `try_wait` (the only std way to wait while inspecting each
     // iteration) so the ECHILD the reaper's drain can cause is caught and
     // translated into the stashed exit status.
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if timeout.is_some_and(|t| started.elapsed() >= t) => {
+                end_group(&mut child);
+                break None;
+            }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => match tracked.recover_echild(&e) {
-                Some(status) => break status,
-                None => return Err(e),
+                Some(status) => break Some(status),
+                None => {
+                    end_group(&mut child);
+                    return Err(e);
+                }
             },
         }
     };
@@ -497,7 +549,7 @@ pub fn output_tracked(cmd: &mut std::process::Command) -> std::io::Result<std::p
     drop(child);
     let stdout = stdout_reader.join().expect("stdout reader thread panicked");
     let stderr = stderr_reader.join().expect("stderr reader thread panicked");
-    Ok(std::process::Output {
+    Ok(TimedOutput {
         status,
         stdout,
         stderr,
@@ -527,10 +579,26 @@ pub fn status_tracked(
     }
 }
 
+/// Idle sleep interval when no zombies are present (avoids scanning `/proc`
+/// every 100 ms when the pod is quiet).
+pub const REAPER_IDLE_INTERVAL: Duration = Duration::from_secs(5);
+/// Active sleep interval while zombies are waiting for `ZOMBIE_GRACE` or were
+/// just reaped/skipped.
+pub const REAPER_ACTIVE_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Pure sleep-interval selection for the background reaper thread.
+pub fn reaper_sleep_interval(round: &ReapRound, has_pending_zombies: bool) -> Duration {
+    if round.skipped || round.orphans > 0 || has_pending_zombies {
+        REAPER_ACTIVE_INTERVAL
+    } else {
+        REAPER_IDLE_INTERVAL
+    }
+}
+
 /// Start the background reaper thread (idempotent; at most one per process).
 /// The pod runs the server as PID 1 without init, so orphaned/defunct
 /// children would otherwise stay zombies until the pod restarts. Intended to
-/// be called from `agent-run-api` main when `getpid() == 1`.
+/// be called from `agent-run-api` and `orchestrate` main when `getpid() == 1`.
 ///
 /// DO NOT call this from test binaries: the loop would race
 /// `Child::wait`-based tests in other modules. Unit tests exercise
@@ -543,8 +611,9 @@ pub fn start_reaper_thread() {
     let handle = std::thread::Builder::new()
         .name("agent-run-zombie-reaper".to_string())
         .spawn(|| loop {
-            let _ = reap_round();
-            std::thread::sleep(Duration::from_millis(100));
+            let round = reap_round();
+            let has_pending = !state().first_seen.lock().unwrap().is_empty();
+            std::thread::sleep(reaper_sleep_interval(&round, has_pending));
         });
     // Detached: the reaper lives as long as the process, on purpose.
     if let Ok(handle) = handle {
@@ -592,6 +661,30 @@ mod tests {
             .spawn()
             .expect("spawn sh for reaper test");
         child.id()
+    }
+
+    /// More output than a pipe holds: the child must not block on it.
+    #[test]
+    fn output_with_time_limit_reads_more_than_a_pipe_holds() {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args([
+            "-c",
+            "head -c 300000 /dev/zero; head -c 300000 /dev/zero >&2",
+        ]);
+        let out = output_tracked_timeout(&mut cmd, "sh", Duration::from_secs(20)).unwrap();
+        assert!(out.status.expect("must end before the limit").success());
+        assert_eq!((out.stdout.len(), out.stderr.len()), (300_000, 300_000));
+    }
+
+    #[test]
+    fn output_with_time_limit_ends_a_silent_child() {
+        let started = Instant::now();
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", "echo early; sleep 60"]);
+        let out = output_tracked_timeout(&mut cmd, "sh", Duration::from_millis(500)).unwrap();
+        assert!(out.status.is_none());
+        assert_eq!(out.stdout, b"early\n");
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
@@ -925,5 +1018,36 @@ mod tests {
         let r = unsafe { libc::waitpid(pid as i32, &mut status, 0) };
         assert_eq!(r, pid as i32, "owner must still be able to waitpid {pid}");
         untrack_child(pid);
+    }
+
+    #[test]
+    fn reaper_sleep_interval_slows_when_idle() {
+        let quiet = ReapRound {
+            skipped: false,
+            stashed: Vec::new(),
+            orphans: 0,
+        };
+        assert_eq!(reaper_sleep_interval(&quiet, false), REAPER_IDLE_INTERVAL);
+        assert_eq!(reaper_sleep_interval(&quiet, true), REAPER_ACTIVE_INTERVAL);
+
+        let skipped = ReapRound {
+            skipped: true,
+            stashed: Vec::new(),
+            orphans: 0,
+        };
+        assert_eq!(
+            reaper_sleep_interval(&skipped, false),
+            REAPER_ACTIVE_INTERVAL
+        );
+
+        let reaped = ReapRound {
+            skipped: false,
+            stashed: Vec::new(),
+            orphans: 1,
+        };
+        assert_eq!(
+            reaper_sleep_interval(&reaped, false),
+            REAPER_ACTIVE_INTERVAL
+        );
     }
 }

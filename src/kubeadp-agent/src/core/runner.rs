@@ -13,12 +13,11 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::core::antigravity_conversations;
 use crate::core::config::Config;
 use crate::core::hindsight::{
-    append_to_log_file, build_retain_context, build_retain_finding, resolve_turn_sync_enabled,
-    should_retain,
+    append_to_log_file, build_retain_context, build_retain_finding, should_retain,
 };
 use crate::core::hindsight_queue::{
-    deterministic_turn_document_id, redact_secrets, strip_all_recalled_blocks, CliRetainExecutor,
-    HindsightRetainQueue,
+    deterministic_turn_document_id, redact_secrets, strip_all_recalled_blocks,
+    HindsightRetainQueue, HttpRetainExecutor,
 };
 use crate::core::hindsight_session::HindsightSessionState;
 use crate::core::job::{
@@ -116,6 +115,7 @@ pub fn build_command_and_args(
                 prompt: prompt.as_deref().unwrap_or_default(),
                 conversation: conversation_id.as_deref(),
                 live,
+                synthetic: false,
             },
         };
         if let Ok(plan) = eng.job_command(meta, turn) {
@@ -202,37 +202,29 @@ pub fn build_command_and_args(
     (config.antigravity_path.clone(), antigravity_args)
 }
 
-/// Builds the `std::process::Command` according to configuration and job metadata.
-///
-/// Every job (and every retry attempt, which goes through the same function)
-/// is launched through `sandbox-exec` with a freshly written policy file in
-/// the job's log directory. The sandbox isolation is ALWAYS applied and the
-/// runtime is auto-detected inside the pod (`sandbox-exec` -- Contract v1.3):
-/// there is no `--runtime` flag and no user-facing runtime override. A policy
-/// file that cannot be written makes the launch fail here -- the command must
-/// never run without isolation.
-///
-/// On success the returned `Command` wraps `sandbox-exec ... -- <antigravity> ...`;
-/// the policy file path is also reported back in `policy_path` so callers can
-/// surface it in job status/info output.
-/// The private bare repository a job worktree is linked to: the `gitdir:`
-/// pointer of its `.git` file (`<repos_root>/<project>.git/worktrees/<id>`)
-/// resolved to `<repos_root>/<project>.git`, and only when that directory lies
-/// directly under `repos_root`. `None` for a self-contained worktree, a missing
-/// or malformed pointer, or a pointer outside the repositories agent-run
-/// manages.
-fn job_project_repo(
-    worktree: &std::path::Path,
-    repos_root: &std::path::Path,
-) -> Option<std::path::PathBuf> {
-    let target = crate::core::git::worktree_gitdir_target(worktree)?;
-    let gitdir = std::fs::canonicalize(&target).ok()?;
-    let repo = gitdir.parent()?.parent()?;
-    if gitdir.parent()?.file_name()? != "worktrees" {
-        return None;
+/// The policy grants for a job's own project bare repo: everything git needs
+/// to write (the object store, the refs, the reflogs, the packed-refs file
+/// when it exists, and the job's own worktree entry) writable, and the repo
+/// config, hooks and info read-only. The read-only set matters: that is where
+/// a planted filter, hook or gpg.program would live, and the worker-side repo
+/// git (fetch, worktree, gc) must never read them from a job-writable place.
+/// A filter the job plants in its own per-worktree config can then only ever
+/// run inside the job sandbox, where it has no credentials.
+pub(crate) fn project_repo_grants(
+    repo: &std::path::Path,
+    entry: &std::path::Path,
+) -> (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) {
+    let mut rw = vec![
+        repo.join("objects"),
+        repo.join("refs"),
+        repo.join("logs"),
+        entry.to_path_buf(),
+    ];
+    if repo.join("packed-refs").is_file() {
+        rw.push(repo.join("packed-refs"));
     }
-    let root = std::fs::canonicalize(repos_root).ok()?;
-    (repo.parent()? == root).then(|| repo.to_path_buf())
+    let ro = vec![repo.join("config"), repo.join("hooks"), repo.join("info")];
+    (rw, ro)
 }
 
 /// Wraps a [`crate::engine::LaunchPlan`] with `sandbox-exec` in exactly one function,
@@ -242,21 +234,47 @@ pub fn sandboxed(
     config: &Config,
     meta: &JobMetadata,
 ) -> Result<(Command, std::path::PathBuf, Option<String>)> {
+    sandboxed_with_policy_tag(plan, config, meta, None)
+}
+
+/// Wraps a [`crate::engine::LaunchPlan`] with `sandbox-exec`, using an explicit
+/// policy-file suffix instead of the job's own `<job_id>.policy.json`.
+///
+/// The job's sandbox policy file is owned by the JOB: git in a job worktree runs
+/// only inside the job sandbox and reads that file. A short-lived helper process
+/// (a compaction child) must write its OWN policy file (deleted when it ends) so
+/// that ending it never removes the job's policy file; otherwise a job that was
+/// compacted would have no diff, no commit and no export until its next start.
+pub fn sandboxed_with_policy_tag(
+    mut plan: crate::engine::LaunchPlan,
+    config: &Config,
+    meta: &JobMetadata,
+    policy_tag: Option<&str>,
+) -> Result<(Command, std::path::PathBuf, Option<String>)> {
     let mut base_policy = crate::sandbox::SandboxPolicy::for_job(
         &meta.job_id,
         &meta.worktree_path,
         None,
         Some(&plan.program),
-        Some(vec![config.sandbox_home.clone()]),
+        None,
     )
     .with_workspace_root(&config.workspace_root, Some(&config.jobs_dir_name))
     .with_extra_ro_paths(&config.sandbox_ro_paths);
     // A job worktree is a linked worktree of the project's private bare repo,
     // which the sandbox hides with every other repo under `repos_root`: without
-    // this grant git inside the job fails ("not a git repository"). Only the
-    // job's OWN project repo is re-exposed (never another project's).
-    if let Some(repo) = job_project_repo(&meta.worktree_path, &config.repos_root) {
-        base_policy.rw.push(repo);
+    // these grants git inside the job fails ("not a git repository"). Only the
+    // job's OWN project repo is re-exposed (never another project's), and only
+    // its writable parts: the repo config, hooks and info stay read-only, so a
+    // filter, hook or gpg.program the job plants can only ever run inside the
+    // job sandbox (without credentials), and the worker-side repo git never
+    // reads them from a job-writable place.
+    if let Some((repo, entry)) = crate::core::git::own_worktree_entry(
+        &crate::core::repos::private_repo_path(config, &meta.project),
+        &meta.worktree_path,
+    ) {
+        let (rw, ro) = project_repo_grants(&repo, &entry);
+        base_policy.rw.extend(rw);
+        base_policy.ro.extend(ro);
     }
 
     let use_per_job_data =
@@ -271,18 +289,199 @@ pub fn sandboxed(
         base_policy.rw.push(dirs.root.clone());
         Some(dirs)
     } else {
-        eprintln!(
-            "job '{}' has no per-job data dir (legacy retry); using shared HOME data dir",
-            meta.job_id
+        tracing::info!(
+            component = "runner",
+            job = %meta.job_id,
+            "job has no per-job data dir (legacy retry); using shared HOME data dir"
         );
         None
     };
+    // The job works in a home of its own; see `run_home` for what it shares.
+    let run_home = crate::core::run_home::prepare(
+        &config.sandbox_home,
+        &crate::core::run_home::job_home(&config.state_root, &meta.job_id),
+        !use_per_job_data,
+    )?;
+    if !use_per_job_data {
+        base_policy.rw.push(run_home.home.clone());
+    }
+    base_policy.ro.extend(run_home.linked);
+    base_policy = base_policy.with_shared_rw(run_home.shared);
+    let run_home = run_home.home;
+
+    #[cfg(feature = "a2a")]
+    {
+        // The per-run delivery-socket directory sits in the state root at the
+        // same path inside and outside the sandbox; grant it read-only so the
+        // agent can reach its own socket (never write a sibling).
+        base_policy
+            .ro
+            .push(crate::core::a2a::delivery_sock::delivery_dir_path(
+                &config.state_root,
+                &meta.job_id,
+            ));
+    }
+
+    // Per-run Kubernetes access credentials (`spec.access`): the operator
+    // writes the files into a private per-run directory (the marker lives in
+    // the state root). Mount the DIRECTORY read-only -- a token renewed by
+    // rename inside it becomes visible to the run -- and point KUBECONFIG at
+    // the kubeconfig inside, whose `tokenFile` makes every client re-read the
+    // renewed token by itself.
+    let access_dir =
+        crate::core::access_token::prepare_job_access(&config.state_root, &meta.job_id);
+    if let Some(ref dir) = access_dir {
+        base_policy.ro.push(dir.clone());
+        base_policy
+            .env_allow
+            .push(crate::core::access_token::KUBECONFIG_ENV.to_string());
+    }
+    let creds_dir = crate::core::run_creds::job_creds_dir(&meta.job_id);
+    if let Some(ref dir) = creds_dir {
+        if !base_policy.ro.contains(dir) {
+            base_policy.ro.push(dir.clone());
+        }
+    }
+    for (source, dest) in crate::core::run_creds::job_ro_binds(&meta.job_id) {
+        let expanded = crate::core::run_creds::expand_cred_mount_dest(&dest, &run_home);
+        base_policy.ro_binds.push(crate::sandbox::policy::RoBind {
+            source,
+            dest: expanded,
+        });
+    }
+    let run_cred_env = crate::core::run_creds::load_job_env(&meta.job_id);
+    for (k, _) in &run_cred_env {
+        if !base_policy.env_allow.contains(k) {
+            base_policy.env_allow.push(k.clone());
+        }
+    }
+    // Materialize per-run settings (skills, mcpServers, instructions) into the
+    // in-memory per-run `creds_dir/settings/` directory so expanded secret values
+    // never touch the persistent volume or worktree.
+    let mut run_settings_env: Vec<(String, String)> = Vec::new();
+    if let Some(settings) = crate::core::run_creds::load_job_settings(&meta.job_id) {
+        let engine_name = meta
+            .engine
+            .as_deref()
+            .or(config.default_engine.as_deref())
+            .unwrap_or("opencode");
+        let existing_oc = plan
+            .env
+            .iter()
+            .find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT")
+            .map(|(_, v)| v.clone())
+            .or_else(|| std::env::var("OPENCODE_CONFIG_CONTENT").ok());
+        if let Some(ref cdir) = creds_dir {
+            let materialized = crate::core::run_settings::materialize_run_settings(
+                engine_name,
+                cdir,
+                &run_home,
+                &settings,
+                &run_cred_env,
+                existing_oc.as_deref(),
+            )?;
+            if engine_name == "antigravity" {
+                crate::core::antigravity_home::link_mounted_paths(
+                    &run_home,
+                    &materialized.settings_dir,
+                    base_policy.ro_binds.iter().map(|b| b.dest.as_path()),
+                )?;
+            }
+            for p in materialized.rw_dirs {
+                if !base_policy.rw.contains(&p) {
+                    base_policy.rw.push(p);
+                }
+            }
+            if materialized.ro_paths.is_empty() {
+                if !base_policy.ro.contains(&materialized.settings_dir) {
+                    base_policy.ro.push(materialized.settings_dir);
+                }
+            } else {
+                for p in materialized.ro_paths {
+                    if !base_policy.ro.contains(&p) {
+                        base_policy.ro.push(p);
+                    }
+                }
+            }
+            if !materialized.args.is_empty() {
+                crate::core::run_settings::merge_claude_cli_args(
+                    &mut plan.args,
+                    &materialized.args,
+                );
+            }
+            for (k, v) in materialized.env {
+                if !base_policy.env_allow.contains(&k) {
+                    base_policy.env_allow.push(k.clone());
+                }
+                run_settings_env.push((k, v));
+            }
+        }
+        if let Some(ref g) = settings.grants {
+            let mut sg = crate::orchestrate::config::SessionGrants::from_payload(g);
+            for warn in sg.sanitize(&meta.job_id) {
+                tracing::warn!(
+                    component = "runner",
+                    job = %meta.job_id,
+                    error = %warn,
+                    action = "ignored",
+                    "an access setting of the job is not used"
+                );
+            }
+            for p in sg.ro_paths {
+                if !base_policy.ro.contains(&p) {
+                    base_policy.ro.push(p);
+                }
+            }
+            for p in sg.rw_paths {
+                if !base_policy.rw.contains(&p) {
+                    base_policy.rw.push(p);
+                }
+            }
+            for e in sg.env {
+                if !base_policy.env_allow.contains(&e) {
+                    base_policy.env_allow.push(e);
+                }
+            }
+        }
+    }
+
+    // The git hardening variables the worker sets for every git call in a job
+    // worktree (`git_hardening_env`) only reach the in-sandbox git when the
+    // policy allows them: GIT_CONFIG_GLOBAL/SYSTEM pin git's config to
+    // /dev/null (a planted global/system config or hook path is ignored),
+    // GIT_TERMINAL_PROMPT forbids interactive credential prompts, and
+    // GIT_INDEX_FILE is how the worker's own checkpoint/revert git calls name
+    // their temporary index (always under the worktree's gitdir, never a
+    // credential).
+    for v in [
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_TERMINAL_PROMPT",
+        "GIT_INDEX_FILE",
+    ] {
+        if !base_policy.env_allow.iter().any(|e| e == v) {
+            base_policy.env_allow.push(v.to_string());
+        }
+    }
+
+    // Only the server that compacts a job is started with `serve`; a job runs `run`.
+    base_policy.serve_password =
+        policy_tag == Some("compact") && plan.args.first().is_some_and(|a| a == "serve");
 
     let mut policy = base_policy
-        .hide_operator_token_file()
+        // Every pod credential (operator token, jobset root key, the mesh
+        // token directory) is hidden; runs authenticate with their own
+        // per-run credentials only.
+        .hide_agent_credentials()
+        // Every run hides the access directories of all runs; its own one,
+        // granted read-only above, stays visible.
+        .with_hidden_path(Some(&crate::core::access_token::access_root()))
         .with_hidden_path(Some(
             crate::core::job_data::job_data_root(&config.state_root).as_path(),
         ))
+        .with_hidden_path(Some(&crate::core::run_home::session_data_root(
+            &config.state_root,
+        )))
         .with_extra_env_allow(&config.sandbox_env_allow);
     if xdg_dirs.is_some() {
         policy = policy.allow_xdg_env();
@@ -292,8 +491,10 @@ pub fn sandboxed(
     } else {
         policy
     };
-    let policy_path =
-        JobMetadata::log_dir(&config.state_root).join(format!("{}.policy.json", meta.job_id));
+    let policy_path = JobMetadata::log_dir(&config.state_root).join(match policy_tag {
+        Some(tag) if !tag.is_empty() => format!("{}.{}.policy.json", meta.job_id, tag),
+        _ => format!("{}.policy.json", meta.job_id),
+    });
     if let Err(e) = std::fs::create_dir_all(JobMetadata::log_dir(&config.state_root)) {
         bail!(
             "failed to create job log directory for sandbox policy '{}': {e}",
@@ -316,7 +517,7 @@ pub fn sandboxed(
     let argv = launch_argv(&plan.program, &plan.args, &policy_path, passthrough);
     let mut cmd = Command::new(argv[0].clone());
     cmd.args(&argv[1..]);
-    cmd.env("HOME", &config.sandbox_home);
+    cmd.env("HOME", &run_home);
     if let Some(ref dirs) = xdg_dirs {
         cmd.env("XDG_DATA_HOME", &dirs.data);
         cmd.env("XDG_STATE_HOME", &dirs.state);
@@ -327,6 +528,19 @@ pub fn sandboxed(
         cmd.env(k, v);
     }
 
+    if let Some(ref dir) = access_dir {
+        cmd.env(
+            crate::core::access_token::KUBECONFIG_ENV,
+            dir.join(crate::core::access_token::KUBECONFIG_FILE),
+        );
+    }
+    for (k, v) in run_cred_env {
+        cmd.env(k, v);
+    }
+    for (k, v) in run_settings_env {
+        cmd.env(k, v);
+    }
+
     apply_a2a_self_name(&mut cmd, &meta.job_id);
 
     #[cfg(feature = "a2a")]
@@ -334,6 +548,13 @@ pub fn sandboxed(
         let a2a_inbox_dir =
             crate::core::a2a::inbox::inbox_dir_for(&config.state_root, &meta.job_id);
         cmd.env(crate::core::a2a::inbox::INBOX_ENV, &a2a_inbox_dir);
+        // The delivery socket path, exported at the same value inside and
+        // outside the sandbox (§6.9); the run's receive side prefers it over
+        // the pod-local HTTP API when set.
+        cmd.env(
+            crate::core::a2a::delivery_sock::SOCKET_ENV,
+            crate::core::a2a::delivery_sock::delivery_socket_path(&config.state_root, &meta.job_id),
+        );
         // USER-VISIBLE A2A ECHO (3.7): hand the resolved host config
         // down as `KUBEADP_A2A_ECHO` so the in-run harness (`a2a-hook`,
         // `mcp-a2a`) echoes every message to the transcript. `KUBEADP_*`
@@ -466,7 +687,7 @@ pub(crate) const PROMPT_ARGV_MAX_BYTES: usize = 100_000;
 ///
 /// Goes through the guarded [`crate::core::reaper::reap_round`] instead of a raw
 /// `waitpid(-1, WNOHANG)`: other in-server commands (`quota`, `info`,
-/// `projects`, `models`, `remote-control`, ...) spawn children whose exit
+/// `projects`, `models`, ...) spawn children whose exit
 /// they collect themselves while a job monitor may finish concurrently. A raw
 /// drain would reap such a child first and the owner would see `ECHILD` with
 /// no recoverable status; `reap_round` skips the round while any tracked child
@@ -568,20 +789,32 @@ pub(crate) fn detached_session(cmd: &mut Command) {
     }
 }
 
+/// Nice value for job child processes: they run at a lower CPU scheduling
+/// priority than the daemon itself, so the daemon's HTTP routes and the
+/// liveness heartbeat keep their time slice even when the container's CPU
+/// quota is saturated by job work.
+const JOB_NICE_PRIORITY: libc::c_int = 10;
+
 /// Sets the job spawn's `pre_exec` to start a new session / process group
-/// (`setsid`, exactly [`detached_session`]).
+/// (`setsid`, exactly [`detached_session`]) and to lower the CPU priority
+/// of the job process ([`JOB_NICE_PRIORITY`]).
 fn attach_session(cmd: &mut Command) {
     // SAFETY: the closure runs in the forked child between fork and exec and
-    // only makes the async-signal-safe `setsid` call plus errno inspection.
+    // only makes async-signal-safe syscalls (`setsid`, `setpriority`) plus
+    // errno inspection; no allocation in the child.
     unsafe {
         cmd.pre_exec(move || {
             if libc::setsid() == -1 {
                 let err = std::io::Error::last_os_error();
                 if err.raw_os_error() == Some(libc::EPERM) {
-                    return Ok(());
+                    // EPERM: already a session/process-group leader.
+                } else {
+                    return Err(err);
                 }
-                return Err(err);
             }
+            // Best effort: raising the nice value is always allowed for the
+            // process itself, and a failure here must not kill the job.
+            let _ = libc::setpriority(libc::PRIO_PROCESS, 0, JOB_NICE_PRIORITY);
             Ok(())
         });
     }
@@ -608,9 +841,11 @@ pub fn mark_child_subreaper() {
     // kernel dereferences no pointer; no allocation, locking, or
     // non-reentrant calls.
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } == -1 {
-        eprintln!(
-            "agent-run: warning: prctl(PR_SET_CHILD_SUBREAPER, 1) failed: {} -- orphaned descendants of this job will reparent to PID 1 instead of the server",
-            std::io::Error::last_os_error()
+        tracing::warn!(
+            component = "runner",
+            error = %std::io::Error::last_os_error(),
+            action = "degraded",
+            "prctl(PR_SET_CHILD_SUBREAPER, 1) failed; orphaned descendants will reparent to PID 1"
         );
     }
 }
@@ -787,6 +1022,7 @@ pub fn launch_background_job_with_timeout(
     let thread_config = config.clone();
     let thread_job_id = meta.job_id.clone();
     let thread_handshake = Arc::clone(&handshake);
+    let (failed, failure) = std::sync::mpsc::channel();
     thread::Builder::new()
         .name(format!("agent-run-job-{}", meta.job_id))
         .spawn(move || {
@@ -796,10 +1032,14 @@ pub fn launch_background_job_with_timeout(
                 // run_internal_runner already appended a diagnostic to the job
                 // log for the common case (antigravity spawn failure); this covers the
                 // rest (state store I/O, ...) on the server's own stderr.
-                eprintln!(
-                    "agent-run: job monitor for '{}' exited with error: {}",
-                    thread_job_id, e
+                tracing::error!(
+                    component = "runner",
+                    job = %thread_job_id,
+                    error = %crate::logging::error_value(&format!("{e:#}")),
+                    action = "gave-up",
+                    "job monitor exited with error"
                 );
+                let _ = failed.send(e);
             }
         })
         .context("Failed to spawn job monitor thread")?;
@@ -811,10 +1051,26 @@ pub fn launch_background_job_with_timeout(
             if let Some(pid) = updated.pid {
                 meta.pid = Some(pid);
                 meta.pid_start_time = updated.pid_start_time;
+                tracing::info!(
+                    component = "worker",
+                    job = %meta.job_id,
+                    engine = %meta.engine.as_deref().unwrap_or("antigravity"),
+                    pid = pid,
+                    "job started"
+                );
                 return Ok(pid);
             }
         }
-        thread::sleep(poll_interval);
+        match failure.recv_timeout(poll_interval) {
+            // The monitor gave up before it started the engine.
+            Ok(e) if handshake.load(Ordering::SeqCst) == LAUNCH_STATE_PENDING => {
+                handshake.store(LAUNCH_STATE_CANCELLED, Ordering::SeqCst);
+                return Err(e);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            // The monitor is done, so its last row is on disk.
+            _ => thread::sleep(poll_interval),
+        }
     }
 
     // 5. The confirmation window elapsed without a confirmed PID.
@@ -873,8 +1129,12 @@ fn abort_cancelled_launch(
     child: &mut std::process::Child,
 ) {
     if let Err(e) = crate::core::commands::kill::send_signal(pid, "KILL") {
-        eprintln!(
-            "agent-run: warning: could not signal a cancelled antigravity (pid {pid}, job '{job_id}'): {e}"
+        tracing::warn!(
+            component = "runner",
+            job = %job_id,
+            pid = pid,
+            error = %e,
+            "could not signal cancelled antigravity process"
         );
     }
     // Reap the child here: this monitor is the only reaper of the antigravity
@@ -919,14 +1179,32 @@ pub fn run_internal_runner(
     mark_child_subreaper();
 
     #[cfg(feature = "a2a")]
-    let _mesh_token_guard = crate::core::mesh_token::MeshTokenRenewalGuard::start(
-        "job",
-        job_id,
-        &config
-            .state_root
-            .join("a2a-mesh-tokens")
-            .join(format!("job-{job_id}.token")),
-    );
+    let _delivery_socket = {
+        let sender = format!("job/{job_id}");
+        let sink: Option<Box<dyn crate::core::a2a::local_api::LocalSink>> =
+            match crate::core::a2a::outbound::OutboundSender::from_env(
+                crate::core::a2a::outbound::SenderKind::Job,
+                job_id,
+            ) {
+                Some(s) => Some(Box::new(s)),
+                None => {
+                    tracing::info!(
+                        component = "runner",
+                        job = %job_id,
+                        "no outbound sender configured; delivery socket serves receive only"
+                    );
+                    None
+                }
+            };
+        crate::core::a2a::delivery_sock::DeliverySocket::bind(
+            &config.state_root,
+            job_id,
+            sink,
+            sender,
+            None,
+        )
+    }
+    .map_err(|e| anyhow::anyhow!("job '{job_id}' cannot bind its delivery socket: {e}"))?;
 
     execute_test_pre_spawn_hook(job_id);
 
@@ -962,14 +1240,21 @@ pub fn run_internal_runner(
     // copy, not a git worktree of the source), so it must START a fresh
     // conversation whose first prompt already carries the source's compact
     // summary. Once that first fork turn captures a conversation id, later
-    // retries resume it like any other job. (Normal retries always have a
-    // conversation id -- retry refuses a bare resume without one -- so this
-    // only changes fresh-fork behaviour.)
+    // retries resume it like any other job. The same holds for a job that
+    // ended before its engine started a conversation.
     let turn_input = if meta.retry_count > 0 && meta.conversation_id.is_some() {
+        // Consume the synthetic-resume marker (set by the A2A resume path in
+        // `worker/a2a.rs`): when it is present for this attempt, the resume's
+        // first line is an A2A message and must reach the engine as a synthetic
+        // (non-user) line, never as a user prompt. A plain operator retry does
+        // not set the marker, so its resume stays an ordinary user turn.
+        let synthetic =
+            crate::core::a2a_live::take_synthetic_resume(&meta.job_id, meta.retry_count);
         TurnInput::Resume {
             prompt: &prompt_text,
             conversation: meta.conversation_id.as_deref(),
             live,
+            synthetic,
         }
     } else {
         TurnInput::Start {
@@ -977,6 +1262,55 @@ pub fn run_internal_runner(
             live,
         }
     };
+
+    // A resume whose prompt is an A2A message (the synthetic marker was set)
+    // delivers its first line as a synthetic (non-user) line on every channel,
+    // including the live stdin channel below.
+    let synthetic_turn = matches!(
+        turn_input,
+        TurnInput::Resume {
+            synthetic: true,
+            ..
+        }
+    );
+
+    // Print-mode jobs need no folder trust entry, so pass an empty workdir to
+    // avoid mutating trustedWorkspaces / projects in the shared agent home.
+    match engine.prepare_home(
+        &config.home,
+        std::path::Path::new(""),
+        true,
+        config.engine_terms.as_ref(),
+    ) {
+        Ok(crate::engine::setup::EngineSetupOutcome::Ready) => {
+            crate::engine::setup::record_engine_setup_for(
+                crate::engine::setup::JOBS_KEY,
+                crate::engine::setup::EngineSetupState::Ready,
+                None,
+            );
+        }
+        Ok(crate::engine::setup::EngineSetupOutcome::Required(reason)) => {
+            crate::engine::setup::record_engine_setup_for(
+                crate::engine::setup::JOBS_KEY,
+                crate::engine::setup::EngineSetupState::Required,
+                Some(reason.clone()),
+            );
+            return Err(crate::core::error::AgentRunError::conflict(
+                "engine_setup_required",
+                reason,
+            )
+            .into());
+        }
+        Err(e) => {
+            tracing::warn!(
+                component = "runner",
+                job = %meta.job_id,
+                error = %e,
+                action = "continue",
+                "engine home preparation returned an error"
+            );
+        }
+    }
 
     let plan = engine
         .job_command(&meta, turn_input)
@@ -993,9 +1327,11 @@ pub fn run_internal_runner(
     // Record sandbox info
     let sandbox = crate::sandbox::SandboxInfo::detected(&policy_path);
     if let Err(e) = crate::core::job::set_job_sandbox(&config.state_root, &meta.job_id, &sandbox) {
-        eprintln!(
-            "agent-run: job '{}': failed to record sandbox info: {}",
-            meta.job_id, e
+        tracing::warn!(
+            component = "runner",
+            job = %meta.job_id,
+            error = %e,
+            "failed to record sandbox info"
         );
     }
     meta.sandbox_info = Some(sandbox);
@@ -1101,6 +1437,15 @@ pub fn run_internal_runner(
     // antigravity) on EVERY exit path of this monitor.
     let _live_drop = crate::core::a2a_live::LiveChannelGuard::new(job_id);
     if live {
+        // The channel's line format is the engine's stream-json protocol: a
+        // Claude Code job marks A2A text as a synthetic (non-user) line,
+        // Antigravity keeps its ordinary user event line (the A2A message is
+        // claimed by the run's pre-invocation hook).
+        let frame = if meta.engine.as_deref() == Some("claude-code") {
+            crate::core::a2a_live::LiveFrame::Claude
+        } else {
+            crate::core::a2a_live::LiveFrame::Antigravity
+        };
         if let Some(stdin) = child.stdin.take() {
             crate::core::a2a_live::register(
                 job_id,
@@ -1108,6 +1453,7 @@ pub fn run_internal_runner(
                 meta.pid_start_time,
                 stdin,
                 log_path.clone(),
+                frame,
             );
             // The initial prompt is the same normalized turn prompt computed
             // for `mode`: the start prompt (turn 0) or this attempt's retry
@@ -1116,12 +1462,12 @@ pub fn run_internal_runner(
             // interrupt-and-resume path.
             let initial = prompt_text.clone();
             if !initial.is_empty() {
-                // The initial prompt is a normal first user message on the
-                // live channel (it is the same NDJSON `user` envelope the
-                // deliverer uses), so deliver it through the channel for the
-                // same serialization + EOF-safety the A2A path gets.
+                // The initial prompt is the first message on the live channel:
+                // an ordinary user line for a start / plain retry, but a
+                // synthetic (non-user) line when this resume's prompt is an A2A
+                // message (see `synthetic_turn`).
                 if let Some(ch) = crate::core::a2a_live::lookup(job_id) {
-                    let _ = ch.deliver_line(&initial);
+                    let _ = ch.deliver_line(&initial, synthetic_turn);
                     ch.touch();
                 }
             }
@@ -1244,6 +1590,18 @@ pub fn run_internal_runner(
     // the job row matches the crate's 137/143 taxonomy and status
     // classification; a plain -1 would land in "no exit code" status logic.
     let exit_code = exit_code_from_status(exit_status);
+    if let Err(e) = crate::core::run_home::take_back_sign_in(
+        &config.sandbox_home,
+        &crate::core::run_home::job_home(&config.state_root, &meta.job_id),
+    ) {
+        tracing::warn!(
+            component = "runner",
+            job = %meta.job_id,
+            error = %format!("{e:#}"),
+            action = "ignored",
+            "the renewed sign-in of the job is not used by the agent"
+        );
+    }
     // Best-effort reap of any OTHER processes reparented to us during the
     // run: as a child subreaper (see `mark_child_subreaper`), orphans left
     // behind by antigravity (its own background children) reparent here instead of
@@ -1289,27 +1647,42 @@ pub fn run_internal_runner(
     // UPDATE closes the TOCTOU race of a re-read-then-unconditional-save
     // atomically in the database.
     let computed_status = compute_status(&meta, &config.state_root);
-    let applied = match save_final_status_unless_killed(
-        &config.state_root,
-        &meta.job_id,
-        computed_status,
-        Some(exit_code),
-        meta.conversation_id.as_deref(),
-        // This monitor belongs to attempt `meta.retry_count`; if `agent-run
-        // retry` has since started a newer attempt on the same row, this
-        // (late) write must not clobber it.
-        Some(meta.retry_count),
-    ) {
-        Ok(applied) => applied,
-        Err(e) => {
-            // A real DB error (I/O, lock timeout, ...) is not the same as
-            // "row already carries killed" -- treat it as unapplied, but keep
-            // the real cause visible.
-            eprintln!(
-                "Warning: failed to save final status for job '{}': {}",
-                meta.job_id, e
-            );
-            false
+    // A lost write would leave a finished job without its exit code, which reads
+    // as `self-terminated`: a busy or full volume gets time to recover.
+    const FINAL_STATUS_TRIES: u32 = 30;
+    let mut tries = 0;
+    let applied = loop {
+        tries += 1;
+        match save_final_status_unless_killed(
+            &config.state_root,
+            &meta.job_id,
+            computed_status,
+            Some(exit_code),
+            meta.conversation_id.as_deref(),
+            // This monitor belongs to attempt `meta.retry_count`; if `agent-run
+            // retry` has since started a newer attempt on the same row, this
+            // (late) write must not clobber it.
+            Some(meta.retry_count),
+        ) {
+            Ok(applied) => break applied,
+            Err(e) => {
+                let last = tries == FINAL_STATUS_TRIES;
+                if tries == 1 || last {
+                    tracing::error!(
+                        component = "runner",
+                        job = %meta.job_id,
+                        status = computed_status.as_str(),
+                        exit_code,
+                        error = %format!("{e:#}"),
+                        action = if last { "status_lost" } else { "retrying" },
+                        "the final status of the job is not saved"
+                    );
+                }
+                if last {
+                    break false;
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
         }
     };
     // Keep the child tracked until `save_final_status_unless_killed` has
@@ -1325,6 +1698,13 @@ pub fn run_internal_runner(
     } else {
         crate::core::job::JobStatus::Killed
     };
+    tracing::info!(
+        component = "worker",
+        job = %meta.job_id,
+        status = %final_status.as_str(),
+        exit_code = exit_code,
+        "job turn ended"
+    );
     meta.status = Some(final_status);
 
     // Quota ledger: record this attempt's engine usage exactly once when the
@@ -1351,38 +1731,20 @@ pub fn run_internal_runner(
     let hindsight_enabled = meta.hindsight.unwrap_or(config.hindsight_enabled);
     let auto_retain = meta.auto_retain.unwrap_or(config.hindsight_auto_retain);
     if should_retain(hindsight_enabled, auto_retain, &final_status) {
-        let bank_opt = meta
-            .hindsight_bank
-            .as_deref()
-            .or(if !meta.project.is_empty() {
-                Some(meta.project.as_str())
-            } else {
-                None
-            })
-            .or(config.hindsight_bank.as_deref());
+        let bank_opt = meta.hindsight_bank.as_deref();
         if let Some(bank) = bank_opt {
             let log_content = match std::fs::read(&log_path) {
                 Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                 Err(_) => String::new(),
             };
-            retain_new_job_transcript(
+            retain_job_memory(
                 config,
-                &meta.job_id,
-                &meta.project,
+                &meta,
+                &final_status,
                 bank,
                 &log_content,
                 &log_path,
                 meta.proxy.as_deref(),
-                resolve_turn_sync_enabled(
-                    hindsight_enabled,
-                    Some(config.hindsight_turn_sync),
-                    meta.hindsight_turn_sync,
-                ),
-            );
-        } else {
-            append_to_log_file(
-                &log_path,
-                "[hindsight warning] Retain skipped: hindsight enabled but no bank configured.",
             );
         }
     }
@@ -1455,14 +1817,101 @@ pub fn retain_new_job_transcript(
                     &format!("[hindsight warning] Retain state save failed: {}", e),
                 );
             }
-            let exec = CliRetainExecutor {
-                hindsight_path: &config.hindsight_path,
+            let exec = HttpRetainExecutor {
                 url: config.hindsight_url.as_deref(),
                 api_key: config.hindsight_api_key.as_deref(),
-                profile: config.hindsight_profile.as_deref(),
                 config: Some(config),
                 job_proxy,
             };
+            match queue.drain_with_limit(&exec, chrono::Utc::now()) {
+                Ok(report) => append_to_log_file(
+                    log_path,
+                    &format!(
+                        "[hindsight] Queued retain for bank '{}' (sent={}, remaining={}).",
+                        bank, report.sent, report.remaining
+                    ),
+                ),
+                Err(e) => append_to_log_file(
+                    log_path,
+                    &format!("[hindsight warning] Retain queue drain failed: {}", e),
+                ),
+            }
+        }
+        Err(e) => append_to_log_file(
+            log_path,
+            &format!("[hindsight warning] Retain queue init failed: {}", e),
+        ),
+    }
+}
+
+/// Retains one Hindsight document per job, with the document id set to the job
+/// id so a retry replaces the previous document instead of adding a second one.
+/// The saved memory carries the real task text (recalled blocks and binding
+/// clutter stripped, capped at 2000 characters), the final response (up to
+/// 8000 characters), the result status, the branch and the changed files. The
+/// context records project, repository, agent and engine; the tags are the
+/// project, the agent and "job", plus "failed" for a failed job (which also
+/// records the reason). Killed and other non-terminal jobs are gated out by
+/// `should_retain` before this is reached.
+fn retain_job_memory(
+    config: &Config,
+    meta: &JobMetadata,
+    status: &crate::core::job::JobStatus,
+    bank: &str,
+    log_content: &str,
+    log_path: &Path,
+    job_proxy: Option<&str>,
+) {
+    let final_response =
+        crate::engine::EngineRegistry::job_response(config, meta, log_content).unwrap_or_default();
+    let repository = crate::core::git::own_worktree_entry(
+        &crate::core::repos::private_repo_path(config, &meta.project),
+        &meta.worktree_path,
+    )
+    .map(|_| format!("{}.git", meta.project))
+    .unwrap_or_default();
+    let agent = std::env::var("KUBEADP_AGENT_NAME").unwrap_or_default();
+    let engine = meta.engine.clone().unwrap_or_default();
+    // `git status` runs the clean filter of the worktree, which the job may
+    // have planted: it runs in the job's sandbox, or in the one-command
+    // sandbox after its policy file is gone.
+    let policy = crate::core::git::existing_job_policy(&config.state_root, &meta.job_id);
+    let changed =
+        crate::core::git::worktree_status(&meta.worktree_path, &[], &[], policy.as_deref())
+            .map(|v| v.into_iter().map(|f| f.path).collect::<Vec<_>>())
+            .unwrap_or_default();
+    let (content, context, tags) = crate::core::hindsight::build_job_retain_document(
+        &meta.job_id,
+        &meta.project,
+        &meta.prompt,
+        crate::core::hindsight::job_follow_up(meta).as_deref(),
+        &final_response,
+        status,
+        &meta.branch,
+        &changed,
+        &repository,
+        &agent,
+        &engine,
+    );
+    let content = redact_secrets(&strip_all_recalled_blocks(&content));
+    match HindsightRetainQueue::load(&config.state_root) {
+        Ok(mut queue) => {
+            if let Err(e) =
+                queue.enqueue_document_with_tags(&meta.job_id, bank, tags, &content, &context)
+            {
+                append_to_log_file(
+                    log_path,
+                    &format!("[hindsight warning] Retain enqueue failed: {}", e),
+                );
+                return;
+            }
+            let exec = HttpRetainExecutor {
+                url: config.hindsight_url.as_deref(),
+                api_key: config.hindsight_api_key.as_deref(),
+                config: Some(config),
+                job_proxy,
+            };
+            crate::core::hindsight_queue::record_memory_bank(&config.state_root, bank);
             match queue.drain_with_limit(&exec, chrono::Utc::now()) {
                 Ok(report) => append_to_log_file(
                     log_path,
@@ -1530,9 +1979,12 @@ fn attempt_conversation_id_recovery(
         Err(e) => {
             // Visible on the server's stderr, mirroring how the monitor
             // reports its own DB failures.
-            eprintln!(
-                "Warning: failed to persist recovered conversation ID '{}' for job '{}': {}",
-                conv_id, job_id, e
+            tracing::warn!(
+                component = "runner",
+                job = %job_id,
+                conversation_id = %conv_id,
+                error = %e,
+                "failed to persist recovered conversation ID"
             );
             false
         }
@@ -1600,38 +2052,48 @@ fn poll_conversation_id(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn job_project_repo_resolves_only_the_projects_own_bare_repo() {
+    fn project_repo_grants_are_the_writable_parts_only() {
         let tmp = tempfile::tempdir().unwrap();
-        let repos = tmp.path().join("repos");
-        let repo = repos.join("proj.git");
-        std::fs::create_dir_all(repo.join("worktrees").join("j1")).unwrap();
-        let wt = tmp.path().join("jobs").join("j1");
-        std::fs::create_dir_all(&wt).unwrap();
-        std::fs::write(
-            wt.join(".git"),
-            format!("gitdir: {}\n", repo.join("worktrees").join("j1").display()),
-        )
-        .unwrap();
-        let got = job_project_repo(&wt, &repos).unwrap();
-        assert_eq!(got, std::fs::canonicalize(&repo).unwrap());
-        // A pointer outside repos_root yields no grant.
-        let other = tmp.path().join("elsewhere");
-        std::fs::create_dir_all(other.join("x.git").join("worktrees").join("j2")).unwrap();
-        let wt2 = tmp.path().join("jobs").join("j2");
-        std::fs::create_dir_all(&wt2).unwrap();
-        std::fs::write(
-            wt2.join(".git"),
-            format!(
-                "gitdir: {}\n",
-                other.join("x.git").join("worktrees").join("j2").display()
-            ),
-        )
-        .unwrap();
-        assert!(job_project_repo(&wt2, &repos).is_none());
-        // A self-contained worktree (.git directory) yields none.
-        let wt3 = tmp.path().join("jobs").join("j3");
-        std::fs::create_dir_all(wt3.join(".git")).unwrap();
-        assert!(job_project_repo(&wt3, &repos).is_none());
+        let repo = tmp.path().join("proj.git");
+        let entry = repo.join("worktrees").join("j1");
+        std::fs::create_dir_all(&entry).unwrap();
+        let (rw, ro) = project_repo_grants(&repo, &entry);
+        // Writable: the object store, the refs, the reflogs and the job's
+        // own worktree entry -- and nothing else.
+        for want in [
+            repo.join("objects"),
+            repo.join("refs"),
+            repo.join("logs"),
+            entry.clone(),
+        ] {
+            assert!(rw.contains(&want), "missing rw grant {want:?}: {rw:?}");
+        }
+        assert_eq!(
+            rw.len(),
+            4,
+            "no packed-refs grant while the file is missing: {rw:?}"
+        );
+        for denied in ["config", "hooks", "info"] {
+            assert!(
+                !rw.iter()
+                    .any(|p| p.file_name().map(|s| s == denied).unwrap_or(false)),
+                "the repo {denied} must never be job-writable: {rw:?}"
+            );
+        }
+        // Read-only: the config, the hooks and the info (where a planted
+        // filter, hook or gpg.program would live).
+        assert_eq!(
+            ro,
+            vec![repo.join("config"), repo.join("hooks"), repo.join("info")]
+        );
+        // A packed-refs file that exists is granted writable (as a file).
+        std::fs::write(repo.join("packed-refs"), "ref\n").unwrap();
+        let (rw2, _) = project_repo_grants(&repo, &entry);
+        assert!(
+            rw2.contains(&repo.join("packed-refs")),
+            "an existing packed-refs file must be granted: {rw2:?}"
+        );
+        assert_eq!(rw2.len(), 5);
     }
 
     use super::*;
@@ -1677,11 +2139,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         }
     }
 
@@ -2562,7 +3026,7 @@ mod tests {
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
         // Regression: the post-job drain used a raw `waitpid(-1, WNOHANG)`, which
         // reaped the exit status of a child that another in-server command
-        // (quota, info, remote-control, ...) was about to collect itself, so the
+        // (quota, info, ...) was about to collect itself, so the
         // owner saw ECHILD and failed. The drain must go through the guarded
         // reaper and leave a TRACKED zombie alone.
         mark_child_subreaper();
@@ -2880,7 +3344,8 @@ mod tests {
             let res = launch_background_job_with_timeout(
                 &job_config,
                 &mut meta,
-                Duration::from_millis(100),
+                // Long enough that a loaded machine spawns the child first.
+                Duration::from_secs(5),
                 Duration::from_millis(20),
             );
             (res, meta)
@@ -3496,7 +3961,7 @@ mod tests {
     }
 
     #[test]
-    fn test_sandboxed_sets_home_to_sandbox_home() {
+    fn test_sandboxed_sets_home_to_the_home_of_the_job() {
         let tmp = tempdir().unwrap();
         let state_root = tmp.path().join("state");
         let workspace_root = tmp.path().join("ws");
@@ -3521,7 +3986,158 @@ mod tests {
             .get_envs()
             .find(|(k, _)| *k == "HOME")
             .and_then(|(_, v)| v);
-        assert_eq!(home_env, Some(sbx_home.as_os_str()));
+        let own = crate::core::run_home::job_home(&config.state_root, "sbxhome01");
+        assert_eq!(home_env, Some(own.as_os_str()));
+        assert!(own.is_dir());
+    }
+
+    #[test]
+    #[cfg(feature = "a2a")]
+    fn test_sandboxed_grants_and_exports_the_per_run_delivery_socket() {
+        // The delivery socket is bound for a run id in a temp state root; the
+        // sandbox policy must grant its directory read-only (same path inside
+        // and outside the sandbox), the command must export the socket path,
+        // and the directory must be gone once the run's socket goes away.
+        let tmp = tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        let workspace_root = tmp.path().join("ws");
+        fs::create_dir_all(&state_root).unwrap();
+        fs::create_dir_all(&workspace_root).unwrap();
+        let config = Config {
+            workspace_root,
+            state_root: state_root.clone(),
+            opencode_path: std::path::PathBuf::from("opencode"),
+            sandbox_home: tmp.path().join("sbx-home"),
+            ..Default::default()
+        };
+
+        let mut meta = test_meta_overrides();
+        meta.engine = Some("opencode".to_string());
+        meta.job_id = "delsock01".to_string();
+        let mode = InvocationMode::Start {
+            resolved_prompt: "delivery socket probe".to_string(),
+        };
+
+        let sock = crate::core::a2a::delivery_sock::DeliverySocket::bind(
+            &state_root,
+            &meta.job_id,
+            None,
+            String::new(),
+            None,
+        )
+        .expect("bind the per-run delivery socket");
+        let sock_dir =
+            crate::core::a2a::delivery_sock::delivery_dir_path(&state_root, &meta.job_id);
+        assert!(sock_dir.is_dir(), "the bound socket directory exists");
+        let sock_path =
+            crate::core::a2a::delivery_sock::delivery_socket_path(&state_root, &meta.job_id);
+        assert!(sock_path.exists(), "the bound socket file exists");
+
+        let (cmd, _, _) = build_command(&config, &meta, &mode, false).expect("opencode job builds");
+        // The sandbox policy file lists the socket directory read-only.
+        let policy_path =
+            JobMetadata::log_dir(&state_root).join(format!("{}.policy.json", meta.job_id));
+        let policy_json = fs::read_to_string(&policy_path).unwrap();
+        assert!(
+            policy_json.contains(&sock_dir.to_string_lossy().to_string()),
+            "the policy must grant the delivery-socket directory read-only: {policy_json}"
+        );
+        // The command exports the same socket path as KUBEADP_A2A_LOCAL_SOCKET.
+        let env = cmd
+            .get_envs()
+            .find(|(k, _)| *k == crate::core::a2a::delivery_sock::SOCKET_ENV)
+            .and_then(|(_, v)| v);
+        assert_eq!(
+            env,
+            Some(sock_path.as_os_str()),
+            "KUBEADP_A2A_LOCAL_SOCKET is the per-run socket path"
+        );
+
+        drop(sock);
+        assert!(
+            !sock_dir.exists(),
+            "the per-run socket directory is removed after the run"
+        );
+    }
+
+    #[test]
+    fn test_sandboxed_grants_and_exports_the_per_run_access_directory() {
+        let _guard = crate::core::access_token::lock_access_root_env();
+        let tmp = tempdir().unwrap();
+        std::env::set_var("KUBEADP_ACCESS_ROOT", tmp.path().join("runtime"));
+        let state_root = tmp.path().join("state");
+        let workspace_root = tmp.path().join("ws");
+        fs::create_dir_all(&state_root).unwrap();
+        fs::create_dir_all(&workspace_root).unwrap();
+        let config = Config {
+            workspace_root,
+            state_root: state_root.clone(),
+            opencode_path: std::path::PathBuf::from("opencode"),
+            sandbox_home: tmp.path().join("sbx-home"),
+            ..Default::default()
+        };
+        let mut meta = test_meta_overrides();
+        meta.engine = Some("opencode".to_string());
+        meta.job_id = "accdir01".to_string();
+        let mode = InvocationMode::Start {
+            resolved_prompt: "access directory probe".to_string(),
+        };
+
+        // Without a marker (no `spec.access` on the run) there is neither a
+        // grant nor a KUBECONFIG env var.
+        let (cmd, _, _) = build_command(&config, &meta, &mode, false).expect("opencode job builds");
+        assert!(
+            cmd.get_envs()
+                .find(|(k, _)| *k == crate::core::access_token::KUBECONFIG_ENV)
+                .is_none(),
+            "a run without access gets no KUBECONFIG"
+        );
+
+        // With the marker the policy grants the DIRECTORY read-only and the
+        // command exports KUBECONFIG pointing at the kubeconfig inside it.
+        crate::core::access_token::install_job(
+            &state_root,
+            &meta.job_id,
+            &crate::core::access_token::AccessTokenPayload {
+                token: "eyJhbGciOiJSUzI1NiJ9.run-token.sig".to_string(),
+                expires_at: "2026-12-24T12:00:00Z".to_string(),
+                server: "https://kubernetes.default.svc.cluster.local".to_string(),
+                ca: String::new(),
+                namespace: "team-a".to_string(),
+            },
+        )
+        .unwrap();
+        let access_dir = crate::core::access_token::job_access_dir(&meta.job_id).unwrap();
+        let (cmd, _, _) = build_command(&config, &meta, &mode, false).expect("opencode job builds");
+        let policy_path =
+            JobMetadata::log_dir(&state_root).join(format!("{}.policy.json", meta.job_id));
+        let policy_json = fs::read_to_string(&policy_path).unwrap();
+        assert!(
+            policy_json.contains(&access_dir.to_string_lossy().to_string()),
+            "the policy must grant the access directory read-only: {policy_json}"
+        );
+        assert!(
+            policy_json.contains(crate::core::access_token::KUBECONFIG_ENV),
+            "the policy env allow list carries KUBECONFIG: {policy_json}"
+        );
+        assert!(
+            !policy_json.contains("run-token"),
+            "the token never appears in the policy file: {policy_json}"
+        );
+        let env = cmd
+            .get_envs()
+            .find(|(k, _)| *k == crate::core::access_token::KUBECONFIG_ENV)
+            .and_then(|(_, v)| v);
+        assert_eq!(
+            env,
+            Some(
+                access_dir
+                    .join(crate::core::access_token::KUBECONFIG_FILE)
+                    .as_os_str()
+            ),
+            "KUBECONFIG is the kubeconfig inside the access directory"
+        );
+        std::env::remove_var("KUBEADP_ACCESS_ROOT");
     }
 
     #[test]
@@ -3579,6 +4195,7 @@ mod tests {
             prompt: "Next turn [agent-run ref test-job-antigravity#1]",
             conversation: Some("conv-1234"),
             live: false,
+            synthetic: false,
         };
         let plan_resume = engine.job_command(&meta, resume_turn).expect("resume plan");
         assert_eq!(
@@ -3647,6 +4264,7 @@ mod tests {
             prompt: "Continue work",
             conversation: Some("sess-9876"),
             live: false,
+            synthetic: false,
         };
         let plan_resume = engine.job_command(&meta, resume_turn).expect("resume plan");
         assert_eq!(plan_resume.program, PathBuf::from("/usr/local/bin/claude"));
@@ -3706,30 +4324,25 @@ mod tests {
 #[cfg(test)]
 mod hindsight_dedup_tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::core::hindsight_mock::{HindsightMock, MockResponse};
     use tempfile::TempDir;
-
-    fn make_fake_hindsight(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
-        let log_file = dir.join("hindsight_calls.log");
-        let fake_cli = dir.join("hindsight");
-        let script = format!(
-            "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
-            log_file.display()
-        );
-        std::fs::write(&fake_cli, script).unwrap();
-        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
-        (fake_cli, log_file)
-    }
 
     #[test]
     fn test_run_then_retry_retains_only_new_turns_for_both_settings() {
         for (idx, per_turn_sync) in [true, false].iter().enumerate() {
             let dir = TempDir::new().unwrap();
             let state_root = dir.path().join("state");
-            let (fake_cli, calls_log) = make_fake_hindsight(dir.path());
+
+            let (mock, url) = HindsightMock::start();
+            mock.add_rule(
+                "POST",
+                "/v1/default/banks/bank-a/memories",
+                MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+            );
+
             let config = Config {
                 state_root: state_root.clone(),
-                hindsight_path: fake_cli,
+                hindsight_url: Some(url),
                 ..Default::default()
             };
 
@@ -3760,14 +4373,19 @@ mod hindsight_dedup_tests {
                 *per_turn_sync,
             );
 
-            let recorded = std::fs::read_to_string(&calls_log).unwrap();
-            let lines: Vec<&str> = recorded.lines().collect();
-            assert_eq!(lines.len(), 2);
-            assert!(lines[0].contains(&format!("--document-id {}:turn:0:", job_id)));
-            assert!(lines[0].contains("TURN_1_OUTPUT"));
-            assert!(lines[1].contains(&format!("--document-id {}:turn:{}:", job_id, turn1.len())));
-            assert!(lines[1].contains("TURN_2_OUTPUT"));
-            assert!(!lines[1].contains("TURN_1_OUTPUT"));
+            let reqs = mock.recorded();
+            assert_eq!(reqs.len(), 2);
+            let b0: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+            let b1: serde_json::Value = serde_json::from_str(&reqs[1].body).unwrap();
+            let doc0 = b0["items"][0]["document_id"].as_str().unwrap();
+            let doc1 = b1["items"][0]["document_id"].as_str().unwrap();
+            let content0 = b0["items"][0]["content"].as_str().unwrap();
+            let content1 = b1["items"][0]["content"].as_str().unwrap();
+            assert!(doc0.contains(&format!("{}:turn:0:", job_id)));
+            assert!(content0.contains("TURN_1_OUTPUT"));
+            assert!(doc1.contains(&format!("{}:turn:{}:", job_id, turn1.len())));
+            assert!(content1.contains("TURN_2_OUTPUT"));
+            assert!(!content1.contains("TURN_1_OUTPUT"));
         }
     }
 }
@@ -3775,8 +4393,9 @@ mod hindsight_dedup_tests {
 #[cfg(test)]
 mod wiped_state_and_shutdown_tests {
     use super::*;
-    use crate::core::hindsight_queue::{flush_retain_queue_bounded, CliRetainExecutor};
-    use std::os::unix::fs::PermissionsExt;
+    use crate::core::hindsight_mock::{HindsightMock, MockResponse};
+    use crate::core::hindsight_queue::flush_retain_queue_bounded;
+    use crate::core::runner::tests::test_meta_overrides;
     use std::time::Duration as StdDuration;
     use tempfile::TempDir;
 
@@ -3784,21 +4403,17 @@ mod wiped_state_and_shutdown_tests {
     fn test_wiped_state_then_retry_produces_same_document_ids() {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
-        let log_file = dir.path().join("calls.log");
-        let fake_cli = dir.path().join("hindsight");
-        std::fs::write(
-            &fake_cli,
-            format!(
-                "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
-                log_file.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
 
         let config = Config {
             state_root: state_root.clone(),
-            hindsight_path: fake_cli,
+            hindsight_url: Some(url),
             ..Default::default()
         };
         let job_log = dir.path().join("job.log");
@@ -3828,37 +4443,166 @@ mod wiped_state_and_shutdown_tests {
             true,
         );
 
-        let recorded = std::fs::read_to_string(&log_file).unwrap();
-        let lines: Vec<&str> = recorded.lines().collect();
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0], lines[1]);
+        let reqs = mock.recorded();
+        assert_eq!(reqs.len(), 2);
+        let b0: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+        let b1: serde_json::Value = serde_json::from_str(&reqs[1].body).unwrap();
+        assert_eq!(b0["items"][0]["document_id"], b1["items"][0]["document_id"]);
+    }
+
+    #[test]
+    fn test_retain_job_memory_saves_one_document_per_job() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+
+        let config = Config {
+            state_root: state_root.clone(),
+            hindsight_url: Some(url),
+            ..Default::default()
+        };
+        let worktree = dir.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let log_path = dir.path().join("job.log");
+        let log = concat!(
+            "[hindsight] start\n",
+            r#"{"type":"text","part":{"type":"text","text":"the final answer"}}"#,
+            "\n",
+            r#"{"type":"step_finish","part":{"type":"step-finish","reason":"stop"}}"#,
+            "\n",
+        );
+
+        let mut meta = test_meta_overrides();
+        meta.job_id = "job-retain".to_string();
+        meta.project = "proj".to_string();
+        meta.prompt = "task text here".to_string();
+        meta.engine = Some("opencode".to_string());
+        meta.branch = "main".to_string();
+        meta.worktree_path = worktree;
+        meta.hindsight_bank = Some("bank-a".to_string());
+
+        let prior_agent = std::env::var("KUBEADP_AGENT_NAME").ok();
+        std::env::set_var("KUBEADP_AGENT_NAME", "agent-x");
+        retain_job_memory(
+            &config,
+            &meta,
+            &crate::core::job::JobStatus::Done,
+            "bank-a",
+            log,
+            &log_path,
+            None,
+        );
+        match prior_agent {
+            Some(v) => std::env::set_var("KUBEADP_AGENT_NAME", v),
+            None => std::env::remove_var("KUBEADP_AGENT_NAME"),
+        }
+
+        let reqs = mock.recorded();
+        assert_eq!(reqs.len(), 1);
+        let b: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+        assert_eq!(b["items"][0]["document_id"], "job-retain");
+        assert_eq!(
+            b["items"][0]["tags"],
+            serde_json::json!(["proj", "agent-x", "job"])
+        );
+        let content = b["items"][0]["content"].as_str().unwrap();
+        assert!(content.contains("Task:"));
+        assert!(content.contains("Result:\nthe final answer"), "{content}");
+        assert!(content.contains("Status:"));
+        let context = b["items"][0]["context"].as_str().unwrap();
+        assert!(context.contains("project: proj"));
+        assert!(context.contains("engine: opencode"));
+    }
+
+    #[test]
+    fn test_retry_replaces_job_document() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+
+        let config = Config {
+            state_root: state_root.clone(),
+            hindsight_url: Some(url),
+            ..Default::default()
+        };
+        let worktree = dir.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let log_path = dir.path().join("job.log");
+
+        let mut meta = test_meta_overrides();
+        meta.job_id = "job-retry".to_string();
+        meta.project = "proj".to_string();
+        meta.prompt = "task".to_string();
+        meta.resolved_prompt = "task".to_string();
+        meta.branch = "main".to_string();
+        meta.worktree_path = worktree;
+
+        retain_job_memory(
+            &config,
+            &meta,
+            &crate::core::job::JobStatus::Done,
+            "bank-a",
+            "task\nassistant: answer v1",
+            &log_path,
+            None,
+        );
+        meta.retry_prompt = Some("and now the tests".to_string());
+        retain_job_memory(
+            &config,
+            &meta,
+            &crate::core::job::JobStatus::Done,
+            "bank-a",
+            "task\nassistant: answer v2",
+            &log_path,
+            None,
+        );
+
+        let reqs = mock.recorded();
+        assert_eq!(reqs.len(), 2, "each finalize sends its own document save");
+        let b0: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+        let b1: serde_json::Value = serde_json::from_str(&reqs[1].body).unwrap();
+        assert_eq!(b0["items"][0]["document_id"], b1["items"][0]["document_id"]);
+        assert_eq!(b0["items"][0]["document_id"], "job-retry");
+        let first = b0["items"][0]["content"].as_str().unwrap();
+        assert!(!first.contains("Follow-up:"), "{first}");
+        let second = b1["items"][0]["content"].as_str().unwrap();
+        assert!(
+            second.contains("Task:\ntask\n\nFollow-up:\nand now the tests"),
+            "{second}"
+        );
     }
 
     #[test]
     fn test_shutdown_flush_drains_queue_within_bound() {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
-        let log_file = dir.path().join("flush.log");
-        let fake_cli = dir.path().join("hindsight");
-        std::fs::write(
-            &fake_cli,
-            format!(
-                "#!/bin/sh\nprintf '%s ' \"$@\" | tr '\\n' ' ' >> \"{0}\"\nprintf '\\n' >> \"{0}\"\nexit 0\n",
-                log_file.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
 
         let mut q = HindsightRetainQueue::load(&state_root).unwrap();
         q.enqueue_turn("s-shut", 1, "bank-a", None, "f1", "c1")
             .unwrap();
 
-        let exec = CliRetainExecutor {
-            hindsight_path: &fake_cli,
-            url: None,
+        let exec = HttpRetainExecutor {
+            url: Some(&url),
             api_key: None,
-            profile: None,
             config: None,
             job_proxy: None,
         };
@@ -3930,8 +4674,10 @@ mod wiped_state_and_shutdown_tests {
             .collect();
         assert_eq!(
             envs.get("HOME").map(String::as_str),
-            Some(sandbox_home.to_str().unwrap())
+            crate::core::run_home::job_home(&state_root, "job-a").to_str()
         );
+        assert!(!policy_a.shared_rw.contains(&sandbox_home));
+        assert!(!policy_a.rw.contains(&sandbox_home));
         assert_eq!(
             envs.get("XDG_DATA_HOME").map(String::as_str),
             Some(xdg_a.data.to_str().unwrap())
@@ -3944,5 +4690,60 @@ mod wiped_state_and_shutdown_tests {
             envs.get("XDG_CACHE_HOME").map(String::as_str),
             Some(xdg_a.cache.to_str().unwrap())
         );
+    }
+
+    #[test]
+    fn test_sandboxed_policy_tag_writes_a_separate_policy_file() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let sandbox_home = dir.path().join("sandbox-home");
+        std::fs::create_dir_all(&sandbox_home).unwrap();
+        let wt = dir.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let config = Config {
+            state_root: state_root.clone(),
+            sandbox_home: sandbox_home.clone(),
+            ..Default::default()
+        };
+        let meta = {
+            let mut m = super::tests::test_meta_overrides();
+            m.job_id = "job-compact".to_string();
+            m.worktree_path = wt.clone();
+            m.engine = Some("opencode".to_string());
+            m
+        };
+        let make_plan = || crate::engine::LaunchPlan {
+            program: std::path::PathBuf::from("opencode"),
+            args: vec![],
+            env: vec![],
+            stdin: crate::engine::StdinMode::Null,
+            pty: false,
+        };
+
+        // The job's own launch writes <id>.policy.json.
+        let (_job_cmd, job_policy, _) = sandboxed(make_plan(), &config, &meta).unwrap();
+        let job_policy_name = job_policy
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(job_policy_name, "job-compact.policy.json");
+        let job_policy_bytes = std::fs::read(&job_policy).unwrap();
+
+        // A compaction child must NOT reuse (and thereby later delete) the job's
+        // policy file: it writes its own <id>.<tag>.policy.json.
+        let (_compact_cmd, compact_policy, _) =
+            sandboxed_with_policy_tag(make_plan(), &config, &meta, Some("compact")).unwrap();
+        let compact_policy_name = compact_policy
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(compact_policy_name, "job-compact.compact.policy.json");
+        assert_ne!(compact_policy, job_policy);
+
+        // Deleting the compaction child's policy file leaves the job's intact.
+        let _ = std::fs::remove_file(&compact_policy);
+        assert!(std::fs::read(&job_policy).unwrap() == job_policy_bytes);
     }
 }

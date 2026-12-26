@@ -179,7 +179,7 @@ func TestCronJobHandler_Get(t *testing.T) {
 func TestCronJobHandler_Create(t *testing.T) {
 	tests := []struct {
 		name       string
-		body       interface{}
+		body       types.CreateCronJobRequest
 		wantStatus int
 	}{
 		{
@@ -189,6 +189,25 @@ func TestCronJobHandler_Create(t *testing.T) {
 				Schedule:    "*/5 * * * *",
 				Description: "run every 5 minutes",
 				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project: "web",
+					Model:   "m",
+				},
+			},
+			wantStatus: http.StatusCreated,
+		},
+		{
+			name: "creates cronjob with repository",
+			body: types.CreateCronJobRequest{
+				Name:        "new-ct-repo",
+				Schedule:    "*/5 * * * *",
+				Description: "run with a repository",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project:    "web",
+					Model:      "m",
+					Repository: "api",
+				},
 			},
 			wantStatus: http.StatusCreated,
 		},
@@ -201,20 +220,10 @@ func TestCronJobHandler_Create(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name: "validates agentRef or templateRef required",
+			name: "validates agentRef required",
 			body: types.CreateCronJobRequest{
 				Name:     "no-ref",
 				Schedule: "*/5 * * * *",
-			},
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name: "validates mutual exclusivity of refs",
-			body: types.CreateCronJobRequest{
-				Name:        "both-refs",
-				Schedule:    "*/5 * * * *",
-				AgentRef:    &types.AgentReference{Name: "a"},
-				TemplateRef: &types.AgentTemplateReference{Name: "t"},
 			},
 			wantStatus: http.StatusBadRequest,
 		},
@@ -227,13 +236,84 @@ func TestCronJobHandler_Create(t *testing.T) {
 			},
 			wantStatus: http.StatusBadRequest,
 		},
+		{
+			name: "project is required",
+			body: types.CreateCronJobRequest{
+				Name:        "no-project",
+				Schedule:    "*/5 * * * *",
+				Description: "no project",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "project not attached to the agent",
+			body: types.CreateCronJobRequest{
+				Name:            "bad-project",
+				Schedule:        "*/5 * * * *",
+				Description:     "bad project",
+				AgentRef:        &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{Project: "other", Model: "m"},
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "rejects zero timeout",
+			body: types.CreateCronJobRequest{
+				Name:            "zero-timeout",
+				Schedule:        "*/5 * * * *",
+				AgentRef:        &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{Project: "web", Model: "m"},
+				Timeout:         "0s",
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "rejects negative timeout",
+			body: types.CreateCronJobRequest{
+				Name:            "negative-timeout",
+				Schedule:        "*/5 * * * *",
+				AgentRef:        &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{Project: "web", Model: "m"},
+				Timeout:         "-5m",
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "accepts positive timeout",
+			body: types.CreateCronJobRequest{
+				Name:            "positive-timeout",
+				DisplayName:     "Nightly review",
+				Schedule:        "*/5 * * * *",
+				AgentRef:        &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{Project: "web", Model: "m"},
+				Timeout:         "30m",
+			},
+			wantStatus: http.StatusCreated,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			scheme := newTestScheme()
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					WorkspaceDir: "/workspace",
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+				},
+			}
+			project := &kubeadpv1alpha1.Project{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+				Spec: kubeadpv1alpha1.ProjectSpec{
+					Repos: []kubeadpv1alpha1.ProjectRepo{
+						{Name: "api", Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/api.git"}},
+					},
+				},
+			}
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
+				WithObjects(agent, project).
 				Build()
 			handler := NewCronJobHandler(k8sClient)
 
@@ -262,6 +342,14 @@ func TestCronJobHandler_Create(t *testing.T) {
 				}
 				if resp.Schedule != "*/5 * * * *" {
 					t.Errorf("expected schedule %q, got %q", "*/5 * * * *", resp.Schedule)
+				}
+				var created kubeadpv1alpha1.CronJob
+				key := client.ObjectKey{Namespace: "default", Name: tt.body.Name}
+				if err := k8sClient.Get(context.Background(), key, &created); err != nil {
+					t.Fatalf("failed to read the created cron job: %v", err)
+				}
+				if got := created.Spec.JobTemplate.Spec.DisplayName; got != tt.body.DisplayName {
+					t.Errorf("expected display name %q in the job template, got %q", tt.body.DisplayName, got)
 				}
 			}
 		})
@@ -648,5 +736,88 @@ func TestCronJobHandlerTriggerConcurrentUpdate(t *testing.T) {
 	}
 	if got.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] != "true" {
 		t.Errorf("expected trigger annotation to be set, got %v", got.Annotations)
+	}
+}
+
+// TestCronJobHandler_Patch validates the project and repository of a patched
+// job template against the referenced Agent, exactly like a create would.
+func TestCronJobHandler_Patch(t *testing.T) {
+	scheme := newTestScheme()
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
+	}
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{
+				{Name: "api", Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/api.git"}},
+			},
+		},
+	}
+	cj := &kubeadpv1alpha1.CronJob{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-ct", Namespace: "default"},
+		Spec: kubeadpv1alpha1.CronJobSpec{
+			Schedule: "*/5 * * * *",
+			JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+					Project:  "web",
+				},
+			},
+		},
+	}
+	k8sClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, project, cj).
+		Build()
+	handler := NewCronJobHandler(k8sClient)
+
+	// A change to a project the Agent is not attached to is refused with the
+	// same error a create returns (project_not_attached, 400).
+	bodyBytes, _ := json.Marshal(map[string]any{
+		"spec": map[string]any{
+			"jobTemplate": map[string]any{
+				"spec": map[string]any{"project": "other", "repository": "api"},
+			},
+		},
+	})
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPatch, "/", bytes.NewReader(bodyBytes))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "default")
+	rctx.URLParams.Add("name", "my-ct")
+	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+	r.Header.Set("Content-Type", "application/json")
+
+	handler.Patch(w, r)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for un-attached project, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp types.ErrorResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("failed to decode error response: %v", err)
+	}
+	if resp.Code != "project_not_attached" {
+		t.Errorf("expected code project_not_attached, got %q", resp.Code)
+	}
+
+	// A valid change (schedule only) is accepted.
+	bodyBytes2, _ := json.Marshal(map[string]any{"spec": map[string]any{"schedule": "0 0 * * *"}})
+	w2 := httptest.NewRecorder()
+	r2 := httptest.NewRequest(http.MethodPatch, "/", bytes.NewReader(bodyBytes2))
+	rctx2 := chi.NewRouteContext()
+	rctx2.URLParams.Add("namespace", "default")
+	rctx2.URLParams.Add("name", "my-ct")
+	r2 = r2.WithContext(context.WithValue(r2.Context(), chi.RouteCtxKey, rctx2))
+	r2.Header.Set("Content-Type", "application/json")
+
+	handler.Patch(w2, r2)
+
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid patch, got %d: %s", w2.Code, w2.Body.String())
 	}
 }

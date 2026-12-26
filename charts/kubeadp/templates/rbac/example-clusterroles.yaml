@@ -9,8 +9,11 @@ metadata:
     app.kubernetes.io/component: rbac-example
 rules:
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "teams", "a2apolicies", "kubeadpconfigs"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "teams", "a2apolicies", "kubeadpconfigs"]
   verbs: ["get", "list", "watch"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list"]
 - apiGroups: ["kubeadp.io"]
   resources:
     - "jobs/logs"
@@ -21,11 +24,12 @@ rules:
     - "jobs/events"
     - "jobs/todo"
     - "jobs/permissions"
-    - "agents/share"
+    - "agentsessions/share"
     - "agents/worker/info"
     - "agents/worker/capabilities"
     - "agents/worker/models"
-    - "agents/worker/logs"
+    - "agents/pods"
+    - "agents/pods/log"
     - "agents/worker/quota"
     - "agents/worker/projects"
     - "agents/worker/jobs"
@@ -51,11 +55,17 @@ metadata:
     app.kubernetes.io/component: rbac-example
 rules:
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "registries", "teams", "a2apolicies", "kubeadpconfigs"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "teams", "a2apolicies", "kubeadpconfigs"]
   verbs: ["get", "list", "watch"]
 - apiGroups: ["kubeadp.io"]
   resources: ["jobs", "agentsessions"]
   verbs: ["create", "update", "patch", "delete"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list", "create", "update", "delete"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles/available", "clusterroles/available"]
+  verbs: ["update"]
 - apiGroups: ["kubeadp.io"]
   resources:
     - "jobs/logs"
@@ -66,11 +76,12 @@ rules:
     - "jobs/events"
     - "jobs/todo"
     - "jobs/permissions"
-    - "agents/share"
+    - "agentsessions/share"
     - "agents/worker/info"
     - "agents/worker/capabilities"
     - "agents/worker/models"
-    - "agents/worker/logs"
+    - "agents/pods"
+    - "agents/pods/log"
     - "agents/worker/quota"
     - "agents/worker/projects"
     - "agents/worker/jobs"
@@ -129,6 +140,9 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["*"]
   verbs: ["*"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["kubeadpconfigs/logs"]
+  verbs: ["get"]
 - apiGroups: [""]
   resources: ["pods", "pods/log"]
   verbs: ["get", "list"]

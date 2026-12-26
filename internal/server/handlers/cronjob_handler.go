@@ -9,10 +9,13 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/robfig/cron/v3"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/go-chi/chi/v5"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -112,7 +115,7 @@ func (h *CronJobHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
-		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		writeK8sError(w, "Failed to get CronJob", err)
 		return
 	}
 
@@ -154,12 +157,25 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if req.AgentRef == nil && req.TemplateRef == nil {
-		writeError(w, http.StatusBadRequest, "Invalid request", "either agentRef or templateRef must be specified in jobTemplate")
+	if req.AgentRef == nil {
+		writeError(w, http.StatusBadRequest, "Invalid request", "agentRef is required: a job runs on an Agent")
 		return
 	}
-	if req.AgentRef != nil && req.TemplateRef != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request", "only one of agentRef or templateRef can be specified")
+
+	var agent kubeadpv1alpha1.Agent
+	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: req.AgentRef.Name}, &agent); err != nil {
+		if !apierrors.IsNotFound(err) {
+			writeK8sError(w, "Failed to get agent", err)
+			return
+		}
+	}
+
+	// A CronJob creates Jobs that run in a Project attached to its Agent. Without
+	// a project the create is refused; a repository must belong to that Project.
+	if !resolveRequestedProject(r.Context(), k8sClient, w, &agent, namespace, req.Project, req.Repository) {
+		return
+	}
+	if !requireModel(w, req.Model) {
 		return
 	}
 
@@ -180,6 +196,7 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if req.ConcurrencyPolicy != "" {
 		cronJob.Spec.ConcurrencyPolicy = kubeadpv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy)
 	}
+	cronJob.Spec.SkipOnFailure = req.SkipOnFailure
 	if req.Suspend {
 		cronJob.Spec.Suspend = &req.Suspend
 	}
@@ -191,34 +208,43 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build job template
-	jobSpec := kubeadpv1alpha1.JobSpec{}
+	jobSpec := kubeadpv1alpha1.JobSpec{DisplayName: req.DisplayName}
 	if req.Description != "" {
 		jobSpec.Description = &req.Description
 	}
-	if req.AgentRef != nil {
-		jobSpec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name}
-	}
-	if req.TemplateRef != nil {
-		jobSpec.TemplateRef = &kubeadpv1alpha1.AgentTemplateReference{Name: req.TemplateRef.Name}
-	}
-	for _, c := range req.Contexts {
-		item := kubeadpv1alpha1.ContextItem{
-			Name:        c.Name,
-			Description: c.Description,
-			MountPath:   c.MountPath,
-		}
-		if c.Type == "Text" {
-			item.Type = kubeadpv1alpha1.ContextTypeText
-			item.Text = c.Text
-		}
-		jobSpec.Contexts = append(jobSpec.Contexts, item)
-	}
+	jobSpec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name}
+	jobSpec.Access = normalizeAccessSpec(req.Access)
+	jobSpec.Contexts = req.Contexts
+	jobSpec.Grants = req.Grants
+	jobSpec.Skills = req.Skills
+	jobSpec.MCPServers = req.MCPServers
+	jobSpec.Credentials = req.Credentials
+	jobSpec.Instructions = req.Instructions
+
 	if err := applyJobOptions(&jobSpec, req.JobStartOptions); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid job options", err.Error())
 		return
 	}
+
+	if req.Timeout != "" {
+		d, err := time.ParseDuration(req.Timeout)
+		if err != nil || d <= 0 {
+			writeError(w, http.StatusBadRequest, "Invalid timeout format", "expected a positive Go duration (e.g. 30m, 1h, 2h30m)")
+			return
+		}
+		jobSpec.Timeout = &metav1.Duration{Duration: d}
+	}
+
+	// Template annotations (for example the quota-override annotation of the
+	// "Start Anyway" choice) are copied to every created Job; admission
+	// policies validate them.
 	cronJob.Spec.JobTemplate = kubeadpv1alpha1.JobTemplateSpec{
 		Spec: jobSpec,
+	}
+	if len(req.JobTemplateAnnotations) > 0 {
+		cronJob.Spec.JobTemplate.Metadata = kubeadpv1alpha1.JobTemplateMeta{
+			Annotations: req.JobTemplateAnnotations,
+		}
 	}
 
 	if err := k8sClient.Create(r.Context(), cronJob); err != nil {
@@ -238,7 +264,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	var existing kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
-		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		writeK8sError(w, "Failed to get CronJob", err)
 		return
 	}
 
@@ -257,9 +283,20 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
 			return
 		}
+		if submitted.Generation > 0 && submitted.Generation != existing.Generation {
+			writeError(w, http.StatusConflict, "Conflict", "This cron job was modified by someone else. Reload and try again.")
+			return
+		}
 
 		existing.Spec = submitted.Spec
-		if err := k8sClient.Update(r.Context(), &existing); err != nil {
+
+		// The full-spec replacement may have changed the project or the agent;
+		// validate both against the referenced Agent like a create would.
+		if !validateCronJobProject(w, r, k8sClient, &existing) {
+			return
+		}
+
+		if err := updateSpec(r.Context(), k8sClient, &existing, func() { existing.Spec = submitted.Spec }); err != nil {
 			writeK8sError(w, "Failed to update CronJob", err)
 			return
 		}
@@ -275,6 +312,10 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
 	}
+	if req.Generation != nil && *req.Generation != existing.Generation {
+		writeError(w, http.StatusConflict, "Conflict", "This cron job was modified by someone else. Reload and try again.")
+		return
+	}
 
 	if req.Schedule != "" {
 		existing.Spec.Schedule = req.Schedule
@@ -284,6 +325,9 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ConcurrencyPolicy != "" {
 		existing.Spec.ConcurrencyPolicy = kubeadpv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy)
+	}
+	if req.SkipOnFailure != nil {
+		existing.Spec.SkipOnFailure = *req.SkipOnFailure
 	}
 	if req.Suspend != nil {
 		existing.Spec.Suspend = req.Suspend
@@ -297,13 +341,41 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if req.Description != nil {
 		existing.Spec.JobTemplate.Spec.Description = req.Description
 	}
+	if req.Access != nil {
+		existing.Spec.JobTemplate.Spec.Access = normalizeAccessSpec(req.Access)
+	}
 
-	if err := k8sClient.Update(r.Context(), &existing); err != nil {
+	spec := existing.Spec
+	if err := updateSpec(r.Context(), k8sClient, &existing, func() { existing.Spec = spec }); err != nil {
 		writeK8sError(w, "Failed to update CronJob", err)
 		return
 	}
 
 	writeResourceOutput(w, r, http.StatusOK, &existing, cronJobToResponse(&existing))
+}
+
+// Patch changes the fields of the CronJob spec that the request names.
+func (h *CronJobHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	cronJob, ok := patchSpecValidated[kubeadpv1alpha1.CronJob](w, r, h.getClient(r), "CronJob", validateCronJobProject)
+	if !ok {
+		return
+	}
+	writeResourceOutput(w, r, http.StatusOK, cronJob, cronJobToResponse(cronJob))
+}
+
+// validateCronJobProject validates the projected project and repository of a
+// CronJob's job template against its referenced Agent, like a create would.
+func validateCronJobProject(w http.ResponseWriter, r *http.Request, c client.Client, cronJob *kubeadpv1alpha1.CronJob) bool {
+	ts := cronJob.Spec.JobTemplate.Spec
+	if ts.AgentRef == nil || (ts.Project == "" && ts.Repository == "") {
+		return true
+	}
+	var agent kubeadpv1alpha1.Agent
+	if err := c.Get(r.Context(), client.ObjectKey{Namespace: cronJob.Namespace, Name: ts.AgentRef.Name}, &agent); err != nil && !apierrors.IsNotFound(err) {
+		writeK8sError(w, "Failed to get agent", err)
+		return false
+	}
+	return resolveRequestedProject(r.Context(), c, w, &agent, cronJob.Namespace, ts.Project, ts.Repository)
 }
 
 // Delete deletes a CronJob
@@ -314,7 +386,7 @@ func (h *CronJobHandler) Delete(w http.ResponseWriter, r *http.Request) {
 
 	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
-		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		writeK8sError(w, "Failed to get CronJob", err)
 		return
 	}
 
@@ -343,12 +415,11 @@ func (h *CronJobHandler) setSuspendState(w http.ResponseWriter, r *http.Request,
 
 	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
-		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		writeK8sError(w, "Failed to get CronJob", err)
 		return
 	}
 
-	cronJob.Spec.Suspend = &suspend
-	if err := k8sClient.Update(r.Context(), &cronJob); err != nil {
+	if err := updateField(r.Context(), k8sClient, &cronJob, func() { cronJob.Spec.Suspend = &suspend }); err != nil {
 		writeK8sError(w, "Failed to update CronJob", err)
 		return
 	}
@@ -368,7 +439,7 @@ func (h *CronJobHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 
 	var cronJob kubeadpv1alpha1.CronJob
 	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
-		writeError(w, http.StatusNotFound, "CronJob not found", err.Error())
+		writeK8sError(w, "Failed to get CronJob", err)
 		return
 	}
 
@@ -461,7 +532,10 @@ func cronJobToResponse(ct *kubeadpv1alpha1.CronJob) types.CronJobResponse {
 		CreatedAt:         ct.CreationTimestamp.Time,
 		Labels:            ct.Labels,
 		Conditions:        conditionsToResponse(ct.Status.Conditions),
+		ResourceVersion:   ct.ResourceVersion,
+		Generation:        ct.Generation,
 	}
+	resp.Spec = &ct.Spec
 
 	if ct.Spec.TimeZone != nil {
 		resp.TimeZone = *ct.Spec.TimeZone
@@ -497,9 +571,10 @@ func cronJobToResponse(ct *kubeadpv1alpha1.CronJob) types.CronJobResponse {
 	if ct.Spec.JobTemplate.Spec.AgentRef != nil {
 		resp.JobTemplate.AgentRef = &types.AgentReference{Name: ct.Spec.JobTemplate.Spec.AgentRef.Name}
 	}
-	if ct.Spec.JobTemplate.Spec.TemplateRef != nil {
-		resp.JobTemplate.TemplateRef = &types.AgentTemplateReference{Name: ct.Spec.JobTemplate.Spec.TemplateRef.Name}
-	}
+	resp.JobTemplate.Project = ct.Spec.JobTemplate.Spec.Project
+	resp.JobTemplate.Repository = ct.Spec.JobTemplate.Spec.Repository
+	resp.JobTemplate.Access = ct.Spec.JobTemplate.Spec.Access
+	resp.JobTemplate.Spec = &ct.Spec.JobTemplate.Spec
 
 	return resp
 }

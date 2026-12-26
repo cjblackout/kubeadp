@@ -562,16 +562,43 @@ impl InboxStore {
         inbox
     }
 
-    /// The inbox named by [`INBOX_ENV`] (set for the run by its launcher), or
-    /// `None` when the variable is absent or empty: the injecting processes
-    /// then have no receive side.
-    pub fn from_env() -> Option<Self> {
-        let dir = std::env::var(INBOX_ENV).ok()?;
+    /// Resolves the inbox named by [`INBOX_ENV`] (set for the run by its
+    /// launcher), returning `Ok(None)` when the variable is absent or empty.
+    /// A non-canonical directory (not `<state_root>/a2a-inbox/<run>`) is an
+    /// explicit error so production processes can never write to a private
+    /// in-memory database and silently drop messages.
+    pub fn try_from_env() -> Result<Option<Self>, String> {
+        let Ok(dir) = std::env::var(INBOX_ENV) else {
+            return Ok(None);
+        };
         let trimmed = dir.trim();
         if trimmed.is_empty() {
-            return None;
+            return Ok(None);
         }
-        Some(Self::new(PathBuf::from(trimmed)))
+        let path = PathBuf::from(trimmed);
+        if state_root_from_dir(&path).is_none() {
+            return Err(format!(
+                "invalid {INBOX_ENV} '{trimmed}': expected canonical layout <state_root>/{INBOX_DIR_NAME}/<run>"
+            ));
+        }
+        Ok(Some(Self::new(path)))
+    }
+
+    /// The inbox named by [`INBOX_ENV`] (set for the run by its launcher), or
+    /// `None` when the variable is absent, empty, or invalid (logged).
+    pub fn from_env() -> Option<Self> {
+        match Self::try_from_env() {
+            Ok(opt) => opt,
+            Err(e) => {
+                tracing::error!(
+                    component = "a2a",
+                    error = %e,
+                    action = "degraded",
+                    "a2a inbox error"
+                );
+                None
+            }
+        }
     }
 
     /// The inbox directory (also the run key the HTTP API identifies the run
@@ -634,10 +661,20 @@ impl InboxStore {
         f: impl FnOnce(&Connection) -> Result<T, String>,
     ) -> Result<T, String> {
         if self.is_memory() {
-            let shared = crate::core::a2a::mem::shared_conn(&self.dir)
-                .ok_or_else(|| "failed to create the in-memory A2A store".to_string())?;
-            let conn = shared.lock().unwrap_or_else(|e| e.into_inner());
-            f(&conn)
+            #[cfg(any(test, feature = "test-hooks"))]
+            {
+                let shared = crate::core::a2a::mem::shared_conn(&self.dir)
+                    .ok_or_else(|| "failed to create the in-memory A2A store".to_string())?;
+                let conn = shared.lock().unwrap_or_else(|e| e.into_inner());
+                f(&conn)
+            }
+            #[cfg(not(any(test, feature = "test-hooks")))]
+            {
+                Err(format!(
+                    "invalid A2A inbox directory '{}': expected canonical layout <state_root>/{INBOX_DIR_NAME}/<run>",
+                    self.dir.display()
+                ))
+            }
         } else {
             let root = self
                 .state_root
@@ -1016,6 +1053,48 @@ impl InboxStore {
         self.pending().len()
     }
 
+    /// The incoming hop of a message in this run's inbox, found by `context_id`
+    /// (a send within a received context) or by `message_id` (a reply to a
+    /// received message). The row may already have been injected/acknowledged —
+    /// the row stays until the TTL sweep — so both pending and delivered
+    /// messages are considered (context id first, then message id). The daemon
+    /// uses this to carry a reply's hop forward (`+1`), never the client.
+    pub fn incoming_hop(&self, context_id: Option<&str>, message_id: Option<&str>) -> Option<u32> {
+        self.with_conn(|conn| {
+            let (run_id,) = (self.run_id(),);
+            let fake = i64::from(self.fake);
+            if let Some(context_id) = context_id {
+                let hop = conn
+                    .query_row(
+                        "SELECT hop FROM a2a_message
+                         WHERE run_id=?1 AND fake=?2 AND context_id=?3 LIMIT 1",
+                        rusqlite::params![run_id, fake, context_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .ok();
+                if let Some(hop) = hop {
+                    return Ok(Some(hop as u32));
+                }
+            }
+            if let Some(message_id) = message_id {
+                let hop = conn
+                    .query_row(
+                        "SELECT hop FROM a2a_message
+                         WHERE run_id=?1 AND fake=?2 AND message_id=?3 LIMIT 1",
+                        rusqlite::params![run_id, fake, message_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .ok();
+                if let Some(hop) = hop {
+                    return Ok(Some(hop as u32));
+                }
+            }
+            Ok(None)
+        })
+        .ok()
+        .flatten()
+    }
+
     /// Marks `message_id` injected through `channel`: updates the row's
     /// `injected_at`/`channel`. Returns `true` when THIS call won the
     /// injection; `false` when the message was already injected (or is not
@@ -1042,24 +1121,23 @@ impl InboxStore {
             // committed. Only the metadata of the acknowledged message: the
             // audit row carries the channel and timestamps, never the text.
             if let Some(audit) = self.audit() {
-                let size = self
+                let (sender, framed) = self
                     .with_conn(|conn| {
-                        conn.query_row::<Option<String>, _, _>(
-                            "SELECT framed FROM a2a_message WHERE run_id=?1 AND message_id=?2 AND fake=?3",
+                        conn.query_row::<(String, Option<String>), _, _>(
+                            "SELECT sender, framed FROM a2a_message WHERE run_id=?1 AND message_id=?2 AND fake=?3",
                             rusqlite::params![run_id, mid, i64::from(self.fake)],
-                            |row| row.get(0),
+                            |row| Ok((row.get(0)?, row.get(1)?)),
                         )
                         .map_err(|e| e.to_string())
-                        .map(|s| s.map(|t| t.len() as i64).unwrap_or(0))
                     })
-                    .unwrap_or(0);
+                    .unwrap_or_default();
                 let _ = audit.record(AuditRow {
                     run_id: self.run_id(),
                     message_id: message_id.to_string(),
-                    from_agent_id: String::new(),
+                    from_agent_id: sender,
                     to_agent_id: self.run_id(),
                     jobset_id: None,
-                    message_size: size,
+                    message_size: framed.map_or(0, |text| text.len() as i64),
                     channel: Some(channel.to_string()),
                     delivered_at: None,
                     injected_at: Some(now),
@@ -1700,10 +1778,19 @@ mod tests {
     fn from_env_reads_the_inbox_variable() {
         crate::core::a2a::testenv::with_env(&[], || {
             assert!(Inbox::from_env().is_none());
+            assert!(Inbox::try_from_env().unwrap().is_none());
         });
+        crate::core::a2a::testenv::with_env(
+            &[(INBOX_ENV, Some("/tmp/state/a2a-inbox/some-run"))],
+            || {
+                let inbox = Inbox::from_env().unwrap();
+                assert_eq!(inbox.dir(), Path::new("/tmp/state/a2a-inbox/some-run"));
+            },
+        );
         crate::core::a2a::testenv::with_env(&[(INBOX_ENV, Some("/tmp/some-inbox"))], || {
-            let inbox = Inbox::from_env().unwrap();
-            assert_eq!(inbox.dir(), Path::new("/tmp/some-inbox"));
+            let err = Inbox::try_from_env().unwrap_err();
+            assert!(err.contains("canonical layout"), "got: {err}");
+            assert!(Inbox::from_env().is_none());
         });
         crate::core::a2a::testenv::with_env(&[(INBOX_ENV, Some("   "))], || {
             assert!(Inbox::from_env().is_none());
@@ -1926,6 +2013,8 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].outcome, outcome::INJECTED);
         assert_eq!(rows[1].channel.as_deref(), Some("hook"));
+        assert_eq!(rows[1].from_agent_id, rows[0].from_agent_id);
+        assert!(!rows[1].from_agent_id.is_empty());
         assert!(
             rows[1].injected_at.is_some(),
             "injection records the injected-at timestamp"

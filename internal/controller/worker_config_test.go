@@ -17,16 +17,12 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 	ptrBool := func(b bool) *bool { return &b }
 	ptrInt32 := func(i int32) *int32 { return &i }
 	engAntigravity := kubeadpv1alpha1.AgentEngineAntigravity
-	engOpenCode := kubeadpv1alpha1.AgentEngineOpenCode
 	proxyVal := "http://proxy.corp.internal:8080"
 
 	clusterCfg := &kubeadpv1alpha1.KubeadpConfig{
 		Spec: kubeadpv1alpha1.KubeadpConfigSpec{
 			WorkerDefaults: &kubeadpv1alpha1.WorkerConfig{
-				MaxParallel:       ptrInt32(4),
 				GCMaxAgeDays:      ptrInt32(14),
-				DefaultModel:      "default-cluster-model",
-				DefaultEngine:     &engOpenCode,
 				ShutdownGraceSecs: ptrInt32(30),
 			},
 		},
@@ -34,18 +30,14 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			Engine: &engAntigravity,
+			Engine:            &engAntigravity,
+			MaxConcurrentJobs: ptrInt32(8),
 			Worker: &kubeadpv1alpha1.WorkerConfig{
-				MaxParallel:  ptrInt32(8),
-				DefaultModel: "template-model",
 				StallMinutes: ptrInt32(20),
 				A2A: &kubeadpv1alpha1.WorkerA2AConfig{
 					InterruptMinSecs: ptrInt32(15),
 					LiveStdin:        ptrBool(true),
 					Echo:             ptrBool(true),
-				},
-				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{
-					ROPaths: []string{"/etc/global-instructions", "/workspace/shared"},
 				},
 			},
 		},
@@ -57,9 +49,9 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Engine: &engAntigravity,
+			Engine:            &engAntigravity,
+			MaxConcurrentJobs: ptrInt32(16), // Overrides tmpl (8)
 			Worker: &kubeadpv1alpha1.WorkerConfig{
-				MaxParallel:       ptrInt32(16), // Overrides tmpl (8) and cluster (4)
 				LaunchTimeoutSecs: ptrInt32(25),
 				MaxRuntime:        "1h30m",
 				Proxy: &kubeadpv1alpha1.WorkerProxyConfig{
@@ -75,17 +67,11 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 				},
 				Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{
 					Enabled:    ptrBool(true),
-					Bank:       "bank-42",
 					AutoRecall: ptrBool(true),
 					APIKeySecretRef: &corev1.SecretKeySelector{
 						LocalObjectReference: corev1.LocalObjectReference{Name: "hs-secret"},
 						Key:                  "key",
 					},
-				},
-				RemoteControl: &kubeadpv1alpha1.WorkerRemoteControlConfig{
-					Enabled:   ptrBool(true),
-					Autostart: ptrBool(true),
-					CheckSecs: ptrInt32(20),
 				},
 			},
 		},
@@ -102,23 +88,17 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 	expectedLines := []string{
 		"[common]",
 		`http_proxy = "http://proxy.corp.internal:8080"`,
-		`sandbox_ro_paths = ["/etc/global-instructions", "/workspace/shared"]`,
 		"[worker]",
 		`a2a_echo = true`,
 		`a2a_interrupt_min_secs = 15`,
 		`a2a_live_stdin = true`,
 		`default_engine = "antigravity"`,
-		`default_model = "template-model"`,
 		`gc_max_age_days = 14`,
 		`hindsight_auto_recall = true`,
-		`hindsight_bank = "bank-42"`,
 		`hindsight_enabled = true`,
 		`launch_timeout_secs = 25`,
 		`max_parallel = 16`,
 		`max_runtime = "1h30m"`,
-		`remote_control = true`,
-		`remote_control_autostart = true`,
-		`remote_control_check_secs = 20`,
 		`shutdown_grace_secs = 30`,
 		`stall_minutes = 20`,
 	}
@@ -154,28 +134,22 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 
 	agent := &kubeadpv1alpha1.Agent{
 		Spec: kubeadpv1alpha1.AgentSpec{
+			MaxConcurrentJobs: ptrInt32(100), // Out of bounds (1-64)
 			Worker: &kubeadpv1alpha1.WorkerConfig{
-				MaxParallel:       ptrInt32(100), // Out of bounds (1-64)
-				GCMaxAgeDays:      ptrInt32(0),   // Must be >= 1
-				StallMinutes:      ptrInt32(-1),  // Must be >= 1
-				LaunchTimeoutSecs: ptrInt32(0),   // Must be >= 1
-				ShutdownGraceSecs: ptrInt32(0),   // Must be >= 1
-				RemoteControl: &kubeadpv1alpha1.WorkerRemoteControlConfig{
-					CheckSecs: ptrInt32(5), // Minimum 10
-				},
+				GCMaxAgeDays:      ptrInt32(0),  // Must be >= 1
+				StallMinutes:      ptrInt32(-1), // Must be >= 1
+				LaunchTimeoutSecs: ptrInt32(0),  // Must be >= 1
+				ShutdownGraceSecs: ptrInt32(0),  // Must be >= 1
 				A2A: &kubeadpv1alpha1.WorkerA2AConfig{
 					InboxTTLDurationSecs: ptrInt32(3), // Minimum 10
-				},
-				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{
-					ROPaths: []string{"relative/path", "/var/../etc"},
 				},
 			},
 		},
 	}
 
 	rendered := RenderWorkerConfig(agent, nil, nil)
-	if len(rendered.Errors) != 9 {
-		t.Fatalf("expected 9 validation errors, got %d: %+v", len(rendered.Errors), rendered.Errors)
+	if len(rendered.Errors) != 6 {
+		t.Fatalf("expected 6 validation errors, got %d: %+v", len(rendered.Errors), rendered.Errors)
 	}
 
 	errorKeys := make(map[string]bool)
@@ -189,13 +163,24 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 		"worker.stall_minutes",
 		"worker.launch_timeout_secs",
 		"worker.shutdown_grace_secs",
-		"worker.remote_control_check_secs",
 		"worker.a2a_inbox_ttl_secs",
-		"common.sandbox_ro_paths",
 	} {
 		if !errorKeys[expectedKey] {
 			t.Errorf("expected validation error for key %q, got errors: %+v", expectedKey, rendered.Errors)
 		}
+	}
+}
+
+func TestRenderWorkerConfigSandboxROPathsDotsInName(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Worker: &kubeadpv1alpha1.WorkerConfig{},
+		},
+	}
+
+	rendered := RenderWorkerConfig(agent, nil, nil)
+	if len(rendered.Errors) != 0 {
+		t.Fatalf("expected no validation errors, got %+v", rendered.Errors)
 	}
 }
 
@@ -207,12 +192,11 @@ func TestRenderWorkerConfigQuotaBudgets(t *testing.T) {
 				Provider: &kubeadpv1alpha1.QuotaProvider{
 					Enforcement: kubeadpv1alpha1.QuotaEnforcementStrict,
 					Windows: &kubeadpv1alpha1.QuotaWindows{
-						FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 10, ReservePercent: 5},
-						Weekly:   &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: 5, Pacing: true},
+						FiveHour: &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(10), ReservePercent: 5},
+						Weekly:   &kubeadpv1alpha1.QuotaWindow{MinRemainingPercent: int32Ptr(5), Pacing: true},
 					},
 					AccountKey:         "acct-1",
 					StaleAfter:         metav1.Duration{Duration: 6 * time.Hour},
-					OnStale:            kubeadpv1alpha1.QuotaOnStaleDeny,
 					MinRefreshInterval: metav1.Duration{Duration: 30 * time.Second},
 					Budgets: &kubeadpv1alpha1.QuotaBudgets{
 						FiveHour: &kubeadpv1alpha1.QuotaBudget{Tokens: 2000, CostUSD: "1.5"},
@@ -242,7 +226,6 @@ func TestRenderWorkerConfigQuotaBudgets(t *testing.T) {
 		"weekly_cost_usd = 10",
 		"account_key = \"acct-1\"",
 		"stale_after_secs = 21600",
-		"on_stale = \"deny\"",
 		"min_refresh_interval_secs = 30",
 	}
 	for _, line := range expectedLines {

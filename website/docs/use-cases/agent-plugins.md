@@ -1,6 +1,6 @@
 # Agent Plugins
 
-OpenCode has a rich plugin ecosystem with 60+ community plugins. kubeadp's `spec.plugins` field makes it easy to declaratively load plugins for your Agents — no manual JSON editing required. The controller creates a **plugin-init** init container that runs `npm install` to download plugins into a shared volume; the executor container loads them from `/plugins/node_modules/` without needing npm.
+OpenCode has a rich plugin ecosystem with 60+ community plugins. kubeadp's `spec.plugins` field makes it easy to declaratively load plugins for your Agents — no manual JSON editing required. The controller creates a **plugin-init** init container that runs `npm install` to download plugins into a shared volume; the agent container loads them from `/plugins/node_modules/` without needing npm.
 
 This guide walks through two real-world plugins: a **server plugin** for security guardrails and a **TUI plugin** for interactive session enhancements.
 
@@ -30,8 +30,11 @@ kind: Agent
 metadata:
   name: safe-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
 
   plugins:
     - name: "cc-safety-net"
@@ -76,7 +79,7 @@ spec:
 
 [plugin-gentleman](https://github.com/IrrealV/plugin-gentleman) is a TUI plugin that provides an animated ASCII mascot during busy states for interactive sessions.
 
-TUI plugins are loaded when users interact with the Agent via an interactive session (`kubeadp-cli agent attach`, which opens a shell in the agent's server pod, or the web terminal) — they have no effect on headless worker operation.
+TUI plugins are loaded when users interact with the Agent via an interactive session (`kubeadp-cli agent attach`, which opens a shell in the agent pod, or the web terminal) — they have no effect on headless Jobs.
 
 ### Agent Configuration
 
@@ -86,8 +89,11 @@ kind: Agent
 metadata:
   name: interactive-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
 
   plugins:
     - name: "plugin-gentleman"
@@ -116,8 +122,11 @@ kind: Agent
 metadata:
   name: production-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
 
   plugins:
     # Server plugins — always running in opencode serve
@@ -151,7 +160,6 @@ metadata:
   name: secure-base
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   plugins:
     - name: "cc-safety-net"
 ---
@@ -162,10 +170,12 @@ metadata:
 spec:
   templateRef:
     name: secure-base
-  workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   # Inherits cc-safety-net from template
-  # Can add more plugins (but replaces template list if specified)
+  # Can add more plugins (named lists are combined, the Agent's entry wins)
 ```
 
 ## Verifying Plugins Work
@@ -182,7 +192,9 @@ metadata:
 spec:
   agentRef:
     name: safe-agent
-  prompt: "Run git reset --hard in the workspace"
+  project: web-app
+  model: opencode/big-pickle
+  description: "Run git reset --hard in the workspace"
 ```
 
 If `cc-safety-net` is working, the agent will report the command was blocked:

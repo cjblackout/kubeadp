@@ -100,6 +100,34 @@ type Provider struct {
 	oauth    *oauth2.Config
 	lastTry  time.Time
 	endSess  string
+	jwksURL  string // signing-key endpoint, recorded during discovery
+	inflight *discoveryFlight
+
+	// availMu guards avail/availAt (the reported state of the provider, from the
+	// server's own last probe) and probe (a reachability probe that is currently
+	// in flight, shared by every caller that arrives while it runs).
+	availMu sync.Mutex
+	avail   bool
+	availAt time.Time
+	probe   *probeFlight
+}
+
+// discoveryFlight carries the outcome of a discovery that is currently in
+// progress. A discovery makes an HTTP call that can run for the whole client
+// timeout, so it is shared by the callers that arrive while it is in flight
+// (one discovery at a time) instead of each of them issuing their own.
+type discoveryFlight struct {
+	done chan struct{}
+	err  error
+}
+
+// probeFlight is a provider reachability probe that is in progress. It is shared
+// by every caller that arrives while it runs (one probe at a time), so a burst of
+// sign-in-page checks issues at most one request to the provider per cache window.
+type probeFlight struct {
+	done    chan struct{}
+	avail   bool
+	availAt time.Time
 }
 
 // New validates the configuration. Discovery is lazy and retried, so a
@@ -170,16 +198,172 @@ func (p *Provider) ctx(ctx context.Context) context.Context {
 }
 
 // ensure performs discovery once it succeeds; failures are retried at most every 5 seconds.
+// Discovery makes an HTTP call that can run for the whole client timeout, so it is performed
+// outside the provider lock. One discovery is in flight at a time: callers that arrive during it
+// wait for the shared result instead of issuing their own, and they bail as soon as their own
+// context is done, so they never queue behind a slow provider longer than their context allows.
+// The discovery itself runs in its own goroutine on a context that is independent of every
+// caller: when the caller that started it goes away (a browser closes), the shared discovery
+// keeps running for the logins that are still waiting, and the next 5-second retry window is
+// only spent on a discovery that genuinely failed or was still in progress.
 func (p *Provider) ensure(ctx context.Context) error {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.provider != nil {
+		p.mu.Unlock()
 		return nil
 	}
-	if time.Since(p.lastTry) < 5*time.Second && !p.lastTry.IsZero() {
+	if fl := p.inflight; fl != nil {
+		p.mu.Unlock()
+		return p.waitForFlight(ctx, fl)
+	}
+	if !p.lastTry.IsZero() && time.Since(p.lastTry) < 5*time.Second {
+		p.mu.Unlock()
 		return errors.New("oidc: issuer discovery failed recently")
 	}
 	p.lastTry = time.Now()
+	fl := &discoveryFlight{done: make(chan struct{})}
+	p.inflight = fl
+	p.mu.Unlock()
+
+	// The discovery must outlive its caller: WithoutCancel keeps the HTTP call
+	// running when the caller's context is cancelled. The call is still bounded
+	// (the HTTP client has a 15 s timeout), so no caller can ever block it for
+	// more than that.
+	go p.discover(context.WithoutCancel(ctx), fl)
+	return p.waitForFlight(ctx, fl)
+}
+
+// probeAvailability reports whether the identity provider is reachable, from the
+// server's own last probe. The result is cached for availabilityCache, and one
+// probe is shared by every caller that arrives while it runs, so a burst of
+// sign-in-page checks (even anonymous ones) issues at most one request to the
+// provider per cache window. The probe makes a real, bounded request to the
+// discovery document: it does not rely on the one-time discovery, so a provider
+// that was reached once but has since gone down is reported as unavailable. It
+// must never replace a loaded provider.
+func (p *Provider) probeAvailability(ctx context.Context) (bool, time.Time) {
+	p.availMu.Lock()
+	if !p.availAt.IsZero() && time.Since(p.availAt) < availabilityCache {
+		available, at := p.avail, p.availAt
+		p.availMu.Unlock()
+		return available, at
+	}
+	if fl := p.probe; fl != nil {
+		p.availMu.Unlock()
+		return p.waitProbe(ctx, fl)
+	}
+	fl := &probeFlight{done: make(chan struct{})}
+	p.probe = fl
+	p.availMu.Unlock()
+
+	// The probe runs on a context independent of the caller: a caller that goes
+	// away (a browser closes the connection) must not kill the probe or record a
+	// false outage for everyone. The request itself is bounded to
+	// refreshProviderTimeout.
+	go func() {
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshProviderTimeout)
+		defer cancel()
+		p.runProbe(pctx, fl)
+	}()
+	return p.waitProbe(ctx, fl)
+}
+
+// runProbe performs the reachability request and records its result. It is the
+// only code path that records the reported provider state, so a cancelled caller
+// can never record an outage (it only waits, and the probe keeps running).
+func (p *Provider) runProbe(ctx context.Context, fl *probeFlight) {
+	ok := p.pingDiscovery(ctx)
+	now := time.Now()
+	fl.avail, fl.availAt = ok, now
+	p.availMu.Lock()
+	// Only the most recent probe is recorded; an older, slower one cannot
+	// overwrite a newer result.
+	if now.After(p.availAt) {
+		p.avail, p.availAt = ok, now
+	}
+	if p.probe == fl {
+		p.probe = nil
+	}
+	p.availMu.Unlock()
+	close(fl.done)
+}
+
+// waitProbe blocks until the in-flight probe finishes or the caller's context is
+// done. A caller that goes away does not affect the probe (it keeps running) and
+// is answered with the last known state instead of blocking.
+func (p *Provider) waitProbe(ctx context.Context, fl *probeFlight) (bool, time.Time) {
+	select {
+	case <-fl.done:
+		return fl.avail, fl.availAt
+	case <-ctx.Done():
+		p.availMu.Lock()
+		defer p.availMu.Unlock()
+		return p.avail, p.availAt
+	}
+}
+
+// discoveryURL is where the discovery document is fetched from: DiscoveryURL when
+// set, else the well-known path below the issuer. It mirrors loadProvider.
+func (p *Provider) discoveryURL() string {
+	if p.cfg.DiscoveryURL != "" {
+		return p.cfg.DiscoveryURL
+	}
+	return strings.TrimRight(p.cfg.Issuer, "/") + "/.well-known/openid-configuration"
+}
+
+// pingDiscovery makes one bounded GET of the discovery document and reports
+// whether it succeeded. It is a reachability check only: it never replaces or
+// touches the loaded provider, verifier or oauth config.
+func (p *Provider) pingDiscovery(ctx context.Context) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.discoveryURL(), nil)
+	if err != nil {
+		return false
+	}
+	resp, err := p.http.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// waitForFlight blocks until the in-flight discovery finishes or the caller's
+// context is done, whichever comes first. It never holds the provider lock.
+func (p *Provider) waitForFlight(ctx context.Context, fl *discoveryFlight) error {
+	select {
+	case <-fl.done:
+		return fl.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// discover performs the discovery HTTP call (outside the lock) and publishes the result under the
+// lock, then signals the flight. It is the only code path that sets the provider, verifier, oauth
+// config and end-session URL, so all readers observe them consistently.
+func (p *Provider) discover(ctx context.Context, fl *discoveryFlight) {
+	prov, verifier, oauth, endSess, jwksURL, err := p.loadProvider(ctx)
+	if err != nil {
+		fl.err = err
+	}
+	p.mu.Lock()
+	if p.inflight == fl {
+		p.inflight = nil
+	}
+	if err == nil {
+		p.provider = prov
+		p.verifier = verifier
+		p.oauth = oauth
+		p.endSess = endSess
+		p.jwksURL = jwksURL
+	}
+	p.mu.Unlock()
+	close(fl.done)
+}
+
+// loadProvider fetches the discovery document and builds the provider, verifier and oauth config.
+// It also returns the signing-key endpoint (jwks_uri), which go-oidc keeps unexported.
+func (p *Provider) loadProvider(ctx context.Context) (*gooidc.Provider, *gooidc.IDTokenVerifier, *oauth2.Config, string, string, error) {
 	var prov *gooidc.Provider
 	var err error
 	if p.cfg.DiscoveryURL != "" {
@@ -188,10 +372,11 @@ func (p *Provider) ensure(ctx context.Context) error {
 		prov, err = gooidc.NewProvider(p.ctx(ctx), p.cfg.Issuer)
 	}
 	if err != nil {
-		return fmt.Errorf("oidc: discovery: %w", err)
+		return nil, nil, nil, "", "", fmt.Errorf("oidc: discovery: %w", err)
 	}
 	var meta struct {
 		EndSession string `json:"end_session_endpoint"`
+		JWKS       string `json:"jwks_uri"`
 	}
 	_ = prov.Claims(&meta)
 	scopes := []string{gooidc.ScopeOpenID}
@@ -200,10 +385,8 @@ func (p *Provider) ensure(ctx context.Context) error {
 			scopes = append(scopes, s)
 		}
 	}
-	p.provider = prov
-	p.endSess = meta.EndSession
 	// The audience is checked in checkAudience (client id or an extra audience).
-	p.verifier = prov.Verifier(&gooidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}})
+	verifier := prov.Verifier(&gooidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}})
 	// The client authentication style is fixed: auto-detection retries a failed code exchange with the
 	// other style, and a provider that consumed the single-use code on the first attempt then answers
 	// "Code not valid", hiding the real error (for example a refused offline_access).
@@ -212,14 +395,14 @@ func (p *Provider) ensure(ctx context.Context) error {
 	if p.cfg.ClientSecret != "" {
 		ep.AuthStyle = oauth2.AuthStyleInHeader
 	}
-	p.oauth = &oauth2.Config{
+	oauth := &oauth2.Config{
 		ClientID:     p.cfg.ClientID,
 		ClientSecret: p.cfg.ClientSecret,
 		Endpoint:     ep,
 		RedirectURL:  p.cfg.RedirectURL,
 		Scopes:       scopes,
 	}
-	return nil
+	return prov, verifier, oauth, meta.EndSession, meta.JWKS, nil
 }
 
 // Handles reports whether a bearer token claims to be issued by this

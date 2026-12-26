@@ -6,7 +6,7 @@ description: Step-by-step guide to configure a production-ready AI agent on Kube
 
 # Setting Up an Agent
 
-This guide walks you through configuring a fully functional Agent — from choosing your AI model to enabling persistence, skills, and context. By the end, you'll have a production-ready Agent running on Kubernetes.
+This guide walks you through configuring a fully functional Agent — from choosing your AI model to enabling persistence and project context. By the end, you'll have a production-ready Agent running on Kubernetes.
 
 :::tip Prerequisites
 Make sure kubeadp is installed on your cluster. See [Getting Started](getting-started.md) for installation instructions.
@@ -17,9 +17,9 @@ Make sure kubeadp is installed on your cluster. See [Getting Started](getting-st
 An Agent in kubeadp is a persistent, running AI service on Kubernetes. Configuring one involves:
 
 1. **Model & Provider** — Which AI model powers the agent (most important)
-2. **Images** — The runtime environment (init container + executor)
+2. **Image** — The runtime environment (`spec.kubeadpImage`)
 3. **Workspace** — Where the agent works
-4. **Features** — Persistence, standby, skills, context, and more
+4. **Features** — Persistence, standby, and more
 
 ## Step 1: Configure the AI Model
 
@@ -33,8 +33,11 @@ kind: Agent
 metadata:
   name: my-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
@@ -82,8 +85,11 @@ kind: Agent
 metadata:
   name: my-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
@@ -117,53 +123,35 @@ For full configuration reference, see the [OpenCode Config documentation](https:
 
 ## Step 2: Choose Your Images
 
-kubeadp uses a **single-server pattern**:
-
-| Container | Field | Role |
-|-----------|-------|------|
-| **Server Container** | `executorImage` (default: `kubeadpImage`) | Runs `kubeadp-agent worker`. Defaults to the `kubeadp-agent` image, which bundles the `kubeadp-agent` binary, `kubeadp-cli` and the `opencode` CLI under `/usr/local/bin`. |
-| **Kubeadp Init Container** | `kubeadpImage` (only when explicit `executorImage`) | Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume so a custom executor image can run the worker. |
-
-:::info How the single-server pattern works
-By default the Agent Deployment runs the `kubeadp-agent` image directly: no init container is needed because that image already contains the `kubeadp-agent` binary and the `opencode` CLI. When you set an explicit `executorImage` (your own development environment), a `kubeadp-init` container copies the three binaries to `/tools` and the worker runs from `/tools/kubeadp-agent`.
-:::
+Every Agent runs one image, `spec.kubeadpImage`. Its server container runs `kubeadp-agent` directly from that image; no init container copies binaries. To add your own tools, build an image `FROM` the `kubeadp-agent` image and set it as `spec.kubeadpImage`.
 
 ### Available Images
 
-| Image | Type | Description |
-|-------|------|-------------|
-| `kubeadp-agent` | Server | Runs `kubeadp-agent worker`; bundles `kubeadp-agent`, `kubeadp-cli`, `opencode` (see `docker/kubeadp-agent/`) |
-| `devbox` | Worker (Executor) | Universal development environment with Go, Node.js, Python, kubectl, helm |
-| `echo` | Testing | Minimal Alpine image for E2E testing |
+| Image | Description |
+|-------|-------------|
+| `kubeadp-agent` | Runs every Agent; contains `kubeadp-agent`, `kubeadp-cli` and the engines (see `docker/kubeadp-agent/`) |
+| `echo` | Minimal Alpine image for E2E testing |
 
 ### Default Images
 
-Default server and executor images are configured cluster-wide in the Helm chart (`agent.image` and `agent.executorImage` in `charts/kubeadp/values.yaml`):
-
-- **Server (`agent.image`)**: `ghcr.io/cjblackout/kubeadp-agent` pinned by `agent.image.digest` in each release (set `agent.image.digest=""` to select by `agent.image.tag` instead; `digest` wins when both are set).
-- **Devbox executor (`agent.executorImage`)**: `ghcr.io/cjblackout/kubeadp-devbox:latest` (overridable via `agent.executorImage.repository`, `digest`, or `tag`).
-
-For most users, the chart defaults work out of the box — images are managed at the cluster level in Helm values rather than in the dashboard UI. Explicit `Agent.spec.kubeadpImage` / `Agent.spec.executorImage` fields still override the chart defaults for API compatibility.
+The default image is set for the whole cluster in the Helm chart (`agent.image` in `charts/kubeadp/values.yaml`): `ghcr.io/cjblackout/kubeadp-agent`, pinned by `agent.image.digest` in each release. Set `agent.image.digest=""` to select it by `agent.image.tag` instead; the digest wins when both are set. `Agent.spec.kubeadpImage` overrides the default for one Agent.
 
 ### Image Resolution
 
-When configuring an Agent, the controller resolves images as follows:
+| `kubeadpImage` on the Agent or its template | Image of the server container |
+|--------------|------------------|
+| Set | That image |
+| Not set | The cluster default (`agent.image` of the Helm chart) |
 
-| Configuration | Server Container | Init Container |
-|--------------|------------------|----------------|
-| Only `kubeadpImage` set | `kubeadpImage` (runs `kubeadp-agent worker`) | None |
-| Explicit `executorImage` set | `executorImage` (runs `/tools/kubeadp-agent worker`) | `kubeadpImage` (copies binaries to `/tools`) |
-| Neither set | Default kubeadp-agent image | None |
+### How Jobs Reach the Agent
 
-### Deprecated Fields
-
-`agentImage` and `attachImage` are deprecated and **ignored**: Job Pods that reference an Agent run `kubeadp job-submit` from the kubeadp system image and submit a job to the Agent's kubeadp-agent worker. The fields are still accepted for compatibility.
+The operator submits a Job directly to the Agent's `kubeadp-agent` daemon over its HTTP API.
 
 ### System Containers and Extra Environment Variables
 
 The `podSpec` field supports adding system container overrides and extra environment variables. This is useful for:
 
-- **OpenShift SCC compatibility**: Override `HOME` for `git-init` containers that need a writable home directory
+- **OpenShift SCC compatibility**: Override `HOME` for the `repo-sync` containers that need a writable home directory
 - **Private npm registries**: Inject authentication tokens into all containers
 - **Corporate CA bundles**: Mount certificates into specific init containers
 
@@ -177,10 +165,6 @@ spec:
 
     # Per-container-type overrides for system containers
     systemContainers:
-      gitInit:
-        extraEnv:
-          - name: HOME
-            value: /tmp
       repoSync:
         extraEnv:
           - name: HOME
@@ -192,20 +176,18 @@ spec:
 ```
 
 The `systemContainers` field has keys for each container type:
-- `openCodeInit` — Copies the `kubeadp-agent`, `kubeadp-cli` and `opencode` binaries to `/tools`
 - `contextInit` — Copies ConfigMap content into the workspace
-- `gitInit` — Clones Git repositories (all `git-init-*` containers)
-- `repoSync` — The repo-sync init container and sidecar (clone and periodic sync of Git contexts)
+- `repoSync` — The repo-sync init container and sidecar (clone and periodic sync of a Project's Git contexts)
 - `pluginInit` — Installs OpenCode plugins via npm
 
 See [Pod Configuration](features/pod-configuration.md) for detailed examples.
 
-### Custom Executor Images
+### Custom Agent Images
 
-The default `devbox` image includes Go, Node.js, and Python. If your project needs a different runtime (Rust, Java, Ruby, etc.), build a custom executor image:
+The default `kubeadp-agent` image includes Go, Node.js, and Python. If your project needs a different runtime (Rust, Java, Ruby, etc.), build a custom agent image:
 
 ```dockerfile
-FROM ghcr.io/cjblackout/kubeadp-devbox:latest
+FROM ghcr.io/cjblackout/kubeadp-agent:latest
 
 # Add your language runtime
 RUN apt-get update && apt-get install -y \
@@ -219,7 +201,7 @@ Then reference it in your Agent:
 
 ```yaml
 spec:
-  executorImage: your-registry.example.com/custom-devbox:v1.0
+  kubeadpImage: your-registry.example.com/custom-kubeadp-agent:v1.0
 ```
 
 ### Building Agent Images
@@ -227,18 +209,15 @@ spec:
 For local development (Kind clusters):
 
 ```bash
-# Build executor containers
-make agent-build AGENT=devbox
-
-# Customize registry and version
-make agent-build AGENT=devbox IMG_REGISTRY=docker.io IMG_ORG=myorg VERSION=v1.0.0
+# Build context: the repository root
+docker build -f docker/kubeadp-agent/Dockerfile -t ghcr.io/cjblackout/kubeadp-agent:dev .
 ```
 
 For remote/production clusters (OpenShift, EKS, GKE, etc.):
 
 ```bash
 # Multi-arch build and push
-make agent-buildx AGENT=devbox
+docker buildx build --platform linux/amd64,linux/arm64 --push -f docker/kubeadp-agent/Dockerfile -t registry.example.com/my-org/kubeadp-agent:v1.0.0 .
 ```
 
 For detailed guidance on building custom agent images, see the [Agent Developer Guide](https://github.com/cjblackout/kubeadp/tree/main/agents).
@@ -252,13 +231,44 @@ spec:
   workspaceDir: /workspace
 ```
 
-**Relationship with Context:** When you add [Git contexts](#context), they are cloned into subdirectories of `workspaceDir`. For example, a Git context with `mountPath: my-repo` will be available at `/workspace/my-repo`.
+**Relationship with Projects:** The repositories of the Projects attached to the Agent are cloned and kept current under `<workspaceDir>/projects/`, one directory per repository.
 
 **Relationship with Persistence:** If you enable [workspace persistence](#persistence), the `workspaceDir` is backed by a PersistentVolumeClaim. Files in this directory survive pod restarts.
 
 ## Step 4: Enable Agent Features
 
 With model, images, and workspace configured, your Agent is ready to run. The following features are optional but highly recommended for production use.
+
+### Per-Agent ServiceAccount
+
+The operator always creates and owns a dedicated ServiceAccount `kubeadp-agent-<name>` for your Agent and runs the Agent's server pod with it (token automount disabled). You do not set a ServiceAccount anywhere in the Agent spec. To grant the Agent extra rights — for example reading a Secret — bind a Role to that account:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: my-agent-extra
+  namespace: default
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["my-credentials"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: my-agent-extra
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: my-agent-extra
+subjects:
+  - kind: ServiceAccount
+    name: kubeadp-agent-my-agent
+    namespace: default
+```
 
 ### Persistence
 
@@ -313,7 +323,7 @@ See [Persistence & Lifecycle — Suspend/Resume](features/persistence.md#suspend
 
 ### Context
 
-Contexts provide knowledge to the agent — codebases, documentation, configuration. kubeadp supports multiple context types:
+Contexts provide knowledge to the agent — codebases, documentation, configuration. They are declared on a Project (available to every run of an attached Agent) or on a run (Job, Cron Job or Agent Session). kubeadp supports multiple context types:
 
 ```yaml
 spec:
@@ -325,9 +335,9 @@ spec:
       git:
         repository: https://github.com/your-org/your-repo.git
         ref: main
-      mountPath: code/         # Available at /workspace/code/
+      mountPath: code/         # Relative to the run's worktree
 
-    # Inline text context (written to .kubeadp/context.md)
+    # Inline text context (without a mountPath it is added to the run's prompt)
     - name: coding-standards
       description: "Team coding guidelines"
       type: Text
@@ -366,7 +376,7 @@ See [Flexible Context System](features/context-system.md) for all context types 
 
 ### Skills
 
-Skills are reusable AI capabilities defined as `SKILL.md` files. They teach the agent *how to do things* (as opposed to contexts, which tell the agent *what it knows*).
+Skills are reusable AI capabilities defined as `SKILL.md` files. They teach the agent *how to do things* (as opposed to contexts, which tell the agent *what it knows*). They are declared on a Project or on a run (Job, Cron Job or Agent Session).
 
 ```yaml
 spec:
@@ -381,7 +391,7 @@ spec:
           - skill-creator
 ```
 
-kubeadp automatically clones the skill repos and injects the paths into the OpenCode config. See [Skills](features/skills.md) for private repos and advanced usage.
+For every run, the worker clones the skill repositories and exposes the skills to the engine. See [Skills](features/skills.md) for private repos and advanced usage.
 
 ### Plugins
 
@@ -398,6 +408,24 @@ spec:
 
 The controller installs plugins to `/plugins/node_modules/` and merges `file://` paths into the OpenCode `plugin` array. Plugin credentials are provided via `spec.credentials`. See [Plugins](features/plugins.md) for options, templates, and field reference.
 
+### MCP Servers
+
+A Project's `spec.mcpServers` declares Model Context Protocol servers as npm packages. The controller installs them with the same plugin-init container and shared `/plugins` volume as plugins, and the worker starts each server with `node` and wires it into every engine's MCP configuration — one declaration serves opencode, claude-code and antigravity:
+
+```yaml
+spec:
+  mcpServers:
+    - name: filesystem
+      package: "@modelcontextprotocol/server-filesystem"
+      args: ["/workspace"]
+    - name: github
+      package: "@modelcontextprotocol/server-github"
+      env:
+        GITHUB_TOKEN: "github_pat_..."
+```
+
+Prefer a shared HTTP MCP server when one is available: the Agents of the Project then share one running server, and no per-run install or process is needed. Use `spec.mcpServers` for servers that must run next to the Agents of the Project (local files, private network, npm-only distribution). A server whose package is missing or has no resolvable `bin` entry is skipped with a warning, never fatal. Credentials for the server process belong in `spec.credentials` (the server inherits its engine's environment).
+
 ### Concurrency & Quota
 
 Control how many Jobs can run simultaneously and limit job creation rate:
@@ -411,6 +439,10 @@ spec:
 ```
 
 See [Concurrency & Quota](features/concurrency-quota.md) for details.
+
+### Memory
+
+The agent container requests 1 Gi and is limited to 4 Gi by default, sized for the default parallelism of three jobs (an idle worker takes ~660 MiB, every parallel engine run adds ~500 MiB). Override per Agent with `podSpec.resources`. When the kernel kills the server container for exceeding its limit, the Agent shows it: the ServerHealthy condition turns False with the reason `OOM Killed` while the container is down, every kill is recorded on the Agent (status `worker.oomKillCount` and `lastOOMKillAt`, shown on the Agent page) and a warning event is emitted.
 
 ## Complete Example
 
@@ -432,6 +464,11 @@ metadata:
   name: team-agent
   namespace: my-team
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+
   # Profile: human-readable description (informational only)
   profile: "Full-stack development agent for the platform team"
 
@@ -447,13 +484,11 @@ spec:
       secretRef:
         name: ai-credentials
 
-  # Step 2: Images (optional — defaults work for most cases)
-  # kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.4
-  # executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  # Step 2: Image (optional — the cluster default works for most cases)
+  # kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
 
   # Step 3: Workspace
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
 
   # Step 4: Features
   persistence:
@@ -467,25 +502,8 @@ spec:
 
   maxConcurrentJobs: 3
 
-  contexts:
-    - name: platform-repo
-      description: "Platform service codebase"
-      type: Git
-      git:
-        repository: https://github.com/your-org/platform.git
-        ref: main
-        sync:
-          enabled: true
-          interval: "5m"
-          policy: HotReload
-      mountPath: platform/
-
-  skills:
-    - name: team-skills
-      git:
-        repository: https://github.com/your-org/ai-skills.git
-        ref: main
-        path: skills/
+  # Contexts, skills, MCP servers, instructions and grants belong to a Project
+  # (or to a single Job / Cron Job / Agent Session) — see features/projects.md
 ```
 
 ## Using AgentTemplate for Team Sharing
@@ -499,9 +517,8 @@ metadata:
   name: team-base
   namespace: my-team
 spec:
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
@@ -519,15 +536,12 @@ metadata:
 spec:
   templateRef:
     name: team-base
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "Frontend development specialist"
   # Override or extend template settings
-  contexts:
-    - name: frontend-repo
-      type: Git
-      git:
-        repository: https://github.com/your-org/frontend.git
-        ref: main
-      mountPath: frontend/
   persistence:
     sessions:
       size: "1Gi"
@@ -535,7 +549,7 @@ spec:
     idleTimeout: "1h"
 ```
 
-Agent fields override template fields for scalars. For lists (contexts, credentials), the Agent **replaces** the template list entirely.
+Agent fields override template fields for scalars. Lists with named entries (credentials, plugins, extra ports, image pull secrets) are combined, and the entry of the Agent wins on the same name.
 
 See [Agent Templates](features/agent-templates.md) for merge behavior details.
 
@@ -552,11 +566,13 @@ metadata:
 spec:
   agentRef:
     name: team-agent
+  project: web-app
+  model: opencode/big-pickle
   description: "Fix the login timeout bug in src/auth/handler.go"
 EOF
 
 # Watch progress
-kubectl get job -n my-team -w
+kubectl get job.kubeadp.io -n my-team -w
 ```
 
 ## Further Reading: Repo-as-Agent Pattern

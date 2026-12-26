@@ -1,19 +1,24 @@
 import React from 'react';
 import { getJobStatusStyle } from '../utils/jobStatus';
 
+/** The state whose colours a state outside the job lifecycle takes. */
+const TONES = { ok: 'completed', warn: 'queued', error: 'failed', neutral: 'stopped' } as const;
+
 interface StatusBadgeProps {
   phase: string;
+  tone?: keyof typeof TONES;
 }
 
-function StatusBadge({ phase }: StatusBadgeProps) {
+/** The one display of a state in lists and page headings. */
+function StatusBadge({ phase, tone }: StatusBadgeProps) {
   const lowerPhase = phase.toLowerCase();
 
-  const style = getJobStatusStyle(phase);
-  const isActive = lowerPhase === 'running' || lowerPhase === 'queued';
+  const style = getJobStatusStyle(tone ? TONES[tone] : phase);
+  const isActive = lowerPhase === 'running' || lowerPhase === 'queued' || lowerPhase === 'compacting';
 
   return (
     <span
-      className={`inline-flex items-center text-xs font-medium ${style.text}`}
+      className={`inline-flex items-center whitespace-nowrap text-xs font-medium ${style.text}`}
     >
       {isActive ? (
         <span className="relative mr-1.5 flex h-1.5 w-1.5">

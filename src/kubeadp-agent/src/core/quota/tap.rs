@@ -171,17 +171,28 @@ impl Read for ChannelReader {
     }
 }
 
+/// The proxy for one upstream URL: the scheme-specific proxy variable
+/// (`HTTPS_PROXY` for `https://`, `HTTP_PROXY` for `http://`), falling back to
+/// `ALL_PROXY`, honouring `NO_PROXY` (with the cluster defaults the crate
+/// always appends elsewhere) for the upstream host.
 #[cfg(feature = "cli")]
-fn build_ureq_agent() -> ureq::Agent {
+fn proxy_for_upstream(target_url: &str) -> Option<ureq::Proxy> {
+    let scheme = target_url.split_once("://")?.0.to_ascii_lowercase();
+    let vars = match scheme.as_str() {
+        "https" => ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"],
+        _ => ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"],
+    };
+    let proxy_url = vars
+        .iter()
+        .find_map(|v| std::env::var(v).ok().filter(|s| !s.trim().is_empty()));
+    crate::core::proxy::ureq_proxy_for_url(proxy_url.as_deref(), target_url)
+}
+
+#[cfg(feature = "cli")]
+fn build_ureq_agent(target_url: &str) -> ureq::Agent {
     let mut builder = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10));
-    if let Ok(proxy_url) = std::env::var("HTTPS_PROXY")
-        .or_else(|_| std::env::var("https_proxy"))
-        .or_else(|_| std::env::var("HTTP_PROXY"))
-        .or_else(|_| std::env::var("http_proxy"))
-    {
-        if let Ok(proxy) = ureq::Proxy::new(&proxy_url) {
-            builder = builder.proxy(proxy);
-        }
+    if let Some(proxy) = proxy_for_upstream(target_url) {
+        builder = builder.proxy(proxy);
     }
     builder.build()
 }
@@ -237,7 +248,7 @@ async fn proxy_inner(state: TapState, provider_id: String, rest: String, req: Re
     });
 
     let upstream_res = tokio::task::spawn_blocking(move || {
-        let agent = build_ureq_agent();
+        let agent = build_ureq_agent(&target_url);
         let mut ureq_req = agent.request(&method, &target_url);
         for (k, v) in &req_headers {
             ureq_req = ureq_req.set(k, v);
@@ -290,7 +301,14 @@ async fn proxy_inner(state: TapState, provider_id: String, rest: String, req: Re
             now,
         );
         if let Ok(conn) = open_state_db(&state.state_root) {
-            let _ = upsert_snapshot(&conn, &snap, now.timestamp());
+            if let Err(e) = upsert_snapshot(&conn, &snap, now.timestamp()) {
+                tracing::warn!(
+                    component = "quota",
+                    error = %e,
+                    action = "degraded",
+                    "failed to persist quota snapshot"
+                );
+            }
         }
     }
 
@@ -342,14 +360,24 @@ pub async fn spawn_tap(state: TapState) -> Option<u16> {
     let listener = match TcpListener::bind(addr).await {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("quota tap: failed to bind loopback listener: {e}");
+            tracing::error!(
+                component = "quota",
+                error = %e,
+                action = "degraded",
+                "quota tap failed to bind loopback listener"
+            );
             return None;
         }
     };
     let port = match listener.local_addr() {
         Ok(a) => a.port(),
         Err(e) => {
-            eprintln!("quota tap: failed to read local_addr: {e}");
+            tracing::error!(
+                component = "quota",
+                error = %e,
+                action = "degraded",
+                "quota tap failed to read local_addr"
+            );
             return None;
         }
     };
@@ -358,7 +386,12 @@ pub async fn spawn_tap(state: TapState) -> Option<u16> {
     let app = tap_router(state);
     tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {
-            eprintln!("quota tap: server exited: {e}");
+            tracing::error!(
+                component = "quota",
+                error = %e,
+                action = "degraded",
+                "quota tap server exited"
+            );
         }
     });
     Some(port)
@@ -402,6 +435,59 @@ pub async fn spawn_opencode_tap_if_enabled(config: &crate::core::config::Config)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn proxy_for_upstream_honours_scheme_and_no_proxy() {
+        let _guard = crate::test_env_lock();
+        for v in [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+        ] {
+            std::env::remove_var(v);
+        }
+
+        // Both proxies set: in-cluster hosts are bypassed by the cluster
+        // defaults, external hosts use the scheme-specific proxy.
+        std::env::set_var("HTTPS_PROXY", "http://egress:3128");
+        std::env::set_var("HTTP_PROXY", "http://egress:3128");
+        assert!(
+            proxy_for_upstream("http://litellm.ns.svc:4000/v1/chat").is_none(),
+            "in-cluster .svc host must not be proxied"
+        );
+        assert!(proxy_for_upstream("https://api.openai.com/v1/models").is_some());
+        assert!(proxy_for_upstream("http://api.example.com/v1/models").is_some());
+
+        // Only the https proxy set: it must not apply to plain http upstreams.
+        std::env::remove_var("HTTP_PROXY");
+        assert!(proxy_for_upstream("http://api.example.com/v1/models").is_none());
+
+        // An explicit NO_PROXY entry bypasses the proxy for its domain tree.
+        std::env::remove_var("HTTPS_PROXY");
+        std::env::set_var("HTTP_PROXY", "http://egress:3128");
+        std::env::set_var("NO_PROXY", "internal.corp");
+        assert!(proxy_for_upstream("http://a.internal.corp/v1").is_none());
+        assert!(proxy_for_upstream("http://external.example.com/v1").is_some());
+
+        for v in [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+        ] {
+            std::env::remove_var(v);
+        }
+    }
 
     #[test]
     fn rewrite_opencode_base_urls_golden() {

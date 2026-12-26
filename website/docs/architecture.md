@@ -8,7 +8,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. By leverag
 
 - Use Kubernetes CRDs to define Job and Agent resources
 - Use Controller pattern to manage resource lifecycle
-- Agents run as persistent Deployments; Jobs execute via lightweight attach Pods or ephemeral template Pods
+- Agents run as persistent Deployments; Jobs run on the worker of their Agent (submitted by the operator)
 - Seamless integration with Kubernetes ecosystem
 
 ### Key Advantages
@@ -46,10 +46,8 @@ graph TB
         end
 
         subgraph DP["Data Plane"]
-            Agent["Agent Deployment<br/><i>kubeadp-agent worker (persistent)</i>"]
+            Agent["Agent Deployment<br/><i>kubeadp-agent run (persistent)</i>"]
             AgentSvc["Agent Service<br/><i>ClusterIP</i>"]
-            JobPod1["Job Pod (agentRef)<br/><i>kubeadp job-submit</i>"]
-            JobPod2["Job Pod (templateRef)<br/><i>opencode run (standalone)</i>"]
         end
 
         subgraph Storage["Storage"]
@@ -64,11 +62,7 @@ graph TB
     Users --> API
     Server --> API
     API --> Controller
-    Controller --> Agent
-    Controller --> AgentSvc
-    Controller --> JobPod1
-    Controller --> JobPod2
-    JobPod1 -- "POST /api/v1/jobs" --> AgentSvc
+    Controller -- "POST /api/v1/jobs" --> AgentSvc
     AgentSvc --> Agent
     API --> etcd
     Agent --> PVC
@@ -79,51 +73,35 @@ graph TB
 
 | Component | Responsibility |
 |-----------|----------------|
-| **Controller** | Watches Job/Agent/CronJob/AgentSession CRs, creates Deployments/Pods/Services/ConfigMaps, binds each Job to its worker job and keeps the two in step |
+| **Controller** | Watches Job/Agent/CronJob/AgentSession CRs, creates Deployments/Services/ConfigMaps, submits each Job to the Agent's worker and binds it to that worker job, keeping the two in step |
 | **Server** | REST API + embedded React UI. Authenticates callers (Kubernetes token or external OIDC), authorizes every route with a SubjectAccessReview, and acts as the caller |
-| **Agent Deployment (role `worker`)** | Persistent `kubeadp-agent worker`: runs the jobs of its Agent, keeps their worktrees and conversations |
-| **Agent Deployment (role `orchestrator`)** | `kubeadp-agent orchestrate`: supervises interactive sessions (`AgentSession`), A2A messaging, optional ttyd and preview ports |
-| **Job Pod (agentRef)** | Lightweight Pod that submits jobs to Agent server via `job-submit` |
-| **Job Pod (templateRef)** | Standalone Pod with full environment, runs independently |
+| **Agent Deployment** | Persistent `kubeadp-agent run`: runs the jobs of its Agent with their worktrees and conversations, supervises its interactive sessions (`AgentSession`), A2A messaging, preview ports (what it hosts: `spec.hosts`) |
 
 ### Server Container Pattern
 
-Agent Deployments run the `kubeadp-agent` image by default (which bundles `kubeadp-agent`, `kubeadp-cli` and the `opencode` CLI), with an optional init container only when a custom `executorImage` is set:
-
-1. **Server Container** (`executorImage` defaults to `kubeadpImage`): Runs `kubeadp-agent worker`; the bundled opencode CLI lives at `/usr/local/bin/opencode`
-2. **Kubeadp Init Container** (`kubeadpImage`, only when `executorImage` is explicitly set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to `/tools` shared volume
-3. **Worker Container** (`executorImage`): Runs `/tools/kubeadp-agent worker` when the init container above is present
+Every Agent runs one image, `spec.kubeadpImage`. Its server container runs `kubeadp-agent` directly from that image; no init container copies binaries. To add your own tools, build an image `FROM` the `kubeadp-agent` image and set it as `spec.kubeadpImage`.
 
 ### Image Resolution
 
 | Field | Container | Default |
 |-------|-----------|---------|
-| `kubeadpImage` | Server Container (default) / Init Container (explicit executor) | `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` |
-| `executorImage` | Worker Container (Server) | `kubeadpImage` (kubeadp-agent image itself) |
-| `agentImage` | Deprecated, ignored | — |
-| `attachImage` | Deprecated, ignored | — |
+| `kubeadpImage` | Server container of the Agent | `agent.image` of the Helm chart |
 
 ### Job Execution Flow
 
 ```mermaid
 flowchart LR
-    Created["Job Created"] --> Check{agentRef or<br/>templateRef?}
-    Check -- attach --> Bind["Bind to existing<br/>worker job"]
-    Check -- agentRef --> Attach["Create Pod<br/>kubeadp job-submit"]
-    Check -- templateRef --> Standalone["Create Pod<br/>opencode run"]
-    Attach --> Started["Worker job started<br/>status.jobId"]
+    Created["Job Created"] --> Submit["Submit to Agent's<br/>worker over HTTP"]
+    Submit --> Started["Worker job started<br/>status.jobId"]
     Started --> Running["Phase: Running"]
-    Bind --> Running
-    Standalone --> Running
     Running --> Done["Phase: Completed / Failed"]
 ```
 
 ### A Job Is One Worker Job
 
-For Jobs that reference an Agent, the Job and the job on the Agent's worker are bound one to one and share one lifecycle:
+Every Job names the Agent it runs on (`spec.agentRef`, required); the Job and the job on that Agent's worker are bound one to one and share one lifecycle:
 
-- **Identity.** The worker assigns the job id; the controller stores it in `status.jobId` (a `kubectl get jobs` column) and mirrors the worker's state (status, engine, model, times, branch, commit, diff, todo, usage, result) into `status.worker`. The id is learned from the `job-submit` pod's log while the job runs, so a Job is bound before it finishes.
-- **Attach.** `spec.attach.jobId` binds a Job to a job that already exists on the worker; nothing is started.
+- **Identity.** The controller submits the job to the worker over HTTP (the Job UID is the idempotency key); the worker assigns the job id, which the controller stores in `status.jobId` (a `kubectl get jobs.kubeadp.io` column). The controller mirrors the worker's state (status, engine, model, times, branch, commit, diff, todo, usage, result) into `status.worker`.
 - **Control.** `spec.actionRequests` carries declarative actions (retry, kill, message, commit, fork, ...). The controller executes each request once, in order, and records the outcome in `status.actions`. The REST API and the UI write the same requests, so `kubectl` and the dashboard behave identically. A fork becomes its own Job when the worker has a job record for it.
 - **Deletion.** A finalizer (`kubeadp.io/worker-job`) kills the worker job if it is running and cleans it up; the annotation `kubeadp.io/retain-worker-job: "true"` keeps it.
 - **Loss.** If the worker no longer knows the job (for example a pod restart without persistence), the Job fails with worker status `lost`. Enable Agent persistence (`sessions` for the job records, `workspace` for worktrees) to keep jobs across restarts.
@@ -132,11 +110,11 @@ See [Job actions](features/job-actions.md) for the full list and the mapping to 
 
 ### Agent Roles and Sessions
 
-`Agent.spec.role` selects the daemon of the Agent's server pod: `worker` (default) or `orchestrator` (immutable). An orchestrator is configured by `spec.orchestrator` (A2A, web terminal, preview ports, instruction ConfigMaps, supervisor options); the controller renders its supervisor configuration into a ConfigMap and manages its Service and repo-sync sidecar. `AgentSession` resources exist on orchestrator Agents only; each declares the session's engine, repository, sandbox and grants. See [Agent roles](features/agent-roles.md).
+`Agent.spec.hosts` selects which workloads the Agent's pod hosts: `jobs`, `sessions`, or both (default: both). Session hosting is configured by `spec.sessions` (A2A, preview ports, instructions, supervisor options). `AgentSession` resources exist on Agents that host `sessions`; each declares the session's project, repository, sandbox and grants, and runs the Agent's engine. See [Agent roles](features/agent-roles.md).
 
 ### Control plane: the operator-daemon contract
 
-The controller talks to every `kubeadp-agent` daemon through one typed Go client (`internal/kubeadp`), shared by the controllers, the API server and the task-submit pods. The control plane is layered: Kubernetes objects hold desired state, the daemon holds live state, and the operator keeps them in agreement.
+The controller talks to every `kubeadp-agent` daemon through one typed Go client (`internal/kubeadp`), shared by the controllers and the API server. The control plane is layered: Kubernetes objects hold desired state, the daemon holds live state, and the operator keeps them in agreement.
 
 **Who writes what:**
 
@@ -166,12 +144,11 @@ Every REST route has a rule in a default-deny table: the Kubernetes resource, ve
 | **Job** | One job on an Agent's worker (primary API) | Stable |
 | **CronJob** | Scheduled/recurring job execution | Stable |
 | **Agent** | Running AI agent instance (Deployment + Service) | Stable |
-| **AgentTemplate** | Reusable blueprint for Agents and ephemeral Jobs | Stable |
-| **Project** | Shared repositories, contexts, skills, plugins, and credentials attached to Agents | Alpha |
-| **Team** | Named record of a group of Agents (display name, A2A policy, defaults, membership status) | Alpha |
-| **AgentSession** | Supervised interactive session on an orchestrator Agent | Alpha |
+| **AgentTemplate** | Reusable base configuration for Agents | Stable |
+| **Project** | Shared repositories, contexts, skills, MCP servers, plugins, instructions, grants and credentials for the runs of attached Agents | Alpha |
+| **Team** | Named record of a group of Agents (display name, A2A policy, membership status) | Alpha |
+| **AgentSession** | Supervised interactive session on an Agent that hosts sessions | Alpha |
 | **KubeadpConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
-| **Registry** | Enterprise agent catalog and marketplace (Alpha) | Alpha |
 
 ### Key Design Decisions
 
@@ -190,30 +167,28 @@ Kubernetes-native approach — use Helm, Kustomize, or other templating tools to
 
 #### 4. Retry Resumes the Same Job
 
-AI jobs are not deterministic functions: a re-run may produce different output and repeat side effects (PRs, file changes). So the platform never retries automatically, and Pods are created with `RestartPolicy: Never`. A retry is an explicit action: the `retry` action request resumes the **same worker job** (its worktree and conversation) with an optional follow-up prompt, and the Job goes back to Running. To run the work again from scratch, create a new Job (for example the UI's Rerun). For workflows that need automatic retries, use [Argo Workflows](https://argoproj.github.io/argo-workflows/) or [Tekton Pipelines](https://tekton.dev/) around Jobs.
+AI jobs are not deterministic functions: a re-run may produce different output and repeat side effects (PRs, file changes). So the platform never retries automatically. A retry is an explicit action: the `retry` action request resumes the **same worker job** (its worktree and conversation) with an optional follow-up prompt, and the Job goes back to Running. To run the work again from scratch, create a new Job (for example the UI's Rerun). For workflows that need automatic retries, use [Argo Workflows](https://argoproj.github.io/argo-workflows/) or [Tekton Pipelines](https://tekton.dev/) around Jobs.
 
 ### Resource Hierarchy
 
 ```
 Job (single job execution)
 ├── JobSpec
-│   ├── description: *string                (syntactic sugar for /workspace/job.md)
+│   ├── description: string                 (the job instruction/prompt)
 │   ├── contexts: []ContextItem             (inline context definitions)
-│   ├── agentRef: *AgentReference           (Agent reference, same namespace)
-│   ├── templateRef: *AgentTemplateReference (AgentTemplate reference, alternative to agentRef)
-│   ├── attach: *JobAttach                 (bind to an existing worker job, needs agentRef; immutable)
+│   ├── agentRef: *AgentReference           (Agent reference, same namespace; required and immutable)
 │   ├── timeout: *metav1.Duration          (max execution duration, excludes queue time)
-│   ├── project, gitRef, model, effort, sandbox, addDirs, plan, printTimeout, proxy,
-│   │   jobset, hindsight, fromWorktree, fromPatch, maxRuntime   (worker job start options)
+│   ├── project, repository, gitRef, model, effort, sandbox, addDirs, plan, printTimeout,
+│   │   hindsight, proxy, fromWorktree, fromPatch, maxRuntime   (worker job start options)
+│   ├── stallPolicy, grants, skills, mcpServers, instructions, compaction,
+│   │   credentials, access                  (run settings for this Job)
 │   └── actionRequests: []JobActionRequest (declarative actions, executed once per id)
 └── JobExecutionStatus
     ├── observedGeneration: int64
     ├── phase: JobPhase
     ├── agentRef: *AgentReference          (resolved Agent reference)
-    ├── templateRef: *AgentTemplateReference (resolved template reference)
-    ├── podName: string
     ├── queuedAt: *metav1.Time             (when the Job first started to wait for its Agent; stable FIFO queue place while waiting, cleared on admission)
-    ├── session: *SessionInfo              (OpenCode session info)
+    ├── session: *SessionInfo              (session info, where resolvable)
     ├── jobId: string                      (the worker job this Job is bound to)
     ├── worker: *WorkerJobStatus           (state mirrored from the worker job)
     ├── actions: []JobAction               (history of executed actionRequests)
@@ -223,44 +198,68 @@ Job (single job execution)
 
 Agent (running AI agent instance — always creates Deployment + Service)
 └── AgentSpec
-    ├── profile: string             (brief human-readable summary)
-    ├── kubeadpImage: string         (kubeadp-agent image; server default + /tools provisioning)
-    ├── agentImage: string           (deprecated, ignored)
-    ├── executorImage: string        (Worker container image; defaults to kubeadpImage)
-    ├── attachImage: string          (deprecated, ignored)
-    ├── workspaceDir: string         (default: "/workspace")
-    ├── command: []string
-    ├── port: int32                  (OpenCode server port, default: 4096)
-    ├── extraPorts: []ExtraPort      (additional Service/Deployment ports for DinD, VS Code, etc.)
-    ├── persistence: *PersistenceConfig  (session/workspace PVCs)
-    ├── suspend: bool                (scale Deployment to 0 replicas)
-    ├── standby: *StandbyConfig      (automatic suspend/resume)
-    ├── contexts: []ContextItem      (inline context definitions)
-    ├── skills: []SkillSource        (external SKILL.md from Git repos)
-    ├── plugins: []PluginSpec        (OpenCode plugins to load)
-    ├── config: *runtime.RawExtension (inline OpenCode config, YAML object)
-    ├── configRef: *OpenCodeConfigSource (OpenCode config from ConfigMap/Secret; mutually exclusive with config)
-    ├── credentials: []Credential
-    ├── caBundle: *CABundleConfig    (custom CA certificates for TLS)
-    ├── proxy: *ProxyConfig          (HTTP/HTTPS proxy settings)
+    ├── templateRef: *TemplateReference (AgentTemplate base, with an optional omit list)
+    ├── teamRef: TeamReference         (Team membership; required, also with a templateRef)
+    ├── profile: string                (brief human-readable summary)
+    ├── engine: *AgentEngine           (opencode, antigravity, claude-code; single source of truth)
+    ├── engineTerms: *EngineTerms      (Antigravity: dataSharing)
+    ├── hosts: []AgentHost             (workloads hosted: jobs and/or sessions; default both)
+    ├── projects: []ProjectReference   (Projects the Agent is attached to; required, MinItems 1, no default)
+    ├── kubeadpImage: string           (image of the Agent; default from the Helm chart)
+    ├── workspaceDir: string           (default: "/workspace")
+    ├── port: int32                    (agent API port, default: 4096)
+    ├── extraPorts: []ExtraPort        (additional Service/Deployment ports for DinD, VS Code, etc.)
+    ├── maxConcurrentJobs: *int32      (limit concurrent Jobs)
+    ├── plugins: []PluginSpec          (OpenCode plugins to load)
+    ├── config: *runtime.RawExtension  (inline engine config, YAML object)
+    ├── configRef: *OpenCodeConfigSource (engine config from ConfigMap/Secret; mutually exclusive with config)
+    ├── credentials: []Credential      (engine sign-in and provider keys)
+    ├── caBundle: *CABundleConfig      (custom CA certificates for TLS)
+    ├── proxy: *ProxyConfig            (HTTP/HTTPS proxy settings)
     ├── imagePullSecrets: []LocalObjectReference  (private registry auth)
     ├── podSpec: *AgentPodSpec
-    ├── serviceAccountName: string
-    ├── maxConcurrentJobs: *int32   (limit concurrent Jobs)
-    ├── quota: *QuotaConfig          (start-rate window and/or provider quota enforcement)
-    ├── engine: *AgentEngine         (opencode, antigravity, claude-code)
-    ├── worker: *WorkerConfig        (worker daemon configuration)
-    ├── role: string                 (worker (default) or orchestrator; immutable)
-    ├── projects: []ProjectReference (shared project configuration; default "default")
-    ├── teamRef: *TeamReference      (Team membership; required unless templateRef is set)
-    ├── teamRef: TeamReference       (team reference for team tokens and A2A)
-    ├── orchestrator: *OrchestratorConfig (orchestrator-only configuration)
-    └── share: *ShareConfig          (shareable terminal link)
+    ├── persistence: *PersistenceConfig  (session/workspace PVCs)
+    ├── suspend: bool                  (scale Deployment to 0 replicas)
+    ├── standby: *StandbyConfig        (automatic suspend/resume)
+    ├── updatePolicy: *UpdatePolicy    (bounds the wait for a rollout)
+    ├── quota: *QuotaConfig            (start-rate window and/or provider quota enforcement)
+    ├── worker: *WorkerConfig          (daemon configuration: stall policy, GC, default effort, hindsight, A2A)
+    ├── compaction: *CompactionConfig  (automatic compaction before a retry)
+    ├── sessions: *OrchestratorConfig  (session hosting: A2A, preview, instructions, supervisor)
+    └── instructions: *OrchestratorInstructions (global instruction file from a ConfigMap)
 
-AgentTemplate (reusable blueprint for Agents and ephemeral Jobs)
+AgentTemplate (a type of Agent; an Agent is an instance of it)
 └── AgentTemplateSpec
     ├── (shares most fields with AgentSpec)
-    └── (except: profile, port, persistence, suspend, standby, share, templateRef)
+    └── (except: profile, port, persistence, suspend, standby, templateRef; adds teamRef/projectRef scope)
+
+Project (namespaced bundle of shared run configuration)
+└── ProjectSpec
+    ├── displayName, description
+    ├── repos: []ProjectRepo         (each a Git repo with an optional baseBranch)
+    ├── contexts, skills, mcpServers, instructions, grants   (shared by every run of the Project)
+    ├── plugins, credentials, externalSecrets
+    └── hindsight: *ProjectHindsight  (memory bank, default the Project name)
+
+Team (namespaced record of a group of Agents)
+└── TeamSpec
+    ├── displayName, description
+    └── a2a: *TeamA2A                (declared A2A policy)
+
+AgentSession (supervised interactive session on an Agent that hosts sessions)
+└── AgentSessionSpec
+    ├── displayName
+    ├── agentRef: *AgentReference    (immutable)
+    ├── project: string              (required, immutable)
+    ├── repo, sessionId, remoteName  (session identity)
+    ├── acceptTerms: *bool           (terms of the engine, mandatory, default true)
+    ├── remoteControl: *bool         (default true for claude-code and antigravity)
+    ├── claudeArgs
+    ├── instructions, sandbox: *bool (default true), grants, contexts, skills, mcpServers
+    ├── readinessPollSecs, hangTimeoutSecs, killGraceSecs
+    ├── maxCrashes, crashWindowSecs, failedCooldownSecs, suspended
+    ├── hindsight, credentials, access
+    └── share: *ShareConfig          (shareable terminal link; readOnly by default)
 
 CronJob (scheduled/recurring job execution)
 └── CronJobSpec
@@ -269,15 +268,21 @@ CronJob (scheduled/recurring job execution)
     ├── concurrencyPolicy: string    (Allow/Forbid/Replace, default: Forbid)
     ├── suspend: *bool
     ├── startingDeadlineSeconds: *int64
-    ├── maxRetainedJobs: *int32     (default: 10)
+    ├── maxRetainedJobs: *int32     (default: 10; blocks creation, does not delete)
+    ├── skipOnFailure: *bool
     └── jobTemplate: JobTemplateSpec
 
 KubeadpConfig (system configuration, cluster-scoped singleton named "cluster")
 └── KubeadpConfigSpec
+    ├── clusterDomain: string
     ├── systemImage: *SystemImageConfig
     ├── cleanup: *CleanupConfig
     ├── proxy: *ProxyConfig
-    └── observability: *ObservabilitySpec
+    ├── observability: *ObservabilitySpec
+    ├── agentDefaults: *AgentDefaults   (cluster-wide Agent defaults)
+    ├── workerDefaults: *WorkerDefaults (cluster-wide daemon defaults)
+    ├── jobDefaults: *JobDefaults       (cluster-wide Job defaults)
+    └── a2a: *A2AConfig                 (A2A mesh settings, incl. audit)
 ```
 
 ---
@@ -292,28 +297,33 @@ type Job struct {
 }
 
 type JobSpec struct {
-    Description  *string                 // Syntactic sugar for /workspace/job.md
-    Contexts     []ContextItem           // Inline context definitions
-    AgentRef     *AgentReference         // Agent reference (same namespace)
-    TemplateRef  *AgentTemplateReference // AgentTemplate reference (alternative to agentRef)
-    Attach       *JobAttach              // Bind to an existing worker job (needs agentRef; immutable)
-    // Exactly one of AgentRef or TemplateRef must be set
-    Timeout      *metav1.Duration        // Max execution duration (from Running phase, excludes queue time)
-    Project      string                  // Target repository project name
-    GitRef       string                  // Git ref (branch/commit/tag) for worktree
-    Model        string                  // Model identifier
-    Effort       string                  // Reasoning effort level
-    Sandbox      *bool                   // Sandbox execution toggle
-    AddDirs      []string                // Additional directories exposed to job
-    Plan         *bool                   // Plan-only mode
-    PrintTimeout *metav1.Duration        // Output print timeout
-    Hindsight    *JobHindsight           // Hindsight memory settings
-    Proxy        string                  // Job proxy URL
-    FromWorktree string                  // Existing worktree path or job ID to branch from
-    FromPatch    *FromPatchSource        // Patch applied before job execution
-    MaxRuntime   *metav1.Duration        // Maximum runtime for the worker job
-    Jobset       string                  // Multi-agent jobset ID
-    ActionRequests []JobActionRequest    // Declarative actions, executed once per id
+    Description   string                  // The job instruction/prompt
+    Contexts      []ContextItem           // Inline context definitions
+    AgentRef      *AgentReference         // Agent reference (same namespace; required, immutable)
+    Timeout       *metav1.Duration        // Max execution duration (from Running phase, excludes queue time)
+    Project       string                  // Project the Job runs in (the repository comes from it)
+    Repository    string                  // Repository within the Project (multi-repo Projects)
+    GitRef        string                  // Git ref (branch/commit/tag) for the worktree
+    Model         string                  // Model identifier
+    Effort        string                  // Reasoning effort level
+    Sandbox       *bool                   // Sandbox execution toggle
+    AddDirs       []string                // Additional directories exposed to the job
+    Plan          *bool                   // Plan-only mode
+    PrintTimeout  *metav1.Duration        // Output print timeout
+    Hindsight     *JobHindsight           // Hindsight memory settings
+    Proxy         string                  // Job proxy URL
+    FromWorktree  string                  // Existing worktree path or job ID to branch from
+    FromPatch     *FromPatchSource        // Patch applied before job execution
+    MaxRuntime    *metav1.Duration        // Maximum runtime for the worker job
+    StallPolicy   *JobStallPolicy         // Stall detection and retry policy
+    Grants        *SessionGrants          // Sandbox visibility (env, roPaths, rwPaths)
+    Skills        []SkillSource           // Skills for this run
+    McpServers    []McpServer             // MCP servers for this run
+    Instructions  *RunInstructions        // Additional instruction files for this run
+    Compaction    *JobCompaction          // Compaction settings (beforeRetry)
+    Credentials   []Credential            // Run credentials (e.g. Git host tokens)
+    Access        *AccessSpec             // Kubernetes access for the run's ServiceAccount
+    ActionRequests []JobActionRequest     // Declarative actions, executed once per id
 }
 
 // AgentReference references an Agent in the same namespace
@@ -326,7 +336,7 @@ type ContextItem struct {
     Name        string            // Optional identifier for logging, XML tags, deduplication
     Description string            // Human-readable documentation (no functional effect)
     Type        ContextType       // Text, ConfigMap, Git, Runtime, or URL
-    MountPath   string            // Empty = write to .kubeadp/context.md (ignored for Runtime)
+    MountPath   string            // Path below the run's worktree (empty = content added to the run's prompt; URL goes to .kubeadp/contexts/<name>)
     FileMode    *int32            // Optional file permission mode (e.g., 0755 for executable)
     Text        string            // Content when Type is Text
     ConfigMap   *ConfigMapContext // ConfigMap when Type is ConfigMap
@@ -338,10 +348,8 @@ type ContextItem struct {
 type JobExecutionStatus struct {
     ObservedGeneration int64
     Phase              JobPhase
-    AgentRef           *AgentReference          // Resolved Agent reference (agentRef Jobs only)
-    TemplateRef        *AgentTemplateReference   // Resolved template reference (templateRef Jobs only)
-    PodName            string
-    Session            *SessionInfo             // OpenCode session info (agentRef Jobs only)
+    AgentRef           *AgentReference          // Resolved Agent reference
+    Session            *SessionInfo             // Session info (where resolvable)
     JobID              string                   // Worker job this Job is bound to
     Worker             *WorkerJobStatus         // State mirrored from the worker job
     Actions            []JobAction              // Executed actionRequests
@@ -365,40 +373,35 @@ type Agent struct {
 }
 
 type AgentSpec struct {
-    TemplateRef        *AgentTemplateReference
-    Profile            string
-    KubeadpImage       string                   // kubeadp-agent image (server default + /tools provisioning)
-    ExecutorImage      string
-    AgentImage         string                   // deprecated, ignored
-    AttachImage        string                   // deprecated, ignored
-    WorkspaceDir       string
-    Command            []string
-    ServiceAccountName string
-    ExtraPorts         []ExtraPort              // Additional Service/Deployment ports
-    Contexts           []ContextItem
-    Skills             []SkillSource
-    Plugins            []PluginSpec              // OpenCode plugins to load
-    Config             *runtime.RawExtension     // Inline OpenCode config (mutually exclusive with ConfigRef)
-    ConfigRef          *OpenCodeConfigSource     // OpenCode config from ConfigMap/Secret (mutually exclusive with Config)
-    Credentials        []Credential
-    CABundle           *CABundleConfig
-    Proxy              *ProxyConfig
-    ImagePullSecrets   []corev1.LocalObjectReference
-    PodSpec            *AgentPodSpec
-    Port               int32
-    MaxConcurrentJobs  *int32
-    Quota              *QuotaConfig              // Start-rate window and/or provider quota enforcement
-    Persistence        *PersistenceConfig
-    Suspend            bool
-    Standby            *StandbyConfig
-    Share              *ShareConfig
-    WebTerminal        *WebTerminalConfig        // Authenticated web terminal (worker: pod exec via the server, orchestrator: ttyd)
-    Engine             *AgentEngine              // Execution engine (opencode, antigravity, claude-code)
-    Worker             *WorkerConfig             // Typed worker configuration
-    Role               string                    // worker (default) or orchestrator; immutable
-    Projects           []ProjectReference        // Shared project configuration (default: one project named "default")
-    TeamRef            *TeamReference            // Team reference for cross-agent team tokens and A2A
-    Orchestrator       *OrchestratorConfig       // Orchestrator-only configuration (A2A, web terminal, preview, instructions, supervisor, adoption)
+    TemplateRef      *AgentTemplateReference // Base AgentTemplate (with optional omit list)
+    TeamRef          TeamReference           // Team membership (required, also with a templateRef)
+    Profile          string
+    Engine           *AgentEngine            // Execution engine (opencode, antigravity, claude-code); single source of truth
+    EngineTerms      *EngineTerms            // Antigravity: dataSharing
+    Hosts            []AgentHost             // Workloads hosted: jobs and/or sessions (default: both)
+    Projects         []ProjectReference      // Projects the Agent is attached to (required; no default)
+    KubeadpImage     string                  // Image of the Agent; default from the Helm chart
+    WorkspaceDir     string
+    Port             int32
+    ExtraPorts       []ExtraPort             // Additional Service/Deployment ports
+    Plugins          []PluginSpec            // OpenCode plugins to load
+    Config           *runtime.RawExtension   // Inline engine config (mutually exclusive with ConfigRef)
+    ConfigRef        *OpenCodeConfigSource   // Engine config from ConfigMap/Secret (mutually exclusive with Config)
+    Credentials      []Credential            // Engine sign-in and provider keys
+    CABundle         *CABundleConfig
+    Proxy            *ProxyConfig
+    ImagePullSecrets []corev1.LocalObjectReference
+    PodSpec          *AgentPodSpec
+    MaxConcurrentJobs *int32
+    Quota            *QuotaConfig            // Start-rate window and/or provider quota enforcement
+    Persistence      *PersistenceConfig
+    Suspend          bool
+    Standby          *StandbyConfig
+    UpdatePolicy     *UpdatePolicy           // Bounds the wait for a rollout
+    Worker           *WorkerConfig           // Typed daemon configuration
+    Compaction       *CompactionConfig       // Automatic compaction before a retry
+    Sessions         *OrchestratorConfig     // Session hosting (A2A, preview, instructions, supervisor)
+    Instructions     *OrchestratorInstructions // Global instruction file from a ConfigMap
 }
 
 type SessionInfo struct {
@@ -429,9 +432,7 @@ type InitContainerOverrides struct {
 }
 
 type SystemContainerOverrides struct {
-    OpenCodeInit *InitContainerOverrides // Overrides for the kubeadp-init container (copies binaries to /tools)
     ContextInit  *InitContainerOverrides // Overrides for the context-init container (copies ConfigMap content)
-    GitInit      *InitContainerOverrides // Overrides for ALL git-init-* containers (clones Git repos)
     RepoSync     *InitContainerOverrides // Overrides for the repo-sync init container and sidecar (Git sync)
     PluginInit   *InitContainerOverrides // Overrides for the plugin-init container (installs OpenCode plugins)
 }
@@ -446,7 +447,7 @@ type AgentPodSpec struct {
     PodSecurityContext  *corev1.PodSecurityContext   // Pod-level security context
     Lifecycle           *corev1.Lifecycle            // Container lifecycle hooks (e.g., postStart)
     ExtraVolumes        []corev1.Volume              // Additional volumes for the pod
-    ExtraVolumeMounts   []corev1.VolumeMount         // Additional volume mounts (executor container)
+    ExtraVolumeMounts   []corev1.VolumeMount         // Additional volume mounts (agent container)
     ExtraEnv            []corev1.EnvVar              // Additional env vars (all containers)
     SystemContainers    *SystemContainerOverrides   // Per-container-type overrides for system containers
 }
@@ -470,14 +471,16 @@ type ExtraPort struct {
     Protocol    string // TCP or UDP (default: TCP)
 }
 
+// ShareConfig (on AgentSession.spec.share): shareable terminal link
 type ShareConfig struct {
     Enabled    bool          // Enable/disable the share link
     ExpiresAt  *metav1.Time  // Optional expiry time (link invalid after this)
     AllowedIPs []string      // Optional CIDR allowlist (empty = all IPs allowed)
+    ReadOnly   *bool         // Keep the shared link read-only (default: true)
 }
 
 type ShareStatus struct {
-    SecretName string // Name of the Secret containing the share token
+    SecretName string // Name of the Secret containing the share token ({session-name}-share)
     URL        string // Full URL for the share link (/s/{token})
     Active     bool   // Whether the share link is currently active
 }
@@ -497,7 +500,8 @@ type StandbyConfig struct {
 }
 
 type PluginSpec struct {
-    Name    string             // Plugin name (e.g., "cc-safety-net" or "@scope/plugin-name")
+    Name    string                // Plugin name (e.g., "cc-safety-net" or "@scope/plugin-name")
+    Target  string                // "server" (default) or "tui"
     Options *runtime.RawExtension // Plugin-specific configuration options
 }
 
@@ -551,14 +555,6 @@ type GitSync struct {
     Policy   string // HotReload or Rollout
 }
 
-type GitSyncStatus struct {
-    Name       string      // Agent context name
-    LastCommit string      // Last synced commit SHA
-    LastSync   *metav1.Time // Last successful sync time
-    Phase      string      // SyncPhase: Syncing, Ready, Error
-    Message    string      // Status message or error
-}
-
 type JobStartRecord struct {
     JobName string       // Name of the Job
     JobUID  types.UID    // UID of the Job
@@ -576,6 +572,10 @@ type KubeadpConfigSpec struct {
     Cleanup       *CleanupConfig
     Proxy         *ProxyConfig
     Observability *ObservabilitySpec // OpenTelemetry telemetry for agent Pods
+    AgentDefaults *AgentDefaults     // Cluster-wide Agent defaults
+    WorkerDefaults *WorkerDefaults   // Cluster-wide daemon defaults
+    JobDefaults   *JobDefaults       // Cluster-wide Job defaults
+    A2A           *A2AConfig         // A2A mesh settings (incl. audit)
 }
 
 type CleanupConfig struct {
@@ -598,7 +598,7 @@ kind: KubeadpConfig
 metadata:
   name: cluster  # Required singleton name
 spec:
-  # System image for internal components (git-init, context-init)
+  # System image for internal components (context-init, url-fetch, plugin-init)
   systemImage:
     image: ghcr.io/cjblackout/kubeadp:latest
     imagePullPolicy: Always  # Always/Never/IfNotPresent (default: IfNotPresent)
@@ -661,20 +661,33 @@ graph LR
 - Kubernetes bearer-token authentication (TokenReview) and, optionally, login with an external OIDC provider; every route is authorized per capability by a SubjectAccessReview (see [Security](security.md))
 - No external dependencies (no database)
 
+### Token and Access Matrix
+
+| Caller | Target | Credential | Allowed Endpoints |
+|---|---|---|---|
+| Controller / kubeadp server | Agent `/api/v1/*` and `/api/v1/a2a/deliver` | That Agent's own `<agent>-kubeadp` `api-token` | All operator routes on that Agent only (`401` for any other Agent's token) |
+| Run (session or job) | kubeadp server `POST /api/v1/namespaces/{ns}/jobs` | Run's pod-bound `kubeadp-mesh` ServiceAccount token | Create jobs in its own namespace, impersonating the run SA (`jobs:start` + `create jobs`; restricted options/contexts checked) |
+| Run (session or job) | kubeadp server `/api/v1/a2a/v1/{directory,messages,read,audit}` | Agent's pod-bound `kubeadp-mesh` token | A2A mesh routes authorized by `A2APolicy` |
+| Run (session or job) | Own Agent HTTP listener (`127.0.0.1`) | None | No route: a run token is not accepted (`401`). Hooks and MCP tools of a run use the Unix delivery socket |
+| User / `kubeadp-cli` | kubeadp server `/api/v1/*` | Kubernetes bearer token or OIDC session cookie + CSRF header | Routes authorized by `SubjectAccessReview` |
+| Probes | Agent `/healthz`, `/readyz` | None | Liveness and readiness only |
+
 ### REST API Endpoints
 
 The full list, with the Kubernetes permission each route needs, is the [REST API Authorization Matrix](security.md#rest-api-authorization-matrix). The main groups:
 
 | Group | Endpoints (under `/api/v1/namespaces/{ns}`) |
 |-------|---------------------------------------------|
-| Jobs | `jobs`, `jobs/{name}` (get, create, delete), `jobs/{name}/{retry,kill,interrupt,pause,resume,message,compact,fork,revert,unrevert,commit,discard,review,clean}` (declarative actions), `jobs/{name}/{diff,files,cat,todo,events,job-log,export}` (reads from the worker), `jobs/{name}/permissions` |
+| Jobs | `jobs`, `jobs/{name}` (get, create, delete), `jobs/{name}/{stop,retry,kill,interrupt,pause,resume,message,compact,fork,revert,unrevert,commit,discard,review,clean}` (declarative actions), `jobs/{name}/{logs,diff,files,cat,todo,events,job-log,report,export,session,permissions}` (reads from the worker), `jobs/{name}/quota-override` |
 | CronJobs | `cronjobs`, `cronjobs/{name}` (+ `suspend`, `resume`, `trigger`, `history`) |
-| Agents | `agents`, `agents/{name}` (+ `suspend`, `resume`, `share`, `terminal`) |
-| Agent worker | `agents/{name}/worker/{info,capabilities,models,quota,projects,jobs,auth/*,remote-control/*,gc,init,jobs/repair,jobsets/{id}/end}` |
-| Projects | `projects`, `projects/{name}`, `projects/{name}/repos/{repo}/branches` |
-| ServiceAccounts | `serviceaccounts`, `serviceaccounts/{name}` |
-| Sessions | `agentsessions`, `agentsessions/{name}` (+ `start`, `stop`, `restart`, `log`, `message`) |
-| Other | `agenttemplates`, `registries`, `/api/v1/config`, `/api/v1/info`, `/api/v1/namespaces` |
+| Agents | `agents`, `agents/{name}` (+ `suspend`, `resume`, `update-now`, `terminal`, `quota`, `quota/refresh`, `pods`, `pods/{pod}/logs`) |
+| Agent worker | `agents/{name}/worker/{info,capabilities,models,quota,projects,jobs,auth/*,gc,init,jobs/repair}` |
+| Sessions | `agentsessions`, `agentsessions/{name}` (+ `start`, `stop`, `restart`, `log`, `message`, `terminal`, `share`) |
+| Projects | `projects`, `projects/{name}`, `projects/{name}/repos/{repo}/branches`, `projects/{name}/contexts/{context}` |
+| Teams | `teams`, `teams/{group}` (+ `members/{agent}/move`) |
+| A2A | `/api/v1/a2a/v1/{directory,audit}`, `a2apolicies`, `a2a/can-message` |
+| Access & Roles | `access/roles`, `access/discovery`, `roles`, `clusterroles` |
+| Other | `agenttemplates`, `/api/v1/config`, `/api/v1/info`, `/api/v1/namespaces`, `/api/v1/system/logs` |
 | Login (public) | `/auth/config`, `/auth/login`, `/auth/callback`, `/auth/refresh`, `/auth/session`, `/auth/logout` (OIDC) |
 
 ### Deployment
@@ -710,19 +723,19 @@ kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 ```bash
 # Job operations
 kubectl apply -f job.yaml
-kubectl get jobs -n kubeadp-system
-kubectl get job update-service-a -w
-kubectl logs $(kubectl get job update-service-a -o jsonpath='{.status.podName}')
-kubectl annotate job my-job kubeadp.io/stop=true
+kubectl get jobs.kubeadp.io -A
+kubectl get job.kubeadp.io update-service-a -w
+kubectl logs -l kubeadp.io/agent=my-agent -c kubeadp-agent   # a job's log is its worker's log
+kubectl annotate job.kubeadp.io my-job kubeadp.io/stop=true
 
 # Agent operations
-kubectl get agents -n kubeadp-system
+kubectl get agents -A
 kubectl apply -f agent.yaml
 kubectl get agent my-agent -o yaml
 
 # CronJob operations
-kubectl get cronjobs -n kubeadp-system
-kubectl annotate cronjob daily-scan kubeadp.io/trigger=true
+kubectl get cronjobs.kubeadp.io -A
+kubectl annotate cronjob.kubeadp.io daily-scan kubeadp.io/trigger=true
 
 # Batch operations with Helm
 helm template my-jobs ./chart | kubectl apply -f -
@@ -734,7 +747,7 @@ helm template my-jobs ./chart | kubectl apply -f -
 
 For detailed usage and configuration of each feature, see the [Features](features/index.md) section:
 
-- [Live Agents](features/live-agents.md) — Persistent agents, interactive access, agent vs template jobs
+- [Live Agents](features/live-agents.md) — Persistent agents, interactive access
 - [Flexible Context System](features/context-system.md) — Text, ConfigMap, Git, Runtime, URL contexts
 - [Agent Configuration](features/agent-configuration.md) — All Agent spec fields and configuration reference
 - [Agent Templates](features/agent-templates.md) — Reusable blueprints, merge behavior
@@ -749,6 +762,8 @@ For detailed usage and configuration of each feature, see the [Features](feature
 - [Job Timeout](features/job-timeout.md) — Automatic timeout for long-running jobs
 - [Job Stop](features/job-stop.md) — Stop running jobs via annotation
 - [Job Cleanup](features/job-cleanup.md) — Automatic cleanup of finished Jobs
-- [Agent Share Link](features/share-link.md) — Share terminal access via URL
+- [Projects](features/projects.md) — Shared repositories, contexts, skills and credentials for the runs of attached Agents
+- [Teams](features/teams.md) — Groups of Agents with a declared A2A policy
+- [Session Share Link](features/share-link.md) — Share a session terminal via URL
 - [Git Auto-Sync](features/git-auto-sync.md) — Automatic sync with remote Git repositories
-- [Multi-AI Support](features/multi-ai.md) — Use different agent images for various AI backends
+- [Multi-AI Support](features/multi-ai.md) — Run different engines (opencode, claude-code, antigravity) on different Agents

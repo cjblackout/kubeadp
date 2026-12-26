@@ -10,6 +10,7 @@ vi.mock('../../components/TimeAgo', () => ({
 
 describe('AgentTemplateCreatePage', () => {
   beforeEach(() => {
+    localStorage.clear();
     // Clear cookies
     document.cookie.split(';').forEach((c) => {
       document.cookie = c.trim().split('=')[0] + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
@@ -19,22 +20,22 @@ describe('AgentTemplateCreatePage', () => {
   it('renders page title', () => {
     renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
 
-    expect(screen.getByRole('heading', { name: 'New Agent Template' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'New Template' })).toBeInTheDocument();
   });
 
   it('renders form fields', () => {
     renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
 
-    expect(screen.getByText('Name')).toBeInTheDocument();
-    const runtimeButtons = screen.getAllByRole('button', { name: /Resources and Runtime/i });
-    fireEvent.click(runtimeButtons[runtimeButtons.length - 1]);
-    expect(screen.getByText(/Workspace Directory/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Name( \*)?$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+    expect(screen.getByLabelText('Workspace Directory')).toBeInTheDocument();
   });
 
   it('lists only engine display names without default wording', () => {
     renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
 
-    const engineBtn = screen.getByRole('button', { name: 'Default AI Engine' });
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+    const engineBtn = screen.getByRole('button', { name: 'Engine' });
     expect(engineBtn).toHaveTextContent('OpenCode');
     fireEvent.click(engineBtn);
 
@@ -50,7 +51,7 @@ describe('AgentTemplateCreatePage', () => {
     const cancelButton = screen.getByRole('button', { name: 'Cancel' });
     expect(cancelButton).toBeInTheDocument();
 
-    const submitButton = screen.getByRole('button', { name: 'Create Template' });
+    const submitButton = screen.getByRole('button', { name: 'Create' });
     expect(submitButton).toBeInTheDocument();
   });
 });

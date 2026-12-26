@@ -344,7 +344,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
               {attachError.code !== 'session_not_found' && (
                 <button
                   onClick={retry}
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700"
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
                 >
                   Retry
                 </button>
@@ -383,14 +383,14 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
         <div className="px-3 sm:px-4 py-2 bg-stone-900/80 flex items-center justify-between gap-2 flex-shrink-0 border-b border-stone-800/60">
           <div className="flex items-center space-x-2.5 min-w-0">
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-stone-600 animate-pulse'}`} />
-            <span className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Session Terminal</span>
-            <span className="text-[11px] text-stone-600 font-mono truncate">{sessionName}</span>
+            <span className="text-[11px] font-display font-medium text-stone-500">Session Terminal</span>
+            <span className="text-[11px] text-stone-400 font-mono truncate">{sessionName}</span>
             {mode === 'ro' ? (
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-stone-700/60 text-stone-300 border border-stone-600/50">
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-stone-700/60 text-stone-300 border border-stone-600/50">
                 Read-only
               </span>
             ) : (
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                 Writer
               </span>
             )}
@@ -400,7 +400,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
             {mode === 'ro' ? (
               <button
                 onClick={() => setMode('rw')}
-                className="px-2 sm:px-2.5 py-1 text-[11px] font-medium text-white bg-emerald-600 rounded-md hover:bg-emerald-700"
+                className="px-2 sm:px-2.5 py-1 text-[11px] font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800"
                 title={controlled ? 'Another client holds write control — take over' : 'Take write control of this session terminal'}
               >
                 <span className="md:hidden">RW</span>

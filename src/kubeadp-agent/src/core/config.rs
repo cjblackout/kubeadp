@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Set by the first [`Config::load_with_env`] call in this process so the
 /// job-status startup scan runs once (at daemon/CLI entry), never on the
@@ -11,6 +11,10 @@ static STARTUP_SCAN_DONE: AtomicBool = AtomicBool::new(false);
 
 pub const DEFAULT_WORKSPACE_ROOT: &str = "/workspace";
 pub const DEFAULT_JOBS_DIR_NAME: &str = ".agent-jobs";
+/// Directory (below the workspace root) where session workdirs live: the
+/// operator renders every session workdir as `<workspace_dir>/sessions/<session>`,
+/// so the sessions root is a reserved, run-writable place like the jobs root.
+pub const SESSIONS_DIR_NAME: &str = "sessions";
 /// Default root of the per-project private bare repositories that host job
 /// worktrees: next to the job directories, under the workspace root. The
 /// literal `{workspace_root}` is expanded against the resolved workspace
@@ -76,8 +80,6 @@ pub const MIN_A2A_LIVE_IDLE_SECS: u64 = 10;
 /// either way).
 pub const DEFAULT_A2A_ECHO: bool = true;
 pub const DEFAULT_HINDSIGHT_PATH: &str = "hindsight";
-pub const DEFAULT_REMOTE_CONTROL_CHECK_SECS: u64 = 60;
-pub const MIN_REMOTE_CONTROL_CHECK_SECS: u64 = 10;
 
 /// Serialized representation of `agent-run` configuration file (e.g. `config.toml`).
 ///
@@ -124,8 +126,6 @@ pub struct ConfigFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hindsight_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hindsight_bank: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub hindsight_tag: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hindsight_path: Option<String>,
@@ -147,12 +147,6 @@ pub struct ConfigFile {
     pub https_proxy: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_proxy: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote_control: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote_control_autostart: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote_control_check_secs: Option<u64>,
     /// Default engine id for jobs (read by the worker role).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_engine: Option<String>,
@@ -191,6 +185,17 @@ pub struct ConfigFile {
     pub a2a_echo: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quota: Option<QuotaConfigFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<CompactionConfigFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_terms: Option<EngineTerms>,
+}
+
+/// `[engine_terms]` forwarded from `spec.engineTerms`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EngineTerms {
+    #[serde(default)]
+    pub data_sharing: bool,
 }
 
 /// `[quota]` section in `config.toml`.
@@ -223,11 +228,214 @@ pub struct QuotaConfigFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_after_secs: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub on_stale: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub opencode_tap: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub probe_opencode: Option<bool>,
+}
+
+/// `[compaction]` section in `config.toml`. Every field is optional so an
+/// unset field leaves the engine's built-in default in place.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct CompactionConfigFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_retry: Option<bool>,
+}
+
+/// Fully resolved conversation compaction settings (`[compaction]` /
+/// `KUBEADP_COMPACTION_*`). A scoped absent optional means the engine uses
+/// its own built-in default for that value.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CompactionConfig {
+    /// Compact the conversation automatically when the context approaches the
+    /// threshold. Built-in default: `true`.
+    pub auto: bool,
+    /// Context size in tokens at which automatic compaction happens.
+    pub threshold_tokens: Option<u64>,
+    /// Size in tokens of the newest part of the conversation that stays word
+    /// for word after a compaction.
+    pub keep_tokens: Option<u64>,
+    /// Model that writes the compaction summary.
+    pub model: Option<String>,
+    /// Free text describing what the compaction summary must keep.
+    pub instructions: Option<String>,
+    /// Whether a job is compacted before it is retried. Built-in default:
+    /// `true`; a retry whose compaction fails does not start.
+    pub before_retry: bool,
+}
+
+impl Default for CompactionConfig {
+    fn default() -> Self {
+        Self {
+            auto: true,
+            threshold_tokens: None,
+            keep_tokens: None,
+            model: None,
+            instructions: None,
+            before_retry: true,
+        }
+    }
+}
+
+/// Path where the operator mounts the hot-reloaded compaction configuration
+/// (directory mount without SubPath, so kubelet updates it without restarting
+/// the Pod). Compaction lives in its own ConfigMap -- never in the subPath
+/// mounted `config.toml`, which a running Pod would not re-read.
+pub const COMPACTION_CONFIG_PATH: &str = "/etc/kubeadp-agent/compaction/compaction.toml";
+
+/// The compaction configuration file in use: `KUBEADP_COMPACTION_FILE` for a
+/// worker that runs without the operator, else [`COMPACTION_CONFIG_PATH`].
+pub fn compaction_config_path() -> PathBuf {
+    std::env::var_os("KUBEADP_COMPACTION_FILE")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(COMPACTION_CONFIG_PATH))
+}
+
+/// The standalone compaction file on disk: a single `[compaction]` table (the
+/// same section the worker config renders), so the values land under the
+/// `compaction` key when parsed as TOML.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct CompactionFile {
+    compaction: Option<CompactionConfigFile>,
+}
+
+/// Live, hot-reloaded conversation compaction settings.
+///
+/// Reads [`compaction_config_path`] fresh on every call, so an operator update
+/// takes effect without a Pod restart. A missing file means the operator
+/// removed the settings, so the built-in defaults (plus any environment
+/// override) apply again -- never the stale values of the removed file. A file
+/// that exists but cannot be read or parsed keeps the last good values and is
+/// reported as a rate-limited failure episode, closed on recovery.
+pub struct LiveCompaction {
+    last_good: std::sync::Mutex<CompactionConfig>,
+    seeded: AtomicBool,
+}
+
+/// The one process-wide live-compaction reader: the worker and the
+/// orchestrator share the process, and every decision that depends on the
+/// live values must see the same state.
+static LIVE_COMPACTION: std::sync::OnceLock<LiveCompaction> = std::sync::OnceLock::new();
+
+/// Returns the process-wide live-compaction reader.
+pub fn live_compaction() -> &'static LiveCompaction {
+    LIVE_COMPACTION.get_or_init(LiveCompaction::unseeded)
+}
+
+impl LiveCompaction {
+    /// Creates a reader whose state starts at `initial` and which is already
+    /// seeded (used by tests; the process-wide instance starts unseeded).
+    pub fn new(initial: CompactionConfig) -> Self {
+        Self {
+            last_good: std::sync::Mutex::new(initial),
+            seeded: AtomicBool::new(true),
+        }
+    }
+
+    /// The instance state before the configuration has loaded: the built-in
+    /// defaults, until [`Self::seed_once`] registers the loaded values.
+    fn unseeded() -> Self {
+        Self {
+            last_good: std::sync::Mutex::new(CompactionConfig::default()),
+            seeded: AtomicBool::new(false),
+        }
+    }
+
+    /// Registers the values resolved at configuration load (the compaction
+    /// file plus environment at startup). The first registration wins; a
+    /// later config reload does not reset the live state, which the
+    /// hot-reloaded file governs.
+    pub fn seed_once(&self, initial: &CompactionConfig) {
+        if self
+            .seeded
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            let mut slot = self.last_good.lock().unwrap_or_else(|e| e.into_inner());
+            *slot = initial.clone();
+        }
+    }
+
+    /// Returns the current compaction configuration, refreshing it from disk.
+    /// A missing file is the normal "no settings" state: the built-in
+    /// defaults (plus any environment override) apply. A file that exists but
+    /// cannot be read or parsed keeps the last good values and is reported
+    /// once per state change (the failure episode is rate-limited and closed
+    /// on recovery).
+    pub fn current(&self) -> CompactionConfig {
+        const KEY: &str = "compaction:live-file";
+        let path = compaction_config_path();
+        let path_str = path.to_string_lossy().into_owned();
+        let env = std::env::vars().collect::<HashMap<String, String>>();
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let resolved = resolve_compaction_policy(None, &env);
+                crate::logging::succeeded(KEY);
+                let mut slot = self.last_good.lock().unwrap_or_else(|e| e.into_inner());
+                *slot = resolved.clone();
+                return resolved;
+            }
+            Err(e) => {
+                crate::logging::fail_event(
+                    tracing::Level::WARN,
+                    KEY,
+                    &crate::logging::FailureContext {
+                        component: "compaction",
+                        msg: "the compaction file is unreadable; keeping the last good values",
+                        object_kind: Some("file"),
+                        object_name: Some(&path_str),
+                        ..Default::default()
+                    },
+                    "kept last good values",
+                    &e.to_string(),
+                );
+                return self
+                    .last_good
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+            }
+        };
+        let parsed: CompactionFile = match toml::from_str(&raw) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                crate::logging::fail_event(
+                    tracing::Level::WARN,
+                    KEY,
+                    &crate::logging::FailureContext {
+                        component: "compaction",
+                        msg: "the compaction file is invalid; keeping the last good values",
+                        object_kind: Some("file"),
+                        object_name: Some(&path_str),
+                        ..Default::default()
+                    },
+                    "kept last good values",
+                    &e.to_string(),
+                );
+                return self
+                    .last_good
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+            }
+        };
+        let resolved = resolve_compaction_policy(parsed.compaction.as_ref(), &env);
+        crate::logging::succeeded(KEY);
+        let mut slot = self.last_good.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = resolved.clone();
+        resolved
+    }
 }
 
 /// Fully resolved, layered runtime configuration for the agent-run engine.
@@ -259,11 +467,18 @@ pub struct Config {
     /// Overridable via `AGENT_RUN_REPOS_ROOT`; defaults to
     /// `<workspace_root>/.agent-repos`.
     pub repos_root: PathBuf,
+    /// Home directory for engine configuration, credentials, and caches.
+    /// Read once from `HOME` when loading configuration (falling back to
+    /// `dirs::home_dir()` and then `DEFAULT_SANDBOX_HOME`).
+    pub home: PathBuf,
     /// Optional override of the home directory that holds antigravity's own state
     /// (`~/.gemini/antigravity-cli`). `None` (the production default) resolves
     /// the home directory at use time; set in tests to point conversation-id
     /// recovery at a temp dir without touching the process environment.
     pub antigravity_home: Option<PathBuf>,
+    /// Optional neutral path to the operator-supplied Antigravity MCP config
+    /// (`AGENT_RUN_ANTIGRAVITY_MCP_SOURCE`).
+    pub antigravity_mcp_source: Option<PathBuf>,
     /// Path granted rw to the sandboxed agent (the policy's `shared_rw`
     /// entry, default `/home/agent`). The default is the production layout.
     /// Overridable so tests can point it at a creatable temp dir when the
@@ -297,7 +512,6 @@ pub struct Config {
     /// a per-job `--max-runtime` (which always wins) or this default applies.
     pub max_runtime: Option<chrono::Duration>,
     pub hindsight_enabled: bool,
-    pub hindsight_bank: Option<String>,
     pub hindsight_tag: Option<String>,
     pub hindsight_path: PathBuf,
     pub hindsight_auto_recall: bool,
@@ -309,9 +523,6 @@ pub struct Config {
     pub http_proxy: Option<String>,
     pub https_proxy: Option<String>,
     pub no_proxy: Option<String>,
-    pub remote_control: bool,
-    pub remote_control_autostart: bool,
-    pub remote_control_check_secs: u64,
     /// Default engine id for jobs (engine selection precedence level 3,
     /// per-role fallback; unused until E3 routes jobs behind the trait).
     pub default_engine: Option<String>,
@@ -357,6 +568,12 @@ pub struct Config {
     /// Quota policy and enforcement settings (`[quota]` / `KUBEADP_QUOTA_*`).
     #[serde(default)]
     pub quota: crate::core::quota::QuotaPolicyConfig,
+    /// Conversation compaction settings (`[compaction]` / `KUBEADP_COMPACTION_*`).
+    #[serde(default)]
+    pub compaction: CompactionConfig,
+    /// Data-sharing choice (`[engine_terms]` / `KUBEADP_ENGINE_TERMS_DATA_SHARING`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_terms: Option<EngineTerms>,
     /// Per-process boot UUID, stable within a process and distinct across restarts.
     #[serde(skip, default = "generate_boot_id")]
     pub boot_id: String,
@@ -382,7 +599,9 @@ impl Default for Config {
             default_base_branch: DEFAULT_BASE_BRANCH.to_string(),
             state_root,
             repos_root: expand_path(DEFAULT_REPOS_ROOT_TEMPLATE, &workspace_root),
+            home: PathBuf::from(DEFAULT_SANDBOX_HOME),
             antigravity_home: None,
+            antigravity_mcp_source: None,
             sandbox_home: PathBuf::from(DEFAULT_SANDBOX_HOME),
             sandbox_ro_paths: Vec::new(),
             sandbox_env_allow: Vec::new(),
@@ -393,7 +612,6 @@ impl Default for Config {
             stall_minutes: DEFAULT_STALL_MINUTES,
             max_runtime: None,
             hindsight_enabled: false,
-            hindsight_bank: None,
             hindsight_tag: None,
             hindsight_path: PathBuf::from(DEFAULT_HINDSIGHT_PATH),
             hindsight_auto_recall: false,
@@ -405,9 +623,6 @@ impl Default for Config {
             http_proxy: None,
             https_proxy: None,
             no_proxy: None,
-            remote_control: false,
-            remote_control_autostart: false,
-            remote_control_check_secs: DEFAULT_REMOTE_CONTROL_CHECK_SECS,
             default_engine: None,
             default_session_engine: None,
             a2a_interrupt_min_secs: DEFAULT_A2A_INTERRUPT_MIN_SECS,
@@ -418,6 +633,8 @@ impl Default for Config {
             a2a_inbox_ttl_secs: DEFAULT_A2A_INBOX_TTL_SECS,
             a2a_echo: DEFAULT_A2A_ECHO,
             quota: crate::core::quota::QuotaPolicyConfig::default(),
+            compaction: CompactionConfig::default(),
+            engine_terms: None,
             boot_id: generate_boot_id(),
         }
     }
@@ -427,8 +644,22 @@ impl Config {
     /// Loads configuration respecting the precedence hierarchy:
     /// Environment variables (`AGENT_RUN_*`) > TOML config file > Built-in defaults.
     pub fn load() -> Result<Self> {
+        Self::load_with_scan(true)
+    }
+
+    /// Loads configuration skipping the startup status scan.
+    ///
+    /// The worker daemon uses this so it can run the interrupted-job
+    /// continuation scan itself (before any job's terminal status is persisted,
+    /// otherwise the "interrupted by restart" signal is lost). Every other
+    /// caller uses [`Config::load`] which performs the standard startup scan.
+    pub fn load_skipping_startup_scan() -> Result<Self> {
+        Self::load_with_scan(false)
+    }
+
+    fn load_with_scan(run_startup_scan: bool) -> Result<Self> {
         let env_vars: HashMap<String, String> = std::env::vars().collect();
-        Self::load_with_env(&env_vars)
+        Self::load_with_env_inner(&env_vars, run_startup_scan)
     }
 
     /// Resolves the config file path respecting `AGENT_RUN_CONFIG` > default path.
@@ -441,6 +672,13 @@ impl Config {
 
     /// Internal loader accepting explicit environment map (for testing and isolation).
     pub fn load_with_env(env_vars: &HashMap<String, String>) -> Result<Self> {
+        Self::load_with_env_inner(env_vars, true)
+    }
+
+    fn load_with_env_inner(
+        env_vars: &HashMap<String, String>,
+        run_startup_scan: bool,
+    ) -> Result<Self> {
         // 1. Determine config file path
         let config_path: Option<PathBuf> = Self::resolve_config_path(env_vars);
 
@@ -449,7 +687,8 @@ impl Config {
             if path.exists() {
                 let content = std::fs::read_to_string(path)
                     .with_context(|| format!("Failed to read config file at {}", path.display()))?;
-                match toml::from_str::<ConfigFile>(&content) {
+                match parse_known::<ConfigFile, _>("config.toml", toml::Deserializer::new(&content))
+                {
                     Ok(cfg) => cfg,
                     Err(e) => {
                         anyhow::bail!(
@@ -563,12 +802,28 @@ impl Config {
             _ => expand_path(DEFAULT_REPOS_ROOT_TEMPLATE, &workspace_root),
         };
 
+        // 8b2. Resolve process home directory (HOME env var, read once here).
+        let home = env_vars
+            .get("HOME")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_SANDBOX_HOME));
+
         // 8c. Resolve antigravity_home (KUBEADP_ANTIGRAVITY_HOME override)
         let antigravity_home_raw = env_vars.get("KUBEADP_ANTIGRAVITY_HOME").cloned();
         let antigravity_home = antigravity_home_raw
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .map(|s| expand_path(&s, &workspace_root));
+
+        // 8c2. Resolve antigravity_mcp_source (AGENT_RUN_ANTIGRAVITY_MCP_SOURCE)
+        let antigravity_mcp_source = env_vars
+            .get("AGENT_RUN_ANTIGRAVITY_MCP_SOURCE")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
 
         // 8d. Resolve sandbox_home (KUBEADP_SANDBOX_HOME override)
         let sandbox_home = match env_vars.get("KUBEADP_SANDBOX_HOME").map(|s| s.trim()) {
@@ -645,8 +900,13 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(secs) if secs > 0 => secs,
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_LAUNCH_TIMEOUT_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_LAUNCH_TIMEOUT_SECS",
+                        value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg
                         .launch_timeout_secs
@@ -670,8 +930,13 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(mins) if mins >= 1 => mins,
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_STALL_MINUTES value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_STALL_MINUTES",
+                        value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg.stall_minutes.unwrap_or(DEFAULT_STALL_MINUTES)
                 }
@@ -693,8 +958,13 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(secs) => secs,
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_A2A_INTERRUPT_MIN_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_A2A_INTERRUPT_MIN_SECS",
+                        value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg
                         .a2a_interrupt_min_secs
@@ -733,8 +1003,13 @@ impl Config {
                 Ok(0) => 0,
                 Ok(secs) => secs.max(MIN_A2A_LIVE_IDLE_SECS),
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_A2A_LIVE_IDLE_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_A2A_LIVE_IDLE_SECS",
+                        value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
+                        "ignoring invalid value; using the default"
                     );
                     let v = file_cfg
                         .a2a_live_idle_secs
@@ -768,8 +1043,13 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(secs) => secs,
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_A2A_ACK_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_A2A_ACK_SECS",
+                        value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg.a2a_ack_secs.unwrap_or(DEFAULT_A2A_ACK_SECS)
                 }
@@ -789,8 +1069,13 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(secs) => secs,
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_A2A_FORCE_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_A2A_FORCE_SECS",
+                        value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg.a2a_force_secs.unwrap_or(DEFAULT_A2A_FORCE_SECS)
                 }
@@ -810,8 +1095,13 @@ impl Config {
             match env_val.parse::<u64>() {
                 Ok(secs) => secs.max(MIN_A2A_INBOX_TTL_SECS),
                 _ => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_A2A_INBOX_TTL_SECS value {env_val:?}; using the default"
+                    tracing::warn!(
+                        component = "config",
+                        env = "AGENT_RUN_A2A_INBOX_TTL_SECS",
+                        value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
+                        "ignoring invalid value; using the default"
                     );
                     file_cfg
                         .a2a_inbox_ttl_secs
@@ -870,19 +1160,6 @@ impl Config {
         } else {
             file_cfg.hindsight_enabled.unwrap_or(false)
         };
-
-        let hindsight_bank_raw = env_vars
-            .get("AGENT_RUN_HINDSIGHT_BANK")
-            .cloned()
-            .or_else(|| file_cfg.hindsight_bank.clone());
-        let hindsight_bank = hindsight_bank_raw.and_then(|b| {
-            let trimmed = b.trim().to_string();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        });
 
         let hindsight_tag_raw = env_vars
             .get("AGENT_RUN_HINDSIGHT_TAG")
@@ -1014,52 +1291,6 @@ impl Config {
             }
         });
 
-        // 13. Resolve remote_control
-        let remote_control = if let Some(env_val) = env_vars.get("AGENT_RUN_REMOTE_CONTROL") {
-            parse_bool_env("AGENT_RUN_REMOTE_CONTROL", env_val)?
-        } else {
-            file_cfg.remote_control.unwrap_or(false)
-        };
-
-        // 13b. Resolve remote_control_autostart
-        let remote_control_autostart =
-            if let Some(env_val) = env_vars.get("AGENT_RUN_REMOTE_CONTROL_AUTOSTART") {
-                parse_bool_env("AGENT_RUN_REMOTE_CONTROL_AUTOSTART", env_val)?
-            } else {
-                file_cfg.remote_control_autostart.unwrap_or(false)
-            };
-
-        // 13c. Resolve remote_control_check_secs
-        let remote_control_check_secs = if let Some(env_val) = env_vars
-            .get("AGENT_RUN_REMOTE_CONTROL_CHECK_SECS")
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-        {
-            match env_val.parse::<u64>() {
-                Ok(secs) if secs >= MIN_REMOTE_CONTROL_CHECK_SECS => secs,
-                Ok(_secs) => {
-                    eprintln!(
-                        "agent-run: AGENT_RUN_REMOTE_CONTROL_CHECK_SECS value is below minimum {MIN_REMOTE_CONTROL_CHECK_SECS}; clamping to {MIN_REMOTE_CONTROL_CHECK_SECS}"
-                    );
-                    MIN_REMOTE_CONTROL_CHECK_SECS
-                }
-                Err(_) => {
-                    eprintln!(
-                        "agent-run: ignoring invalid AGENT_RUN_REMOTE_CONTROL_CHECK_SECS value {env_val:?}; using the default"
-                    );
-                    file_cfg
-                        .remote_control_check_secs
-                        .unwrap_or(DEFAULT_REMOTE_CONTROL_CHECK_SECS)
-                        .max(MIN_REMOTE_CONTROL_CHECK_SECS)
-                }
-            }
-        } else {
-            file_cfg
-                .remote_control_check_secs
-                .unwrap_or(DEFAULT_REMOTE_CONTROL_CHECK_SECS)
-                .max(MIN_REMOTE_CONTROL_CHECK_SECS)
-        };
-
         // 13d. Resolve engine selection defaults (E1). These feed the
         // engine registry selection precedence level 3 (per-role default)
         // once E3/E5 route jobs/sessions behind the engine trait; until then
@@ -1096,8 +1327,10 @@ impl Config {
         // The job-status startup scan (recompute non-terminal job statuses
         // after a crash) is O(all jobs, each with a log-tail read), so run it
         // once per process on the first config load (the daemon/CLI entry),
-        // not on every per-request config reload.
-        if !STARTUP_SCAN_DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        // not on every per-request config reload. The worker daemon opts out
+        // (`load_skipping_startup_scan`) so it can run the interrupted-job
+        // continuation scan first, before these terminal statuses are persisted.
+        if run_startup_scan && !STARTUP_SCAN_DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
             let _ = crate::core::job::startup_scan(&state_root);
         }
 
@@ -1113,7 +1346,9 @@ impl Config {
             default_base_branch,
             state_root,
             repos_root,
+            home,
             antigravity_home,
+            antigravity_mcp_source,
             sandbox_home,
             sandbox_ro_paths,
             sandbox_env_allow,
@@ -1124,7 +1359,6 @@ impl Config {
             stall_minutes,
             max_runtime,
             hindsight_enabled,
-            hindsight_bank,
             hindsight_tag,
             hindsight_path,
             hindsight_auto_recall,
@@ -1136,9 +1370,6 @@ impl Config {
             http_proxy,
             https_proxy,
             no_proxy,
-            remote_control,
-            remote_control_autostart,
-            remote_control_check_secs,
             default_engine,
             default_session_engine,
             a2a_interrupt_min_secs,
@@ -1149,9 +1380,33 @@ impl Config {
             a2a_inbox_ttl_secs,
             a2a_echo,
             quota: resolve_quota_policy(file_cfg.quota.as_ref(), env_vars),
+            compaction: resolve_compaction_policy(file_cfg.compaction.as_ref(), env_vars),
+            engine_terms: resolve_engine_terms(file_cfg.engine_terms.as_ref(), env_vars),
             boot_id: generate_boot_id(),
         })
     }
+}
+
+/// Deserializes a configuration document. A key that is not known is ignored with a warning
+/// (an older agent must start with a newer operator), never silently.
+pub(crate) fn parse_known<'de, T, D>(document: &str, deserializer: D) -> Result<T, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    serde_ignored::deserialize(deserializer, |path| {
+        tracing::warn!(component = "config", document = %document, key = %path, error = "unknown configuration key", action = "ignored", "ignoring unknown configuration key");
+    })
+}
+
+/// Reads a number from the environment; an invalid value is ignored with a warning.
+fn number_env<T: std::str::FromStr>(env_vars: &HashMap<String, String>, name: &str) -> Option<T> {
+    let raw = env_vars.get(name)?;
+    let value = raw.trim().parse().ok();
+    if value.is_none() {
+        tracing::warn!(component = "config", env = %name, value = ?raw, error = "invalid numeric value", action = "ignored", "ignoring invalid value");
+    }
+    value
 }
 
 fn resolve_quota_policy(
@@ -1208,13 +1463,6 @@ fn resolve_quota_policy(
         if let Some(v) = f.stale_after_secs {
             p.stale_after_secs = v;
         }
-        if let Some(s) = f
-            .on_stale
-            .as_deref()
-            .and_then(crate::core::quota::OnStale::from_str_lossy)
-        {
-            p.on_stale = s;
-        }
         if let Some(v) = f.opencode_tap {
             p.opencode_tap = v;
         }
@@ -1223,64 +1471,44 @@ fn resolve_quota_policy(
         }
     }
 
-    if let Some(m) = env_vars
-        .get("KUBEADP_QUOTA_MODE")
-        .and_then(|s| crate::core::quota::QuotaMode::from_str_lossy(s))
-    {
-        p.mode = m;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_MODE") {
+        match crate::core::quota::QuotaMode::from_str_lossy(raw) {
+            Some(m) => p.mode = m,
+            None => {
+                tracing::warn!(component = "config", env = "KUBEADP_QUOTA_MODE", value = ?raw, error = "invalid quota mode", action = "ignored", "ignoring invalid value")
+            }
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT") {
         p.five_hour_min_remaining_percent = v;
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT") {
         p.weekly_min_remaining_percent = v;
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_PACING")
-        .and_then(|s| s.trim().parse::<bool>().ok())
-    {
-        p.weekly_pacing = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_PACING") {
+        match parse_bool_env("KUBEADP_QUOTA_WEEKLY_PACING", raw) {
+            Ok(v) => p.weekly_pacing = v,
+            Err(e) => {
+                tracing::warn!(component = "config", error = %e, action = "ignored", "ignoring invalid flag")
+            }
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT") {
         p.five_hour_reserve_percent = v;
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT") {
         p.weekly_reserve_percent = v;
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_TOKENS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_TOKENS") {
         p.budgets.five_hour_tokens = Some(v);
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_FIVE_HOUR_COST_USD")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_COST_USD") {
         p.budgets.five_hour_cost_usd = Some(v);
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_TOKENS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_TOKENS") {
         p.budgets.weekly_tokens = Some(v);
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_WEEKLY_COST_USD")
-        .and_then(|s| s.trim().parse::<f64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_WEEKLY_COST_USD") {
         p.budgets.weekly_cost_usd = Some(v);
     }
     if let Some(v) = env_vars
@@ -1290,37 +1518,141 @@ fn resolve_quota_policy(
     {
         p.account_key = v.to_string();
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS") {
         p.min_refresh_interval_secs = v;
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_STALE_AFTER_SECS")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-    {
+    if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_STALE_AFTER_SECS") {
         p.stale_after_secs = v;
     }
-    if let Some(s) = env_vars
-        .get("KUBEADP_QUOTA_ON_STALE")
-        .and_then(|s| crate::core::quota::OnStale::from_str_lossy(s))
-    {
-        p.on_stale = s;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_OPENCODE_TAP") {
+        match parse_bool_env("KUBEADP_QUOTA_OPENCODE_TAP", raw) {
+            Ok(v) => p.opencode_tap = v,
+            Err(e) => {
+                tracing::warn!(component = "config", error = %e, action = "ignored", "ignoring invalid flag")
+            }
+        }
     }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_OPENCODE_TAP")
-        .and_then(|s| s.trim().parse::<bool>().ok())
-    {
-        p.opencode_tap = v;
-    }
-    if let Some(v) = env_vars
-        .get("KUBEADP_QUOTA_PROBE_OPENCODE")
-        .and_then(|s| s.trim().parse::<bool>().ok())
-    {
-        p.probe_opencode = v;
+    if let Some(raw) = env_vars.get("KUBEADP_QUOTA_PROBE_OPENCODE") {
+        match parse_bool_env("KUBEADP_QUOTA_PROBE_OPENCODE", raw) {
+            Ok(v) => p.probe_opencode = v,
+            Err(e) => {
+                tracing::warn!(component = "config", error = %e, action = "ignored", "ignoring invalid flag")
+            }
+        }
     }
     p
+}
+
+fn resolve_engine_terms(
+    file: Option<&EngineTerms>,
+    env_vars: &HashMap<String, String>,
+) -> Option<EngineTerms> {
+    env_vars
+        .get("KUBEADP_ENGINE_TERMS_DATA_SHARING")
+        .and_then(|raw| parse_bool_env("KUBEADP_ENGINE_TERMS_DATA_SHARING", raw).ok())
+        .map(|data_sharing| EngineTerms { data_sharing })
+        .or_else(|| file.cloned())
+}
+
+fn resolve_compaction_policy(
+    file: Option<&CompactionConfigFile>,
+    env_vars: &HashMap<String, String>,
+) -> CompactionConfig {
+    let mut c = CompactionConfig::default();
+    if let Some(f) = file {
+        if let Some(v) = f.auto {
+            c.auto = v;
+        }
+        if let Some(v) = f.threshold_tokens {
+            c.threshold_tokens = Some(v);
+        }
+        if let Some(v) = f.keep_tokens {
+            c.keep_tokens = Some(v);
+        }
+        if let Some(v) = f.model.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            c.model = Some(v.to_string());
+        }
+        if let Some(v) = f
+            .instructions
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            c.instructions = Some(v.to_string());
+        }
+        if let Some(v) = f.before_retry {
+            c.before_retry = v;
+        }
+    }
+
+    if let Some(raw) = env_vars.get("KUBEADP_COMPACTION_AUTO") {
+        match parse_bool_env("KUBEADP_COMPACTION_AUTO", raw) {
+            Ok(v) => c.auto = v,
+            Err(e) => {
+                tracing::warn!(component = "config", error = %e, action = "ignored", "ignoring invalid flag")
+            }
+        }
+    }
+    if let Some(v) = number_env(env_vars, "KUBEADP_COMPACTION_THRESHOLD_TOKENS") {
+        c.threshold_tokens = Some(v);
+    }
+    if let Some(v) = number_env(env_vars, "KUBEADP_COMPACTION_KEEP_TOKENS") {
+        c.keep_tokens = Some(v);
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_COMPACTION_MODEL")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        c.model = Some(v.to_string());
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_COMPACTION_INSTRUCTIONS")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        c.instructions = Some(v.to_string());
+    }
+    if let Some(raw) = env_vars.get("KUBEADP_COMPACTION_BEFORE_RETRY") {
+        match parse_bool_env("KUBEADP_COMPACTION_BEFORE_RETRY", raw) {
+            Ok(v) => c.before_retry = v,
+            Err(e) => {
+                tracing::warn!(component = "config", error = %e, action = "ignored", "ignoring invalid flag")
+            }
+        }
+    }
+    c
+}
+
+/// Decides whether a job is compacted before it is retried.
+///
+/// Precedence: an explicit `compact` flag on the retry action, then the
+/// job's own `compact_before_retry`, then the agent's live default
+/// (`before_retry` of the hot-reloaded compaction values, `true` by
+/// default). Pass [`Config::compaction_live`] for the agent default so the
+/// decision always uses the live values.
+pub fn decide_compact_before_retry(
+    retry_compact: Option<bool>,
+    job_compact_before_retry: Option<bool>,
+    compaction: &CompactionConfig,
+) -> bool {
+    retry_compact
+        .or(job_compact_before_retry)
+        .unwrap_or(compaction.before_retry)
+}
+
+impl Config {
+    /// Returns the live compaction settings from the process-wide
+    /// [`LiveCompaction`], re-reading the hot-reloaded compaction file on
+    /// every call so an operator update applies without a Pod restart. The
+    /// values resolved at load are registered once on the first call; a
+    /// deleted file falls back to the built-in defaults and an unreadable or
+    /// invalid file to the last good values (reported as a failure episode).
+    pub fn compaction_live(&self) -> CompactionConfig {
+        let live = live_compaction();
+        live.seed_once(&self.compaction);
+        live.current()
+    }
 }
 
 /// Atomically writes content to a target file via a temporary file and rename.
@@ -1440,7 +1772,6 @@ mod tests {
         assert_eq!(cfg.launch_timeout_secs, DEFAULT_LAUNCH_TIMEOUT_SECS);
         assert_eq!(cfg.stall_minutes, DEFAULT_STALL_MINUTES);
         assert!(!cfg.hindsight_enabled);
-        assert_eq!(cfg.hindsight_bank, None);
         assert_eq!(cfg.hindsight_path, PathBuf::from("hindsight"));
         assert_eq!(cfg.a2a_live_stdin, DEFAULT_A2A_LIVE_STDIN);
         assert_eq!(cfg.a2a_live_idle_secs, DEFAULT_A2A_LIVE_IDLE_SECS);
@@ -1592,7 +1923,6 @@ launch_timeout_secs = 4
         let config_file_path = temp_dir.path().join("config.toml");
         let toml_content = r#"
 hindsight_enabled = true
-hindsight_bank = "file-bank"
 hindsight_tag = "file-tag"
 hindsight_path = "file-hindsight"
 hindsight_auto_recall = true
@@ -1605,14 +1935,12 @@ hindsight_profile = "file-profile"
 
         let env = env_with(&[
             ("AGENT_RUN_CONFIG", config_file_path.to_str().unwrap()),
-            ("AGENT_RUN_HINDSIGHT_BANK", "env-bank"),
             ("AGENT_RUN_HINDSIGHT_AUTO_RETAIN", "false"),
         ]);
 
         let cfg = Config::load_with_env(&env).expect("load hindsight config");
 
         // ENV wins over FILE
-        assert_eq!(cfg.hindsight_bank, Some("env-bank".to_string()));
         assert!(!cfg.hindsight_auto_retain);
 
         // FILE wins over DEFAULT
@@ -1628,12 +1956,10 @@ hindsight_profile = "file-profile"
     #[test]
     fn test_hindsight_empty_strings_are_none() {
         let env = env_with(&[
-            ("AGENT_RUN_HINDSIGHT_BANK", "   "),
             ("AGENT_RUN_HINDSIGHT_URL", ""),
             ("AGENT_RUN_HINDSIGHT_ENABLED", ""),
         ]);
         let cfg = Config::load_with_env(&env).unwrap();
-        assert_eq!(cfg.hindsight_bank, None);
         assert_eq!(cfg.hindsight_url, None);
         // empty string parses to false
         assert!(!cfg.hindsight_enabled);
@@ -1651,6 +1977,133 @@ hindsight_profile = "file-profile"
         assert!(serialized.contains("gc_max_age_days = 7"));
         assert!(!serialized.contains("antigravity_path"));
         assert!(!serialized.contains("hindsight_bank"));
+    }
+
+    #[test]
+    fn test_compaction_resolution_from_file_and_env() {
+        // Built-in defaults when nothing is configured.
+        let cfg = Config::load_with_env(&HashMap::new()).expect("load defaults");
+        assert!(cfg.compaction.auto);
+        assert!(cfg.compaction.before_retry);
+        assert_eq!(cfg.compaction.threshold_tokens, None);
+        assert_eq!(cfg.compaction.model, None);
+
+        // File values apply where set.
+        let file = CompactionConfigFile {
+            auto: Some(false),
+            threshold_tokens: Some(8000),
+            keep_tokens: Some(2000),
+            model: Some("claude-sonnet".to_string()),
+            instructions: Some("keep decisions".to_string()),
+            before_retry: Some(false),
+        };
+        let c = resolve_compaction_policy(Some(&file), &HashMap::new());
+        assert!(!c.auto);
+        assert!(!c.before_retry);
+        assert_eq!(c.threshold_tokens, Some(8000));
+        assert_eq!(c.keep_tokens, Some(2000));
+        assert_eq!(c.model.as_deref(), Some("claude-sonnet"));
+        assert_eq!(c.instructions.as_deref(), Some("keep decisions"));
+
+        // Environment wins over the file.
+        let env = env_with(&[
+            ("KUBEADP_COMPACTION_AUTO", "true"),
+            ("KUBEADP_COMPACTION_BEFORE_RETRY", "true"),
+            ("KUBEADP_COMPACTION_THRESHOLD_TOKENS", "12000"),
+        ]);
+        let c = resolve_compaction_policy(Some(&file), &env);
+        assert!(c.auto);
+        assert!(c.before_retry);
+        assert_eq!(c.threshold_tokens, Some(12000));
+        assert_eq!(c.keep_tokens, Some(2000));
+
+        // An invalid boolean env is ignored with a warning, keeping the file value.
+        let env = env_with(&[("KUBEADP_COMPACTION_AUTO", "maybe")]);
+        let c = resolve_compaction_policy(Some(&file), &env);
+        assert!(!c.auto);
+    }
+
+    #[test]
+    fn test_decide_compact_before_retry_table() {
+        let cfg = CompactionConfig {
+            before_retry: true,
+            ..Default::default()
+        };
+        // The explicit retry flag wins over everything.
+        assert!(decide_compact_before_retry(Some(true), Some(false), &cfg));
+        assert!(!decide_compact_before_retry(Some(false), Some(true), &cfg));
+        // The job's own preference applies when the retry flag is unset.
+        assert!(decide_compact_before_retry(None, Some(true), &cfg));
+        assert!(!decide_compact_before_retry(None, Some(false), &cfg));
+        // Both unset falls back to the agent's live default.
+        assert!(decide_compact_before_retry(None, None, &cfg));
+
+        let cfg_off = CompactionConfig {
+            before_retry: false,
+            ..Default::default()
+        };
+        assert!(!decide_compact_before_retry(None, None, &cfg_off));
+    }
+
+    #[test]
+    fn test_compaction_live_read_fresh_and_keeps_last_good() {
+        let temp_dir = tempdir().unwrap();
+        let path = temp_dir.path().join("compaction.toml");
+
+        // Point the live reader at the temp file via the env override.
+        let prev = std::env::var_os("KUBEADP_COMPACTION_FILE");
+        unsafe { std::env::set_var("KUBEADP_COMPACTION_FILE", &path) };
+
+        let live = LiveCompaction::new(CompactionConfig::default());
+
+        // No file yet: the built-in defaults apply -- never stale values.
+        let c = live.current();
+        assert!(c.auto);
+        assert!(c.before_retry);
+        assert_eq!(c.threshold_tokens, None);
+
+        // A written file is picked up fresh (no restart needed).
+        std::fs::write(
+            &path,
+            "[compaction]\nauto = true\nthreshold_tokens = 20000\nkeep_tokens = 4000\nbefore_retry = false\n",
+        )
+        .unwrap();
+        let c = live.current();
+        assert!(c.auto);
+        assert_eq!(c.threshold_tokens, Some(20000));
+        assert_eq!(c.keep_tokens, Some(4000));
+        assert!(!c.before_retry);
+
+        // An updated file is reflected on the next call.
+        std::fs::write(
+            &path,
+            "[compaction]\nauto = false\nthreshold_tokens = 30000\n",
+        )
+        .unwrap();
+        let c = live.current();
+        assert!(!c.auto);
+        assert_eq!(c.threshold_tokens, Some(30000));
+
+        // An invalid file keeps the last good values.
+        std::fs::write(&path, "not valid toml [[[").unwrap();
+        let c = live.current();
+        assert!(!c.auto);
+        assert_eq!(c.threshold_tokens, Some(30000));
+
+        // An unreadable file also keeps the last good values. Simulate an
+        // unreadable target by pointing at a directory.
+        let dir_path = temp_dir.path().join("adir");
+        std::fs::create_dir_all(&dir_path).unwrap();
+        unsafe { std::env::set_var("KUBEADP_COMPACTION_FILE", &dir_path) };
+        let c = live.current();
+        assert!(!c.auto);
+        assert_eq!(c.threshold_tokens, Some(30000));
+
+        // Restore the env var.
+        match prev {
+            Some(v) => unsafe { std::env::set_var("KUBEADP_COMPACTION_FILE", v) },
+            None => unsafe { std::env::remove_var("KUBEADP_COMPACTION_FILE") },
+        }
     }
 
     #[test]
@@ -1917,164 +2370,6 @@ no_proxy = "file-no-proxy"
     }
 
     #[test]
-    fn test_remote_control_config_precedence_and_env_values() {
-        let temp_dir = tempdir().unwrap();
-        let state_root = temp_dir.path().join("state").to_str().unwrap().to_string();
-
-        // 1. Unset by default -> false
-        let env_unset = env_with(&[("AGENT_RUN_STATE_ROOT", &state_root)]);
-        let cfg = Config::load_with_env(&env_unset).unwrap();
-        assert!(!cfg.remote_control);
-
-        // 2. Env values: "0", "1", "true", "TRUE"
-        let env_zero = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "0"),
-        ]);
-        assert!(!Config::load_with_env(&env_zero).unwrap().remote_control);
-
-        let env_one = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "1"),
-        ]);
-        assert!(Config::load_with_env(&env_one).unwrap().remote_control);
-
-        let env_true = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "true"),
-        ]);
-        assert!(Config::load_with_env(&env_true).unwrap().remote_control);
-
-        let env_caps = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "TRUE"),
-        ]);
-        assert!(Config::load_with_env(&env_caps).unwrap().remote_control);
-
-        // 3. TOML file resolution and env precedence
-        let config_file_path = temp_dir.path().join("config.toml");
-        fs::write(&config_file_path, "remote_control = true\n").unwrap();
-
-        let env_file = env_with(&[
-            ("AGENT_RUN_CONFIG", config_file_path.to_str().unwrap()),
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-        ]);
-        assert!(Config::load_with_env(&env_file).unwrap().remote_control);
-
-        let env_override = env_with(&[
-            ("AGENT_RUN_CONFIG", config_file_path.to_str().unwrap()),
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "0"),
-        ]);
-        assert!(!Config::load_with_env(&env_override).unwrap().remote_control);
-
-        // 4. Invalid value fails
-        let env_invalid = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "invalid_bool"),
-        ]);
-        assert!(Config::load_with_env(&env_invalid).is_err());
-    }
-
-    #[test]
-    fn test_remote_control_autostart_and_check_secs() {
-        let temp_dir = tempdir().unwrap();
-        let state_root = temp_dir.path().join("state").to_str().unwrap().to_string();
-
-        // 1. Defaults
-        let env_unset = env_with(&[("AGENT_RUN_STATE_ROOT", &state_root)]);
-        let cfg = Config::load_with_env(&env_unset).unwrap();
-        assert!(!cfg.remote_control_autostart);
-        assert_eq!(
-            cfg.remote_control_check_secs,
-            DEFAULT_REMOTE_CONTROL_CHECK_SECS
-        );
-
-        // 2. Autostart env values
-        let env_as_true = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_AUTOSTART", "true"),
-        ]);
-        assert!(
-            Config::load_with_env(&env_as_true)
-                .unwrap()
-                .remote_control_autostart
-        );
-
-        let env_as_one = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_AUTOSTART", "1"),
-        ]);
-        assert!(
-            Config::load_with_env(&env_as_one)
-                .unwrap()
-                .remote_control_autostart
-        );
-
-        let env_as_zero = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_AUTOSTART", "0"),
-        ]);
-        assert!(
-            !Config::load_with_env(&env_as_zero)
-                .unwrap()
-                .remote_control_autostart
-        );
-
-        // 3. Check secs valid, clamped, fallback
-        let env_cs_valid = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_CHECK_SECS", "30"),
-        ]);
-        assert_eq!(
-            Config::load_with_env(&env_cs_valid)
-                .unwrap()
-                .remote_control_check_secs,
-            30
-        );
-
-        // Below minimum 10 clamps to 10
-        let env_cs_small = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_CHECK_SECS", "5"),
-        ]);
-        assert_eq!(
-            Config::load_with_env(&env_cs_small)
-                .unwrap()
-                .remote_control_check_secs,
-            10
-        );
-
-        // Invalid integer falls back to default 60
-        let env_cs_invalid = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_CHECK_SECS", "abc"),
-        ]);
-        assert_eq!(
-            Config::load_with_env(&env_cs_invalid)
-                .unwrap()
-                .remote_control_check_secs,
-            60
-        );
-
-        // 4. File config resolution
-        let config_file_path = temp_dir.path().join("config.toml");
-        fs::write(
-            &config_file_path,
-            "remote_control_autostart = true\nremote_control_check_secs = 45\n",
-        )
-        .unwrap();
-
-        let env_file = env_with(&[
-            ("AGENT_RUN_CONFIG", config_file_path.to_str().unwrap()),
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-        ]);
-        let cfg_file = Config::load_with_env(&env_file).unwrap();
-        assert!(cfg_file.remote_control_autostart);
-        assert_eq!(cfg_file.remote_control_check_secs, 45);
-    }
-
-    #[test]
     fn test_engine_defaults_unset_by_default() {
         // E1: the engine selection defaults exist but are None unless
         // configured -- nothing changes for existing deployments.
@@ -2219,5 +2514,50 @@ no_proxy = "file-no-proxy"
             ("KUBEADP_SANDBOX_RO_PATHS", "relative/path"),
         ]);
         assert!(Config::load_with_env(&env_invalid).is_err());
+    }
+
+    #[test]
+    fn test_quota_env_bool_flags_accept_one_and_yes() {
+        let temp_dir = tempdir().unwrap();
+        let state_root = temp_dir.path().join("state").to_str().unwrap().to_string();
+        let env = env_with(&[
+            ("AGENT_RUN_STATE_ROOT", &state_root),
+            ("KUBEADP_QUOTA_WEEKLY_PACING", "1"),
+            ("KUBEADP_QUOTA_OPENCODE_TAP", "1"),
+            ("KUBEADP_QUOTA_PROBE_OPENCODE", "yes"),
+        ]);
+        let cfg = Config::load_with_env(&env).unwrap();
+        assert!(cfg.quota.weekly_pacing);
+        assert!(cfg.quota.opencode_tap);
+        assert!(cfg.quota.probe_opencode);
+
+        let env_zero = env_with(&[
+            ("AGENT_RUN_STATE_ROOT", &state_root),
+            ("KUBEADP_QUOTA_WEEKLY_PACING", "0"),
+            ("KUBEADP_QUOTA_OPENCODE_TAP", "no"),
+            ("KUBEADP_QUOTA_PROBE_OPENCODE", "false"),
+        ]);
+        let cfg_zero = Config::load_with_env(&env_zero).unwrap();
+        assert!(!cfg_zero.quota.weekly_pacing);
+        assert!(!cfg_zero.quota.opencode_tap);
+        assert!(!cfg_zero.quota.probe_opencode);
+    }
+
+    #[test]
+    fn unknown_keys_and_invalid_numbers_do_not_stop_the_start() {
+        let temp_dir = tempdir().unwrap();
+        let state_root = temp_dir.path().join("state").to_str().unwrap().to_string();
+        let file = temp_dir.path().join("config.toml");
+        std::fs::write(&file, "max_paralel = 5\nmax_parallel = 4\n").unwrap();
+        let env = env_with(&[
+            ("AGENT_RUN_STATE_ROOT", &state_root),
+            ("AGENT_RUN_CONFIG", file.to_str().unwrap()),
+            ("KUBEADP_QUOTA_WEEKLY_TOKENS", "many"),
+            ("KUBEADP_QUOTA_FIVE_HOUR_TOKENS", " 12 "),
+        ]);
+        let cfg = Config::load_with_env(&env).unwrap();
+        assert_eq!(cfg.max_parallel, 4);
+        assert_eq!(cfg.quota.budgets.weekly_tokens, None);
+        assert_eq!(cfg.quota.budgets.five_hour_tokens, Some(12));
     }
 }

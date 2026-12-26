@@ -1,18 +1,13 @@
-import React, { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { CreateTeamRequest, Team, TeamSpec } from '../api/client';
+import React, { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import api, { type Team, type TeamSpec } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
-import FormShell, { FormSectionConfig } from './FormShell';
-import Select from './Select';
-import { inputClass, labelClass } from './ProjectSpecForm';
-import TeamSpecForm, { cleanTeamSpec, validateTeamSpec } from './TeamSpecForm';
-
-interface CreatedTeam {
-  metadata?: { name?: string; namespace?: string };
-  name?: string;
-  namespace?: string;
-}
+import { specChanges, text } from '../forms/spec';
+import Checkbox from './Checkbox';
+import FormShell, { openFields } from './FormShell';
+import IdentityFields from './IdentityFields';
+import { nameError } from './NameField';
 
 export interface TeamFormProps {
   mode: 'create' | 'edit';
@@ -22,219 +17,115 @@ export interface TeamFormProps {
   onCancel: () => void;
 }
 
-const readOnlyClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800/60 text-sm text-stone-500 dark:text-stone-400 font-mono cursor-not-allowed';
-
-export default function TeamForm({
-  mode,
-  initial,
-  namespace: propNamespace,
-  onSuccess,
-  onCancel,
-}: TeamFormProps) {
+export default function TeamForm({ mode, initial, namespace: fixedNamespace, onSuccess, onCancel }: TeamFormProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
-
+  const { formNamespace } = useNamespace();
   const isEdit = mode === 'edit';
+  const stored: TeamSpec = initial?.spec ?? {
+    displayName: initial?.displayName,
+    description: initial?.description,
+  };
 
-  const initialNs = propNamespace || '';
-  const initialName = initial?.group || '';
-  const initialSpec = initial?.spec;
+  const [namespace, setNamespace] = useState(fixedNamespace || formNamespace);
+  const [name, setName] = useState(initial?.group ?? '');
+  const [spec, setSpec] = useState(stored);
+  const [showValidation, setShowValidation] = useState(false);
 
-  const [selectedNamespace, setSelectedNamespace] = useState(
-    initialNs || propNamespace || (isAllNamespaces ? 'default' : globalNamespace || 'default'),
-  );
-  const [name, setName] = useState(initialName);
-  const [spec, setSpec] = useState<TeamSpec>(() => (initialSpec ? { ...initialSpec } : {}));
-  const [validationErrors, setValidationErrors] = useState<string[]>([]);
-
-  const { data: namespacesData } = useQuery({
-    queryKey: ['namespaces'],
-    queryFn: () => api.getNamespaces(),
-    enabled: !isEdit,
+  const buildSpec = (): TeamSpec => ({
+    displayName: text(spec.displayName ?? ''),
+    description: text(spec.description ?? ''),
+    a2a: spec.a2a?.enabled === undefined ? undefined : { enabled: spec.a2a.enabled },
   });
+  const [original] = useState(buildSpec);
+  const changes = isEdit ? specChanges(original, buildSpec()) : [];
 
-  const namespaces = useMemo(() => namespacesData?.namespaces || [], [namespacesData]);
-  const effectiveNamespace = selectedNamespace || 'default';
-
-  const { data: templatesData } = useQuery({
-    queryKey: ['agent-templates', effectiveNamespace],
-    queryFn: () => api.listAgentTemplates(effectiveNamespace, { limit: 100 }),
-    enabled: Boolean(effectiveNamespace),
-  });
-
-  const templateOptions = useMemo(
-    () => (templatesData?.templates || []).map((t) => t.name),
-    [templatesData],
-  );
+  const errors: Record<string, string> = {};
+  if (!isEdit && !name.trim()) errors.name = 'Name is required.';
+  else if (!isEdit && nameError(name)) errors.name = nameError(name)!;
 
   const mutation = useMutation({
-    mutationFn: (data: CreateTeamRequest) =>
-      isEdit && initial
-        ? api.updateTeam(initialNs, initialName, cleanTeamSpec(spec))
-        : api.createTeam(selectedNamespace, data),
-    onSuccess: (res) => {
-      const team = res as CreatedTeam;
-      const teamName = team.metadata?.name || team.name || (isEdit && initial ? initialName : name);
-      const teamNs = team.metadata?.namespace || team.namespace || selectedNamespace;
+    mutationFn: () =>
+      isEdit
+        ? api.updateTeam(namespace, name, buildSpec())
+        : api.createTeam(namespace, { name: name.trim(), ...buildSpec() }),
+    onSuccess: () => {
+      const team = name.trim();
       queryClient.invalidateQueries({ queryKey: ['teams'] });
-      queryClient.invalidateQueries({ queryKey: ['team', teamNs, teamName] });
-      addToast(
-        isEdit
-          ? `Team "${teamName}" updated successfully`
-          : `Team "${teamName}" created successfully`,
-        'success',
-      );
-      onSuccess(teamName, teamNs);
+      queryClient.invalidateQueries({ queryKey: ['team', namespace, team] });
+      addToast(`Team "${team}" ${isEdit ? 'updated' : 'created'} successfully`, 'success');
+      onSuccess(team, namespace);
     },
-    onError: (err: Error) => {
-      addToast(`Failed to ${isEdit ? 'update' : 'create'} team: ${err.message}`, 'error');
-    },
+    onError: (err: Error) => addToast(`Failed to ${isEdit ? 'update' : 'create'} team: ${err.message}`, 'error'),
   });
-
-  const changes = useMemo(() => {
-    if (!isEdit || !initialSpec) return [];
-    const list: string[] = [];
-    if ((initialSpec.displayName || '') !== (spec.displayName || '')) list.push('Display name updated');
-    if ((initialSpec.description || '') !== (spec.description || '')) list.push('Description updated');
-    if (JSON.stringify(initialSpec.a2a || {}) !== JSON.stringify(spec.a2a || {})) list.push('a2a updated');
-    if (JSON.stringify(initialSpec.defaults || {}) !== JSON.stringify(spec.defaults || {})) {
-      list.push('defaults updated');
-    }
-    if (JSON.stringify(initialSpec) !== JSON.stringify(spec) && list.length === 0) {
-      list.push('team settings updated');
-    }
-    return list;
-  }, [isEdit, initialSpec, spec]);
-
-  const isDirty = isEdit ? changes.length > 0 : Boolean(name || spec.displayName || spec.description);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const errs: string[] = [];
-    if (!isEdit && !selectedNamespace) errs.push('Select a namespace');
-    if (!isEdit && !name.trim()) errs.push('Enter a team name');
-    errs.push(...validateTeamSpec(spec));
-
-    if (errs.length > 0) {
-      setValidationErrors(errs);
-      return;
-    }
-
-    setValidationErrors([]);
-    const cleaned = cleanTeamSpec(spec);
-    mutation.mutate({ name: isEdit && initial ? initialName : name.trim(), ...cleaned });
+    setShowValidation(true);
+    if (Object.keys(errors).length === 0) mutation.mutate();
   };
 
-  const sections: FormSectionConfig[] = [
-    {
-      id: 'section-identity',
-      title: 'Identity',
-      description: 'Team name and namespace.',
-      hasError: validationErrors.some((e) => e.includes('namespace') || e.includes('team name')),
-      render: () => (
-        <div className="space-y-4">
-          {!isEdit && isAllNamespaces && namespaces.length > 0 && (
-            <div>
-              <label htmlFor="namespace" className={labelClass}>
-                Namespace
-              </label>
-              <Select
-                id="namespace"
-                value={selectedNamespace}
-                onChange={setSelectedNamespace}
-                options={namespaces.map((ns) => ({ value: ns, label: ns }))}
-                placeholder="Select namespace..."
-                required
-              />
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="name" className={labelClass}>
-                Name {!isEdit && '*'}
-              </label>
-              {isEdit ? (
-                <>
-                  <input
-                    type="text"
-                    id="name"
-                    value={name}
-                    readOnly
-                    disabled
-                    className={readOnlyClass}
-                  />
-                  <p className="mt-1 text-xs text-stone-400 dark:text-stone-500">
-                    Immutable after creation.
-                  </p>
-                </>
-              ) : (
-                <input
-                  type="text"
-                  id="name"
-                  value={name}
-                  onChange={(e) => {
-                    const sanitized = e.target.value
-                      .toLowerCase()
-                      .replace(/\s+/g, '-')
-                      .replace(/[^a-z0-9\-.]/g, '');
-                    setName(sanitized);
-                  }}
-                  required
-                  placeholder="platform-team"
-                  className={inputClass}
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: 'section-spec',
-      title: 'Team Configuration',
-      description: 'Display name, A2A policies, default template, quota windows, and credential rotation.',
-      hasError: validationErrors.some((e) => !e.includes('namespace') && !e.includes('team name')),
-      render: () => (
-        <TeamSpecForm
-          value={spec}
-          onChange={setSpec}
-          templateOptions={templateOptions}
-        />
-      ),
-    },
-  ];
-
-  const breadcrumbs =
-    isEdit && initial
-      ? [
-          { label: 'Teams', to: '/teams' },
-          { label: initialNs, isNamespace: true },
-          { label: initialName, to: `/teams/${initialNs}/${initialName}` },
-          { label: 'Edit' },
-        ]
-      : [
-          { label: 'Teams', to: '/teams' },
-          { label: 'New Team' },
-        ];
-
+  const messages = spec.a2a?.enabled !== false;
   return (
     <FormShell
       kind="team"
       mode={mode}
-      title={isEdit && initial ? `Edit ${initialName}` : 'New Team'}
-      subtitle="Group Agents into a team with shared A2A policies, defaults and quota windows."
-      breadcrumbs={breadcrumbs}
-      sections={sections}
+      title={isEdit ? `Edit ${name}` : 'New Team'}
+      subtitle="Agents that work together. An agent chooses its team in its own settings."
+      breadcrumbs={
+        isEdit
+          ? [
+              { label: 'Teams', to: '/teams' },
+              { label: namespace, isNamespace: true },
+              { label: name, to: `/teams/${namespace}/${name}` },
+              { label: 'Edit' },
+            ]
+          : [{ label: 'Teams', to: '/teams' }, { label: 'New Team' }]
+      }
+      sections={[
+        {
+          id: 'section-identity',
+          title: 'Team',
+          hasError: showValidation && !!errors.name,
+          render: () => (
+            <div className="space-y-4">
+              <IdentityFields
+                isEdit={isEdit}
+                name={name}
+                onNameChange={setName}
+                nameError={showValidation ? errors.name : undefined}
+                namePlaceholder="platform"
+                namespace={namespace}
+                onNamespaceChange={setNamespace}
+                namespaceHint="Agents of this namespace can join."
+                displayName={spec.displayName ?? ''}
+                onDisplayNameChange={(displayName) => setSpec((s) => ({ ...s, displayName }))}
+                displayNameId="team-displayName"
+                displayNamePlaceholder="Platform"
+                description={spec.description ?? ''}
+                onDescriptionChange={(description) => setSpec((s) => ({ ...s, description }))}
+                descriptionId="team-description"
+              />
+              <Checkbox
+                id="team-a2a-enabled"
+                checked={messages}
+                onChange={(enabled) => setSpec((s) => ({ ...s, a2a: { ...s.a2a, enabled } }))}
+                label="Members Can Message Each Other"
+                hint="When off, they also do not find each other in the directory."
+              />
+            </div>
+          ),
+        },
+      ]}
       onSubmit={handleSubmit}
       onCancel={onCancel}
-      submitLabel={isEdit ? 'Save Changes' : 'Create Team'}
+      submitLabel={isEdit ? 'Save Changes' : 'Create'}
       isSubmitting={mutation.isPending}
-      isDirty={isDirty}
+      isDirty={isEdit ? changes.length > 0 : Boolean(name || spec.displayName)}
       changes={changes}
-      validationSummary={validationErrors}
+      open={openFields(errors, { name: ['name', 'Name'] })}
+      summary={`${namespace}/${name} · ${messages ? 'members can message each other' : 'no messages between members'}`}
+      formError={mutation.error?.message ?? null}
     />
   );
 }

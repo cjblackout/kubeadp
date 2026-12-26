@@ -42,15 +42,10 @@ test.describe('J1 job detail — overview', () => {
     // ---- header -------------------------------------------------------------
     await jobDetail.expectHeader(phase);
 
-    // ---- grid: duration, timeout, pod, start/completion ---------------------
+    // ---- grid: duration, timeout, start/completion ---------------------
     const grid = await jobDetail.overviewGrid();
     equal(grid['Duration'], apiJob.duration || '-', 'overview Duration');
     if (apiJob.timeout) equal(grid['Timeout'], apiJob.timeout, 'overview Timeout');
-    if (apiJob.podName) {
-      equal(grid['Pod'], `${apiJob.namespace}/${apiJob.podName}`, 'overview Pod');
-    }
-    // CR podName must agree with the API (independent pair)
-    equal((cr.status.podName) || '', apiJob.podName || '', 'CR podName vs API podName');
     // Start Time / Completion are relative renderings of the API timestamps.
     if (apiJob.startTime) expectRelativeTime(grid['Start Time'], apiJob.startTime, 'overview Start Time');
     if (apiJob.completionTime) expectRelativeTime(grid['Completion'], apiJob.completionTime, 'overview Completion');

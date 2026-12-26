@@ -12,7 +12,7 @@ use crate::core::config::Config;
 use crate::core::hindsight::{
     append_to_log_file, execute_recall, extract_prompt_text, parse_recall_items,
     parse_recall_response, prepend_recalled_context, resolve_turn_sync_enabled,
-    validate_hindsight_config, validate_hindsight_query,
+    validate_hindsight_query,
 };
 use crate::core::hindsight_session::HindsightSessionState;
 #[cfg(not(feature = "engine"))]
@@ -21,7 +21,124 @@ use crate::core::job::{compute_status, restore_conversation_id, JobMetadata, Job
 use crate::core::output::CommandOutput;
 use crate::core::runner::{launch_background_job, PROMPT_ARGV_MAX_BYTES};
 
+/// Continuation prompt passed when resuming a paused job.
+pub const PAUSED_RESUME_PROMPT: &str =
+    "Continue from where you were paused. Review the current worktree state and complete the task.";
+
 pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
+    run_inner(config, args, false)
+}
+
+/// Resumes a job whose continuation or retry was held waiting for per-run
+/// credentials once those credentials have been delivered.
+pub fn resume_waiting_job(config: &Config, job_id: &str) -> Result<CommandOutput> {
+    let args = RetryArgs {
+        model: None,
+        job_id: job_id.to_string(),
+        hindsight: None,
+        hindsight_query: None,
+        hindsight_turn_sync: None,
+        prompt: None,
+        credentials: None,
+        compact_before_retry: None,
+    };
+    run(config, &args)
+}
+
+/// Resumes a paused job by reusing the retry path (slot check, quota admission,
+/// conversation resume, and message-queue drain), while excluding the paused
+/// duration from the job's `max_runtime` clock.
+pub fn resume_paused_job(
+    config: &Config,
+    job_id: &str,
+    prompt: Option<&str>,
+) -> Result<CommandOutput> {
+    let continuation = match prompt {
+        Some(text) => format!("{PAUSED_RESUME_PROMPT}\n\n{text}"),
+        None => PAUSED_RESUME_PROMPT.to_string(),
+    };
+    let args = RetryArgs {
+        model: None,
+        job_id: job_id.to_string(),
+        hindsight: None,
+        hindsight_query: None,
+        hindsight_turn_sync: None,
+        compact_before_retry: None,
+        prompt: Some(continuation),
+        credentials: None,
+    };
+    run_inner(config, &args, true)
+}
+
+/// Compacts the conversation of a claimed attempt with the engine's own means,
+/// before anything is recalled for it. Every retry goes through here: of a user,
+/// of the operator after a stall, after a restart, and the resume of a paused
+/// job. An empty conversation is a success; a stop ends the engine's program.
+#[cfg(feature = "engine")]
+fn compact_conversation(
+    config: &Config,
+    job_engine: &std::sync::Arc<dyn crate::engine::Engine>,
+    meta: &JobMetadata,
+    attempt: &crate::core::compacting::RetryCompaction,
+) -> Result<()> {
+    let engine_id = job_engine.id().to_string();
+    let run = crate::engine::run::Run::from_job(meta, &engine_id, &config.state_root);
+    let instructions = config.compaction_live().instructions;
+    let result = attempt.run(|| -> Result<crate::engine::run::Compaction> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            tokio::select! {
+                result = job_engine.compact(&run, instructions.as_deref()) => Ok(result?),
+                () = async {
+                    while !attempt.stopped() {
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    }
+                } => Err(anyhow::anyhow!("the compaction was stopped")),
+            }
+        })
+    });
+
+    match result {
+        Ok(crate::engine::run::Compaction::Done {
+            tokens_before,
+            tokens_after,
+        }) => {
+            if let Ok(db) = crate::state::StateDb::open(&config.state_root) {
+                let _ = db.runs_meta().record_compact(
+                    &meta.job_id,
+                    crate::engine::run::RunKind::Job,
+                    "compacted before retry",
+                    "retry",
+                    tokens_before.map(|t| t as i64),
+                    tokens_after.map(|t| t as i64),
+                );
+            }
+            Ok(())
+        }
+        Ok(crate::engine::run::Compaction::NothingToCompact) => Ok(()),
+        Err(e) => Err(crate::core::error::AgentRunError::invalid(
+            "compact_before_retry_failed",
+            format!("not started: compacting the conversation failed: {e}"),
+        )
+        .into()),
+    }
+}
+
+/// What the checks of a retry decided, for the steps that prepare and start it.
+struct RetryPlan {
+    start_over: bool,
+    fork_fresh: bool,
+    resolved_bank: Option<String>,
+    hindsight_enabled: bool,
+    auto_recall: bool,
+    auto_retain: bool,
+    hindsight_query: Option<String>,
+    log_path: std::path::PathBuf,
+}
+
+fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<CommandOutput> {
     let mut meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
 
     // The engine this job runs on: the recorded engine, else the job role
@@ -63,19 +180,12 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         ),
     };
 
-    let resolved_bank = meta
-        .hindsight_bank
-        .clone()
-        .or_else(|| {
-            if !meta.project.is_empty() {
-                Some(meta.project.clone())
-            } else {
-                None
-            }
-        })
-        .or_else(|| config.hindsight_bank.clone());
-
-    validate_hindsight_config(hindsight_enabled, &resolved_bank)?;
+    // Re-resolve the bank from the hot-reloaded project-banks map on retry so
+    // a changed Project bank takes effect on the new attempt. Never guess the
+    // project name or fall back to a global worker default; keep the job's
+    // existing operator-supplied bank when the map has no entry.
+    let resolved_bank = crate::core::hindsight::lookup_project_bank(&meta.project)
+        .or_else(|| meta.hindsight_bank.clone());
 
     // Explicit recall query: reject it when this retry explicitly disables
     // Hindsight (it would never be used), and validate it (trim, non-empty,
@@ -89,13 +199,60 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     }
     let hindsight_query = validate_hindsight_query(&args.hindsight_query)?;
 
+    // Handle per-run credentials carried inline with the retry request:
+    //   - Some(empty) => job has no credentials left; clear expected marker
+    //   - Some(non-empty) => install credentials before launching
+    //   - None => refuse if credentials are expected but absent, marking waiting
+    if let Some(ref creds) = args.credentials {
+        if creds.items.is_empty() {
+            crate::core::run_creds::remove_job_creds_and_marks(&config.state_root, &meta.job_id);
+        } else {
+            crate::core::run_creds::install_job_creds(&config.state_root, &meta.job_id, creds)
+                .map_err(|e| {
+                    crate::core::error::AgentRunError::invalid(
+                        "run_creds_install_failed",
+                        format!("cannot write the run's credentials: {e}"),
+                    )
+                })?;
+        }
+    } else if crate::core::run_creds::has_job_creds_expected(&config.state_root, &meta.job_id)
+        && !crate::core::run_creds::has_job_creds(&meta.job_id)
+    {
+        crate::core::run_creds::set_job_creds_awaiting(&config.state_root, &meta.job_id);
+        return Err(crate::core::error::AgentRunError::invalid(
+            "run_creds_missing",
+            "waiting for credentials: per-run credentials are expected for this job but have not been delivered yet",
+        )
+        .into());
+    }
+
     // Only valid for jobs whose status is self-terminated, failed, or killed
+    // (or paused when invoked by resume_paused_job).
+    let was_paused = status == JobStatus::Paused;
+    let pause_elapsed_secs = if was_paused {
+        crate::core::job::job_paused_at(&config.state_root, &meta.job_id)
+            .map(|ts| (Utc::now().timestamp() - ts).max(0))
+    } else {
+        None
+    };
     match status {
         JobStatus::SelfTerminated
         | JobStatus::Failed
         | JobStatus::Killed
         | JobStatus::Incomplete
         | JobStatus::QuotaExhausted => {}
+        JobStatus::Paused if allow_paused => {}
+        JobStatus::Paused => {
+            return Err(crate::core::error::AgentRunError::invalid(
+                "job_paused",
+                format!(
+                    "Cannot retry job '{}': job is paused. Resume it using 'kubeadp-cli job pause {} --paused false'.",
+                    args.job_id,
+                    args.job_id
+                ),
+            )
+            .into());
+        }
         JobStatus::Running => {
             let pid_str = meta
                 .pid
@@ -163,6 +320,13 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
                 raw.len(),
                 PROMPT_ARGV_MAX_BYTES
             );
+        }
+    }
+
+    // Stored with the claim of the attempt; the quota check asks for this model.
+    if let Some(model) = args.model.as_deref().map(str::trim) {
+        if !model.is_empty() {
+            meta.model = Some(model.to_string());
         }
     }
 
@@ -262,16 +426,25 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     // bare `agy --continue` (without -p) opens an interactive session picker requiring a TTY (which
     // fails in detached background runs), and agent-run does not currently implement headless session
     // resolution without an explicit conversation ID. Refuse cleanly here rather than launching
-    // a background process that cannot proceed. A fresh fork is the one deliberate
-    // exception: it starts a fresh conversation instead of resuming one.
-    if !fork_fresh && meta.conversation_id.is_none() {
+    // a background process that cannot proceed. Two cases start a fresh conversation instead:
+    // the first run of a fork, and a job that ended (or was paused) before its engine started
+    // one -- opencode and Claude Code name the conversation in their first output, so without a
+    // name nothing was done yet and the task starts from the beginning.
+    let start_over = !fork_fresh && meta.conversation_id.is_none() && !is_antigravity_job;
+    if start_over {
+        output.push_out(
+            "The previous run ended before its conversation started; starting it again."
+                .to_string(),
+        );
+    }
+    if !fork_fresh && !start_over && meta.conversation_id.is_none() {
         // Only claim the store search actually ran: it is antigravity-specific, and
         // a claude/opencode job was never searched.
         let message = if searched_antigravity_store {
             format!(
                 "Cannot retry job '{}': no conversation ID was captured from the previous run \
                   (also searched antigravity's conversation files), and \
-                  agent-run currently requires an explicit conversation ID to resume a session headlessly. \
+                  kubeadp-agent currently requires an explicit conversation ID to resume a session headlessly. \
                   This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job log {}' and \
                   start a fresh job with 'kubeadp-cli job start' instead.",
                 args.job_id,
@@ -280,7 +453,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         } else {
             format!(
                 "Cannot retry job '{}': no conversation ID was captured from the previous run, and \
-                  agent-run currently requires an explicit conversation ID to resume a session headlessly. \
+                  kubeadp-agent currently requires an explicit conversation ID to resume a session headlessly. \
                   This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job log {}' and \
                   start a fresh job with 'kubeadp-cli job start' instead.",
                 args.job_id,
@@ -292,14 +465,165 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         );
     }
 
+    // A compaction can take minutes. The request then only claims the attempt,
+    // and a thread compacts, prepares and starts it. Only a job with a
+    // conversation has something to compact.
+    #[cfg(feature = "engine")]
+    let compact_due = !start_over
+        && !fork_fresh
+        && crate::core::config::decide_compact_before_retry(
+            args.compact_before_retry
+                .map(crate::core::args::CompactFlag::as_bool),
+            meta.compact_before_retry,
+            &config.compaction_live(),
+        );
+    // Without the engine feature there is no live compaction to run.
+    #[cfg(not(feature = "engine"))]
+    let compact_due = false;
+
     // Captured before the in-memory bump below: the conditional claim UPDATE
-    // (run after the parallel-limit check) must compare against the value
-    // this command read from the row. The bump happens here (before the
-    // prompt text is built) so both the size check and the reference-line
-    // stamp below can use `meta.retry_count` as this attempt's turn number.
+    // (run under the slot lock) must compare against the value this command
+    // read from the row. The bump happens here (before the prompt text is
+    // built) so both the size check and the reference-line stamp below can use
+    // `meta.retry_count` as this attempt's turn number.
     let expected_retry_count = meta.retry_count;
     meta.retry_count += 1;
 
+    let plan = RetryPlan {
+        start_over,
+        fork_fresh,
+        resolved_bank,
+        hindsight_enabled,
+        auto_recall,
+        auto_retain,
+        hindsight_query,
+        log_path,
+    };
+    #[cfg(feature = "engine")]
+    let job_engine_option = Some(&job_engine);
+    #[cfg(not(feature = "engine"))]
+    let job_engine_option = None;
+
+    #[cfg(feature = "engine")]
+    if compact_due {
+        // Kept with the claim: a resume or a restart in the middle of the
+        // compaction continues with the prompt of this attempt.
+        if let Some(prompt) = &args.prompt {
+            meta.retry_prompt = Some(prompt.clone());
+        }
+        let writer = claim_retry_slot(
+            config,
+            &mut meta,
+            job_engine_option,
+            expected_retry_count,
+            was_paused,
+            pause_elapsed_secs,
+            crate::core::job::ConversationWriter::Compact,
+        )?;
+        let attempt = crate::core::compacting::RetryCompaction::begin(&meta.job_id);
+        append_retry_banner(args, &plan.log_path);
+        output.push_out(retry_headline(args, &meta, &plan));
+        output.push_out(format!(
+            "Job '{}' compacts its conversation, then the retry starts.",
+            meta.job_id
+        ));
+        output.data["compacting"] = json!(true);
+        let (config, args) = (config.clone(), args.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = compact_and_launch(&config, &args, &meta, &job_engine, &plan, &attempt)
+            {
+                if !attempt.stopped() {
+                    mark_retry_failed(&config, &meta, &plan.log_path, &e);
+                }
+            }
+            // The mark on the conversation goes last: a stop waits for it.
+            drop(attempt);
+            drop(writer);
+        });
+        return Ok(output);
+    }
+
+    let retry_prompt = build_retry_prompt(
+        config,
+        args,
+        &mut meta,
+        job_engine_option,
+        &mut output,
+        &plan,
+    )?;
+    let _writer_guard = claim_retry_slot(
+        config,
+        &mut meta,
+        job_engine_option,
+        expected_retry_count,
+        was_paused,
+        pause_elapsed_secs,
+        crate::core::job::ConversationWriter::Start,
+    )?;
+    append_retry_banner(args, &plan.log_path);
+    finalize_and_launch(config, args, &mut meta, &mut output, retry_prompt, &plan)?;
+    Ok(output)
+}
+
+/// The part of a retry that follows the answer when its conversation is
+/// compacted first: compact, recall and build the prompt, start.
+#[cfg(feature = "engine")]
+fn compact_and_launch(
+    config: &Config,
+    args: &RetryArgs,
+    claimed: &JobMetadata,
+    job_engine: &std::sync::Arc<dyn crate::engine::Engine>,
+    plan: &RetryPlan,
+    attempt: &crate::core::compacting::RetryCompaction,
+) -> Result<()> {
+    compact_conversation(config, job_engine, claimed, attempt)?;
+    // The row may have changed in the meantime.
+    let mut meta = JobMetadata::load(&config.state_root, &claimed.job_id)?;
+    if attempt.stopped()
+        || meta.retry_count != claimed.retry_count
+        || meta.status != Some(JobStatus::Running)
+    {
+        return Ok(());
+    }
+    let mut output = CommandOutput::new(json!({}));
+    let prompt = build_retry_prompt(config, args, &mut meta, Some(job_engine), &mut output, plan)?;
+    if attempt.finish() {
+        finalize_and_launch(config, args, &mut meta, &mut output, prompt, plan)?;
+    }
+    Ok(())
+}
+
+/// Builds the retry prompt for this attempt WITHOUT touching the job row: the
+/// user's follow-up (or the stored last-attempt prompt), a fork's source
+/// summary, the Hindsight recall (when enabled), the E4 message-queue drain and
+/// the per-attempt reference line. It enforces the final argv size limit, so a
+/// prompt too large after recall refuses here -- before the row is claimed.
+///
+/// Shared verbatim by the plain retry path (run in the request) and the
+/// compaction path (where it runs on the background thread, after the
+/// conversation has been compacted, so a recalled context never precedes a
+/// compaction).
+fn build_retry_prompt(
+    config: &Config,
+    args: &RetryArgs,
+    meta: &mut JobMetadata,
+    job_engine: Option<&std::sync::Arc<dyn crate::engine::Engine>>,
+    output: &mut CommandOutput,
+    plan: &RetryPlan,
+) -> Result<String> {
+    let RetryPlan {
+        start_over,
+        fork_fresh,
+        resolved_bank,
+        hindsight_enabled,
+        auto_recall,
+        hindsight_query,
+        log_path,
+        ..
+    } = plan;
+    let (start_over, fork_fresh) = (*start_over, *fork_fresh);
+    let (hindsight_enabled, auto_recall) = (*hindsight_enabled, *auto_recall);
+    let follow_up = args.prompt.is_some();
     // The text the auto-recall below queries: for a follow-up turn that is
     // the NEW prompt, otherwise the text of the LAST attempt. When the last
     // attempt was a `retry --prompt` follow-up that text lives in
@@ -325,6 +649,16 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             true,
         ),
     };
+    // A fresh conversation has not seen the task yet: a follow-up comes after it.
+    let prompt_text = if start_over && follow_up {
+        let task = extract_prompt_text(
+            antigravity_conversations::strip_ref_line(&meta.resolved_prompt, &meta.job_id),
+            true,
+        );
+        format!("{task}\n\n{prompt_text}")
+    } else {
+        prompt_text
+    };
     let prompt_text = if fork_fresh {
         // The fork's first retry opens a fresh conversation; its first prompt
         // is the compact summary of the source job's worktree (the fork's own
@@ -336,7 +670,15 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
                 let summary = crate::core::job::JobMetadata::load(&config.state_root, src_id)
                     .ok()
                     .and_then(|src| {
-                        crate::engine::emulate::compact::source_fork_summary(&src.worktree_path)
+                        // The source job may have tampered with its worktree:
+                        // the read runs in its sandbox, or in the one-command
+                        // sandbox after its policy file is gone.
+                        let policy =
+                            crate::core::git::existing_job_policy(&config.state_root, src_id);
+                        crate::engine::emulate::compact::source_fork_summary(
+                            &src.worktree_path,
+                            policy.as_deref(),
+                        )
                     });
                 match summary {
                     Some(s) => format!(
@@ -363,13 +705,11 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
                 .or(meta.hindsight_query.as_deref())
                 .unwrap_or(&prompt_text);
             match execute_recall(
-                &config.hindsight_path,
                 bank,
                 recall_query,
                 config.hindsight_tag.as_deref(),
                 config.hindsight_url.as_deref(),
                 config.hindsight_api_key.as_deref(),
-                config.hindsight_profile.as_deref(),
                 Some(config),
                 meta.proxy.as_deref(),
             ) {
@@ -395,7 +735,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
                         let prepended = prepend_recalled_context(&recalled_text, &prompt_text);
                         retry_prompt = Some(prepended);
                         append_to_log_file(
-                            &log_path,
+                            log_path,
                             &format!(
                                 "[hindsight] Successfully recalled context from bank '{}'.",
                                 bank
@@ -406,7 +746,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
                             "Hindsight recall returned no usable memory items from bank '{}'; proceeding with original prompt.",
                             bank
                         );
-                        append_to_log_file(&log_path, &format!("[hindsight warning] {}", warn_msg));
+                        append_to_log_file(log_path, &format!("[hindsight warning] {}", warn_msg));
                         retry_prompt = Some(prompt_text);
                     }
                 }
@@ -415,7 +755,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
                         "Hindsight recall failed: {}; proceeding with original prompt.",
                         e
                     );
-                    append_to_log_file(&log_path, &format!("[hindsight warning] {}", warn_msg));
+                    append_to_log_file(log_path, &format!("[hindsight warning] {}", warn_msg));
                     output.push_err(format!("Warning: {}", warn_msg));
                     retry_prompt = Some(prompt_text);
                 }
@@ -423,12 +763,12 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         }
     }
 
-    // Re-enforce the argv size limit on the FINAL prompt: the check above ran
-    // on the user's follow-up text only, but auto-recall may have prepended
-    // recalled context on top of it, and the per-turn reference line is
-    // appended below. The launcher refuses at spawn time, which happens
-    // AFTER `claim_retry_attempt` has already marked the row running --
-    // bailing here, before the claim, keeps the row untouched.
+    // Re-enforce the argv size limit on the FINAL prompt: the check in the
+    // caller ran on the user's follow-up text only, but auto-recall may have
+    // prepended recalled context and the per-turn reference line is appended
+    // below. On the compaction path this runs on the background thread after
+    // the claim, so a refusal here leaves the job marked failed (never started)
+    // rather than a request error.
     if let Some(final_prompt) = retry_prompt.as_deref() {
         let with_ref = antigravity_conversations::normalize_ref_prompt(
             final_prompt,
@@ -445,20 +785,17 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     }
 
     // E4 emulation (S2) -- deliver queued mid-run messages (written via
-    // `/api/v1/jobs/{id}/message` or `kubeadp-cli job message <id>`) on the resume
-    // turn: the `.engine-message-queue` in the job worktree is drained into
-    // THIS attempt's prompt so the continuation carries them, and the file is
-    // removed (the queue contract: drained on the next turn). The engine
-    // feature guards the emulation layer's on-disk queue helpers.
-    //
-    // The drain runs BEFORE the reference-line stamp below, so the queued
-    // text stays the last user-authored content of the prompt (the ref line
-    // is the very last line, as every turn's).
+    // `/api/v1/jobs/{id}/message` or `kubeadp-cli job message <id>`) on the
+    // resume turn: the `.engine-message-queue` in the job worktree is drained
+    // into THIS attempt's prompt so the continuation carries them, and the file
+    // is removed (the queue contract: drained on the next turn). The engine
+    // feature guards the emulation layer's on-disk queue helpers. The drain
+    // runs BEFORE the reference-line stamp below, so the queued text stays the
+    // last user-authored content of the prompt.
     #[cfg(feature = "engine")]
-    {
+    if let Some(job_engine) = job_engine {
         if let Some(prompt) = retry_prompt.as_mut() {
-            let run =
-                crate::engine::run::Run::from_job(&meta, &job_engine.id(), &config.state_root);
+            let run = crate::engine::run::Run::from_job(meta, &job_engine.id(), &config.state_root);
             match crate::engine::emulate::queue::drain(&run) {
                 Ok(queued) if !queued.is_empty() => {
                     let delivered = format!("\n\n{}", queued.join("\n"));
@@ -466,9 +803,11 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
                 }
                 Ok(_) => {}
                 Err(e) => {
-                    eprintln!(
-                        "agent-run: job '{}': could not drain the message queue: {e}",
-                        meta.job_id
+                    tracing::warn!(
+                        component = "worker",
+                        job = %meta.job_id,
+                        error = %e,
+                        "could not drain message queue"
                     );
                 }
             }
@@ -476,15 +815,35 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     }
 
     // Stamp this attempt with its own turn number so every turn the engine
-    // sends is uniquely attributable (and so a plain retry of an already
-    // tokenized stored prompt refreshes the line instead of stacking it).
-    // `meta.retry_count` holds this attempt's number (bumped above, ahead of
-    // the claim).
+    // sends is uniquely attributable (and a plain retry of an already-tokenized
+    // stored prompt refreshes the line instead of stacking it).
     if let Some(text) = &mut retry_prompt {
         *text =
             antigravity_conversations::normalize_ref_prompt(text, &meta.job_id, meta.retry_count);
     }
 
+    Ok(retry_prompt.expect("the retry prompt is always set"))
+}
+
+/// Claims the retry slot for this attempt and holds the conversation-writer
+/// marker for its duration. Sets the meta to Running with a fresh pid anchor,
+/// then, under the per-host slot lock: enforces max-parallel, admits quota,
+/// runs the atomic conditional claim (`retry_count` guard), clears the settled
+/// memory status, unpauses, and persists the Running row. Returns the writer
+/// guard that must live until the attempt's program stops writing the
+/// conversation (a compaction of the same job is refused while it is held).
+///
+/// Shared by the plain retry path (writer `Start`) and the compaction path
+/// (writer `Compact`, held across the compaction on the background thread).
+fn claim_retry_slot(
+    config: &Config,
+    meta: &mut JobMetadata,
+    job_engine: Option<&std::sync::Arc<dyn crate::engine::Engine>>,
+    expected_retry_count: u32,
+    was_paused: bool,
+    pause_elapsed_secs: Option<i64>,
+    writer: crate::core::job::ConversationWriter,
+) -> Result<crate::core::job::ConversationWriterGuard> {
     meta.status = Some(JobStatus::Running);
     meta.exit_code = None;
     // Clear the previous attempt's process identity. `launch_background_job`
@@ -494,40 +853,41 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     // target the dead old pid.
     meta.pid = None;
     meta.pid_start_time = None;
-    // A retry starts a FRESH runtime clock: reset the recorded start anchor
-    // for the new attempt (the inherited `max_runtime` limit, if any, is
-    // measured from this moment, not from the first attempt). The launcher
-    // persists the in-memory row right before spawning the monitor.
-    meta.started_at = Some(Utc::now());
-    meta.hindsight = Some(hindsight_enabled);
-    meta.auto_recall = Some(auto_recall);
-    meta.auto_retain = Some(auto_retain);
-    meta.retry_prompt = retry_prompt;
-    if meta.hindsight_bank.is_none() {
-        meta.hindsight_bank = resolved_bank;
-    }
-    // An explicit `--hindsight-query` for this retry replaces the stored
-    // query (which later retries reuse); without the flag the stored query,
-    // if any, is kept unchanged.
-    if let Some(query) = hindsight_query {
-        meta.hindsight_query = Some(query);
-    }
+    // A retry starts a FRESH runtime clock, except when resuming a paused job:
+    // shift the previous start anchor forward by the paused duration so time
+    // spent paused does not count against `max_runtime`.
+    let now = Utc::now();
+    meta.started_at = if was_paused {
+        match (meta.started_at, pause_elapsed_secs) {
+            (Some(prev), Some(secs)) => Some((prev + chrono::Duration::seconds(secs)).min(now)),
+            (Some(prev), None) => Some(prev),
+            (None, _) => Some(now),
+        }
+    } else {
+        Some(now)
+    };
 
-    // A fresh fork has no conversation yet (its first retry starts one); every
-    // other retry is guaranteed a conversation id by the bail! above.
-    match meta.conversation_id.as_ref() {
-        Some(conv_id) => output.push_out(format!(
-            "Retrying job '{}' in worktree {} using conversation ID '{}'...",
-            args.job_id,
-            meta.worktree_path.display(),
-            conv_id
-        )),
-        None => output.push_out(format!(
-            "Retrying forked job '{}' in worktree {} in a fresh conversation (first prompt: source summary + new prompt)...",
-            args.job_id,
-            meta.worktree_path.display(),
-        )),
-    }
+    // Hold the per-job conversation-writer marker for the whole retry, so a
+    // compaction of this same job cannot rewrite the conversation while this
+    // retry's program writes it (and vice versa). Acquired before the row is
+    // claimed and mutated, so a retry refused because a compaction is in
+    // progress leaves the row untouched. Released on every path (including
+    // errors) when the guard drops.
+    let writer_guard = match crate::core::job::ConversationWriterGuard::begin(&meta.job_id, writer)
+    {
+        Ok(guard) => guard,
+        Err(existing) => {
+            return Err(crate::core::error::AgentRunError::conflict(
+                "conversation_writer_busy",
+                format!(
+                    "job '{}' is already being written by {}; wait for it to finish before retrying",
+                    meta.job_id,
+                    existing.label()
+                ),
+            )
+            .into());
+        }
+    };
 
     // Enforce the same max-parallel limit `start` applies and reserve the slot
     // atomically with claiming + persisting the `Running` row (with cleared
@@ -536,18 +896,17 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     {
         let _slot_guard = crate::core::commands::start::parallel_slot_lock();
         check_parallel_limit(config)?;
-        #[cfg(feature = "engine")]
-        let quota_engine_id = job_engine.id();
-        #[cfg(feature = "engine")]
-        let quota_engine = quota_engine_id.as_str();
-        #[cfg(not(feature = "engine"))]
-        let quota_engine = meta
-            .engine
-            .as_deref()
-            .or(config.default_engine.as_deref())
-            .unwrap_or("antigravity");
+        let quota_engine: String = match job_engine {
+            Some(je) => je.id().to_string(),
+            None => meta
+                .engine
+                .as_deref()
+                .or(config.default_engine.as_deref())
+                .unwrap_or("antigravity")
+                .to_string(),
+        };
         let quota_model = meta.model.as_deref().or(config.default_model.as_deref());
-        let quota_decision = crate::core::quota::admit(config, quota_engine, quota_model);
+        let quota_decision = crate::core::quota::admit(config, &quota_engine, quota_model);
         if !quota_decision.allowed {
             return Err(crate::core::error::AgentRunError::quota_denied(
                 quota_decision.reasons.join("; "),
@@ -555,32 +914,46 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
             .into());
         }
         claim_retry_attempt(&config.state_root, &meta.job_id, expected_retry_count)?;
+        // Clear the previous run's settled memory status so the new run is
+        // tracked as unsettled until its own retain completes.
+        crate::core::hindsight_queue::forget_memory_outcome(&config.state_root, &meta.job_id);
+        if was_paused {
+            crate::core::job::set_job_paused(&config.state_root, &meta.job_id, false)?;
+        }
         meta.save(&config.state_root)?;
     }
 
-    // Append retry delimiter to log file. The prefix `====================
-    // RETRY AT` is part of the status classification contract (`last_attempt_log`
-    // in job.rs splits on it): it must stay, and the follow-up annotation is
-    // inserted before the closing `====` run instead. Written only AFTER the
-    // parallel-limit check and the attempt claim succeeded: a refused retry
-    // must not leave a banner in the log for an attempt that never started
-    // (it would make `last_attempt_log` classify an empty latest attempt).
-    let retry_banner_suffix = args
-        .prompt
-        .as_ref()
-        .map(|p| format!(" (follow-up prompt, {} bytes)", p.len()))
-        .unwrap_or_default();
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&log_path) {
-        let retry_banner = format!(
-            "\n\n==================== RETRY AT {}{} ====================\n\n",
-            Utc::now().to_rfc3339(),
-            retry_banner_suffix
-        );
-        let _ = file.write_all(retry_banner.as_bytes());
-    }
+    Ok(writer_guard)
+}
 
-    let pid = launch_background_job(config, &mut meta)
-        .context("Failed to launch background retry process")?;
+/// Starts the program of a claimed attempt with its final prompt.
+fn finalize_and_launch(
+    config: &Config,
+    args: &RetryArgs,
+    meta: &mut JobMetadata,
+    output: &mut CommandOutput,
+    retry_prompt: String,
+    plan: &RetryPlan,
+) -> Result<()> {
+    meta.hindsight = Some(plan.hindsight_enabled);
+    meta.auto_recall = Some(plan.auto_recall);
+    meta.auto_retain = Some(plan.auto_retain);
+    meta.retry_prompt = Some(retry_prompt);
+    meta.hindsight_bank = plan.resolved_bank.clone();
+    // An explicit `--hindsight-query` for this retry replaces the stored query
+    // (which later retries reuse); without the flag the stored query, if any,
+    // is kept unchanged.
+    if let Some(query) = &plan.hindsight_query {
+        meta.hindsight_query = Some(query.clone());
+    }
+    meta.save(&config.state_root)?;
+
+    // A fresh fork has no conversation yet (its first retry starts one); every
+    // other retry is guaranteed a conversation id by the bail! in the caller.
+    output.push_out(retry_headline(args, meta, plan));
+
+    let pid =
+        launch_background_job(config, meta).context("Failed to launch background retry process")?;
 
     output.push_out(format!(
         "Job '{}' retry launched in background (PID {}).",
@@ -591,8 +964,94 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
         args.job_id, args.job_id
     ));
 
-    output.data = json!({ "job_id": meta.job_id, "pid": pid });
-    Ok(output)
+    output.data = json!({ "job_id": meta.job_id.clone(), "pid": pid });
+    Ok(())
+}
+
+/// The first line of the answer: which conversation the retry goes on with.
+fn retry_headline(args: &RetryArgs, meta: &JobMetadata, plan: &RetryPlan) -> String {
+    match meta.conversation_id.as_ref() {
+        Some(conv_id) => format!(
+            "Retrying job '{}' in worktree {} using conversation ID '{}'...",
+            args.job_id,
+            meta.worktree_path.display(),
+            conv_id
+        ),
+        None if plan.start_over => format!(
+            "Retrying job '{}' in worktree {} from the beginning...",
+            args.job_id,
+            meta.worktree_path.display(),
+        ),
+        None => format!(
+            "Retrying forked job '{}' in worktree {} in a fresh conversation (first prompt: source summary + new prompt)...",
+            args.job_id,
+            meta.worktree_path.display(),
+        ),
+    }
+}
+
+/// Starts the attempt in the log.
+fn append_retry_banner(args: &RetryArgs, log_path: &std::path::Path) {
+    // Append retry delimiter to log file. The prefix `====================
+    // RETRY AT` is part of the status classification contract (`last_attempt_log`
+    // in job.rs splits on it): it must stay, and the follow-up annotation is
+    // inserted before the closing `====` run instead.
+    let retry_banner_suffix = args
+        .prompt
+        .as_ref()
+        .map(|p| format!(" (follow-up prompt, {} bytes)", p.len()))
+        .unwrap_or_default();
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_path) {
+        let retry_banner = format!(
+            "\n\n==================== RETRY AT {}{} ====================\n\n",
+            Utc::now().to_rfc3339(),
+            retry_banner_suffix
+        );
+        let _ = file.write_all(retry_banner.as_bytes());
+    }
+}
+
+/// Ends a claimed attempt that could not be started, with the reason in its log,
+/// from where the status and the result read it.
+#[cfg(feature = "engine")]
+fn mark_retry_failed(
+    config: &Config,
+    meta: &JobMetadata,
+    log_path: &std::path::Path,
+    err: &anyhow::Error,
+) {
+    let reason = format!("{err:#}").replace(['\r', '\n'], " ");
+    let reason = match reason.strip_prefix("not started: ") {
+        Some(_) => reason,
+        None => format!("not started: {reason}"),
+    };
+    tracing::warn!(
+        component = "retry",
+        job = %meta.job_id,
+        error = %reason,
+        action = "gave-up",
+        "the retry was not started"
+    );
+    crate::core::hindsight::append_to_log_file(
+        log_path,
+        &format!("{}{reason}", crate::core::job::RECOVERY_LINE_PREFIX),
+    );
+    if let Err(e) = crate::core::job::save_final_status_unless_killed(
+        &config.state_root,
+        &meta.job_id,
+        JobStatus::Failed,
+        Some(1),
+        None,
+        Some(meta.retry_count),
+    ) {
+        tracing::error!(
+            component = "retry",
+            job = %meta.job_id,
+            error = %e,
+            action = "gave-up",
+            "failed to store that the retry was not started"
+        );
+    }
 }
 
 /// Atomically claims the next retry attempt on the job row.
@@ -658,8 +1117,43 @@ fn claim_retry_attempt(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::hindsight_mock::{HindsightMock, MockResponse};
     use std::os::unix::fs::PermissionsExt;
     use tempfile::tempdir;
+
+    /// Starts a mock Hindsight API and returns it plus a config pointer. The
+    /// recall endpoint answers with a single "recalled fact" memory.
+    fn recall_mock(bank: &str, results: &str) -> (HindsightMock, String) {
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            &format!("/v1/default/banks/{bank}/memories/recall"),
+            MockResponse::with(200, results),
+        );
+        (mock, url)
+    }
+
+    /// Returns the text of the most recent recall query the mock received.
+    fn recorded_recall_query(mock: &HindsightMock) -> String {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(q) = mock
+                .recorded()
+                .iter()
+                .rev()
+                .find(|r| r.path.ends_with("/memories/recall"))
+                .and_then(|r| serde_json::from_str::<serde_json::Value>(&r.body).ok())
+                .and_then(|v| v["query"].as_str().map(|s| s.to_string()))
+            {
+                return q;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "hindsight never recorded the recall query"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
 
     fn save_job(
         state_root: &std::path::Path,
@@ -726,16 +1220,18 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: Some(false),
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
     }
 
-    /// Saves a finished, idle FORK job record (KA-138): no conversation of its
+    /// Saves a finished, idle FORK job record: no conversation of its
     /// own, `forked_from` set, exit 0, status done. A fresh fork must classify
     /// as Done (so it takes no parallel slot and a bare retry is refused like
     /// any other done job) until it is retried with a prompt.
@@ -779,10 +1275,12 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
             forked_from: Some(source_id.to_string()),
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
     }
@@ -827,6 +1325,12 @@ mod tests {
         // A fresh fork has no conversation of its own. A retry WITH a prompt
         // must start a fresh conversation whose first prompt is the compact
         // summary of the source worktree followed by the new prompt (SPEC 3.6).
+        // The summary reads the SOURCE job's worktree in the source job's
+        // sandbox: point the launcher at the built agent binary and hold the
+        // guard for the whole body (process-global launcher variable).
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+
         let temp = tempdir().unwrap();
         let forkwt = temp.path().join("forkwt");
         // The source worktree the fork was copied from: a plain directory, not
@@ -851,6 +1355,15 @@ mod tests {
             Some(0),
             Some("11111111-1111-1111-1111-111111111111"),
             &srcwt,
+        );
+        // The source summary refuses to run without the source job's policy
+        // file (the fork would then retry with the bare prompt): give the
+        // fixture the policy a real finished job would still have.
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &config.state_root,
+            "fsrc",
+            &srcwt,
+            None,
         );
         // The fresh FORK record (no conversation of its own).
         save_fork_job(&config.state_root, "ffork2", "fsrc", &forkwt);
@@ -897,6 +1410,52 @@ mod tests {
             rp.contains("[agent-run ref ffork2#1]"),
             "the attempt reference line must be stamped: {rp}"
         );
+    }
+
+    #[test]
+    #[cfg(feature = "engine")]
+    fn test_retry_before_the_conversation_started_starts_over() {
+        // opencode names its session in its first output. A job paused or
+        // ended before that did nothing yet: the retry runs its task again,
+        // with a follow-up prompt behind it.
+        let temp = tempdir().unwrap();
+        let worktree = temp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("ws").join(".agent-repos"),
+            workspace_root: temp.path().join("ws"),
+            opencode_path: temp.path().join("fake-opencode"),
+            sandbox_home: temp.path().join("sbx-home"),
+            max_parallel: 4,
+            ..Default::default()
+        };
+        fake_antigravity(&config.opencode_path, &worktree, "started over");
+        save_job_with_prompt(
+            &config.state_root,
+            "jearly",
+            None,
+            Some(143),
+            None,
+            &worktree,
+            "Build the parser",
+        );
+        let mut meta = JobMetadata::load(&config.state_root, "jearly").unwrap();
+        meta.engine = Some("opencode".to_string());
+        meta.save(&config.state_root).unwrap();
+
+        let args = RetryArgs {
+            model: Some("other/model".to_string()),
+            ..retry_args("jearly", Some("and be quick"))
+        };
+        run(&config, &args).expect("a job without a conversation starts over");
+
+        let after = JobMetadata::load(&config.state_root, "jearly").unwrap();
+        assert_eq!(after.retry_count, 1);
+        assert_eq!(after.model.as_deref(), Some("other/model"));
+        let prompt = after.retry_prompt.expect("the prompt is stored");
+        assert!(prompt.contains("Build the parser"), "{prompt}");
+        assert!(prompt.contains("and be quick"), "{prompt}");
     }
 
     #[test]
@@ -1211,6 +1770,59 @@ mod tests {
         )
         .unwrap();
         (config, log_path)
+    }
+
+    #[test]
+    fn test_retry_during_compaction_is_refused_with_conflict() {
+        // A compaction of an ended job rewrites the conversation via its own
+        // serve process. A retry of the same job that arrives while that
+        // compaction holds the per-job marker must be refused -- only one
+        // program may write a conversation at a time -- and the refused retry
+        // must leave the job row untouched.
+        let temp = tempdir().unwrap();
+        let worktree = temp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("ws").join(".agent-repos"),
+            workspace_root: temp.path().join("ws"),
+            antigravity_path: temp.path().join("fake-antigravity"),
+            max_parallel: 4,
+            ..Default::default()
+        };
+        // A failed (terminal) job with a conversation id: retryable.
+        save_job(
+            &config.state_root,
+            "jcomp",
+            None,
+            Some(1),
+            Some("conv-comp"),
+            &worktree,
+        );
+
+        // The compaction holds the marker for the job's whole compaction.
+        crate::core::job::begin_conversation_write(
+            "jcomp",
+            crate::core::job::ConversationWriter::Compact,
+        )
+        .unwrap();
+
+        let err = run(&config, &retry_args("jcomp", None)).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("already being written by a compaction"),
+            "a retry during a compaction must be refused with a conflict naming the holder, got: {msg}"
+        );
+
+        // The refused retry must not have claimed or mutated the row.
+        let after = JobMetadata::load(&config.state_root, "jcomp").unwrap();
+        assert_eq!(after.retry_count, 0, "no attempt may be claimed");
+        assert!(
+            after.pid.is_none() && after.status.is_none(),
+            "the row must stay untouched after a refused retry"
+        );
+
+        crate::core::job::end_conversation_write("jcomp");
     }
 
     #[test]
@@ -1789,7 +2401,6 @@ mod tests {
             antigravity_path: temp.path().join("fake-antigravity"),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            hindsight_bank: Some("bank-h".to_string()),
             hindsight_auto_recall: true,
             ..Default::default()
         };
@@ -1811,21 +2422,11 @@ mod tests {
         }
         fake_antigravity(&config.antigravity_path, &worktree, "recalled turn");
 
-        // Fake hindsight: records the query it was asked for and answers with
-        // one recalled memory.
-        let hindsight = temp.path().join("fake-hindsight");
-        let state_root_str = config.state_root.display().to_string();
-        std::fs::write(
-            &hindsight,
-            format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" > {q}\necho '{{\"results\":[{{\"text\":\"recalled fact\"}}]}}'\n",
-                q = state_root_str + "/recall-query.txt"
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&hindsight, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Mock Hindsight API: records the recall query and answers with one
+        // recalled memory.
+        let (mock, url) = recall_mock("bank-h", r#"{"results":[{"text":"recalled fact"}]}"#);
         let config = Config {
-            hindsight_path: hindsight.clone(),
+            hindsight_url: Some(url),
             ..config
         };
 
@@ -1835,19 +2436,9 @@ mod tests {
         run(&config, &args).expect("the follow-up with recall must launch");
 
         // The recall query was built from the NEW prompt, not the stored one.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let query = loop {
-            if let Ok(s) = std::fs::read_to_string(config.state_root.join("recall-query.txt")) {
-                break s;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "hindsight never recorded the recall query"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        };
-        assert!(
-            query.ends_with(format!("bank-h -- {PROMPT}\n").as_str()),
+        let query = recorded_recall_query(&mock);
+        assert_eq!(
+            query, PROMPT,
             "recall must operate on the new prompt text, got: {query:?}"
         );
 
@@ -1877,7 +2468,7 @@ mod tests {
             antigravity_path: temp.path().join("fake-antigravity"),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            hindsight_bank: Some("bank-big".to_string()),
+            hindsight_enabled: true,
             hindsight_auto_recall: true,
             ..Default::default()
         };
@@ -1890,38 +2481,38 @@ mod tests {
             Some("conv-big"),
             &worktree,
         );
+        // Pin the bank on the stored job so `run()` resolves to bank-big. The
+        // passing recall tests do the same: a stored project would otherwise
+        // take precedence over the config bank, and the recall would go to the
+        // wrong (unmocked) bank.
+        let mut job = JobMetadata::load(&config.state_root, "jbig").unwrap();
+        job.hindsight_bank = Some("bank-big".to_string());
+        job.save(&config.state_root).unwrap();
         let log_path = JobMetadata::log_path(&config.state_root, "jbig");
         if let Some(parent) = log_path.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
 
-        // Fake hindsight: answers with ONE recalled memory large enough to
+        // Mock Hindsight API: answers with ONE recalled memory large enough to
         // push the prepended final prompt over the limit (the user prompt
-        // itself is well under it).
-        let recall_json = temp.path().join("recall.json");
-        std::fs::write(
-            &recall_json,
-            format!(
-                "{{\"results\":[{{\"text\":\"{}\"}}]}}",
-                "y".repeat(PROMPT_ARGV_MAX_BYTES)
-            ),
-        )
-        .unwrap();
-        let hindsight = temp.path().join("fake-hindsight");
-        std::fs::write(
-            &hindsight,
-            format!("#!/bin/sh\ncat {}\n", recall_json.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&hindsight, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // itself is well under it). Registered on bank-big, the bank this job
+        // resolves to (project is empty here), so the recall reaches it.
+        let recall_body = format!(r#"{{"results":[{{"text":"{}"}}]}}"#, "z".repeat(2_000));
+        let (_mock, url) = crate::core::hindsight_mock::HindsightMock::start();
+        _mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-big/memories/recall",
+            crate::core::hindsight_mock::MockResponse::with(200, &recall_body),
+        );
         let config = Config {
-            hindsight_path: hindsight,
+            hindsight_url: Some(url),
             ..config
         };
 
-        const PROMPT: &str = "small follow-up";
-        let mut args = retry_args("jbig", Some(PROMPT));
+        let prompt = "y".repeat(99_000);
+        let mut args = retry_args("jbig", Some(&prompt));
         args.hindsight = Some(HindsightFlag::On);
+        args.hindsight_query = Some("recall-me".to_string());
         let err = run(&config, &args).unwrap_err();
         let msg = err.to_string();
         assert!(
@@ -1999,14 +2590,14 @@ mod tests {
         );
     }
 
-    /// Sets up a failed job with a conversation ID, a bank, and a fake
-    /// hindsight that records its recall argv; returns the config.
+    /// Sets up a failed job with a conversation ID, a bank, and a mock
+    /// hindsight recall endpoint; returns the config and the mock.
     fn recall_fixture(
         temp: &tempfile::TempDir,
         job_id: &str,
         bank: &str,
         stored_query: Option<&str>,
-    ) -> (Config, std::path::PathBuf) {
+    ) -> (Config, HindsightMock) {
         let worktree = temp.path().join("wt");
         std::fs::create_dir_all(&worktree).unwrap();
         let config = Config {
@@ -2016,7 +2607,6 @@ mod tests {
             antigravity_path: temp.path().join("fake-antigravity"),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
-            hindsight_bank: Some(bank.to_string()),
             hindsight_auto_recall: true,
             ..Default::default()
         };
@@ -2040,35 +2630,12 @@ mod tests {
         }
         fake_antigravity(&config.antigravity_path, &worktree, "recalled turn");
 
-        let hindsight = temp.path().join("fake-hindsight");
-        std::fs::write(
-            &hindsight,
-            format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" > {}/recall-query.txt\necho '{{\"results\":[{{\"text\":\"recalled fact\"}}]}}'\n",
-                config.state_root.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&hindsight, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (mock, url) = recall_mock(bank, r#"{"results":[{"text":"recalled fact"}]}"#);
         let config = Config {
-            hindsight_path: hindsight,
+            hindsight_url: Some(url),
             ..config
         };
-        (config, worktree)
-    }
-
-    fn recorded_recall_query(config: &Config) -> String {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            if let Ok(s) = std::fs::read_to_string(config.state_root.join("recall-query.txt")) {
-                return s;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "hindsight never recorded the recall query"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+        (config, mock)
     }
 
     #[test]
@@ -2078,21 +2645,17 @@ mod tests {
         // itself is still the follow-up text (recalled context is prepended to
         // it, exactly as before).
         let temp = tempdir().unwrap();
-        let (config, _worktree) = recall_fixture(&temp, "jstored", "bank-h", Some("stored query"));
+        let (config, mock) = recall_fixture(&temp, "jstored", "bank-h", Some("stored query"));
 
         const PROMPT: &str = "second question";
         let mut args = retry_args("jstored", Some(PROMPT));
         args.hindsight = Some(HindsightFlag::On);
         run(&config, &args).expect("the follow-up with recall must launch");
 
-        let query = recorded_recall_query(&config);
-        assert!(
-            query.ends_with("bank-h -- stored query\n"),
+        let query = recorded_recall_query(&mock);
+        assert_eq!(
+            query, "stored query",
             "the stored query (not the follow-up text) must be the recall query, got: {query:?}"
-        );
-        assert!(
-            !query.contains(PROMPT),
-            "the follow-up text must not appear in the recall argv: {query:?}"
         );
 
         let after = JobMetadata::load(&config.state_root, "jstored").unwrap();
@@ -2107,7 +2670,7 @@ mod tests {
     #[test]
     fn test_retry_hindsight_query_flag_overrides_stored_and_is_persisted() {
         let temp = tempdir().unwrap();
-        let (config, _worktree) = recall_fixture(&temp, "jrepl", "bank-h", Some("old query"));
+        let (config, mock) = recall_fixture(&temp, "jrepl", "bank-h", Some("old query"));
 
         const PROMPT: &str = "third question";
         let mut args = retry_args("jrepl", Some(PROMPT));
@@ -2115,9 +2678,9 @@ mod tests {
         args.hindsight_query = Some("  new query ".to_string());
         run(&config, &args).expect("the follow-up with an explicit query must launch");
 
-        let query = recorded_recall_query(&config);
+        let query = recorded_recall_query(&mock);
         assert!(
-            query.ends_with("bank-h -- new query\n"),
+            query.ends_with("new query"),
             "the explicit (trimmed) query must win over the stored one, got: {query:?}"
         );
 
@@ -2174,5 +2737,413 @@ mod tests {
             "a refused retry must not mark the job running"
         );
         assert_eq!(after.exit_code, Some(0), "the row must be unchanged");
+    }
+
+    /// Writes an executable fake `antigravity` that appends a label to
+    /// `worktree/marker.txt` for every launch, in order: `compact` when the
+    /// first framed stdin line asks for `/compact`, else `start`. On `/compact`
+    /// it emits the antigravity stream-json compaction confirmation (a
+    /// checkpoint step in state DONE) and exits 0; on any other prompt it
+    /// reports a normal SUCCESS turn. The compaction driver and the retry
+    /// launcher both start the child with the worktree as cwd.
+    fn fake_antigravity_tracking(
+        bin: &std::path::Path,
+        worktree: &std::path::Path,
+    ) -> std::path::PathBuf {
+        let marker = worktree.join("marker.txt");
+        std::fs::write(
+            bin,
+            format!(
+                "#!/bin/sh\n{{\nline=$(head -n 1)\ncase \"$line\" in\n  *\"/compact\"*)\n    printf 'compact\\n' >> {marker}\n    printf '%s\\n' '{{\"event\":\"step_update\",\"step_update\":{{\"step_type\":\"checkpoint\",\"state\":\"DONE\"}}}}'\n    printf '%s\\n' '{{\"event\":\"result\",\"result\":{{\"status\":\"SUCCESS\",\"response\":\"\"}}}}'\n    exit 0\n    ;;\n  *)\n    printf 'start\\n' >> {marker}\n    printf '%s\\n' '{{\"status\":\"SUCCESS\",\"response\":\"turn ok\"}}'\n    exit 0\n    ;;\nesac\n}}\n",
+                marker = marker.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        marker
+    }
+
+    /// Writes an executable fake `antigravity` whose `/compact` turn is
+    /// REFUSED: it emits a checkpoint step whose state is not DONE (so the
+    /// engine reports "the engine did not confirm the compaction") and exits 0.
+    /// A real retry turn would append `start` to the marker.
+    fn fake_antigravity_compact_refused(
+        bin: &std::path::Path,
+        worktree: &std::path::Path,
+    ) -> std::path::PathBuf {
+        let marker = worktree.join("marker.txt");
+        std::fs::write(
+            bin,
+            format!(
+                "#!/bin/sh\n{{\nline=$(head -n 1)\ncase \"$line\" in\n  *\"/compact\"*)\n    printf 'compact\\n' >> {marker}\n    printf '%s\\n' '{{\"event\":\"step_update\",\"step_update\":{{\"step_type\":\"checkpoint\",\"state\":\"FAILED\"}}}}'\n    printf '%s\\n' '{{\"event\":\"result\",\"result\":{{\"status\":\"SUCCESS\",\"response\":\"\"}}}}'\n    exit 0\n    ;;\n  *)\n    printf 'start\\n' >> {marker}\n    printf '%s\\n' '{{\"status\":\"SUCCESS\",\"response\":\"turn ok\"}}'\n    exit 0\n    ;;\nesac\n}}\n",
+                marker = marker.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        marker
+    }
+
+    /// Reads `marker.txt` (one label per line) once; empty/absent -> empty.
+    fn read_marker_once(path: &std::path::Path) -> Vec<String> {
+        std::fs::read_to_string(path)
+            .map(|content| {
+                content
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Polls `marker.txt` until it contains a line equal to `want` (or a
+    /// deadline passes) and returns the lines in order. The real (asynchronous)
+    /// start turn is written by the job monitor thread after `run` has
+    /// returned, so tests wait for that label rather than reading once.
+    fn read_marker_until(path: &std::path::Path, want: &str) -> Vec<String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let lines = read_marker_once(path);
+            if lines.iter().any(|l| l == want) {
+                return lines;
+            }
+            if std::time::Instant::now() >= deadline {
+                return lines;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Polls until the job row's status becomes `Failed` (the background retry
+    /// thread marked it so) or a deadline passes, and returns the loaded row.
+    fn wait_for_job_failed(state_root: &std::path::Path, job_id: &str) -> JobMetadata {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let meta = JobMetadata::load(state_root, job_id).unwrap();
+            if meta.status == Some(JobStatus::Failed) {
+                return meta;
+            }
+            if std::time::Instant::now() >= deadline {
+                return meta;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "engine")]
+    fn test_retry_compacts_the_conversation_before_it_starts() {
+        // Part B: before a retry starts, the conversation is compacted first.
+        // With the built-in default (before_retry on), retrying a job that
+        // already has a conversation must drive a /compact turn before the
+        // real turn starts.
+        let temp = tempdir().unwrap();
+        let worktree = temp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("ws").join(".agent-repos"),
+            workspace_root: temp.path().join("ws"),
+            antigravity_path: temp.path().join("fake-antigravity"),
+            max_parallel: 4,
+            ..Default::default()
+        };
+        save_job(
+            &config.state_root,
+            "jord",
+            None,
+            Some(1),
+            Some("conv-ord"),
+            &worktree,
+        );
+        let mut meta = JobMetadata::load(&config.state_root, "jord").unwrap();
+        meta.engine = Some("antigravity".to_string());
+        meta.compact_before_retry = None; // opt back in: the shared fixture turns beforeRetry off
+        meta.save(&config.state_root).unwrap();
+        let marker = fake_antigravity_tracking(&config.antigravity_path, &worktree);
+
+        let out = run(&config, &retry_args("jord", None))
+            .expect("a retry with default before_retry must answer immediately");
+        assert_eq!(
+            out.data["compacting"],
+            serde_json::json!(true),
+            "the request must answer compacting:true at once, got: {}",
+            out.data
+        );
+
+        // The compaction now runs on a background thread; the request has
+        // already returned. Poll until the real start is recorded, then check
+        // the compaction still preceded it.
+        let lines = read_marker_until(&marker, "start");
+        let compact_at = lines.iter().position(|l| l == "compact");
+        let start_at = lines.iter().position(|l| l == "start");
+        assert!(
+            compact_at.is_some() && start_at.is_some(),
+            "both the compaction and the real start must run, got: {lines:?}"
+        );
+        assert!(
+            compact_at.unwrap() < start_at.unwrap(),
+            "the compaction must precede the real start, got: {lines:?}"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "engine")]
+    fn test_retry_compact_failure_does_not_start_the_job() {
+        // A compaction that the engine cannot confirm ends the attempt: the
+        // job does not start, nothing is recalled, and the status has the reason.
+        let temp = tempdir().unwrap();
+        let worktree = temp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("ws").join(".agent-repos"),
+            workspace_root: temp.path().join("ws"),
+            antigravity_path: temp.path().join("fake-bad"),
+            max_parallel: 4,
+            ..Default::default()
+        };
+        save_job(
+            &config.state_root,
+            "jfailc",
+            None,
+            Some(1),
+            Some("conv-failc"),
+            &worktree,
+        );
+        let mut meta = JobMetadata::load(&config.state_root, "jfailc").unwrap();
+        meta.engine = Some("antigravity".to_string());
+        meta.compact_before_retry = None; // opt back in: the shared fixture turns beforeRetry off
+        meta.save(&config.state_root).unwrap();
+        let marker = fake_antigravity_compact_refused(&config.antigravity_path, &worktree);
+
+        // The request answers immediately with compacting:true; the compaction
+        // runs on a background thread.
+        let out = run(&config, &retry_args("jfailc", None))
+            .expect("a compaction-due retry must answer immediately");
+        assert_eq!(
+            out.data["compacting"],
+            serde_json::json!(true),
+            "a compaction-due retry must answer compacting:true, got: {}",
+            out.data
+        );
+
+        // The background compaction fails, so the job is marked failed and the
+        // real turn never starts.
+        let after = wait_for_job_failed(&config.state_root, "jfailc");
+        assert_eq!(after.status, Some(JobStatus::Failed));
+        assert_eq!(after.exit_code, Some(1));
+        let log = std::fs::read_to_string(JobMetadata::log_path(&config.state_root, "jfailc"))
+            .unwrap_or_default();
+        assert!(
+            log.contains("not started: compacting the conversation"),
+            "the failed compaction must be recorded in the job log, got: {log}"
+        );
+
+        let shown = crate::core::commands::status::run(
+            &config,
+            &crate::core::args::JobIdArg {
+                job_id: "jfailc".to_string(),
+            },
+        )
+        .unwrap();
+        let reason = shown.data["job"]["reason"].as_str().unwrap_or_default();
+        assert!(
+            reason.starts_with("not started: compacting the conversation failed: "),
+            "the status must name the reason, got: {reason}"
+        );
+
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let lines = read_marker_once(&marker);
+        assert!(
+            lines.iter().all(|l| l != "start"),
+            "a failed compaction must never start the real turn, got: {lines:?}"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "engine")]
+    fn test_retry_with_compact_off_skips_the_compaction() {
+        // An explicit compact:off on the retry overrides the default and skips
+        // the compaction; the real turn starts without it.
+        let temp = tempdir().unwrap();
+        let worktree = temp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("ws").join(".agent-repos"),
+            workspace_root: temp.path().join("ws"),
+            antigravity_path: temp.path().join("fake-antigravity"),
+            max_parallel: 4,
+            ..Default::default()
+        };
+        save_job(
+            &config.state_root,
+            "joff",
+            None,
+            Some(1),
+            Some("conv-off"),
+            &worktree,
+        );
+        let mut meta = JobMetadata::load(&config.state_root, "joff").unwrap();
+        meta.engine = Some("antigravity".to_string());
+        meta.compact_before_retry = None; // opt back in: the shared fixture turns beforeRetry off
+        meta.save(&config.state_root).unwrap();
+        let marker = fake_antigravity_tracking(&config.antigravity_path, &worktree);
+
+        let mut args = retry_args("joff", None);
+        args.compact_before_retry = Some(crate::core::args::CompactFlag::Off);
+        run(&config, &args).expect("a retry with compact:off must start without compacting");
+
+        let lines = read_marker_until(&marker, "start");
+        assert!(
+            lines.contains(&"start".to_string()),
+            "the real turn must start, got: {lines:?}"
+        );
+        assert!(
+            !lines.contains(&"compact".to_string()),
+            "compact:off must skip the compaction, got: {lines:?}"
+        );
+    }
+
+    /// A job with a conversation and an engine whose compaction takes long.
+    #[cfg(feature = "engine")]
+    fn slow_compaction_job(
+        temp: &std::path::Path,
+        job_id: &str,
+        max_parallel: u32,
+    ) -> (Config, std::path::PathBuf) {
+        let worktree = temp.join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let config = Config {
+            state_root: temp.join("state"),
+            repos_root: temp.join("ws").join(".agent-repos"),
+            workspace_root: temp.join("ws"),
+            antigravity_path: temp.join("fake-slow"),
+            max_parallel,
+            ..Default::default()
+        };
+        save_job(
+            &config.state_root,
+            job_id,
+            None,
+            Some(1),
+            Some("conv-slow"),
+            &worktree,
+        );
+        let mut meta = JobMetadata::load(&config.state_root, job_id).unwrap();
+        meta.engine = Some("antigravity".to_string());
+        meta.compact_before_retry = None;
+        meta.save(&config.state_root).unwrap();
+        let marker = worktree.join("marker.txt");
+        std::fs::write(
+            &config.antigravity_path,
+            format!(
+                "#!/bin/sh\ncase \"$(head -n 1)\" in\n*/compact*) echo compact >> {0}; sleep 30 ;;\n*) echo start >> {0} ;;\nesac\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            &config.antigravity_path,
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        (config, marker)
+    }
+
+    #[test]
+    #[cfg(feature = "engine")]
+    fn a_job_that_compacts_is_running_and_a_kill_ends_it() {
+        let temp = tempdir().unwrap();
+        let (config, marker) = slow_compaction_job(temp.path(), "jslowk", 4);
+
+        let asked = std::time::Instant::now();
+        run(&config, &retry_args("jslowk", None)).unwrap();
+        assert!(
+            asked.elapsed() < std::time::Duration::from_secs(3),
+            "the answer must not wait for the compaction"
+        );
+        assert_eq!(read_marker_until(&marker, "compact"), ["compact"]);
+
+        let meta = JobMetadata::load(&config.state_root, "jslowk").unwrap();
+        let status = compute_status(&meta, &config.state_root);
+        assert_eq!(status, JobStatus::Running);
+        let job = crate::core::job::job_to_json(&meta, status, &config.state_root).unwrap();
+        assert_eq!(job["live"]["compacting"], true);
+        assert_eq!(job["live"]["pid_alive"], true);
+        assert_eq!(job["live"]["busy_child"], true);
+        let again = run(&config, &retry_args("jslowk", None)).unwrap_err();
+        assert!(again.to_string().contains("currently running"), "{again}");
+
+        let killed = crate::core::commands::kill::run_exact(&config, "jslowk").unwrap();
+        assert_eq!(killed.data["terminated"], true);
+        assert!(!crate::core::job::is_conversation_written("jslowk"));
+        let meta = JobMetadata::load(&config.state_root, "jslowk").unwrap();
+        assert_eq!(meta.status, Some(JobStatus::Killed));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(read_marker_once(&marker), ["compact"]);
+    }
+
+    #[test]
+    #[cfg(feature = "engine")]
+    fn two_retries_of_one_job_at_the_same_time_start_exactly_one_compaction() {
+        let temp = tempdir().unwrap();
+        let (config, marker) = slow_compaction_job(temp.path(), "jslowt", 4);
+
+        let first = config.clone();
+        let second = config.clone();
+        let h1 = std::thread::spawn(move || run(&first, &retry_args("jslowt", None)));
+        let h2 = std::thread::spawn(move || run(&second, &retry_args("jslowt", None)));
+        let results: Vec<_> = [h1, h2].into_iter().map(|h| h.join().unwrap()).collect();
+
+        let oks = results.iter().filter(|r| r.is_ok()).count();
+        assert_eq!(oks, 1, "exactly one concurrent retry may claim the attempt");
+        assert_eq!(results.iter().filter(|r| r.is_err()).count(), 1);
+        let won = results.iter().find_map(|r| r.as_ref().ok()).unwrap();
+        assert_eq!(won.data["compacting"], true);
+        for lost in results.iter().filter_map(|r| r.as_ref().err()) {
+            let msg = lost.to_string();
+            assert!(
+                msg.contains("currently running")
+                    || msg.contains("already being written by a compaction")
+                    || msg.contains("claimed a newer attempt"),
+                "{msg}"
+            );
+        }
+
+        // The claimed attempt started exactly one compaction program; the
+        // refused retry started nothing.
+        assert_eq!(read_marker_until(&marker, "compact"), ["compact"]);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(read_marker_once(&marker), ["compact"]);
+        let meta = JobMetadata::load(&config.state_root, "jslowt").unwrap();
+        assert_eq!(meta.retry_count, 1);
+        let status = compute_status(&meta, &config.state_root);
+        assert_eq!(status, JobStatus::Running);
+        assert!(crate::core::compacting::is_compacting("jslowt"));
+
+        let killed = crate::core::commands::kill::run_exact(&config, "jslowt").unwrap();
+        assert_eq!(killed.data["terminated"], true);
+        assert!(!crate::core::job::is_conversation_written("jslowt"));
+        let meta = JobMetadata::load(&config.state_root, "jslowt").unwrap();
+        assert_eq!(meta.status, Some(JobStatus::Killed));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(read_marker_once(&marker), ["compact"]);
+    }
+
+    #[test]
+    #[cfg(feature = "engine")]
+    fn a_retry_that_finds_no_free_place_does_not_compact() {
+        let temp = tempdir().unwrap();
+        let (config, marker) = slow_compaction_job(temp.path(), "jslowf", 0);
+
+        let err = run(&config, &retry_args("jslowf", None)).unwrap_err();
+        assert!(err.to_string().contains("max-parallel"), "{err}");
+        let meta = JobMetadata::load(&config.state_root, "jslowf").unwrap();
+        assert_eq!(meta.retry_count, 0);
+        assert!(!crate::core::compacting::is_compacting("jslowf"));
+        assert!(read_marker_once(&marker).is_empty());
     }
 }

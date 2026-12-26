@@ -20,8 +20,8 @@ The API group is `kubeadp.io` (`kubeadp.io/v1alpha1`). Resources that were creat
 
 ## Upgrading to 2026.12.1
 
-- **Agents are always persistent**: Every Agent (worker and orchestrator) now unconditionally receives both `sessions` (default `1Gi`) and `workspace` (default `10Gi`) PVCs using the cluster default `StorageClass` (unless overridden in `spec.persistence`). Existing Agents that previously ran without `spec.persistence` will have these PVCs created on upgrade and their Deployment rolled with `Recreate` strategy. Any data previously stored in ephemeral `emptyDir` volumes is not migrated to the new PVCs; git contexts are re-cloned into the new workspace PVC by `git-init`.
-- **Direct worker submission for `agentRef` Jobs**: The controller now submits `agentRef` Jobs directly to the Agent's worker API using the Job UID as an idempotency key, without creating a submit Pod (`status.podName` remains empty). `templateRef` Jobs are unchanged and still run in their own ephemeral Pod.
+- **Agents are always persistent**: Every Agent (worker and orchestrator) now unconditionally receives both `sessions` (default `1Gi`) and `workspace` (default `10Gi`) PVCs using the cluster default `StorageClass` (unless overridden in `spec.persistence`). Existing Agents that previously ran without `spec.persistence` will have these PVCs created on upgrade and their Deployment rolled with `Recreate` strategy. Any data previously stored in ephemeral `emptyDir` volumes is not migrated to the new PVCs; git contexts are re-cloned into the new workspace PVC by `repo-sync`.
+- **Direct worker submission**: The controller now submits every Job directly to the Agent's worker API using the Job UID as an idempotency key, without creating a submit Pod. A Job always names its Agent via `spec.agentRef`.
 
 ## Migrating from the kubeopencode.io releases (fork.14 to fork.21) to kubeadp.io (breaking)
 
@@ -33,16 +33,16 @@ This release renames every public name from `kubeopencode` to `kubeadp`. The old
 | Kind `KubeOpenCodeConfig` (resource `kubeopencodeconfigs`) | `KubeadpConfig` (`kubeadpconfigs`) |
 | Namespace `kubeopencode-system`, release `kubeopencode` | `kubeadp-system`, release `kubeadp` |
 | Labels, annotations, finalizers `kubeopencode.io/...` (`stop`, `retry`, `retry-prompt`, `worker-job`, `retain-worker-job`) | `kubeadp.io/...` |
-| Images `ghcr.io/kubeopencode/kubeopencode`, `...-agent-devbox` | `ghcr.io/cjblackout/kubeadp`, `ghcr.io/cjblackout/kubeadp-devbox` (the agent image stays `ghcr.io/cjblackout/kubeadp-agent`) |
+| Images `ghcr.io/kubeopencode/kubeopencode`, `...-agent-kubeadp-agent` | `ghcr.io/cjblackout/kubeadp`, `ghcr.io/cjblackout/kubeadp-agent` (the agent image stays `ghcr.io/cjblackout/kubeadp-agent`) |
 | ClusterRoles `kubeopencode-*` | `kubeadp-*` (bind your users and OIDC groups again) |
 | Helm values `kubeopencodeConfig` | `kubeadpConfig` |
 
 Steps:
 
-1. **Back up** every object: `kubectl get agents,agenttemplates,jobs,cronjobs,agentsessions,registries -A -o yaml` for the group `kubeopencode.io`, and `kubeopencodeconfigs`.
+1. **Back up** every object of the old group: `kubectl get agents.kubeopencode.io,agenttemplates.kubeopencode.io,jobs.kubeopencode.io,cronjobs.kubeopencode.io,agentsessions.kubeopencode.io,registries.kubeopencode.io,kubeopencodeconfigs.kubeopencode.io -A -o yaml`.
 2. **Convert the manifests** you keep in Git: replace `kubeopencode.io` by `kubeadp.io`, `KubeOpenCodeConfig` by `KubeadpConfig`, `kubeopencode-system` by `kubeadp-system`. Finished Jobs are history and need no migration.
 3. **Install the new release next to the old one**: apply the CRDs of this release (`charts/kubeadp/crds`) and `helm install kubeadp charts/kubeadp -n kubeadp-system --create-namespace` with your values (rename the `kubeopencodeConfig` key; set `server.trustedProxyCIDRs` and the OIDC settings as before). Both controllers can run at the same time because they watch different groups.
-4. **Recreate the Agents first** (same names, so persistent volumes with the same names are reused), then AgentTemplates, Registries and CronJobs. Wait until the Agents are `Ready`; run a small Job on each to check.
+4. **Recreate the Agents first** (same names, so persistent volumes with the same names are reused), then AgentTemplates and CronJobs. Wait until the Agents are `Ready`; run a small Job on each to check.
 5. **Cut over**: stop running Jobs of the old group (annotate `kubeopencode.io/stop=true`; add `kubeopencode.io/retain-worker-job: "true"` to keep a worker job's results), delete the old Agents, uninstall the old release, then delete the old CRDs. Do not delete the old CRDs before the old Agents are gone: their finalizers need the old controller.
 6. Point the deployment repository (ArgoCD apps) at the new chart, CRDs and the agent image of this release, and rotate any Git token an Agent held on a release before the sandbox environment fix (see Security).
 
@@ -50,7 +50,7 @@ Roll back by keeping the old release running until step 5; nothing in steps 1 to
 
 ## Notes for upgrades from fork.14 and fork.15
 
-- **System image pin.** The `job-submit` pod and the init containers use `KubeadpConfig.spec.systemImage` (the chart sets it from `kubeadpConfig.systemImage.image`; empty means the operator image). If it is pinned to an older release, new Job options fail inside the submit pod (for example `unknown flag: --model` from a fork.13 pin). Bump the pin together with the operator, or leave it empty.
+- **System image pin.** The init containers use `KubeadpConfig.spec.systemImage` (the chart sets it from `kubeadpConfig.systemImage.image`; empty means the operator image). If it is pinned to an older release, the init containers run an older operator binary. Bump the pin together with the operator, or leave it empty.
 - **Client IP behind a proxy.** The server no longer trusts `X-Forwarded-For` / `True-Client-IP` from anyone. Set `server.trustedProxyCIDRs` (`--trusted-proxy-cidrs`) to the addresses of your ingress or gateway, otherwise every request, including share-link `allowedIPs` checks and rate limits, sees the proxy address.
 - **Pod hardening.** The controller and server containers now run with `readOnlyRootFilesystem: true` and the `RuntimeDefault` seccomp profile (override in `controller.securityContext`, `controller.podSecurityContext`, `server.securityContext`, `server.podSecurityContext`).
 - **RBAC.** `web-user` gains `jobs/resume` and `jobs/unrevert` and can only read the cluster configuration; the controller role no longer lists the legacy CRDs.
@@ -79,19 +79,31 @@ Migrate such files:
 See [Agent Configuration → Job Sandbox Visibility](../features/agent-configuration.md).
 The upgrade itself is otherwise unchanged.
 
+### Compaction before a retry is on by default
+
+Compaction is now configurable per Agent through `spec.compaction` (auto,
+`thresholdTokens`, `keepTokens`, `model`, `instructions`, `beforeRetry`) and
+applies to every session and every job on every engine. The same block is
+available on AgentTemplates and on `KubeadpConfig.spec.agentDefaults`. A job is
+never restarted without compaction: `beforeRetry` is on by default, so a retry
+whose compaction fails does not start and shows the error. To retry without
+compaction, set `compact: false` on the retry, `beforeRetry: false` on the job
+or Agent. A job overrides the Agent with `Job.spec.compaction.beforeRetry`.
+See [Compaction](../features/compaction.md).
+
 ## Upgrading to v0.2.0-fork.24 from v0.2.0-fork.23
 
 This release changes the workspace layout on Agents, changes how stalled Jobs are handled, removes one AgentSession field, and adds several status surfaces. CRD updates are required (see the table below).
 
-### Projects: the `projects/` directory and the default project repository (behaviour change)
+### Projects: every Agent names its projects (behaviour change)
 
-Each Agent workspace now keeps every repository checkout under a `projects/` subdirectory of the workspace instead of directly beside it, and each Project's Git contexts and the Agent's own Git-context repo are checked out there.
+Each Agent workspace keeps every repository checkout under a `projects/` subdirectory of the workspace instead of directly beside it, and each Project's Git contexts and the Agent's own Git-context repo are checked out there.
 
-- The default project repository lives at `<workspaceDir>/projects/workspace`. The server pod creates it on first start (`git init` on branch `main` plus an empty initial commit) if it does not exist.
+- An Agent that has no repositories gets one empty repository per project it is attached to, at `<workspaceDir>/projects/<project>`. The server pod creates it on first start (`git init` on branch `main` plus an empty initial commit) if it does not exist; an existing directory is never deleted or changed.
 - A legacy checkout at the old direct path `<workspaceDir>/<name>` (including the old `<workspaceDir>/workspace`) is moved into the projects directory on the next server start; the data is preserved and the old path is kept as a symlink so existing absolute references keep working.
 - Mount paths that name a sub-path of a context (`mountPath: sub/dir`) or an absolute path are unchanged. A context mount path that would collide with the projects directory itself is rejected.
-- Job project resolution changed: a Job without `spec.project` and without the `kubeadp.io/project` annotation used to run in an arbitrary Git-context repository of the Agent when several existed. It now runs in the default project (`workspace`) unless exactly one repository lives below the workspace directory, in which case that repository is picked. Set `spec.project` (or the annotation) on Jobs that must run in a specific repository.
-- No action is required for the migration itself; the server pod moves legacy checkouts and keeps the symlink. Do not delete the `projects/` directory or the compatibility symlinks in a workspace you want to keep.
+- There is no default project any more. Every Agent must name at least one project in `spec.projects` (required), and the referenced Projects must exist. A Job must run in a Project attached to its Agent: set `spec.project` on the job; a Job whose project names no Project runs in a project only when the Agent has exactly one, otherwise it fails with condition reason `ProjectNotAttached`. The repository is resolved from the project (`spec.repository`, else the project's only repository, else the empty repository named after the project); a project with several repositories and no named repository fails with reason `RepositoryRequired`.
+- **For an Agent that only ever used the default `workspace` project:** create a Project with the same name (no repositories is fine — the empty repository named after the project takes its place), attach it to the Agent in `spec.projects`, and set `spec.project` on the Jobs that must run in it. The migration itself needs no other action; the server pod moves legacy checkouts and keeps the symlink. Do not delete the `projects/` directory or the compatibility symlinks in a workspace you want to keep.
 
 ### Jobs on an orchestrator Agent fail fast
 
@@ -175,6 +187,27 @@ Agents and AgentTemplates without an explicit `spec.kubeadpImage` get the new de
 
 Apply the CRDs per [Step 4](#step-4-apply-crd-updates-required) before creating resources that use the new fields.
 
+## Upgrading to 2026.12.2 from 2026.12.1
+
+This release moves remote control to one setting per session (Claude Code and Antigravity) and removes the worker-level settings.
+
+### Remote control per session
+
+Remote control is now a per-session setting: `spec.remoteControl` on the `AgentSession`, on by default. OpenCode sessions do not support remote control. The state is reported in `status.remoteControl` (`state`, `name`, `url`, `message`), and the worker's old remote-control endpoints answer `404`.
+
+The worker-level settings are gone — remove them from your manifests:
+
+- `spec.worker.remoteControl` on `Agent` and `AgentTemplate`
+- `spec.workerDefaults.remoteControl` on the `KubeadpConfig`
+
+### CRD changes in this release
+
+| Area | Change |
+|------|--------|
+| `agentsessions.kubeadp.io` | New `spec.remoteControl`; new `status.remoteControl` |
+| `agents.kubeadp.io`, `agenttemplates.kubeadp.io` | `spec.worker.remoteControl` removed |
+| `kubeadpconfigs.kubeadp.io` | `spec.workerDefaults.remoteControl` removed |
+
 ## Upgrading to 2026.12.1 from v0.2.0-fork.24
 
 This release resolves the Hindsight memory bank per Job, session and Agent, adds a logs endpoint on the Agent, and ships a newer OpenCode in the agent image. CRD updates are required (see the table below).
@@ -206,6 +239,16 @@ The `kubeadp-agent` image now bundles OpenCode 2.5.1. Agents pick the new versio
 | `agents.kubeadp.io` | New `status.hindsightBank` / `status.hindsightBankSource` |
 | `jobs.kubeadp.io` | New `status.hindsightBank` / `status.hindsightBankSource` |
 | `agentsessions.kubeadp.io` | New `status.hindsightBank` / `status.hindsightBankSource` |
+
+## The Registry resource is removed
+
+The `Registry` resource (`registries.kubeadp.io`, the catalog of images, skills and plugins) has been removed: the API type, the CRD, the controller, the REST endpoints, the dashboard pages and the CLI commands are all gone. After the update, delete the CRD definition:
+
+```bash
+kubectl delete crd registries.kubeadp.io
+```
+
+This deletes all `Registry` objects.
 
 ## Upgrade Steps
 
@@ -285,7 +328,7 @@ Run a quick smoke test to ensure the upgrade was successful:
 kubectl get agents -A
 
 # List jobs
-kubectl get jobs -A
+kubectl get jobs.kubeadp.io -A
 
 # Check controller logs for errors
 kubectl logs -n kubeadp-system deployment/kubeadp-controller --tail=50
@@ -307,6 +350,7 @@ This section tracks which releases include CRD changes, so operators know when m
 
 | Version | CRD Changes | Description |
 |---------|-------------|-------------|
+| 2026.12.2 | Yes (breaking) | New: `Team` and `A2APolicy`; `teamRef` and `projects` are required on an Agent, `project` on a Job, `agentRef` instead of `templateRef` on a Job; `hosts` replaces `role`, `sessions` replaces `orchestrator`; `spec.access` on AgentSession, Job and `CronJob.spec.jobTemplate`; contexts, skills and MCP servers move from the Agent to projects and runs; `compaction`, `engineTerms`; the `Registry` CRD is removed. See [Upgrading to 2026.12.2](upgrading-2026.12.2.md). |
 | 2026.12.1 | Yes | Hindsight bank resolution per run (Project `spec.hindsight.bank`, `status.hindsightBank`/`hindsightBankSource` on Project/Agent/Job/AgentSession); agent-level worker logs endpoint (`plane` query); OpenCode 2.5.1 in the agent image. See the release section above. |
 | v0.2.0-fork.24 | Yes | Job stall policy (Job/Agent/AgentTemplate/KubeadpConfig), orchestrator `legacySessionPrefix`, `status.worker.instructions`/`bootId` and orchestrator readiness fields, `status.stall` on Jobs; removed `spec.engine` from AgentSession |
 | v0.0.28 | Yes         | Added `status.session` fields (sessionID, url) to Job CRD for OpenCode session integration |

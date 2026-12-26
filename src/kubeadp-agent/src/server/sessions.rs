@@ -3,7 +3,7 @@
 //!
 //! This is the supervisor's own addition on top of the shared
 //! `crate::server` module: it exposes the sessions the supervisor
-//! manages so the `agent-run` CLI (or any in-cluster client) can inspect and
+//! manages so the `kubeadp-cli` (or any in-cluster client) can inspect and
 //! control them. It deliberately never writes to a session's PTY, so it
 //! cannot become a remote shell: control is limited to pausing/resuming the
 //! supervision thread (which then kills the child process group) and to a
@@ -12,7 +12,7 @@
 //! Auth is handled ONCE, by the shared [`crate::server::obs`] layer that
 //! wraps the whole `/api/v1` group in [`crate::server::auth`] (see
 //! `crate::orchestrate::http_server::build_router`): every `/api/v1` route -- the
-//! agent-run routes and these sessions routes alike -- requires the bearer
+//! kubeadp-agent routes and these sessions routes alike -- requires the bearer
 //! token when `AGENT_ORCHESTRATE_TOKEN_FILE` (or `AGENT_ORCHESTRATE_TOKEN`)
 //! is configured, and none when it is not. There are no per-handler auth
 //! checks here, so a route added to this router is protected automatically.
@@ -28,13 +28,12 @@ use crate::server::reject::{ApiPath, ApiQuery};
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::orchestrate::config::SupervisorConfig;
-use crate::orchestrate::logging::log_event;
 use crate::orchestrate::session_control::{set_paused, SessionControl, SessionControlRegistry};
 use crate::orchestrate::session_log::SessionLogs;
 use crate::orchestrate::state::{SessionStatus, SupervisorState};
@@ -124,7 +123,7 @@ impl SessionsApiState {
 }
 
 /// Builds the `/api/v1/sessions` router group as a `Router<()>` so it merges
-/// with the shared agent-run server router.
+/// with the shared kubeadp-agent server router.
 ///
 /// Auth is applied once, to the whole merged `/api/v1` group, by
 /// [`crate::orchestrate::http_server::build_router`] -- this router itself has no
@@ -134,7 +133,12 @@ pub fn router(state: Arc<SessionsApiState>) -> Router<()> {
         .route("/api/v1/sessions", get(list_sessions))
         .route(
             "/api/v1/sessions/{name}",
-            get(get_session).put(apply_session).delete(delete_session),
+            get(get_session)
+                .put(apply_session)
+                .delete(delete_session)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    crate::core::run_creds::MAX_CREDS_BODY_BYTES,
+                )),
         )
         .route("/api/v1/sessions/{name}/start", post(start_session))
         .route("/api/v1/sessions/{name}/stop", post(stop_session))
@@ -144,6 +148,18 @@ pub fn router(state: Arc<SessionsApiState>) -> Router<()> {
         .route(
             "/api/v1/sessions/{name}/attach",
             get(crate::server::attach::attach_session),
+        )
+        .route(
+            "/api/v1/sessions/{name}/access-token",
+            put(put_session_access_token).delete(delete_session_access_token),
+        )
+        .route(
+            "/api/v1/sessions/{name}/credentials",
+            put(put_session_run_creds)
+                .delete(delete_session_run_creds)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    crate::core::run_creds::MAX_CREDS_BODY_BYTES,
+                )),
         )
         .with_state(())
         .layer(Extension(state))
@@ -223,6 +239,11 @@ fn session_json(
     if let Some(ready) = engine_ready {
         value["engine_ready"] = json!(ready);
     }
+    // Additive: only sessions whose engine reports its remote control carry
+    // the field (never OpenCode, never a disabled session).
+    if let Some(rc) = &sess.remote_control {
+        value["remote_control"] = serde_json::to_value(rc).unwrap_or(Value::Null);
+    }
     value
 }
 
@@ -234,11 +255,14 @@ async fn list_sessions(Extension(state): Extension<Arc<SessionsApiState>>) -> Re
             .unwrap_or_else(|e| e.into_inner());
         st.sessions.keys().cloned().collect()
     };
+    let memory_snapshot = crate::core::config::Config::load()
+        .ok()
+        .map(|cfg| crate::core::hindsight_queue::MemoryStatusSnapshot::load(&cfg.state_root));
     let mut sessions: Vec<Value> = Vec::with_capacity(names.len());
     for name in names {
         if let Some((sess, paused, running, engine_ready)) = session_state_snapshot(&state, &name) {
             let mut obj = session_json(&name, &sess, paused, running, engine_ready);
-            attach_session_meta(&state, &name, &mut obj);
+            attach_session_meta(&state, &name, &mut obj, memory_snapshot.as_ref());
             sessions.push(obj);
         }
     }
@@ -261,7 +285,10 @@ async fn get_session(
     match session_state_snapshot(&state, &name) {
         Some((sess, paused, running, engine_ready)) => {
             let mut obj = session_json(&name, &sess, paused, running, engine_ready);
-            attach_session_meta(&state, &name, &mut obj);
+            let memory_snapshot = crate::core::config::Config::load()
+                .ok()
+                .map(|cfg| crate::core::hindsight_queue::MemoryStatusSnapshot::load(&cfg.state_root));
+            attach_session_meta(&state, &name, &mut obj, memory_snapshot.as_ref());
             Json(obj).into_response()
         }
         None => (
@@ -272,16 +299,32 @@ async fn get_session(
     }
 }
 
-fn attach_session_meta(state: &SessionsApiState, name: &str, obj: &mut Value) {
+fn attach_session_meta(
+    state: &SessionsApiState,
+    name: &str,
+    obj: &mut Value,
+    memory_snapshot: Option<&crate::core::hindsight_queue::MemoryStatusSnapshot>,
+) {
     if let (Some(ctrl), Some(map)) = (state.controls.get(name), obj.as_object_mut()) {
         map.insert(
             "config_hash".to_string(),
-            Value::String(ctrl.config_hash.clone()),
+            Value::String(
+                ctrl.config_hash
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone(),
+            ),
         );
         map.insert(
             "source".to_string(),
             Value::String(ctrl.source.as_str().to_string()),
         );
+    }
+    if let (Some(map), Some(snap)) = (obj.as_object_mut(), memory_snapshot) {
+        let mem = snap.for_key(name, None);
+        if !mem.is_empty() {
+            map.insert("hindsight_memory".to_string(), mem.to_api_json());
+        }
     }
 }
 
@@ -363,7 +406,7 @@ async fn apply_session(
     ApiPath(name): ApiPath<String>,
     Extension(state): Extension<Arc<SessionsApiState>>,
     headers: HeaderMap,
-    body: Bytes,
+    mut body: Bytes,
 ) -> Response {
     let caller = caller_key(&headers);
     if let Err(retry_after) = state
@@ -379,11 +422,14 @@ async fn apply_session(
         return api_error(StatusCode::BAD_REQUEST, "invalid_name", msg);
     }
 
-    if body.len() > APPLY_MAX_BODY_BYTES {
+    if body.len() > crate::core::run_creds::MAX_CREDS_BODY_BYTES {
         return api_error(
             StatusCode::PAYLOAD_TOO_LARGE,
             "too_large",
-            format!("request body exceeds {} bytes", APPLY_MAX_BODY_BYTES),
+            format!(
+                "session apply body exceeds {} bytes (credentials limit)",
+                crate::core::run_creds::MAX_CREDS_BODY_BYTES
+            ),
         );
     }
 
@@ -392,6 +438,8 @@ async fn apply_session(
     // must never honour a per-session engine override, so refuse any body that
     // carries a top-level "engine" key (checked before SessionConfig is parsed,
     // since that field no longer exists).
+    let mut access_payload: Option<crate::core::access_token::AccessTokenPayload> = None;
+    let mut creds_payload: Option<crate::core::run_creds::RunCredsPayload> = None;
     if let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(&body) {
         if fields.contains_key("engine") {
             return api_error(
@@ -399,6 +447,54 @@ async fn apply_session(
                 "engine_not_allowed",
                 "a per-session 'engine' override is not supported; the session always runs on its Agent's engine",
             );
+        }
+        // The operator embeds the per-run access token payload next to the
+        // config. Strip it before the config is parsed: it is not part of
+        // SessionConfig and must never influence the config hash.
+        if let Some(v) = fields.get("access_token") {
+            match serde_json::from_value::<crate::core::access_token::AccessTokenPayload>(v.clone())
+            {
+                Ok(p) => access_payload = Some(p),
+                Err(e) => {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_body",
+                        format!("invalid access_token payload: {}", e),
+                    );
+                }
+            }
+        }
+        if let Some(v) = fields.get("credentials") {
+            match serde_json::from_value::<crate::core::run_creds::RunCredsPayload>(v.clone()) {
+                Ok(p) => creds_payload = Some(p),
+                Err(e) => {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_body",
+                        format!("invalid credentials payload: {}", e),
+                    );
+                }
+            }
+        }
+    }
+    let mut contexts_payload: Option<crate::core::contexts::JobContexts> = None;
+    if let Ok(mut obj) = serde_json::from_slice::<serde_json::Value>(&body) {
+        if let Some(raw_ctx) = obj.as_object_mut().and_then(|m| m.remove("contexts")) {
+            match serde_json::from_value::<crate::core::contexts::JobContexts>(raw_ctx) {
+                Ok(parsed) => {
+                    contexts_payload = Some(parsed);
+                    if let Ok(v) = serde_json::to_vec(&obj) {
+                        body = Bytes::from(v);
+                    }
+                }
+                Err(e) => {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_body",
+                        format!("invalid contexts payload: {}", e),
+                    );
+                }
+            }
         }
     }
 
@@ -431,7 +527,13 @@ async fn apply_session(
         // Dropped grants (sandbox-isolation-relevant) must stay auditable on
         // the API path too, not only on the config-file load path.
         for warning in grants.sanitize(&name) {
-            log_event(&name, &warning);
+            tracing::warn!(
+                component = "supervisor",
+                session = %name,
+                error = %warning,
+                action = "ignored",
+                "session grant sanitized"
+            );
         }
     }
 
@@ -441,6 +543,81 @@ async fn apply_session(
                 StatusCode::CONFLICT,
                 "session_defined_in_file",
                 format!("session '{}' is defined in the config file", name),
+            );
+        }
+    }
+
+    // Materialize the run's access credentials before anything references
+    // them (the dynamic manager may spawn the session right away). A session
+    // with access but no embedded payload still gets its empty directory, so
+    // the sandbox mount and KUBECONFIG work once the operator re-delivers the
+    // token over the access-token route.
+    if cfg.access {
+        let installed = match access_payload.as_ref() {
+            Some(payload) => crate::core::access_token::install_session(&name, payload),
+            None => crate::core::access_token::ensure_session_dir(&name).map(|_| ()),
+        };
+        if let Err(e) = installed {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                format!("cannot write the session's access credentials: {}", e),
+            );
+        }
+    }
+    if let Some(creds) = creds_payload.as_ref() {
+        if creds.items.is_empty() && !crate::core::run_creds::payload_has_settings(creds) {
+            crate::core::run_creds::remove_session_creds(&name);
+            if let Ok(core_cfg) = crate::core::config::Config::load() {
+                crate::core::run_creds::clear_session_creds_expected(&core_cfg.state_root, &name);
+            }
+        } else {
+            if let Ok(core_cfg) = crate::core::config::Config::load() {
+                crate::core::run_creds::set_session_creds_expected(&core_cfg.state_root, &name);
+            }
+            if let Err(e) = crate::core::run_creds::install_session_creds(&name, creds) {
+                return credentials_error(&e);
+            }
+        }
+    }
+    if let Some(ctxs) = contexts_payload.as_ref() {
+        // Store contexts.json in the in-memory session access directory (mode
+        // 0600) because URL headers and tokens must never sit on the persistent
+        // volume in session-data. The completion marker stays in state_root.
+        let mem_dir = match crate::core::access_token::session_access_dir(&name) {
+            Ok(d) => d,
+            Err(e) => {
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal",
+                    format!("cannot resolve in-memory session directory: {}", e),
+                );
+            }
+        };
+        if let Err(e) = crate::core::access_token::ensure_dir(&mem_dir) {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                format!("cannot create in-memory session contexts dir: {}", e),
+            );
+        }
+        let raw = match serde_json::to_string(ctxs) {
+            Ok(s) => s,
+            Err(e) => {
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal",
+                    format!("cannot serialize session contexts: {}", e),
+                );
+            }
+        };
+        if let Err(e) =
+            crate::core::access_token::write_file_atomic(&mem_dir, "contexts.json", &raw)
+        {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                format!("cannot persist in-memory session contexts: {}", e),
             );
         }
     }
@@ -458,11 +635,11 @@ async fn apply_session(
 
     let existing = state.controls.get(&name);
     if let Some(ref ctrl) = existing {
-        if ctrl.config_hash == config_hash {
+        if *ctrl.config_hash.lock().unwrap_or_else(|e| e.into_inner()) == config_hash {
             let mut obj = session_state_snapshot(&state, &name)
                 .map(|(s, p, r, er)| session_json(&name, &s, p, r, er))
                 .unwrap_or_else(|| json!({ "name": name }));
-            attach_session_meta(&state, &name, &mut obj);
+            attach_session_meta(&state, &name, &mut obj, None);
             if let Some(map) = obj.as_object_mut() {
                 map.insert(
                     "applied".to_string(),
@@ -529,7 +706,7 @@ async fn apply_session(
     let mut obj = session_state_snapshot(&state, &name)
         .map(|(s, p, r, er)| session_json(&name, &s, p, r, er))
         .unwrap_or_else(|| json!({ "name": name }));
-    attach_session_meta(&state, &name, &mut obj);
+    attach_session_meta(&state, &name, &mut obj, None);
     if let Some(map) = obj.as_object_mut() {
         map.insert(
             "applied".to_string(),
@@ -588,6 +765,24 @@ async fn delete_session(
             .unwrap_or_else(|e| e.into_inner());
         st.sessions.remove(&name);
     }
+    // The session is gone; its access credentials and memory status must not
+    // outlive it (best-effort: nothing left to fail on).
+    crate::core::access_token::remove_session(&name);
+    crate::engine::setup::remove_engine_setup(&name);
+    if let Ok(core_config) = crate::core::config::Config::load() {
+        crate::core::hindsight_queue::forget_memory_outcome(&core_config.state_root, &name);
+        if let Err(e) =
+            crate::core::antigravity_home::remove_session_state(&core_config.state_root, &name)
+        {
+            tracing::warn!(
+                component = "sessions",
+                session = %name,
+                error = %format!("{e:#}"),
+                action = "ignored",
+                "the data of the deleted session was not removed"
+            );
+        }
+    }
 
     if let Some(ref store) = state.session_store {
         if let Err(e) = store.delete_applied_session(&name) {
@@ -595,6 +790,140 @@ async fn delete_session(
         }
     }
 
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// `PUT /api/v1/sessions/{name}/access-token` -- the operator delivers or
+/// renews the Kubernetes access token of one session. The session must be
+/// known; the payload is written to the session's private access directory
+/// only (never stored in the session store, never returned by an API).
+async fn put_session_access_token(
+    ApiPath(name): ApiPath<String>,
+    Extension(state): Extension<Arc<SessionsApiState>>,
+    body: Bytes,
+) -> Response {
+    if state.controls.get(&name).is_none() {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "session_not_found",
+            format!("no session named '{}'", name),
+        );
+    }
+    if body.len() > APPLY_MAX_BODY_BYTES {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large",
+            format!("request body exceeds {} bytes", APPLY_MAX_BODY_BYTES),
+        );
+    }
+    let payload: crate::core::access_token::AccessTokenPayload = match serde_json::from_slice(&body)
+    {
+        Ok(p) => p,
+        Err(e) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                format!("invalid access_token payload: {}", e),
+            );
+        }
+    };
+    if let Err(e) = crate::core::access_token::install_session(&name, &payload) {
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            format!("cannot write the session's access credentials: {}", e),
+        );
+    }
+    (StatusCode::OK, Json(json!({ "status": "ok" }))).into_response()
+}
+
+/// `DELETE /api/v1/sessions/{name}/access-token` -- the session's access was
+/// revoked, removed or the session ended; dropping the files is idempotent.
+async fn delete_session_access_token(
+    ApiPath(name): ApiPath<String>,
+    Extension(_state): Extension<Arc<SessionsApiState>>,
+) -> Response {
+    crate::core::access_token::remove_session(&name);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// `PUT /api/v1/sessions/{name}/credentials` -- the operator delivers or
+/// renews the per-run credentials of one session.
+async fn put_session_run_creds(
+    ApiPath(name): ApiPath<String>,
+    Extension(state): Extension<Arc<SessionsApiState>>,
+    body: Bytes,
+) -> Response {
+    if state.controls.get(&name).is_none() {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "session_not_found",
+            format!("no session named '{}'", name),
+        );
+    }
+    if body.len() > crate::core::run_creds::MAX_CREDS_BODY_BYTES {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large",
+            format!(
+                "credentials body exceeds {} bytes",
+                crate::core::run_creds::MAX_CREDS_BODY_BYTES
+            ),
+        );
+    }
+    let payload: crate::core::run_creds::RunCredsPayload = match serde_json::from_slice(&body) {
+        Ok(p) => p,
+        Err(e) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                format!("invalid credentials payload: {}", e),
+            );
+        }
+    };
+    if payload.items.is_empty() {
+        crate::core::run_creds::remove_session_creds(&name);
+        if let Ok(core_cfg) = crate::core::config::Config::load() {
+            crate::core::run_creds::clear_session_creds_expected(&core_cfg.state_root, &name);
+        }
+    } else {
+        if let Ok(core_cfg) = crate::core::config::Config::load() {
+            crate::core::run_creds::set_session_creds_expected(&core_cfg.state_root, &name);
+        }
+        if let Err(e) = crate::core::run_creds::install_session_creds(&name, &payload) {
+            return credentials_error(&e);
+        }
+    }
+    (StatusCode::OK, Json(json!({ "status": "ok" }))).into_response()
+}
+
+/// The answer for credentials that could not be installed: refused content is
+/// the caller's mistake, a failed write is not.
+fn credentials_error(e: &std::io::Error) -> Response {
+    use std::io::ErrorKind;
+    let (status, code) = match e.kind() {
+        ErrorKind::InvalidInput | ErrorKind::InvalidData => {
+            (StatusCode::BAD_REQUEST, "invalid_credentials")
+        }
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+    };
+    api_error(
+        status,
+        code,
+        format!("cannot write the session's credentials: {e}"),
+    )
+}
+
+/// `DELETE /api/v1/sessions/{name}/credentials` -- removes per-run credential
+/// files for a session (idempotent).
+async fn delete_session_run_creds(
+    ApiPath(name): ApiPath<String>,
+    Extension(_state): Extension<Arc<SessionsApiState>>,
+) -> Response {
+    crate::core::run_creds::remove_session_creds(&name);
+    if let Ok(core_cfg) = crate::core::config::Config::load() {
+        crate::core::run_creds::clear_session_creds_expected(&core_cfg.state_root, &name);
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -898,6 +1227,11 @@ struct MessageRequest {
     text: String,
 }
 
+/// A user message as terminal input: a bracketed paste and one Enter.
+pub fn paste_frame(payload: &[u8]) -> Vec<u8> {
+    [PASTE_START, payload, PASTE_END, b"\r"].concat()
+}
+
 /// Strips control bytes and escape sequences from a message, keeping `\n` and
 /// `\r` (both are delivered as paste content, never submitted early). An
 /// embedded `ESC[201~` is removed wholesale so input cannot close the paste
@@ -1002,6 +1336,14 @@ fn message_response(name: &str, outcome: DeliverOutcome) -> Response {
             .into_response(),
         DeliverOutcome::NotRunning => (StatusCode::CONFLICT, Json(json!({ "code": "not_running" }))).into_response(),
         DeliverOutcome::InteractiveAttached => (StatusCode::CONFLICT, Json(json!({ "code": "interactive_tui_attached" }))).into_response(),
+        DeliverOutcome::EngineSetupRequired(reason) => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "code": "engine_setup_required",
+                "error": reason
+            })),
+        )
+            .into_response(),
     }
 }
 
@@ -1045,6 +1387,7 @@ async fn inject_message(
 /// Outcome of a [`deliver_message`] attempt, shared by the REST handler and
 /// the A2A `SendMessage` sink so both paths use the same session lookup, PTY
 /// write and message budget.
+#[derive(Debug)]
 pub enum DeliverOutcome {
     /// The message was written to the session PTY.
     Accepted { bytes: usize },
@@ -1068,6 +1411,9 @@ pub enum DeliverOutcome {
     /// conversation; `stream-json` message injection is refused (`409
     /// interactive_tui_attached`).
     InteractiveAttached,
+    /// Engine setup/terms declaration is required before this session can start.
+    /// Messages are refused immediately with `409 engine_setup_required`.
+    EngineSetupRequired(String),
 }
 
 /// Shared message-delivery core behind both `POST /api/v1/sessions/{name}/message`
@@ -1098,6 +1444,26 @@ pub fn deliver_message(
         return DeliverOutcome::TooLarge;
     }
 
+    // Refuse immediately when the session is waiting on EngineSetupRequired.
+    if let Some(reason) = state
+        .supervisor_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sessions
+        .get(name)
+        .and_then(|s| s.last_exit_reason.as_deref())
+        .filter(|r| r.starts_with("EngineSetupRequired"))
+        .map(str::to_string)
+    {
+        return DeliverOutcome::EngineSetupRequired(reason);
+    }
+
+    // A session that was told to stop takes no message, also while its child
+    // still ends: the message would be lost with it.
+    if control.paused.load(Ordering::SeqCst) {
+        return DeliverOutcome::NotRunning;
+    }
+
     // not_running when the session has no live PTY (stopped/paused or a
     // dead thread left a stale slot).
     let payload = sanitize_message_text(text);
@@ -1108,10 +1474,7 @@ pub fn deliver_message(
     // The engine this session runs on (E5 cross-use): read from the resolved
     // session state (the supervisor seeded it there when it spawned the
     // thread), falling back to the Agent's engine (core config
-    // `default_session_engine`, always passed by the operator). It selects
-    // the PTY payload format: claude gets the bracketed paste (so newlines
-    // never submit early), antigravity gets a single stream-json user NDJSON line
-    // (antigravity's live stdin contract, see `core::a2a_live::frame_user_line`).
+    // `default_session_engine`, always passed by the operator).
     let engine = {
         let st = state
             .supervisor_state
@@ -1173,30 +1536,29 @@ pub fn deliver_message(
                 match delivery {
                     crate::engine::ServerDelivery::Ok => true,
                     crate::engine::ServerDelivery::NotReady(e) => {
-                        log_event(
-                            name,
-                            &format!("server-backed message delivery not ready (retryable): {e}"),
+                        tracing::warn!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "retry",
+                            "server-backed message delivery not ready"
                         );
                         server_not_ready = true;
                         false
                     }
                     crate::engine::ServerDelivery::Err(e) => {
-                        log_event(name, &format!("server-backed message delivery failed: {e}"));
+                        tracing::error!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "gave-up",
+                            "server-backed message delivery failed"
+                        );
                         false
                     }
                 }
             } else {
-                let frame = if let Ok(eng) = &resolved {
-                    eng.frame_pty_message(&payload)
-                } else {
-                    let mut f =
-                        Vec::with_capacity(PASTE_START.len() + payload.len() + PASTE_END.len() + 1);
-                    f.extend_from_slice(PASTE_START);
-                    f.extend_from_slice(&payload);
-                    f.extend_from_slice(PASTE_END);
-                    f.push(b'\r');
-                    f
-                };
+                let frame = paste_frame(&payload);
                 let res = slot.write_all(&frame, deadline);
                 if res.is_err() && frame.starts_with(PASTE_START) {
                     // Best-effort close the bracketed paste if a partial write
@@ -1231,12 +1593,184 @@ pub fn deliver_message(
 
     // Audit line: session, byte count and a hash prefix, never the message
     // text itself (the session log ring is never touched).
-    log_event(
-        name,
-        &format!(
-            "message injected bytes={n} sha={}",
-            message_hash_prefix(&payload, 12)
-        ),
+    tracing::info!(
+        component = "supervisor",
+        session = %name,
+        bytes = n,
+        sha = %message_hash_prefix(&payload, 12),
+        "message injected"
+    );
+    DeliverOutcome::Accepted { bytes: n }
+}
+
+/// Delivers `text` into the session as a synthetic message (the A2A channel)
+/// instead of as a user message. A server-backed engine (opencode) posts it to
+/// its `serve` process over loopback HTTP, where opencode stores it as its own
+/// message kind (with `description` and `metadata`) that is never a user
+/// message; an engine without a synthetic channel (the PTY engines) falls back
+/// to the framed PTY write, the historical user-message path. The same
+/// validation, per-(session, sender) budget and not-running guard as
+/// [`deliver_message`] apply; `id` is the caller's stable message id (it must
+/// start with `msg_` for opencode) so a repeated delivery is not added twice.
+#[allow(clippy::too_many_arguments)]
+pub fn deliver_synthetic_message(
+    state: &SessionsApiState,
+    name: &str,
+    sender: &str,
+    id: &str,
+    text: &str,
+    description: &str,
+    metadata: &serde_json::Value,
+    charge_budget: bool,
+) -> DeliverOutcome {
+    // 404/not_found for an unknown session.
+    let Some(control) = state.controls.get(name) else {
+        return DeliverOutcome::NotFound;
+    };
+
+    // 400 empty / 413 too_large are evaluated on the framed text. The text is
+    // delivered UNCHANGED for the synthetic (server-backed) path: it is posted
+    // as its own message over the engine's HTTP channel (JSON-encoded, so no
+    // terminal escape to strip), not typed into a terminal. Only the PTY
+    // fallback (below) sanitizes, the historical user-message behaviour.
+    if text.trim().is_empty() {
+        return DeliverOutcome::Empty;
+    }
+    if text.len() > MESSAGE_MAX_BYTES {
+        return DeliverOutcome::TooLarge;
+    }
+    if control.paused.load(Ordering::SeqCst) {
+        return DeliverOutcome::NotRunning;
+    }
+
+    // Set when the engine's server-backed delivery is still warming up (a
+    // cold server): the caller retries instead of the 409 `not_running`.
+    let mut server_not_ready = false;
+    // Set when the delivery went over the engine's synthetic channel (the
+    // text was posted unchanged) rather than the PTY fallback (sanitized).
+    // Drives the reported byte count.
+    let mut used_synthetic = false;
+    let engine = {
+        let st = state
+            .supervisor_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        st.sessions
+            .get(name)
+            .and_then(|s| s.engine.clone())
+            .or_else(|| {
+                crate::core::config::Config::load()
+                    .ok()
+                    .and_then(|c| c.default_session_engine)
+            })
+    };
+    if engine.as_deref() == Some("antigravity") && control.rw_attached.load(Ordering::SeqCst) {
+        return DeliverOutcome::InteractiveAttached;
+    }
+    let mut charged_budget = false;
+    let write_ok = {
+        let mut slot = control.pty_input.lock().unwrap_or_else(|e| e.into_inner());
+        if !slot.taken() {
+            false
+        } else {
+            if charge_budget {
+                let mut limits = state
+                    .message_limits
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if let Some(retry_after) = limits.record(name, sender, Instant::now()) {
+                    return DeliverOutcome::RateLimited {
+                        retry_after_secs: retry_after,
+                    };
+                }
+                charged_budget = true;
+            }
+            let deadline = Instant::now() + crate::orchestrate::pty::PTY_WRITE_TOTAL_DEADLINE;
+            let core_config = crate::core::config::Config::load().unwrap_or_default();
+            let registry = crate::engine::EngineRegistry::with_builtin(&core_config);
+            let resolved =
+                registry.resolve(crate::engine::RunKind::Session, engine.as_deref(), None);
+            // A server-backed engine (opencode) posts the synthetic message over
+            // its own channel and never falls back to the PTY. The text is
+            // delivered unchanged (posted over HTTP, not typed into a
+            // terminal). Every other engine has no synthetic channel: it takes
+            // the framed, sanitized PTY write, the historical user-message
+            // path (unchanged behaviour).
+            if let Some(delivery) = resolved.as_ref().ok().and_then(|eng| {
+                eng.deliver_session_synthetic(&control.config, id, text, description, metadata)
+            }) {
+                used_synthetic = true;
+                match delivery {
+                    crate::engine::ServerDelivery::Ok => true,
+                    crate::engine::ServerDelivery::NotReady(e) => {
+                        tracing::warn!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "retry",
+                            "server-backed synthetic delivery not ready"
+                        );
+                        server_not_ready = true;
+                        false
+                    }
+                    crate::engine::ServerDelivery::Err(e) => {
+                        tracing::error!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "gave-up",
+                            "server-backed synthetic delivery failed"
+                        );
+                        false
+                    }
+                }
+            } else {
+                // The PTY fallback sanitizes (terminal escape handling): the
+                // historical user-message behaviour, unchanged.
+                let payload = sanitize_message_text(text);
+                let frame = paste_frame(&payload);
+                let res = slot.write_all(&frame, deadline);
+                if res.is_err() && frame.starts_with(PASTE_START) {
+                    let close_deadline = Instant::now() + Duration::from_millis(50);
+                    let _ = slot.write_all(PASTE_END, close_deadline);
+                }
+                res.is_ok()
+            }
+        }
+    };
+    // The delivered bytes, mirroring `deliver_message`: the raw framed text for
+    // the synthetic (server-backed) path (posted unchanged over HTTP), the
+    // sanitized bytes for the PTY fallback.
+    let delivered: Vec<u8> = if used_synthetic {
+        text.as_bytes().to_vec()
+    } else {
+        sanitize_message_text(text)
+    };
+    let n = delivered.len();
+
+    if !write_ok {
+        if charged_budget {
+            let mut limits = state
+                .message_limits
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            limits.refund(name, sender);
+        }
+        if server_not_ready {
+            return DeliverOutcome::NotReady;
+        }
+        return DeliverOutcome::NotRunning;
+    }
+
+    // Audit line: session, byte count and a hash prefix, never the message
+    // text itself (the session log ring is never touched).
+    tracing::info!(
+        component = "supervisor",
+        session = %name,
+        id = %id,
+        bytes = n,
+        sha = %message_hash_prefix(&delivered, 12),
+        "synthetic message injected"
     );
     DeliverOutcome::Accepted { bytes: n }
 }
@@ -1313,6 +1847,11 @@ mod tests {
                 kill_wait_secs: 2.0,
                 sandbox: true,
                 grants: None,
+                access: false,
+                remote_control: None,
+                remote_name: None,
+                accept_terms: None,
+                model: None,
                 base_backoff_secs: 1.0,
                 max_backoff_secs: 10.0,
                 healthy_run_secs: 30.0,
@@ -1358,7 +1897,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Auth (shared layer): the whole merged /api/v1 group -- agent-run and
+    // Auth (shared layer): the whole merged /api/v1 group -- kubeadp-agent and
     // sessions routes alike -- is gated by the shared bearer layer from
     // `crate::server::obs`. These tests build the router the same way
     // `crate::orchestrate::http_server::build_router` does.
@@ -1396,7 +1935,7 @@ mod tests {
     async fn test_read_routes_require_token_when_configured() {
         // Every /api/v1 read route must answer 401 without a token, and 200
         // with one: sessions (the supervisor's own group) as well as jobs and
-        // info (the shared agent-run group) -- no route can be added without
+        // info (the shared kubeadp-agent group) -- no route can be added without
         // auth by accident.
         let app = authed_router("sekret-token");
         for uri in [
@@ -1617,6 +2156,87 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let control = st.controls.get("sess-a").unwrap();
         assert!(!control.paused.load(Ordering::SeqCst));
+    }
+
+    fn access_body_request(method: &str, uri: &str, body: &str) -> Request<Body> {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("request")
+    }
+
+    #[test]
+    fn test_session_access_token_put_installs_delete_removes() {
+        // A sync test with its own runtime: the env guard for KUBEADP_ACCESS_ROOT
+        // must not be held across an await point (clippy await_holding_lock).
+        let _guard = crate::core::access_token::lock_access_root_env();
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("KUBEADP_ACCESS_ROOT", tmp.path());
+        let st = seeded_registry_state();
+        let app = router(st);
+        let payload = serde_json::json!({
+            "token": "eyJhbGciOiJSUzI1NiJ9.sess-token.sig",
+            "expires_at": "2026-12-24T12:00:00Z",
+            "server": "https://kubernetes.default.svc.cluster.local",
+            "ca": "",
+            "namespace": "team-a"
+        })
+        .to_string();
+
+        let run = tokio::runtime::Runtime::new().unwrap();
+        run.block_on(async {
+            let res = app
+                .clone()
+                .oneshot(access_body_request(
+                    "PUT",
+                    "/api/v1/sessions/sess-a/access-token",
+                    &payload,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body = body_string(res.into_body()).await;
+            assert!(!body.contains("sess-token"), "{body}");
+            let dir = crate::core::access_token::session_access_dir("sess-a").unwrap();
+            assert_eq!(
+                std::fs::read_to_string(dir.join(crate::core::access_token::TOKEN_FILE)).unwrap(),
+                "eyJhbGciOiJSUzI1NiJ9.sess-token.sig\n"
+            );
+            assert!(dir
+                .join(crate::core::access_token::KUBECONFIG_FILE)
+                .exists());
+
+            // An unknown session is refused and nothing is written.
+            let res = app
+                .clone()
+                .oneshot(access_body_request(
+                    "PUT",
+                    "/api/v1/sessions/nope/access-token",
+                    &payload,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+            assert!(!crate::core::access_token::session_access_dir("nope")
+                .unwrap()
+                .exists());
+
+            // DELETE removes the files, idempotently.
+            let res = app
+                .clone()
+                .oneshot(access_body_request(
+                    "DELETE",
+                    "/api/v1/sessions/sess-a/access-token",
+                    "",
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(!dir.exists());
+        });
+        std::env::remove_var("KUBEADP_ACCESS_ROOT");
     }
 
     #[tokio::test]
@@ -2084,11 +2704,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_inject_antigravity_session_is_ndjson_user_line_not_paste() {
-        // E5 cross-use: an antigravity session's `/message` writes one
-        // stream-json user NDJSON line (antigravity's live stdin contract) instead of
-        // the claude bracketed paste. The outcome/staleness/rate contract is
-        // otherwise identical (no engine-dependent status, never a 501).
+    async fn test_inject_antigravity_session_is_a_bracketed_paste() {
+        // The interactive program shows its input as typed: it gets the text
+        // itself, never the stream-json line of a job.
         let st = seeded_registry_state();
         {
             let mut st = st
@@ -2103,8 +2721,8 @@ mod tests {
         let app = router(st.clone());
 
         let text = "hello there\nsecond line";
-        let expected_line = crate::core::a2a_live::frame_user_line(text);
-        let wait_len = expected_line.len() + 1; // + the trailing Enter
+        let expected = [PASTE_START, text.as_bytes(), PASTE_END, b"\r"].concat();
+        let wait_len = expected.len();
 
         let res = app
             .oneshot(message_request(
@@ -2118,11 +2736,7 @@ mod tests {
         assert_eq!(value["bytes"].as_u64().unwrap(), text.len() as u64);
 
         let received = read_slave_available(pty.slave, wait_len, Duration::from_secs(2));
-        assert_eq!(
-            received,
-            [expected_line.as_bytes(), b"\r"].concat(),
-            "antigravity session must see one framed NDJSON user line + one final Enter"
-        );
+        assert_eq!(received, expected);
     }
 
     #[tokio::test]
@@ -2178,6 +2792,179 @@ mod tests {
         assert!(
             res.headers().get(axum::http::header::RETRY_AFTER).is_some(),
             "429 must carry Retry-After"
+        );
+    }
+
+    /// A synthetic delivery to an unknown session is a clean not-found, like
+    /// the user-message path.
+    #[test]
+    fn deliver_synthetic_unknown_session_is_not_found() {
+        let st = api_state();
+        let out = deliver_synthetic_message(
+            &st,
+            "no-such-session",
+            "peer-a",
+            "msg_1",
+            "text",
+            "A2A from peer-a (hop 1)",
+            &serde_json::json!({"source": "a2a"}),
+            false,
+        );
+        assert!(matches!(out, DeliverOutcome::NotFound), "{out:?}");
+    }
+
+    /// Blank and oversized synthetic text are rejected before any delivery,
+    /// mirroring the user-message validation.
+    #[test]
+    fn deliver_synthetic_rejects_empty_and_too_large() {
+        let st = seeded_registry_state();
+        let metadata = serde_json::json!({"source": "a2a"});
+        let blank = deliver_synthetic_message(
+            &st, "sess-a", "peer-a", "msg_1", "   \n", "d", &metadata, false,
+        );
+        assert!(matches!(blank, DeliverOutcome::Empty), "{blank:?}");
+        let huge = "x".repeat(MESSAGE_MAX_BYTES + 1);
+        let big = deliver_synthetic_message(
+            &st, "sess-a", "peer-a", "msg_1", &huge, "d", &metadata, false,
+        );
+        assert!(matches!(big, DeliverOutcome::TooLarge), "{big:?}");
+    }
+
+    /// A server-backed opencode session whose `serve` is not running (no
+    /// persisted serve state) keeps the historical not-running mapping: the
+    /// delivery is not a user message and nothing is written to the PTY.
+    #[cfg(feature = "a2a")]
+    #[test]
+    fn deliver_synthetic_opencode_with_no_serve_state_is_not_running() {
+        let st = seeded_registry_state();
+        {
+            let mut st = st
+                .supervisor_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            st.sessions.get_mut("sess-a").unwrap().engine = Some("opencode".to_string());
+        }
+        // A taken PTY slot (a serve session always has one) so the guard
+        // reaches the engine delivery, not the not-taken short-circuit.
+        st.controls
+            .get("sess-a")
+            .unwrap()
+            .pty_input
+            .lock()
+            .unwrap()
+            .put(3);
+        // No serve state file exists for this session, so the delivery cannot
+        // reach a server.
+        let tmp = tempfile::tempdir().unwrap();
+        let root_str = tmp.path().to_str().unwrap().to_string();
+        let out = crate::core::a2a::testenv::with_env(
+            &[
+                ("AGENT_RUN_STATE_ROOT", Some(&root_str)),
+                ("AGENT_RUN_WORKSPACE_ROOT", Some(&root_str)),
+            ],
+            || {
+                deliver_synthetic_message(
+                    &st,
+                    "sess-a",
+                    "peer-a",
+                    "msg_1",
+                    "text",
+                    "A2A from peer-a (hop 1)",
+                    &serde_json::json!({"source": "a2a"}),
+                    false,
+                )
+            },
+        );
+        assert!(
+            matches!(out, DeliverOutcome::NotRunning),
+            "an opencode session with no serve state is not-running, not a user message: {out:?}"
+        );
+    }
+
+    /// An engine without a synthetic channel (the PTY engines) takes the
+    /// historical framed PTY write: `deliver_synthetic_message` falls back to
+    /// the user-message path, so a non-opencode session is unaffected.
+    #[test]
+    fn deliver_synthetic_non_opencode_engine_falls_back_to_pty_user_message() {
+        let st = seeded_registry_state();
+        {
+            let mut st = st
+                .supervisor_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            st.sessions.get_mut("sess-a").unwrap().engine = Some("claude-code".to_string());
+        }
+        let pty = crate::orchestrate::pty::Pty::open().expect("pty");
+        make_slave_raw(pty.slave);
+        seed_pty_input(&st.controls.get("sess-a").unwrap(), &pty);
+
+        let text = "hello there";
+        let wait_len = PASTE_START.len() + text.len() + PASTE_END.len() + 1;
+        let out = deliver_synthetic_message(
+            &st,
+            "sess-a",
+            "peer-a",
+            "msg_1",
+            text,
+            "A2A from peer-a (hop 1)",
+            &serde_json::json!({"source": "a2a"}),
+            false,
+        );
+        assert!(
+            matches!(out, DeliverOutcome::Accepted { bytes: 11 }),
+            "a PTY engine takes the historical framed write: {out:?}"
+        );
+        let received = read_slave_available(pty.slave, wait_len, Duration::from_secs(2));
+        assert_eq!(
+            received,
+            [PASTE_START, text.as_bytes(), PASTE_END, b"\r"].concat(),
+            "the PTY fallback must write the bracketed paste + one final Enter"
+        );
+    }
+
+    /// Between the stop request and the end of the child the terminal still
+    /// takes input, which would be lost with the child.
+    #[test]
+    fn a_stopping_session_takes_no_message() {
+        let st = seeded_registry_state();
+        let pty = crate::orchestrate::pty::Pty::open().expect("pty");
+        let control = st.controls.get("sess-a").unwrap();
+        seed_pty_input(&control, &pty);
+        set_paused(&control, true);
+
+        let out = deliver_message(&st, "sess-a", REST_SENDER, "hi", false);
+        assert!(matches!(out, DeliverOutcome::NotRunning), "{out:?}");
+        let meta = serde_json::json!({});
+        let out = deliver_synthetic_message(&st, "sess-a", "p", "msg_1", "hi", "", &meta, false);
+        assert!(matches!(out, DeliverOutcome::NotRunning), "{out:?}");
+    }
+
+    #[test]
+    fn engine_setup_required_refuses_message_immediately() {
+        let st = seeded_registry_state();
+        let pty = crate::orchestrate::pty::Pty::open().expect("pty");
+        let control = st.controls.get("sess-a").unwrap();
+        seed_pty_input(&control, &pty);
+        {
+            let mut sup = st
+                .supervisor_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let sess = sup
+                .sessions
+                .entry("sess-a".to_string())
+                .or_insert_with(|| SessionState::new("sess-a".to_string()));
+            sess.status = SessionStatus::Failed;
+            sess.last_exit_reason = Some(
+                "EngineSetupRequired: Set spec.acceptTerms to true on the AgentSession."
+                    .to_string(),
+            );
+        }
+
+        let out = deliver_message(&st, "sess-a", REST_SENDER, "hi", false);
+        assert!(
+            matches!(out, DeliverOutcome::EngineSetupRequired(ref r) if r.contains("acceptTerms")),
+            "expected EngineSetupRequired refusal, got {out:?}"
         );
     }
 }

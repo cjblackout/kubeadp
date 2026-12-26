@@ -29,11 +29,6 @@ updates:
     schedule:
       interval: "weekly"
 
-  - package-ecosystem: "docker"
-    directory: "/agents/devbox"
-    schedule:
-      interval: "weekly"
-
   - package-ecosystem: "npm"
     directory: "/ui"
     schedule:

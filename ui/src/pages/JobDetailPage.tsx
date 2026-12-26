@@ -1,30 +1,39 @@
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { engineDisplayName } from '../api/client';
+import api from '../api/client';
+import { EngineLabel } from '../components/EngineLabel';
 import StatusBadge from '../components/StatusBadge';
 import { jobStateLabel } from '../utils/jobStatus';
+import { formatDateTime } from '../utils/time';
 import OriginChip from '../components/OriginChip';
 import Labels from '../components/Labels';
 import LogViewer from '../components/LogViewer';
 import SessionPanel from '../components/SessionPanel';
 import TimeAgo from '../components/TimeAgo';
+import HindsightMemoryRows from '../components/HindsightMemoryRows';
+import { DisplayName, displayNameText } from '../components/DisplayName';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { EditIconButton } from '../components/EditIconButton';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
 import JobActionBar from '../components/JobActionBar';
 import { JobWorkerPanel, JobActionsPanel } from '../components/JobWorkerPanel';
+import EffectiveSettingsPanel from '../components/EffectiveSettingsPanel';
 import JobFilesViewer from '../components/JobFilesViewer';
 import JobDiffViewer from '../components/JobDiffViewer';
 import JobTodoViewer from '../components/JobTodoViewer';
 import JobTranscriptViewer from '../components/JobTranscriptViewer';
+import { JobReport } from '../components/JobReport';
 import ConditionsSection from '../components/ConditionsSection';
 import CopyButton from '../components/CopyButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
+import AccessTab from '../components/AccessTab';
+import { ActionIconButton, DeleteIconButton, RestartIcon, StopIcon } from '../components/ActionIconButtons';
 
-type JobTabId = 'overview' | 'transcript' | 'logs' | 'diff' | 'files' | 'todo';
+type JobTabId = 'overview' | 'transcript' | 'logs' | 'diff' | 'files' | 'todo' | 'access';
 
 const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
   {
@@ -88,6 +97,15 @@ const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
       </svg>
     ),
   },
+  {
+    id: 'access',
+    label: 'Access',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      </svg>
+    ),
+  },
 ];
 
 function JobDetailPage() {
@@ -96,7 +114,10 @@ function JobDetailPage() {
   const location = useLocation();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
+  const [showStopDialog, setShowStopDialog] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [showEditNameDialog, setShowEditNameDialog] = useState(false);
+  const [editName, setEditName] = useState('');
 
   const hashTab = location.hash.replace('#', '') as JobTabId;
   const initialTab: JobTabId = ['overview', 'transcript', 'logs', 'diff', 'files', 'todo'].includes(hashTab)
@@ -150,6 +171,33 @@ function JobDetailPage() {
     },
   });
 
+  const editNameMutation = useMutation({
+    mutationFn: () =>
+      api.patchJobDisplayName(namespace!, name!, editName.trim(), job?.generation),
+    onSuccess: () => {
+      addToast(`Job "${name}" display name updated`, 'success');
+      setShowEditNameDialog(false);
+      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
+      queryClient.invalidateQueries({ queryKey: ['jobs'] });
+    },
+    onError: (err: Error) => {
+      addToast(`Failed to update display name: ${err.message}`, 'error');
+    },
+  });
+
+  const quotaWarningLabel = job?.labels?.['kubeadp.io/quota-warning'];
+  const quotaDeniedCondition = job?.conditions?.find((c) => c.type === 'QuotaDenied' && c.status === 'True');
+
+  // Whether the current user may start a held job anyway (the right the
+  // "Start Anyway" action requires); only fetched while the hold banner shows.
+  const quotaOverrideRight = useQuery({
+    queryKey: ['quota-override-right', namespace, name],
+    queryFn: () => api.getQuotaOverrideRight(namespace!, name!),
+    enabled: !!namespace && !!name && !!quotaWarningLabel && !quotaDeniedCondition,
+    staleTime: 30_000,
+  });
+  const quotaOverrideAllowed = quotaOverrideRight.data?.allowed === true;
+
   if (isLoading) {
     return <DetailSkeleton />;
   }
@@ -177,6 +225,15 @@ function JobDetailPage() {
   }
 
   const hasLogs = job.phase === 'Running' || job.phase === 'Completed' || job.phase === 'Failed';
+  const safeTrackerUrl = (() => {
+    if (!job.trackerUrl) return undefined;
+    try {
+      const parsed = new URL(job.trackerUrl);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
   const isLost = job.worker?.status === 'lost';
   // A lost job gets exactly one lost explanation: the Worker Job panel banner
   // (which requires a jobId). Without a jobId the banner cannot render, so the
@@ -184,8 +241,6 @@ function JobDetailPage() {
   const lostBannerShown = isLost && !!job.jobId;
   const visibleConditions = (job.conditions || []).filter((c) => !(lostBannerShown && c.type === 'JobLost'));
 
-  const quotaWarningLabel = job.labels?.['kubeadp.io/quota-warning'];
-  const quotaDeniedCondition = job.conditions?.find((c) => c.type === 'QuotaDenied' && c.status === 'True');
   const quotaHoldCondition = job.conditions?.find(
     (c) =>
       (c.type === 'QuotaWarning' || c.type === 'QuotaExceeded' || c.type === 'WaitingForQuota' || c.type === 'QuotaExhausted') &&
@@ -195,65 +250,77 @@ function JobDetailPage() {
     quotaHoldCondition?.message || quotaWarningLabel || 'The job exceeds the agent provider quota.';
   const quotaDeniedMessage = quotaDeniedCondition?.message || quotaDeniedCondition?.reason || 'The agent provider quota is exhausted.';
 
+  // The override note (the annotation name) is only part of the hold message
+  // in Warn mode, so it is the single source of truth for whether "Start
+  // anyway" applies to this hold.
+  const quotaOverridePossible = quotaHoldMessage.includes('kubeadp.io/quota-override=true');
+  const quotaNextCheckText = job.quotaNextCheck ? formatDateTime(job.quotaNextCheck) : '';
+
   return (
     <div className="animate-fade-in">
       <Breadcrumbs items={[
         { label: 'Jobs', to: '/jobs' },
         { label: namespace!, isNamespace: true },
-        { label: name! },
+        { label: displayNameText(job.name, job.displayName) },
       ]} />
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex items-center justify-between gap-3">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="font-display text-xl font-bold text-stone-900">{job.name}</h2>
+                <h2 className="font-display text-xl font-bold text-stone-900 break-words">
+                  <DisplayName name={job.name} displayName={job.displayName} />
+                </h2>
                 <StatusBadge phase={jobStateLabel(job)} />
-                <OriginChip job={job} />
-                {job.jobId && (
-                  <span
-                    data-testid="job-local-id"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-xs font-mono text-stone-600 dark:text-stone-300"
-                    title="Agent-local worker job ID"
-                  >
-                    <span>{job.jobId}</span>
-                    <CopyButton text={job.jobId} label="Copy local job ID" className="p-0.5 rounded text-stone-400 hover:text-stone-700" />
-                  </span>
-                )}
               </div>
               <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{job.namespace}</p>
             </div>
-            <div className="flex items-center space-x-2">
-              {job.phase === 'Running' && (
-                <button
-                  onClick={() => stopMutation.mutate()}
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
+            <JobActionBar
+              namespace={namespace!}
+              name={name!}
+              agentName={job.agentRef?.name}
+              jobId={job.jobId}
+              engine={job.worker?.engine}
+              workerStatus={job.worker?.status}
+              isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
+              hasUncommitted={(job.worker?.diff?.files ?? 0) > 0}
+              compactBeforeRetry={job.spec?.compaction?.beforeRetry ?? true}
+              model={job.worker?.model || job.model}
+            />
+              {['Running', 'Queued', 'Pending'].includes(job.phase) && (
+                <ActionIconButton
+                  label="Stop"
+                  onClick={() => setShowStopDialog(true)}
                   disabled={stopMutation.isPending}
-                  className="px-3 py-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors"
                 >
-                  {stopMutation.isPending ? 'Stopping...' : 'Stop'}
-                </button>
+                  <StopIcon />
+                </ActionIconButton>
               )}
-              <Link
-                to={`/jobs/create?rerun=${name}&namespace=${namespace}`}
-                className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
+              <ActionIconButton
+                label="Rerun"
+                onClick={() => navigate(`/jobs/create?rerun=${name}&namespace=${namespace}`)}
               >
-                Rerun
-              </Link>
-              <button
-                onClick={() => setShowDeleteDialog(true)}
-                disabled={deleteMutation.isPending}
-                className="px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 shadow-[0px_0px_0px_1px_rgba(239,68,68,0.2)] rounded-lg hover:bg-red-100 transition-colors"
-              >
-                Delete
-              </button>
+                <RestartIcon />
+              </ActionIconButton>
+              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} disabled={deleteMutation.isPending} />
               <RawButton
                 queryKey={['job', namespace!, name!]}
                 loadYaml={() => api.getJobYaml(namespace!, name!)}
                 resource="Job"
                 subtitle={`${namespace}/${name}`}
               />
+              {job.phase !== 'Completed' && job.phase !== 'Failed' && (
+                <EditIconButton
+                  onClick={() => {
+                    setEditName(job.displayName ?? '');
+                    setShowEditNameDialog(true);
+                  }}
+                  label="Edit Display Name"
+                />
+              )}
             </div>
           </div>
         </div>
@@ -298,44 +365,62 @@ function JobDetailPage() {
                 <div className="flex items-start justify-between gap-4">
                   <p className="text-sm text-amber-800">
                     <span className="font-semibold">Held for quota:</span> {quotaHoldMessage}{' '}
-                    It will not start until you override or re-apply it.
-                  </p>
-                  <button
-                    onClick={() => quotaOverrideMutation.mutate()}
-                    disabled={quotaOverrideMutation.isPending}
-                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-amber-600 rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-60"
-                  >
-                    {quotaOverrideMutation.isPending && (
-                      <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white"></span>
+                    Starts automatically when the quota allows it.
+                    {quotaNextCheckText && (
+                      <span className="block text-xs text-amber-700">Next check: {quotaNextCheckText}</span>
                     )}
-                    Start anyway
-                  </button>
+                  </p>
+                  {quotaOverridePossible && quotaOverrideAllowed && (
+                    <button
+                      onClick={() => quotaOverrideMutation.mutate()}
+                      disabled={quotaOverrideMutation.isPending}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-amber-600 rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-60"
+                    >
+                      {quotaOverrideMutation.isPending && (
+                        <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white"></span>
+                      )}
+                      Start Anyway
+                    </button>
+                  )}
                 </div>
               </div>
             )}
-            {/* Job Action Bar */}
-            <JobActionBar
-              namespace={namespace!}
-              name={name!}
-              agentName={job.agentRef?.name}
-              jobId={job.jobId}
-              engine={job.worker?.engine}
-              workerStatus={job.worker?.status}
-              isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
-              hasUncommitted={(job.worker?.diff?.files ?? 0) > 0}
-            />
             {/* Labels */}
             {job.labels && Object.keys(job.labels).length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Labels</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Labels</h3>
                 <Labels labels={job.labels} />
+              </div>
+            )}
+
+            {/* Tracker Task */}
+            {(job.trackerTask || safeTrackerUrl) && (
+              <div data-testid="job-tracker-task">
+                <h3 className="text-xs font-display font-semibold text-stone-500 tracking-wider mb-3">Tracker Task</h3>
+                {safeTrackerUrl ? (
+                  <a
+                    href={safeTrackerUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 bg-stone-50 rounded-lg px-4 py-2.5 border border-stone-200 hover:border-stone-300 transition-colors text-sm font-medium text-stone-700"
+                  >
+                    <span>{job.trackerTask ? `Tracker Task ${job.trackerTask}` : 'Tracker Task'}</span>
+                    <svg className="w-3.5 h-3.5 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M14 3h7v7M10 14L21 3M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </a>
+                ) : (
+                  <span className="inline-flex items-center gap-2 bg-stone-50 rounded-lg px-4 py-2.5 border border-stone-200 text-sm font-mono text-stone-700">
+                    {job.trackerTask}
+                  </span>
+                )}
               </div>
             )}
 
             {/* Agent */}
             {job.agentRef && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Agent</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Agent</h3>
                 <Link
                   to={`/agents/${job.namespace}/${job.agentRef.name}`}
                   className="inline-flex items-center gap-2 bg-violet-50 rounded-lg px-4 py-2.5 border border-violet-200 hover:border-violet-300 transition-colors group"
@@ -349,7 +434,7 @@ function JobDetailPage() {
                   <span className="text-sm font-medium text-violet-700 group-hover:text-violet-800">{job.agentRef.name}</span>
                   {job.worker?.engine && (
                     <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-violet-100 text-violet-700">
-                      {engineDisplayName(job.worker.engine)}
+                      <EngineLabel engine={job.worker.engine} />
                     </span>
                   )}
                   <svg className="w-3.5 h-3.5 text-violet-400 group-hover:text-violet-600 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -359,69 +444,88 @@ function JobDetailPage() {
               </div>
             )}
 
-            {/* Template */}
-            {job.templateRef && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Template</h3>
-                <Link
-                  to={`/templates/${job.namespace}/${job.templateRef.name}`}
-                  className="inline-flex items-center gap-2 bg-teal-50 rounded-lg px-4 py-2.5 border border-teal-200 hover:border-teal-300 transition-colors group"
-                >
-                  <svg className="w-4 h-4 text-teal-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="3" width="7" height="7" rx="1" />
-                    <rect x="14" y="3" width="7" height="7" rx="1" />
-                    <rect x="3" y="14" width="7" height="7" rx="1" />
-                    <rect x="14" y="14" width="7" height="7" rx="1" />
-                  </svg>
-                  <span className="text-sm font-medium text-teal-700 group-hover:text-teal-800">{job.templateRef.name}</span>
-                  <svg className="w-3.5 h-3.5 text-teal-400 group-hover:text-teal-600 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </Link>
-              </div>
-            )}
-
             <div className="grid grid-cols-2 gap-x-6 gap-y-4">
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Duration</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500">Name</dt>
+                <dd className="mt-1.5 text-xs text-stone-800 font-mono break-all">{job.name}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-display font-semibold text-stone-500">Job ID</dt>
+                <dd className="mt-1.5 flex items-center gap-1 text-xs text-stone-800 font-mono" data-testid="job-local-id">
+                  {job.jobId ? (
+                    <>
+                      <span>{job.jobId}</span>
+                      <CopyButton text={job.jobId} label="Copy job ID" className="p-0.5 rounded text-stone-400 hover:text-stone-700" />
+                    </>
+                  ) : (
+                    '-'
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-display font-semibold text-stone-500">Origin</dt>
+                <dd className="mt-1.5">
+                  <OriginChip job={job} />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-display font-semibold text-stone-500">Project</dt>
+                <dd className="mt-1.5 text-sm text-stone-800">
+                  {job.project ? (
+                    <Link
+                      to={`/projects/${job.namespace}/${job.project}`}
+                      className="text-primary-600 hover:text-primary-700 font-medium"
+                    >
+                      {job.project}
+                    </Link>
+                  ) : (
+                    '-'
+                  )}
+                  {job.project && job.repository && job.repository !== job.project && (
+                    <span className="ml-1.5 text-xs text-stone-400 font-mono" title={job.repository}>
+                      {job.repository}
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-display font-semibold text-stone-500">Duration</dt>
                 <dd className="mt-1.5 text-sm text-stone-800 font-mono text-xs">{job.duration || '-'}</dd>
               </div>
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Start Time</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500">Start Time</dt>
                 <dd className="mt-1.5 text-sm text-stone-800">
                   {job.startTime ? <TimeAgo date={job.startTime} /> : '-'}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Completion</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500">Completion</dt>
                 <dd className="mt-1.5 text-sm text-stone-800">
                   {job.completionTime ? <TimeAgo date={job.completionTime} /> : '-'}
                 </dd>
               </div>
               {job.timeout && (
                 <div>
-                  <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Timeout</dt>
+                  <dt className="text-xs font-display font-semibold text-stone-500">Timeout</dt>
                   <dd className="mt-1.5 text-sm text-stone-800 font-mono text-xs">{job.timeout}</dd>
                 </div>
               )}
-              {job.podName && (
-                <div>
-                  <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Pod</dt>
-                  <dd className="mt-1.5 text-sm text-stone-800 font-mono text-xs">
-                    {job.namespace}/{job.podName}
-                  </dd>
-                </div>
-              )}
+              <HindsightMemoryRows
+                bank={job.hindsightBank}
+                memory={job.hindsightMemory}
+              />
             </div>
 
             {job.description && (
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Description</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500 mb-2">Description</dt>
                 <dd className="bg-stone-50 rounded-lg p-4 border border-stone-100">
                   <pre className="text-sm text-stone-700 whitespace-pre-wrap font-body leading-relaxed">{job.description}</pre>
                 </dd>
               </div>
             )}
+
+            <EffectiveSettingsPanel effective={job.effective} />
 
             <JobWorkerPanel job={job} />
             <JobActionsPanel job={job} />
@@ -469,6 +573,7 @@ function JobDetailPage() {
               name={name!}
               isRunning={job.phase === 'Running'}
             />
+            <JobReport job={job} />
           </div>
         )}
 
@@ -478,18 +583,55 @@ function JobDetailPage() {
             <LogViewer
               namespace={namespace!}
               jobName={name!}
-              podName={job.podName}
               isRunning={job.phase === 'Running'}
               job={job}
+            />
+          </div>
+        )}
+
+        {/* Access Tab */}
+        {activeTab === 'access' && (
+          <div className="px-6 py-5">
+            <AccessTab
+              ownerKind="jobs"
+              namespace={job.namespace}
+              name={job.name}
+              access={job.access}
+              accessStatus={job.accessStatus}
+              generation={job.generation}
+              finished={job.phase === 'Completed' || job.phase === 'Failed'}
             />
           </div>
         )}
       </div>
 
       <ConfirmDialog
+        open={showStopDialog}
+        title="Stop Job"
+        message={
+          <>
+            Stop job <DisplayName name={name!} displayName={job?.displayName} />? Its agent ends the run. The files stay.
+          </>
+        }
+        confirmLabel="Stop"
+        variant="warning"
+        onConfirm={() => {
+          setShowStopDialog(false);
+          stopMutation.mutate();
+        }}
+        onCancel={() => setShowStopDialog(false)}
+      />
+
+      <ConfirmDialog
         open={showDeleteDialog}
         title="Delete Job"
-        message={`Are you sure you want to delete job "${name}"? This action cannot be undone.`}
+        message={
+          <>
+            Are you sure you want to delete job{' '}
+            <DisplayName name={name!} displayName={job?.displayName} />
+            ? This action cannot be undone.
+          </>
+        }
         confirmLabel="Delete"
         variant="danger"
         onConfirm={() => {
@@ -497,6 +639,35 @@ function JobDetailPage() {
           deleteMutation.mutate();
         }}
         onCancel={() => setShowDeleteDialog(false)}
+      />
+
+      <ConfirmDialog
+        open={showEditNameDialog}
+        title="Edit Display Name"
+        message={
+          <div>
+            <label
+              className="block text-[11px] font-display font-medium text-stone-500 mb-1.5"
+              htmlFor="job-display-name-input"
+            >
+              Display Name
+            </label>
+            <input
+              id="job-display-name-input"
+              type="text"
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              placeholder="e.g. Fix login bug"
+              disabled={editNameMutation.isPending}
+              className="block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400"
+            />
+          </div>
+        }
+        confirmLabel="Save"
+        busy={editNameMutation.isPending}
+        error={editNameMutation.error?.message ?? null}
+        onConfirm={() => editNameMutation.mutate()}
+        onCancel={() => setShowEditNameDialog(false)}
       />
     </div>
   );

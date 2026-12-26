@@ -9,19 +9,32 @@ import (
 	"net/url"
 )
 
+// EngineSetupInfo reports the engine setup state returned by GET /api/v1/info.
+// State is one of "ready", "required", or "blocked".
+type EngineSetupInfo struct {
+	State  string `json:"state,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
 // ServerInfo represents the server snapshot returned by GET /api/v1/info.
 type ServerInfo struct {
-	BootID       string          `json:"boot_id,omitempty"`
-	Server       map[string]any  `json:"server,omitempty"`
-	Config       map[string]any  `json:"config,omitempty"`
-	Capacity     map[string]any  `json:"capacity,omitempty"`
-	Disk         map[string]any  `json:"disk,omitempty"`
-	Auth         map[string]any  `json:"auth,omitempty"`
-	Toolchains   map[string]any  `json:"toolchains,omitempty"`
-	Sandbox      map[string]any  `json:"sandbox,omitempty"`
-	Instructions map[string]any  `json:"instructions,omitempty"`
-	Features     []string        `json:"features,omitempty"`
-	Raw          json.RawMessage `json:"-"`
+	BootID       string         `json:"boot_id,omitempty"`
+	Server       map[string]any `json:"server,omitempty"`
+	Config       map[string]any `json:"config,omitempty"`
+	Capacity     map[string]any `json:"capacity,omitempty"`
+	Disk         map[string]any `json:"disk,omitempty"`
+	Storage      map[string]any `json:"storage,omitempty"`
+	Auth         map[string]any `json:"auth,omitempty"`
+	Toolchains   map[string]any `json:"toolchains,omitempty"`
+	Sandbox      map[string]any `json:"sandbox,omitempty"`
+	Instructions map[string]any `json:"instructions,omitempty"`
+	Features     []string       `json:"features,omitempty"`
+	// EngineSetup reports the engine's interactive setup status ("ready",
+	// "required", or "blocked") with an optional reason. Nil on older daemons.
+	EngineSetup *EngineSetupInfo `json:"engine_setup,omitempty"`
+	// HindsightMemory mirrors the worker's `hindsight_memory` info section.
+	HindsightMemory map[string]any  `json:"hindsight_memory,omitempty"`
+	Raw             json.RawMessage `json:"-"`
 }
 
 func (s *ServerInfo) UnmarshalJSON(b []byte) error {
@@ -47,11 +60,14 @@ func (s *ServerInfo) UnmarshalJSON(b []byte) error {
 		decodeMap("config", &s.Config)
 		decodeMap("capacity", &s.Capacity)
 		decodeMap("disk", &s.Disk)
+		decodeMap("storage", &s.Storage)
 		decodeMap("auth", &s.Auth)
 		decodeMap("toolchains", &s.Toolchains)
 		decodeMap("sandbox", &s.Sandbox)
 		decodeMap("instructions", &s.Instructions)
 		decodeMap("features", &s.Features)
+		decodeMap("engine_setup", &s.EngineSetup)
+		decodeMap("hindsight_memory", &s.HindsightMemory)
 		return nil
 	}
 	*s = ServerInfo(aux)
@@ -131,6 +147,7 @@ type GCRequest struct {
 	Project   string `json:"project,omitempty"`
 	MaxJobs   *int   `json:"max_jobs,omitempty"`
 	DryRun    bool   `json:"dry_run,omitempty"`
+	PurgeLogs bool   `json:"purge_logs,omitempty"`
 }
 
 // GCResult represents the response of POST /api/v1/gc.
@@ -143,11 +160,11 @@ type GCResult struct {
 
 // InitRequest specifies parameters for POST /api/v1/init.
 type InitRequest struct {
-	FromEnv         string `json:"from_env,omitempty"`
-	To              string `json:"to,omitempty"`
-	HindsightURL    string `json:"hindsight_url,omitempty"`
-	HindsightBank   string `json:"hindsight_bank,omitempty"`
-	HindsightAPIKey string `json:"hindsight_api_key,omitempty"`
+	FromEnv          string `json:"from_env,omitempty"`
+	To               string `json:"to,omitempty"`
+	HindsightURL     string `json:"hindsight_url,omitempty"`
+	HindsightAPIKey  string `json:"hindsight_api_key,omitempty"`
+	HindsightProfile string `json:"hindsight_profile,omitempty"`
 }
 
 // Info returns server health and capability snapshot.

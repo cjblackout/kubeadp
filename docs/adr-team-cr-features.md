@@ -1,4 +1,4 @@
-# ADR: Team CR and Config-Driven Feature Model (KA-87)
+# ADR: Team CR and Config-Driven Feature Model
 
 ## Status
 Accepted (2026-12-02)
@@ -9,8 +9,9 @@ Previously, agent collaboration used `Agent.spec.peerGroup` (an optional string)
 ## Decision
 1. **Team CR (`teams.kubeadp.io/v1alpha1`, short name `tm`)**:
    - Every `Agent` belongs to a `Team` in its namespace via `spec.teamRef.name`. There is no admission/CEL rejection for omitting `teamRef`: the controller guarantees the invariant by idempotently assigning any `Agent` without `spec.teamRef` (and none from its `AgentTemplate`) to its `spec.peerGroup` Team or the namespace's `default` Team (creating the `Team` if missing).
-   - `Team.spec` holds `displayName`, `description`, `a2a` (`enabled` default true, `maxMessageBytes`, `rateLimit`), `defaults` (`templateRef`, `projects[]`, `engine`, `sandbox`, `maxConcurrentJobs`, `quota`), and `suspend`.
-   - `Team.status` holds `members[]` (`agent`, `role`, `ready`, `suspended`, `activeJobs`, `sessions`), `orchestrators` count, `conditions` (`Ready`, `MembersReady`, `A2AReady`, `QuotaOK`), and `observedGeneration`.
+   - `Team.spec` holds `displayName`, `description`, and `a2a` (`enabled` default true).
+   - `Team.status` holds `members[]` (`agent`, `role`, `ready`, `suspended`, `activeJobs`, `sessions`), `orchestrators` count, `conditions` (`Ready`, `MembersReady`, `A2AReady`), and `observedGeneration`.
+   - A Team with `a2a.enabled: false` compiles to built-in deny rules: members of that Team cannot message, reply to, or see each other in the directory, regardless of any allow rule.
    - A Team without an orchestrator is valid (workers only).
    - Deletion of a Team with members is blocked by a finalizer (`kubeadp.io/team-members`) and a server-side deletion guard.
    - One-shot migration on upgrade: creates one `Team` per distinct `peerGroup` (and a `default` Team for Agents without one), sets `teamRef` on every Agent, and ignores `peerGroup` thereafter (to be removed one release later).
@@ -27,4 +28,3 @@ Previously, agent collaboration used `Agent.spec.peerGroup` (an optional string)
 
 ## Consequences
 - `internal/teams` health reasons (structural validity wins over member readiness) and `GET /api/v1/namespaces/{ns}/teams` remain compatible during migration.
-- `tests/stress/known-defects.txt` entries for KA-87 are removed once all phases land.

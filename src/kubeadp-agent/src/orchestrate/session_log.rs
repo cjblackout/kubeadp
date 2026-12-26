@@ -1,6 +1,6 @@
 //! Per-session output ring buffer and secret redaction for the sessions API.
 //!
-//! Each session's forwarded stdout/stderr bytes are appended into a bounded
+//! Each session's forwarded terminal output bytes are appended into a bounded
 //! per-session ring buffer (size from `AGENT_ORCHESTRATE_SESSION_LOG_RING_BYTES`,
 //! default 500_000 bytes). The API serves a redacted tail of that buffer, so
 //! known credential shapes in the output are masked before they reach a
@@ -13,7 +13,7 @@ const DEFAULT_RING_CAP_BYTES: usize = 500_000;
 
 /// Upper bound on how many distinct sessions the in-memory ring map tracks.
 ///
-/// The map is appended to from the stdout writer for every session and is
+/// The map is appended to by the thread of every session and is
 /// never explicitly removed, so without a bound a supervisor that churns
 /// through many short-lived session names would grow the map without limit.
 /// When the count exceeds [`MAX_TRACKED_SESSIONS`] the oldest session (by
@@ -80,7 +80,10 @@ impl SessionLogs {
         let deque = map
             .entry(session_name.to_string())
             .or_insert_with(|| VecDeque::with_capacity(self.cap.min(4096)));
-        deque.extend(data.iter().copied());
+        // Redact before bytes enter the ring so a token whose prefix later
+        // rotates out of the ring never leaves an unredacted body behind.
+        let redacted = redact_secrets(data);
+        deque.extend(redacted.iter().copied());
         if deque.len() > self.cap {
             let excess = deque.len() - self.cap;
             deque.drain(..excess);
@@ -151,61 +154,11 @@ impl SessionLogs {
     }
 }
 
-/// Known secret prefixes. Only the bytes following a matched prefix are
-/// masked, so the shape (e.g. `ghp_`) stays visible while the token value is
-/// replaced with `*`.
-const KNOWN_SECRET_PREFIXES: &[&[u8]] = &[
-    b"ghp_",
-    b"gho_",
-    b"ghu_",
-    b"ghs_",
-    b"ghr_",
-    b"github_pat_",
-    b"glpat-",
-    b"Bearer ",
-    b"AGE-SECRET-KEY-",
-];
-
-fn is_token_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'/' | b'=' | b'.')
-}
-
-/// Returns a redacted copy of `buf` where credential-looking values are fully
-/// masked. Any non-token byte (whitespace, punctuation, newline) terminates a
-/// masked run. Byte-safe: non-ASCII bytes are copied through unchanged.
-pub fn redact_secrets(buf: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(buf.len());
-    let mut i = 0;
-    while i < buf.len() {
-        let mut matched_prefix: Option<&[u8]> = None;
-        for prefix in KNOWN_SECRET_PREFIXES {
-            if buf[i..].starts_with(prefix) {
-                matched_prefix = Some(prefix);
-                break;
-            }
-        }
-        match matched_prefix {
-            Some(prefix) => {
-                out.extend_from_slice(prefix);
-                i += prefix.len();
-                let mut masked_any = false;
-                while i < buf.len() && is_token_char(buf[i]) {
-                    out.push(b'*');
-                    masked_any = true;
-                    i += 1;
-                }
-                if !masked_any {
-                    out.push(b'*');
-                }
-            }
-            None => {
-                out.push(buf[i]);
-                i += 1;
-            }
-        }
-    }
-    out
-}
+/// Unified secret redaction (see [`crate::core::redact`]): masks
+/// credential-looking values so the shape (e.g. `ghp_`) stays visible while
+/// the token value is replaced with `*`. Byte-safe: non-ASCII bytes are
+/// copied through unchanged.
+pub use crate::core::redact::redact_secrets;
 
 #[cfg(test)]
 mod tests {
@@ -333,11 +286,14 @@ mod tests {
 
     #[test]
     fn test_redact_multibyte_safe() {
-        let input = "🤖 hello ghp_tok123".as_bytes().to_vec();
+        let input = "🤖 hello ghp_1234567890abcdef world".as_bytes().to_vec();
         let out = redact_secrets(&input);
         let text = String::from_utf8(out).unwrap();
         assert!(text.starts_with('🤖'));
-        assert!(text.contains("ghp_******"));
+        assert!(text.contains("ghp_****************"));
+        // A short tail is not a secret and stays visible.
+        let short = redact_secrets(b"x ghp_abc y");
+        assert_eq!(short, b"x ghp_abc y");
     }
 
     #[test]
@@ -346,5 +302,18 @@ mod tests {
         logs.append("s", b"login with Bearer supersecret now");
         let tail = logs.tail_redacted("s", 100).unwrap();
         assert_eq!(tail, b"login with Bearer *********** now");
+    }
+
+    #[test]
+    fn test_ring_redacts_before_rotation_drops_prefix() {
+        let logs = SessionLogs::new(8);
+        logs.append("s", b"xx ghp_1234567890abcdef");
+        let tail = logs.tail_redacted("s", 8).unwrap();
+        let text = String::from_utf8_lossy(&tail);
+        assert!(
+            !text.contains("abcdef") && !text.contains("1234"),
+            "token body must not survive prefix rotation: {text:?}"
+        );
+        assert_eq!(tail, b"********".to_vec());
     }
 }

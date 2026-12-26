@@ -134,9 +134,12 @@ fn terminate_with_kill_path(config: &Config, job: &DueJob) -> KillOutcome {
     ) {
         Ok(()) => KillOutcome::Terminated,
         Err(e) => {
-            eprintln!(
-                "agent-run: max-runtime enforce: failed to terminate job '{}': {e}",
-                job.job_id
+            tracing::error!(
+                component = "max-runtime",
+                job = %job.job_id,
+                error = %e,
+                action = "retry",
+                "failed to terminate job"
             );
             KillOutcome::AlreadyGone
         }
@@ -173,9 +176,22 @@ where
 {
     let state_root = &config.state_root;
     let jobs = match crate::core::job::list_jobs(state_root, None) {
-        Ok(jobs) => jobs,
+        Ok(jobs) => {
+            crate::logging::succeeded("max-runtime:list");
+            jobs
+        }
         Err(e) => {
-            eprintln!("agent-run: max-runtime enforce: failed to list jobs: {e}");
+            crate::logging::fail_event(
+                tracing::Level::ERROR,
+                "max-runtime:list",
+                &crate::logging::FailureContext {
+                    component: "max-runtime",
+                    msg: "failed to list jobs",
+                    ..Default::default()
+                },
+                "retry",
+                &e.to_string(),
+            );
             return Vec::new();
         }
     };
@@ -245,9 +261,12 @@ where
                     }
                     Ok(_) => {}
                     Err(e) => {
-                        eprintln!(
-                            "agent-run: max-runtime enforce: failed to re-read job '{}' after termination: {e}",
-                            job.job_id
+                        tracing::warn!(
+                            component = "max-runtime",
+                            job = %job.job_id,
+                            error = %e,
+                            action = "ignored",
+                            "failed to re-read job after termination"
                         );
                     }
                 }
@@ -257,9 +276,12 @@ where
                 match mark_job_killed(&job.state_root, &job.job_id, job.retry_count) {
                     Ok(a) => applied = a,
                     Err(e) => {
-                        eprintln!(
-                            "agent-run: max-runtime enforce: failed to mark job '{}' killed: {e}",
-                            job.job_id
+                        tracing::error!(
+                            component = "max-runtime",
+                            job = %job.job_id,
+                            error = %e,
+                            action = "degraded",
+                            "failed to mark job killed"
                         );
                     }
                 }
@@ -297,9 +319,12 @@ where
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                eprintln!(
-                    "agent-run: max-runtime enforce: pass budget ({ENFORCE_PASS_BUDGET_SECS}s) \
-                     exhausted; unfinished terminations continue in the background"
+                tracing::warn!(
+                    component = "max-runtime",
+                    budget_secs = ENFORCE_PASS_BUDGET_SECS,
+                    error = "pass budget exhausted",
+                    action = "retry",
+                    "pass budget exhausted; unfinished terminations continue in the background"
                 );
                 break;
             }
@@ -387,11 +412,13 @@ mod tests {
             started_at: Some(Utc::now() - chrono::Duration::seconds(120)),
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
     }

@@ -4,6 +4,8 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -37,6 +39,8 @@ func getTestJob(t *testing.T, cl client.Client, name string) *kubeadpv1alpha1.Jo
 	}
 	return &j
 }
+
+func toBoolPtr(b bool) *bool { return &b }
 
 func TestJobSyncTransitions(t *testing.T) {
 	scheme := runtime.NewScheme()
@@ -209,6 +213,11 @@ func TestJobSyncTransitions(t *testing.T) {
 		},
 	}
 	_ = client.Create(context.Background(), agentBroken)
+	brokenSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("broken-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
+	}
+	_ = client.Create(context.Background(), brokenSecret)
 
 	jobUnreach := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -247,72 +256,6 @@ func TestJobSyncTransitions(t *testing.T) {
 	}
 	if gotUnreach.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 		t.Errorf("job phase must not change on unreachable worker, got: %s", gotUnreach.Status.Phase)
-	}
-}
-
-func TestBuildJobSubmitCommandPerSpecField(t *testing.T) {
-	ptrBool := func(b bool) *bool { return &b }
-	dur := metav1.Duration{Duration: 45 * time.Minute}
-	printDur := metav1.Duration{Duration: 15 * time.Second}
-	eng := kubeadpv1alpha1.AgentEngineAntigravity
-
-	job := &kubeadpv1alpha1.Job{
-		Spec: kubeadpv1alpha1.JobSpec{
-			Project:      "backend-service",
-			GitRef:       "feature/v2",
-			Model:        "claude-3-7-sonnet",
-			Effort:       "high",
-			Sandbox:      ptrBool(true),
-			Plan:         ptrBool(false),
-			AddDirs:      []string{"/shared/schemas", "/shared/docs"},
-			PrintTimeout: &printDur,
-			Proxy:        "http://proxy.internal:3128",
-			Hindsight: &kubeadpv1alpha1.JobHindsight{
-				Enabled: ptrBool(true),
-				Bank:    "memory-bank-1",
-				Query:   "api conventions",
-			},
-			FromPatch: &kubeadpv1alpha1.FromPatchSource{
-				Text: "patch-content",
-			},
-			Timeout: &dur,
-		},
-	}
-
-	cfg := agentConfig{
-		workspaceDir: "/workspace",
-		engine:       &eng,
-	}
-
-	cmd := buildJobSubmitCommand(job, cfg, "http://server:4096", "backend-service")
-	joined := strings.Join(cmd, " ")
-
-	expectedTokens := []string{
-		"/kubeadp job-submit",
-		"--url http://server:4096",
-		"--job-file /workspace/job.md",
-		"--project backend-service",
-		"--engine antigravity",
-		"--model claude-3-7-sonnet",
-		"--effort high",
-		"--git-ref feature/v2",
-		"--sandbox=true",
-		"--plan=false",
-		"--proxy http://proxy.internal:3128",
-		"--add-dir /shared/schemas",
-		"--add-dir /shared/docs",
-		"--print-timeout 15s",
-		"--hindsight=on",
-		"--hindsight-bank memory-bank-1",
-		"--hindsight-query api conventions",
-		"--from-patch-content patch-content",
-		"--timeout 2700s",
-	}
-
-	for _, token := range expectedTokens {
-		if !strings.Contains(joined, token) {
-			t.Errorf("command missing token %q\nFull command:\n%s", token, joined)
-		}
 	}
 }
 
@@ -384,6 +327,162 @@ func TestSyncWorkerJobRequeuesOnTransientProblems(t *testing.T) {
 // The first worker call can fail (the worker restarts, a rollout). The status written then must not
 // carry an empty worker.status: the CRD enum rejects it, the write fails on every retry and the Job
 // stays Running, holding its concurrency slot, until something touches it.
+// A Job whose referenced Agent no longer exists must fail with reason AgentNotFound once the
+// missing window exceeds the grace period, instead of retrying forever.
+func TestSyncWorkerJobFailsMissingAgentBeyondGrace(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	old := metav1.NewTime(time.Now().Add(-10 * time.Minute))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "j",
+			Namespace:         "default",
+			CreationTimestamp: old,
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "gone"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			JobID: "w-1",
+			Conditions: []metav1.Condition{{
+				// The Agent was first observed missing 10 minutes ago; only the
+				// dedicated AgentAvailable condition anchors the window, not the
+				// CreationTimestamp of the Job.
+				Type:               kubeadpv1alpha1.ConditionTypeAgentAvailable,
+				Status:             metav1.ConditionFalse,
+				Reason:             kubeadpv1alpha1.ReasonAgentNotFound,
+				LastTransitionTime: old,
+			}},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.syncWorkerJob(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseFailed {
+		t.Fatalf("phase = %q, want Failed", got.Status.Phase)
+	}
+	if got.Status.Worker == nil || got.Status.Worker.Status != "lost" {
+		t.Fatalf("worker status = %+v, want lost", got.Status.Worker)
+	}
+	c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != kubeadpv1alpha1.ReasonAgentNotFound {
+		t.Fatalf("ready condition = %+v, want False/AgentNotFound", c)
+	}
+	if got.Status.CompletionTime == nil {
+		t.Fatalf("completion time not set")
+	}
+}
+
+// TestSyncWorkerJobMissingWithinGraceUsesFirstObservationAnchors the missing window
+// at the first observation (the AgentAvailable condition's LastTransitionTime), NOT
+// at the Job's creation time: an old Job that has been Running for an hour is not
+// failed the moment its Agent disappears, and a Ready condition that was already
+// False for an unrelated long time does not anchor the window either.
+func TestSyncWorkerJobMissingWithinGraceUsesFirstObservationAnchor(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	created := metav1.NewTime(time.Now().Add(-1 * time.Hour))
+	readyFalseLong := metav1.NewTime(time.Now().Add(-1 * time.Hour))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "j",
+			Namespace:         "default",
+			CreationTimestamp: created,
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "gone"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			JobID: "w-1",
+			Conditions: []metav1.Condition{
+				// Ready was already False for an hour for an unrelated reason; this
+				// must NOT anchor the missing window.
+				{
+					Type:               kubeadpv1alpha1.ConditionTypeReady,
+					Status:             metav1.ConditionFalse,
+					Reason:             "SomethingElse",
+					LastTransitionTime: readyFalseLong,
+				},
+				// The Agent was first observed missing just now (no AgentAvailable
+				// condition yet, or one freshly set): within the grace period.
+			},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	// First reconcile: the AgentAvailable condition is absent, so the window is
+	// anchored at now and the Job stays Running (requeued), NOT immediately failed
+	// despite the one-hour-old CreationTimestamp.
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.syncWorkerJob(context.Background(), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter <= 0 {
+		t.Fatalf("expected a requeue while the Agent is missing within the grace window, got %+v", res)
+	}
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("phase = %q, want Running (not failed yet)", got.Status.Phase)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeAgentAvailable); c == nil || c.Status != metav1.ConditionFalse {
+		t.Fatalf("expected AgentAvailable=False anchored at first observation, got %+v", c)
+	}
+
+	// Agent comes back: the next reconcile clears AgentAvailable to True and the
+	// Job goes on (remains Running). Give the Job a recent StartTime so the
+	// worker-unreachable window is anchored there (a real running Job carries one),
+	// not at the one-hour-old CreationTimestamp.
+	recent := metav1.NewTime(time.Now())
+	got.Status.StartTime = &recent
+	back := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "gone",
+			Namespace: "default",
+		},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL:   "http://gone:4096",
+			Ready: true,
+		},
+	}
+	goneSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("gone"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
+	}
+	cl2 := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(got.DeepCopy(), back, goneSecret).Build()
+	r2 := &JobReconciler{Client: cl2, Scheme: scheme}
+	if err := cl2.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r2.syncWorkerJob(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl2.Get(context.Background(), types.NamespacedName{Name: "j", Namespace: "default"}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("phase = %q, want Running after the Agent came back", got.Status.Phase)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeAgentAvailable); c == nil || c.Status != metav1.ConditionTrue {
+		t.Fatalf("expected AgentAvailable=True after the Agent came back, got %+v", c)
+	}
+}
+
 func TestWorkerSyncNeverWritesAnEmptyWorkerStatus(t *testing.T) {
 	fw, scheme, objs := lifecycleFixture(t)
 	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "running", Engine: "opencode"})
@@ -516,11 +615,11 @@ func TestAgentWorkerReachableConditionGatesJobProbe(t *testing.T) {
 	}
 }
 
-func TestUnreachableWorkerBeyondGraceMarksJobLostWhenPersistenceOff(t *testing.T) {
+// An unreachable worker says nothing about the job: it is never given up as lost.
+func TestUnreachableWorkerNeverMarksJobLost(t *testing.T) {
 	fw, scheme, objs := lifecycleFixture(t)
 	agent := objs[0].(*kubeadpv1alpha1.Agent)
-	agent.Status.Ready = false   // Agent not ready
-	agent.Spec.Persistence = nil // No persistence
+	agent.Status.Ready = false
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "j-unreach", Namespace: "default"},
 		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
@@ -551,14 +650,11 @@ func TestUnreachableWorkerBeyondGraceMarksJobLostWhenPersistenceOff(t *testing.T
 
 	var got kubeadpv1alpha1.Job
 	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-unreach", Namespace: "default"}, &got)
-	if got.Status.Phase != kubeadpv1alpha1.JobPhaseFailed {
-		t.Fatalf("expected phase Failed, got %s", got.Status.Phase)
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("expected phase Running, got %s", got.Status.Phase)
 	}
-	if got.Status.Worker == nil || got.Status.Worker.Status != "lost" {
-		t.Fatalf("expected worker status lost, got %+v", got.Status.Worker)
-	}
-	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeJobLost); c == nil || c.Status != metav1.ConditionTrue {
-		t.Fatalf("expected JobLost condition, got %+v", got.Status.Conditions)
+	if meta.IsStatusConditionTrue(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeJobLost) {
+		t.Fatalf("the job must not be lost: %+v", got.Status.Conditions)
 	}
 }
 
@@ -762,6 +858,171 @@ func TestStallRetryOutcome(t *testing.T) {
 	}
 }
 
+// TestMirrorClearsStaleWorkerFields ensures the worker's live view is the source of truth: a new
+// run (retry/restart) clears the previous run's stale FinishedAt/ElapsedSeconds/Live/Reason instead
+// of keeping them (the bug where an ended job kept pidAlive=true and a past finishedAt).
+func TestMirrorClearsStaleWorkerFields(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	staleFinished, _ := time.Parse(time.RFC3339, "2026-12-01T12:43:34Z")
+	newStarted, _ := time.Parse(time.RFC3339, "2026-12-01T13:45:07Z")
+
+	newJob := func(name, jobID string, worker *kubeadpv1alpha1.WorkerJobStatus) *kubeadpv1alpha1.Job {
+		return &kubeadpv1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+			Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"}},
+			Status: kubeadpv1alpha1.JobExecutionStatus{
+				Phase:  kubeadpv1alpha1.JobPhaseRunning,
+				JobID:  jobID,
+				Worker: worker,
+			},
+		}
+	}
+
+	// Scenario A: a running job (new run after a retry) must clear the previous run's stale
+	// terminal fields while reflecting the worker's current live/elapsed truth.
+	fwA := fakeWorker.New("token-xyz")
+	defer fwA.Close()
+	jobIDA := "jobA"
+	fwA.AddJob(&kubeadp.Job{
+		JobID:          jobIDA,
+		Status:         "running",
+		Engine:         "antigravity",
+		StartedAt:      newStarted.Format(time.RFC3339),
+		ElapsedSeconds: 12,
+		Live:           &kubeadp.JobLiveness{PIDAlive: toBoolPtr(true)},
+	})
+	agentA := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fwA.URL(), Ready: true},
+	}
+	secretA := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token-xyz")},
+	}
+	jobA := newJob("job-a", jobIDA, &kubeadpv1alpha1.WorkerJobStatus{
+		Status:         "running",
+		FinishedAt:     &metav1.Time{Time: staleFinished},
+		ElapsedSeconds: 371,
+		StartedAt:      &metav1.Time{Time: staleFinished},
+		Live:           &kubeadpv1alpha1.WorkerJobLiveness{PIDAlive: toBoolPtr(true)},
+		Reason:         "old run reason",
+	})
+	clientA := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(agentA, secretA, jobA).Build()
+	if _, err := (&JobReconciler{Client: clientA, Scheme: scheme}).syncWorkerJob(context.Background(), jobA); err != nil {
+		t.Fatalf("scenario A: %v", err)
+	}
+	gotA := getTestJob(t, clientA, "job-a")
+	if gotA.Status.Worker.FinishedAt != nil {
+		t.Errorf("scenario A: running job kept stale FinishedAt %v, want nil", gotA.Status.Worker.FinishedAt)
+	}
+	if gotA.Status.Worker.ElapsedSeconds != 12 {
+		t.Errorf("scenario A: ElapsedSeconds = %d, want 12", gotA.Status.Worker.ElapsedSeconds)
+	}
+	if gotA.Status.Worker.Live == nil || gotA.Status.Worker.Live.PIDAlive == nil || !*gotA.Status.Worker.Live.PIDAlive {
+		t.Errorf("scenario A: running job Live not mirrored, got %+v", gotA.Status.Worker.Live)
+	}
+	if gotA.Status.Worker.Reason != "" {
+		t.Errorf("scenario A: running job kept stale Reason %q, want empty", gotA.Status.Worker.Reason)
+	}
+
+	// Scenario B: a terminal job (reports live:null, elapsed 0, empty reason) must clear the stale
+	// running fields and surface the new terminal reason.
+	fwB := fakeWorker.New("token-xyz")
+	defer fwB.Close()
+	jobIDB := "jobB"
+	fwB.AddJob(&kubeadp.Job{
+		JobID:     jobIDB,
+		Status:    "failed",
+		Engine:    "antigravity",
+		Reason:    "interrupted by worker restart",
+		StartedAt: newStarted.Format(time.RFC3339),
+		// FinishedAt/ElapsedSeconds/Live left unset: the terminal job reports live:null and no elapsed.
+	})
+	agentB := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fwB.URL(), Ready: true},
+	}
+	secretB := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token-xyz")},
+	}
+	jobB := newJob("job-b", jobIDB, &kubeadpv1alpha1.WorkerJobStatus{
+		Status:         "running",
+		FinishedAt:     &metav1.Time{Time: staleFinished},
+		ElapsedSeconds: 371,
+		Live:           &kubeadpv1alpha1.WorkerJobLiveness{PIDAlive: toBoolPtr(true)},
+	})
+	clientB := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(agentB, secretB, jobB).Build()
+	if _, err := (&JobReconciler{Client: clientB, Scheme: scheme}).syncWorkerJob(context.Background(), jobB); err != nil {
+		t.Fatalf("scenario B: %v", err)
+	}
+	gotB := getTestJob(t, clientB, "job-b")
+	if gotB.Status.Worker.Status != "failed" {
+		t.Errorf("scenario B: status = %q, want failed", gotB.Status.Worker.Status)
+	}
+	if gotB.Status.Worker.Live != nil {
+		t.Errorf("scenario B: terminal job kept Live %+v, want nil", gotB.Status.Worker.Live)
+	}
+	if gotB.Status.Worker.ElapsedSeconds != 0 {
+		t.Errorf("scenario B: ElapsedSeconds = %d, want 0", gotB.Status.Worker.ElapsedSeconds)
+	}
+	if gotB.Status.Worker.FinishedAt != nil {
+		t.Errorf("scenario B: terminal with no finished_at kept stale FinishedAt %v, want nil", gotB.Status.Worker.FinishedAt)
+	}
+	if gotB.Status.Worker.Reason != "interrupted by worker restart" {
+		t.Errorf("scenario B: Reason = %q, want interrupted by worker restart", gotB.Status.Worker.Reason)
+	}
+	// The condition must carry the worker reason now too.
+	found := false
+	for _, c := range gotB.Status.Conditions {
+		if c.Type == kubeadpv1alpha1.ConditionTypeSucceeded && c.Status == metav1.ConditionFalse && strings.Contains(c.Message, "interrupted by worker restart") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("scenario B: condition message missing worker reason, conditions=%+v", gotB.Status.Conditions)
+	}
+}
+
+// TestTerminalOutcomeMessageCarriesWorkerReason ensures a terminal job's condition no longer
+// only says "Job finished with status failed": when the worker reported a reason it is appended
+// (shortened) to the condition message.
+func TestTerminalOutcomeMessageCarriesWorkerReason(t *testing.T) {
+	base := "Job finished with status failed"
+	// No worker / empty reason -> generic message only.
+	job := &kubeadpv1alpha1.Job{}
+	mapWorkerStatusToJobOutcome(job, "failed")
+	c := job.Status.Conditions[0]
+	if c.Message != base {
+		t.Errorf("message without reason = %q, want %q", c.Message, base)
+	}
+
+	// Concrete reason is appended.
+	jobWithReason := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Reason: "agent process interrupted by restart"},
+		},
+	}
+	mapWorkerStatusToJobOutcome(jobWithReason, "failed")
+	if got := jobWithReason.Status.Conditions[0].Message; got != base+": agent process interrupted by restart" {
+		t.Errorf("message with reason = %q, want %q", got, base+": agent process interrupted by restart")
+	}
+
+	// Whitespace-only reason is treated as empty.
+	jobWS := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Reason: "   "},
+		},
+	}
+	mapWorkerStatusToJobOutcome(jobWS, "self-terminated")
+	if got := jobWS.Status.Conditions[0].Message; got != "Job stopped with status self-terminated" {
+		t.Errorf("message with whitespace reason = %q, want generic", got)
+	}
+}
+
 func TestTruncateUTF8(t *testing.T) {
 	// "a€b" is 1 + 3 + 1 = 5 bytes. Slicing at 2 or 3 bytes must not split '€'.
 	s := "a€b"
@@ -776,5 +1037,100 @@ func TestTruncateUTF8(t *testing.T) {
 	}
 	if got := truncateUTF8(s, 10); got != s {
 		t.Errorf("truncateUTF8(%q, 10) = %q, want %q", s, got, s)
+	}
+}
+
+func TestSyncWorkerJobSecretReadError(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	fw := fakeWorker.New("token-xyz")
+	defer fw.Close()
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-agent",
+			Namespace: "default",
+		},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL:   fw.URL(),
+			Ready: true,
+		},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      KubeadpSecretName("test-agent"),
+			Namespace: "default",
+		},
+		Data: map[string][]byte{
+			KubeadpAPITokenKey: []byte("token-xyz"),
+		},
+	}
+
+	jobID := "job-secret-err"
+	fw.AddJob(&kubeadp.Job{
+		JobID:  jobID,
+		Status: "running",
+		Engine: "antigravity",
+	})
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "job-secret-err",
+			Namespace: "default",
+		},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			JobID: jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "running",
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(agent, secret, job).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*corev1.Secret); ok {
+					return errors.New("simulated secret read failure")
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).
+		Build()
+
+	reconciler := &JobReconciler{Client: cl, Scheme: scheme}
+	_, err := reconciler.syncWorkerJob(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), "simulated secret read failure") {
+		t.Fatalf("expected the secret read error to be returned, got: %v", err)
+	}
+	if len(fw.Requests()) != 0 {
+		t.Errorf("expected no worker calls after a secret read failure, got %d", len(fw.Requests()))
+	}
+}
+
+// A worker job that compacts its conversation before a retry has no process: the
+// operator shows that and takes it neither for lost nor for stalled.
+func TestCompactionBeforeRetryIsMirrored(t *testing.T) {
+	for _, body := range []string{
+		`{"job":{"job_id":"j1","status":"running","live":{"pid_alive":true,"busy_child":true,"compacting":true}}}`,
+		// Decoded field by field, because the job id has a wrong type.
+		`{"job_id":7,"status":"running","live":{"pid_alive":true,"busy_child":true,"compacting":true}}`,
+	} {
+		var job kubeadp.Job
+		if err := json.Unmarshal([]byte(body), &job); err != nil {
+			t.Fatalf("decode %s: %v", body, err)
+		}
+		live := mirrorJobLiveness(job.Live)
+		if live == nil || !live.Compacting || live.HasBusyChild == nil || !*live.HasBusyChild {
+			t.Errorf("mirrored liveness of %s = %+v", body, live)
+		}
 	}
 }

@@ -47,7 +47,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from crd_validate import validate_cr
 from rest import RESTMixin
-from truth import ClusterError, PodFS
+from truth import ClusterError, DEFAULT_PROJECT, PodFS
 
 MOCKS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mocks")
 # charts/kubeadp/crds lives at the repository root, three levels up from here
@@ -71,7 +71,7 @@ def _now() -> str:
 def job_to_response(job: Dict[str, Any]) -> Dict[str, Any]:
     """Mirror internal/server/handlers/job_handler.go jobToResponse: the REST
     surface of a Job is NOT the raw CR (only ?output=yaml is); it is this
-    transformed shape, with status-side agentRef/templateRef overriding spec."""
+    transformed shape, with status-side agentRef overriding spec."""
     meta = job.get("metadata") or {}
     spec = job.get("spec") or {}
     status = job.get("status") or {}
@@ -84,16 +84,10 @@ def job_to_response(job: Dict[str, Any]) -> Dict[str, Any]:
         resp["description"] = spec["description"]
     if spec.get("timeout"):
         resp["timeout"] = spec["timeout"]
-    if status.get("podName"):
-        resp["podName"] = status["podName"]
     if spec.get("agentRef"):
         resp["agentRef"] = {"name": spec["agentRef"].get("name", "")}
     if status.get("agentRef"):
         resp["agentRef"] = {"name": status["agentRef"].get("name", "")}
-    if spec.get("templateRef"):
-        resp["templateRef"] = {"name": spec["templateRef"].get("name", "")}
-    if status.get("templateRef"):
-        resp["templateRef"] = {"name": status["templateRef"].get("name", "")}
     if status.get("session"):
         resp["session"] = status["session"]
     if status.get("startTime"):
@@ -155,9 +149,11 @@ QUOTA_MARKERS = [
 
 # ---------------------------------------------------------------------------
 # J5/J6 engine capability matrix.
-# Flags mirror src/kubeadp-agent/src/engine/mod.rs: only antigravity supports native
-# auth and remote control. The model list is per engine and never falls back
-# across engines (server/mod.rs models_cmd: "never a cross-engine fallback").
+# Flags mirror src/kubeadp-agent/src/engine/mod.rs: every engine has a native
+# login (supports_auth). The worker's old remote-control daemon routes are
+# gone (404); remote control is per-session, reported in the AgentSession
+# status. The model list is per engine and never falls back across engines
+# (server/mod.rs models_cmd: "never a cross-engine fallback").
 # ---------------------------------------------------------------------------
 ENGINE_MODELS = {
     "antigravity": [("mock-model-a", "Mock Model A"), ("mock-model-b", "Mock Model B")],
@@ -167,12 +163,11 @@ ENGINE_MODELS = {
 }
 # Every engine has a native login (antigravity OAuth flow, claude `auth login`, opencode
 # `auth login` device flow) -- the worker's auth surfaces are engine-native, not
-# an antigravity-only fallback (KA-123). remote_control mirrors the product's per-engine
-# native endpoint.
+# an antigravity-only fallback (KA-123).
 ENGINE_SUPPORTS = {
-    "antigravity": {"auth": True, "remote_control": True},
-    "claude-code": {"auth": True, "remote_control": True},
-    "opencode": {"auth": True, "remote_control": True},
+    "antigravity": {"auth": True},
+    "claude-code": {"auth": True},
+    "opencode": {"auth": True},
 }
 
 
@@ -470,8 +465,7 @@ def seed_project_repos(wt: FakeWorktree, project: Optional[Dict[str, Any]]) -> N
     repo-sync sidecar + the workspace layout (core/workspace_layout.rs): every
     repo is checked out at ${WORKSPACE_DIR}/projects/<repo.name> (a real git
     repo, so the worker's projects listing picks it up), carrying the ref it was
-    synced at. A job with no project runs on the default project, checked out at
-    ${WORKSPACE_DIR}/projects/workspace (which the listing deliberately skips).
+    synced at. A project without repositories gets one of its own name.
     The job's own writes land at the worktree root, outside projects/."""
     repos: List[Dict[str, Any]] = []
     if project:
@@ -479,7 +473,7 @@ def seed_project_repos(wt: FakeWorktree, project: Optional[Dict[str, Any]]) -> N
     for repo in repos:
         _seed_repo(wt, repo.get("name", ""), (repo.get("git") or {}).get("ref", "HEAD"))
     if not repos:
-        _seed_repo(wt, "workspace", "HEAD")
+        _seed_repo(wt, project["metadata"]["name"] if project else DEFAULT_PROJECT, "HEAD")
 
 
 def _seed_repo(wt: FakeWorktree, rname: str, ref: str) -> None:
@@ -690,6 +684,14 @@ class FakeCluster:
         return obj
 
     def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+        spec = dict(spec or {})
+        spec.setdefault("teamRef", {"name": "journeys"})
+        if not spec.get("projects"):
+            if not self.get("project", DEFAULT_PROJECT, namespace):
+                self.apply({"apiVersion": "kubeadp.io/v1alpha1", "kind": "Project",
+                            "metadata": {"name": DEFAULT_PROJECT, "namespace": namespace},
+                            "spec": {}})
+            spec["projects"] = [{"name": DEFAULT_PROJECT}]
         obj = {
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "Agent",
@@ -700,6 +702,9 @@ class FakeCluster:
         }
         self.apply(obj)
         return obj
+
+    def delete_agent(self, name: str, namespace: str) -> None:
+        self.objects.pop(("agent", namespace, name), None)
 
     def role_token(self, role: str, namespace: str) -> str:
         """The fake authenticates by role (FakeREST._role), not by a k8s
@@ -731,15 +736,11 @@ class FakeCluster:
         return projects
 
     def _project_for(self, spec: Dict[str, Any], namespace: str) -> Optional[Dict[str, Any]]:
-        """The project a job runs in: the repo named by spec.project when the
-        job names one (checked out under <repo.name>/), else the Agent's
-        project (the job runs in the first repo)."""
-        project_name = (spec or {}).get("project", "")
-        if project_name:
-            for p in self.list("project", namespace):
-                for repo in ((p.get("spec") or {}).get("repos") or []):
-                    if repo.get("name") == project_name:
-                        return p
+        """The Project a Job names in spec.project; the first Project of its
+        Agent when it does not exist."""
+        named = self.get("project", (spec or {}).get("project", ""), namespace)
+        if named:
+            return named
         return self._agent_projects(_agent_name(spec or {}), namespace)[0]
 
     def worker_projects(self, agent: str, namespace: str) -> List[Dict[str, Any]]:
@@ -749,7 +750,10 @@ class FakeCluster:
         dot-dirs and non-repos all skipped."""
         out: List[Dict[str, Any]] = []
         for p in self._agent_projects(agent, namespace):
-            for repo in (p.get("spec") or {}).get("repos") or []:
+            # A Project without repositories works in a checkout of its own name.
+            repos = (p.get("spec") or {}).get("repos") or [
+                {"name": p["metadata"]["name"], "git": {"repository": "created in the workspace"}}]
+            for repo in repos:
                 name = repo.get("name", "")
                 if not name or name.startswith(".") or name in ("projects", "workspace"):
                     continue
@@ -797,13 +801,12 @@ class FakeCluster:
             "status": {
                 "phase": "Running",
                 "jobId": name,
-                "podName": "agent-worker-%s" % name,
                 "worker": {"status": "running", "engine": engine, "conversationId": ""},
                 "actions": [],
             },
         }
         # The API server validates the CRD schema (including the CEL rule that
-        # a Job needs exactly one of agentRef/templateRef) BEFORE the job
+        # a Job needs agentRef) BEFORE the job
         # exists: a non-conforming spec is rejected with a 422, so an
         # incomplete Job never enters the store.
         validate_cr(obj, self.repo_root)
@@ -853,7 +856,6 @@ class FakeCluster:
                                REASON_HELD_FOR_QUOTA,
                                "Provider quota warning: can use %s%%, reasons: %s"
                                % (can, reasons))
-            obj["status"].pop("podName", None)
             key = ("job", namespace, name)
             self.objects[key] = obj
             return obj
@@ -1002,8 +1004,11 @@ class FakeCluster:
         return job
 
     def fork_job(self, job: Dict[str, Any], namespace: str) -> str:
-        """Fork a finished job: a child Job CR <parent>-fork-<12ch> carrying
-        the kubeadp.io/forked-from label and spec.attach.jobId."""
+        """Fork a finished job: a new Job CR <parent>-fork-<12ch> is created
+        first, labelled kubeadp.io/forked-from, that starts from the parent's
+        worker worktree via spec.fromWorktree (the parent worker job id). The
+        child's own reconcile submits it with the child's UID as idempotency
+        key."""
         parent = job["metadata"]["name"]
         worker = job["status"].setdefault("worker", {})
         if worker.get("status") not in ("done", "failed"):
@@ -1013,10 +1018,11 @@ class FakeCluster:
         child_job_id = "f" + uuid.uuid4().hex[:15]
         self.meta[parent]["forked"] = child_name
         child_spec = dict(job.get("spec") or {})
-        # A forked job ATTACHES to the worker job it was forked from: the
-        # child's own status.jobId, carried in spec.attach.jobId (the controller
-        # binds the child Job to the child worker job it spawns).
-        child_spec["attach"] = {"jobId": child_job_id}
+        # The child Job is created FIRST as an ordinary Job that starts from
+        # the parent's worker worktree (spec.fromWorktree is the parent worker
+        # job id); it does not attach to an existing worker job.
+        parent_job_id = (job.get("status") or {}).get("jobId") or parent
+        child_spec["fromWorktree"] = parent_job_id
         child = {
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "Job",
@@ -1024,12 +1030,13 @@ class FakeCluster:
                           "creationTimestamp": _now(),
                           "labels": {"kubeadp.io/forked-from": parent}},
             "spec": child_spec,
+            # The fork repeats the prompt of its parent and finishes at once.
             "status": {
-                "phase": "Running",
+                "phase": "Completed",
                 "jobId": child_job_id,
-                "podName": "agent-worker-%s" % child_name,
                 "startTime": _now(),
-                "worker": {"status": "running",
+                "completionTime": _now(),
+                "worker": {"status": "done",
                            "engine": worker.get("engine", ""),
                            "conversationId": worker.get("conversationId", "")},
                 "actions": [],
@@ -1154,7 +1161,7 @@ class FakeCluster:
         job["status"]["phase"] = "Failed"
         job["status"]["completionTime"] = _now()
         job["status"]["conditions"] = [self._cond(
-            "JobLost", "True", "lost",
+            "JobLost", "True", "Lost",
             "Job %s lost: no positive liveness evidence within max staleness" % name)]
         self.objects[("job", namespace, name)] = job
 
@@ -1173,7 +1180,7 @@ class FakeCluster:
         env["HOME"] = os.path.join(self.root, "home", name)
         os.makedirs(env["HOME"], exist_ok=True)
         try:
-            proc = subprocess.run(argv, input=(stdin_line + "\n") if stdin_line else None,
+            proc = subprocess.run(argv, input=(stdin_line + "\n") if stdin_line else "",
                                   capture_output=True, text=True, cwd=wt.root, env=env, timeout=60)
             log = proc.stdout
             rc = proc.returncode
@@ -1251,7 +1258,7 @@ class FakeCluster:
         elif status == "quota-exhausted":
             self._set_cond(job, "Succeeded", "False", "QuotaExhausted", "Job quota exhausted")
         elif status == "lost":
-            self._set_cond(job, "JobLost", "True", "lost", "Job lost")
+            self._set_cond(job, "JobLost", "True", "Lost", "Job lost")
         key = ("job", job["metadata"]["namespace"], job["metadata"]["name"])
         self.objects[key] = job
 
@@ -1329,7 +1336,7 @@ class FakeREST(RESTMixin):
             "name": meta.get("name", ""),
             "namespace": meta.get("namespace", ""),
             "engine": spec.get("engine") or "antigravity",
-            "role": spec.get("role") or "worker",
+            "hosts": spec.get("hosts") or ["jobs", "sessions"],
             "createdAt": "2026-01-01T00:00:00Z",
         }
         if share is not None:
@@ -1349,17 +1356,18 @@ class FakeREST(RESTMixin):
             denied = self._r_authz("agents", "create")
             if denied:
                 return denied
-            if not body.get("name"):
-                return self._err("Name is required", 400)
-            if not body.get("templateRef") and (not body.get("workspaceDir")
-                                                or not body.get("serviceAccountName")):
-                return self._err("WorkspaceDir is required when no template is specified", 400)
-            if self.cluster.get("agent", body["name"], self.namespace) is not None:
+            # The API takes the Agent manifest.
+            new = (body.get("metadata") or {}).get("name")
+            spec = body.get("spec") or {}
+            if not new:
+                return self._err("metadata.name is required", 400)
+            if not spec.get("projects"):
+                return self._err("project is required: every Agent belongs to at least one Project", 400)
+            if self.cluster.get("agent", new, self.namespace) is not None:
                 return self._err("Agent already exists", 409)
-            agent = self.cluster.create_agent(body["name"], self.namespace, {
-                "engine": body.get("engine") or "antigravity",
-                "workspaceDir": body.get("workspaceDir", ""),
-                "serviceAccountName": body.get("serviceAccountName", ""),
+            agent = self.cluster.create_agent(new, self.namespace, {
+                "engine": spec.get("engine") or "antigravity",
+                "workspaceDir": spec.get("workspaceDir", ""),
             })
             return self._ok(self._agent_resp(agent), 201)
         agent = self.cluster.get("agent", name, self.namespace)
@@ -1552,7 +1560,7 @@ class FakeREST(RESTMixin):
         m = re.match(
             r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/"
             r"(models|auth/status|auth/start|auth/code|auth/cancel|quota|quota/refresh"
-            r"|info|capabilities|remote-control/status|remote-control/enable|remote-control/disable)$",
+            r"|info|capabilities)$",
             path)
         if m:
             agent, sub = m.group(1), m.group(2)
@@ -1566,9 +1574,6 @@ class FakeREST(RESTMixin):
                 "quota/refresh": self._w_quota_refresh,
                 "info": self._w_info,
                 "capabilities": self._w_capabilities,
-                "remote-control/status": self._w_rc_status,
-                "remote-control/enable": self._w_rc_enable,
-                "remote-control/disable": self._w_rc_disable,
             }[sub]
             return handler(agent, body, params)
         m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/quota/refresh$", path)
@@ -1683,8 +1688,7 @@ class FakeREST(RESTMixin):
     # -- agent-worker proxy routes (J6: the worker's own surfaces) --------
     # The controller proxies these to the agent's worker; the engine is the
     # agent's spec.engine (never another agent's, never a cross-engine
-    # fallback -- server/mod.rs models_cmd / check_auth_supported /
-    # check_remote_control_supported).
+    # fallback -- server/mod.rs models_cmd / check_auth_supported).
     def _r_session(self, method: str, path: str, body: Optional[Any],
                    params: Dict[str, str]) -> Tuple[int, Dict[str, str], bytes]:
         """J7 AgentSession routes -> runner/fake_j7.FakeSessionBackend. The
@@ -1921,29 +1925,11 @@ class FakeREST(RESTMixin):
         sup = ENGINE_SUPPORTS.get(engine, {})
         return self._ok({"capabilities": [
             {"engine": engine,
-             "endpoints": {"auth": sup.get("auth", False),
-                           "remote_control": sup.get("remote_control", False)}}],
+             "endpoints": {"auth": sup.get("auth", False)}}],
                          "engines": [engine],
                          "defaults": {"model": ENGINE_MODELS.get(engine, [["default", "Default"]])[0][0]},
                          "features": []})
 
-    def _w_rc_status(self, agent, body, params):
-        engine = self._agent_engine(agent)
-        if not ENGINE_SUPPORTS.get(engine, {}).get("remote_control"):
-            return self._w_unsupported("remote control", engine)
-        return self._ok({"enabled": False, "suppressed": False, "status": "off"})
-
-    def _w_rc_enable(self, agent, body, params):
-        engine = self._agent_engine(agent)
-        if not ENGINE_SUPPORTS.get(engine, {}).get("remote_control"):
-            return self._w_unsupported("remote control", engine)
-        return self._ok({"status": "enabled"})
-
-    def _w_rc_disable(self, agent, body, params):
-        engine = self._agent_engine(agent)
-        if not ENGINE_SUPPORTS.get(engine, {}).get("remote_control"):
-            return self._w_unsupported("remote control", engine)
-        return self._ok({"status": "disabled"})
 
     # -- GET subresources (J1) --------------------------------------------
     def _r_get_job_log(self, job, name, body, params):
@@ -2167,11 +2153,11 @@ class FakeREST(RESTMixin):
 
     # -- POST: stop (J2) ----------------------------------------------------
     def _r_post_stop(self, job, name, body, params):
-        # The operator only stops a Running job (job_handler.go Stop); a
-        # Queued or terminal job gets a 400 "Job is not running".
+        # The operator stops every job that has not ended (job_handler.go
+        # Stop); an ended one gets a 400 "Job has ended".
         phase = (job.get("status") or {}).get("phase", "")
-        if phase != "Running":
-            return self._err("Job is not running", 400, error="BadRequest")
+        if phase in ("Completed", "Failed"):
+            return self._err("Job has ended", 400, error="BadRequest")
         self.cluster.stop_job(job)
         self.cluster.record_action(job, "stop")
         return self._ok(job_to_response(job))
@@ -2253,13 +2239,13 @@ class FakeREST(RESTMixin):
         if action_type == "pause":
             if worker.get("status") != "running":
                 return self._err("job is not running", 409, error="ActionFailed")
-            # The operator records the pause as an action; the worker keeps
-            # status "running" (the CRD enum has no "paused" worker state).
+            worker["status"] = "paused"
             aid = self.cluster.record_action(job, "pause")
             return self._ok({"status": "paused", "actionId": aid})
         if action_type == "resume":
-            if worker.get("status") != "running":
+            if worker.get("status") not in ("running", "paused"):
                 return self._err("job is not running", 409, error="ActionFailed")
+            worker["status"] = "running"
             aid = self.cluster.record_action(job, "resume")
             return self._ok({"status": "resumed", "actionId": aid})
         if action_type == "message":
@@ -2273,6 +2259,10 @@ class FakeREST(RESTMixin):
             aid = self.cluster.record_action(job, "message")
             return self._ok({"status": "sent", "actionId": aid})
         if action_type == "compact":
+            if worker.get("status") == "running":
+                why = "job is still running; wait for it to finish before compacting"
+                self.cluster.record_action(job, "compact", err=why)
+                return self._err(why, 409, error="ActionFailed")
             m["compacted"] = True
             aid = self.cluster.record_action(job, "compact")
             return self._ok({"status": "compacted", "actionId": aid})

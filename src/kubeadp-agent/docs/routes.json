@@ -5,11 +5,27 @@
   },
   {
     "method": "DELETE",
+    "path": "/api/v1/jobs/{job_id}/access-token"
+  },
+  {
+    "method": "DELETE",
     "path": "/api/v1/jobs/{job_id}/clean"
   },
   {
     "method": "DELETE",
+    "path": "/api/v1/jobs/{job_id}/credentials"
+  },
+  {
+    "method": "DELETE",
     "path": "/api/v1/sessions/{name}"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/sessions/{name}/access-token"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/sessions/{name}/credentials"
   },
   {
     "method": "GET",
@@ -77,10 +93,6 @@
   },
   {
     "method": "GET",
-    "path": "/api/v1/logs"
-  },
-  {
-    "method": "GET",
     "path": "/api/v1/models"
   },
   {
@@ -98,10 +110,6 @@
   {
     "method": "GET",
     "path": "/api/v1/quota/decisions"
-  },
-  {
-    "method": "GET",
-    "path": "/api/v1/remote-control/status"
   },
   {
     "method": "GET",
@@ -126,6 +134,10 @@
   {
     "method": "GET",
     "path": "/api/v1/sessions/{name}/log"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/a2a/deliver"
   },
   {
     "method": "POST",
@@ -213,14 +225,6 @@
   },
   {
     "method": "POST",
-    "path": "/api/v1/remote-control/disable"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/remote-control/enable"
-  },
-  {
-    "method": "POST",
     "path": "/api/v1/runs/{run_id}/compact"
   },
   {
@@ -261,6 +265,22 @@
   },
   {
     "method": "PUT",
+    "path": "/api/v1/jobs/{job_id}/access-token"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/jobs/{job_id}/credentials"
+  },
+  {
+    "method": "PUT",
     "path": "/api/v1/sessions/{name}"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/sessions/{name}/access-token"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/sessions/{name}/credentials"
   }
 ]

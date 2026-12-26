@@ -18,33 +18,24 @@ describe('CronJobCreatePage', () => {
   it('renders page title, breadcrumbs, and collapsible sections', () => {
     renderWithProviders(<CronJobCreatePage />, { initialEntries: ['/cronjobs/create'] });
 
-    expect(screen.getByRole('heading', { name: 'New CronJob' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'New Cron Job' })).toBeInTheDocument();
     const breadcrumb = screen.getByLabelText('Breadcrumb');
-    expect(breadcrumb.textContent).toContain('CronJobs');
+    expect(breadcrumb.textContent).toContain('Cron Jobs');
 
-    expect(screen.getAllByText('Schedule').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Job Template').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Advanced Settings').length).toBeGreaterThan(0);
+    for (const id of ['section-task', 'section-schedule', 'section-agent', 'section-runs']) {
+      expect(document.getElementById(id)).toBeInTheDocument();
+    }
   });
 
   it('shows inline validation when submitting with missing required fields', () => {
     renderWithProviders(<CronJobCreatePage />, { initialEntries: ['/cronjobs/create'] });
 
-    const submitButton = screen.getByRole('button', { name: 'Create CronJob' });
+    const submitButton = screen.getByRole('button', { name: 'Create' });
     fireEvent.click(submitButton);
 
-    expect(screen.getAllByText(/Select an Agent/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Job description is required/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Please fix the following before submitting/i)).toBeInTheDocument();
-  });
-
-  it('toggles Advanced Settings section', () => {
-    renderWithProviders(<CronJobCreatePage />, { initialEntries: ['/cronjobs/create'] });
-
-    expect(screen.queryByLabelText(/Starting Deadline/)).not.toBeInTheDocument();
-    const advButtons = screen.getAllByRole('button', { name: /Advanced Settings/i });
-    fireEvent.click(advButtons[advButtons.length - 1]);
-    expect(screen.getByLabelText(/Starting Deadline/)).toBeInTheDocument();
+    expect(screen.getByText('Agent is required.')).toBeInTheDocument();
+    expect(screen.getByText('Prompt is required.')).toBeInTheDocument();
+    expect(screen.getByTestId('form-open-fields')).toHaveTextContent('Prompt');
   });
 
   it('renders cancel and submit buttons', () => {
@@ -53,7 +44,7 @@ describe('CronJobCreatePage', () => {
     const cancelButton = screen.getByRole('button', { name: 'Cancel' });
     expect(cancelButton).toBeInTheDocument();
 
-    const submitButton = screen.getByRole('button', { name: 'Create CronJob' });
+    const submitButton = screen.getByRole('button', { name: 'Create' });
     expect(submitButton).toBeInTheDocument();
   });
 });

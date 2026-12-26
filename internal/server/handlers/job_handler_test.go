@@ -116,7 +116,7 @@ func TestJobHandler_List(t *testing.T) {
 				WithScheme(scheme).
 				WithRuntimeObjects(tt.objects...).
 				Build()
-			handler := NewJobHandler(k8sClient, nil, nil)
+			handler := NewJobHandler(k8sClient)
 
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/"+tt.namespace+"/jobs", nil)
@@ -183,7 +183,7 @@ func TestJobHandler_Get(t *testing.T) {
 				WithScheme(scheme).
 				WithRuntimeObjects(tt.objects...).
 				Build()
-			handler := NewJobHandler(k8sClient, nil, nil)
+			handler := NewJobHandler(k8sClient)
 
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -229,15 +229,24 @@ func TestJobHandler_Create(t *testing.T) {
 				Name:        "new-job",
 				Description: "test job",
 				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project: "web",
+					Model:   "m",
+				},
 			},
 			wantStatus: http.StatusCreated,
 		},
 		{
-			name: "creates job with templateRef",
+			name: "creates job with repository",
 			body: types.CreateJobRequest{
-				Name:        "tmpl-job",
-				Description: "template job",
-				TemplateRef: &types.AgentTemplateReference{Name: "my-tmpl"},
+				Name:        "new-job-repo",
+				Description: "test job",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project:    "web",
+					Model:      "m",
+					Repository: "api",
+				},
 			},
 			wantStatus: http.StatusCreated,
 		},
@@ -250,20 +259,77 @@ func TestJobHandler_Create(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name: "validates mutual exclusivity",
+			name: "validates agentRef required",
 			body: types.CreateJobRequest{
-				Name:        "both-refs",
-				Description: "has both",
-				AgentRef:    &types.AgentReference{Name: "a"},
-				TemplateRef: &types.AgentTemplateReference{Name: "t"},
+				Name:        "no-refs",
+				Description: "no refs",
 			},
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name: "validates at least one ref required",
+			name: "project is required",
 			body: types.CreateJobRequest{
-				Name:        "no-refs",
-				Description: "no refs",
+				Name:        "no-project",
+				Description: "no project",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "project not attached to the agent",
+			body: types.CreateJobRequest{
+				Name:        "bad-project",
+				Description: "bad project",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project: "other",
+					Model:   "m",
+				},
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "repository not part of the project",
+			body: types.CreateJobRequest{
+				Name:        "bad-repo",
+				Description: "bad repo",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project:    "web",
+					Model:      "m",
+					Repository: "warehouse",
+				},
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "repository equals the project name but the project has repositories",
+			body: types.CreateJobRequest{
+				Name:        "self-repo",
+				Description: "self repo",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project:    "web",
+					Model:      "m",
+					Repository: "web",
+				},
+			},
+			// The project web has repositories; naming the project itself is not a
+			// repository, so the create is refused (repository_unknown) instead of
+			// being accepted and failing later.
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "repository names a project that does not exist",
+			body: types.CreateJobRequest{
+				Name:        "missing-project",
+				Description: "missing project",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project:    "nope",
+					Model:      "m",
+					Repository: "api",
+				},
 			},
 			wantStatus: http.StatusBadRequest,
 		},
@@ -272,10 +338,26 @@ func TestJobHandler_Create(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			scheme := newTestScheme()
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					WorkspaceDir: "/workspace",
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+				},
+			}
+			project := &kubeadpv1alpha1.Project{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+				Spec: kubeadpv1alpha1.ProjectSpec{
+					Repos: []kubeadpv1alpha1.ProjectRepo{
+						{Name: "api", Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/api.git"}},
+					},
+				},
+			}
 			k8sClient := fake.NewClientBuilder().
 				WithScheme(scheme).
+				WithObjects(agent, project).
 				Build()
-			handler := NewJobHandler(k8sClient, nil, nil)
+			handler := NewJobHandler(k8sClient)
 
 			bodyBytes, _ := json.Marshal(tt.body)
 			w := httptest.NewRecorder()
@@ -302,6 +384,141 @@ func TestJobHandler_Create(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestJobHandler_CreateStoresRunSettings(t *testing.T) {
+	// Grants, skills, MCP servers and instructions are settable at create time
+	// and must be stored on the Job spec.
+	scheme := newTestScheme()
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			WorkspaceDir: "/workspace",
+			Projects:     []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
+	}
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.ProjectSpec{},
+	}
+	k8sClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, project).
+		Build()
+	handler := NewJobHandler(k8sClient)
+
+	body := types.CreateJobRequest{
+		Name:        "run-settings",
+		Description: "test job",
+		AgentRef:    &types.AgentReference{Name: "my-agent"},
+		JobStartOptions: types.JobStartOptions{
+			Project: "web",
+			Model:   "m",
+		},
+		Grants: &kubeadpv1alpha1.SessionGrants{
+			ROPaths: []string{"/opt/tools"},
+			Env:     []string{"FOO"},
+		},
+		Skills: []kubeadpv1alpha1.SkillSource{
+			{Name: "sk", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://example.com/skills.git"}},
+		},
+		MCPServers: []kubeadpv1alpha1.MCPServerSpec{
+			{Name: "fs", Package: "server-filesystem"},
+		},
+		Instructions: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "cm"}, Key: "instructions.md"},
+	}
+	bodyBytes, _ := json.Marshal(body)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bodyBytes))
+	r.URL = &url.URL{Path: "/"}
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "default")
+	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+
+	handler.Create(w, r)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusCreated, w.Code, w.Body.String())
+	}
+
+	var job kubeadpv1alpha1.Job
+	if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "run-settings"}, &job); err != nil {
+		t.Fatalf("get created job: %v", err)
+	}
+	if job.Spec.Grants == nil || len(job.Spec.Grants.ROPaths) != 1 || len(job.Spec.Grants.Env) != 1 {
+		t.Errorf("grants = %v, want roPaths and env stored", job.Spec.Grants)
+	}
+	if len(job.Spec.Skills) != 1 || job.Spec.Skills[0].Name != "sk" {
+		t.Errorf("skills = %v, want the requested skill", job.Spec.Skills)
+	}
+	if len(job.Spec.MCPServers) != 1 || job.Spec.MCPServers[0].Package != "server-filesystem" {
+		t.Errorf("mcpServers = %v, want the requested server", job.Spec.MCPServers)
+	}
+	if job.Spec.Instructions == nil || job.Spec.Instructions.Name != "cm" || job.Spec.Instructions.Key != "instructions.md" {
+		t.Errorf("instructions = %v, want cm/instructions.md", job.Spec.Instructions)
+	}
+}
+
+func TestJobHandler_CreateRepositoryRequired(t *testing.T) {
+	// A Project with several repositories needs the Job to name one; without a
+	// repository the create must be refused with repository_required that lists
+	// the available repositories.
+	scheme := newTestScheme()
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "multi-agent", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			WorkspaceDir: "/workspace",
+			Projects:     []kubeadpv1alpha1.ProjectReference{{Name: "multi"}},
+		},
+	}
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "multi", Namespace: "default"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{
+				{Name: "api", Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/api.git"}},
+				{Name: "web", Git: kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/web.git"}},
+			},
+		},
+	}
+	k8sClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, project).
+		Build()
+	handler := NewJobHandler(k8sClient)
+
+	body := types.CreateJobRequest{
+		Name:        "need-repo",
+		Description: "need repo",
+		AgentRef:    &types.AgentReference{Name: "multi-agent"},
+		JobStartOptions: types.JobStartOptions{
+			Project: "multi",
+			Model:   "m",
+		},
+	}
+	bodyBytes, _ := json.Marshal(body)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bodyBytes))
+	r.URL = &url.URL{Path: "/"}
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "default")
+	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+
+	handler.Create(w, r)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp types.ErrorResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp.Code != "repository_required" {
+		t.Errorf("expected code %q, got %q (message: %s)", "repository_required", resp.Code, resp.Message)
+	}
+	for _, want := range []string{`"api"`, `"web"`} {
+		if !strings.Contains(resp.Message, want) {
+			t.Errorf("expected message to list repository %s, got: %s", want, resp.Message)
+		}
 	}
 }
 
@@ -340,7 +557,7 @@ func TestJobHandler_Delete(t *testing.T) {
 				WithScheme(scheme).
 				WithRuntimeObjects(tt.objects...).
 				Build()
-			handler := NewJobHandler(k8sClient, nil, nil)
+			handler := NewJobHandler(k8sClient)
 
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodDelete, "/", nil)
@@ -393,7 +610,23 @@ func TestJobHandler_Stop(t *testing.T) {
 			wantStatus: http.StatusOK,
 		},
 		{
-			name:    "rejects non-running job",
+			name:    "stops a job that still waits",
+			jobName: "queued-job",
+			objects: []runtime.Object{
+				&kubeadpv1alpha1.Job{
+					ObjectMeta: metav1.ObjectMeta{Name: "queued-job", Namespace: "default"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+					},
+					Status: kubeadpv1alpha1.JobExecutionStatus{
+						Phase: kubeadpv1alpha1.JobPhaseQueued,
+					},
+				},
+			},
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:    "rejects a job that has ended",
 			jobName: "completed-job",
 			objects: []runtime.Object{
 				&kubeadpv1alpha1.Job{
@@ -424,7 +657,7 @@ func TestJobHandler_Stop(t *testing.T) {
 				WithRuntimeObjects(tt.objects...).
 				WithStatusSubresource(&kubeadpv1alpha1.Job{}).
 				Build()
-			handler := NewJobHandler(k8sClient, nil, nil)
+			handler := NewJobHandler(k8sClient)
 
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPost, "/", nil)
@@ -501,7 +734,7 @@ func TestGetLogsPodlessJobServesWorkerLog(t *testing.T) {
 		WithRuntimeObjects(agent.DeepCopy(), job.DeepCopy()).
 		Build()
 
-	handler := NewJobHandler(k8sClient, nil, nil)
+	handler := NewJobHandler(k8sClient)
 	r := chi.NewRouter()
 	r.Get("/namespaces/{namespace}/jobs/{name}/logs", handler.GetLogs)
 
@@ -557,7 +790,7 @@ func TestGetLogsPodlessJobWithoutWorkerJob(t *testing.T) {
 		WithRuntimeObjects(agent, secret, job).
 		Build()
 
-	handler := NewJobHandler(k8sClient, nil, nil)
+	handler := NewJobHandler(k8sClient)
 	r := chi.NewRouter()
 	r.Get("/namespaces/{namespace}/jobs/{name}/logs", handler.GetLogs)
 
@@ -565,9 +798,30 @@ func TestGetLogsPodlessJobWithoutWorkerJob(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
-	// No worker job id means the worker cannot be resolved: this is reported as an
-	// error, never as "Job has no pod".
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("expected 502 (worker unresolved), got %d: %s", w.Code, w.Body.String())
+	// The agent is fine, the job has only not run yet.
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "has not run on its agent") {
+		t.Fatalf("expected 409 with the reason, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestJobToResponseTrackerAnnotations(t *testing.T) {
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "tracked-job",
+			Namespace: "default",
+			Annotations: map[string]string{
+				kubeadpv1alpha1.AnnotationTrackerTask: "42",
+				kubeadpv1alpha1.AnnotationTrackerURL:  "https://tasks.example.com/tasks/42",
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning},
+	}
+
+	resp := jobToResponse(job)
+	if resp.TrackerTask != "42" {
+		t.Fatalf("expected TrackerTask 42, got %q", resp.TrackerTask)
+	}
+	if resp.TrackerURL != "https://tasks.example.com/tasks/42" {
+		t.Fatalf("expected TrackerURL https://tasks.example.com/tasks/42, got %q", resp.TrackerURL)
 	}
 }

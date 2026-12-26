@@ -114,7 +114,7 @@ Config.get / Agent.state / ...           ← Layer 3 (app-level spans)
             ├─ ai.usage.outputTokens=117
             └─ ai.toolCall               ← Layer 2 (AI SDK tool call)
                  ├─ ai.toolCall.name=read
-                 └─ ai.toolCall.args={"filePath":"/workspace/job.md"}
+                 └─ ai.toolCall.args={"filePath":"/workspace/src/app.go"}
 ```
 
 This gives you fine-grained LLM observability: which model was called, how many tokens were consumed, how long each call took, and what tools were invoked.
@@ -160,7 +160,6 @@ The controller automatically injects these resource attributes on all spans:
 
 | Attribute | Source |
 |-----------|--------|
-| `kubeadp.job.name` | Job resource name (Job Pods only) |
 | `kubeadp.job.namespace` | Job/Agent namespace |
 | `kubeadp.agent.name` | Agent or AgentTemplate name |
 | `k8s.namespace.name` | Namespace |

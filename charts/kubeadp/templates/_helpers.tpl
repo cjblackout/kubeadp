@@ -106,43 +106,10 @@ Default kubeadp-agent image for Agent pods (digest wins over tag)
 {{- end }}
 
 {{/*
-Default executor image for Agent pods (digest wins over tag)
-*/}}
-{{- define "kubeadp.agent.executorImage" -}}
-{{- $img := default dict (default dict .Values.agent).executorImage }}
-{{- $repo := default "ghcr.io/cjblackout/kubeadp-devbox" $img.repository }}
-{{- $digest := default "" $img.digest }}
-{{- $tag := default "" $img.tag }}
-{{- if $digest }}
-{{- printf "%s@%s" $repo $digest }}
-{{- else if $tag }}
-{{- printf "%s:%s" $repo $tag }}
-{{- else }}
-{{- printf "%s:%s" $repo .Chart.AppVersion }}
-{{- end }}
-{{- end }}
-
-{{/*
 Namespace
 */}}
 {{- define "kubeadp.namespace" -}}
 {{- default .Release.Namespace .Values.namespaceOverride }}
-{{- end }}
-
-{{/*
-Webhook labels
-*/}}
-{{- define "kubeadp.webhook.labels" -}}
-{{ include "kubeadp.labels" . }}
-app.kubernetes.io/component: webhook
-{{- end }}
-
-{{/*
-Webhook selector labels
-*/}}
-{{- define "kubeadp.webhook.selectorLabels" -}}
-{{ include "kubeadp.selectorLabels" . }}
-app.kubernetes.io/component: webhook
 {{- end }}
 
 {{/*
@@ -187,4 +154,31 @@ Name of the server Service (server.service.name overrides the default).
 */}}
 {{- define "kubeadp.server.serviceName" -}}
 {{- default (printf "%s-server" (include "kubeadp.fullname" .)) .Values.server.service.name }}
+{{- end }}
+
+{{/*
+Tracker bridge labels
+*/}}
+{{- define "kubeadp.tracker.labels" -}}
+{{ include "kubeadp.labels" . }}
+app.kubernetes.io/component: tracker-bridge
+{{- end }}
+
+{{/*
+Tracker bridge selector labels
+*/}}
+{{- define "kubeadp.tracker.selectorLabels" -}}
+{{ include "kubeadp.selectorLabels" . }}
+app.kubernetes.io/component: tracker-bridge
+{{- end }}
+
+{{/*
+Create the name of the tracker bridge service account to use
+*/}}
+{{- define "kubeadp.tracker.serviceAccountName" -}}
+{{- if .Values.tracker.serviceAccount.name }}
+{{- .Values.tracker.serviceAccount.name }}
+{{- else }}
+{{- printf "%s-tracker" (include "kubeadp.fullname" .) }}
+{{- end }}
 {{- end }}

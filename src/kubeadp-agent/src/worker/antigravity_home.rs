@@ -8,7 +8,8 @@
 //! creates missing directories and rewrites `mcp_config.json`; antigravity's credentials under
 //! `~/.gemini/antigravity-cli` are never touched.
 //!
-//! When the config key `a2a_mcp_enabled` (`AGENT_RUN_A2A_MCP_ENABLED`) is set, an `a2a`
+//! When the config key `a2a_mcp_enabled` (`AGENT_RUN_A2A_MCP_ENABLED`, on by
+//! default and shared with every engine) is enabled, an `a2a`
 //! MCP server entry (`kubeadp-agent mcp-a2a`) is merged into the installed
 //! `mcp_config.json`, keeping every other server entry. The merge is idempotent (rerunning
 //! with the same exe leaves the file unchanged) and atomic. The tool reads its own
@@ -36,7 +37,10 @@ pub fn a2a_mcp_command() -> Vec<String> {
 /// start, so the mounted ConfigMap stays the source of truth). When the `a2a` MCP
 /// server is enabled (`a2a_mcp_enabled`, see [`A2A_MCP_ENABLED_ENV`]), the sourced
 /// servers are merged with an `a2a` entry pointing at the current executable before the
-/// write (keep other servers, idempotent, nothing secret).
+/// write (keep other servers, idempotent, nothing secret). The Agent's npm MCP
+/// servers (`spec.mcpServers`, resolved by the worker's `mcp_servers` module from
+/// the shared /plugins volume) are merged into the document with or without a
+/// sourced config; with neither a source nor servers no file is created.
 pub fn prepare_antigravity_home(home: &Path, mcp_source: Option<&Path>) -> Result<(), String> {
     let config_dir = home.join(".gemini").join("config");
     fs::create_dir_all(&config_dir).map_err(|e| {
@@ -45,16 +49,38 @@ pub fn prepare_antigravity_home(home: &Path, mcp_source: Option<&Path>) -> Resul
             config_dir.display()
         )
     })?;
-    let Some(source) = mcp_source else {
-        return Ok(());
+    let mcp_servers = crate::worker::mcp_servers::stdio_entries();
+    let installed: Vec<u8> = match mcp_source {
+        Some(source) => {
+            let bytes = fs::read(source)
+                .map_err(|e| format!("cannot read MCP config source {}: {e}", source.display()))?;
+            let mut merged = if a2a_mcp_enabled() {
+                merge_a2a_entry(&bytes, &a2a_mcp_command())?
+            } else {
+                bytes.to_vec()
+            };
+            if !mcp_servers.is_empty() {
+                merged = merge_server_entries(&merged)?;
+            }
+            merged
+        }
+        None => {
+            if mcp_servers.is_empty() {
+                return Ok(());
+            }
+            serde_json::to_vec_pretty(&serde_json::json!({ "mcpServers": mcp_servers }))
+                .map_err(|e| format!("cannot serialize merged mcp_config.json: {e}"))?
+        }
     };
-    let bytes = fs::read(source)
-        .map_err(|e| format!("cannot read MCP config source {}: {e}", source.display()))?;
-    let mut installed = bytes.to_vec();
-    if a2a_mcp_enabled() {
-        installed = merge_a2a_entry(&bytes, &a2a_mcp_command())?;
-    }
     let target = config_dir.join("mcp_config.json");
+    // Write-if-changed fast path: the on-demand prep (a job on a worker whose
+    // default engine is not antigravity) re-runs this with identical content, so
+    // an already-current file is left untouched (its mtime is not bumped).
+    if let Ok(existing) = fs::read(&target) {
+        if existing == installed {
+            return Ok(());
+        }
+    }
     let tmp = config_dir.join(format!(
         ".mcp_config.json.tmp.{}.{}",
         std::process::id(),
@@ -73,15 +99,11 @@ pub fn prepare_antigravity_home(home: &Path, mcp_source: Option<&Path>) -> Resul
 }
 
 /// Whether the per-job `a2a` MCP server entry is enabled (`[worker] a2a_mcp_enabled`,
-/// `AGENT_RUN_A2A_MCP_ENABLED`). Stays false when unset.
+/// `AGENT_RUN_A2A_MCP_ENABLED`). Single source of truth shared with the other
+/// engines (see [`crate::worker::opencode_config::a2a_mcp_enabled`]); stays
+/// true when unset.
 fn a2a_mcp_enabled() -> bool {
-    match std::env::var(A2A_MCP_ENABLED_ENV) {
-        Ok(v) => matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        ),
-        Err(_) => false,
-    }
+    crate::worker::opencode_config::a2a_mcp_enabled()
 }
 
 /// Merges an `a2a` MCP server entry into the sourced `mcp_config.json` document.
@@ -112,6 +134,20 @@ fn merge_a2a_entry(source: &[u8], command: &[String]) -> Result<Vec<u8>, String>
         .map_err(|e| format!("cannot serialize merged mcp_config.json: {e}"))
 }
 
+/// Merges the Agent's npm MCP server entries into a sourced `mcp_config.json`
+/// document. Every existing server is kept; a server only overwrites an
+/// existing entry of the same name when the entry differs (idempotent — the
+/// original bytes come back unchanged when nothing differs).
+fn merge_server_entries(source: &[u8]) -> Result<Vec<u8>, String> {
+    let mut doc: serde_json::Value = serde_json::from_slice(source)
+        .map_err(|e| format!("mcp_config.json source is not valid JSON: {e}"))?;
+    if !crate::worker::mcp_servers::merge_stdio_into(&mut doc) {
+        return Ok(source.to_vec());
+    }
+    serde_json::to_vec_pretty(&doc)
+        .map_err(|e| format!("cannot serialize merged mcp_config.json: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +171,7 @@ mod tests {
     #[test]
     fn creates_dirs_and_copies_the_config() {
         let _guard = lock_env();
+        std::env::set_var(A2A_MCP_ENABLED_ENV, "false");
         let t = tempfile::tempdir().unwrap();
         let src = t.path().join("src.json");
         fs::write(&src, b"{\"mcpServers\":{}}").unwrap();
@@ -147,6 +184,7 @@ mod tests {
     #[test]
     fn overwrites_a_stale_config() {
         let _guard = lock_env();
+        std::env::set_var(A2A_MCP_ENABLED_ENV, "false");
         let t = tempfile::tempdir().unwrap();
         let home = t.path().join("home");
         fs::create_dir_all(home.join(".gemini/config")).unwrap();
@@ -167,6 +205,69 @@ mod tests {
         prepare_antigravity_home(t.path(), None).unwrap();
         assert!(t.path().join(".gemini/config").is_dir());
         assert!(!t.path().join(".gemini/config/mcp_config.json").exists());
+    }
+
+    #[test]
+    fn installs_server_entries_without_a_sourced_config() {
+        let _guard = lock_env();
+        let t = tempfile::tempdir().unwrap();
+        // Fake npm package under the plugins volume.
+        let pkg = t.path().join("node_modules").join("server-fs");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(pkg.join("package.json"), r#"{"bin":"./cli.js"}"#).unwrap();
+        fs::write(pkg.join("cli.js"), "// entry").unwrap();
+        std::env::set_var("KUBEADP_PLUGINS_DIR", t.path());
+        std::env::set_var(
+            crate::worker::mcp_servers::MCP_SERVERS_ENV,
+            r#"[{"name":"fs","package":"server-fs","env":{"K":"V"}}]"#,
+        );
+        let home = t.path().join("home");
+        prepare_antigravity_home(&home, None).unwrap();
+        std::env::remove_var("KUBEADP_PLUGINS_DIR");
+        std::env::remove_var(crate::worker::mcp_servers::MCP_SERVERS_ENV);
+        let got = fs::read_to_string(home.join(".gemini/config/mcp_config.json")).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&got).unwrap();
+        assert_eq!(doc["mcpServers"]["fs"]["command"], "node");
+        assert!(doc["mcpServers"]["fs"]["args"][0]
+            .as_str()
+            .unwrap()
+            .ends_with("cli.js"));
+        assert_eq!(
+            doc["mcpServers"]["fs"]["env"],
+            serde_json::json!({"K": "V"})
+        );
+    }
+
+    #[test]
+    fn merges_server_entries_into_a_sourced_config() {
+        let _guard = lock_env();
+        let t = tempfile::tempdir().unwrap();
+        let pkg = t.path().join("node_modules").join("server-fs");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(pkg.join("package.json"), r#"{"bin":"./cli.js"}"#).unwrap();
+        fs::write(pkg.join("cli.js"), "// entry").unwrap();
+        std::env::set_var("KUBEADP_PLUGINS_DIR", t.path());
+        std::env::set_var(
+            crate::worker::mcp_servers::MCP_SERVERS_ENV,
+            r#"[{"name":"fs","package":"server-fs"}]"#,
+        );
+        let src = t.path().join("src.json");
+        fs::write(
+            &src,
+            br#"{"mcpServers":{"playwright":{"serverUrl":"http://pw/mcp"}}}"#,
+        )
+        .unwrap();
+        let home = t.path().join("home");
+        prepare_antigravity_home(&home, Some(&src)).unwrap();
+        std::env::remove_var("KUBEADP_PLUGINS_DIR");
+        std::env::remove_var(crate::worker::mcp_servers::MCP_SERVERS_ENV);
+        let got = fs::read_to_string(home.join(".gemini/config/mcp_config.json")).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&got).unwrap();
+        let servers = doc["mcpServers"].as_object().unwrap();
+        let mut names: Vec<&str> = servers.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["a2a", "fs", "playwright"]);
+        assert_eq!(doc["mcpServers"]["fs"]["command"], "node");
     }
 
     #[test]
@@ -247,9 +348,10 @@ mod tests {
     }
 
     #[test]
-    fn enable_flag_defaults_false_and_parses_bools() {
+    fn enable_flag_defaults_true_and_parses_bools() {
         let _guard = lock_env();
-        assert!(!a2a_mcp_enabled());
+        // Default true, matching the claude job driver (--mcp-config always on).
+        assert!(a2a_mcp_enabled());
         std::env::set_var(A2A_MCP_ENABLED_ENV, "true");
         assert!(a2a_mcp_enabled());
         std::env::set_var(A2A_MCP_ENABLED_ENV, "1");
@@ -259,7 +361,8 @@ mod tests {
         std::env::set_var(A2A_MCP_ENABLED_ENV, "0");
         assert!(!a2a_mcp_enabled());
         std::env::set_var(A2A_MCP_ENABLED_ENV, "garbage");
-        assert!(!a2a_mcp_enabled());
+        // Garbled override falls back to enabled.
+        assert!(a2a_mcp_enabled());
         std::env::remove_var(A2A_MCP_ENABLED_ENV);
     }
 
@@ -271,7 +374,9 @@ mod tests {
         let source_json = r#"{"mcpServers":{"keep":{"serverUrl":"http://k/mcp"}}}"#;
         fs::write(&src, source_json).unwrap();
 
-        // Disabled (default): the source is copied verbatim, no a2a entry.
+        // Disabled (explicit override "false" - the default is enabled): the
+        // source is copied verbatim, no a2a entry.
+        std::env::set_var(A2A_MCP_ENABLED_ENV, "false");
         let home_off = t.path().join("home-off");
         prepare_antigravity_home(&home_off, Some(&src)).unwrap();
         let off = fs::read(home_off.join(".gemini/config/mcp_config.json")).unwrap();

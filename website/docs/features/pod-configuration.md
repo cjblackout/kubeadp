@@ -25,9 +25,12 @@ metadata:
   name: hardened-agent
 spec:
   profile: "Security-hardened agent with strict container settings"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     securityContext:
       runAsNonRoot: true
@@ -53,9 +56,12 @@ metadata:
   name: uid-agent
 spec:
   profile: "Agent running as specific user and group"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     podSecurityContext:
       runAsUser: 1000
@@ -79,9 +85,12 @@ metadata:
   name: advanced-agent
 spec:
   profile: "Advanced agent with gVisor isolation and GPU scheduling"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     # Labels for NetworkPolicy, monitoring, etc.
     labels:
@@ -110,9 +119,12 @@ metadata:
   name: dev-agent
 spec:
   profile: "Development agent with extra port exposure"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   port: 4096
   extraPorts:
     - name: webapp
@@ -135,7 +147,7 @@ kubectl port-forward svc/dev-agent 3000:3000 8080:8080
 # http://localhost:8080 (vscode)
 ```
 
-`extraPorts` can also be defined on `AgentTemplate`. When an Agent references a template, the Agent's `extraPorts` replaces the template's list (same merge strategy as `credentials` and `contexts`).
+`extraPorts` can also be defined on `AgentTemplate`. When an Agent references a template, the lists are combined, and the entry of the Agent wins on the same name.
 
 ## Extra Environment Variables
 
@@ -145,7 +157,7 @@ or `podSpec.systemContainers` (per-container-type targeting).
 ### Global Extra Env (All Containers)
 
 `podSpec.extraEnv` injects env vars into **every container** in the pod — all init containers and
-the executor container. These are appended after controller-managed env vars, so they can override
+the agent container. These are appended after controller-managed env vars, so they can override
 controller defaults when necessary.
 
 ```yaml
@@ -155,7 +167,10 @@ metadata:
   name: corp-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     extraEnv:
       # Plain value
@@ -175,15 +190,12 @@ spec:
             key: environment
 ```
 
-### Variables for the job process: `extraEnv` and `envAllow`
+### Variables for the job process: `extraEnv`
 
 An environment variable set with `podSpec.extraEnv` is in the **worker's** environment. A
-job runs in a sandbox that starts from a filtered environment, so the variable only
-reaches the job process when its name is on the sandbox allow-list as well.
-
-Since this release the names of the variables you set with `podSpec.extraEnv` are added to
-the sandbox allow-list **automatically** — you no longer need to repeat them in
-`worker.sandbox.envAllow`:
+job runs in a sandbox (its own home and a private `/tmp`) that starts from a filtered
+environment. The names of the variables you set with `podSpec.extraEnv` are added to the
+sandbox allow-list automatically:
 
 ```yaml
 spec:
@@ -191,21 +203,6 @@ spec:
     extraEnv:
       - name: A2A_PEERS
         value: orchestrator.team.svc
-```
-
-Use `worker.sandbox.envAllow` only for names that are **not** set as pod environment
-variables on the Agent, for example variables injected by some other mechanism (a secret
-store, an admission webhook or an `envFrom` shorthand for many sibling agents):
-
-```yaml
-spec:
-  podSpec:
-    extraEnv:
-      - name: A2A_PEERS
-        value: orchestrator.team.svc
-  worker:
-    sandbox:
-      envAllow: [SOMETHING_ELSE]   # names or trailing-star patterns such as MY_*
 ```
 
 `OPENCODE_*`, the names of `credentials` with an `env` and the proxy variables of
@@ -227,22 +224,20 @@ Available container targets:
 
 | Field | Container | Role |
 |-------|-----------|------|
-| `openCodeInit` | `kubeadp-init` | Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` from `kubeadpImage` to `/tools` |
 | `contextInit` | `context-init` | Copies ConfigMap content into workspace |
-| `gitInit` | `git-init-*` | Clones Git repositories (all git-init containers) |
 | `repoSync` | `repo-sync` | Init container and sidecar that clone and periodically sync Git contexts |
 | `pluginInit` | `plugin-init` | Installs OpenCode plugins via npm |
 
 #### OpenShift SCC Compatibility Fix
 
 On OpenShift with `restricted-v2` SCC, containers run with random UIDs that have no writable home
-directory in `/etc/passwd`. This caused `git-init` containers to crash with
+directory in `/etc/passwd`. This caused `repo-sync` containers to crash with
 `"failed to setup authentication: exit status 255"` when trying to write `~/.gitconfig`.
 
-kubeadp automatically sets `HOME=/tmp` and `SHELL=/bin/bash` on `git-init` and
-`repo-sync` containers (the same fix already applied to the executor container since v0.1.0).
+kubeadp automatically sets `HOME=/tmp` on the `repo-sync` containers (the same fix already
+applied to the agent container).
 
-If you are running an older version or a custom system image, you can apply the fix via
+If a custom system image does not inherit the fix, you can apply it via
 `podSpec.systemContainers`:
 
 ```yaml
@@ -252,13 +247,8 @@ metadata:
   name: ocp-base
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     systemContainers:
-      gitInit:
-        extraEnv:
-          - name: HOME
-            value: /tmp
       repoSync:
         extraEnv:
           - name: HOME
@@ -274,32 +264,32 @@ non-root UID, so a missing entry cannot be fixed at runtime. Tools that need to 
 the current user — `ssh`, `git` over SSH, `getent passwd`, `id` in some images, or any
 process that calls `getpwuid` — fail when the UID the pod runs as has no passwd entry.
 
-Every executor image must therefore ship a passwd entry for the UID the pod runs as. The
+Every agent image must therefore ship a passwd entry for the UID the pod runs as. The
 first-party images already do:
 
 ```dockerfile
-# devbox (agents/devbox/Dockerfile)
+# kubeadp-agent (docker/kubeadp-agent/Dockerfile)
 RUN useradd --no-create-home --uid 1000 --gid 0 --home-dir /tmp --shell /bin/bash agent \
     && getent passwd 1000
 ```
 
-For a custom executor image, add the equivalent line for the UID your pods run as and
+For a custom agent image, add the equivalent line for the UID your pods run as and
 verify it with `getent passwd <uid>`. When your image bakes an entry for one UID, pin the
 pod to that UID with `podSpec.podSecurityContext` so the entry always matches:
 
 ```yaml
 spec:
-  executorImage: registry.example.com/my-executor:latest
+  kubeadpImage: registry.example.com/my-agent:latest
   podSpec:
     podSecurityContext:
       runAsUser: 1000
       runAsGroup: 0
 ```
 
-#### Mounting Corporate CA Bundles into Git Containers
+#### Mounting a Corporate CA Bundle into the Repo-Sync Container
 
-If your GitLab/GitHub uses a private CA that is not covered by `caBundle` (e.g., a different
-CA per container type), you can mount it specifically into git containers:
+If your GitLab/GitHub uses a private CA that is not covered by `caBundle`, you can mount it
+specifically into the `repo-sync` container (and the agent container if needed):
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -308,7 +298,10 @@ metadata:
   name: corp-git-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     extraVolumes:
       - name: corp-ca
@@ -318,16 +311,6 @@ spec:
             - key: ca-certificates.crt
               path: tls.crt
     systemContainers:
-      gitInit:
-        extraEnv:
-          - name: HOME
-            value: /tmp
-          - name: GIT_SSL_CAINFO
-            value: /etc/ssl/corp/tls.crt
-        extraVolumeMounts:
-          - name: corp-ca
-            mountPath: /etc/ssl/corp
-            readOnly: true
       repoSync:
         extraEnv:
           - name: HOME
@@ -338,7 +321,7 @@ spec:
           - name: corp-ca
             mountPath: /etc/ssl/corp
             readOnly: true
-    # Also mount on the executor if needed
+    # Also mount on the agent container if needed
     extraVolumeMounts:
       - name: corp-ca
         mountPath: /etc/ssl/corp
@@ -347,7 +330,7 @@ spec:
 
 #### Private npm Registry for Plugin Init
 
-Inject npm authentication only into the `plugin-init` container without exposing it to the executor:
+Inject npm authentication only into the `plugin-init` container without exposing it to the agent container:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -356,7 +339,10 @@ metadata:
   name: plugin-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   plugins:
     - name: "@corp/opencode-plugin@1.0.0"
   podSpec:
@@ -386,10 +372,9 @@ metadata:
   name: ocp-base
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     systemContainers:
-      gitInit:
+      repoSync:
         extraEnv:
           - name: HOME
             value: /tmp
@@ -404,6 +389,10 @@ metadata:
 spec:
   templateRef:
     name: ocp-base
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   # No podSpec here — template's podSpec is inherited in full
 
 ---
@@ -415,13 +404,17 @@ metadata:
 spec:
   templateRef:
     name: ocp-base
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     resources:
       limits:
         memory: "8Gi"
     # Must re-declare systemContainers if template's values are still needed
     systemContainers:
-      gitInit:
+      repoSync:
         extraEnv:
           - name: HOME
             value: /tmp

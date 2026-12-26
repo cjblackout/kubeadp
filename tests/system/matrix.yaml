@@ -41,6 +41,11 @@ rows:
     - J5-07
     note: status vs Job CRD + worker status; conversation id vs mock invocation log
   - kind: controller
+    surface: Put /api/v1/namespaces/{namespace}/jobs/{name}/access
+    capability: unproven.access
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
     surface: Delete /api/v1/namespaces/{namespace}/jobs/{name}
     capability: unproven.{name}
     status: deferred
@@ -147,7 +152,7 @@ rows:
     capability: job.fork
     cases:
     - J2-04
-    note: fork creates a child Job CR labelled kubeadp.io/forked-from with attach.jobId
+    note: fork creates a child Job CR labelled kubeadp.io/forked-from that starts from the parent's worktree
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/jobs/{name}/revert
     capability: job.revert
@@ -186,6 +191,11 @@ rows:
     cases:
     - J1-06
     note: content vs scripted file + pod exec cat
+  - kind: controller
+    surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/report
+    capability: unproven.job-report
+    status: deferred
+    note: covered by the stress suite
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/jobs/{name}/job-log
     capability: job.log
@@ -338,6 +348,11 @@ rows:
     - J7-09
     note: GET returns the session; the CRD status carries the deterministic UUIDv5 sessionId + the <agent>-<name> remoteName (orchestrator.go formula)
   - kind: controller
+    surface: Put /api/v1/namespaces/{namespace}/agentsessions/{name}/access
+    capability: unproven.access
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
     surface: Delete /api/v1/namespaces/{namespace}/agentsessions/{name}
     capability: session.delete
     cases:
@@ -400,36 +415,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
-    surface: Get /api/v1/registries
-    capability: unproven.registries
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Get /api/v1/namespaces/{namespace}/registries/
-    capability: unproven.registries
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/registries/
-    capability: unproven.registries
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Get /api/v1/namespaces/{namespace}/registries/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Put /api/v1/namespaces/{namespace}/registries/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Delete /api/v1/namespaces/{namespace}/registries/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
     surface: Get /api/v1/agents
     capability: unproven.agents
     status: deferred
@@ -459,6 +444,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
+    surface: Put /api/v1/namespaces/{namespace}/agents/{name}/access
+    capability: unproven.access
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
     surface: Delete /api/v1/namespaces/{namespace}/agents/{name}
     capability: unproven.{name}
     status: deferred
@@ -473,6 +463,11 @@ rows:
     capability: unproven.resume
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: controller
+    surface: Post /api/v1/namespaces/{namespace}/agents/{name}/update-now
+    capability: unproven.update-now
+    status: deferred
+    note: forces a held pod-template update while jobs run; covered by the stress suite
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/share
     capability: access.share-read
@@ -524,10 +519,9 @@ rows:
     note: the worker's /info reports disk numbers that match the pod filesystem (df), the global-instructions state (loaded/missing/not_configured), and its mounts -- none of them empty or hidden
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities
-    capability: worker.capabilities
-    cases:
-    - J6-11
-    note: the per-engine capability table drives which surfaces the worker supports; remote control is enabled for its own engine (antigravity) and a 501 for the others (KA-123)
+    capability: unproven.capabilities
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/models
     capability: worker.models
@@ -592,11 +586,6 @@ rows:
     - J6-03
     note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
-    surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status
-    capability: unproven.status
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start
     capability: worker.auth
     cases:
@@ -626,18 +615,6 @@ rows:
     cases:
     - J6-03
     note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
-  - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable
-    capability: worker.remote-control
-    cases:
-    - J6-11
-    note: remote control enable/disable uses the Agent's OWN engine and is explicitly unsupported (501) for the others -- never another engine's binary; expected to fail on the real product until the per-engine native endpoint lands (KA-123)
-  - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable
-    capability: worker.remote-control
-    cases:
-    - J6-11
-    note: remote control enable/disable uses the Agent's OWN engine and is explicitly unsupported (501) for the others -- never another engine's binary; expected to fail on the real product until the per-engine native endpoint lands (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/gc
     capability: unproven.gc
@@ -714,11 +691,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/a2a/tokens/renew
-    capability: unproven.renew
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
     surface: Get /api/v1/a2a/v1/directory
     capability: unproven.directory
     status: deferred
@@ -754,23 +726,13 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
-    surface: Get /api/v1/namespaces/{namespace}/serviceaccounts
-    capability: unproven.serviceaccounts
+    surface: Get /api/v1/namespaces/{namespace}/access/roles
+    capability: unproven.roles
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/serviceaccounts
-    capability: unproven.serviceaccounts
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Get /api/v1/namespaces/{namespace}/serviceaccounts/{name}
-    capability: unproven.{name}
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
-    surface: Delete /api/v1/namespaces/{namespace}/serviceaccounts/{name}
-    capability: unproven.{name}
+    surface: Get /api/v1/namespaces/{namespace}/access/discovery
+    capability: unproven.discovery
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
@@ -911,11 +873,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
-    surface: GET /api/v1/remote-control/status
-    capability: unproven.status
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: worker
     surface: GET /api/v1/runs/{run_id}/permissions
     capability: unproven.permissions
     status: deferred
@@ -1008,7 +965,7 @@ rows:
     capability: job.fork
     cases:
     - J2-04
-    note: fork creates a child Job CR labelled kubeadp.io/forked-from with attach.jobId
+    note: fork creates a child Job CR labelled kubeadp.io/forked-from that starts from the parent's worktree
   - kind: worker
     surface: POST /api/v1/jobs/{job_id}/interrupt
     capability: job.interrupt
@@ -1059,16 +1016,6 @@ rows:
   - kind: worker
     surface: POST /api/v1/quota/refresh
     capability: unproven.refresh
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: worker
-    surface: POST /api/v1/remote-control/disable
-    capability: unproven.disable
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: worker
-    surface: POST /api/v1/remote-control/enable
-    capability: unproven.enable
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
@@ -1132,6 +1079,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
+    surface: Agent.spec.access
+    capability: unproven.access
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
     surface: Agent.spec.agentImage
     capability: unproven.agentImage
     status: deferred
@@ -1178,11 +1130,6 @@ rows:
     - J6-02
     - J6-11
     note: the session/worker runs the engine of its Agent (spec.engine), never another engine's
-  - kind: crd
-    surface: Agent.spec.executorImage
-    capability: unproven.executorImage
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Agent.spec.extraPorts
     capability: unproven.extraPorts
@@ -1269,13 +1216,8 @@ rows:
     - J9-06
     note: spec.quota.provider budget + enforcement: strict over-budget is Failed (QuotaDenied), warn holds (QuotaWarning) until override, audit runs and stamps the would-deny reasons; the ledger counts input+output only
   - kind: crd
-    surface: Agent.spec.role
-    capability: unproven.role
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: Agent.spec.serviceAccountName
-    capability: unproven.serviceAccountName
+    surface: Agent.spec.hosts
+    capability: unproven.hosts
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
@@ -1326,6 +1268,11 @@ rows:
   - kind: crd
     surface: Agent.spec.workspaceDir
     capability: unproven.workspaceDir
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
+    surface: AgentSession.spec.access
+    capability: unproven.access
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
@@ -1460,11 +1407,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
-    surface: AgentTemplate.spec.executorImage
-    capability: unproven.executorImage
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
     surface: AgentTemplate.spec.extraPorts
     capability: unproven.extraPorts
     status: deferred
@@ -1515,13 +1457,8 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
-    surface: AgentTemplate.spec.role
-    capability: unproven.role
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: AgentTemplate.spec.serviceAccountName
-    capability: unproven.serviceAccountName
+    surface: AgentTemplate.spec.hosts
+    capability: unproven.hosts
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
@@ -1588,6 +1525,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
+    surface: Job.spec.access
+    capability: unproven.access
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
+  - kind: crd
     surface: Job.spec.actionRequests
     capability: job.actions
     cases:
@@ -1605,11 +1547,6 @@ rows:
     - J1-01
     - J6-12
     note: status vs Job CRD + worker status; conversation id vs mock invocation log
-  - kind: crd
-    surface: Job.spec.attach
-    capability: unproven.attach
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Job.spec.contexts
     capability: unproven.contexts
@@ -1689,11 +1626,6 @@ rows:
     cases:
     - J5-03
     note: a stalled job is retried (backoff) and then ABORTED (Failed/JobStalled) after spec.stallPolicy.maxRetries stalled attempts
-  - kind: crd
-    surface: Job.spec.templateRef
-    capability: unproven.templateRef
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
     surface: Job.spec.timeout
     capability: Job.timeout
@@ -1790,38 +1722,7 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
-    surface: Registry.spec.checkInterval
-    capability: unproven.checkInterval
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: Registry.spec.images
-    capability: unproven.images
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: Registry.spec.npmRegistryURL
-    capability: unproven.npmRegistryURL
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: Registry.spec.plugins
-    capability: unproven.plugins
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
-    surface: Registry.spec.skills
-    capability: unproven.skills
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: crd
     surface: Team.spec.a2a
-    capability: Team.lifecycle
-    cases:
-    - J13-01
-    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
-  - kind: crd
-    surface: Team.spec.defaults
     capability: Team.lifecycle
     cases:
     - J13-01
@@ -1834,12 +1735,6 @@ rows:
     note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
   - kind: crd
     surface: Team.spec.displayName
-    capability: Team.lifecycle
-    cases:
-    - J13-01
-    note: Team CRUD, Agent.spec.teamRef assignment, status.members, and member move
-  - kind: crd
-    surface: Team.spec.suspend
     capability: Team.lifecycle
     cases:
     - J13-01
@@ -2023,11 +1918,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: cli
-    surface: remote-control
-    capability: unproven.remote-control
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: cli
     surface: jobset
     capability: unproven.jobset
     status: deferred
@@ -2078,6 +1968,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
+    surface: cronjobs/:namespace/:name/edit
+    capability: unproven.dashboard.edit
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
     surface: agents
     capability: unproven.dashboard.agents
     status: deferred
@@ -2118,13 +2013,13 @@ rows:
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
-    surface: teams/new
-    capability: unproven.dashboard.new
+    surface: teams/:namespace/:group
+    capability: unproven.dashboard.:group
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
-    surface: teams/:namespace/:group
-    capability: unproven.dashboard.:group
+    surface: teams/:namespace/:group/edit
+    capability: unproven.dashboard.edit
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
@@ -2138,13 +2033,13 @@ rows:
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
-    surface: projects/new
-    capability: unproven.dashboard.new
+    surface: projects/:namespace/:name
+    capability: unproven.dashboard.:name
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
-    surface: projects/:namespace/:name
-    capability: unproven.dashboard.:name
+    surface: projects/:namespace/:name/edit
+    capability: unproven.dashboard.edit
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
@@ -2163,6 +2058,11 @@ rows:
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
+    surface: templates/:namespace/:name/edit
+    capability: unproven.dashboard.edit
+    status: deferred
+    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
+  - kind: dashboard
     surface: sessions
     capability: unproven.dashboard.sessions
     status: deferred
@@ -2174,21 +2074,6 @@ rows:
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
     surface: sessions/:namespace/:name
-    capability: unproven.dashboard.:name
-    status: deferred
-    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
-  - kind: dashboard
-    surface: registries
-    capability: unproven.dashboard.registries
-    status: deferred
-    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
-  - kind: dashboard
-    surface: registries/:namespace/:name/assemble
-    capability: unproven.dashboard.assemble
-    status: deferred
-    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
-  - kind: dashboard
-    surface: registries/:namespace/:name
     capability: unproven.dashboard.:name
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)

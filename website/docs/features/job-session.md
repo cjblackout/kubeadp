@@ -6,14 +6,16 @@ description: OpenCode session information in Job status
 
 # Job Session Integration
 
-Jobs that reference an Agent (`agentRef`) expose OpenCode session information in their status, enabling tracking of token usage, cost, and session details.
+Jobs expose OpenCode session information in their status, enabling tracking of token usage, cost, and session details.
+
+Jobs and AgentSessions also support **display names** (`spec.displayName`): a human-readable name, independent of the object Name, changeable at any time without restarting the object. When a create request sends a display name and no explicit name, the server derives the object Name as `<display name as DNS label>-<agent name>` (shortened with a hash suffix past 63 characters); an explicit name is always kept.
 
 ## Session Info in Job Status
 
-When a Job runs via an Agent (using `agentRef`), the controller populates the `status.session` field:
+The controller populates the `status.session` field when the worker reports a session for the Job:
 
 ```bash
-kubectl get job my-job -o jsonpath='{.status.session}'
+kubectl get job.kubeadp.io my-job -o jsonpath='{.status.session}'
 ```
 
 ```json
@@ -48,39 +50,35 @@ kubectl get job my-job -o jsonpath='{.status.session}'
 The `summary` field is populated after the Job completes. It is not available during execution.
 :::
 
-## Template Jobs
-
-Jobs that reference an AgentTemplate (`templateRef`) create ephemeral standalone Pods. These Jobs do **not** have session info in their status — the `session` field is only populated for `agentRef` jobs.
-
 ## Querying Session Info
 
 ### Get session details
 
 ```bash
-kubectl get job my-job -o jsonpath='{.status.session}' | jq
+kubectl get job.kubeadp.io my-job -o jsonpath='{.status.session}' | jq
 ```
 
 ### Get token usage
 
 ```bash
-kubectl get job my-job -o jsonpath='{.status.session.summary.tokenUsage}'
+kubectl get job.kubeadp.io my-job -o jsonpath='{.status.session.summary.tokenUsage}'
 ```
 
 ### Get cost
 
 ```bash
-kubectl get job my-job -o jsonpath='{.status.session.summary.cost}'
+kubectl get job.kubeadp.io my-job -o jsonpath='{.status.session.summary.cost}'
 ```
 
 ### List jobs sorted by cost
 
 ```bash
-kubectl get jobs -o custom-columns=NAME:.metadata.name,COST:.status.session.summary.cost
+kubectl get jobs.kubeadp.io -o custom-columns=NAME:.metadata.name,COST:.status.session.summary.cost
 ```
 
 ## Related
 
 - [Job Timeout](job-timeout.md) — Limit job execution time
-- [Job Stop](job-stop.md) — Stop running jobs via annotation
+- [Job Stop](job-stop.md) — Stop running and waiting jobs
 - [Live Agents](live-agents.md) — Persistent agents with session support
 - [Architecture](../architecture.md) — Complete API reference

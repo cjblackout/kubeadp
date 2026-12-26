@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -188,6 +190,30 @@ type CommandEnvelope struct {
 	Data        json.RawMessage `json:"data,omitempty"`
 }
 
+// isCommandEnvelope reports whether body is a worker command envelope whose
+// payload should be read from its `data` field. A body is an envelope when its
+// top-level keys are only envelope keys (stdout_lines, stderr_lines, exit_code,
+// data) and it carries a `data` member; a plain DTO that happens to have a field
+// named "data" alongside its own fields is not an envelope.
+func isCommandEnvelope(body []byte) bool {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return false
+	}
+	data, hasData := raw["data"]
+	if !hasData || string(data) == "null" {
+		return false
+	}
+	for key := range raw {
+		switch key {
+		case "stdout_lines", "stderr_lines", "exit_code", "data":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // do sends an HTTP request, checks for API errors, and handles response deserialization.
 // If out is a pointer to string or []byte, the raw response body is stored directly.
 // Otherwise, the body is JSON-decoded. If the response is wrapped in a CommandEnvelope,
@@ -216,10 +242,12 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 
 		// If wrapped in a CommandEnvelope with Data, inspect envelope first
-		var env CommandEnvelope
-		if err := json.Unmarshal(respBody, &env); err == nil && len(env.Data) > 0 && string(env.Data) != "null" {
-			if err := json.Unmarshal(env.Data, out); err == nil {
-				return resp, nil
+		if isCommandEnvelope(respBody) {
+			var env CommandEnvelope
+			if err := json.Unmarshal(respBody, &env); err == nil && len(env.Data) > 0 && string(env.Data) != "null" {
+				if err := json.Unmarshal(env.Data, out); err == nil {
+					return resp, nil
+				}
 			}
 		}
 
@@ -234,6 +262,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 }
 
 // doRaw performs the low-level HTTP call with token header, query string, and 4 MiB body limit.
+// A response body above the limit is refused with an error instead of being truncated.
 func (c *Client) doRaw(ctx context.Context, method, path string, query url.Values, body any, extraHeaders map[string]string) (*http.Response, []byte, error) {
 	reqURL := c.BaseURL + path
 	if len(query) > 0 {
@@ -263,6 +292,12 @@ func (c *Client) doRaw(ctx context.Context, method, path string, query url.Value
 		return nil, nil, fmt.Errorf("creating request: %w", err)
 	}
 
+	// Forward the request id the server put into the context, so a line of
+	// the server and a line of the daemon can be joined by it.
+	if requestID := logging.RequestIDFromContext(ctx); requestID != "" {
+		req.Header.Set("X-Request-Id", requestID)
+	}
+
 	if body != nil && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -282,10 +317,13 @@ func (c *Client) doRaw(ctx context.Context, method, path string, query url.Value
 	defer func() { _ = resp.Body.Close() }()
 
 	bodyLimit := int64(defaultBodyLimit)
-	limitedReader := io.LimitReader(resp.Body, bodyLimit)
+	limitedReader := io.LimitReader(resp.Body, bodyLimit+1)
 	respBody, err := io.ReadAll(limitedReader)
 	if err != nil {
 		return resp, nil, fmt.Errorf("reading response body: %w", err)
+	}
+	if int64(len(respBody)) > bodyLimit {
+		return resp, nil, fmt.Errorf("response body exceeds the %d byte limit", bodyLimit)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

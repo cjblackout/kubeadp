@@ -1,9 +1,9 @@
 //! The E4 emulation layer (design section 2.5): [`EmulatingEngine`].
 //!
 //! [`EmulatingEngine`] wraps a registered [`Engine`] and fronts the shared
-//! control surface (`interrupt`, `pause`, `fork`, `compact`, `revert`,
-//! `todo`) so a partial engine -- or one whose harness has no native
-//! mechanism -- still answers every endpoint honestly: either by delegating
+//! control surface (`interrupt`, `pause`, `fork`, `revert`, `todo`) so a
+//! partial engine -- or one whose harness has no native mechanism -- still
+//! answers every endpoint honestly: either by delegating
 //! to the inner engine's own (native) implementation, or by synthesising the
 //! behaviour from the run's own state (emulated), or by reporting it
 //! unsupported (501). The wrapper is deliberately transparent until a key is
@@ -26,10 +26,6 @@
 //! - `fork` -- a new run seeded from the source run's context (fresh id, the
 //!   source's conversation id, a copied worktree) when the engine exposes a
 //!   conversation id.
-//! - `compact` -- summarise-then-restart ([`emulate::compact`]): the run's
-//!   worktree history is summarised into a continuation prompt, a compact
-//!   record is written next to the worktree, and the job is restarted through
-//!   the wrapped engine with that prompt, recording the new context id.
 //! - `revert`/`unrevert` -- per-turn git checkpoints taken on the run's own
 //!   clone ([`emulate::revert`]); engine-independent.
 //! - `todo` -- a structured list of [`TodoItem`]s collected from the run's
@@ -47,8 +43,8 @@
 //! The endpoint layer talks to `Arc<dyn Engine>` only; the registry wraps
 //! every registered engine in an `Arc<EmulatingEngine>` (see
 //! [`crate::engine::EngineRegistry::register`]). The wrapper is `Send + Sync`
-//! and never blocks: per-run state lives on disk (queue files, checkpoints,
-//! compact records) and in process-shared lock-protected maps.
+//! and never blocks: per-run state lives on disk (queue files, checkpoints)
+//! and in process-shared lock-protected maps.
 //!
 //! [`EngineRunRegistry`] provides in-memory run tracking for tests and emulation
 //! wrappers. Real runs are resolved through [`crate::state::RunRegistry`].
@@ -59,7 +55,6 @@ pub mod revert;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use async_trait::async_trait;
@@ -67,17 +62,17 @@ use async_trait::async_trait;
 use crate::core::job::JobStatus;
 use crate::engine::capability::{CapEndpointKey, Capability, CapabilityTable};
 use crate::engine::errors::EngineError;
-use crate::engine::run::{EngineEvent, Run, RunId, RunKind, RunStatus, TodoItem};
+use crate::engine::run::{Compaction, EngineEvent, Run, RunId, RunKind, RunStatus, TodoItem};
 use crate::engine::{Engine, EngineCtx, JobSpec, SessionSpec};
 
 /// The endpoint keys the emulation layer can front (the shared control
-/// surface for the six E4 run-control routes; `permissions` is *not* in the
+/// surface for the E4 run-control routes; `permissions` is *not* in the
 /// list because the [`Engine`] trait has no permissions method yet, so the
 /// emulation layer cannot honestly claim to front it -- an engine without a
 /// native permission surface reports it `Unsupported` rather than be told it
-/// is emulated).
-pub const EMULATED_KEYS: &[CapEndpointKey] =
-    &["interrupt", "pause", "fork", "compact", "revert", "todo"];
+/// is emulated). `compact` is *not* emulated: every engine compacts natively,
+/// so a partial engine without a native compact reports it `Unsupported`.
+pub const EMULATED_KEYS: &[CapEndpointKey] = &["interrupt", "pause", "fork", "revert", "todo"];
 
 /// Per-run volatile bookkeeping kept in process memory (everything durable
 /// lives on disk in the run's worktree).
@@ -162,7 +157,6 @@ pub struct EmulatingEngine {
     state: Arc<EmulationState>,
     cursor: Arc<Mutex<EventCursor>>,
     runs: Arc<EngineRunRegistry>,
-    fork_seq: AtomicU64,
     /// The host `Config` for the job-mode emulated interrupt (process-group
     /// termination of the job's real child). Unset for standalone
     /// engines/tests; a job-mode interrupt then stays unsupported.
@@ -188,7 +182,6 @@ impl EmulatingEngine {
             state: Arc::new(EmulationState::default()),
             cursor: Arc::new(Mutex::new(EventCursor::default())),
             runs,
-            fork_seq: AtomicU64::new(0),
             config: Arc::new(Mutex::new(None)),
         }
     }
@@ -346,8 +339,19 @@ impl EmulatingEngine {
     /// Failures degrade to `Ok` -- the checkpoint is an emulation affordance,
     /// not an endpoint contract (a worktree that is not a usable git repo
     /// simply has no revert; the run itself must still proceed).
-    fn checkpoint_turn(run: &Run) -> Result<(), EngineError> {
-        let _ = revert::take_checkpoint(run, "turn");
+    fn checkpoint_turn(&self, run: &Run) -> Result<(), EngineError> {
+        // Best-effort: a missing policy (retention) or any git failure simply
+        // skips the checkpoint -- it never fails the turn, and it never runs
+        // git at worker privilege on a run-writable tree (a gone policy means
+        // the checkpoint is skipped, not run plain).
+        let policy = self
+            .config()
+            .and_then(|config| run_worktree_policy(&config, run).ok())
+            .flatten();
+        let Some(policy) = policy else {
+            return Ok(());
+        };
+        let _ = revert::take_checkpoint(run, Some(&policy), "turn");
         Ok(())
     }
 
@@ -425,15 +429,109 @@ impl EmulatingEngine {
         }
     }
 
-    /// Emulated pause: flag the run paused and let the inner engine know. The
-    /// engine may not have a native pause (an `Unsupported` there is fine);
-    /// the queue + flag still provide the pause/resume contract.
-    async fn emulated_pause(&self, run: &Run, paused: bool) -> Result<(), EngineError> {
+    /// Emulated pause/resume:
+    /// - For a session, keep the existing flag-only behavior (orchestrator
+    ///   sessions pause via supervisor stop/start).
+    /// - For a job:
+    ///   - `paused == true`: idempotent on an already paused job; refused on a
+    ///     finished job; takes a turn checkpoint, persists `run_meta.paused = 1`
+    ///     (plus `paused_at`), and ends the running turn using `emulated_interrupt`.
+    ///   - `paused == false`: idempotent on an already running job; refused on a
+    ///     finished job; resumes the same conversation in the same worktree via
+    ///     `commands::retry::resume_paused_job` (which checks slots, drains held
+    ///     messages, and excludes the paused duration from `max_runtime`).
+    ///     A `prompt` goes to the engine with the continuation; it is refused
+    ///     when the job runs already, as it would get lost.
+    async fn emulated_pause(
+        &self,
+        run: &Run,
+        paused: bool,
+        prompt: Option<&str>,
+    ) -> Result<(), EngineError> {
+        if run.kind == RunKind::Job {
+            let maybe_config = self.config.lock().expect("config lock poisoned").clone();
+            if let Some(config) = maybe_config {
+                if let Ok(meta) =
+                    crate::core::job::JobMetadata::resolve(&config.state_root, &run.id)
+                {
+                    let status = crate::core::job::compute_status(&meta, &config.state_root);
+
+                    if paused {
+                        if status == JobStatus::Paused {
+                            self.topic_mut(run, |t| t.paused = true);
+                            return Ok(());
+                        }
+                        if status.is_terminal() {
+                            return Err(EngineError::Conflict(format!(
+                                "cannot pause job '{}': job has already finished (status: {})",
+                                meta.job_id, status
+                            )));
+                        }
+                        let _ = self.checkpoint_turn(run);
+                        // Persist paused BEFORE interrupting so the runner monitor
+                        // sees `is_job_paused` and does not mark the job terminal.
+                        crate::core::job::set_job_paused(&config.state_root, &meta.job_id, true)
+                            .map_err(|e| {
+                                EngineError::Internal(format!(
+                                    "failed to persist paused state for job '{}': {e}",
+                                    meta.job_id
+                                ))
+                            })?;
+                        self.topic_mut(run, |t| t.paused = true);
+                        // Before a retry there is no process: the compaction
+                        // ends, and a resume compacts and starts the attempt.
+                        if crate::core::compacting::stop(&meta.job_id) {
+                            return Ok(());
+                        }
+                        if let Err(err) = self.emulated_interrupt(run).await {
+                            let _ = crate::core::job::set_job_paused(
+                                &config.state_root,
+                                &meta.job_id,
+                                false,
+                            );
+                            self.topic_mut(run, |t| t.paused = false);
+                            return Err(err);
+                        }
+                        return Ok(());
+                    } else {
+                        if status == JobStatus::Running {
+                            if prompt.is_some() {
+                                return Err(EngineError::Conflict(format!(
+                                    "job '{}' is not paused: send the text as a message",
+                                    meta.job_id
+                                )));
+                            }
+                            self.topic_mut(run, |t| t.paused = false);
+                            return Ok(());
+                        }
+                        if status.is_terminal() {
+                            return Err(EngineError::Conflict(format!(
+                                "cannot resume job '{}': job has already finished (status: {})",
+                                meta.job_id, status
+                            )));
+                        }
+                        crate::core::commands::retry::resume_paused_job(
+                            &config,
+                            &meta.job_id,
+                            prompt,
+                        )
+                        .map_err(|e| EngineError::Conflict(e.to_string()))?;
+                        self.topic_mut(run, |t| t.paused = false);
+                        return Ok(());
+                    }
+                }
+            }
+        }
         self.topic_mut(run, |t| t.paused = paused);
         match self.inner.pause(run, paused).await {
             Ok(()) | Err(EngineError::Unsupported { .. }) => Ok(()),
             Err(other) => Err(other),
         }
+    }
+
+    /// Resumes a paused job with a prompt of the caller for the next turn.
+    pub async fn resume_with_prompt(&self, run: &Run, prompt: &str) -> Result<(), EngineError> {
+        self.emulated_pause(run, false, Some(prompt)).await
     }
 
     /// Emulated fork: a new run seeded from the source run's context (fresh
@@ -443,8 +541,10 @@ impl EmulatingEngine {
     /// operator's controller can create a child Job and the fork is readable
     /// like any job (SPEC 3.6). Returns the new run/job id.
     async fn emulated_fork(&self, from: &Run) -> Result<RunId, EngineError> {
-        let seq = self.fork_seq.fetch_add(1, Ordering::Relaxed);
-        let new_id = format!("{}-fork-{seq}", from.id);
+        // Random, not counted: a counter starts again with the process, and the
+        // cleanup after a name that exists would remove the earlier fork.
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let new_id = format!("{}-fork-{}", from.id, &suffix[..8]);
         let new_workdir = fork_workdir(&from.workdir, &new_id)?;
 
         // The state root is needed before the new run exists (to read the
@@ -461,18 +561,23 @@ impl EmulatingEngine {
             .and_then(|r| crate::core::job::JobMetadata::load(r, &from.id).ok());
         let src = src_meta.as_ref();
 
-        // Capture the source's uncommitted tracked changes (modified/staged/
-        // deleted) before the new worktree exists; empty for a clean or
-        // non-git source.
-        let carried = crate::core::git::worktree_carried_changes(&from.workdir).unwrap_or_default();
-
         let (new_workdir, base_ref) = match src {
             // A JOB fork needs a real git worktree: the source must be a git
             // worktree with a HEAD, and the project repository must hold that
             // commit. A source that is not a git worktree is a hard error --
             // there is no faithful way to fork it as a job.
             Some(src) => {
-                let head = crate::core::git::worktree_head_sha(&from.workdir).ok_or_else(|| {
+                // `git diff HEAD` and `git status` run the clean filter of the
+                // worktree, which the source job may have planted: they run in
+                // its sandbox, or in the one-command sandbox after its policy
+                // file is gone.
+                let state_root = state_root
+                    .as_deref()
+                    .expect("a source job row was loaded from a state root");
+                let src_policy = crate::core::git::existing_job_policy(state_root, &from.id);
+                let src_policy = src_policy.as_deref();
+                let head = crate::core::git::worktree_head_sha(&from.workdir, src_policy)
+                    .ok_or_else(|| {
                     EngineError::AgentRun(crate::core::error::AgentRunError::invalid(
                         "fork_source_not_git",
                         format!(
@@ -482,6 +587,13 @@ impl EmulatingEngine {
                         ),
                     ))
                 })?;
+                let carried = crate::core::git::worktree_carried_changes(&from.workdir, src_policy)
+                    .map_err(|e| {
+                        EngineError::Internal(format!(
+                        "failed to read the uncommitted changes of job '{}' for its fork: {e:#}",
+                        from.id
+                    ))
+                    })?;
                 let config = self.config().ok_or_else(|| {
                     EngineError::Internal(format!(
                         "cannot fork job '{}': no worker configuration available to resolve its repository",
@@ -505,7 +617,11 @@ impl EmulatingEngine {
                     // cleanly and the fork keeps the exact staged/unstaged/
                     // deleted state, plus every untracked file.
                     crate::core::git::worktree_apply_carried(&new_workdir, &carried)?;
-                    crate::core::git::worktree_copy_untracked(&from.workdir, &new_workdir)?;
+                    crate::core::git::worktree_copy_untracked(
+                        &from.workdir,
+                        &new_workdir,
+                        src_policy,
+                    )?;
                     Ok(())
                 })();
                 if let Err(e) = resolved {
@@ -599,79 +715,24 @@ impl EmulatingEngine {
                     started_at: None,
                     hindsight_query: src.hindsight_query,
                     hindsight_turn_sync: src.hindsight_turn_sync,
+                    compact_before_retry: src.compact_before_retry,
                     sandbox_info: None,
                     engine: src.engine,
                     finished_at: Some(chrono::Utc::now()),
                     forked_from: Some(from.id.to_string()),
+                    continuation_count: 0,
                 };
-                if let Err(e) = fork.insert_new(state_root) {
-                    eprintln!(
-                        "agent-run: fork '{}': failed to record the fork job: {e}",
-                        new_id
+                if let Err(e) = fork.insert_new(state_root, None) {
+                    tracing::error!(
+                        component = "engine",
+                        job = %new_id,
+                        error = %e,
+                        "failed to record fork job"
                     );
                 }
             }
         }
         Ok(new_id)
-    }
-
-    /// Emulated compact: summarise the run's worktree, write the compact
-    /// record, and restart the run through the wrapped engine with the
-    /// continuation prompt. The new context id is recorded on the run in the
-    /// registry.
-    async fn emulated_compact(&self, run: &Run) -> Result<(), EngineError> {
-        let _ = revert::take_checkpoint(run, "compact-before");
-        let summary = compact::summarise_and_write(run, None)
-            .map_err(|e| EngineError::Internal(e.to_string()))?;
-
-        match run.kind {
-            RunKind::Job => {
-                // Restart the JOB with the summarised continuation prompt
-                // through the job command layer (`commands::retry`), so the
-                // emulated compact drives the same machinery both engines use
-                // for a resumed turn (the antigravity trait `start_job` is not wired;
-                // the job layer is the real driver for both antigravity and claude,
-                // S2). The restart is best-effort: a wrapper without an
-                // attached config (test/registry usage) or a job row that
-                // cannot be resumed still answers the endpoint honestly -- the
-                // compact record is written and survives for a later resume.
-                let restart = self.config.lock().expect("config lock poisoned").clone();
-                if let Some(config) = restart {
-                    let job_id = run.id.clone();
-                    match crate::core::commands::retry::run(
-                        &config,
-                        &crate::core::args::RetryArgs {
-                            job_id: job_id.clone(),
-                            hindsight: None,
-                            hindsight_query: None,
-                            hindsight_turn_sync: None,
-                            prompt: Some(summary.next_prompt.clone()),
-                        },
-                    ) {
-                        Ok(_) => {}
-                        Err(e) => {
-                            // A row that cannot be resumed (still running, no
-                            // conversation id) leaves the compact record -- the
-                            // summarised context survives -- and the restart is
-                            // deferred. The endpoint still reports the compact
-                            // honestly; it is not an engine gap (a 501).
-                            append_compact_note(
-                                &config,
-                                &job_id,
-                                &format!("compact written; restart deferred: {e}"),
-                            );
-                        }
-                    }
-                }
-            }
-            RunKind::Session => {
-                // No session-restart surface in E1; record the summary and
-                // report success so the compact endpoint answers a usable
-                // body. The run's context id is kept.
-                let _ = summary;
-            }
-        }
-        Ok(())
     }
 
     /// Emulated revert: reset the run's worktree to its latest checkpoint
@@ -682,20 +743,30 @@ impl EmulatingEngine {
         let _ = commit;
         match run.kind {
             RunKind::Job => {
+                // `revert`/`unrevert` run `reset --hard` + `clean -fd` in the
+                // job's worktree (a smudge filter the job planted runs per path),
+                // so they run in the job's sandbox. A gone policy refuses the
+                // request (never run plain).
+                let config = self.config().ok_or_else(|| {
+                    EngineError::Internal("no worker config attached to the emulator".to_string())
+                })?;
+                let policy_path = run_worktree_policy(&config, run)
+                    .map_err(|e| EngineError::Internal(e.to_string()))?;
+                let policy = policy_path.as_deref();
                 if commit.is_empty() {
                     // Unrevert: restore the work `revert` discarded. A job that
                     // was never reverted has no preserved work -- that is a
                     // graceful no-op (the endpoint always answers a usable
                     // body), not an engine failure.
-                    match revert::preserved_work_sha(run) {
-                        Ok(Some(_)) => revert::unrevert(run)
+                    match revert::preserved_work_sha(run, policy) {
+                        Ok(Some(_)) => revert::unrevert(run, policy)
                             .map(|_| ())
-                            .map_err(|e| EngineError::Internal(e.to_string())),
+                            .map_err(|e| EngineError::Internal(format!("{e:#}"))),
                         Ok(None) => Ok(()),
-                        Err(e) => Err(EngineError::Internal(e.to_string())),
+                        Err(e) => Err(EngineError::Internal(format!("{e:#}"))),
                     }
                 } else {
-                    revert::revert(run).map(|_| ()).map_err(|e| {
+                    revert::revert(run, policy).map(|_| ()).map_err(|e| {
                         // No checkpoint to go back to is a refusal of the request (state
                         // conflict, 409), not an engine failure (500).
                         let msg = e.to_string();
@@ -708,6 +779,59 @@ impl EmulatingEngine {
                 }
             }
             RunKind::Session => Err(EngineError::unsupported(self.inner.id(), "revert")),
+        }
+    }
+}
+
+/// The sandbox policy file that must guard a worker-side git call on `run`'s
+/// own worktree, or `None` when the worktree is one no run can write (an
+/// externally supplied `--from-worktree` path of a job). A job's worktree lives
+/// under the worker's jobs directory and the job's policy file (still present
+/// while the job is live) must guard any git run in it; a session's workdir is
+/// always run-writable and is guarded by the session's policy file. A missing
+/// policy file for a run-owned worktree is a hard error: the git call would
+/// otherwise run at worker privilege on a tree the run can write, and a filter,
+/// smudge or fsmonitor the run planted in the worktree's gitdir would execute
+/// with the worker's credentials.
+fn run_worktree_policy(
+    config: &crate::core::config::Config,
+    run: &Run,
+) -> anyhow::Result<Option<PathBuf>> {
+    match run.kind {
+        RunKind::Job => {
+            let jobs_root = config.workspace_root.join(&config.jobs_dir_name);
+            let wt = run
+                .workdir
+                .canonicalize()
+                .unwrap_or_else(|_| run.workdir.clone());
+            let jr = jobs_root.canonicalize().unwrap_or(jobs_root);
+            if !wt.starts_with(&jr) {
+                // An externally supplied worktree no worker path can write.
+                return Ok(None);
+            }
+            let policy = crate::core::git::job_policy_path(&config.state_root, &run.id);
+            if policy.is_file() {
+                Ok(Some(policy))
+            } else {
+                anyhow::bail!(
+                    "job '{}' worktree {} is under the jobs directory but its sandbox policy file {} is missing; a worker-side git call on it cannot run without the job sandbox",
+                    run.id,
+                    run.workdir.display(),
+                    policy.display()
+                )
+            }
+        }
+        RunKind::Session => {
+            let policy = crate::core::git::session_policy_path(&config.state_root, &run.workdir);
+            if policy.is_file() {
+                Ok(Some(policy))
+            } else {
+                anyhow::bail!(
+                    "session in {} has no sandbox policy file at {}; a worker-side git call on its workdir cannot run without the session sandbox",
+                    run.workdir.display(),
+                    policy.display()
+                )
+            }
         }
     }
 }
@@ -758,21 +882,6 @@ fn copy_worktree(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Appends a `[engine compact]` note to a job's log (best-effort; the note
-/// records that the emulated compact wrote its record but the restart was
-/// deferred).
-fn append_compact_note(config: &crate::core::config::Config, job_id: &str, note: &str) {
-    use std::io::Write;
-    let log_path = crate::core::job::JobMetadata::log_path(&config.state_root, job_id);
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-    {
-        let _ = f.write_all(format!("[engine compact] {note}\n").as_bytes());
-    }
-}
-
 #[async_trait]
 impl Engine for EmulatingEngine {
     fn id(&self) -> crate::engine::EngineId {
@@ -804,7 +913,7 @@ impl Engine for EmulatingEngine {
         } else {
             format!("{}\n\n{}", prompt, queued.join("\n"))
         };
-        Self::checkpoint_turn(run)?;
+        self.checkpoint_turn(run)?;
         self.inner.resume_job(run, &full_prompt).await
     }
 
@@ -829,12 +938,31 @@ impl Engine for EmulatingEngine {
     }
 
     async fn send_message(&self, run: &Run, text: &str) -> Result<(), EngineError> {
+        // Hold messages sent while a job is paused in the per-run queue so
+        // they are delivered in order, once, on resume.
+        if run.kind == RunKind::Job {
+            let paused = self
+                .config
+                .lock()
+                .expect("config lock poisoned")
+                .as_ref()
+                .is_some_and(|c| crate::core::job::is_job_paused(&c.state_root, &run.id));
+            if paused {
+                let _ = queue::enqueue(run, text).map_err(|e| {
+                    EngineError::Internal(format!(
+                        "failed to queue message for run '{}': {e}",
+                        run.id
+                    ))
+                })?;
+                return Ok(());
+            }
+        }
         // Mid-run messages for a batch engine are queued to the run's per-run
         // queue file and delivered at the next turn boundary (resume). The
         // native path (a live PTY) is preferred when the engine has one.
         match self.inner.send_message(run, text).await {
             Ok(()) => {
-                Self::checkpoint_turn(run)?;
+                self.checkpoint_turn(run)?;
                 Ok(())
             }
             Err(EngineError::Unsupported { .. }) => {
@@ -892,13 +1020,13 @@ impl Engine for EmulatingEngine {
         // `Unsupported` anyway). A job-mode run uses the inner engine's
         // native interrupt when it reports one.
         if run.kind == RunKind::Session {
-            Self::checkpoint_turn(run)?;
+            self.checkpoint_turn(run)?;
             return self.emulated_interrupt(run).await;
         }
         if self.inner.capabilities().capability("interrupt") == Some(Capability::Native) {
             return self.inner.interrupt(run).await;
         }
-        Self::checkpoint_turn(run)?;
+        self.checkpoint_turn(run)?;
         self.emulated_interrupt(run).await
     }
 
@@ -906,7 +1034,7 @@ impl Engine for EmulatingEngine {
         if self.inner.capabilities().capability("pause") == Some(Capability::Native) {
             return self.inner.pause(run, paused).await;
         }
-        self.emulated_pause(run, paused).await
+        self.emulated_pause(run, paused, None).await
     }
 
     async fn fork(&self, run: &Run, from: &Run) -> Result<RunId, EngineError> {
@@ -918,11 +1046,41 @@ impl Engine for EmulatingEngine {
         self.emulated_fork(from).await
     }
 
-    async fn compact(&self, run: &Run) -> Result<(), EngineError> {
-        if self.inner.capabilities().capability("compact") == Some(Capability::Native) {
-            return self.inner.compact(run).await;
-        }
-        self.emulated_compact(run).await
+    async fn compact(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
+        // Exactly one program writes a job's conversation at a time. A
+        // compaction serve rewrites the ended conversation, so it holds the
+        // same per-job marker that `start`/`retry` hold while their program
+        // runs: a retry that starts during a compaction, or a compaction that
+        // starts while a retry is launching, is refused with a conflict that
+        // names the holder instead of letting two programs write one
+        // conversation. Kept here, in the shared emulating surface, so every
+        // engine's compaction path is covered regardless of engine.
+        // The guard also releases the marker when the caller goes away and the
+        // future is dropped in the middle.
+        // The compaction before a retry runs under the marker of that retry.
+        let _writer = if crate::core::compacting::is_own(&run.id) {
+            None
+        } else {
+            let writer = crate::core::job::ConversationWriterGuard::begin(
+                run.id.as_str(),
+                crate::core::job::ConversationWriter::Compact,
+            )
+            .map_err(|existing| {
+                EngineError::Conflict(format!(
+                    "job '{}' is already being written by {}; a compaction cannot start while it is in progress",
+                    run.id,
+                    existing.label()
+                ))
+            })?;
+            Some(writer)
+        };
+        // Compaction is native in every engine (claude, opencode, antigravity);
+        // there is no emulated git-summary fallback any more.
+        self.inner.compact(run, instructions).await
     }
 
     async fn revert(&self, run: &Run, commit: &str) -> Result<(), EngineError> {
@@ -974,10 +1132,6 @@ impl Engine for EmulatingEngine {
         config: &crate::core::config::Config,
     ) -> Result<Vec<(String, String)>, EngineError> {
         self.inner.list_models(config)
-    }
-
-    fn supports_remote_control(&self) -> bool {
-        self.inner.supports_remote_control()
     }
 
     fn supports_auth(&self) -> bool {
@@ -1042,27 +1196,6 @@ impl Engine for EmulatingEngine {
         self.inner.auth_delete_credentials(config, provider)
     }
 
-    fn remote_control_enable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        self.inner.remote_control_enable(config)
-    }
-
-    fn remote_control_disable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        self.inner.remote_control_disable(config)
-    }
-
-    fn remote_control_status(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        self.inner.remote_control_status(config)
-    }
-
     fn refresh_quota(
         &self,
         config: &crate::core::config::Config,
@@ -1076,7 +1209,7 @@ impl Engine for EmulatingEngine {
         self.table()
     }
 
-    fn parse_log_line(&self, line: &str, job_id: &str) -> crate::engine::logs::LogEntry {
+    fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<crate::engine::logs::LogEntry> {
         self.inner.parse_log_line(line, job_id)
     }
 
@@ -1108,6 +1241,16 @@ impl Engine for EmulatingEngine {
         self.inner.configured_program(config)
     }
 
+    fn prepare_home(
+        &self,
+        home: &std::path::Path,
+        workdir: &std::path::Path,
+        accept_terms: bool,
+        terms: Option<&crate::engine::setup::EngineTerms>,
+    ) -> Result<crate::engine::setup::EngineSetupOutcome, String> {
+        self.inner.prepare_home(home, workdir, accept_terms, terms)
+    }
+
     fn prepare_session(
         &self,
         session: &crate::engine::SessionDef,
@@ -1123,9 +1266,10 @@ impl Engine for EmulatingEngine {
         poll_interval: std::time::Duration,
         shutdown: &std::sync::atomic::AtomicBool,
         paused: &std::sync::atomic::AtomicBool,
+        on_wait: &dyn Fn(&str),
     ) -> (bool, String) {
         self.inner
-            .readiness(session, poll_interval, shutdown, paused)
+            .readiness(session, poll_interval, shutdown, paused, on_wait)
     }
 
     fn session_file(
@@ -1144,16 +1288,24 @@ impl Engine for EmulatingEngine {
         self.inner.supports_legacy_memory_file()
     }
 
-    fn frame_pty_message(&self, payload: &[u8]) -> Vec<u8> {
-        self.inner.frame_pty_message(payload)
-    }
-
     fn deliver_session_message(
         &self,
         session: &crate::engine::SessionDef,
         text: &str,
     ) -> Option<crate::engine::ServerDelivery> {
         self.inner.deliver_session_message(session, text)
+    }
+
+    fn deliver_session_synthetic(
+        &self,
+        session: &crate::engine::SessionDef,
+        id: &str,
+        text: &str,
+        description: &str,
+        metadata: &serde_json::Value,
+    ) -> Option<crate::engine::ServerDelivery> {
+        self.inner
+            .deliver_session_synthetic(session, id, text, description, metadata)
     }
 
     fn after_session_spawn(
@@ -1168,6 +1320,14 @@ impl Engine for EmulatingEngine {
         self.inner.engine_ready(session)
     }
 
+    fn past_start_screens(
+        &self,
+        session: &crate::engine::SessionDef,
+        since: std::time::SystemTime,
+    ) -> Option<bool> {
+        self.inner.past_start_screens(session, since)
+    }
+
     fn materialize_instructions(
         &self,
         home: &std::path::Path,
@@ -1179,9 +1339,26 @@ impl Engine for EmulatingEngine {
         self.inner
             .materialize_instructions(home, workdir, global_text, per_session_text, log)
     }
+
+    fn supports_remote_control(&self) -> bool {
+        self.inner.supports_remote_control()
+    }
+
+    fn new_remote_control_observer(
+        &self,
+        session: &crate::orchestrate::config::SessionConfig,
+        pid: i32,
+    ) -> Option<Box<dyn crate::engine::RemoteControlObserver>> {
+        self.inner.new_remote_control_observer(session, pid)
+    }
 }
 
 fn find_state_root(run: &Run) -> Option<PathBuf> {
+    if let Some(root) = run.meta.get("state_root").and_then(|v| v.as_str()) {
+        if Path::new(root).join("state.sqlite").is_file() {
+            return Some(PathBuf::from(root));
+        }
+    }
     if run.workdir.join("state.sqlite").exists() {
         return Some(run.workdir.clone());
     }
@@ -1432,71 +1609,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn emulated_compact_writes_record_and_is_graceful_without_config() {
-        let tmp = tempfile::tempdir().unwrap();
-        let workdir = tmp.path().join("work");
-        std::fs::create_dir_all(&workdir).unwrap();
-        let init = crate::core::reaper::output_tracked(
-            crate::core::git::hardened_git()
-                .arg("init")
-                .arg("-b")
-                .arg("main")
-                .arg(&workdir),
-        )
-        .unwrap();
-        assert!(init.status.success());
-        std::process::Command::new("git")
-            .args(["-C", workdir.to_string_lossy().as_ref()])
-            .args(["config", "user.name", "emulate-compact-test"])
-            .status()
-            .unwrap();
-        std::process::Command::new("git")
-            .args(["-C", workdir.to_string_lossy().as_ref()])
-            .args(["config", "user.email", "emulate@example.com"])
-            .status()
-            .unwrap();
-        std::fs::write(workdir.join("a.txt"), "a\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&workdir, "summ", "add a").unwrap();
-
-        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-        let inner = Arc::new(MockInner::new("mock", &[], &[], Arc::clone(&calls)));
-        let runs = Arc::new(EngineRunRegistry::default());
-        let engine = EmulatingEngine::new_over_with(inner, Arc::clone(&runs));
-        let mut run = Run::new("r-5", RunKind::Job, &workdir);
-        run.context_id = Some("ctx-5".to_string());
-        run.engine = "mock".to_string();
-        runs.register(run.clone());
-
-        // No config attached (test/registry wrapper): the compact record is
-        // still written and the endpoint answers Ok -- the restart is
-        // best-effort and deferred, never an engine gap.
-        engine.compact(&run).await.unwrap();
-
-        assert!(
-            compact::compact_meta_path(&run).exists(),
-            "compact must write its record file"
-        );
-        let record: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(compact::compact_meta_path(&run)).unwrap(),
-        )
-        .unwrap();
-        assert!(
-            record["summary"]
-                .as_str()
-                .is_some_and(|s| s.contains("add a")),
-            "compact summary must capture the worktree history"
-        );
-
-        // No restart was attempted: the wrapper has no config, so the mock's
-        // start_job was never called.
-        let recorded = calls.lock().unwrap().clone();
-        assert!(
-            recorded.iter().all(|c| !c.starts_with("start_job|")),
-            "compact without a config must not attempt a restart: {recorded:?}"
-        );
-    }
-
-    #[tokio::test]
     async fn enable_all_flips_only_emulated_capabilities() {
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         // Native: interrupt + pause; everything else emulated-able.
@@ -1512,8 +1624,9 @@ mod tests {
         // Native endpoints stay Native.
         assert_eq!(engine.capability("interrupt"), Capability::Native);
         assert_eq!(engine.capability("pause"), Capability::Native);
-        // The remaining control keys are now Emulated.
-        for key in ["fork", "compact", "revert", "todo"] {
+        // The remaining emulated control keys are now Emulated (compact is
+        // native in every engine, so it is not emulated here).
+        for key in ["fork", "revert", "todo"] {
             assert_eq!(engine.capability(key), Capability::Emulated, "{key}");
         }
         // Session-only native surface is untouched.
@@ -1724,12 +1837,24 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: Some("mock".to_string()),
             finished_at: None,
             forked_from: None,
+            continuation_count: 0,
         };
-        source.insert_new(&state_root).unwrap();
+        source.insert_new(&state_root, None).unwrap();
+        // The fork reads the source's uncommitted state in the source's
+        // sandbox (the policy-gone check refuses a gone policy), so the
+        // fixture source job needs its policy file: the for_job shape plus
+        // the repo rw grant (the worktree's admin dir lives in the repo).
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_root,
+            job_id,
+            &src,
+            Some(&repo),
+        );
 
         let config = crate::core::config::Config {
             state_root,
@@ -1750,10 +1875,20 @@ mod tests {
 
     /// A job fork builds a REAL git worktree on `agent-run/<id>` at the source
     /// HEAD and carries the source's uncommitted state (tracked diff + untracked
-    /// files) over; it also writes a finished/idle job record (KA-138).
+    /// files) over; it also writes a finished/idle job record.
+    // The launcher guard deliberately spans the awaited fixture: it
+    // serializes the process-global KUBEADP_SANDBOX_LAUNCHER env against the
+    // other launcher tests (which may remove the variable mid-run).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_of_a_job_creates_a_git_worktree_and_job_record() {
         use crate::core::job::{JobMetadata, JobStatus};
+
+        // The fork reads the source's uncommitted state through the source's
+        // sandbox: point the launcher at the built agent binary and hold the
+        // guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
 
         let (runs, engine, _tmp, state_root, src, repo, src_head) =
             fork_job_fixture("r-fork").await;
@@ -1847,9 +1982,18 @@ mod tests {
     }
 
     /// A commit on the fork's branch lands on the fork only: the source
-    /// worktree, its branch and its uncommitted state are untouched (KA-138).
+    /// worktree, its branch and its uncommitted state are untouched.
+    // The launcher guard deliberately spans the awaited fixture (see the
+    // first fork test above).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_commit_is_isolated_from_the_source() {
+        // The fork reads the source's uncommitted state through the source's
+        // sandbox: point the launcher at the built agent binary and hold the
+        // guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+
         let (_runs, engine, _tmp, _state_root, src, repo, src_head) =
             fork_job_fixture("r-fork").await;
         std::fs::write(src.join("a.txt"), "a\nforked\n").unwrap();
@@ -1866,7 +2010,8 @@ mod tests {
 
         // Commit the fork's carried changes on its own branch.
         assert!(
-            crate::core::git::commit_uncommitted_changes(&fwt, &new_id, "carry").unwrap(),
+            crate::core::git::commit_uncommitted_changes(&fwt, &new_id, "carry", None, None)
+                .unwrap(),
             "the fork's uncommitted work must be committable"
         );
         let rev = |args: &[&str]| -> String {
@@ -1917,10 +2062,19 @@ mod tests {
     }
 
     /// `clean <fork> --force` removes the fork worktree and its branch, and the
-    /// source job's worktree, branch and record survive (KA-138).
+    /// source job's worktree, branch and record survive.
+    // The launcher guard deliberately spans the awaited fixture (see the
+    // first fork test above).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_clean_removes_only_the_fork() {
         use crate::core::job::JobMetadata;
+
+        // The fork reads the source's uncommitted state through the source's
+        // sandbox: point the launcher at the built agent binary and hold the
+        // guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
 
         let (_runs, engine, _tmp, state_root, src, repo, _src_head) =
             fork_job_fixture("r-fork").await;
@@ -1985,10 +2139,19 @@ mod tests {
     }
 
     /// A job whose worktree is not a git worktree cannot be forked as a job: a
-    /// clear, actionable error (KA-138).
+    /// clear, actionable error.
+    // The launcher guard deliberately spans the awaited fork (see the first
+    // fork test above).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_of_a_non_git_source_is_an_error() {
         use crate::core::job::{JobMetadata, JobStatus};
+
+        // The fork's source-read runs in the source's sandbox (it must fail
+        // with the non-git error, not a launcher one): point the launcher at
+        // the built agent binary and hold the guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
 
         let tmp = tempfile::tempdir().unwrap();
         let state_root = tmp.path().to_path_buf();
@@ -2029,12 +2192,22 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: Some("mock".to_string()),
             finished_at: None,
             forked_from: None,
+            continuation_count: 0,
         };
-        source.insert_new(&state_root).unwrap();
+        source.insert_new(&state_root, None).unwrap();
+        // The fork must pass the source's policy-gone check to reach the
+        // non-git refusal: give the plain source its (repo-less) policy file.
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_root,
+            "r-plain",
+            &src,
+            None,
+        );
 
         let runs = Arc::new(EngineRunRegistry::default());
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -2054,7 +2227,7 @@ mod tests {
             "a non-git source must give a clear error, got: {err}"
         );
         assert!(
-            runs.lookup("r-plain-fork-0").is_none(),
+            !runs.all().iter().any(|r| r.id.contains("-fork-")),
             "a failed fork must not register a run"
         );
     }
@@ -2113,5 +2286,422 @@ mod tests {
             std::fs::read_link(dst.join("rel_link")).unwrap(),
             std::path::PathBuf::from("file.txt")
         );
+    }
+
+    #[tokio::test]
+    async fn pause_on_finished_job_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().to_path_buf();
+        let work = state_root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        crate::state::StateDb::open(&state_root).unwrap();
+
+        let job = crate::core::job::JobMetadata {
+            job_id: "done-pause-job".to_string(),
+            project: "proj".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "normal".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: work.clone(),
+            branch: "agent-run/done-pause-job".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: Some("conv-done".to_string()),
+            retry_count: 0,
+            pid: None,
+            exit_code: Some(0),
+            status: Some(JobStatus::Done),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            compact_before_retry: None,
+            sandbox_info: None,
+            engine: Some("claude-code".to_string()),
+            finished_at: Some(chrono::Utc::now()),
+            forked_from: None,
+            continuation_count: 0,
+        };
+        job.insert_new(&state_root, None).unwrap();
+
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let inner = Arc::new(MockInner::new("claude-code", &[], &[], calls));
+        let engine = EmulatingEngine::new_over(inner);
+        engine.set_config(Arc::new(crate::core::config::Config {
+            state_root: state_root.clone(),
+            ..Default::default()
+        }));
+
+        let run = Run::from_job(&job, "claude-code", &state_root);
+        let err = engine.pause(&run, true).await.unwrap_err();
+        assert!(
+            matches!(err, EngineError::Conflict(_)),
+            "expected Conflict error, got: {err}"
+        );
+        assert!(err.to_string().contains("already finished"));
+    }
+
+    #[tokio::test]
+    async fn pause_persists_frees_slot_skips_recovery_holds_messages_and_resumes_all_engines() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for engine_id in ["opencode", "claude-code", "antigravity"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let state_root = tmp.path().join("state");
+            let ws = tmp.path().join("ws");
+            let work = ws.join(format!("work-{engine_id}"));
+            std::fs::create_dir_all(&work).unwrap();
+            crate::state::StateDb::open(&state_root).unwrap();
+
+            // Write a fake engine binary whose name matches the engine so
+            // kill/cmdline checks recognize it, writes conversation_id, and
+            // loops appending to stdout until killed.
+            let fake_bin = tmp.path().join(format!("{engine_id}-fake"));
+            let capture_file = tmp.path().join(format!("{engine_id}-prompt.txt"));
+            let loop_script = format!(
+                "#!/bin/sh\necho '{{\"sessionID\":\"conv-{engine_id}\",\"conversation_id\":\"conv-{engine_id}\",\"session_id\":\"conv-{engine_id}\"}}'\nwhile true; do echo \"tick\"; sleep 1; done\n"
+            );
+            std::fs::write(&fake_bin, loop_script).unwrap();
+            let mut perms = std::fs::metadata(&fake_bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&fake_bin, perms).unwrap();
+
+            let mut config = crate::core::config::Config {
+                state_root: state_root.clone(),
+                workspace_root: ws.clone(),
+                repos_root: ws.join(".agent-repos"),
+                max_parallel: 1,
+                antigravity_path: fake_bin.clone(),
+                claude_code_path: fake_bin.clone(),
+                opencode_path: fake_bin.clone(),
+                ..Default::default()
+            };
+            config.default_engine = Some(engine_id.to_string());
+
+            let job_id = format!("pause-{engine_id}");
+            let log_path = crate::core::job::JobMetadata::log_path(&state_root, &job_id);
+            std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+            let log_file = std::fs::File::create(&log_path).unwrap();
+
+            let mut child = std::process::Command::new(&fake_bin)
+                .stdout(log_file)
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("spawn fake engine");
+            let pid = child.id();
+            let start_time = crate::core::job::get_process_start_time(pid);
+
+            let started_at = chrono::Utc::now() - chrono::Duration::seconds(20);
+            let job = crate::core::job::JobMetadata {
+                job_id: job_id.clone(),
+                project: "proj".to_string(),
+                prompt: "initial prompt".to_string(),
+                resolved_prompt: "initial prompt".to_string(),
+                model: None,
+                effort: None,
+                sandbox: false,
+                mode: "normal".to_string(),
+                add_dirs: vec![],
+                print_timeout: None,
+                created_at: started_at,
+                worktree_path: work.clone(),
+                branch: format!("agent-run/{job_id}"),
+                base_ref: "main".to_string(),
+                conversation_id: Some(format!("conv-{engine_id}")),
+                retry_count: 0,
+                pid: Some(pid),
+                exit_code: None,
+                status: Some(JobStatus::Running),
+                hindsight: Some(false),
+                auto_recall: Some(false),
+                auto_retain: Some(false),
+                retry_prompt: None,
+                read_only: false,
+                external_worktree: false,
+                pid_start_time: start_time,
+                hindsight_bank: None,
+                proxy: None,
+                max_runtime: Some(chrono::Duration::seconds(60)),
+                started_at: Some(started_at),
+                hindsight_query: None,
+                hindsight_turn_sync: None,
+                compact_before_retry: Some(false),
+                sandbox_info: None,
+                engine: Some(engine_id.to_string()),
+                finished_at: None,
+                forked_from: None,
+                continuation_count: 0,
+            };
+            job.insert_new(&state_root, None).unwrap();
+
+            // Wait briefly so the fake engine emits at least one line.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+
+            let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+            let inner = Arc::new(MockInner::new(engine_id, &[], &[], calls));
+            let engine = EmulatingEngine::new_over(inner);
+            engine.set_config(Arc::new(config.clone()));
+            let run = Run::from_job(&job, engine_id, &state_root);
+
+            // Pause the running job.
+            engine.pause(&run, true).await.unwrap();
+            let _ = child.wait();
+
+            let loaded = crate::core::job::JobMetadata::load(&state_root, &job_id).unwrap();
+            assert_eq!(
+                crate::core::job::compute_status(&loaded, &state_root),
+                JobStatus::Paused,
+                "engine {engine_id}: job must be Paused"
+            );
+            assert!(
+                !crate::core::job::is_pid_alive(pid),
+                "engine {engine_id}: paused process must be terminated"
+            );
+            assert!(
+                crate::core::job::is_job_paused(&state_root, &job_id),
+                "engine {engine_id}: run_meta.paused must be persisted"
+            );
+            assert!(
+                crate::core::job::job_paused_at(&state_root, &job_id).is_some(),
+                "engine {engine_id}: run_meta.paused_at must be persisted"
+            );
+
+            // Log must not grow while paused.
+            let log_len_before = std::fs::read(&log_path).unwrap().len();
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let log_len_after = std::fs::read(&log_path).unwrap().len();
+            assert_eq!(
+                log_len_before, log_len_after,
+                "engine {engine_id}: log must not grow while paused"
+            );
+
+            // Pause again is an idempotent no-op.
+            engine.pause(&run, true).await.unwrap();
+
+            // Slot is freed (max_parallel = 1).
+            crate::core::commands::start::check_parallel_limit(&config)
+                .expect("paused job must not hold a parallel slot");
+
+            // max_runtime does not count while paused.
+            assert!(!crate::core::job::max_runtime_kill_due(
+                JobStatus::Paused,
+                loaded.started_at,
+                loaded.max_runtime,
+                chrono::Utc::now() + chrono::Duration::hours(5),
+            ));
+
+            // Worker restart recovery skips paused jobs.
+            let continued = crate::worker::recovery::continue_interrupted_jobs(&config);
+            assert_eq!(
+                continued, 0,
+                "engine {engine_id}: recovery must skip paused job"
+            );
+            assert_eq!(
+                crate::core::job::compute_status(&loaded, &state_root),
+                JobStatus::Paused
+            );
+
+            // Messages sent while paused are queued in order.
+            engine.send_message(&run, "first-held-msg").await.unwrap();
+            engine.send_message(&run, "second-held-msg").await.unwrap();
+            assert_eq!(queue::len(&run).unwrap(), 2);
+
+            // Backdate paused_at by 100s to verify max_runtime excludes pause duration.
+            {
+                let db = crate::state::StateDb::open(&state_root).unwrap();
+                let conn = db.connection().unwrap();
+                let backdated = chrono::Utc::now().timestamp() - 100;
+                conn.execute(
+                    "UPDATE run_meta SET paused_at = ?1 WHERE run_id = ?2",
+                    rusqlite::params![backdated, job_id],
+                )
+                .unwrap();
+            }
+
+            // Replace fake binary with one that captures argv and stdin and exits cleanly.
+            let resume_script = format!(
+                "#!/bin/sh\n{{ printf '%s\\n' \"$@\"; cat; }} > \"{0}.tmp\" && mv \"{0}.tmp\" \"{0}\"\necho '{{\"status\":\"SUCCESS\",\"response\":\"resumed\",\"conversation_id\":\"conv-{engine_id}\"}}'\nexit 0\n",
+                capture_file.display()
+            );
+            std::fs::write(&fake_bin, resume_script).unwrap();
+            let mut perms = std::fs::metadata(&fake_bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&fake_bin, perms).unwrap();
+
+            // Resume the job.
+            engine
+                .resume_with_prompt(&run, "prompt-of-the-resume")
+                .await
+                .unwrap();
+
+            // Queue must be drained exactly once.
+            assert_eq!(
+                queue::len(&run).unwrap(),
+                0,
+                "engine {engine_id}: queue must be drained on resume"
+            );
+            assert!(
+                !crate::core::job::is_job_paused(&state_root, &job_id),
+                "engine {engine_id}: run_meta.paused must be cleared on resume"
+            );
+
+            // started_at must have shifted forward by ~100s (so paused time is excluded).
+            let resumed = crate::core::job::JobMetadata::load(&state_root, &job_id).unwrap();
+            assert!(
+                resumed.started_at.unwrap() > started_at + chrono::Duration::seconds(10),
+                "engine {engine_id}: started_at must shift forward across pause duration"
+            );
+
+            // Wait briefly for the fake resume script to write argv.
+            for _ in 0..30 {
+                if capture_file.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if capture_file.exists() {
+                let captured = std::fs::read_to_string(&capture_file).unwrap();
+                let first_pos = captured.find("first-held-msg");
+                let second_pos = captured.find("second-held-msg");
+                assert!(
+                    matches!((first_pos, second_pos), (Some(a), Some(b)) if a < b),
+                    "engine {engine_id}: held messages must appear in order in resumed prompt, got: {captured}"
+                );
+                assert!(
+                    captured.contains("prompt-of-the-resume"),
+                    "engine {engine_id}: the prompt of the resume got lost: {captured}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn kill_on_paused_job_marks_killed_and_clears_paused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().to_path_buf();
+        let work = state_root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        crate::state::StateDb::open(&state_root).unwrap();
+
+        let job = crate::core::job::JobMetadata {
+            job_id: "kill-paused-job".to_string(),
+            project: "proj".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "normal".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: work,
+            branch: "agent-run/kill-paused-job".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            exit_code: None,
+            status: Some(JobStatus::Running),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            compact_before_retry: None,
+            sandbox_info: None,
+            engine: Some("opencode".to_string()),
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+        };
+        job.insert_new(&state_root, None).unwrap();
+        crate::core::job::set_job_paused(&state_root, "kill-paused-job", true).unwrap();
+        assert_eq!(
+            crate::core::job::compute_status(&job, &state_root),
+            JobStatus::Paused
+        );
+
+        let config = crate::core::config::Config {
+            state_root: state_root.clone(),
+            ..Default::default()
+        };
+        let out = crate::core::commands::kill::run_exact(&config, "kill-paused-job").unwrap();
+        assert_eq!(out.data["terminated"], true);
+        let reloaded = crate::core::job::JobMetadata::load(&state_root, "kill-paused-job").unwrap();
+        assert_eq!(
+            crate::core::job::compute_status(&reloaded, &state_root),
+            JobStatus::Killed
+        );
+        assert!(!crate::core::job::is_job_paused(
+            &state_root,
+            "kill-paused-job"
+        ));
+    }
+
+    /// A compaction that arrives while a start/retry already holds the per-job
+    /// marker must be refused with a conflict: exactly one program may write a
+    /// conversation. This is the reverse ordering of the retry-during-
+    /// compaction test on the command side.
+    #[tokio::test]
+    async fn compaction_during_a_starting_retry_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let inner = Arc::new(MockInner::new(
+            "mock",
+            &["compact"],
+            &[],
+            Arc::clone(&calls),
+        ));
+        let runs = Arc::new(EngineRunRegistry::default());
+        let engine = EmulatingEngine::new_over_with(inner, Arc::clone(&runs));
+        let mut run = Run::new("job-r", RunKind::Job, dir.path().join("w"));
+        run.context_id = Some("ctx-r".to_string());
+        run.engine = "mock".to_string();
+        runs.register(run.clone());
+
+        // A starting retry holds the marker as `Start`.
+        crate::core::job::begin_conversation_write(
+            "job-r",
+            crate::core::job::ConversationWriter::Start,
+        )
+        .unwrap();
+
+        let err = engine.compact(&run, None).await.unwrap_err();
+        assert!(
+            matches!(&err, EngineError::Conflict(msg) if msg.contains("job-r") && msg.contains("a start or retry")),
+            "a compaction during a starting retry must be a conflict naming the holder, got {err:?}"
+        );
+
+        // Nothing was served or restarted.
+        let recorded = calls.lock().unwrap().clone();
+        assert!(
+            recorded.is_empty(),
+            "a refused compaction must not drive the engine: {recorded:?}"
+        );
+
+        crate::core::job::end_conversation_write("job-r");
     }
 }

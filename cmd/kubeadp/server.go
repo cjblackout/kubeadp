@@ -15,6 +15,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	"github.com/cjblackout/kubeadp/internal/logging"
 	"github.com/cjblackout/kubeadp/internal/server"
 	"github.com/cjblackout/kubeadp/internal/server/handlers"
 	"github.com/cjblackout/kubeadp/internal/server/oidc"
@@ -48,6 +49,8 @@ var (
 	serverCORSAllowedOri []string
 	serverAPIRateLimit   int
 	serverTrustedProxies []string
+	serverTLSCert        string
+	serverTLSKey         string
 
 	oidcIssuer          string
 	oidcDiscoveryURL    string
@@ -103,13 +106,19 @@ func init() {
 	serverCmd.Flags().DurationVar(&oidcSessionLife, "oidc-session-lifetime", 12*time.Hour, "Absolute lifetime of a login; refreshing does not extend it")
 	serverCmd.Flags().StringVar(&oidcPostLogout, "oidc-post-logout-redirect-url", "", "Where the provider sends the browser after logout (default: the dashboard root)")
 	serverCmd.Flags().StringVar(&oidcCAFile, "oidc-ca-file", "", "PEM bundle trusted for the issuer's TLS certificate")
+
+	serverCmd.Flags().StringVar(&serverTLSCert, "tls-cert", "", "Path to a PEM server certificate. When set (together with --tls-key) the server serves HTTPS on the same port and reloads the certificate when the files change. The certificate must cover the in-cluster service DNS name. Leave empty to keep plain HTTP.")
+	serverCmd.Flags().StringVar(&serverTLSKey, "tls-key", "", "Path to the PEM private key paired with --tls-cert")
 }
 
 func runServer(cmd *cobra.Command, args []string) error {
-	opts := zap.Options{
-		Development: true,
-	}
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	// One JSON logger for everything: cap the logr verbosity at debug so no
+	// line is printed with an unnamed level, install it as the root logger,
+	// and route the klog output of the libraries through the same logger.
+	jsonLogger := logging.CapLevels(zap.New(zap.UseFlagOptions(structuredLogOptions())))
+	ctrl.SetLogger(jsonLogger)
+	logging.SetBase(jsonLogger)
+	logging.BridgeKlog(jsonLogger)
 	log := ctrl.Log.WithName("server")
 
 	// Pass version from ldflags to server handlers
@@ -119,13 +128,22 @@ func runServer(cmd *cobra.Command, args []string) error {
 
 	// Create server options
 	serverOpts := server.Options{
-		Address:            serverAddress,
-		BaseURL:            serverBaseURL,
-		AuthEnabled:        serverAuthEnabled,
-		AuthAllowAnonymous: serverAuthAllowAnon,
-		CORSAllowedOrigins: serverCORSAllowedOri,
-		APIRateLimit:       serverAPIRateLimit,
-		TrustedProxyCIDRs:  serverTrustedProxies,
+		Address:                  serverAddress,
+		BaseURL:                  serverBaseURL,
+		AuthEnabled:              serverAuthEnabled,
+		AuthAllowAnonymous:       serverAuthAllowAnon,
+		CORSAllowedOrigins:       serverCORSAllowedOri,
+		APIRateLimit:             serverAPIRateLimit,
+		TrustedProxyCIDRs:        serverTrustedProxies,
+		AccessGrantAny:           os.Getenv("KUBEADP_ACCESS_GRANT_ANY") == "true",
+		AccessGrantRoles:         splitComma(os.Getenv("KUBEADP_ACCESS_GRANTABLE_ROLES")),
+		ControllerServiceAccount: os.Getenv("KUBEADP_CONTROLLER_SERVICE_ACCOUNT"),
+		TLSCertPath:              serverTLSCert,
+		TLSKeyPath:               serverTLSKey,
+	}
+
+	if (serverTLSCert == "") != (serverTLSKey == "") {
+		return fmt.Errorf("--tls-cert and --tls-key must be set together")
 	}
 
 	if oidcIssuer != "" {
@@ -168,7 +186,7 @@ func runServer(cmd *cobra.Command, args []string) error {
 	// Create the server
 	srv, err := server.New(serverOpts)
 	if err != nil {
-		log.Error(err, "Failed to create server")
+		logging.Log(log, logging.LevelError, "run the server", err, logging.Object("Command", "", "server"), logging.Action("gave-up"))
 		return err
 	}
 
@@ -187,7 +205,7 @@ func runServer(cmd *cobra.Command, args []string) error {
 
 	// Run the server
 	if err := srv.Run(ctx); err != nil {
-		log.Error(err, "Server error")
+		logging.Log(log, logging.LevelError, "serve requests", err, logging.Object("Command", "", "server"), logging.Action("gave-up"))
 		return err
 	}
 

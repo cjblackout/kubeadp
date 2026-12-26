@@ -66,8 +66,17 @@ pub struct ExportData {
 /// means the output was cut short mid-stream and the child was killed (and
 /// waited for); callers of body-producing commands feed that truncated
 /// buffer to the `export_too_large` guard. `None` reads the stream in full
-/// (small metadata commands, or `--allow-large` exports).
-fn git_args(worktree: &Path, args: &[String], max: Option<u64>) -> Result<Vec<u8>> {
+/// (small metadata commands, or `--allow-large` exports). `policy` follows
+/// [`crate::core::git::worktree_git_command`]: the diff-family calls routed
+/// through here run the clean filter for stat-changed files, so a job worktree
+/// passes the job's policy file (sandboxed); a worktree no run can write
+/// passes `None`.
+fn git_args(
+    worktree: &Path,
+    policy: Option<&Path>,
+    args: &[String],
+    max: Option<u64>,
+) -> Result<Vec<u8>> {
     let joined = args.join(" ");
     // Neutralise the diff drivers on the diff-family calls routed through here
     // (`diff --shortstat`, `--name-only`, `--name-status`). The two flags are
@@ -81,20 +90,22 @@ fn git_args(worktree: &Path, args: &[String], max: Option<u64>) -> Result<Vec<u8
     } else {
         args.to_vec()
     };
-    let mut child = crate::core::git::hardened_git()
-        .arg("-C")
-        .arg(worktree)
-        .args(&effective)
+    let mut cmd = crate::core::git::worktree_git_command(policy, worktree).with_context(|| {
+        format!(
+            "Failed to build 'git {joined}' in {} (ensure git is installed and in PATH)",
+            worktree.display()
+        )
+    })?;
+    cmd.args(&effective)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| {
-            format!(
-                "Failed to execute 'git {joined}' in {} (ensure git is installed and in PATH)",
-                worktree.display()
-            )
-        })?;
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().with_context(|| {
+        format!(
+            "Failed to execute 'git {joined}' in {} (ensure git is installed and in PATH)",
+            worktree.display()
+        )
+    })?;
     let mut stdout = child.stdout.take().expect("stdout is always piped here");
     // Register the child with the in-server zombie reaper for the whole
     // read+reap window: the reaper must not steal the git child's exit
@@ -253,7 +264,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
         return Err(crate::core::error::AgentRunError::invalid(
             "worktree_not_found",
             format!(
-                "Worktree directory for job '{}' does not exist at {} (it may have been deleted outside agent-run or cleaned)",
+                "Worktree directory for job '{}' does not exist at {} (it may have been deleted outside kubeadp-agent or cleaned)",
                 meta.job_id,
                 meta.worktree_path.display()
             ),
@@ -284,16 +295,24 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
     let base = meta.base_ref.clone();
     let range = format!("{base}..HEAD");
 
+    // Git in the job's worktree runs in the job's sandbox (its own policy
+    // file; fail-closed when it is missing).
+    let policy = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
+
     // (b) uncommitted changes in the selection. `None` message means "no
     // commit was requested" -> refuse (never silently drop uncommitted work);
     // `Some(m)` commits via the shared selection path, deriving a default
     // summary when `m` is empty.
-    let uncommitted = worktree_status(&wt, &args.only, &args.exclude)?;
+    let uncommitted = worktree_status(&wt, &args.only, &args.exclude, Some(&policy))?;
     let committed_files = if uncommitted.is_empty() {
         0
     } else {
         match args.message.as_deref() {
             Some(message) => {
+                // The commit command runs in the job sandbox, which does not
+                // see the worker's GIT_CONFIG_* identity. Resolve it here and
+                // hand only the resulting values to the sandboxed commit.
+                let identity = crate::core::git::resolve_commit_identity(&config.state_root)?;
                 let prompt_source = if !meta.resolved_prompt.trim().is_empty() {
                     &meta.resolved_prompt
                 } else {
@@ -306,7 +325,15 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
                 };
                 // Reuse the commit-with-selection code path (the same one the
                 // `commit` command uses); it also formats the message.
-                let did = commit_selected(&wt, &args.job_id, &message, &args.only, &args.exclude)?;
+                let did = commit_selected(
+                    &wt,
+                    &args.job_id,
+                    &message,
+                    &args.only,
+                    &args.exclude,
+                    Some(&policy),
+                    Some(&identity),
+                )?;
                 // Report the captured file count only when a commit was made.
                 if did {
                     uncommitted.len() as u64
@@ -330,6 +357,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
     // (e) no commits after the base ref -> nothing to export.
     let count_raw = git_args(
         &wt,
+        Some(&policy),
         &with_selection(
             vec!["rev-list".into(), "--count".into(), range.clone()],
             &pathspecs,
@@ -354,6 +382,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
     let (files, insertions, deletions) = {
         let shortstat = String::from_utf8_lossy(&git_args(
             &wt,
+            Some(&policy),
             &with_selection(
                 vec![
                     "diff".into(),
@@ -377,7 +406,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
         // the job deleted or renamed away anything, ship a
         // `.agent-run-deleted` manifest (one path per line) at the tar root
         // and count it in `X-Agent-Run-Export-Deleted`.
-        deleted_paths(&wt, &base, &pathspecs)?
+        deleted_paths(&wt, &base, &pathspecs, Some(&policy))?
     } else {
         Vec::new()
     };
@@ -396,6 +425,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
         // names and a line-based split would mangle names containing newlines).
         let list = git_args(
             &wt,
+            Some(&policy),
             &with_selection(
                 vec![
                     "-c".into(),
@@ -427,7 +457,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
             let mut archive = vec!["archive".into(), "--format=tar".into(), "HEAD".into()];
             archive.push("--".to_string());
             archive.extend(paths.into_iter().map(|p| format!(":(literal){p}")));
-            git_args(&wt, &archive, cap)?
+            git_args(&wt, Some(&policy), &archive, cap)?
         };
         if !deleted_paths.is_empty() {
             append_tar_manifest(&mut body, &deleted_paths);
@@ -436,6 +466,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
     } else {
         git_args(
             &wt,
+            Some(&policy),
             &with_selection(
                 vec![
                     "format-patch".into(),
@@ -484,9 +515,15 @@ pub const DELETED_MANIFEST: &str = ".agent-run-deleted";
 /// the OLD side of every `R`/`C` record (a rename's new path stays, its old
 /// path is what a tar of HEAD can no longer deliver). Deduplicated and sorted
 /// so the manifest is deterministic.
-fn deleted_paths(worktree: &Path, base: &str, pathspecs: &[String]) -> Result<Vec<String>> {
+fn deleted_paths(
+    worktree: &Path,
+    base: &str,
+    pathspecs: &[String],
+    policy: Option<&Path>,
+) -> Result<Vec<String>> {
     let out = git_args(
         worktree,
+        policy,
         &with_selection(
             vec![
                 "-c".into(),
@@ -702,14 +739,20 @@ mod tests {
         git_out(&repo, &["commit", "-qm", "base"]);
 
         // A limit past the output returns the full stdout, unchanged.
-        let full = git_args(&repo, &["rev-parse".into(), "HEAD".into()], Some(1024)).unwrap();
+        let full = git_args(
+            &repo,
+            None,
+            &["rev-parse".into(), "HEAD".into()],
+            Some(1024),
+        )
+        .unwrap();
         let sha = git_out(&repo, &["rev-parse", "HEAD"]);
         assert_eq!(full, sha);
 
         // A limit below the output: exactly limit + 1 bytes come back, the
         // child is killed and waited for, and its (killed or broken-pipe)
         // non-success status must NOT surface as a "git failed" error.
-        let cut = git_args(&repo, &["rev-parse".into(), "HEAD".into()], Some(5)).unwrap();
+        let cut = git_args(&repo, None, &["rev-parse".into(), "HEAD".into()], Some(5)).unwrap();
         assert_eq!(cut.len(), 6);
         assert_eq!(cut, &sha[..6]);
     }
@@ -828,13 +871,39 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(&state_root).unwrap();
+
+        // The job's sandbox policy (written at job start): the export's git
+        // commands run in the job's sandbox, with the worktree as the job's
+        // writable path.
+        let log_dir = crate::core::job::JobMetadata::log_dir(&state_root);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let policy = crate::sandbox::SandboxPolicy::for_job(
+            &meta.job_id,
+            &meta.worktree_path,
+            None,
+            None,
+            Some(vec![]),
+        );
+        crate::sandbox::SandboxPolicy::write_policy_file(
+            &policy,
+            &crate::core::git::job_policy_path(&state_root, &meta.job_id),
+        )
+        .unwrap();
+        // The export's git runs through the job sandbox: the harness is not
+        // the agent binary, so point the launcher at the built one.
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            crate::core::git::test_support::agent_binary_for_tests(),
+        );
 
         let out = run(
             &Config {
@@ -909,11 +978,11 @@ mod tests {
         git_out(repo, &["commit", "-qm", "delete and rename"]);
 
         // D entry (a.txt) plus the OLD side of the R entry (b.txt -> b2.txt).
-        let got = deleted_paths(repo, "HEAD~1", &[]).unwrap();
+        let got = deleted_paths(repo, "HEAD~1", &[], None).unwrap();
         assert_eq!(got, vec!["a.txt".to_string(), "b.txt".to_string()]);
 
         // Nothing deleted between two equal-ish states -> empty.
-        let none = deleted_paths(repo, "HEAD", &[]).unwrap();
+        let none = deleted_paths(repo, "HEAD", &[], None).unwrap();
         assert!(none.is_empty());
     }
 

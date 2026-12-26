@@ -2,7 +2,7 @@
 
 OpenCode plugins are TypeScript functions that extend Agent capabilities through 17+ hook points: custom tools, auth providers, message/tool interception, event handling, system prompt transformation, and more. kubeadp supports declaring plugins directly on the Agent spec.
 
-The controller creates a **plugin-init** init container that runs `npm install` to download plugins and their dependencies into a shared `/plugins` volume. OpenCode loads them via `file://` paths from `/plugins/node_modules/` — the executor container does not need npm installed.
+The controller creates a **plugin-init** init container that runs `npm install` to download plugins and their dependencies into a shared `/plugins` volume. OpenCode loads them via `file://` paths from `/plugins/node_modules/` — the agent container does not need npm installed.
 
 Plugins are semantically different from Skills and Contexts:
 - **Contexts** provide knowledge ("what the agent knows")
@@ -18,7 +18,10 @@ metadata:
   name: my-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   plugins:
     - name: "cc-safety-net"
     - name: "@nicholasgriffintn/opencode-plugin-otel"
@@ -68,7 +71,10 @@ metadata:
   name: slack-agent
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   plugins:
     - name: "@kubeadp/opencode-slack-plugin"
   credentials:
@@ -93,7 +99,7 @@ spec:
 
 1. The controller creates a **plugin-init** init container that runs `npm install` with all declared plugin packages
 2. Packages and their dependencies are installed into `/plugins/node_modules/` (an emptyDir volume)
-3. The executor container mounts `/plugins` as read-only — no npm needed at runtime
+3. The agent container mounts `/plugins` as read-only — no npm needed at runtime
 4. The controller merges `spec.plugins` into the OpenCode configuration's `plugin` array using `file:///plugins/node_modules/<package>` paths
 5. Plugins without options become string entries: `"file:///plugins/node_modules/<package>"`
 6. Plugins with options become tuple entries: `["file:///plugins/node_modules/<package>", { ...options }]`
@@ -101,7 +107,7 @@ spec:
 
 ## Plugins in Templates
 
-Plugins can be defined in AgentTemplates and inherited by Agents. Agent-level plugins replace template-level plugins (same merge strategy as contexts and skills):
+Plugins can be defined in AgentTemplates and inherited by Agents. The lists are combined, and the entry of the Agent wins on the same name:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -110,7 +116,6 @@ metadata:
   name: base-template
 spec:
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   plugins:
     - name: "@nicholasgriffintn/opencode-plugin-otel"
       options:

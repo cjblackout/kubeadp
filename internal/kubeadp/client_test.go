@@ -200,8 +200,12 @@ func TestJobsLifecycle(t *testing.T) {
 	}
 
 	// 7. Message
-	if err := c.Message(ctx, job.JobID, "hello job"); err != nil {
+	msgRes, err := c.Message(ctx, job.JobID, "hello job")
+	if err != nil {
 		t.Fatalf("Message() failed: %v", err)
+	}
+	if msgRes == nil || !msgRes.Delivered {
+		t.Fatalf("Message() returned unexpected result: %+v", msgRes)
 	}
 
 	// 8. Wait
@@ -510,7 +514,7 @@ func TestSystemAndAuthAndRemote(t *testing.T) {
 		t.Fatalf("AuthStart() failed: %v", err)
 	}
 	_ = startResp
-	startResp, err = c.AuthStart(ctx, kubeadp.AuthStartRequest{Provider: "openai", Method: "ChatGPT Pro/Plus (headless)"})
+	startResp, err = c.AuthStart(ctx, kubeadp.AuthStartRequest{Provider: "openai", Method: "chatgpt-headless"})
 	if err != nil {
 		t.Fatalf("AuthStart(provider/method) failed: %v", err)
 	}
@@ -520,21 +524,6 @@ func TestSystemAndAuthAndRemote(t *testing.T) {
 	}
 	if err := c.AuthCancel(ctx); err != nil {
 		t.Fatalf("AuthCancel() failed: %v", err)
-	}
-
-	// Remote Control
-	if err := c.RemoteControlEnable(ctx); err != nil {
-		t.Fatalf("RemoteControlEnable() failed: %v", err)
-	}
-	rcSt, err := c.RemoteControlStatus(ctx)
-	if err != nil {
-		t.Fatalf("RemoteControlStatus() failed: %v", err)
-	}
-	if !rcSt.Enabled {
-		t.Errorf("expected rc enabled")
-	}
-	if err := c.RemoteControlDisable(ctx); err != nil {
-		t.Fatalf("RemoteControlDisable() failed: %v", err)
 	}
 }
 
@@ -613,6 +602,45 @@ func TestUnknownJSONFieldsIgnored(t *testing.T) {
 	}
 }
 
+// A response above the 4 MiB body limit must be a clear error, not a silent truncation.
+func TestDoRawBodyLimit(t *testing.T) {
+	const limit = 4 << 20
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		size := limit
+		if r.URL.Path == "/big" {
+			size = limit + 1
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		buf := make([]byte, size)
+		for i := range buf {
+			buf[i] = 'a'
+		}
+		_, _ = w.Write(buf)
+	}))
+	defer srv.Close()
+	c, err := kubeadp.New(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status, body, err := c.DoRaw(context.Background(), "GET", "/exact", nil)
+	if err != nil {
+		t.Fatalf("body exactly at the limit must not error: %v", err)
+	}
+	if status != 200 || len(body) != limit {
+		t.Fatalf("status = %d, len(body) = %d, want 200 and %d", status, len(body), limit)
+	}
+
+	status, _, err = c.DoRaw(context.Background(), "GET", "/big", nil)
+	if err == nil {
+		t.Fatalf("expected an error for a body above the limit, got status %d", status)
+	}
+	if !strings.Contains(err.Error(), "limit") {
+		t.Errorf("error should name the body limit, got: %v", err)
+	}
+}
+
 // The agent reports a session's uptime as fractional seconds.
 func TestSessionDecodesFractionalUptime(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -679,5 +707,28 @@ func TestCatReturnsTheFileContentNotTheEnvelope(t *testing.T) {
 	}
 	if out != "x\n" {
 		t.Fatalf("Cat = %q, want the file content", out)
+	}
+}
+
+// A plain JSON DTO that carries its own fields alongside a member literally
+// named "data" is not a command envelope; its own fields must be preserved, not
+// blown away by the envelope code path.
+func TestFilesPreservesOwnFieldsWhenBodyAlsoHasDataMember(t *testing.T) {
+	const body = `{"entries":[{"name":"a.txt","type":"f","size":4,"mtime":"2026-11-29T22:13:44Z"},{"name":"sub","type":"d","size":0,"mtime":"2026-11-29T22:13:44Z"}],"data":{"path":"."}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c, err := kubeadp.New(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := c.Files(context.Background(), "j1", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].Name != "a.txt" || entries[1].Name != "sub" {
+		t.Fatalf("entries = %+v, want the body's own entries preserved", entries)
 	}
 }

@@ -10,10 +10,11 @@ kind: Agent
 metadata:
   name: rate-limited-agent
 spec:
+  teamRef: {name: platform}
+  projects: [{name: web-app}]
   profile: "Rate-limited agent for API-quota-constrained backends"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   maxConcurrentJobs: 3  # Only 3 Jobs can run at once
 ```
 
@@ -32,10 +33,11 @@ kind: Agent
 metadata:
   name: rate-limited-agent
 spec:
+  teamRef: {name: platform}
+  projects: [{name: web-app}]
   profile: "Rate-limited agent with sliding window quota"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   quota:
     maxJobStarts: 10     # Maximum 10 job starts
     windowSeconds: 3600   # Per hour (sliding window)
@@ -77,6 +79,8 @@ kind: Agent
 metadata:
   name: rate-limited-agent
 spec:
+  teamRef: {name: platform}
+  projects: [{name: web-app}]
   quota:
     maxJobStarts: 10
     windowSeconds: 3600
@@ -89,9 +93,9 @@ spec:
 | `Off` | No provider enforcement; usage is not acted on |
 | `Audit` | Jobs start; a would-be denial is recorded for later review |
 | `Warn` (default) | The Job is held (labelled) and will not start until it is overridden or re-applied |
-| `Strict` | The Job is denied and will not start |
+| `Strict` | The Job is refused at creation, or failed before it starts |
 
-Under `Warn` and `Strict`, a held or denied Job can be started regardless by overriding it: `POST /api/v1/namespaces/{ns}/jobs/{name}/quota-override` (or the **Start anyway** button in the dashboard), which records `kubeadp.io/quota-override` on the Job. This requires `update` on the `jobs/quota-override` subresource, which the `operator` and `admin` cluster roles have (the `viewer` and `web-user` roles do not).
+Under `Warn`, a held Job can be started anyway by overriding it: `POST /api/v1/namespaces/{ns}/jobs/{name}/quota-override` (or the **Start Anyway** button in the dashboard, which is only shown for a held Job the caller may override), which records `kubeadp.io/quota-override` on the Job. The override works in `Warn` mode only: the annotation has no effect under `Strict`, where a denied Job cannot be started. This requires `update` on the `jobs/quota-override` subresource, which the `operator` and `admin` cluster roles have (the `viewer` and `web-user` roles do not).
 
 ## Dashboard
 
@@ -104,7 +108,7 @@ The agent **Quota** tab and the agent detail header show provider quota usage:
 
 Related surfaces:
 
-- **Job detail** shows a banner when a Job is held (`kubeadp.io/quota-warning` label, with a **Start anyway** button) or denied (`QuotaDenied=True`); the Jobs list shows a small held/denied badge.
+- **Job detail** shows a banner when a Job is held (`kubeadp.io/quota-warning` label, with a **Start Anyway** button) or denied (`QuotaDenied=True`); the Jobs list shows a small held/denied badge.
 - **Create pages** (Job, CronJob, Session) show a warning before submit when the selected Agent's quota will deny, hold, or merely record the new Job.
 - **Agent list** cards show a compact can-use % chip when quota data is present.
 
@@ -126,7 +130,6 @@ spec:
       enforcement: Warn     # Off | Audit | Warn | Strict (Warn is the default)
       minRefreshInterval: 60s
       staleAfter: 6h
-      onStale: Allow        # Allow | Deny (Allow is the default)
       windows:
         fiveHour:
           minRemainingPercent: 10
@@ -162,9 +165,9 @@ the per-job/per-session token and cost accounting the worker already records.
 When at least one budget is set:
 
 - The operator passes the budget (and the rest of the provider configuration:
-  enforcement, windows, `accountKey`, `minRefreshInterval`, `staleAfter`,
-  `onStale`) to the worker through the rendered worker config (`[quota]`
-  section). Changing a budget changes the worker-config hash and rolls the
+  enforcement, windows, `accountKey`, `minRefreshInterval`, `staleAfter`) to
+  the worker through the rendered worker config (`[quota]` section). Changing a
+  budget changes the worker-config hash and rolls the
   Agent so the new budget takes effect.
 - The worker computes the engine's quota snapshot **from the ledger** (source
   `ledger`) and surfaces it as the `five_hour` / `weekly` window — used/
@@ -187,7 +190,7 @@ is informational only; use the per-window `costUSD` for an actual cost cap.
 | `Off` | No provider quota evaluation. |
 | `Audit` | Schedules and records quota evaluations (like the kubeadp-cli CLI). Nothing is held or failed; decisions are recorded. |
 | `Warn` (default) | A violating start is **held**: the Job CR is created with the label `kubeadp.io/quota-warning` and waits. |
-| `Strict` | A violating start **fails the Job at once** (reason `QuotaDenied`). |
+| `Strict` | A violating Job is **refused at creation**; one that was created already **fails before it starts** (condition `QuotaDenied`). |
 
 ### How Warn and the override work
 
@@ -198,17 +201,25 @@ is informational only; use the per-window `costUSD` for an actual cost cap.
 3. A human decides:
    - **Override** — patch the override annotation; the Job proceeds:
      ```bash
-     kubectl annotate job my-job kubeadp.io/quota-override="true"
+     kubectl annotate job.kubeadp.io my-job kubeadp.io/quota-override="true"
      ```
      (In the dashboard this is the override button, which calls the
      `jobs/quota-override` API — see [Security](../security.md).)
    - **Re-apply** — apply the Job again; the new generation is re-evaluated and starts if
      capacity has recovered.
-4. If nothing is done, the Job stays held; `kubectl get jobs -l kubeadp.io/quota-warning`
+
+   The override is a `Warn`-mode escape hatch: under `Strict` a denied Job is failed
+   and the annotation does not start it.
+4. If nothing is done, the Job stays held; `kubectl get jobs.kubeadp.io -l kubeadp.io/quota-warning`
    lists the held Jobs.
 
-In `Strict` mode there is no step 3: a violating start fails immediately with reason
-`QuotaDenied`.
+The provider quota is read again for held Jobs at most every 10 minutes per provider account
+(chart value `controller.quotaHeldRefreshInterval`); `status.quotaNextCheck` shows the next reading.
+
+In `Strict` mode there is no step 3. The admission webhook (`webhook.enabled`, on by default)
+refuses the Job with a message that names the window and its reset time, and no Job is created.
+Without the webhook, or when the quota runs out after the creation, the Job fails before it
+starts with the condition `QuotaDenied`.
 
 ### The calculation
 
@@ -239,8 +250,21 @@ were used to 95%, `can-use%` would be `min(5, 80) - 10 = -5` and the start would
 
 - The snapshot refreshes **before every start decision**, at most once per
   `minRefreshInterval`.
+- **A snapshot past its window reset is stale**: its usage values describe a
+  finished period. The worker API reports the snapshot time (`fetched_at`) and
+  marks such windows and snapshots `stale`; the operator mirrors them into
+  `status.quota` and `status.worker.quota` and never uses such a window for
+  pacing or admission; windows that are still running keep counting. A stale
+  or unreadable provider quota never starts a Job: `Warn` holds the Job and
+  starts it by itself when a refresh brings the current period and the quota
+  allows it, and `Strict` refuses the start; `Off` and `Audit` never block.
+  The dashboard and `quota show`
+  display such data with a `Stale` marker instead of presenting it as current.
 - **The dashboard never refreshes by itself**: the quota panel renders the last recorded
-  snapshot with its age (`staleAfter`/`onStale` decide when data counts as stale; `onStale`
-  defaults to `Allow` and can be set to `Deny` to refuse starts on a stale snapshot).
+  snapshot with its age (`staleAfter` decides when data counts as stale).
+
+> A stale or unreadable provider quota never starts a Job: `Warn` holds the Job
+> and starts it by itself when a refresh brings the current period and the quota
+> allows it, and `Strict` refuses the start.
 - Defence in depth: beyond the operator decision, the worker API independently refuses
   starts with HTTP 429 `provider_quota_denied` when provider quota is exhausted.

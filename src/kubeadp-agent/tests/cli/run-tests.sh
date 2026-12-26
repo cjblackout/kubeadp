@@ -31,6 +31,21 @@ PORT="${PORT:-18002}"
 ONLY="${ONLY:-}"
 FAILURES=0
 TESTS_RUN=0
+PASSED=0
+SKIPPED=0
+
+# Black-box cases that need a real sandbox (user namespaces) run only on
+# GitHub; the workflow sets SUITE_RUN_SANDBOX=1 there so the skip list
+# stays empty. On hydra the shared default list applies so those cases are
+# skipped. Treat an unset or empty variable as 'hydra' so a set-but-empty
+# environment cannot accidentally run the sandbox cases. See run_test().
+# These are named SUITE_* (not KUBEADP_*) so the sanitise loop below, which
+# unsets every KUBEADP_* variable, cannot wipe them.
+if [ -z "${SUITE_SKIP_CASES:-}" ] && [ "${SUITE_RUN_SANDBOX:-0}" != "1" ]; then
+  # shellcheck disable=SC1091
+  . "$SCRIPT_DIR/../blackbox-sandbox.sh"
+  SUITE_SKIP_CASES="$BLACKBOX_SANDBOX_DEFAULT"
+fi
 
 die() {
   echo "FATAL: $*" >&2
@@ -56,7 +71,6 @@ if [ -n "${AGENT_RUN_REMOTE:-}" ]; then
 fi
 unset AGENT_RUN_REMOTE
 unset GH_TOKEN GITHUB_TOKEN
-unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
 unset AGENT_RUN_HINDSIGHT AGENT_RUN_HINDSIGHT_ENABLED AGENT_RUN_HINDSIGHT_AUTO_RECALL AGENT_RUN_HINDSIGHT_AUTO_RETAIN
 unset AGENT_RUN_HINDSIGHT_BANK AGENT_RUN_HINDSIGHT_URL AGENT_RUN_HINDSIGHT_API_KEY
 unset AGENT_RUN_HTTP_PROXY AGENT_RUN_HTTPS_PROXY AGENT_RUN_NO_PROXY
@@ -71,9 +85,12 @@ JOBSET_ROOT_KEY_DIR="$(mktemp -d)"
 head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > "${JOBSET_ROOT_KEY_DIR}/jobset-root-key"
 chmod 0400 "${JOBSET_ROOT_KEY_DIR}/jobset-root-key"
 export KUBEADP_JOBSET_ROOT_KEY_FILE="${JOBSET_ROOT_KEY_DIR}/jobset-root-key"
+# The memory bank of a project comes from the map that the operator writes.
+export KUBEADP_PROJECT_BANKS_FILE="${JOBSET_ROOT_KEY_DIR}/project-banks.json"
+printf '{"proj": "proj"}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
 
 # --- tool dependencies -------------------------------------------------------
-for tool in git curl pkill; do
+for tool in git python3 pkill; do
   command -v "$tool" >/dev/null 2>&1 || die "required tool '$tool' not found in PATH"
 done
 if [ -z "${BIN_DIR:-}" ]; then
@@ -111,35 +128,17 @@ KUBEADP_AGENT="$BIN_DIR/kubeadp-agent"
 # --- temp world ---------------------------------------------------------------
 TMPROOT=$(mktemp -d 2>/dev/null) || die "mktemp -d failed"
 if [ "$CLI_BIN" = "kubeadp-cli" ]; then
-  cat > "$TMPROOT/kubeadp-cli-wrapper" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-BIN="$BIN_DIR/kubeadp-cli"
-PRE=()
-while [ \$# -gt 0 ]; do
-  case "\$1" in
-    --remote) PRE+=("\$1" "\$2"); shift 2 ;;
-    --remote=*|--json) PRE+=("\$1"); shift ;;
-    --version|-V|--help|-h) exec "\$BIN" "\${PRE[@]}" "\$@" ;;
-    *) break ;;
-  esac
-done
-[ \$# -gt 0 ] || exec "\$BIN" "\${PRE[@]}"
-VERB="\$1"; shift
-case "\$VERB" in
-  quota) exec "\$BIN" "\${PRE[@]}" quota show "\$@" ;;
-  init|projects|info|models|repair|gc|auth|remote-control|jobset)
-    exec "\$BIN" "\${PRE[@]}" worker "\$VERB" "\$@" ;;
-  *)
-    exec "\$BIN" "\${PRE[@]}" job "\$VERB" "\$@" ;;
-esac
-EOF
-  chmod +x "$TMPROOT/kubeadp-cli-wrapper"
-  AGENT_RUN="$TMPROOT/kubeadp-cli-wrapper"
+  # kubeadp-cli now talks to the kubeadp server only; the black-box suite tests
+  # the worker daemon API directly via the Python worker helper.
+  AGENT_RUN="$SCRIPT_DIR/worker_cli.py"
 fi
 STATE_ROOT="$TMPROOT/state"
 WORKSPACE="$TMPROOT/workspace"
 FAKE_HOME="$TMPROOT/home"
+# The fake engines log here. Every run has a home of its own, so the logs lie in
+# one of the few folders of the agent home that all runs write (a cache).
+FAKE_LOGS="$FAKE_HOME/.cache/pip"
+mkdir -p "$FAKE_LOGS"
 SERVER_LOG="$TMPROOT/server.log"
 CUR_SERVER_LOG="$SERVER_LOG"
 RESULTS="$TMPROOT/results.tsv"
@@ -203,13 +202,13 @@ start_server() {
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
       AGENT_RUN_HINDSIGHT_ENABLED=false \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
       KUBEADP_SANDBOX_ENV_ALLOW="KUBEADP_ARGV_LOG,KUBEADP_CONVMAP_LOG,KUBEADP_STDIN_LOG" \
-      KUBEADP_STDIN_LOG="$FAKE_HOME/stdin.log" \
+      KUBEADP_STDIN_LOG="$FAKE_LOGS/stdin.log" \
       "$KUBEADP_AGENT" >"$logname" 2>&1
   ) &
   SERVER_PID=$!
@@ -243,7 +242,7 @@ stop_server() {
 wait_for_server() {
   local i logname="${1:-$CUR_SERVER_LOG}"
   for i in $(seq 1 40); do
-    if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then
+    if python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __healthz >/dev/null 2>&1; then
       return 0
     fi
     sleep 0.5
@@ -303,6 +302,8 @@ dump_job_diagnostics() {
     else
       ar log "$id" 2>&1 | tail -n 60 || true
     fi
+    echo "--- server log lines of $id ---"
+    grep -F "$id" "$CUR_SERVER_LOG" 2>/dev/null | tail -n 20 || true
     echo "=== end wait_state diagnostic ($id) ==="
   } >&2
 }
@@ -334,6 +335,7 @@ rec() {
   local id="$1" result="$2" msg="${3:-}"
   printf '%s\t%s\t%s\n' "$id" "$result" "$msg" >> "$RESULTS"
   if [ "$result" = "PASS" ]; then
+    PASSED=$((PASSED + 1))
     echo "PASS $id -- $msg"
   else
     echo "FAIL $id -- $msg" >&2
@@ -363,9 +365,20 @@ run_test() {
       *) return 0 ;;
     esac
   fi
+  if [ -n "${SUITE_SKIP_CASES:-}" ]; then
+    case " $SUITE_SKIP_CASES " in
+      *" $id "*) echo "--- $id: $fn (skipped: needs a real sandbox)"; SKIPPED=$((SKIPPED + 1)); return 0 ;;
+      *) ;;
+    esac
+  fi
   echo "--- $id: $fn"
   TESTS_RUN=$((TESTS_RUN + 1))
+  local before=$((PASSED + FAILURES))
   "$fn"
+  # A case that is missing or returns early must not count as passed.
+  if [ $((PASSED + FAILURES)) -eq "$before" ]; then
+    rec "$id" FAIL "the case recorded no result"
+  fi
 }
 
 # --- tests -------------------------------------------------------------------------
@@ -378,21 +391,39 @@ t_t01() {
     return
   fi
   if [ "$CLI_BIN" = "kubeadp-cli" ]; then
-    # kubeadp-cli: one help invocation per (group, verb).
-    local subs=( init start status log tail diff list clean kill retry repair gc wait result review commit discard export interrupt pause message fork compact revert todo )
-    for sub in "${subs[@]}"; do
-      case "$sub" in
-        init|repair|gc) group=worker ;;
-        *) group=job ;;
-      esac
-      out=$("$BIN_DIR/kubeadp-cli" "$group" "$sub" --help 2>&1)
+    # kubeadp-cli: verify --help exits 0 for every command in the present
+    # cluster-plane tree (each top-level command and its subcommands).
+    local -A top_subs=()
+    top_subs[get]=""
+    top_subs[describe]=""
+    top_subs[list]=""
+    top_subs[config]="context view"
+    top_subs[auth]="login status token whoami logout"
+    top_subs[agent]="suspend resume quota quota-refresh info models projects gc init repair auth auth-cancel attach"
+    top_subs[cronjob]="trigger suspend resume"
+    top_subs[session]="ls get apply delete start stop restart logs message attach share unshare"
+    top_subs[team]="ls describe"
+    top_subs[template]="get describe"
+    top_subs[a2a]="directory policies audit"
+    top_subs[job]="start list get logs watch wait diff result files cat export commit discard clean review message retry interrupt pause fork compact revert todo"
+    local top sub
+    for top in "${!top_subs[@]}"; do
+      out=$("$BIN_DIR/kubeadp-cli" "$top" --help 2>&1)
       rc=$?
       if [ $rc -ne 0 ]; then
-        rec T01 FAIL "help $group $sub exited $rc: $out"
+        rec T01 FAIL "help $top exited $rc: $out"
         return
       fi
+      for sub in ${top_subs[$top]}; do
+        out=$("$BIN_DIR/kubeadp-cli" "$top" "$sub" --help 2>&1)
+        rc=$?
+        if [ $rc -ne 0 ]; then
+          rec T01 FAIL "help $top $sub exited $rc: $out"
+          return
+        fi
+      done
     done
-    rec T01 PASS "version works; help exit 0 for all ${#subs[@]} subcommands"
+    rec T01 PASS "version works; help exit 0 for every present top-level and subcommand"
     return
   fi
   local subs=( init start status log tail diff list clean kill retry repair gc wait result review commit discard export auth cancel interrupt pause message fork compact revert todo )
@@ -713,7 +744,7 @@ t_t08() {
   r1=$(ar retry "$id" 2>&1)
   rc=$?
   case "$r1" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T08 FAIL "retry did not launch (rc $rc): $r1"; return ;;
   esac
   st=$(wait_state "$id" failed 60) || {
@@ -1423,8 +1454,8 @@ t_t20() {
   o1=$(cat "$r1f" 2>/dev/null)
   o2=$(cat "$r2f" 2>/dev/null)
   launched=0
-  case "$o1" in *"retry launched in background"*) launched=$((launched + 1));; esac
-  case "$o2" in *"retry launched in background"*) launched=$((launched + 1));; esac
+  case "$o1" in *"retry launched in background"*|*"then the retry starts"*) launched=$((launched + 1));; esac
+  case "$o2" in *"retry launched in background"*|*"then the retry starts"*) launched=$((launched + 1));; esac
   if [ "$launched" -ne 1 ]; then
     cleanup_job "$id"
     rec T20 FAIL "expected exactly one retry to launch, got $launched (o1: $o1 | o2: $o2)"
@@ -1438,7 +1469,7 @@ t_t20() {
   # The loser must report a refusal: either the atomic-claim rejection or the
   # "job already running" gate (whichever it hit first). Both prove no second
   # attempt was started.
-  if printf '%s' "$o1" | grep -q "retry launched in background"; then
+  if printf '%s' "$o1" | grep -qE "retry launched in background|then the retry starts"; then
     loser=$rc2
     loser_out="$o2"
   else
@@ -1451,7 +1482,7 @@ t_t20() {
     return
   fi
   case "$loser_out" in
-    *"another retry already claimed"*|*"currently running"*) ;;
+    *"another retry already claimed"*|*"currently running"*|*"already being written by"*) ;;
     *) cleanup_job "$id"; rec T20 FAIL "the losing retry did not report a duplicate/run refusal: $loser_out"; return ;;
   esac
   # The banner is written to the log BEFORE the atomic claim, so the racy
@@ -1502,7 +1533,8 @@ t_t21() {
   fi
   local before after out rc list_before bigid
   before=$(find "$WORKSPACE/.agent-jobs/proj" -maxdepth 1 -mindepth 1 2>/dev/null | wc -l)
-  list_before=$(ar list 2>/dev/null)
+  # Only the ids: age and activity of the listed jobs move on by themselves.
+  list_before=$(ar list 2>/dev/null | awk '{print $1}')
   out=$(ar start proj "@$big" 2>&1)
   rc=$?
   if [ $rc -eq 0 ]; then
@@ -1520,7 +1552,7 @@ t_t21() {
     rec T21 FAIL "a worktree dir was left behind by the refused start ($before -> $after)"
     return
   fi
-  out=$(ar list 2>/dev/null)
+  out=$(ar list 2>/dev/null | awk '{print $1}')
   if [ "$out" != "$list_before" ]; then
     rec T21 FAIL "refused start changed the job list (new row?): $out"
     return
@@ -1715,8 +1747,8 @@ t_t28() {
   fi
   # The model list must really come from the server's antigravity (fake-antigravity): the
   # invocation of the models subcommand must have been logged by the fake.
-  if [ -f "$FAKE_HOME/argv.log" ] && ! tail -n 1 "$FAKE_HOME/argv.log" | grep -q "models"; then
-    rec T28 FAIL "fake-antigravity argv log shows no recent 'models' invocation (list not served by the server's antigravity): $(tail -n 1 "$FAKE_HOME/argv.log")"
+  if [ -f "$FAKE_LOGS/argv.log" ] && ! tail -n 1 "$FAKE_LOGS/argv.log" | grep -q "models"; then
+    rec T28 FAIL "fake-antigravity argv log shows no recent 'models' invocation (list not served by the server's antigravity): $(tail -n 1 "$FAKE_LOGS/argv.log")"
     return
   fi
   rec T28 PASS "models lists all three fake antigravity models with their labels (LABEL table, served by the server's antigravity)"
@@ -2126,7 +2158,7 @@ t_t36() {
   wait_state "$id" done 60 >/dev/null || { cleanup_job "$id"; rec T36 FAIL "job did not reach done"; return; }
   local tag out rc st
   tag="T36-FOLLOWUP-$(date +%s%N | tail -c 7)"
-  : > "$FAKE_HOME/argv.log"
+  : > "$FAKE_LOGS/argv.log"
   out=$(ar retry "$id" --prompt "please apply $tag now" 2>&1)
   rc=$?
   if [ $rc -ne 0 ]; then
@@ -2135,7 +2167,7 @@ t_t36() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T36 FAIL "retry did not launch (rc $rc): $out"; return ;;
   esac
   st=$(wait_state "$id" done 60) || {
@@ -2148,8 +2180,8 @@ t_t36() {
   # argv log line for the retry is prompt-free but resumes the conversation.
   local argv wt argvf stdinf stdin_line i
   wt="$WORKSPACE/.agent-jobs/proj/$id"
-  argvf="$wt/.fake-argv"
-  stdinf="$FAKE_HOME/stdin.log"
+  argvf="$FAKE_LOGS/argv.log.job-$id"
+  stdinf="$FAKE_LOGS/stdin.log"
   for i in $(seq 1 20); do
     [ -s "$stdinf" ] && break
     sleep 0.5
@@ -2236,7 +2268,7 @@ t_t37() {
   r1=$(ar retry "$id" --prompt "t37 follow-up turn" 2>&1)
   rc=$?
   case "$r1" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T37 FAIL "retry --prompt with the recovered id did not launch (rc $rc): $r1"; return ;;
   esac
   case "$r1" in
@@ -2250,21 +2282,21 @@ t_t37() {
   }
   # The follow-up prompt travels over stdin (framed); the argv log carries
   # only the flags, including the recovered --conversation <id>.
-  stdin_line=$(grep -F "t37 follow-up turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  stdin_line=$(grep -F "t37 follow-up turn" "$FAKE_LOGS/stdin.log" 2>/dev/null | tail -n 1)
   if [ -z "$stdin_line" ]; then
     cleanup_job "$id"
-    rec T37 FAIL "the follow-up prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
+    rec T37 FAIL "the follow-up prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_LOGS/stdin.log" 2>/dev/null))"
     return
   fi
-  if grep -F "t37 follow-up turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+  if grep -F "t37 follow-up turn" "$FAKE_LOGS/argv.log" 2>/dev/null | grep -q .; then
     cleanup_job "$id"
-    rec T37 FAIL "the follow-up prompt leaked onto antigravity's argv: $(grep -F "t37 follow-up turn" "$FAKE_HOME/argv.log")"
+    rec T37 FAIL "the follow-up prompt leaked onto antigravity's argv: $(grep -F "t37 follow-up turn" "$FAKE_LOGS/argv.log")"
     return
   fi
-  convline=$(grep -F -- "--conversation	$conv" "$FAKE_HOME/argv.log" | tail -n 1)
+  convline=$(grep -F -- "--conversation	$conv" "$FAKE_LOGS/argv.log" | tail -n 1)
   if [ -z "$convline" ]; then
     cleanup_job "$id"
-    rec T37 FAIL "retried argv carries no '--conversation <recovered id>' (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T37 FAIL "retried argv carries no '--conversation <recovered id>' (argv log tail: $(tail -n 3 "$FAKE_LOGS/argv.log"))"
     return
   fi
   cleanup_job "$id"
@@ -2307,13 +2339,13 @@ t_t38() {
     return
   fi
   local sl
-  sl=$(grep -c "agent-run: graceful shutdown: sent SIGTERM to job '$id'" "$CUR_SERVER_LOG" 2>/dev/null || true)
+  sl=$(grep -F 'graceful shutdown: sent SIGTERM to job"' "$CUR_SERVER_LOG" 2>/dev/null | grep -cF "\"$id\"" || true)
   if [ "$sl" != "1" ]; then
     rec T38 FAIL "server log does not show one graceful-shutdown SIGTERM for the job (count: $sl, log: $CUR_SERVER_LOG)"
     return
   fi
-  # Bring the server back up on the SAME state root; the job must be terminal
-  # and knowable. (run_test_stops_server also guarantees this on every early
+  # Bring the server back up on the SAME state root; it must continue the job
+  # it cut off itself. (run_test_stops_server also guarantees this on every early
   # exit path above, so a failure here cannot cascade.)
   ensure_server_up
   local out
@@ -2326,7 +2358,7 @@ t_t38() {
   fi
   st=$(printf '%s\n' "$out" | sed -nE 's/^Status:[[:space:]]*//p' | head -n 1)
   case "$st" in
-    killed|self-terminated|failed) ;;
+    running) ;;
     *) cleanup_job "$id"; rec T38 FAIL "status after graceful shutdown unexpected: '$st' (output: $out)"; return ;;
   esac
   # The interrupted JSON line with the conversation id (empty here: fake antigravity
@@ -2335,10 +2367,10 @@ t_t38() {
   log=$(ar log "$id" 2>&1)
   case "$log" in
     *"error: interrupted"*) ;;
-    *) cleanup_job "$id"; rec T38 FAIL "job log lacks the SIGTERM interrupt line: $(tail -n 5 "$log")"; return ;;
+    *) cleanup_job "$id"; rec T38 FAIL "job log lacks the SIGTERM interrupt line: $(tail -n 5 <<<"$log")"; return ;;
   esac
   cleanup_job "$id"
-  rec T38 PASS "SIGTERM on the server drained the FAKE_HANG job: no fake-antigravity left, server log shows the SIGTERM, job ended '$st' with the interrupt line in its log, restarted server answers status (job $id)"
+  rec T38 PASS "SIGTERM on the server drained the FAKE_HANG job: no fake-antigravity left, server log shows the SIGTERM, the interrupt line is in its log, the restarted server continued it (job $id)"
 }
 
 t_t39() {
@@ -2428,9 +2460,9 @@ t_t41() {
 # db created while that prompt was running embeds the marker)
 convmap_id_for() {
   local marker="$1" i line id
-  [ -f "$FAKE_HOME/convmap.log" ] || return 0
+  [ -f "$FAKE_LOGS/convmap.log" ] || return 0
   for i in $(seq 1 60); do
-    line=$(grep -F -- "$marker" "$FAKE_HOME/convmap.log" 2>/dev/null | head -n 1)
+    line=$(grep -F -- "$marker" "$FAKE_LOGS/convmap.log" 2>/dev/null | head -n 1)
     [ -n "$line" ] && break
     sleep 0.5
   done
@@ -2531,21 +2563,21 @@ t_t42() {
     return
   fi
   wait_state "$a_id" terminal 60 >/dev/null
-  stdin_line=$(grep -F -- "t42 resume turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  stdin_line=$(grep -F -- "t42 resume turn" "$FAKE_LOGS/stdin.log" 2>/dev/null | tail -n 1)
   if [ -z "$stdin_line" ]; then
     cleanup_job "$a_id"; cleanup_job "$b_id"
-    rec T42 FAIL "the resume prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
+    rec T42 FAIL "the resume prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_LOGS/stdin.log" 2>/dev/null))"
     return
   fi
-  if grep -F -- "t42 resume turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+  if grep -F -- "t42 resume turn" "$FAKE_LOGS/argv.log" 2>/dev/null | grep -q .; then
     cleanup_job "$a_id"; cleanup_job "$b_id"
-    rec T42 FAIL "the resume prompt leaked onto antigravity's argv: $(grep -F -- "t42 resume turn" "$FAKE_HOME/argv.log")"
+    rec T42 FAIL "the resume prompt leaked onto antigravity's argv: $(grep -F -- "t42 resume turn" "$FAKE_LOGS/argv.log")"
     return
   fi
-  argv=$(grep -F -- "--conversation	$a_conv" "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
+  argv=$(grep -F -- "--conversation	$a_conv" "$FAKE_LOGS/argv.log" 2>/dev/null | tail -n 1)
   if [ -z "$argv" ]; then
     cleanup_job "$a_id"; cleanup_job "$b_id"
-    rec T42 FAIL "resume argv carries no --conversation <recovered id '$a_conv'> (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T42 FAIL "resume argv carries no --conversation <recovered id '$a_conv'> (argv log tail: $(tail -n 3 "$FAKE_LOGS/argv.log"))"
     return
   fi
   cleanup_job "$a_id"
@@ -2601,25 +2633,25 @@ t_t43() {
   r1=$(ar retry "$id" --prompt "t43 resume turn" 2>&1)
   rc=$?
   case "$r1" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T43 FAIL "retry --prompt did not launch (rc $rc): $r1"; return ;;
   esac
   wait_state "$id" terminal 60 >/dev/null
-  stdin_line=$(grep -F -- "t43 resume turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  stdin_line=$(grep -F -- "t43 resume turn" "$FAKE_LOGS/stdin.log" 2>/dev/null | tail -n 1)
   if [ -z "$stdin_line" ]; then
     cleanup_job "$id"
-    rec T43 FAIL "the resume prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
+    rec T43 FAIL "the resume prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_LOGS/stdin.log" 2>/dev/null))"
     return
   fi
-  if grep -F -- "t43 resume turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+  if grep -F -- "t43 resume turn" "$FAKE_LOGS/argv.log" 2>/dev/null | grep -q .; then
     cleanup_job "$id"
-    rec T43 FAIL "the resume prompt leaked onto antigravity's argv: $(grep -F -- "t43 resume turn" "$FAKE_HOME/argv.log")"
+    rec T43 FAIL "the resume prompt leaked onto antigravity's argv: $(grep -F -- "t43 resume turn" "$FAKE_LOGS/argv.log")"
     return
   fi
-  argv=$(grep -F -- "--conversation	$conv" "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
+  argv=$(grep -F -- "--conversation	$conv" "$FAKE_LOGS/argv.log" 2>/dev/null | tail -n 1)
   if [ -z "$argv" ]; then
     cleanup_job "$id"
-    rec T43 FAIL "resume argv carries no --conversation <recovered id '$conv'> (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T43 FAIL "resume argv carries no --conversation <recovered id '$conv'> (argv log tail: $(tail -n 3 "$FAKE_LOGS/argv.log"))"
     return
   fi
   # ...and the row still reports the same id afterwards.
@@ -2742,10 +2774,10 @@ t_t44() {
       AGENT_RUN_HINDSIGHT_ENABLED=true \
       AGENT_RUN_HINDSIGHT_AUTO_RECALL=true \
       AGENT_RUN_HINDSIGHT_AUTO_RETAIN=true \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
        "$KUBEADP_AGENT" >"$TMPROOT/server-hindsight-on.log" 2>&1
   ) &
@@ -2794,40 +2826,49 @@ t_t44() {
 }
 
 t_t45() {
-  # (a) Default bank is the project name
-  start_job "t45 default bank probe"
+  # (a) The bank is the one of the project, also when it differs from the project name.
+  local id bank
+  printf '{"proj": "special-bank-42"}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
+  start_job "t45 project bank probe"
+  printf '{}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
   if [ "$START_RC" -ne 0 ]; then
+    printf '{"proj": "proj"}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
     rec T45 FAIL "start failed (rc $START_RC): $START_OUT"
-    return
-  fi
-  local id="$START_JOB_ID"
-  wait_state "$id" terminal 30 >/dev/null
-  local bank
-  bank=$(db_field "$id" "hindsight_bank")
-  if [ "$bank" != "proj" ]; then
-    cleanup_job "$id"
-    rec T45 FAIL "default bank expected 'proj', got '$bank'"
-    return
-  fi
-  cleanup_job "$id"
-
-  # (b) Override bank via --hindsight-bank
-  start_job "t45 custom bank probe" --hindsight-bank "special-bank-42"
-  if [ "$START_RC" -ne 0 ]; then
-    rec T45 FAIL "start with --hindsight-bank failed (rc $START_RC): $START_OUT"
     return
   fi
   id="$START_JOB_ID"
   wait_state "$id" terminal 30 >/dev/null
   bank=$(db_field "$id" "hindsight_bank")
+  cleanup_job "$id"
   if [ "$bank" != "special-bank-42" ]; then
-    cleanup_job "$id"
-    rec T45 FAIL "overridden bank expected 'special-bank-42', got '$bank'"
+    printf '{"proj": "proj"}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
+    rec T45 FAIL "expected the bank of the project 'special-bank-42', got '$bank'"
     return
   fi
-  cleanup_job "$id"
 
-  rec T45 PASS "hindsight bank defaults to project name and respects --hindsight-bank override"
+  # (b) No bank is known for the project: none is guessed from its name.
+  start_job "t45 unknown bank probe"
+  printf '{"proj": "proj"}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
+  if [ "$START_RC" -ne 0 ]; then
+    rec T45 FAIL "start without a known bank failed (rc $START_RC): $START_OUT"
+    return
+  fi
+  id="$START_JOB_ID"
+  wait_state "$id" terminal 30 >/dev/null
+  bank=$(db_field "$id" "hindsight_bank")
+  cleanup_job "$id"
+  case "$bank" in
+    ""|None|NULL|null) ;;
+    *) rec T45 FAIL "no bank expected for an unknown project, got '$bank'"; return ;;
+  esac
+
+  # (c) The former override is gone.
+  if ar start proj "t45 override probe" --hindsight-bank other >/dev/null 2>&1; then
+    rec T45 FAIL "--hindsight-bank is still accepted"
+    return
+  fi
+
+  rec T45 PASS "the memory bank is the bank of the project; an unknown bank is not guessed; no override"
 }
 
 t_t46() {
@@ -2989,7 +3030,7 @@ t_t47() {
 t_t48() {
   local body rc msg dmsg
   # (a) unknown job -> 404 with code job_not_found in the body
-  body=$(curl -s "http://127.0.0.1:$PORT/api/v1/jobs/badbad01")
+  body=$(python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __get /api/v1/jobs/badbad01)
   rc=$?
   msg=$(printf '%s' "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("code",""))' 2>/dev/null)
   if [ $rc -ne 0 ] || [ "$msg" != "job_not_found" ]; then
@@ -3012,7 +3053,7 @@ t_t48() {
   # The route is POST /api/v1/jobs/{job_id}/discard (no /jobs/discard); the
   # unknown job id "whatever" is fine -- the command rejects the empty
   # `paths` selection BEFORE any job lookup.
-  body=$(curl -s -X POST "http://127.0.0.1:$PORT/api/v1/jobs/whatever/discard" -H 'Content-Type: application/json' -d '{"job_id":"whatever","paths":[]}')
+  body=$(python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __post /api/v1/jobs/whatever/discard '{"job_id":"whatever","paths":[]}')
   msg=$(printf '%s' "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("code",""))' 2>/dev/null)
   if [ "$msg" != "discard_no_paths" ]; then
     rec T48 FAIL "POST /jobs/whatever/discard with no paths: code=[$msg] body=$body"
@@ -3220,7 +3261,7 @@ t_t51() {
   fi
   # (d) an unknown status is an error naming the valid ones
   out=$(ar list --status bogus 2>&1); rc=$?
-  if [ $rc -eq 0 ] || ! printf '%s' "$out" | grep -q "running, done, failed, self-terminated, killed, incomplete, quota-exhausted"; then
+  if [ $rc -eq 0 ] || ! printf '%s' "$out" | grep -q "running, paused, done, failed, self-terminated, killed, incomplete, quota-exhausted"; then
     ar kill "$hang_id" >/dev/null 2>&1 || true; wait_state "$hang_id" killed 45 >/dev/null || true
     cleanup_job "$hang_id"; cleanup_job "$done_id"
     rec T51 FAIL "list --status bogus (rc $rc): $out"
@@ -3859,189 +3900,6 @@ t_t133() {
   rec T133 PASS "without a limit the running job is not killed by the server; explicit kill still works"
 }
 
-# T160: remote-control enable is refused without AGENT_RUN_REMOTE_CONTROL; status is allowed
-t_t160() {
-  local out rc
-  out=$(ar remote-control enable 2>&1)
-  rc=$?
-  if [ "$rc" -ne 1 ]; then
-    rec T160 FAIL "enable without AGENT_RUN_REMOTE_CONTROL exited $rc, expected 1 (output: $out)"
-    return
-  fi
-  if ! printf '%s\n' "$out" | grep -iq "AGENT_RUN_REMOTE_CONTROL"; then
-    rec T160 FAIL "enable refusal message does not mention AGENT_RUN_REMOTE_CONTROL: $out"
-    return
-  fi
-
-  out=$(ar --json remote-control enable 2>&1)
-  rc=$?
-  if [ "$rc" -ne 1 ]; then
-    rec T160 FAIL "json enable without AGENT_RUN_REMOTE_CONTROL exited $rc, expected 1"
-    return
-  fi
-  if ! printf '%s\n' "$out" | grep -q '"code":\s*"remote_control_disabled"'; then
-    rec T160 FAIL "json enable refusal missing code remote_control_disabled: $out"
-    return
-  fi
-
-  out=$(ar remote-control status 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    rec T160 FAIL "status exited $rc, expected 0: $out"
-    return
-  fi
-  if ! printf '%s\n' "$out" | grep -iq "inactive"; then
-    rec T160 FAIL "initial status is not inactive: $out"
-    return
-  fi
-
-  rec T160 PASS "remote-control enable refused without AGENT_RUN_REMOTE_CONTROL, status allowed"
-}
-
-# T161: remote-control enable, status (instance_name==hostname), idempotent enable/disable, --json
-t_t161() {
-  local out rc host json_out
-  host=$(hostname)
-
-  stop_server
-  export AGENT_RUN_REMOTE_CONTROL=1
-  local rc_log="$TMPROOT/server-rc.log"
-  start_server "$rc_log"
-  wait_for_server "$rc_log"
-
-  # 1. Enable then status shows active and instance_name equal to hostname
-  out=$(ar remote-control enable 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "enable exited $rc: $out"
-    return
-  fi
-  if ! printf '%s\n' "$out" | grep -iq "active"; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "enable output does not indicate active: $out"
-    return
-  fi
-
-  out=$(ar remote-control status 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "status exited $rc: $out"
-    return
-  fi
-  if ! printf '%s\n' "$out" | grep -iq "active"; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "status output does not indicate active: $out"
-    return
-  fi
-  if ! printf '%s\n' "$out" | grep -q "$host"; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "status output does not contain hostname $host: $out"
-    return
-  fi
-
-  # Check --json shape for status when active
-  json_out=$(ar --json remote-control status 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "json status exited $rc: $json_out"
-    return
-  fi
-  if ! printf '%s\n' "$json_out" | grep -q '"active":\s*true'; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "json status active is not true: $json_out"
-    return
-  fi
-  if ! printf '%s\n' "$json_out" | grep -q "\"instance_name\":\s*\"$host\""; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "json status instance_name is not $host: $json_out"
-    return
-  fi
-  if ! printf '%s\n' "$json_out" | grep -q '"pid":'; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "json status missing pid: $json_out"
-    return
-  fi
-
-  # 2. Enable twice is idempotent
-  out=$(ar remote-control enable 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "second enable exited $rc: $out"
-    return
-  fi
-  if ! printf '%s\n' "$out" | grep -iq "active"; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "second enable output does not indicate active: $out"
-    return
-  fi
-
-  # 3. Disable then status inactive
-  out=$(ar remote-control disable 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "disable exited $rc: $out"
-    return
-  fi
-  if ! printf '%s\n' "$out" | grep -iq "inactive"; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "disable output does not indicate inactive: $out"
-    return
-  fi
-
-  out=$(ar remote-control status 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "status after disable exited $rc: $out"
-    return
-  fi
-  if ! printf '%s\n' "$out" | grep -iq "inactive"; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "status after disable does not indicate inactive: $out"
-    return
-  fi
-
-  # 4. Disable twice is idempotent
-  out=$(ar remote-control disable 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "second disable exited $rc: $out"
-    return
-  fi
-  if ! printf '%s\n' "$out" | grep -iq "inactive"; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "second disable output does not indicate inactive: $out"
-    return
-  fi
-
-  # Check --json shape for status when inactive
-  json_out=$(ar --json remote-control status 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "json status after disable exited $rc: $json_out"
-    return
-  fi
-  if ! printf '%s\n' "$json_out" | grep -q '"active":\s*false'; then
-    unset AGENT_RUN_REMOTE_CONTROL
-    rec T161 FAIL "json status active is not false after disable: $json_out"
-    return
-  fi
-
-  stop_server
-  unset AGENT_RUN_REMOTE_CONTROL
-  start_server
-  wait_for_server
-
-  rec T161 PASS "remote-control enable, status (instance_name==hostname), idempotent enable/disable, and json shape pass"
-}
-
 # T166: --hindsight-query replaces the prompt as the recall query end to end.
 t_t166() {
   # (a) --hindsight off + --hindsight-query is a typed, client-visible error.
@@ -4089,20 +3947,47 @@ t_t166() {
   #     not the prompt.
   t_t166_fail() {
     if [ -n "${t_t166_id:-}" ]; then cleanup_job "$t_t166_id" 2>/dev/null || true; fi
+    if [ -n "${hindsight_pid:-}" ]; then kill "$hindsight_pid" 2>/dev/null || true; fi
     stop_server
     start_server
     wait_for_server
     rec T166 FAIL "$1"
   }
-  local fake_hindsight="$TMPROOT/fake-hindsight"
-  local argv_file="$TMPROOT/hindsight-argv.txt"
-  rm -f "$argv_file"
-  cat > "$fake_hindsight" <<'EOF'
-#!/bin/sh
-printf '%s\n' "$@" > "$FAKE_HINDSIGHT_ARGV"
-echo '{"results":[{"text":"recalled fact"}]}'
-EOF
-  chmod 755 "$fake_hindsight"
+  # The worker talks to the Hindsight HTTP API directly, so the old "fake
+  # binary recalls argv" stand-in no longer runs. Stand up a tiny HTTP server
+  # that records each recall request body and answers with one memory.
+  local hindsight_port=$((PORT + 100))
+  local capture_file="$TMPROOT/hindsight-capture.txt"
+  rm -f "$capture_file"
+  local hindsight_server="$TMPROOT/hindsight-server.py"
+  cat > "$hindsight_server" <<'PY'
+import http.server, sys
+
+port = int(sys.argv[1])
+capture = sys.argv[2]
+
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n).decode("utf-8", "replace") if n else ""
+        with open(capture, "a") as f:
+            f.write(self.path + "\n" + body + "\n")
+        if "/memories/recall" in self.path:
+            out = b'{"results":[{"text":"recalled fact"}]}'
+        else:
+            out = b'{"operation_id":"op-1"}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+  python3 "$hindsight_server" "$hindsight_port" "$capture_file" &
+  local hindsight_pid=$!
 
   stop_server
   (
@@ -4131,12 +4016,11 @@ EOF
       AGENT_RUN_HINDSIGHT_ENABLED=true \
       AGENT_RUN_HINDSIGHT_AUTO_RECALL=true \
       AGENT_RUN_HINDSIGHT_AUTO_RETAIN=false \
-      AGENT_RUN_HINDSIGHT_PATH="$fake_hindsight" \
-      FAKE_HINDSIGHT_ARGV="$argv_file" \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      AGENT_RUN_HINDSIGHT_URL="http://127.0.0.1:$hindsight_port" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
       "$KUBEADP_AGENT" >"$TMPROOT/server-t162-hindsight.log" 2>&1
   ) &
@@ -4155,20 +4039,23 @@ EOF
   }
   local i
   for i in $(seq 1 20); do
-    [ -s "$argv_file" ] && break
+    [ -s "$capture_file" ] && break
     sleep 0.5
   done
-  if [ ! -s "$argv_file" ]; then
-    t_t166_fail "fake hindsight was never invoked (argv capture missing)"
+  if [ ! -s "$capture_file" ]; then
+    t_t166_fail "hindsight recall was never invoked (capture missing)"
     return
   fi
-  printf '%s\n' "-o" "json" "memory" "recall" "proj" "--" "short query" > "$TMPROOT/t162-expected-argv"
-  if ! cmp -s "$argv_file" "$TMPROOT/t162-expected-argv"; then
-    t_t166_fail "recall argv mismatch, got: $(tr '\n' '|' < "$argv_file")"
+  if ! grep -q '"query":"short query"' "$capture_file"; then
+    t_t166_fail "recall body did not carry the explicit query, got: $(tr '\n' '|' < "$capture_file")"
     return
   fi
-  if grep -q "long distinctive prompt" "$argv_file"; then
-    t_t166_fail "recall argv contains the prompt instead of the explicit query"
+  if ! grep -q "/v1/default/banks/proj/memories/recall" "$capture_file"; then
+    t_t166_fail "recall did not target the project bank 'proj', got: $(tr '\n' '|' < "$capture_file")"
+    return
+  fi
+  if grep -q "long distinctive prompt" "$capture_file"; then
+    t_t166_fail "recall body contains the prompt instead of the explicit query"
     return
   fi
   wait_state "$t_t166_id" terminal 30 >/dev/null
@@ -4178,234 +4065,12 @@ EOF
   t_t166_id=""
 
   # Back to the suite's standard (hindsight-disabled) server.
+  kill "$hindsight_pid" 2>/dev/null || true
   stop_server
   start_server
   wait_for_server
 
   rec T166 PASS "--hindsight-query: off-conflict rejected; accepted, stored and printed with recall off; end-to-end recall used exactly the flag value, not the prompt"
-}
-
-# T167: autostart brings the remote-control daemon up without any enable call
-t_t167() {
-  local out rc host i active json_out
-  host=$(hostname)
-
-  stop_server
-  export AGENT_RUN_REMOTE_CONTROL=1
-  export AGENT_RUN_REMOTE_CONTROL_AUTOSTART=1
-  export AGENT_RUN_REMOTE_CONTROL_CHECK_SECS=10
-  local rc_log="$TMPROOT/server-rc-t167.log"
-  start_server "$rc_log"
-  wait_for_server "$rc_log"
-
-  active=0
-  for i in $(seq 1 40); do
-    json_out=$(ar --json remote-control status 2>&1)
-    if printf '%s\n' "$json_out" | grep -q '"active":\s*true'; then
-      active=1
-      break
-    fi
-    sleep 0.5
-  done
-
-  if [ "$active" -ne 1 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-    stop_server
-    start_server
-    wait_for_server
-    rec T167 FAIL "daemon did not become active automatically via autostart: $json_out"
-    return
-  fi
-
-  out=$(ar remote-control status 2>&1)
-  if ! printf '%s\n' "$out" | grep -q "$host"; then
-    unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-    stop_server
-    start_server
-    wait_for_server
-    rec T167 FAIL "daemon status missing host $host: $out"
-    return
-  fi
-
-  stop_server
-  unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-  start_server
-  wait_for_server
-
-  rec T167 PASS "autostart brings the daemon up without any enable call"
-}
-
-# T168: killing the fake daemon makes the supervisor restart it within about two check intervals
-t_t168() {
-  local out rc host i json_out old_pid new_pid restarted
-  host=$(hostname)
-
-  stop_server
-  export AGENT_RUN_REMOTE_CONTROL=1
-  export AGENT_RUN_REMOTE_CONTROL_AUTOSTART=1
-  export AGENT_RUN_REMOTE_CONTROL_CHECK_SECS=10
-  local rc_log="$TMPROOT/server-rc-t168.log"
-  start_server "$rc_log"
-  wait_for_server "$rc_log"
-
-  old_pid=""
-  for i in $(seq 1 40); do
-    json_out=$(ar --json remote-control status 2>&1)
-    if printf '%s\n' "$json_out" | grep -q '"active":\s*true'; then
-      old_pid=$(printf '%s\n' "$json_out" | sed -nE 's/.*"pid":\s*([0-9]+).*/\1/p')
-      [ -n "$old_pid" ] && break
-    fi
-    sleep 0.5
-  done
-
-  if [ -z "$old_pid" ]; then
-    unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-    stop_server
-    start_server
-    wait_for_server
-    rec T168 FAIL "daemon did not start or report pid: $json_out"
-    return
-  fi
-
-  kill -9 "$old_pid" 2>/dev/null || true
-
-  out=$(ar remote-control status 2>&1)
-  if ! printf '%s\n' "$out" | grep -iq "inactive"; then
-    unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-    stop_server
-    start_server
-    wait_for_server
-    rec T168 FAIL "status immediately after kill is not inactive: $out"
-    return
-  fi
-
-  restarted=0
-  new_pid=""
-  for i in $(seq 1 50); do
-    json_out=$(ar --json remote-control status 2>&1)
-    if printf '%s\n' "$json_out" | grep -q '"active":\s*true'; then
-      new_pid=$(printf '%s\n' "$json_out" | sed -nE 's/.*"pid":\s*([0-9]+).*/\1/p')
-      if [ -n "$new_pid" ] && [ "$new_pid" != "$old_pid" ]; then
-        restarted=1
-        break
-      fi
-    fi
-    sleep 0.5
-  done
-
-  if [ "$restarted" -ne 1 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-    stop_server
-    start_server
-    wait_for_server
-    rec T168 FAIL "supervisor did not restart daemon within ~2 check intervals (old_pid=$old_pid, json_out=$json_out)"
-    return
-  fi
-
-  stop_server
-  unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-  start_server
-  wait_for_server
-
-  rec T168 PASS "killing the fake daemon makes the supervisor restart it within about two check intervals"
-}
-
-# T169: after remote-control disable the supervisor does not restart it, and enable re-arms it
-t_t169() {
-  local out rc i json_out old_pid new_pid restarted
-  stop_server
-  export AGENT_RUN_REMOTE_CONTROL=1
-  export AGENT_RUN_REMOTE_CONTROL_AUTOSTART=1
-  export AGENT_RUN_REMOTE_CONTROL_CHECK_SECS=10
-  local rc_log="$TMPROOT/server-rc-t169.log"
-  start_server "$rc_log"
-  wait_for_server "$rc_log"
-
-  for i in $(seq 1 40); do
-    json_out=$(ar --json remote-control status 2>&1)
-    if printf '%s\n' "$json_out" | grep -q '"active":\s*true'; then
-      break
-    fi
-    sleep 0.5
-  done
-
-  out=$(ar remote-control disable 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-    stop_server
-    start_server
-    wait_for_server
-    rec T169 FAIL "disable exited $rc: $out"
-    return
-  fi
-
-  sleep 12
-
-  json_out=$(ar --json remote-control status 2>&1)
-  if ! printf '%s\n' "$json_out" | grep -q '"active":\s*false'; then
-    unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-    stop_server
-    start_server
-    wait_for_server
-    rec T169 FAIL "supervisor restarted daemon despite manual disable suppression: $json_out"
-    return
-  fi
-
-  out=$(ar remote-control enable 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-    stop_server
-    start_server
-    wait_for_server
-    rec T169 FAIL "manual enable failed: $out"
-    return
-  fi
-
-  json_out=$(ar --json remote-control status 2>&1)
-  if ! printf '%s\n' "$json_out" | grep -q '"active":\s*true'; then
-    unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-    stop_server
-    start_server
-    wait_for_server
-    rec T169 FAIL "manual enable failed to bring daemon active: $json_out"
-    return
-  fi
-
-  old_pid=$(printf '%s\n' "$json_out" | sed -nE 's/.*"pid":\s*([0-9]+).*/\1/p')
-  if [ -n "$old_pid" ]; then
-    kill -9 "$old_pid" 2>/dev/null || true
-  fi
-
-  restarted=0
-  for i in $(seq 1 50); do
-    json_out=$(ar --json remote-control status 2>&1)
-    if printf '%s\n' "$json_out" | grep -q '"active":\s*true'; then
-      new_pid=$(printf '%s\n' "$json_out" | sed -nE 's/.*"pid":\s*([0-9]+).*/\1/p')
-      if [ -n "$new_pid" ] && [ "$new_pid" != "$old_pid" ]; then
-        restarted=1
-        break
-      fi
-    fi
-    sleep 0.5
-  done
-
-  if [ "$restarted" -ne 1 ]; then
-    unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-    stop_server
-    start_server
-    wait_for_server
-    rec T169 FAIL "supervisor did not restart daemon after enable re-armed it (old_pid=$old_pid, json_out=$json_out)"
-    return
-  fi
-
-  stop_server
-  unset AGENT_RUN_REMOTE_CONTROL AGENT_RUN_REMOTE_CONTROL_AUTOSTART AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
-  start_server
-  wait_for_server
-
-  rec T169 PASS "supervisor honors suppression by disable, and enable re-arms it"
 }
 
 # T170: repair re-attaches an orphaned worktree (its admin dir in the daemon's
@@ -4561,7 +4226,7 @@ t_t171() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T171 FAIL "retry did not launch (rc $rc): $out"; return ;;
   esac
   wait_state "$id" running 10 >/dev/null 2>&1 || true
@@ -4810,7 +4475,7 @@ t_t176() {
 # per invocation), and the result reports the resumed turn's text.
 t_t177() {
   local id conv out res argvf rc count newlines
-  argvf="$FAKE_HOME/argv.log"
+  argvf="$FAKE_LOGS/argv.log"
   # Take a snapshot of the claude invocation count before this test so the
   # assertions below only look at THIS test's invocations (the log is shared
   # with antigravity jobs and earlier claude tests).
@@ -4842,7 +4507,7 @@ t_t177() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T177 FAIL "claude retry did not launch: $out"; return ;;
   esac
   local st
@@ -5087,7 +4752,7 @@ parity_sig_retry() {
   fi
   out=$(ar retry "$id" --prompt "FAKE_SLEEP=1 parity follow-up target" 2>&1); rc=$?
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; echo "FAIL-nolaunch"; return ;;
   esac
   st=$(wait_state "$id" done 60) || {
@@ -5116,8 +4781,8 @@ parity_sig_events() {
     echo "FAIL-notdone"
     return
   fi
-  kinds=$(curl -sN --max-time 10 "http://127.0.0.1:$PORT/api/v1/jobs/$id/events" 2>/dev/null \
-    | grep -o '^event: [a-z]*' | awk '{print $2}' | sort -u | tr '\n' ' ' | sed 's/ $//')
+  kinds=$(python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __sse "$id" 2>/dev/null \
+    | sort -u | tr '\n' ' ' | sed 's/ $//')
   cleanup_job "$id"
   printf 'events=%s' "$kinds"
 }
@@ -5141,9 +4806,11 @@ t_t180() {
 # because the black-box suite drives them end to end (T172-T180). Also
 # asserts antigravity declares the same set native (parity). Since S2, every
 # job control endpoint the emulation layer fronts is declared emulated (never
-# unsupported) for BOTH engines: claude interrupt/pause/fork/compact/revert,
-# message, and antigravity pause/fork/compact/revert -- so no /api/v1/jobs control
-# route can answer 501 because of the engine.
+# unsupported) for BOTH engines: claude interrupt/pause/fork/revert/message,
+# and antigravity pause/fork/revert/todo -- so no /api/v1/jobs control
+# route can answer 501 because of the engine. Every engine's compact is native
+# (claude/antigravity compact via a /compact turn, openCode via its served
+# session), so compact is asserted native for all three.
 t_t181() {
   local body antigravity_claude claude_joblist claude_jobkill claude_jobresult claude_ws
   local antigravity_joblist antigravity_jobkill antigravity_jobresult antigravity_ws claude_interrupt claude_fork
@@ -5152,7 +4819,7 @@ t_t181() {
   local opencode_joblist opencode_jobkill opencode_jobresult opencode_ws
   local opencode_interrupt opencode_fork opencode_pause opencode_message
   local opencode_compact opencode_revert opencode_todo
-  body=$(curl -s --max-time 10 "http://127.0.0.1:$PORT/api/v1/capabilities")
+  body=$(python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __get /api/v1/capabilities)
   if [ -z "$body" ] || ! printf '%s' "$body" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then
     rec T181 FAIL "capabilities endpoint returned no/invalid JSON: $body"
     return
@@ -5202,25 +4869,30 @@ EOF
   # answers 501 because of the engine).
   if [ "$claude_interrupt" != "emulated" ] || [ "$claude_fork" != "emulated" ] \
      || [ "$claude_pause" != "emulated" ] || [ "$claude_message" != "emulated" ] \
-     || [ "$claude_compact" != "emulated" ] || [ "$claude_revert" != "emulated" ] \
-     || [ "$claude_todo" != "emulated" ]; then
-    rec T181 FAIL "claude capability table must declare the emulated job control endpoints emulated (interrupt=$claude_interrupt fork=$claude_fork pause=$claude_pause message=$claude_message compact=$claude_compact revert=$claude_revert todo=$claude_todo): $body"
+     || [ "$claude_revert" != "emulated" ] || [ "$claude_todo" != "emulated" ]; then
+    rec T181 FAIL "claude capability table must declare the emulated job control endpoints emulated (interrupt=$claude_interrupt fork=$claude_fork pause=$claude_pause message=$claude_message revert=$claude_revert todo=$claude_todo): $body"
     return
   fi
   if [ "$antigravity_pause" != "emulated" ] || [ "$antigravity_fork" != "emulated" ] \
-     || [ "$antigravity_compact" != "emulated" ] || [ "$antigravity_revert" != "emulated" ] \
-     || [ "$antigravity_todo" != "emulated" ]; then
-    rec T181 FAIL "antigravity capability table must declare the emulated job control endpoints emulated (pause=$antigravity_pause fork=$antigravity_fork compact=$antigravity_compact revert=$antigravity_revert todo=$antigravity_todo): $body"
+     || [ "$antigravity_revert" != "emulated" ] || [ "$antigravity_todo" != "emulated" ]; then
+    rec T181 FAIL "antigravity capability table must declare the emulated job control endpoints emulated (pause=$antigravity_pause fork=$antigravity_fork revert=$antigravity_revert todo=$antigravity_todo): $body"
     return
   fi
   if [ "$opencode_interrupt" != "emulated" ] || [ "$opencode_fork" != "emulated" ] \
      || [ "$opencode_pause" != "emulated" ] || [ "$opencode_message" != "emulated" ] \
-     || [ "$opencode_compact" != "emulated" ] || [ "$opencode_revert" != "emulated" ] \
-     || [ "$opencode_todo" != "emulated" ]; then
-    rec T181 FAIL "opencode capability table must declare the emulated job control endpoints emulated (interrupt=$opencode_interrupt fork=$opencode_fork pause=$opencode_pause message=$opencode_message compact=$opencode_compact revert=$opencode_revert todo=$opencode_todo): $body"
+     || [ "$opencode_revert" != "emulated" ] || [ "$opencode_todo" != "emulated" ]; then
+    rec T181 FAIL "opencode capability table must declare the emulated job control endpoints emulated (interrupt=$opencode_interrupt fork=$opencode_fork pause=$opencode_pause message=$opencode_message revert=$opencode_revert todo=$opencode_todo): $body"
     return
   fi
-  rec T181 PASS "capabilities: antigravity, claude, and opencode declare job.list/kill/result/workspace.* native; every emulated job-control endpoint (interrupt/pause/message/fork/compact/revert/todo) declared emulated for all"
+  # Every engine's compact is native: claude and antigravity compact for real
+  # via a /compact retry turn / live-session checkpoint (openCode via its
+  # server-backed session surface).
+  if [ "$claude_compact" != "native" ] || [ "$antigravity_compact" != "native" ] \
+     || [ "$opencode_compact" != "native" ]; then
+    rec T181 FAIL "capability table must declare compact native for every engine (claude=$claude_compact antigravity=$antigravity_compact opencode=$opencode_compact): $body"
+    return
+  fi
+  rec T181 PASS "capabilities: antigravity, claude, and opencode declare job.list/kill/result/workspace.* native; every emulated job-control endpoint (interrupt/pause/message/fork/revert/todo) declared emulated for all engines; compact is native for every engine"
 }
 
 # ---- T182+ : emulated job-control surface (S2) --------------------------
@@ -5282,7 +4954,7 @@ t_t183() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$cid"; rec T183 FAIL "claude retry after interrupt did not launch: $out"; return ;;
   esac
   st=$(wait_state "$cid" done 60) || { cleanup_job "$cid"; rec T183 FAIL "claude resumed turn not done (last: $st)"; return; }
@@ -5328,7 +5000,7 @@ t_t183() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$aid"; rec T183 FAIL "antigravity retry after interrupt did not launch: $out"; return ;;
   esac
   st=$(wait_state "$aid" done 60) || { cleanup_job "$aid"; rec T183 FAIL "antigravity resumed turn not done (last: $st)"; return; }
@@ -5376,11 +5048,10 @@ t_t183() {
   rec T183 PASS "interrupt terminates a running claude and antigravity job (process-group SIGTERM->SIGKILL, no kill bookkeeping) and a retry resumes both; pause/resume answers on a live antigravity job"
 }
 
-# T184: `message` on a running job queues to `.engine-message-queue`; on the
+# T184: `message` on a running job is queued in the state database; on the
 # next turn (interrupt + retry) the queue is drained into the resume prompt
-# and the fake antigravity delivers a "DELIVERED:<text>" marker. The queue file is
-# gone after the drain -- the same contract T171 asserts via a hand-written
-# queue file, here through the real `message` client route.
+# and the fake antigravity delivers a "DELIVERED:<text>" marker. The queue never
+# appears in the worktree, where it would show up as project work in the diff.
 t_t184() {
   local st out rc
   start_job "FAKE_HANG antigravity message target"
@@ -5417,10 +5088,10 @@ t_t184() {
     *"queued"*) ;;
     *) cleanup_job "$id"; rec T184 FAIL "message did not report queued: $out"; return ;;
   esac
-  # The queue file must exist right after `message` on the live job.
-  if [ ! -f "$worktree/.engine-message-queue" ]; then
+  # The queue lives in the state database, not in the worktree.
+  if [ -f "$worktree/.engine-message-queue" ]; then
     cleanup_job "$id"
-    rec T184 FAIL "queue file not created by message route: $worktree/.engine-message-queue"
+    rec T184 FAIL "message route left a queue file in the worktree: $worktree/.engine-message-queue"
     return
   fi
   # Interrupt the running job, then resume it: the queue is drained into the
@@ -5443,7 +5114,7 @@ t_t184() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T184 FAIL "retry after message did not launch: $out"; return ;;
   esac
   st=$(wait_state "$id" done 60) || {
@@ -5463,7 +5134,7 @@ t_t184() {
     return
   fi
   cleanup_job "$id"
-  rec T184 PASS "message queues to .engine-message-queue on a running job; the queued text is delivered on the next turn and the queue file is drained (job $id)"
+  rec T184 PASS "message is queued on a running job, leaves no file in the worktree and is delivered on the next turn (job $id)"
 }
 
 # T185: fork/compact/revert on a done job (claude and antigravity) answer usable,
@@ -5497,7 +5168,7 @@ t_t185() {
     return
   fi
   # The fork's worktree is a copied sibling directory: emulated_fork names it
-  # `<job_src_dir>-fork-<seq>` next to the source job worktree, inside the
+  # `<job_src_dir>-<id>-fork-<random>` next to the source job worktree, inside the
   # project's jobs root. Verify a distinctly-named fork directory exists.
   local src_worktree fw parent
   src_worktree=$(db_field "$cid" "worktree_path")
@@ -5659,7 +5330,7 @@ t_t182() {
 
   local line
   wt="$WORKSPACE/.agent-jobs/proj/$id"
-  argvf="$wt/.fake-argv"
+  argvf="$FAKE_LOGS/argv.log.job-$id"
   if [ ! -f "$argvf" ]; then
     cleanup_job "$id"
     rec T182 FAIL "fake-claude argv log missing ($argvf not created)"
@@ -5718,7 +5389,7 @@ t_t182() {
     return
   }
   wt2="$WORKSPACE/.agent-jobs/proj/$id2"
-  argvf2="$wt2/.fake-argv"
+  argvf2="$FAKE_LOGS/argv.log.job-$id2"
   if [ ! -f "$argvf2" ]; then
     cleanup_job "$id"; cleanup_job "$id2"
     rec T182 FAIL "fake-claude argv log missing ($argvf2 not created)"
@@ -5919,7 +5590,7 @@ t_t190() {
   local body antigravity_ws antigravity_todo antigravity_perm antigravity_msg antigravity_inject antigravity_ss antigravity_st antigravity_sr antigravity_sl antigravity_sm
   local claude_ws claude_todo claude_perm claude_msg claude_inject claude_ss claude_st claude_sr claude_sl claude_sm
   local opencode_ws opencode_todo opencode_perm opencode_msg opencode_inject opencode_ss opencode_st opencode_sr opencode_sl opencode_sm
-  body=$(curl -s --max-time 10 "http://127.0.0.1:$PORT/api/v1/capabilities")
+  body=$(python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __get /api/v1/capabilities)
   if [ -z "$body" ] || ! printf '%s' "$body" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then
     rec T190 FAIL "capabilities endpoint returned no/invalid JSON: $body"
     return
@@ -6083,10 +5754,10 @@ EOF
       AGENT_RUN_HINDSIGHT_ENABLED=false \
       KUBEADP_INSTRUCTIONS_FILE="$ini_dir/global.md" \
       KUBEADP_INSTRUCTIONS_SESSIONS_DIR="$TMPROOT/instr-sessions" \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
        "$KUBEADP_AGENT" >"$TMPROOT/server-instr.log" 2>&1
   ) &
@@ -6108,34 +5779,41 @@ EOF
     rec T192 FAIL "job did not reach done (last status: $st)"
     return
   }
-  local agents
+  local agents wt per_file
   agents="$FAKE_HOME/.gemini/config/AGENTS.md"
-  if [ ! -f "$agents" ]; then
+  wt="$WORKSPACE/.agent-jobs/proj/$id"
+  per_file="$wt/GEMINI.md"
+  if [ ! -f "$agents" ] || [ ! -f "$per_file" ]; then
     cleanup_job "$id"
     stop_server; start_server; wait_for_server
-    rec T192 FAIL "antigravity AGENTS.md not materialised at $agents"
+    rec T192 FAIL "antigravity witnesses missing (home: $(test -f "$agents" && echo y || echo n), worktree: $(test -f "$per_file" && echo y || echo n))"
     return
   fi
-  local text gi pi
-  text=$(cat "$agents")
-  if [[ "$text" != *"GLOBAL-RULE-192"* ]] || [[ "$text" != *"PROJECT-RULE-192"* ]]; then
+  local gtext ptext
+  gtext=$(cat "$agents")
+  ptext=$(cat "$per_file")
+  if [[ "$gtext" != *"GLOBAL-RULE-192"* ]] || [[ "$gtext" == *"PROJECT-RULE-192"* ]]; then
     cleanup_job "$id"
     stop_server; start_server; wait_for_server
-    rec T192 FAIL "antigravity AGENTS.md lacks global/project rules: $text"
+    rec T192 FAIL "antigravity home AGENTS.md must hold only global rule: $gtext"
     return
   fi
-  gi=$(grep -n "GLOBAL-RULE-192" "$agents" | head -n1 | cut -d: -f1)
-  pi=$(grep -n "PROJECT-RULE-192" "$agents" | head -n1 | cut -d: -f1)
-  if [ -n "$gi" ] && [ -n "$pi" ] && [ "$gi" -ge "$pi" ]; then
+  if [[ "$ptext" != *"PROJECT-RULE-192"* ]]; then
     cleanup_job "$id"
     stop_server; start_server; wait_for_server
-    rec T192 FAIL "per-project rule not appended after global (global line $gi, project line $pi): $text"
+    rec T192 FAIL "antigravity worktree GEMINI.md lacks project rule: $ptext"
+    return
+  fi
+  if git -C "$wt" status --porcelain | grep -q "GEMINI.md"; then
+    cleanup_job "$id"
+    stop_server; start_server; wait_for_server
+    rec T192 FAIL "per-project GEMINI.md is not git-excluded (git status shows it)"
     return
   fi
   cleanup_job "$id"
   # restore the standard server
   stop_server; start_server; wait_for_server
-  rec T192 PASS "antigravity job materialised global + per-project rules into AGENTS.md, project appended last (job $id)"
+  rec T192 PASS "antigravity job materialised global in home AGENTS.md and per-project in git-excluded worktree GEMINI.md (job $id)"
 }
 
 t_t193() {
@@ -6177,10 +5855,10 @@ EOF
       AGENT_RUN_HINDSIGHT_ENABLED=false \
       KUBEADP_INSTRUCTIONS_FILE="$ini_dir/global.md" \
       KUBEADP_INSTRUCTIONS_SESSIONS_DIR="$TMPROOT/instr-sessions" \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
        "$KUBEADP_AGENT" >"$TMPROOT/server-instr-claude.log" 2>&1
   ) &
@@ -6271,10 +5949,10 @@ EOF
       AGENT_RUN_HINDSIGHT_ENABLED=false \
       KUBEADP_INSTRUCTIONS_FILE="$ini_dir/global.md" \
       KUBEADP_INSTRUCTIONS_SESSIONS_DIR="$TMPROOT/instr-sessions" \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
        "$KUBEADP_AGENT" >"$TMPROOT/server-instr-unreadable.log" 2>&1
   ) &
@@ -6334,18 +6012,18 @@ teardown() {
     rm -rf "$TMPROOT"
   fi
   if [ $rc -ne 0 ]; then
-    echo "SUITE RESULT: ABORTED (exit $rc) after $TESTS_RUN test(s)" >&2
+    echo "SUITE RESULT: ABORTED (exit $rc) after $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped" >&2
     exit "$rc"
   fi
   if [ $FAILURES -gt 0 ]; then
-    echo "SUITE RESULT: $FAILURES test(s) failed" >&2
+    echo "SUITE RESULT: $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped ($FAILURES test(s) failed)" >&2
     exit 1
   fi
   if [ $TESTS_RUN -eq 0 ]; then
-    echo "SUITE RESULT: ABORTED (exit 2) after $TESTS_RUN test(s)" >&2
+    echo "SUITE RESULT: ABORTED (exit 2) after $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped" >&2
     exit 2
   fi
-  echo "SUITE RESULT: all $TESTS_RUN tests passed"
+  echo "SUITE RESULT: $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped (all passed)"
 }
 trap teardown EXIT
 
@@ -6420,16 +6098,11 @@ run_test T112 t_t112
 run_test T152 t_t152
 run_test T132 t_t132
 run_test T133 t_t133
-run_test T160 t_t160
-run_test_stops_server T161 t_t161
 run_test T162 t_t162
 run_test T163 t_t163
 run_test T164 t_t164
 run_test T165 t_t165
 run_test T166 t_t166
-run_test_stops_server T167 t_t167
-run_test_stops_server T168 t_t168
-run_test_stops_server T169 t_t169
 run_test T170 t_t170
 run_test T171 t_t171
 run_test T172 t_t172
@@ -6483,6 +6156,186 @@ t_t195() {
   rec T195 PASS "kubeadp-cli config context add/list/delete"
 }
 run_test T195 t_t195
+
+t_t196() {
+  # Applies the sandbox mount plan for real (a forked child with its own user
+  # and mount namespaces) and checks it from inside: writes to foreign and
+  # state directories are denied, the own worktree, the own data dir and
+  # /tmp are writable, and the hidden token file is unreadable. There is no
+  # skip path: a machine without user namespaces fails loudly.
+  local sbx="${HOME:-$PWD}/.kubeadp-sbx-t196-$$"
+  case "$sbx" in
+    /tmp/* | /var/tmp/*)
+      rec T196 FAIL "the test world would land under /tmp or /var/tmp (the plan overmounts both): $sbx"
+      return
+      ;;
+  esac
+  rm -rf "$sbx"
+  # Single files must work too: one below /tmp, one below a hidden root.
+  local tmpfile
+  tmpfile="$(mktemp /tmp/kubeadp-sbx-file.XXXXXX)"
+  printf 'tmp-file' > "$tmpfile"
+  mkdir -p "$sbx/ws" "$sbx/state" "$sbx/secrets" || {
+    rec T196 FAIL "could not create the test world under $sbx"
+    return
+  }
+  printf 'secret-token' > "$sbx/secrets/api-token"
+  cat > "$sbx/policy.json" <<EOF
+{"rw": ["$sbx/ws/.agent-jobs/job1", "$sbx/state/job-data/job1"], "ro": ["$tmpfile", "$sbx/state/conf.json"], "hide": ["$sbx/secrets"]}
+EOF
+  cat > "$sbx/probe.sh" <<'EOF'
+sbx="$1"
+pw() { if touch "$1" 2>/dev/null; then echo "$2:ok"; else echo "$2:deny"; fi; }
+pw "$sbx/ws/.agent-jobs/job2/.probe" WRITEJOB2
+pw "$sbx/ws/projects/p1/.probe" WRITEPROJ
+pw "$sbx/state/.probe" WRITESTATE
+pw "$sbx/ws/.agent-jobs/.probe" WRITEJOBS
+pw "$sbx/ws/.agent-jobs/job1/.probe" WRITEOWN
+pw "$sbx/state/job-data/job1/.probe" WRITEJOBDATA
+pw /tmp/.kubeadp-sbx-probe WRITETMP
+S=$(wc -c < "$sbx/secrets/api-token" 2>/dev/null)
+[ -n "$S" ] || S=ERR
+echo "READTOKEN:$S"
+echo "READTMPFILE:$(cat "$2")"
+pw "$2" WRITETMPFILE
+echo "READCONF:$(cat "$sbx/state/conf.json")"
+pw "$sbx/state/conf.json" WRITECONF
+pw .probe-relative WRITERELATIVE
+EOF
+  local out rc
+  out=$(
+    SBX="$sbx" KAGENT="$KUBEADP_AGENT" SBXPOL="$sbx/policy.json" SBXPROBE="$sbx/probe.sh" SBXTMPFILE="$tmpfile" \
+      unshare --user --map-root-user --mount bash -c '
+        set -e
+        mkdir -p "$SBX/ws/.agent-jobs" "$SBX/ws/projects/p1" "$SBX/ws/.agent-repos" "$SBX/state/job-data/job1" "$SBX/state/job-data/job2"
+        mount -t tmpfs -o size=64m,mode=0755 tmpfs "$SBX/ws" || exit 90
+        mkdir -p "$SBX/ws/.agent-jobs" "$SBX/ws/projects/p1" "$SBX/ws/.agent-repos"
+        printf "p1\n" > "$SBX/ws/projects/p1/p1.txt"
+        mount -t tmpfs -o size=64m,mode=0755 tmpfs "$SBX/ws/.agent-jobs" || exit 90
+        mkdir -p "$SBX/ws/.agent-jobs/job1" "$SBX/ws/.agent-jobs/job2"
+        printf "wt\n" > "$SBX/ws/.agent-jobs/job1/wt.txt"
+        printf "j2\n" > "$SBX/ws/.agent-jobs/job2/j2.txt"
+        mount -t tmpfs -o size=64m,mode=0755 tmpfs "$SBX/state" || exit 90
+        printf "secret-state\n" > "$SBX/state/state.sqlite"
+        printf "conf" > "$SBX/state/conf.json"
+        mkdir -p "$SBX/state/job-data/job1" "$SBX/state/job-data/job2"
+        cd "$SBX/ws/.agent-jobs/job1"
+        AGENT_RUN_WORKSPACE_ROOT="$SBX/ws" AGENT_RUN_JOBS_DIR_NAME=.agent-jobs AGENT_RUN_REPOS_ROOT="$SBX/ws/not-there-yet" AGENT_RUN_STATE_ROOT="$SBX/state" exec "$KAGENT" sandbox-exec --policy "$SBXPOL" -- sh "$SBXPROBE" "$SBX" "$SBXTMPFILE"
+      ' 2>&1
+  )
+  rc=$?
+  rm -rf "$sbx" "$tmpfile"
+  if [ "$rc" -ne 0 ]; then
+    rec T196 FAIL "the plan did not apply (rc=$rc; fail closed, no skip - e.g. user namespaces unavailable): $out"
+    return
+  fi
+  local missing="" want
+  for want in "WRITEJOB2:deny" "WRITEPROJ:deny" "WRITESTATE:deny" "WRITEJOBS:deny" "WRITEOWN:ok" "WRITEJOBDATA:ok" "WRITETMP:ok" "READTMPFILE:tmp-file" "WRITETMPFILE:deny" "READCONF:conf" "WRITECONF:deny" "WRITERELATIVE:ok"; do
+    case "$out" in
+      *"$want"*) ;;
+      *) missing="$missing $want" ;;
+    esac
+  done
+  case "$out" in
+    *"READTOKEN:0"* | *"READTOKEN:ERR"*) ;;
+    *) missing="$missing READTOKEN:0|ERR" ;;
+  esac
+  if [ -n "$missing" ]; then
+    rec T196 FAIL "missing expected markers:$missing (output: $out)"
+    return
+  fi
+  rec T196 PASS "applied the mount plan for real: foreign and state writes denied, own worktree/data/tmp writable, token unreadable"
+}
+run_test T196 t_t196
+
+# T197: ro_binds exposes per-run credentials at /etc/kubeadp-run/<file>
+# (single key, renewed in-place) and under $HOME/.config/kubeadp-t197
+# (whole Secret dir, renewed by rename) in run 1. Run 2 sees neither the name
+# below /etc/kubeadp-run nor the content below the home of run 1.
+t_t197() {
+  local sbx="${HOME:-$PWD}/.kubeadp-sbx-t197-$$"
+  case "$sbx" in
+    /tmp/* | /var/tmp/*)
+      rec T197 FAIL "the test world would land under /tmp or /var/tmp: $sbx"
+      return
+      ;;
+  esac
+  mkdir -p "$sbx/ws/.agent-jobs/job1" "$sbx/ws/.agent-jobs/job2" "$sbx/creds/dir" "$sbx/home/.config" || {
+    rec T197 FAIL "could not create test dirs under $sbx"
+    return
+  }
+  printf 'single-v1' > "$sbx/creds/single"
+  printf 'dir-v1' > "$sbx/creds/dir/key1"
+  local etc_dest="/etc/kubeadp-run/t197-$$"
+  local home_dest="$sbx/home/.config/kubeadp-t197"
+  cat > "$sbx/policy-with-bind.json" <<JSON
+{"role":"worker","agent_id":"job1","rw":["$sbx/ws/.agent-jobs/job1"],"ro":["/usr","/lib","/lib64","/bin","/sbin","/etc","/opt/tools"],"ro_binds":[{"source":"$sbx/creds/single","dest":"$etc_dest"},{"source":"$sbx/creds/dir","dest":"$home_dest"}],"hide":["$sbx/creds"],"tmp":"auto","net":"host"}
+JSON
+  cat > "$sbx/policy-no-bind.json" <<JSON
+{"role":"worker","agent_id":"job2","rw":["$sbx/ws/.agent-jobs/job2"],"ro":["/usr","/lib","/lib64","/bin","/sbin","/etc","/opt/tools"],"hide":["$sbx/creds"],"tmp":"auto","net":"host"}
+JSON
+  local out1 rc1 out2 rc2
+  # Run 1 reads v1, waits for host renewal (in-place for single file, rename for dir), reads v2.
+  out1=$("$KUBEADP_AGENT" sandbox-exec --policy "$sbx/policy-with-bind.json" -- sh -c "
+    printf 'S1:%s\n' \"\$(cat '$etc_dest')\"
+    printf 'D1:%s\n' \"\$(cat '$home_dest/key1')\"
+    sleep 1
+    printf 'S2:%s\n' \"\$(cat '$etc_dest')\"
+    printf 'D2:%s\n' \"\$(cat '$home_dest/key1')\"
+  " &
+    pid=$!
+    sleep 0.4
+    printf 'single-v2' > "$sbx/creds/single"
+    printf 'dir-v2' > "$sbx/creds/dir/key1.tmp" && mv "$sbx/creds/dir/key1.tmp" "$sbx/creds/dir/key1"
+    wait "$pid"
+  )
+  rc1=$?
+  out2=$("$KUBEADP_AGENT" sandbox-exec --policy "$sbx/policy-no-bind.json" -- sh -c "test ! -e '$etc_dest' && ! cat '$home_dest/key1' 2>/dev/null && echo ABSENT || echo FOUND" 2>"$sbx/err2")
+  rc2=$?
+  [ "$out2" = ABSENT ] || out2="$out2 $(cat "$sbx/err2")"
+  rm -rf "$sbx"
+  if [ "$rc1" -ne 0 ] || ! echo "$out1" | grep -q 'S1:single-v1' || ! echo "$out1" | grep -q 'D1:dir-v1' || ! echo "$out1" | grep -q 'S2:single-v2' || ! echo "$out1" | grep -q 'D2:dir-v2'; then
+    rec T197 FAIL "run 1 failed single/dir bind or live renewal (rc=$rc1, out=$out1)"
+    return
+  fi
+  if [ "$rc2" -ne 0 ] || [ "$out2" != "ABSENT" ]; then
+    rec T197 FAIL "run 2 unexpectedly saw ro_bind dest (rc=$rc2, out=$out2)"
+    return
+  fi
+  rec T197 PASS "ro_binds exposed /etc/kubeadp-run file + HOME dir with live renewal in run 1 and hid both in run 2"
+}
+run_test T197 t_t197
+
+# T198: a helper (--helper: git in the worktree, engine programs of the agent)
+# with the policy of a live run leaves the temporary directory of the run alone.
+t_t198() {
+  local sbx="${HOME:-$PWD}/.kubeadp-sbx-t198-$$" id="t198-$$" out pid helper
+  mkdir -p "$sbx/wt"
+  cat > "$sbx/policy.json" <<JSON
+{"role":"worker","agent_id":"$id","rw":["$sbx/wt"],"ro":["/usr","/lib","/lib64","/bin","/sbin","/etc"],"env_allow":["PATH"],"tmp":"auto","net":"host"}
+JSON
+  (cd "$sbx/wt" && exec "$KUBEADP_AGENT" sandbox-exec --policy "$sbx/policy.json" -- sh -c '
+    echo one > "$TMPDIR/file" && : > started
+    n=0; while [ ! -e go ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    cat "$TMPDIR/file" && mkdir "$TMPDIR/dir" && echo KEPT') > "$sbx/out" 2>&1 < /dev/null &
+  pid=$!
+  for _ in $(seq 1 100); do [ -e "$sbx/wt/started" ] && break; sleep 0.1; done
+  helper=$("$KUBEADP_AGENT" sandbox-exec --policy "$sbx/policy.json" --helper -- sh -c 'echo two > "$TMPDIR/file" && echo HELPER' 2>&1)
+  : > "$sbx/wt/go"
+  wait "$pid"
+  out="$(cat "$sbx/out")"
+  rm -rf "$sbx"
+  if ! echo "$helper" | grep -q HELPER; then
+    rec T198 FAIL "the helper did not run: $helper"
+  elif ! echo "$out" | grep -q KEPT || ! echo "$out" | grep -qx one; then
+    rec T198 FAIL "the run lost its temporary directory: $out"
+  elif ls -d "/tmp/agent-sandbox-$id"* >/dev/null 2>&1; then
+    rec T198 FAIL "directories stay behind: $(ls -d "/tmp/agent-sandbox-$id"*)"
+  else
+    rec T198 PASS "a helper with the policy of a live run leaves its temporary directory alone"
+  fi
+}
+run_test T198 t_t198
 
 echo
 echo "=== per-test results ==="

@@ -49,11 +49,17 @@ pub fn capabilities_json_with_features(registry: &EngineRegistry, features: &[&s
         })
         .collect();
     let mut all: Vec<&str> = features.to_vec();
-    if !all.contains(&"quota.v2") {
-        all.push("quota.v2");
-    }
-    if !all.contains(&"a2a.mesh") {
-        all.push("a2a.mesh");
+    for feature in [
+        "quota.v2",
+        "a2a.mesh",
+        "job.contexts",
+        "access.token",
+        "run.credentials",
+        "run.settings",
+    ] {
+        if !all.contains(&feature) {
+            all.push(feature);
+        }
     }
     json!({ "capabilities": tables, "features": all })
 }
@@ -66,9 +72,18 @@ pub async fn capabilities_handler(
     sessions: Option<Extension<Arc<crate::server::sessions::SessionsApiState>>>,
 ) -> Response {
     let features: &[&str] = if sessions.is_some() {
-        &["sessions.apply", "session.attach"]
+        // The orchestrator/session role: it can apply and attach sessions AND
+        // (since HTTP server-routed delivery) receive messages on those
+        // sessions (the server POSTs to `/api/v1/a2a/deliver`).
+        &[
+            "sessions.apply",
+            "session.attach",
+            "a2a.deliver",
+            "session.remote_control",
+            "session.model",
+        ]
     } else {
-        &[]
+        &["a2a.deliver"]
     };
     let mut payload = capabilities_json_with_features(&registry, features);
     if let (Some(obj), Some(Extension(cfg))) = (payload.as_object_mut(), config) {

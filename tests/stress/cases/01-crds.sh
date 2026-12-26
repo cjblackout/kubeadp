@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# Area A: CRDs (valid minimal/full, defaults, immutability, schema negative matrix, durations, KA-79, KA-80)
+# Area A: CRDs (valid minimal/full, defaults, immutability, schema negative matrix, durations)
 
 # Create minimal valid objects for all namespaced CRDs and read KubeadpConfig singleton
 case_crds_01_valid_minimal_all_kinds() {
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  ensure_project "stress-agent-min"
+  local manifests
+  manifests=$(cat <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
@@ -11,7 +16,6 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   workspaceDir: /workspace
-  serviceAccountName: default
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -19,8 +23,10 @@ metadata:
   name: stress-agent-min
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-agent-min
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
 ---
@@ -31,16 +37,6 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   displayName: Stress Minimal
----
-apiVersion: kubeadp.io/v1alpha1
-kind: Registry
-metadata:
-  name: stress-reg-min
-  namespace: ${STRESS_NS}
-spec:
-  images:
-  - name: devbox
-    image: ghcr.io/cjblackout/kubeadp-devbox:latest
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: CronJob
@@ -54,11 +50,26 @@ spec:
     spec:
       agentRef:
         name: stress-agent-min
+      project: stress-agent-min
+      model: mock/mock-model
       description: "hello"
 EOF
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    kubectl get kubeadpconfigs.kubeadp.io cluster >/dev/null 2>&1 || true
-  fi
+)
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<<"$manifests" || {
+    fail_case "apply minimal CRD objects" "kubectl apply non-zero exit" "kctl apply -f - (4 minimal manifests)"
+    return 1
+  }
+  local obj
+  for obj in \
+    "agenttemplates.kubeadp.io stress-tpl-min" \
+    "agents.kubeadp.io stress-agent-min" \
+    "projects.kubeadp.io stress-proj-min" \
+    "cronjobs.kubeadp.io stress-cj-min"; do
+    kctl -n "$STRESS_NS" get $obj >/dev/null 2>&1 || {
+      fail_case "created object exists ($obj)" "not found after apply" "kctl -n $STRESS_NS get $obj"
+      return 1
+    }
+  done
 }
 
 # Verify CRD defaults from charts/kubeadp/crds/*.yaml are applied on Agent and CronJob
@@ -75,31 +86,26 @@ case_crds_02_defaults_applied() {
     yq -r ".spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.$2.default // \"-\"" "${REPO_ROOT}/charts/kubeadp/crds/$1"
   }
   want_port="$(_crd_default kubeadp.io_agents.yaml port)"
-  want_role="$(_crd_default kubeadp.io_agents.yaml role)"
   want_cp="$(_crd_default kubeadp.io_cronjobs.yaml concurrencyPolicy)"
   want_mrj="$(_crd_default kubeadp.io_cronjobs.yaml maxRetainedJobs)"
-  local port role cp mrj
+  local port cp mrj
   port="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-min -o jsonpath='{.spec.port}')"
-  role="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-min -o jsonpath='{.spec.role}')"
   cp="$(kctl -n "$STRESS_NS" get cronjobs.kubeadp.io stress-cj-min -o jsonpath='{.spec.concurrencyPolicy}')"
   mrj="$(kctl -n "$STRESS_NS" get cronjobs.kubeadp.io stress-cj-min -o jsonpath='{.spec.maxRetainedJobs}')"
   [[ "$want_port" != "-" ]] && { assert_eq "$want_port" "$port" "Agent default port" || return 1; }
-  [[ "$want_role" != "-" ]] && { assert_eq "$want_role" "$role" "Agent default role" || return 1; }
   [[ "$want_cp" != "-" ]]   && { assert_eq "$want_cp" "$cp" "CronJob default concurrencyPolicy" || return 1; }
   [[ "$want_mrj" != "-" ]]  && { assert_eq "$want_mrj" "$mrj" "CronJob default maxRetainedJobs" || return 1; }
   return 0
 }
 
-# Verify immutable fields (Agent.spec.role, Job.spec.attach) cannot be changed
+# Verify spec.hosts accepts mutable updates between jobs and sessions
 case_crds_03_immutability() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
-    kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-min --type=merge -p '{"spec":{"role":"orchestrator"}}' || true
+    kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-min --type=merge -p '{"spec":{"hosts":["sessions"]}}' || true
     return 0
   fi
-  if kubectl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-min --type=merge -p '{"spec":{"role":"orchestrator"}}' >/dev/null 2>&1; then
-    fail_case "rejected immutable role change" "accepted" "kubectl -n $STRESS_NS patch agents.kubeadp.io stress-agent-min --type=merge -p '{\"spec\":{\"role\":\"orchestrator\"}}'"
-    return 1
-  fi
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-min --type=merge -p '{"spec":{"hosts":["sessions"]}}' >/dev/null || return 1
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-agent-min --type=merge -p '{"spec":{"hosts":["jobs","sessions"]}}' >/dev/null || return 1
   return 0
 }
 
@@ -113,18 +119,28 @@ case_crds_04_schema_negative_matrix() {
     return 1
   }
   local bad_manifests=(
-    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Agent","metadata":{"name":"stress-bad-role","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","role":"invalid-role"}}'
+    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Agent","metadata":{"name":"stress-bad-host","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","hosts":["invalid-host"]}}'
     '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Job","metadata":{"name":"stress-bad-ref","namespace":"'"$STRESS_NS"'"},"spec":{"description":"hi"}}'
     '{"apiVersion":"kubeadp.io/v1alpha1","kind":"CronJob","metadata":{"name":"stress-bad-cp","namespace":"'"$STRESS_NS"'"},"spec":{"schedule":"* * * * *","concurrencyPolicy":"InvalidPolicy","jobTemplate":{"spec":{"agentRef":{"name":"stress-agent-min"},"description":"hi"}}}}'
+    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Agent","metadata":{"name":"stress-bad-conc","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","maxConcurrentJobs":-1}}'
+    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"AgentTemplate","metadata":{"name":"stress-bad-conc-tpl","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","maxConcurrentJobs":-1}}'
   )
-  local m
-  for m in "${bad_manifests[@]}"; do
-    crd_expect_reject "schema negative manifest" "" "" "$m" || return 1
+  local bad_expected=(
+    'Unsupported value'
+    'agentRef is required'
+    'Unsupported value'
+    'maxConcurrentJobs'
+    'maxConcurrentJobs'
+  )
+  local m i
+  for i in "${!bad_manifests[@]}"; do
+    m="${bad_manifests[$i]}"
+    crd_expect_reject "schema negative manifest ${i}" "" "" "$m" "${bad_expected[$i]}" || return 1
   done
   return 0
 }
 
-# KA-79: Invalid metav1.Duration ("forever") rejected; controller still reconciles other Jobs
+# Invalid metav1.Duration ("forever") rejected; controller still reconciles other Jobs
 case_crds_05_invalid_duration() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
@@ -142,6 +158,8 @@ metadata:
 spec:
   agentRef:
     name: stress-agent-min
+  project: stress-agent-min
+  model: mock/mock-model
   description: "test"
   timeout: "forever"
 EOF
@@ -160,6 +178,8 @@ metadata:
 spec:
   agentRef:
     name: stress-agent-min
+  project: stress-agent-min
+  model: mock/mock-model
   description: "canary"
 EOF2
     poll_until 30 2 "canary job gets status after bad duration" \
@@ -173,7 +193,7 @@ EOF2
   return 0
 }
 
-# KA-80: spec.quota.provider alone accepted, empty workspaceDir rejected
+# spec.quota.provider alone accepted, empty workspaceDir rejected
 case_crds_06_quota_provider_and_empty_workspacedir() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
@@ -186,6 +206,7 @@ case_crds_06_quota_provider_and_empty_workspacedir() {
   trap cleanup_run RETURN
   cleanup_k8s agents.kubeadp.io stress-quota-prov-only "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io stress-empty-ws "$STRESS_NS"
+  ensure_project "stress-quota-prov-only"
   if ! kubectl -n "$STRESS_NS" apply -f - >/dev/null 2>&1 <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -193,8 +214,10 @@ metadata:
   name: stress-quota-prov-only
   namespace: ${STRESS_NS}
 spec:
+  projects:
+  - name: stress-quota-prov-only
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
   quota:
@@ -214,10 +237,10 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: \"\"
   suspend: true
-" || return 1
+" "workspaceDir" || return 1
   return 0
 }
 
@@ -239,7 +262,7 @@ spec:
     - name: r1
       effect: Permit
       actions: [send]
-" || return 1
+" "Unsupported value" || return 1
 
   crd_expect_reject "A2APolicy invalid action enum" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -252,7 +275,7 @@ spec:
     - name: r1
       effect: Allow
       actions: [bogus-action]
-" || return 1
+" "Unsupported value" || return 1
 
   crd_expect_reject "A2APolicy empty from selector CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -265,7 +288,7 @@ spec:
     - name: r1
       effect: Allow
       from: {}
-" || return 1
+" "an A2A principal selector must match on at least one field" || return 1
 
   crd_expect_reject "A2APolicy missing required rules" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -274,7 +297,7 @@ metadata:
   name: stress-neg-a2a-req
   namespace: ${STRESS_NS}
 spec: {}
-" || return 1
+" "Required value" || return 1
 }
 
 # Negative CRD validation for KubeadpConfig (all --dry-run=server so cluster singleton is untouched)
@@ -287,7 +310,7 @@ kind: KubeadpConfig
 metadata:
   name: not-cluster
 spec: {}
-" || return 1
+" "KubeadpConfig must be named 'cluster'" || return 1
 
   crd_expect_reject "KubeadpConfig invalid imagePullPolicy enum" "" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -297,7 +320,7 @@ metadata:
 spec:
   systemImage:
     imagePullPolicy: Sometimes
-" || return 1
+" "Unsupported value" || return 1
 
   crd_expect_reject "KubeadpConfig openTelemetry enabled without endpoint CEL" "" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -308,61 +331,7 @@ spec:
   observability:
     openTelemetry:
       enabled: true
-" || return 1
-
-  crd_expect_reject "KubeadpConfig sandbox roPaths traversal CEL" "" "--dry-run=server" "
-apiVersion: kubeadp.io/v1alpha1
-kind: KubeadpConfig
-metadata:
-  name: cluster
-spec:
-  workerDefaults:
-    sandbox:
-      roPaths:
-        - ../etc
-" || return 1
-}
-
-# Negative CRD validation for Registry and Team (enum, required)
-case_crds_09_registry_and_team_negative() {
-  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  local ns_args="-n ${STRESS_NS}"
-
-  crd_expect_reject "Registry invalid plugin target enum" "$ns_args" "--dry-run=server" "
-apiVersion: kubeadp.io/v1alpha1
-kind: Registry
-metadata:
-  name: stress-neg-reg-target
-  namespace: ${STRESS_NS}
-spec:
-  plugins:
-    - name: p1
-      plugin:
-        name: pkg
-        target: invalid-target
-" || return 1
-
-  crd_expect_reject "Registry missing required images[].image" "$ns_args" "--dry-run=server" "
-apiVersion: kubeadp.io/v1alpha1
-kind: Registry
-metadata:
-  name: stress-neg-reg-img
-  namespace: ${STRESS_NS}
-spec:
-  images:
-    - name: img1
-" || return 1
-
-  crd_expect_reject "Team missing required defaults.templateRef.name" "$ns_args" "--dry-run=server" "
-apiVersion: kubeadp.io/v1alpha1
-kind: Team
-metadata:
-  name: stress-neg-team-tpl
-  namespace: ${STRESS_NS}
-spec:
-  defaults:
-    templateRef: {}
-" || return 1
+" "endpoint is required when enabled is true" || return 1
 }
 
 # Negative CRD validation for Project and AgentSession (enum, CEL, immutability)
@@ -379,7 +348,7 @@ metadata:
 spec:
   contexts:
     - type: Git
-" || return 1
+" "mountPath is required for Git context type" || return 1
 
   crd_expect_reject "Project invalid context type enum" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -390,7 +359,7 @@ metadata:
 spec:
   contexts:
     - type: BogusType
-" || return 1
+" "Unsupported value" || return 1
 
   crd_expect_reject "Project credential env without secretRef.key CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -404,7 +373,7 @@ spec:
       env: MY_SECRET
       secretRef:
         name: some-secret
-" || return 1
+" "env can only be set when secretRef.key is specified" || return 1
 
   crd_expect_reject "AgentSession 8-hex-char name CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -415,7 +384,9 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
-" || return 1
+  project: stress-orch
+  model: mock/mock-model
+" "session names must not look like a job id (8 hex characters)" || return 1
 
   crd_expect_reject "AgentSession sandbox=false with grants CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -426,11 +397,12 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
   sandbox: false
   grants:
     roPaths:
       - /opt/data
-" || return 1
+" "grants require sandbox=true" || return 1
 
   crd_expect_reject "AgentSession grants /proc path CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
@@ -441,10 +413,11 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
   grants:
     roPaths:
       - /proc/self
-" || return 1
+" "paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
 
   # Immutable spec.agentRef test on a live AgentSession object (cleaned up via shared cleanup stack)
   local immut_name="stress-immut-sess-$$"
@@ -460,6 +433,7 @@ metadata:
 spec:
   agentRef:
     name: stress-orch
+  project: stress-orch
 EOF
   crd_expect_reject "AgentSession immutable spec.agentRef" "$ns_args" "" "
 apiVersion: kubeadp.io/v1alpha1
@@ -470,5 +444,206 @@ metadata:
 spec:
   agentRef:
     name: other-orch
-" || return 1
+  project: other-orch
+  model: mock/mock-model
+" "agentRef is immutable" || return 1
 }
+
+# Negative CRD validation: spec.config and spec.configRef are mutually exclusive on Agent and AgentTemplate
+case_crds_11_config_and_configref_mutually_exclusive() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local ns_args="-n ${STRESS_NS}"
+
+  crd_expect_reject "Agent both config and configRef CEL" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-neg-agent-config-xor
+  namespace: ${STRESS_NS}
+spec:
+  projects:
+  - name: stress-worker
+  teamRef:
+    name: stress-agents
+  workspaceDir: /workspace
+  suspend: true
+  config:
+    model: mock/mock-model
+  configRef:
+    configMapRef:
+      name: some-config
+" "spec.config and spec.configRef are mutually exclusive" || return 1
+
+  crd_expect_reject "AgentTemplate both config and configRef CEL" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentTemplate
+metadata:
+  name: stress-neg-tpl-config-xor
+  namespace: ${STRESS_NS}
+spec:
+  workspaceDir: /workspace
+  config:
+    model: mock/mock-model
+  configRef:
+    configMapRef:
+      name: some-config
+" "spec.config and spec.configRef are mutually exclusive" || return 1
+}
+
+# Negative CRD validation: removing Job.spec.agentRef on an existing Job is refused
+case_crds_12_job_agentref_transition() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local ns_args="-n ${STRESS_NS}"
+  local job_name="stress-trans-$$"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io "$job_name" "$STRESS_NS"
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job_name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  description: "transition test"
+EOF
+
+  crd_expect_reject "Job agentRef cannot be removed on existing job" "$ns_args" "" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job_name}
+  namespace: ${STRESS_NS}
+spec:
+  project: stress-worker
+  model: mock/mock-model
+  description: "transition test"
+" "agentRef cannot be added or removed on an existing job" || return 1
+}
+
+# Quota minRemainingPercent: explicit 0 accepted, out-of-range values rejected
+case_crds_13_quota_min_remaining_percent() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local ns_args="-n ${STRESS_NS}"
+
+  crd_expect_reject "Agent minRemainingPercent above 100" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-neg-quota-min-hi
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: stress-agents
+  workspaceDir: /workspace
+  suspend: true
+  quota:
+    provider:
+      windows:
+        fiveHour:
+          minRemainingPercent: 150
+" "minRemainingPercent" || return 1
+
+  crd_expect_reject "Agent minRemainingPercent below 0" "$ns_args" "--dry-run=server" "
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-neg-quota-min-lo
+  namespace: ${STRESS_NS}
+spec:
+  teamRef:
+    name: stress-agents
+  workspaceDir: /workspace
+  suspend: true
+  quota:
+    provider:
+      windows:
+        weekly:
+          minRemainingPercent: -5
+" "minRemainingPercent" || return 1
+
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io stress-quota-min-zero "$STRESS_NS"
+  ensure_project "stress-quota-min-zero"
+  if ! kubectl -n "$STRESS_NS" apply -f - >/dev/null 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-quota-min-zero
+  namespace: ${STRESS_NS}
+spec:
+  projects:
+  - name: stress-quota-min-zero
+  teamRef:
+    name: stress-agents
+  workspaceDir: /workspace
+  suspend: true
+  quota:
+    provider:
+      windows:
+        fiveHour:
+          minRemainingPercent: 0
+EOF
+  then
+    fail_case "accepted explicit minRemainingPercent 0" "rejected" "apply Agent with quota.provider.windows.fiveHour.minRemainingPercent=0"
+    return 1
+  fi
+}
+
+# Removed Team fields (spec.suspend, spec.defaults [projects and quota], spec.a2a.maxMessageBytes,
+# spec.a2a.rateLimit) are silently dropped by the structural schema.
+case_crds_11_team_defaults_pruned() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s teams.kubeadp.io stress-team-defaults-prune "$STRESS_NS"
+  # As a client without strict validation, for example an old manifest in a GitOps tool.
+  kctl -n "$STRESS_NS" apply --validate=ignore -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: stress-team-defaults-prune
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Pruned Defaults Team
+  suspend: true
+  a2a:
+    enabled: true
+    maxMessageBytes: 1048576
+    rateLimit:
+      requestsPerMinute: 60
+      burst: 10
+  defaults:
+    projects:
+    - demo
+    quota:
+      fiveHour:
+        minRemainingPercent: 20
+        reservePercent: 5
+EOF
+  local name
+  name="$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o jsonpath='{.metadata.name}' 2>/dev/null || echo "")"
+  assert_eq "stress-team-defaults-prune" "$name" "Team with removed fields accepted" || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    assert_eq "true" \
+      "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o 'jsonpath={.spec.a2a.enabled}' 2>/dev/null || true)" \
+      "a2a.enabled retained" || return 1
+    assert_eq "" \
+      "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o 'jsonpath={.spec.suspend}' 2>/dev/null || true)" \
+      "spec.suspend pruned" || return 1
+    assert_eq "" \
+      "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o 'jsonpath={.spec.a2a.maxMessageBytes}' 2>/dev/null || true)" \
+      "a2a.maxMessageBytes pruned" || return 1
+    assert_eq "" \
+      "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o 'jsonpath={.spec.a2a.rateLimit}' 2>/dev/null || true)" \
+      "a2a.rateLimit pruned" || return 1
+    assert_eq "" \
+      "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-team-defaults-prune -o 'jsonpath={.spec.defaults}' 2>/dev/null || true)" \
+      "spec.defaults pruned" || return 1
+  fi
+}
+

@@ -1,1695 +1,936 @@
 #!/usr/bin/env bash
 # Generated REST authz matrix from internal/server/authz.go
+# Regenerate with: python3 tests/stress/gen-cases.py
+#
+# Authz runs before the handler lookup (Auth -> 401, SAR -> 403, handler -> 404),
+# so for every route: no token must give exactly 401, a user without rights
+# exactly 403, and admin GET calls must not give 401 or 403.
 
-# REST GET /api/v1/namespaces across roles (none=401, no-perm=403, admin=2xx/4xx)
+_AUTHZ_POD="stress-worker-pod"
+# _authz_resolve <pattern>: substitute all placeholders with live/fixture values.
+_authz_resolve() {
+  local p="$1"
+  _AUTHZ_POD=$(kctl -n "$STRESS_NS" get pods -l kubeadp.io/agent=stress-worker -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+  [[ -n "$_AUTHZ_POD" ]] || _AUTHZ_POD="stress-worker-pod"
+  p="${p//\{ns\}/$STRESS_NS}"
+  p="${p//\{namespace\}/$STRESS_NS}"
+  p="${p//\{name\}/stress-worker}"
+  p="${p//\{id\}/stress-job-simple}"
+  p="${p//\{pod\}/$_AUTHZ_POD}"
+  p="${p//\{group\}/stress-agents}"
+  p="${p//\{agent\}/stress-worker}"
+  p="${p//\{repo\}/repo-a}"
+  p="${p//\{kind\}/Agent}"
+  p="${p//\{provider\}/mock}"
+  p="${p//\{context\}/stress-ctx}"
+  echo "$p"
+}
+# _authz_route_check <method> <pattern>: the authz matrix for one route.
+# Each call is asserted: no token -> 401, no-perm -> 403, admin GET -> not 401/403.
+_authz_route_check() {
+  local method="$1" pattern="$2"
+  local p; p=$(_authz_resolve "$pattern")
+  if [[ "$pattern" == "/api/v1/a2a/v1/directory" || "$pattern" == "/api/v1/a2a/v1/audit" ]]; then
+    p="$p?namespace=$STRESS_NS"
+  fi
+  rest_call none "$method" "$p"${_AUTHZ_BODY:+ "$_AUTHZ_BODY"}
+  assert_http_status 401 "no token $method $pattern" || return 1
+  rest_call no-perm "$method" "$p"${_AUTHZ_BODY:+ "$_AUTHZ_BODY"}
+  assert_http_status 403 "no-perm $method $pattern" || return 1
+  if [[ "$method" == "GET" ]]; then
+    rest_call admin "$method" "$p"
+    if [[ "$REST_STATUS" == "401" || "$REST_STATUS" == "403" ]]; then
+      fail_case "admin GET not 401/403: $pattern" "$REST_STATUS" "rest_call admin GET"
+      return 1
+    fi
+  fi
+}
+
+# REST GET /api/v1/namespaces: no token=401, no-perm=403, admin GET not 401/403
 case_rest_011_get_api_v1_namespaces() {
-  local p="/api/v1/namespaces"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/namespaces || return 1
 }
 
-# REST GET /api/v1/jobs across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST GET /api/v1/jobs: no token=401, no-perm=403, admin GET not 401/403
 case_rest_012_get_api_v1_jobs() {
-  local p="/api/v1/jobs"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/jobs || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/ across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST GET /api/v1/namespaces/{namespace}/jobs/: no token=401, no-perm=403, admin GET not 401/403
 case_rest_013_get_api_v1_namespaces_namespace_jobs() {
-  local p="/api/v1/namespaces/{namespace}/jobs/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/ across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST POST /api/v1/namespaces/{namespace}/jobs/: no token=401, no-perm=403, admin GET not 401/403
 case_rest_014_post_api_v1_namespaces_namespace_jobs() {
-  local p="/api/v1/namespaces/{namespace}/jobs/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_015_get_api_v1_namespaces_namespace_jobs_name() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/name-preview: no token=401, no-perm=403, admin GET not 401/403
+case_rest_015_post_api_v1_namespaces_namespace_jobs_name_previ() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/name-preview' || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/jobs/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_016_delete_api_v1_namespaces_namespace_jobs_name() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_016_get_api_v1_namespaces_namespace_jobs_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/stop across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_017_post_api_v1_namespaces_namespace_jobs_name_stop() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/stop"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PATCH /api/v1/namespaces/{namespace}/jobs/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_017_patch_api_v1_namespaces_namespace_jobs_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PATCH '/api/v1/namespaces/{namespace}/jobs/{name}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/logs across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_018_get_api_v1_namespaces_namespace_jobs_name_logs() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/logs"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PUT /api/v1/namespaces/{namespace}/jobs/{name}/access: no token=401, no-perm=403, admin GET not 401/403
+case_rest_018_put_api_v1_namespaces_namespace_jobs_name_access() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/namespaces/{namespace}/jobs/{name}/access' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/session across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_019_get_api_v1_namespaces_namespace_jobs_name_sessio() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/session"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST DELETE /api/v1/namespaces/{namespace}/jobs/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_019_delete_api_v1_namespaces_namespace_jobs_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/jobs/{name}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/session/messages across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_020_get_api_v1_namespaces_namespace_jobs_name_sessio() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/session/messages"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/stop: no token=401, no-perm=403, admin GET not 401/403
+case_rest_020_post_api_v1_namespaces_namespace_jobs_name_stop() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/stop' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/retry across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_021_post_api_v1_namespaces_namespace_jobs_name_retry() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/retry"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/logs: no token=401, no-perm=403, admin GET not 401/403
+case_rest_021_get_api_v1_namespaces_namespace_jobs_name_logs() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/logs' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/kill across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_022_post_api_v1_namespaces_namespace_jobs_name_kill() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/kill"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/session: no token=401, no-perm=403, admin GET not 401/403
+case_rest_022_get_api_v1_namespaces_namespace_jobs_name_sessio() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/session' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/commit across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_023_post_api_v1_namespaces_namespace_jobs_name_commi() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/commit"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/session/messages: no token=401, no-perm=403, admin GET not 401/403
+case_rest_023_get_api_v1_namespaces_namespace_jobs_name_sessio() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/session/messages' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/discard across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_024_post_api_v1_namespaces_namespace_jobs_name_disca() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/discard"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/retry: no token=401, no-perm=403, admin GET not 401/403
+case_rest_024_post_api_v1_namespaces_namespace_jobs_name_retry() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/retry' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/clean across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_025_post_api_v1_namespaces_namespace_jobs_name_clean() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/clean"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/kill: no token=401, no-perm=403, admin GET not 401/403
+case_rest_025_post_api_v1_namespaces_namespace_jobs_name_kill() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/kill' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/review across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_026_post_api_v1_namespaces_namespace_jobs_name_revie() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/review"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/commit: no token=401, no-perm=403, admin GET not 401/403
+case_rest_026_post_api_v1_namespaces_namespace_jobs_name_commi() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/commit' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/message across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_027_post_api_v1_namespaces_namespace_jobs_name_messa() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/message"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/discard: no token=401, no-perm=403, admin GET not 401/403
+case_rest_027_post_api_v1_namespaces_namespace_jobs_name_disca() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/discard' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/interrupt across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_028_post_api_v1_namespaces_namespace_jobs_name_inter() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/interrupt"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/clean: no token=401, no-perm=403, admin GET not 401/403
+case_rest_028_post_api_v1_namespaces_namespace_jobs_name_clean() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/clean' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/pause across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_029_post_api_v1_namespaces_namespace_jobs_name_pause() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/pause"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/review: no token=401, no-perm=403, admin GET not 401/403
+case_rest_029_post_api_v1_namespaces_namespace_jobs_name_revie() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/review' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/resume across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_030_post_api_v1_namespaces_namespace_jobs_name_resum() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/resume"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/message: no token=401, no-perm=403, admin GET not 401/403
+case_rest_030_post_api_v1_namespaces_namespace_jobs_name_messa() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/message' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/unrevert across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_031_post_api_v1_namespaces_namespace_jobs_name_unrev() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/unrevert"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/interrupt: no token=401, no-perm=403, admin GET not 401/403
+case_rest_031_post_api_v1_namespaces_namespace_jobs_name_inter() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/interrupt' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/compact across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_032_post_api_v1_namespaces_namespace_jobs_name_compa() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/compact"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/pause: no token=401, no-perm=403, admin GET not 401/403
+case_rest_032_post_api_v1_namespaces_namespace_jobs_name_pause() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/pause' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/fork across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_033_post_api_v1_namespaces_namespace_jobs_name_fork() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/fork"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/resume: no token=401, no-perm=403, admin GET not 401/403
+case_rest_033_post_api_v1_namespaces_namespace_jobs_name_resum() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/resume' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/revert across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_034_post_api_v1_namespaces_namespace_jobs_name_rever() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/revert"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/unrevert: no token=401, no-perm=403, admin GET not 401/403
+case_rest_034_post_api_v1_namespaces_namespace_jobs_name_unrev() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/unrevert' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/quota-override across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_035_post_api_v1_namespaces_namespace_jobs_name_quota() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/quota-override"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/compact: no token=401, no-perm=403, admin GET not 401/403
+case_rest_035_post_api_v1_namespaces_namespace_jobs_name_compa() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/compact' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/export across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_036_get_api_v1_namespaces_namespace_jobs_name_export() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/export"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/fork: no token=401, no-perm=403, admin GET not 401/403
+case_rest_036_post_api_v1_namespaces_namespace_jobs_name_fork() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/fork' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/diff across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_037_get_api_v1_namespaces_namespace_jobs_name_diff() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/diff"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/revert: no token=401, no-perm=403, admin GET not 401/403
+case_rest_037_post_api_v1_namespaces_namespace_jobs_name_rever() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/revert' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/files across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_038_get_api_v1_namespaces_namespace_jobs_name_files() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/files"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/jobs/{name}/quota-override: no token=401, no-perm=403, admin GET not 401/403
+case_rest_038_post_api_v1_namespaces_namespace_jobs_name_quota() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/jobs/{name}/quota-override' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/cat across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_039_get_api_v1_namespaces_namespace_jobs_name_cat() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/cat"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/export: no token=401, no-perm=403, admin GET not 401/403
+case_rest_039_get_api_v1_namespaces_namespace_jobs_name_export() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/export' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_040_get_api_v1_namespaces_namespace_jobs_name_job_lo() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/job-log"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/diff: no token=401, no-perm=403, admin GET not 401/403
+case_rest_040_get_api_v1_namespaces_namespace_jobs_name_diff() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/diff' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/events across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_041_get_api_v1_namespaces_namespace_jobs_name_events() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/events"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/files: no token=401, no-perm=403, admin GET not 401/403
+case_rest_041_get_api_v1_namespaces_namespace_jobs_name_files() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/files' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/todo across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_042_get_api_v1_namespaces_namespace_jobs_name_todo() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/todo"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/cat: no token=401, no-perm=403, admin GET not 401/403
+case_rest_042_get_api_v1_namespaces_namespace_jobs_name_cat() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/cat' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/permissions across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_043_get_api_v1_namespaces_namespace_jobs_name_permis() {
-  local p="/api/v1/namespaces/{namespace}/jobs/{name}/permissions"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log: no token=401, no-perm=403, admin GET not 401/403
+case_rest_043_get_api_v1_namespaces_namespace_jobs_name_job_lo() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/job-log' || return 1
 }
 
-# REST GET /api/v1/cronjobs across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_044_get_api_v1_cronjobs() {
-  local p="/api/v1/cronjobs"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/report: no token=401, no-perm=403, admin GET not 401/403
+case_rest_044_get_api_v1_namespaces_namespace_jobs_name_report() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/report' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/cronjobs/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_045_get_api_v1_namespaces_namespace_cronjobs() {
-  local p="/api/v1/namespaces/{namespace}/cronjobs/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/events: no token=401, no-perm=403, admin GET not 401/403
+case_rest_045_get_api_v1_namespaces_namespace_jobs_name_events() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/events' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/cronjobs/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_046_post_api_v1_namespaces_namespace_cronjobs() {
-  local p="/api/v1/namespaces/{namespace}/cronjobs/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/todo: no token=401, no-perm=403, admin GET not 401/403
+case_rest_046_get_api_v1_namespaces_namespace_jobs_name_todo() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/todo' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/cronjobs/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_047_get_api_v1_namespaces_namespace_cronjobs_name() {
-  local p="/api/v1/namespaces/{namespace}/cronjobs/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/jobs/{name}/permissions: no token=401, no-perm=403, admin GET not 401/403
+case_rest_047_get_api_v1_namespaces_namespace_jobs_name_permis() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/jobs/{name}/permissions' || return 1
 }
 
-# REST PUT /api/v1/namespaces/{namespace}/cronjobs/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_048_put_api_v1_namespaces_namespace_cronjobs_name() {
-  local p="/api/v1/namespaces/{namespace}/cronjobs/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/cronjobs: no token=401, no-perm=403, admin GET not 401/403
+case_rest_048_get_api_v1_cronjobs() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/cronjobs || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/cronjobs/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_049_delete_api_v1_namespaces_namespace_cronjobs_name() {
-  local p="/api/v1/namespaces/{namespace}/cronjobs/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/cronjobs/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_049_get_api_v1_namespaces_namespace_cronjobs() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/cronjobs/' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/cronjobs/{name}/suspend across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_050_post_api_v1_namespaces_namespace_cronjobs_name_s() {
-  local p="/api/v1/namespaces/{namespace}/cronjobs/{name}/suspend"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/cronjobs/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_050_post_api_v1_namespaces_namespace_cronjobs() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/cronjobs/' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/cronjobs/{name}/resume across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_051_post_api_v1_namespaces_namespace_cronjobs_name_r() {
-  local p="/api/v1/namespaces/{namespace}/cronjobs/{name}/resume"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/cronjobs/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_051_get_api_v1_namespaces_namespace_cronjobs_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/cronjobs/{name}' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/cronjobs/{name}/trigger across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_052_post_api_v1_namespaces_namespace_cronjobs_name_t() {
-  local p="/api/v1/namespaces/{namespace}/cronjobs/{name}/trigger"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PUT /api/v1/namespaces/{namespace}/cronjobs/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_052_put_api_v1_namespaces_namespace_cronjobs_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/namespaces/{namespace}/cronjobs/{name}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/cronjobs/{name}/history across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_053_get_api_v1_namespaces_namespace_cronjobs_name_hi() {
-  local p="/api/v1/namespaces/{namespace}/cronjobs/{name}/history"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PATCH /api/v1/namespaces/{namespace}/cronjobs/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_053_patch_api_v1_namespaces_namespace_cronjobs_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PATCH '/api/v1/namespaces/{namespace}/cronjobs/{name}' || return 1
 }
 
-# REST GET /api/v1/agenttemplates across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_054_get_api_v1_agenttemplates() {
-  local p="/api/v1/agenttemplates"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST DELETE /api/v1/namespaces/{namespace}/cronjobs/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_054_delete_api_v1_namespaces_namespace_cronjobs_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/cronjobs/{name}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agenttemplates/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_055_get_api_v1_namespaces_namespace_agenttemplates() {
-  local p="/api/v1/namespaces/{namespace}/agenttemplates/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/cronjobs/{name}/suspend: no token=401, no-perm=403, admin GET not 401/403
+case_rest_055_post_api_v1_namespaces_namespace_cronjobs_name_s() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/cronjobs/{name}/suspend' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agenttemplates/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_056_post_api_v1_namespaces_namespace_agenttemplates() {
-  local p="/api/v1/namespaces/{namespace}/agenttemplates/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/cronjobs/{name}/resume: no token=401, no-perm=403, admin GET not 401/403
+case_rest_056_post_api_v1_namespaces_namespace_cronjobs_name_r() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/cronjobs/{name}/resume' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agenttemplates/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_057_get_api_v1_namespaces_namespace_agenttemplates_n() {
-  local p="/api/v1/namespaces/{namespace}/agenttemplates/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/cronjobs/{name}/trigger: no token=401, no-perm=403, admin GET not 401/403
+case_rest_057_post_api_v1_namespaces_namespace_cronjobs_name_t() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/cronjobs/{name}/trigger' || return 1
 }
 
-# REST PUT /api/v1/namespaces/{namespace}/agenttemplates/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_058_put_api_v1_namespaces_namespace_agenttemplates_n() {
-  local p="/api/v1/namespaces/{namespace}/agenttemplates/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/cronjobs/{name}/history: no token=401, no-perm=403, admin GET not 401/403
+case_rest_058_get_api_v1_namespaces_namespace_cronjobs_name_hi() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/cronjobs/{name}/history' || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/agenttemplates/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_059_delete_api_v1_namespaces_namespace_agenttemplate() {
-  local p="/api/v1/namespaces/{namespace}/agenttemplates/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/agenttemplates: no token=401, no-perm=403, admin GET not 401/403
+case_rest_059_get_api_v1_agenttemplates() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/agenttemplates || return 1
 }
 
-# REST GET /api/v1/agentsessions across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_060_get_api_v1_agentsessions() {
-  local p="/api/v1/agentsessions"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agenttemplates/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_060_get_api_v1_namespaces_namespace_agenttemplates() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agenttemplates/' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agentsessions/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_061_get_api_v1_namespaces_namespace_agentsessions() {
-  local p="/api/v1/namespaces/{namespace}/agentsessions/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agenttemplates/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_061_post_api_v1_namespaces_namespace_agenttemplates() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agenttemplates/' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agentsessions/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_062_post_api_v1_namespaces_namespace_agentsessions() {
-  local p="/api/v1/namespaces/{namespace}/agentsessions/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agenttemplates/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_062_get_api_v1_namespaces_namespace_agenttemplates_n() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agenttemplates/{name}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agentsessions/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_063_get_api_v1_namespaces_namespace_agentsessions_na() {
-  local p="/api/v1/namespaces/{namespace}/agentsessions/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PUT /api/v1/namespaces/{namespace}/agenttemplates/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_063_put_api_v1_namespaces_namespace_agenttemplates_n() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/namespaces/{namespace}/agenttemplates/{name}' || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/agentsessions/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_064_delete_api_v1_namespaces_namespace_agentsessions() {
-  local p="/api/v1/namespaces/{namespace}/agentsessions/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PATCH /api/v1/namespaces/{namespace}/agenttemplates/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_064_patch_api_v1_namespaces_namespace_agenttemplates() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PATCH '/api/v1/namespaces/{namespace}/agenttemplates/{name}' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/start across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_065_post_api_v1_namespaces_namespace_agentsessions_n() {
-  local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/start"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST DELETE /api/v1/namespaces/{namespace}/agenttemplates/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_065_delete_api_v1_namespaces_namespace_agenttemplate() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/agenttemplates/{name}' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/stop across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_066_post_api_v1_namespaces_namespace_agentsessions_n() {
-  local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/stop"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/agentsessions: no token=401, no-perm=403, admin GET not 401/403
+case_rest_066_get_api_v1_agentsessions() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/agentsessions || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/restart across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_067_post_api_v1_namespaces_namespace_agentsessions_n() {
-  local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/restart"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agentsessions/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_067_get_api_v1_namespaces_namespace_agentsessions() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agentsessions/' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_068_get_api_v1_namespaces_namespace_agentsessions_na() {
-  local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/log"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agentsessions/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_068_post_api_v1_namespaces_namespace_agentsessions() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agentsessions/' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/message across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST POST /api/v1/namespaces/{namespace}/agentsessions/name-preview: no token=401, no-perm=403, admin GET not 401/403
 case_rest_069_post_api_v1_namespaces_namespace_agentsessions_n() {
-  local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/message"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agentsessions/name-preview' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST GET /api/v1/namespaces/{namespace}/agentsessions/{name}: no token=401, no-perm=403, admin GET not 401/403
 case_rest_070_get_api_v1_namespaces_namespace_agentsessions_na() {
-  local p="/api/v1/namespaces/{namespace}/agentsessions/{name}/terminal"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agentsessions/{name}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/teams/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_071_get_api_v1_namespaces_namespace_teams() {
-  local p="/api/v1/namespaces/{namespace}/teams/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PATCH /api/v1/namespaces/{namespace}/agentsessions/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_071_patch_api_v1_namespaces_namespace_agentsessions_() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PATCH '/api/v1/namespaces/{namespace}/agentsessions/{name}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/teams/{group} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_072_get_api_v1_namespaces_namespace_teams_group() {
-  local p="/api/v1/namespaces/{namespace}/teams/{group}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PUT /api/v1/namespaces/{namespace}/agentsessions/{name}/access: no token=401, no-perm=403, admin GET not 401/403
+case_rest_072_put_api_v1_namespaces_namespace_agentsessions_na() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/namespaces/{namespace}/agentsessions/{name}/access' || return 1
 }
 
-# REST GET /api/v1/config across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_073_get_api_v1_config() {
-  local p="/api/v1/config"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST DELETE /api/v1/namespaces/{namespace}/agentsessions/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_073_delete_api_v1_namespaces_namespace_agentsessions() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/agentsessions/{name}' || return 1
 }
 
-# REST PUT /api/v1/config across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_074_put_api_v1_config() {
-  local p="/api/v1/config"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/start: no token=401, no-perm=403, admin GET not 401/403
+case_rest_074_post_api_v1_namespaces_namespace_agentsessions_n() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agentsessions/{name}/start' || return 1
 }
 
-# REST GET /api/v1/registries across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_075_get_api_v1_registries() {
-  local p="/api/v1/registries"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/stop: no token=401, no-perm=403, admin GET not 401/403
+case_rest_075_post_api_v1_namespaces_namespace_agentsessions_n() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agentsessions/{name}/stop' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/registries/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_076_get_api_v1_namespaces_namespace_registries() {
-  local p="/api/v1/namespaces/{namespace}/registries/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/restart: no token=401, no-perm=403, admin GET not 401/403
+case_rest_076_post_api_v1_namespaces_namespace_agentsessions_n() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agentsessions/{name}/restart' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/registries/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_077_post_api_v1_namespaces_namespace_registries() {
-  local p="/api/v1/namespaces/{namespace}/registries/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log: no token=401, no-perm=403, admin GET not 401/403
+case_rest_077_get_api_v1_namespaces_namespace_agentsessions_na() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agentsessions/{name}/log' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/registries/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_078_get_api_v1_namespaces_namespace_registries_name() {
-  local p="/api/v1/namespaces/{namespace}/registries/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/message: no token=401, no-perm=403, admin GET not 401/403
+case_rest_078_post_api_v1_namespaces_namespace_agentsessions_n() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agentsessions/{name}/message' || return 1
 }
 
-# REST PUT /api/v1/namespaces/{namespace}/registries/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_079_put_api_v1_namespaces_namespace_registries_name() {
-  local p="/api/v1/namespaces/{namespace}/registries/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal: no token=401, no-perm=403, admin GET not 401/403
+case_rest_079_get_api_v1_namespaces_namespace_agentsessions_na() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agentsessions/{name}/terminal' || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/registries/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_080_delete_api_v1_namespaces_namespace_registries_na() {
-  local p="/api/v1/namespaces/{namespace}/registries/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/teams/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_080_get_api_v1_namespaces_namespace_teams() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/teams/' || return 1
 }
 
-# REST GET /api/v1/agents across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_081_get_api_v1_agents() {
-  local p="/api/v1/agents"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/teams/{group}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_081_get_api_v1_namespaces_namespace_teams_group() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/teams/{group}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_082_get_api_v1_namespaces_namespace_agents() {
-  local p="/api/v1/namespaces/{namespace}/agents/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/config: no token=401, no-perm=403, admin GET not 401/403
+case_rest_082_get_api_v1_config() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/config || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_083_post_api_v1_namespaces_namespace_agents() {
-  local p="/api/v1/namespaces/{namespace}/agents/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PUT /api/v1/config: no token=401, no-perm=403, admin GET not 401/403
+case_rest_083_put_api_v1_config() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT /api/v1/config || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_084_get_api_v1_namespaces_namespace_agents_name() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PATCH /api/v1/config: no token=401, no-perm=403, admin GET not 401/403
+case_rest_084_patch_api_v1_config() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PATCH /api/v1/config || return 1
 }
 
-# REST PUT /api/v1/namespaces/{namespace}/agents/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_085_put_api_v1_namespaces_namespace_agents_name() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/system/logs: no token=401, no-perm=403, admin GET not 401/403
+case_rest_085_get_api_v1_system_logs() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/system/logs || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/agents/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_086_delete_api_v1_namespaces_namespace_agents_name() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/system/logs/{pod}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_086_get_api_v1_system_logs_pod() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/system/logs/{pod}' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/suspend across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_087_post_api_v1_namespaces_namespace_agents_name_sus() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/suspend"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/agents: no token=401, no-perm=403, admin GET not 401/403
+case_rest_087_get_api_v1_agents() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/agents || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/resume across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_088_post_api_v1_namespaces_namespace_agents_name_res() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/resume"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agents/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_088_get_api_v1_namespaces_namespace_agents() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/share across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_089_get_api_v1_namespaces_namespace_agents_name_shar() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/share"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agents/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_089_post_api_v1_namespaces_namespace_agents() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/share across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_090_post_api_v1_namespaces_namespace_agents_name_sha() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/share"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_090_get_api_v1_namespaces_namespace_agents_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}' || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/agents/{name}/share across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_091_delete_api_v1_namespaces_namespace_agents_name_s() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/share"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PUT /api/v1/namespaces/{namespace}/agents/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_091_put_api_v1_namespaces_namespace_agents_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/namespaces/{namespace}/agents/{name}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/terminal across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_092_get_api_v1_namespaces_namespace_agents_name_term() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/terminal"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PATCH /api/v1/namespaces/{namespace}/agents/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_092_patch_api_v1_namespaces_namespace_agents_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PATCH '/api/v1/namespaces/{namespace}/agents/{name}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/quota across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_093_get_api_v1_namespaces_namespace_agents_name_quot() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/quota"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST DELETE /api/v1/namespaces/{namespace}/agents/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_093_delete_api_v1_namespaces_namespace_agents_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/agents/{name}' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_094_post_api_v1_namespaces_namespace_agents_name_quo() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/quota/refresh"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/suspend: no token=401, no-perm=403, admin GET not 401/403
+case_rest_094_post_api_v1_namespaces_namespace_agents_name_sus() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/suspend' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/info across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_095_get_api_v1_namespaces_namespace_agents_name_work() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/info"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/resume: no token=401, no-perm=403, admin GET not 401/403
+case_rest_095_post_api_v1_namespaces_namespace_agents_name_res() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/resume' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_096_get_api_v1_namespaces_namespace_agents_name_work() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/update-now: no token=401, no-perm=403, admin GET not 401/403
+case_rest_096_post_api_v1_namespaces_namespace_agents_name_upd() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/update-now' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_097_get_api_v1_namespaces_namespace_agents_name_work() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/models"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agentsessions/{name}/share: no token=401, no-perm=403, admin GET not 401/403
+case_rest_097_get_api_v1_namespaces_namespace_agentsessions_na() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agentsessions/{name}/share' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/logs across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_098_get_api_v1_namespaces_namespace_agents_name_work() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/logs"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/share: no token=401, no-perm=403, admin GET not 401/403
+case_rest_098_post_api_v1_namespaces_namespace_agentsessions_n() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agentsessions/{name}/share' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/quota across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_099_get_api_v1_namespaces_namespace_agents_name_work() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/quota"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST DELETE /api/v1/namespaces/{namespace}/agentsessions/{name}/share: no token=401, no-perm=403, admin GET not 401/403
+case_rest_099_delete_api_v1_namespaces_namespace_agentsessions() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/agentsessions/{name}/share' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/projects across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_100_get_api_v1_namespaces_namespace_agents_name_work() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/projects"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/terminal: no token=401, no-perm=403, admin GET not 401/403
+case_rest_100_get_api_v1_namespaces_namespace_agents_name_term() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/terminal' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/pods across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_101_get_api_v1_namespaces_namespace_agents_name_pods() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/pods"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/quota: no token=401, no-perm=403, admin GET not 401/403
+case_rest_101_get_api_v1_namespaces_namespace_agents_name_quot() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/quota' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_102_get_api_v1_namespaces_namespace_agents_name_pods() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh: no token=401, no-perm=403, admin GET not 401/403
+case_rest_102_post_api_v1_namespaces_namespace_agents_name_quo() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/quota/refresh' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/info: no token=401, no-perm=403, admin GET not 401/403
 case_rest_103_get_api_v1_namespaces_namespace_agents_name_work() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/info' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_104_post_api_v1_namespaces_namespace_agents_name_wor() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities: no token=401, no-perm=403, admin GET not 401/403
+case_rest_104_get_api_v1_namespaces_namespace_agents_name_work() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models: no token=401, no-perm=403, admin GET not 401/403
 case_rest_105_get_api_v1_namespaces_namespace_agents_name_work() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/models' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/quota: no token=401, no-perm=403, admin GET not 401/403
 case_rest_106_get_api_v1_namespaces_namespace_agents_name_work() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/quota' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/projects: no token=401, no-perm=403, admin GET not 401/403
 case_rest_107_get_api_v1_namespaces_namespace_agents_name_work() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/projects' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_108_post_api_v1_namespaces_namespace_agents_name_wor() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/pods: no token=401, no-perm=403, admin GET not 401/403
+case_rest_108_get_api_v1_namespaces_namespace_agents_name_pods() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/pods' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_109_post_api_v1_namespaces_namespace_agents_name_wor() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs: no token=401, no-perm=403, admin GET not 401/403
+case_rest_109_get_api_v1_namespaces_namespace_agents_name_pods() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_110_post_api_v1_namespaces_namespace_agents_name_wor() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs: no token=401, no-perm=403, admin GET not 401/403
+case_rest_110_get_api_v1_namespaces_namespace_agents_name_work() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs' || return 1
 }
 
-# REST PUT /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_111_put_api_v1_namespaces_namespace_agents_name_work() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs: no token=401, no-perm=403, admin GET not 401/403
+case_rest_111_post_api_v1_namespaces_namespace_agents_name_wor() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs' || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_112_delete_api_v1_namespaces_namespace_agents_name_w() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status: no token=401, no-perm=403, admin GET not 401/403
+case_rest_112_get_api_v1_namespaces_namespace_agents_name_work() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_113_post_api_v1_namespaces_namespace_agents_name_wor() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods: no token=401, no-perm=403, admin GET not 401/403
+case_rest_113_get_api_v1_namespaces_namespace_agents_name_work() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start: no token=401, no-perm=403, admin GET not 401/403
 case_rest_114_post_api_v1_namespaces_namespace_agents_name_wor() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/gc across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code: no token=401, no-perm=403, admin GET not 401/403
 case_rest_115_post_api_v1_namespaces_namespace_agents_name_wor() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/gc"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/init across roles (none=401, no-perm=403, admin=2xx/4xx)
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel: no token=401, no-perm=403, admin GET not 401/403
 case_rest_116_post_api_v1_namespaces_namespace_agents_name_wor() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/init"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_117_post_api_v1_namespaces_namespace_agents_name_wor() {
-  local p="/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PUT /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials: no token=401, no-perm=403, admin GET not 401/403
+case_rest_117_put_api_v1_namespaces_namespace_agents_name_work() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/projects across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_118_get_api_v1_namespaces_namespace_projects() {
-  local p="/api/v1/namespaces/{namespace}/projects"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST DELETE /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_118_delete_api_v1_namespaces_namespace_agents_name_w() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/projects across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_119_post_api_v1_namespaces_namespace_projects() {
-  local p="/api/v1/namespaces/{namespace}/projects"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/gc: no token=401, no-perm=403, admin GET not 401/403
+case_rest_119_post_api_v1_namespaces_namespace_agents_name_wor() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/gc' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/projects/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_120_get_api_v1_namespaces_namespace_projects_name() {
-  local p="/api/v1/namespaces/{namespace}/projects/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/init: no token=401, no-perm=403, admin GET not 401/403
+case_rest_120_post_api_v1_namespaces_namespace_agents_name_wor() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/init' || return 1
 }
 
-# REST PUT /api/v1/namespaces/{namespace}/projects/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_121_put_api_v1_namespaces_namespace_projects_name() {
-  local p="/api/v1/namespaces/{namespace}/projects/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair: no token=401, no-perm=403, admin GET not 401/403
+case_rest_121_post_api_v1_namespaces_namespace_agents_name_wor() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair' || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/projects/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_122_delete_api_v1_namespaces_namespace_projects_name() {
-  local p="/api/v1/namespaces/{namespace}/projects/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/projects: no token=401, no-perm=403, admin GET not 401/403
+case_rest_122_get_api_v1_namespaces_namespace_projects() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/projects' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_123_get_api_v1_namespaces_namespace_projects_name_re() {
-  local p="/api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/projects: no token=401, no-perm=403, admin GET not 401/403
+case_rest_123_post_api_v1_namespaces_namespace_projects() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/projects' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/teams across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_124_post_api_v1_namespaces_namespace_teams() {
-  local p="/api/v1/namespaces/{namespace}/teams"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/projects/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_124_get_api_v1_namespaces_namespace_projects_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/projects/{name}' || return 1
 }
 
-# REST PUT /api/v1/namespaces/{namespace}/teams/{group} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_125_put_api_v1_namespaces_namespace_teams_group() {
-  local p="/api/v1/namespaces/{namespace}/teams/{group}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PUT /api/v1/namespaces/{namespace}/projects/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_125_put_api_v1_namespaces_namespace_projects_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/namespaces/{namespace}/projects/{name}' || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/teams/{group} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_126_delete_api_v1_namespaces_namespace_teams_group() {
-  local p="/api/v1/namespaces/{namespace}/teams/{group}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PATCH /api/v1/namespaces/{namespace}/projects/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_126_patch_api_v1_namespaces_namespace_projects_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PATCH '/api/v1/namespaces/{namespace}/projects/{name}' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_127_post_api_v1_namespaces_namespace_teams_group_mem() {
-  local p="/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST DELETE /api/v1/namespaces/{namespace}/projects/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_127_delete_api_v1_namespaces_namespace_projects_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/projects/{name}' || return 1
 }
 
-# REST GET /api/v1/schemas/{kind} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_128_get_api_v1_schemas_kind() {
-  local p="/api/v1/schemas/{kind}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches: no token=401, no-perm=403, admin GET not 401/403
+case_rest_128_get_api_v1_namespaces_namespace_projects_name_re() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/a2a/tokens/renew across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_129_post_api_v1_namespaces_namespace_a2a_tokens_rene() {
-  local p="/api/v1/namespaces/{namespace}/a2a/tokens/renew"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p" '{"kind":"job","name":"stress-job-simple"}'
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p" '{"kind":"job","name":"stress-job-simple"}'
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 403" "no-perm"; fi
-  rest_call no-perm POST "$p" '{}'
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "400" "invalid-body"; fi
+# REST GET /api/v1/namespaces/{namespace}/projects/{name}/contexts/{context}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_129_get_api_v1_namespaces_namespace_projects_name_co() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/projects/{name}/contexts/{context}' || return 1
 }
 
-# REST GET /api/v1/a2a/v1/directory across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_130_get_api_v1_a2a_v1_directory() {
-  local p="/api/v1/a2a/v1/directory"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/teams: no token=401, no-perm=403, admin GET not 401/403
+case_rest_130_post_api_v1_namespaces_namespace_teams() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/teams' || return 1
 }
 
-# REST GET /api/v1/a2a/v1/audit across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_131_get_api_v1_a2a_v1_audit() {
-  local p="/api/v1/a2a/v1/audit"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST PUT /api/v1/namespaces/{namespace}/teams/{group}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_131_put_api_v1_namespaces_namespace_teams_group() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/namespaces/{namespace}/teams/{group}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/a2apolicies/ across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_132_get_api_v1_namespaces_namespace_a2apolicies() {
-  local p="/api/v1/namespaces/{namespace}/a2apolicies/"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST DELETE /api/v1/namespaces/{namespace}/teams/{group}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_132_delete_api_v1_namespaces_namespace_teams_group() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/teams/{group}' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/a2apolicies/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_133_get_api_v1_namespaces_namespace_a2apolicies_name() {
-  local p="/api/v1/namespaces/{namespace}/a2apolicies/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST POST /api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move: no token=401, no-perm=403, admin GET not 401/403
+case_rest_133_post_api_v1_namespaces_namespace_teams_group_mem() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/a2apolicies across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_134_post_api_v1_namespaces_namespace_a2apolicies() {
-  local p="/api/v1/namespaces/{namespace}/a2apolicies"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/schemas/{kind}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_134_get_api_v1_schemas_kind() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/schemas/{kind}' || return 1
 }
 
-# REST PUT /api/v1/namespaces/{namespace}/a2apolicies/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_135_put_api_v1_namespaces_namespace_a2apolicies_name() {
-  local p="/api/v1/namespaces/{namespace}/a2apolicies/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm PUT "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/references/{kind}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_135_get_api_v1_namespaces_namespace_references_kind() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/references/{kind}' || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/a2apolicies/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_136_delete_api_v1_namespaces_namespace_a2apolicies_n() {
-  local p="/api/v1/namespaces/{namespace}/a2apolicies/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/storageclasses: no token=401, no-perm=403, admin GET not 401/403
+case_rest_136_get_api_v1_namespaces_namespace_storageclasses() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/storageclasses' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/serviceaccounts across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_137_get_api_v1_namespaces_namespace_serviceaccounts() {
-  local p="/api/v1/namespaces/{namespace}/serviceaccounts"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/a2a/v1/directory: no token=401, no-perm=403, admin GET not 401/403
+case_rest_137_get_api_v1_a2a_v1_directory() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/a2a/v1/directory || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/serviceaccounts across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_138_post_api_v1_namespaces_namespace_serviceaccounts() {
-  local p="/api/v1/namespaces/{namespace}/serviceaccounts"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm POST "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/a2a/v1/audit: no token=401, no-perm=403, admin GET not 401/403
+case_rest_138_get_api_v1_a2a_v1_audit() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/a2a/v1/audit || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/serviceaccounts/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_139_get_api_v1_namespaces_namespace_serviceaccounts_() {
-  local p="/api/v1/namespaces/{namespace}/serviceaccounts/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm GET "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/a2apolicies/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_139_get_api_v1_namespaces_namespace_a2apolicies() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/a2apolicies/' || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/serviceaccounts/{name} across roles (none=401, no-perm=403, admin=2xx/4xx)
-case_rest_140_delete_api_v1_namespaces_namespace_serviceaccoun() {
-  local p="/api/v1/namespaces/{namespace}/serviceaccounts/{name}"
-  p="${p//\{ns\}/$STRESS_NS}"
-  p="${p//\{namespace\}/$STRESS_NS}"
-  p="${p//\{name\}/stress-worker}"
-  p="${p//\{id\}/stress-job-simple}"
-  rest_call none DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "401 404" "unauth"; fi
-  rest_call no-perm DELETE "$p"
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then assert_http_in "403 404" "no-perm"; fi
+# REST GET /api/v1/namespaces/{namespace}/a2apolicies/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_140_get_api_v1_namespaces_namespace_a2apolicies_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/a2apolicies/{name}' || return 1
+}
+
+# REST POST /api/v1/namespaces/{namespace}/a2apolicies: no token=401, no-perm=403, admin GET not 401/403
+case_rest_141_post_api_v1_namespaces_namespace_a2apolicies() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/a2apolicies' || return 1
+}
+
+# REST PUT /api/v1/namespaces/{namespace}/a2apolicies/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_142_put_api_v1_namespaces_namespace_a2apolicies_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/namespaces/{namespace}/a2apolicies/{name}' || return 1
+}
+
+# REST DELETE /api/v1/namespaces/{namespace}/a2apolicies/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_143_delete_api_v1_namespaces_namespace_a2apolicies_n() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/a2apolicies/{name}' || return 1
+}
+
+# REST GET /api/v1/namespaces/{namespace}/a2a/can-message: no token=401, no-perm=403, admin GET not 401/403
+case_rest_144_get_api_v1_namespaces_namespace_a2a_can_message() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/a2a/can-message' || return 1
+}
+
+# REST GET /api/v1/namespaces/{namespace}/access/roles: no token=401, no-perm=403, admin GET not 401/403
+case_rest_145_get_api_v1_namespaces_namespace_access_roles() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/access/roles' || return 1
+}
+
+# REST GET /api/v1/namespaces/{namespace}/access/discovery: no token=401, no-perm=403, admin GET not 401/403
+case_rest_146_get_api_v1_namespaces_namespace_access_discovery() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/access/discovery' || return 1
+}
+
+# REST GET /api/v1/namespaces/{namespace}/roles/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_147_get_api_v1_namespaces_namespace_roles() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/roles/' || return 1
+}
+
+# REST POST /api/v1/namespaces/{namespace}/roles/: no token=401, no-perm=403, admin GET not 401/403
+case_rest_148_post_api_v1_namespaces_namespace_roles() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/roles/' || return 1
+}
+
+# REST GET /api/v1/namespaces/{namespace}/roles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_149_get_api_v1_namespaces_namespace_roles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/roles/{name}' || return 1
+}
+
+# REST PUT /api/v1/namespaces/{namespace}/roles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_150_put_api_v1_namespaces_namespace_roles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/namespaces/{namespace}/roles/{name}' || return 1
+}
+
+# REST DELETE /api/v1/namespaces/{namespace}/roles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_151_delete_api_v1_namespaces_namespace_roles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/roles/{name}' || return 1
+}
+
+# REST POST /api/v1/namespaces/{namespace}/roles/{name}/available: no token=401, no-perm=403, admin GET not 401/403
+case_rest_152_post_api_v1_namespaces_namespace_roles_name_avai() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/roles/{name}/available' || return 1
+}
+
+# REST GET /api/v1/clusterroles: no token=401, no-perm=403, admin GET not 401/403
+case_rest_153_get_api_v1_clusterroles() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET /api/v1/clusterroles || return 1
+}
+
+# REST POST /api/v1/clusterroles: no token=401, no-perm=403, admin GET not 401/403
+case_rest_154_post_api_v1_clusterroles() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST /api/v1/clusterroles || return 1
+}
+
+# REST GET /api/v1/clusterroles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_155_get_api_v1_clusterroles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check GET '/api/v1/clusterroles/{name}' || return 1
+}
+
+# REST PUT /api/v1/clusterroles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_156_put_api_v1_clusterroles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check PUT '/api/v1/clusterroles/{name}' || return 1
+}
+
+# REST DELETE /api/v1/clusterroles/{name}: no token=401, no-perm=403, admin GET not 401/403
+case_rest_157_delete_api_v1_clusterroles_name() {
+  local _AUTHZ_BODY=""
+  _authz_route_check DELETE '/api/v1/clusterroles/{name}' || return 1
+}
+
+# REST POST /api/v1/clusterroles/{name}/available: no token=401, no-perm=403, admin GET not 401/403
+case_rest_158_post_api_v1_clusterroles_name_available() {
+  local _AUTHZ_BODY=""
+  _authz_route_check POST '/api/v1/clusterroles/{name}/available' || return 1
 }
 

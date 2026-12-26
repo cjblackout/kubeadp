@@ -6,7 +6,9 @@ use serde_json::json;
 use crate::core::activity;
 use crate::core::args::ListArgs;
 use crate::core::config::Config;
-use crate::core::job::{compute_and_persist_status, list_jobs, JobMetadata, JobStatus};
+use crate::core::job::{
+    compute_and_persist_status, list_idempotency_keys, list_jobs, JobMetadata, JobStatus,
+};
 use crate::core::output::CommandOutput;
 
 /// The engines a job row can report. Legacy rows (written before engine
@@ -165,6 +167,14 @@ pub fn run_filtered(
     let now = std::time::SystemTime::now();
     let now_dt = chrono::Utc::now();
 
+    // The idempotency key is stored in the state DB but not on `JobMetadata`
+    // (a full-struct field would ripple through every job initializer). It is
+    // surfaced only in the list route so the controller can match a worker job
+    // back to the Job CR that submitted it even before `status.jobId` is
+    // written. A read error is non-fatal: an empty map simply means no key is
+    // reported (the controller falls back to the direct links).
+    let idempotency_keys = list_idempotency_keys(&config.state_root).unwrap_or_default();
+
     let mut job_entries = Vec::with_capacity(rows.len());
     let mut output = CommandOutput::new(json!({ "jobs": job_entries }));
 
@@ -178,6 +188,9 @@ pub fn run_filtered(
         "{:-<10} {:-<16} {:-<16} {:-<20} {:-<8} {:-<10} {:-<6} {:-<35}",
         "", "", "", "", "", "", "", ""
     ));
+
+    let memory_snapshot =
+        crate::core::hindsight_queue::MemoryStatusSnapshot::load(&config.state_root);
 
     for (job, status) in &rows {
         let status = *status;
@@ -218,7 +231,10 @@ pub fn run_filtered(
                 &job.worktree_path,
                 job.pid,
                 fallback,
-                Some(&config.sandbox_home),
+                Some(&crate::core::run_home::job_home(
+                    &config.state_root,
+                    &job.job_id,
+                )),
             );
             let threshold = std::time::Duration::from_secs(config.stall_minutes * 60);
             let stall = activity::assess_stall(
@@ -282,13 +298,10 @@ pub fn run_filtered(
             None => (String::from("-"), None, false),
         };
 
-        // The default project is not a listed project: show jobs that run on
-        // it as having no project (matches the `job_to_json` mapping).
-        let display_project = crate::core::workspace_layout::display_project(&job.project);
         output.push_out(format!(
             "{:<10} {:<16} {:<16} {:<20} {:<8} {:<10} {:<6} {}",
             job.job_id,
-            display_project,
+            job.project,
             running_status_str,
             created_str,
             age_str,
@@ -297,11 +310,11 @@ pub fn run_filtered(
             truncated_prompt
         ));
 
-        let mut entry = crate::core::job::job_to_json_with_home(
+        let mut entry = crate::core::job::job_to_json_with_memory(
             job,
             status,
             &config.state_root,
-            Some(&config.sandbox_home),
+            &memory_snapshot,
         )?;
         // Additive keys for every job (old clients ignore them): elapsed
         // since creation, seconds since the last activity anchor (null when
@@ -310,6 +323,11 @@ pub fn run_filtered(
         entry["elapsed_seconds"] = json!(age_secs);
         entry["last_activity_seconds"] = json!(last_activity_secs);
         entry["possibly_stalled"] = json!(possibly_stalled);
+        // Omitted (absent) when the job was started without a key so old
+        // workers never report a spurious empty key.
+        if let Some(key) = idempotency_keys.get(&job.job_id) {
+            entry["idempotency_key"] = json!(key);
+        }
         if let Some((stall, act)) = &stalled {
             entry["idle_secs"] = json!(stall.idle_secs);
             entry["last_activity_time"] =
@@ -371,11 +389,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
         if let Some(line) = log_line {
@@ -590,11 +610,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             finished_at: None,
             engine: engine.map(str::to_string),
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
     }

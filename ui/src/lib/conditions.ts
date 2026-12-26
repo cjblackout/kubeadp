@@ -1,5 +1,4 @@
 const CONDITION_LABELS: Record<string, string> = {
-  PodPending: 'Pod Scheduled',
   WorkerReachable: 'Worker Reachable',
   WorkerSyncStale: 'Worker State Fresh',
   ServerReady: 'Server Ready',
@@ -9,11 +8,13 @@ const CONDITION_LABELS: Record<string, string> = {
   Suspended: 'Suspended',
   Queued: 'Queued for Capacity',
   JobStalled: 'Stalled',
-  JobLost: 'Worker Job Lost',
+  JobLost: 'Job Lost',
   Succeeded: 'Succeeded',
   Stopped: 'Stopped',
   InstructionsLoaded: 'Instructions Loaded',
   MountsVisible: 'Mounts Visible',
+  SandboxReady: 'Sandbox Ready',
+  EngineSetupRequired: 'Engine Setup Required',
   AgentReady: 'Agent Ready',
   Ready: 'Ready',
   Valid: 'Valid',
@@ -26,10 +27,8 @@ const CONDITION_LABELS: Record<string, string> = {
 
 const REASON_LABELS: Record<string, string> = {
   Valid: 'Valid',
-  NoOrchestrator: 'No Orchestrator',
-  NoWorker: 'No Worker',
+  AllMembersSuspended: 'All Members Suspended',
   NoAgents: 'No Agents',
-  SingleMember: 'Single Member',
   TeamListError: 'Team List Error',
   NoTeam: 'No Team',
   Loaded: 'Loaded',
@@ -37,9 +36,14 @@ const REASON_LABELS: Record<string, string> = {
   Missing: 'Missing',
   Visible: 'Visible',
   Invisible: 'Invisible',
+  SetupRequired: 'Setup Required',
+  SetupBlocked: 'Setup Blocked',
   JobStalled: 'Job Stalled',
   Timeout: 'Timed Out',
   ActionQueued: 'Action Queued',
+  AgentAvailable: 'Agent Available',
+  AgentNotFound: 'Agent Not Found',
+  OOMKilled: 'OOM Killed',
 };
 
 const KNOWN_TYPOS: Record<string, string> = {

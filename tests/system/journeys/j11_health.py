@@ -20,7 +20,6 @@ from framework import CaseSpec
 from truth import job_worker
 
 AGENT = "j11-agent"
-ENGINE = "opencode"
 CPU = "100m"
 # The worker's documented minimum is memory request 512Mi / limit 4Gi
 # (src/kubeadp-agent/docs/installation.md). A pod with a memory limit below
@@ -32,7 +31,7 @@ MEM = "4Gi"
 CONCURRENCY = 4
 ROUNDS = 6
 BOUND = 5.0  # seconds, the per-call latency bound under load
-# The worker's own concurrency cap (worker.maxParallel) defaults to 3
+# The worker's own concurrency cap (maxConcurrentJobs) defaults to 3
 # (src/kubeadp-agent/src/core/config.rs). The case fires CONCURRENCY jobs, so
 # raise the cap to match -- otherwise the excess job waits/fails at the worker
 # (website/docs/features/concurrency-quota.md).
@@ -49,10 +48,9 @@ def _pod_spec(cpu: str = CPU, mem: str = MEM, mem_req: str = MEM_REQUEST) -> dic
 
 
 def _agent_spec(cpu: str = CPU, mem: str = MEM) -> dict:
-    return {"engine": ENGINE, "workspaceDir": "/ws",
-            "serviceAccountName": "default",
+    return {"workspaceDir": "/ws",
             "podSpec": {"resources": _pod_spec(cpu, mem)},
-            "worker": {"maxParallel": MAX_PARALLEL}}
+            "maxConcurrentJobs": MAX_PARALLEL}
 
 
 def _agent(ctx, name: str = AGENT, spec: dict = None) -> dict:
@@ -96,7 +94,7 @@ def run_smallest_cpu(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_concurrent_no_restarts(ctx, engine):
     _agent(ctx)
-    jobs = [ctx.env.create_job(ctx.case.case_id, ENGINE, "noop", "concurrent load",
+    jobs = [ctx.env.create_job(ctx.case.case_id, engine, "noop", "concurrent load",
                                agent=AGENT)
             for _ in range(CONCURRENCY)]
     names = [j["metadata"]["name"] for j in jobs]
@@ -118,7 +116,7 @@ def run_concurrent_no_restarts(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_api_latency_under_load(ctx, engine):
     _agent(ctx)
-    jobs = [ctx.env.create_job(ctx.case.case_id, ENGINE, "noop", "load",
+    jobs = [ctx.env.create_job(ctx.case.case_id, engine, "noop", "load",
                                agent=AGENT)
             for _ in range(CONCURRENCY)]
     names = [j["metadata"]["name"] for j in jobs]

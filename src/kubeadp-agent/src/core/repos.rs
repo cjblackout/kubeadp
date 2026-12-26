@@ -12,6 +12,7 @@
 //! orphaned job worktrees to it (`repair_worktree`).
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -110,9 +111,8 @@ fn git_run_with_config(
     args: &[&str],
     quiet: bool,
 ) -> Result<()> {
-    let mut cmd = crate::core::git::hardened_git();
+    let mut cmd = crate::core::git::hardened_git(repo_dir)?;
     cmd.args(config_args);
-    cmd.args(["-C", &repo_dir.to_string_lossy()]);
     for a in args {
         cmd.arg(a);
     }
@@ -141,8 +141,11 @@ fn git_run_with_config(
 /// Captures the trimmed stdout of a git call; `None` on failure or empty
 /// output.
 fn git_stdout(repo_dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = crate::core::git::hardened_git();
-    cmd.args(["-C", &repo_dir.to_string_lossy()]).args(args);
+    let mut cmd = match crate::core::git::hardened_git(repo_dir) {
+        Ok(c) => c,
+        Err(_) => return None,
+    };
+    cmd.args(args);
     let out = crate::core::reaper::output_tracked(&mut cmd).ok()?;
     if !out.status.success() {
         return None;
@@ -211,7 +214,7 @@ fn https_host(url: &str) -> Option<String> {
 /// `-c` arguments that let a `git fetch` of `url` authenticate with the credential configured for its
 /// host, or nothing when none is (or the variable holding the token is unset: the fetch then fails
 /// with git's own error instead of sending an empty password).
-fn credential_config_args(url: &str) -> Vec<String> {
+pub(crate) fn credential_config_args(url: &str) -> Vec<String> {
     let Some(want) = https_host(url) else {
         return Vec::new();
     };
@@ -306,7 +309,7 @@ pub fn project_git_repo(config: &Config, project: &str) -> PathBuf {
     if private.exists() {
         private
     } else {
-        config.workspace_root.join(project)
+        crate::core::workspace_layout::project_checkout(&config.workspace_root, project)
     }
 }
 
@@ -496,34 +499,19 @@ fn gitdir_target(worktree_path: &Path) -> Option<String> {
 }
 
 /// Whether the worktree's link to its git admin data is dangling: the `.git`
-/// file's `gitdir` directory is gone (the git-sync re-init signature), the
-/// `.git` file is missing or malformed, or git itself cannot resolve the
-/// worktree. A directory `.git` (the worktree IS a repo checkout) is never
-/// dangling.
+/// file is missing or malformed, or its `gitdir` directory is gone or holds no
+/// `HEAD` (the git-sync re-init signature). A directory `.git` (the worktree
+/// IS a repo checkout) is never dangling.
+///
+/// Files decide, never a git command: a repair replaces the index and the HEAD
+/// of the job, so a git or sandbox that fails for another reason must not be
+/// taken for a lost admin directory.
 pub fn worktree_gitdir_dangling(worktree_path: &Path) -> bool {
-    if !worktree_path.exists() {
+    if !worktree_path.exists() || worktree_path.join(".git").is_dir() {
         return false;
     }
-    let dotgit = worktree_path.join(".git");
-    if dotgit.is_dir() {
-        return false;
-    }
-    let Some(target) = gitdir_target(worktree_path) else {
-        return true;
-    };
-    if !Path::new(&target).exists() {
-        return true;
-    }
-    // The gitdir exists but the pair may be inconsistent: probe it.
-    let mut cmd = crate::core::git::hardened_git();
-    cmd.args([
-        "-C",
-        &worktree_path.to_string_lossy(),
-        "rev-parse",
-        "--git-dir",
-    ]);
-    let out = crate::core::reaper::output_tracked(&mut cmd);
-    !matches!(out, Ok(o) if o.status.success())
+    gitdir_target(worktree_path)
+        .is_none_or(|target| !worktree_path.join(target).join("HEAD").is_file())
 }
 
 /// The result of [`repair_worktree`].
@@ -564,15 +552,16 @@ impl RepairOutcome {
 ///    a hard error naming the job and the base -- nothing is guessed,
 /// 2. create a fresh admin directory by adding a throwaway detached,
 ///    un-checked-out worktree at a temp path whose basename is the job id,
+///    and fill its index from the base commit, so the on-disk files show as
+///    the job's real changes (modified tracked files as `M`, new files as
+///    `??`, deleted as `D`),
 /// 3. rewrite the job worktree's `.git` file to point at the new admin dir
 ///    and the admin dir's `gitdir` file back at the job worktree, and drop
 ///    the temp directory,
-/// 4. run a MIXED `git reset` in the job worktree so its index matches the
-///    base commit and the on-disk files show as the job's real changes
-///    (modified tracked files as `M`, new files as `??`, deleted as `D`).
 ///
-/// `git checkout`, `git clean` and `git reset --hard` are never run in a
-/// job worktree; no file content is read from or written to the worktree.
+/// No git command runs in the job worktree: every step before the swap works
+/// on places only the worker writes, so a failure leaves the worktree as found.
+/// No file content is read from or written to the worktree.
 /// Repairing a healthy worktree is a no-op.
 pub fn repair_worktree(config: &Config, meta: &JobMetadata) -> Result<RepairOutcome> {
     if meta.external_worktree {
@@ -585,7 +574,8 @@ pub fn repair_worktree(config: &Config, meta: &JobMetadata) -> Result<RepairOutc
         return Ok(RepairOutcome::Healthy);
     }
 
-    let project_dir = config.workspace_root.join(&meta.project);
+    let project_dir =
+        crate::core::workspace_layout::project_checkout(&config.workspace_root, &meta.project);
     if !project_dir.is_dir() {
         bail!(
             "cannot repair worktree for job '{}': project directory {} does not exist",
@@ -684,9 +674,25 @@ pub fn repair_worktree(config: &Config, meta: &JobMetadata) -> Result<RepairOutc
         return Err(e);
     }
 
+    if let Err(e) = git_run(&tmp_wt, &["read-tree", "HEAD"], true) {
+        let _ = fs::remove_dir_all(&tmp_wt);
+        let _ = fs::remove_dir_all(&admin_dir);
+        return Err(e).with_context(|| {
+            format!(
+                "failed to build the index for the worktree {}",
+                meta.worktree_path.display()
+            )
+        });
+    }
+
     // Step 3: swap the gitdir pair, then drop the empty temp dir.
     let dotgit = meta.worktree_path.join(".git");
-    fs::write(&dotgit, format!("gitdir: {}\n", admin_dir.display()))
+    // A rename replaces a link the run may have put there; a write follows it.
+    let mut pointer = tempfile::NamedTempFile::new_in(&meta.worktree_path)
+        .with_context(|| format!("failed to rewrite {}", dotgit.display()))?;
+    writeln!(pointer, "gitdir: {}", admin_dir.display())?;
+    pointer
+        .persist(&dotgit)
         .with_context(|| format!("failed to rewrite {}", dotgit.display()))?;
     fs::write(admin_dir.join("gitdir"), format!("{}\n", dotgit.display()))
         .with_context(|| format!("failed to rewrite {}", admin_dir.join("gitdir").display()))?;
@@ -695,21 +701,6 @@ pub fn repair_worktree(config: &Config, meta: &JobMetadata) -> Result<RepairOutc
         return Err(e)
             .with_context(|| format!("failed to remove the repair temp dir {}", tmp_wt.display()));
     }
-
-    // Step 4: rebuild the INDEX only (MIXED reset -- never --hard) so the
-    // on-disk files show as changes against the base commit.
-    git_run(&meta.worktree_path, &["reset", "-q"], true).with_context(|| {
-        format!(
-            "failed to re-index the repaired worktree {}",
-            meta.worktree_path.display()
-        )
-    })?;
-    git_run(&meta.worktree_path, &["status", "--porcelain"], true).with_context(|| {
-        format!(
-            "the repaired worktree {} still fails 'git status'",
-            meta.worktree_path.display()
-        )
-    })?;
 
     Ok(RepairOutcome::Repaired)
 }
@@ -729,17 +720,21 @@ pub fn auto_repair_worktree(config: &Config, meta: &JobMetadata) {
     match repair_worktree(config, meta) {
         Ok(RepairOutcome::Repaired) => {
             let repo = private_repo_path(config, &meta.project);
-            eprintln!(
-                "[agent-run] repaired orphaned git worktree for job '{}' (re-attached to private repo {})",
-                meta.job_id,
-                repo.display()
+            tracing::info!(
+                component = "repos",
+                job = %meta.job_id,
+                repo = %repo.display(),
+                "repaired orphaned git worktree"
             );
         }
         Ok(_) => {}
         Err(e) => {
-            eprintln!(
-                "[agent-run] warning: automatic worktree repair failed for job '{}': {}",
-                meta.job_id, e
+            tracing::warn!(
+                component = "repos",
+                job = %meta.job_id,
+                error = %e,
+                action = "degraded",
+                "automatic worktree repair failed"
             );
         }
     }
@@ -875,11 +870,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         }
     }
 
@@ -1106,6 +1103,12 @@ mod tests {
         let admin_path = gitdir_target(&wt).unwrap();
         let admin = Path::new(&admin_path);
         fs::remove_dir_all(admin).unwrap();
+        // The run left a link in place of the file: it is replaced, never
+        // followed.
+        let foreign = root.path().join("foreign");
+        fs::write(&foreign, "foreign").unwrap();
+        fs::remove_file(wt.join(".git")).unwrap();
+        std::os::unix::fs::symlink(&foreign, wt.join(".git")).unwrap();
         assert!(worktree_gitdir_dangling(&wt));
 
         let meta = test_meta("job1", "proj", wt.clone(), base_of_job.clone());
@@ -1113,7 +1116,9 @@ mod tests {
             repair_worktree(&config, &meta).unwrap(),
             RepairOutcome::Repaired
         );
-
+        let admin = repo.join("worktrees").join("job1");
+        assert!(admin.join("index").is_file());
+        assert_eq!(fs::read_to_string(&foreign).unwrap(), "foreign");
         // The worktree is valid again and shows the job's real changes.
         let status = git_stdout_at(&wt, &["status", "--porcelain"]);
         assert!(
@@ -1315,9 +1320,18 @@ mod tests {
             repair_worktree(&config, &meta_w).unwrap(),
             RepairOutcome::Healthy
         );
-        // auto_repair_worktree is a silent no-op on a healthy worktree and
-        // logs exactly one line when it repairs.
-        auto_repair_worktree(&config, &meta_w); // no-op, returns immediately
+        // A git that fails there for another reason is no lost admin
+        // directory: the index and the branch of the job stay.
+        let admin = PathBuf::from(gitdir_target(&wt).unwrap());
+        fs::write(admin.join("config.worktree"), "[broken").unwrap();
+        fs::write(repo.join("config"), "[broken").unwrap();
+        auto_repair_worktree(&config, &meta_w);
+        assert!(admin.join("config.worktree").is_file());
+        assert!(admin.join("index").is_file());
+        assert_eq!(
+            fs::read_to_string(admin.join("HEAD")).unwrap().trim(),
+            "ref: refs/heads/agent-run/jobh"
+        );
     }
 
     #[test]

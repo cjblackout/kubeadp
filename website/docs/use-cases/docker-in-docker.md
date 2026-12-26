@@ -2,13 +2,13 @@
 
 AI agents often need to build container images or run containers as part of their workflow — for example, running integration tests with database containers, building and pushing images in CI/CD pipelines, or testing Dockerfiles.
 
-The default devbox executor image already includes the **Docker CLI** (`docker-ce-cli`). To enable full Docker functionality, you need a Docker daemon (`dockerd`) running inside the agent Pod. This guide covers three approaches, each with different security and complexity trade-offs.
+The `kubeadp-agent` image contains no Docker tools. To build and run containers, add the Docker CLI and a Docker daemon (`dockerd`) in your own image. This guide covers three approaches, each with different security and complexity trade-offs.
 
 ## How It Works
 
-With the default setup the server container runs `kubeadp-agent worker` from the `kubeadp-agent` image. When you set an explicit `executorImage` (for example a devbox image), a `kubeadp-init` init container copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to `/tools`, and the executor container runs `/tools/kubeadp-agent worker`. In both cases the controller sets the container's `Command` explicitly, which **overrides any Dockerfile `ENTRYPOINT`**.
+The server container runs `kubeadp-agent` from the image in `spec.kubeadpImage`. The controller sets the container's `Command` explicitly, which **overrides any Dockerfile `ENTRYPOINT`**.
 
-This means you cannot simply set `ENTRYPOINT` to a dockerd startup script. Instead, the recommended approach is a **lazy-init wrapper** — a script that replaces the `docker` binary and transparently starts `dockerd` on first use. This works with both Agent Deployments and Job Pods without any controller code changes.
+This means you cannot simply set `ENTRYPOINT` to a dockerd startup script. Instead, the recommended approach is a **lazy-init wrapper** — a script that replaces the `docker` binary and transparently starts `dockerd` on first use. This works with Agent Deployments without any controller code changes.
 
 ## Comparison
 
@@ -21,19 +21,23 @@ This means you cannot simply set `ENTRYPOINT` to a dockerd startup script. Inste
 | **Performance overhead** | ~5-10% | None | ~10-15% |
 | **Recommendation** | Production | Dev/test only | Fallback |
 
-## Custom Executor Image
+## Custom Agent Image
 
-All three approaches share a common custom executor image pattern. Build a `devbox-dind` image that extends devbox with Docker daemon and a lazy-init wrapper:
+All three approaches share a common custom agent image pattern. Build a `kubeadp-agent-dind` image that extends kubeadp-agent with Docker daemon and a lazy-init wrapper:
 
 ```dockerfile
-FROM ghcr.io/cjblackout/kubeadp-devbox:latest
+FROM ghcr.io/cjblackout/kubeadp-agent:latest
 
 USER root
 
-# Install Docker daemon and containerd
-# (docker-ce-cli is already installed in devbox)
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Install the Docker CLI, the daemon and containerd from Docker's package repository
+RUN install -m 0755 -d /etc/apt/keyrings \
+    && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+    && echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
+       > /etc/apt/sources.list.d/docker.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
     docker-ce \
+    docker-ce-cli \
     containerd.io \
     && rm -rf /var/lib/apt/lists/*
 
@@ -45,11 +49,11 @@ COPY --chmod=755 docker-lazy-init.sh /usr/bin/docker
 # Note: USER is intentionally set to root (0) for DinD.
 # For Sysbox: inner root is mapped to unprivileged host user via user namespaces.
 # For Privileged mode: root is required to start dockerd.
-# This differs from the base devbox image which uses USER 1000:0.
+# This differs from the base kubeadp-agent image which uses USER 1000:0.
 USER 0:0
 
 WORKDIR /workspace
-CMD ["/bin/zsh"]
+CMD ["/bin/bash"]
 ```
 
 Create `docker-lazy-init.sh`:
@@ -112,8 +116,8 @@ exec ${DOCKER_REAL} "$@"
 Build the image:
 
 ```bash
-docker build -t your-registry/devbox-dind:latest .
-docker push your-registry/devbox-dind:latest
+docker build -t your-registry/kubeadp-agent-dind:latest .
+docker push your-registry/kubeadp-agent-dind:latest
 ```
 
 ## Option 1: Sysbox Runtime (Recommended)
@@ -156,10 +160,13 @@ kind: Agent
 metadata:
   name: dind-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "Agent with Docker-in-Docker support via Sysbox"
-  executorImage: your-registry/devbox-dind:latest
+  kubeadpImage: your-registry/kubeadp-agent-dind:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     runtimeClassName: sysbox-runc
     resources:
@@ -183,7 +190,9 @@ metadata:
 spec:
   agentRef:
     name: dind-agent
-  prompt: |
+  project: web-app
+  model: opencode/big-pickle
+  description: |
     Run the following commands and report the output:
     1. docker info
     2. docker run --rm hello-world
@@ -204,10 +213,13 @@ kind: Agent
 metadata:
   name: dind-privileged-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "Agent with privileged DinD (dev/test only)"
-  executorImage: your-registry/devbox-dind:latest
+  kubeadpImage: your-registry/kubeadp-agent-dind:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     securityContext:
       privileged: true
@@ -235,18 +247,23 @@ kubectl label namespace <namespace> \
 
 Rootless Docker runs the Docker daemon without host-level root privileges, using user namespaces and `fuse-overlayfs` for storage. This is a middle ground between Sysbox and privileged mode.
 
-### Custom Executor Image (Rootless Variant)
+### Custom Agent Image (Rootless Variant)
 
-This variant extends the base `devbox-dind` image with rootless Docker dependencies:
+This variant extends the base `kubeadp-agent-dind` image with rootless Docker dependencies:
 
 ```dockerfile
-FROM ghcr.io/cjblackout/kubeadp-devbox:latest
+FROM ghcr.io/cjblackout/kubeadp-agent:latest
 
 USER root
 
 # Install rootless Docker dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN install -m 0755 -d /etc/apt/keyrings \
+    && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+    && echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
+       > /etc/apt/sources.list.d/docker.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
     docker-ce \
+    docker-ce-cli \
     docker-ce-rootless-extras \
     containerd.io \
     fuse-overlayfs \
@@ -265,7 +282,7 @@ ENV DOCKER_HOST=unix:///tmp/.docker/run/docker.sock
 ENV XDG_RUNTIME_DIR=/tmp/.docker/run
 
 WORKDIR /workspace
-CMD ["/bin/zsh"]
+CMD ["/bin/bash"]
 ```
 
 The rootless lazy-init wrapper (`docker-lazy-init-rootless.sh`) is similar but starts `dockerd-rootless.sh` instead of `dockerd`.
@@ -278,10 +295,13 @@ kind: Agent
 metadata:
   name: dind-rootless-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "Agent with rootless DinD"
-  executorImage: your-registry/devbox-dind-rootless:latest
+  kubeadpImage: your-registry/kubeadp-agent-dind-rootless:latest
   workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
   podSpec:
     securityContext:
       capabilities:

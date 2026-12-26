@@ -25,7 +25,7 @@ func (e *schedEnv) freshJob(name string, created time.Time) *kubeadpv1alpha1.Job
 			Labels:            map[string]string{AgentLabelKey: "ag"},
 			CreationTimestamp: metav1.NewTime(created),
 		},
-		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "ag"}},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "ag"}, Project: "default"},
 	}
 	if err := e.cl.Create(context.Background(), j); err != nil {
 		e.t.Fatal(err)
@@ -104,8 +104,8 @@ func TestQueuedJobsRunFirstInFirstOut(t *testing.T) {
 	}
 
 	p1 = e.rec("p1")
-	if p1.Status.Phase != kubeadpv1alpha1.JobPhaseRunning || p1.Status.PodName != "" {
-		t.Fatalf("p1 must start without a pod: phase=%s pod=%q", p1.Status.Phase, p1.Status.PodName)
+	if p1.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("p1 must start: phase=%s", p1.Status.Phase)
 	}
 	if p1.Status.QueuedAt != nil {
 		t.Fatalf("p1's queue place must be cleared once it runs: %v", p1.Status.QueuedAt)

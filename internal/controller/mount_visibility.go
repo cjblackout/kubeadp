@@ -128,13 +128,6 @@ func effectiveROPaths(cfg agentConfig) []string {
 	add(DefaultSkillsMountBase)
 	add(DefaultPluginsMountBase)
 	add(filepath.Dir(OpenCodeConfigPath))
-	if cfg.worker != nil && cfg.worker.Sandbox != nil {
-		for _, p := range cfg.worker.Sandbox.ROPaths {
-			if filepath.IsAbs(p) && !strings.Contains(p, "..") {
-				add(p)
-			}
-		}
-	}
 	for _, ev := range extraEnvVars(cfg) {
 		if ev.Name == "KUBEADP_SANDBOX_RO_PATHS" && ev.Value != "" {
 			for _, p := range strings.Split(ev.Value, ":") {
@@ -164,9 +157,6 @@ func effectiveEnvAllow(cfg agentConfig) []string {
 		if cred.Env != nil && *cred.Env != "" {
 			list = append(list, *cred.Env)
 		}
-	}
-	if cfg.worker != nil && cfg.worker.Sandbox != nil {
-		list = append(list, cfg.worker.Sandbox.EnvAllow...)
 	}
 	if cfg.proxy != nil {
 		list = append(list, "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")

@@ -2,7 +2,7 @@
 
 // Package a2a holds the shared pieces of the A2A mesh control plane: the mesh
 // token audience/claims vocabulary (keyset.go) and the operator metrics
-// exported for the audit stream (SPEC §7.15, M5).
+// exported for the audit stream (SPEC §7.15).
 package a2a
 
 import (

@@ -29,13 +29,6 @@ spec:
     - jsonPath: .status.worker.status
       name: Worker
       type: string
-    - jsonPath: .status.templateRef.name
-      name: Template
-      priority: 1
-      type: string
-    - jsonPath: .status.podName
-      name: Pod
-      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -64,8 +57,103 @@ spec:
           metadata:
             type: object
           spec:
-            description: Spec defines the desired state of Job
+            description: |-
+              Spec defines the desired state of Job
+              The rules live here and not on JobSpec, because the job template of a
+              CronJob uses the same type and stays editable.
             properties:
+              access:
+                description: |-
+                  Access declares the Kubernetes access granted to this Job's own
+                  ServiceAccount. The accessed role bindings must exist before the Job
+                  starts. The referenced Agent's access is not inherited.
+                properties:
+                  roles:
+                    description: Roles binds existing Roles or ClusterRoles to the
+                      run's ServiceAccount.
+                    items:
+                      description: |-
+                        AccessRole references an existing Role or ClusterRole whose permissions are
+                        granted to the run's ServiceAccount.
+                      properties:
+                        kind:
+                          description: 'Kind is the role kind: Role or ClusterRole.'
+                          enum:
+                          - Role
+                          - ClusterRole
+                          type: string
+                        name:
+                          description: Name is the name of the Role or ClusterRole.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        namespace:
+                          description: |-
+                            Namespace is required for a Role. For a ClusterRole it may be set to bind
+                            the ClusterRole in that namespace only; when empty the ClusterRole is
+                            bound cluster-wide.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      type: object
+                    maxItems: 12
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  rules:
+                    description: |-
+                      Rules declares own permissions rendered as a Role (with namespace) or
+                      ClusterRole (without) owned by this object and bound to its
+                      ServiceAccount.
+                    items:
+                      description: |-
+                        AccessRule declares one own permission granted to the run's ServiceAccount.
+                        When Namespace is set the operator creates a Role there; without it the
+                        operator creates a ClusterRole. Either way the created role is owned by this
+                        object and bound to its ServiceAccount only.
+                      properties:
+                        apiGroups:
+                          description: |-
+                            APIGroups lists the API groups the rule applies to. Empty means the core
+                            group. "*" matches all groups.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        namespace:
+                          description: |-
+                            Namespace is the namespace for a namespaced Role. When empty the rule is
+                            rendered as a ClusterRole.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        resourceNames:
+                          description: |-
+                            ResourceNames restricts the rule to the named resource instances. Empty
+                            matches all names.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        resources:
+                          description: Resources lists the resources the rule applies
+                            to. "*" matches all.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        verbs:
+                          description: Verbs lists the verbs the rule permits.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                      type: object
+                    maxItems: 12
+                    type: array
+                type: object
               actionRequests:
                 description: |-
                   ActionRequests is an append-only list of declarative lifecycle/git actions
@@ -83,6 +171,12 @@ spec:
                         checkpoint and is the same as the unrevert action.
                       maxLength: 2000
                       type: string
+                    compact:
+                      description: |-
+                        Compact controls whether a retry compacts the conversation before it starts.
+                        Only used by the retry action: unset follows the rule (the effective
+                        compaction.beforeRetry), false starts the retry without a compaction.
+                      type: boolean
                     exclude:
                       description: Exclude excludes these file paths from commit.
                       items:
@@ -110,6 +204,10 @@ spec:
                         a retry.
                       maxLength: 2000
                       type: string
+                    hindsightTurnSync:
+                      description: HindsightTurnSync controls whether a retry stores
+                        its turns as they end.
+                      type: boolean
                     id:
                       description: |-
                         ID is a unique identifier for this action request (e.g. UUID or nonce).
@@ -128,7 +226,7 @@ spec:
                       type: array
                     prompt:
                       description: |-
-                        Prompt is an optional prompt or message (used by retry, message, fork, commit, revert).
+                        Prompt is an optional prompt or message (used by retry, resume, message, fork, commit, revert).
                         For revert it is kept as a fallback for manifests that predate the commit field and is
                         deprecated there.
                       type: string
@@ -170,10 +268,8 @@ spec:
               agentRef:
                 description: |-
                   AgentRef references a running Agent in the same namespace.
-                  Exactly one of agentRef or templateRef must be set.
-                  It is immutable once set: a Job stays bound to the Agent that
-                  ran it (it matters most for attached jobs, whose lifecycle
-                  follows that Agent).
+                  It is required for a new Job and immutable: a Job stays bound to the Agent that ran it
+                  (it matters most for attached jobs, whose lifecycle follows that Agent).
                 properties:
                   name:
                     description: Name of the Agent.
@@ -181,42 +277,32 @@ spec:
                 required:
                 - name
                 type: object
-                x-kubernetes-validations:
-                - message: agentRef is immutable
-                  rule: self == oldSelf
-              attach:
+              compaction:
                 description: |-
-                  Attach binds this Job to a job that already exists on the Agent's worker
-                  (for example one started with kubeadp-cli) instead of starting a new one.
-                  The Job then mirrors and controls that worker job; no job-submit pod is created.
+                  Compaction configures compaction for this Job only. It only carries beforeRetry
+                  and overrides the value of the Agent for this Job; a field that is not set
+                  follows the Agent. A CronJob reaches it through spec.jobTemplate.spec.compaction.
                 properties:
-                  jobId:
-                    description: JobID is the worker job identifier.
-                    maxLength: 128
-                    minLength: 1
-                    type: string
-                required:
-                - jobId
+                  beforeRetry:
+                    description: |-
+                      BeforeRetry compacts the conversation before this Job is continued with a
+                      retry. An unset value follows the Agent's compaction.beforeRetry.
+                    type: boolean
                 type: object
-                x-kubernetes-validations:
-                - message: attach is immutable
-                  rule: self == oldSelf
               contexts:
                 description: |-
                   Contexts provides additional context for the job.
-                  Contexts are processed in array order, with later contexts taking precedence.
-
-                  Context priority (lowest to highest):
-                    1. Agent/Template contexts (defaults)
-                    2. Job.contexts (Job-specific contexts)
-                    3. Job.description (highest, becomes ${WORKSPACE_DIR}/job.md)
+                  A context with a mountPath becomes a file or directory of the job's worktree (mountPath is
+                  relative to it); a context without one is added to the instructions of the job. The contexts of
+                  the Agent apply in addition. A Secret named by a context must be one the Agent uses itself. A
+                  context that cannot be resolved fails the Job with reason ContextError.
 
                   Example:
                     contexts:
                       - type: Text
                         text: "Always use conventional commits"
                       - type: Git
-                        mountPath: src
+                        mountPath: vendor/repo
                         git:
                           repository: https://github.com/org/repo
                           ref: main
@@ -293,6 +379,9 @@ spec:
                           description: |-
                             Repository is the Git repository URL.
                             Example: "https://github.com/org/contexts"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
                           description: |-
@@ -342,23 +431,20 @@ spec:
                       type: object
                     mountPath:
                       description: |-
-                        MountPath specifies where this context should be mounted in the agent pod.
+                        MountPath specifies where the content of this context is placed.
 
-                        Path resolution follows Tekton conventions:
-                        - Absolute paths (starting with "/") are used as-is
-                        - Relative paths (NOT starting with "/") are prefixed with the agent's workspaceDir
+                        On an Agent, a relative path is below the workspaceDir of the Agent and an absolute path is
+                        used as it is. On a Job, the path is below the worktree of the job.
 
-                        If not specified, the content is appended to job.md with XML tags.
-
-                        Note: For Runtime context type, MountPath is ignored - content is always
-                        appended to job.md.
+                        If not specified, the content is added to the instructions of the engine with XML tags. A
+                        Runtime context has no path.
                       type: string
                     name:
                       description: |-
                         Name is an optional identifier for this context.
                         Used for:
                           - Logging and debugging (clearer error messages)
-                          - XML tag generation (appears in job.md context blocks)
+                          - XML tag generation (contexts without a mountPath)
                           - Context deduplication (same-named contexts can override each other)
                         If not specified, a default name is generated based on the context type and index.
                       type: string
@@ -368,11 +454,6 @@ spec:
                         Enables kubeadp platform awareness. The controller injects a system prompt
                         that explains the runtime environment to the agent.
                       type: object
-                    text:
-                      description: |-
-                        Text is the text content (required when Type == "Text").
-                        Contains text content defined directly in YAML.
-                      type: string
                     skill:
                       description: |-
                         Skill context (required when Type == "Skill")
@@ -385,7 +466,14 @@ spec:
                             1 means shallow clone (fastest, default), 0 means full clone.
                           type: integer
                         names:
-                          description: Names selects specific skill directories under Path.
+                          description: |-
+                            Names selects specific skill directories under Path.
+                            Each name corresponds to a skill folder name containing SKILL.md.
+                            If omitted, ALL skills found under Path are included.
+                            Each name must be a simple directory name (no path separators or ".." allowed).
+
+                            Example: ["frontend-design", "webapp-testing"] selects only those two skills
+                            from the repository, ignoring all others.
                           items:
                             maxLength: 253
                             minLength: 1
@@ -394,20 +482,40 @@ spec:
                           type: array
                           x-kubernetes-list-type: set
                         path:
-                          description: Path is the base directory within the repository where skills are located.
+                          description: |-
+                            Path is the base directory within the repository where skills are located.
+                            For example, "skills/" for the anthropics/skills repo structure,
+                            or "engineering/" for domain-organized repos.
+                            If omitted, the repository root is used as the base directory.
                           type: string
                         recurseSubmodules:
-                          description: RecurseSubmodules enables recursive cloning of Git submodules.
+                          description: RecurseSubmodules enables recursive cloning
+                            of Git submodules.
                           type: boolean
                         ref:
                           default: HEAD
-                          description: Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                          description: |-
+                            Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                            Example: "main", "v2.0.0", "abc123"
                           type: string
                         repository:
-                          description: Repository is the Git repository URL.
+                          description: |-
+                            Repository is the Git repository URL.
+                            Supported protocols: https://, http://, git@ (SSH).
+                            Example: "https://github.com/anthropics/skills.git"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
-                          description: SecretRef references a Secret containing Git credentials.
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                            Reuses the same Secret format as context Git.
                           properties:
                             name:
                               description: Name of the Secret containing Git credentials.
@@ -418,9 +526,14 @@ spec:
                       required:
                       - repository
                       type: object
+                    text:
+                      description: |-
+                        Text is the text content (required when Type == "Text").
+                        Contains text content defined directly in YAML.
+                      type: string
                     type:
                       description: 'Type of context source: Text, ConfigMap, Git,
-                        Runtime, Secret, URL, or Skill'
+                        Runtime, Secret, or URL'
                       enum:
                       - Text
                       - ConfigMap
@@ -468,7 +581,9 @@ spec:
                           description: |-
                             Source is the URL to fetch content from.
                             Must be a valid HTTP or HTTPS URL.
-                          pattern: ^https?://.+$
+                            Credentials belong in secretRef, an address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^https?://[^/?#@]+([/?#].*)?$
                           type: string
                         timeout:
                           default: 30
@@ -498,15 +613,95 @@ spec:
                   - message: mountPath is required for Git context type
                     rule: self.type != 'Git' || has(self.mountPath)
                 type: array
+              credentials:
+                description: |-
+                  Credentials attach Secrets of the namespace to this Job only, over the
+                  daemon's private per-run directory. They are never mounted into the Agent
+                  pod, stored in the state database, or written to logs.
+                items:
+                  description: |-
+                    Credential represents a secret that should be available to the agent.
+                    Each credential references a Kubernetes Secret and specifies how to expose it.
+
+                    Mounting behavior depends on whether SecretRef.Key is specified:
+
+                    1. No Key specified + No MountPath: entire Secret as environment variables
+                    2. No Key specified + MountPath: entire Secret as directory (each key becomes a file)
+                    3. Key specified + Env: single key as environment variable
+                    4. Key specified + MountPath: single key as file
+                  properties:
+                    env:
+                      description: |-
+                        Env specifies the environment variable name to expose the secret value.
+                        Only applicable when SecretRef.Key is specified.
+                        If specified, the secret key's value is set as this environment variable.
+                        Example: "GITHUB_TOKEN" for GitHub API access
+                      type: string
+                    fileMode:
+                      description: |-
+                        FileMode specifies the permission mode for mounted files.
+                        Only applicable when MountPath is specified.
+                        Defaults to 0600 (read/write for owner only) for security.
+                        Use 0400 for read-only files like SSH keys.
+                      format: int32
+                      type: integer
+                    mountPath:
+                      description: |-
+                        MountPath specifies where to mount the secret.
+                        - If SecretRef.Key is specified: mounts the single key's value as a file at this path.
+                          Example: "/home/agent/.ssh/id_rsa" for SSH keys
+                        - If SecretRef.Key is not specified: mounts the entire Secret as a directory,
+                          where each key in the Secret becomes a file in the directory.
+                          Example: "/etc/ssl/certs" for a Secret containing ca.crt, client.crt, client.key
+                      type: string
+                    name:
+                      description: Name is a descriptive name for this credential
+                        (for documentation purposes).
+                      type: string
+                    secretRef:
+                      description: SecretRef references the Kubernetes Secret containing
+                        the credential.
+                      properties:
+                        key:
+                          description: |-
+                            Key of the Secret to select.
+                            If not specified, the entire Secret is used:
+                            - With MountPath: mounted as a directory (each key becomes a file)
+                            - Without MountPath: all keys become environment variables
+                            When Key is omitted, the Env field on the Credential is ignored.
+                          type: string
+                        name:
+                          description: Name of the Secret.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - name
+                  - secretRef
+                  type: object
+                  x-kubernetes-validations:
+                  - message: env can only be set when secretRef.key is specified
+                    rule: '!has(self.env) || has(self.secretRef.key)'
+                maxItems: 12
+                type: array
               description:
                 description: |-
                   Description is the job instruction/prompt.
-                  The controller creates ${WORKSPACE_DIR}/job.md with this content
-                  (where WORKSPACE_DIR is configured in Agent.spec.workspaceDir, defaulting to "/workspace").
                   This is the primary way to tell the agent what to do.
 
                   Example:
                     description: "Update all dependencies and create a PR"
+                type: string
+              displayName:
+                description: |-
+                  DisplayName is a human readable name, shown in the console and CLI. It is
+                  independent of the object Name: it may be changed at any time without
+                  restarting or renaming the Job. When a Job is created through the server
+                  with a display name but no explicit name, the server derives the object
+                  Name from the display name.
+                maxLength: 128
+                pattern: ^[^\p{Cc}]*$
                 type: string
               effort:
                 description: |-
@@ -567,17 +762,54 @@ spec:
                   GitRef specifies the git ref (branch, tag, commit) to checkout for the job.
                   Maps to POST /api/v1/jobs git_ref.
                 type: string
+              grants:
+                description: Grants re-expose selected resources (env, roPaths, rwPaths)
+                  to a sandboxed Job.
+                properties:
+                  env:
+                    description: Env lists environment variable names or trailing-star
+                      globs passed into the sandbox.
+                    items:
+                      maxLength: 128
+                      pattern: ^[A-Za-z_][A-Za-z0-9_]*\*?$
+                      type: string
+                    maxItems: 128
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  roPaths:
+                    description: ROPaths are absolute paths readable inside the sandbox.
+                    items:
+                      maxLength: 1024
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: paths must be absolute and must not be /, /proc, /dev
+                        or contain ..
+                      rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                        && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                        && !p.startsWith('/dev/'))
+                  rwPaths:
+                    description: RWPaths are absolute paths writable inside the sandbox.
+                    items:
+                      maxLength: 1024
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: paths must be absolute and must not be /, /proc, /dev
+                        or contain ..
+                      rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                        && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                        && !p.startsWith('/dev/'))
+                type: object
               hindsight:
                 description: |-
                   Hindsight specifies Hindsight memory parameters for this job.
-                  Maps to POST /api/v1/jobs hindsight, hindsight_bank, hindsight_query.
+                  Maps to POST /api/v1/jobs hindsight, hindsight_query.
                 properties:
-                  turnSync:
-                    description: TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
-                    type: boolean
-                  bank:
-                    description: Bank specifies the memory bank id to use.
-                    type: string
                   enabled:
                     description: Enabled toggles Hindsight memory for this job run.
                     type: boolean
@@ -585,18 +817,112 @@ spec:
                     description: Query specifies a custom query to prime Hindsight
                       context.
                     type: string
+                  turnSync:
+                    description: TurnSync specifies whether per-turn Hindsight recall/retain
+                      is enabled (off by default).
+                    type: boolean
                 type: object
+              instructions:
+                description: |-
+                  Instructions selects a ConfigMap key holding instructions for this Job,
+                  appended after Agent and Project instructions.
+                properties:
+                  key:
+                    description: The key to select.
+                    type: string
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                  optional:
+                    description: Specify whether the ConfigMap or its key must be
+                      defined
+                    type: boolean
+                required:
+                - key
+                type: object
+                x-kubernetes-map-type: atomic
               maxRuntime:
                 description: |-
                   MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
                   If set, takes precedence over Timeout for the worker's max_runtime parameter.
                 pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                 type: string
+              mcpServers:
+                description: MCPServers configures MCP servers for this Job.
+                items:
+                  description: |-
+                    MCPServerSpec defines a Model Context Protocol server that is installed from
+                    the npm registry and wired into every engine of the Agent.
+
+                    The controller installs the package with the same plugin-init container and
+                    shared /plugins volume used for plugins, and passes the server list to the
+                    worker, which resolves the package's bin entry and starts it with `node`.
+                    Each engine receives the server in its own configuration format
+                    (opencode `mcp`, claude-code and antigravity `mcpServers`), so one
+                    declaration works for all three engines.
+
+                    Prefer a shared HTTP MCP server when one is available: several Agents then
+                    share one running server, and no per-Agent install or process is needed.
+                    Use spec.mcpServers for servers that must run next to the Agent (local
+                    files, private network, npm-only distribution).
+                  properties:
+                    args:
+                      description: Args are passed to the server entry point after
+                        it.
+                      items:
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    env:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Env sets environment variables for the server process. The server also
+                        inherits the environment of its engine (including the Agent's
+                        spec.credentials env vars).
+                      maxProperties: 32
+                      type: object
+                    name:
+                      description: |-
+                        Name is the identifier of the MCP server in the engine configuration.
+                        Engines list servers under this name; it must be a unique identifier
+                        made of letters, digits, hyphens and underscores.
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]*$
+                      type: string
+                    package:
+                      description: |-
+                        Package is the npm package specifier of the MCP server.
+                        Supports standard npm specifier formats:
+                          "server-filesystem"                — latest version
+                          "server-filesystem@0.3.0"          — specific version
+                          "@org/server-filesystem"           — scoped package
+                          "@org/server-filesystem@^1.2.0"    — version range
+
+                        The package must ship a `bin` entry; the server is started as
+                        `node <bin-entry>` from the shared /plugins volume.
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  - package
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               model:
                 description: |-
-                  Model specifies the LLM model to use for this job execution.
+                  Model specifies the LLM model to use for this job execution. A Job must name one.
                   Maps to POST /api/v1/jobs model.
-                  Fallback annotation: kubeadp.io/model.
                 type: string
               plan:
                 description: |-
@@ -611,9 +937,9 @@ spec:
                 type: string
               project:
                 description: |-
-                  Project specifies the target project repository name for this job.
+                  Project names the Project this Job belongs to. The Project must be attached to the
+                  Agent named in agentRef, otherwise the Job fails with condition reason ProjectNotAttached.
                   Maps to POST /api/v1/jobs project field.
-                  Fallback annotation: kubeadp.io/project.
                 type: string
               proxy:
                 description: |-
@@ -621,60 +947,165 @@ spec:
                   Maps to POST /api/v1/jobs proxy.
                 maxLength: 512
                 type: string
+              repository:
+                description: |-
+                  Repository names one repository of the Project this Job runs on. When empty, the
+                  Project must have exactly one repository, otherwise the Job fails with condition reason
+                  RepositoryRequired.
+                type: string
               sandbox:
                 description: |-
                   Sandbox toggles OS sandbox isolation for this job.
                   Maps to POST /api/v1/jobs sandbox.
                 type: boolean
+              skills:
+                description: Skills configures external skills for this Job.
+                items:
+                  description: "SkillSource defines a source of skills for an agent.\nEach
+                    SkillSource references a Git repository containing SKILL.md files\norganized
+                    as one-folder-per-skill.\n\nThe controller clones the repository,
+                    optionally filters specific skill directories,\nand auto-injects
+                    the mount paths into OpenCode's skills.paths configuration.\nOpenCode
+                    then discovers and loads the skills automatically.\n\nExample:\n\n\tskills:\n\t-
+                    name: official-skills\n\t  git:\n\t    repository: https://github.com/anthropics/skills.git\n\t
+                    \   ref: main\n\t    path: skills/\n\t    names:\n\t    - frontend-design\n\t
+                    \   - webapp-testing"
+                  properties:
+                    git:
+                      description: Git specifies a Git repository containing skills.
+                      properties:
+                        depth:
+                          default: 1
+                          description: |-
+                            Depth specifies the clone depth for shallow cloning.
+                            1 means shallow clone (fastest, default), 0 means full clone.
+                          type: integer
+                        names:
+                          description: |-
+                            Names selects specific skill directories under Path.
+                            Each name corresponds to a skill folder name containing SKILL.md.
+                            If omitted, ALL skills found under Path are included.
+                            Each name must be a simple directory name (no path separators or ".." allowed).
+
+                            Example: ["frontend-design", "webapp-testing"] selects only those two skills
+                            from the repository, ignoring all others.
+                          items:
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: set
+                        path:
+                          description: |-
+                            Path is the base directory within the repository where skills are located.
+                            For example, "skills/" for the anthropics/skills repo structure,
+                            or "engineering/" for domain-organized repos.
+                            If omitted, the repository root is used as the base directory.
+                          type: string
+                        recurseSubmodules:
+                          description: RecurseSubmodules enables recursive cloning
+                            of Git submodules.
+                          type: boolean
+                        ref:
+                          default: HEAD
+                          description: |-
+                            Ref is the Git reference to checkout (branch, tag, or commit SHA).
+                            Defaults to "HEAD" if not specified.
+                            Example: "main", "v2.0.0", "abc123"
+                          type: string
+                        repository:
+                          description: |-
+                            Repository is the Git repository URL.
+                            Supported protocols: https://, http://, git@ (SSH).
+                            Example: "https://github.com/anthropics/skills.git"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
+                          type: string
+                        secretRef:
+                          description: |-
+                            SecretRef references a Secret containing Git credentials.
+                            The Secret should contain one of:
+                              - "username" + "password": For HTTPS token-based auth (password can be a PAT)
+                              - "ssh-privatekey": For SSH key-based auth
+                            If not specified, anonymous clone is attempted.
+                            Reuses the same Secret format as context Git.
+                          properties:
+                            name:
+                              description: Name of the Secret containing Git credentials.
+                              type: string
+                          required:
+                          - name
+                          type: object
+                      required:
+                      - repository
+                      type: object
+                    name:
+                      description: |-
+                        Name is a unique identifier for this skill source.
+                        Used for logging, mount path generation (/skills/{name}), and deduplication.
+                        Must be a valid DNS label (lowercase alphanumeric with hyphens).
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: git source is required
+                    rule: has(self.git)
+                type: array
               stallPolicy:
                 description: |-
-                  StallPolicy controls how a stalled (alive but inactive) job run is handled.
-                  When enabled the controller waits the backoff after a stall, then stops the run and
-                  retries the same worker job with a follow-up prompt; after maxRetries stalled
-                  attempts the job is aborted (Failed, reason JobStalled). A job with a busy child
-                  process is never treated as stalled.
-                  Precedence: job stallPolicy > agent/template worker stallPolicy > cluster
-                  workerDefaults stallPolicy > built-in defaults.
+                  StallPolicy configures how the controller reacts when a Running Job is
+                  stalled (its worker reports the job process alive but idle with no busy
+                  child for longer than threshold). When enabled (default), the controller
+                  stops the run and retries the same worker job with a short follow-up
+                  prompt that keeps the worktree and conversation, backing off between
+                  attempts; after maxRetries stalls the Job is aborted and ends Failed
+                  with reason JobStalled.
+
+                  Precedence: Job.spec.stallPolicy > Agent/Template worker config
+                  (workerDefaults.stallPolicy) > KubeadpConfig (workerDefaults.stallPolicy)
+                  > built-in defaults.
+
+                  When disabled, the controller only reports the stall (WorkerSyncStale
+                  condition + Warning event) exactly as today.
                 properties:
                   backoff:
                     description: |-
-                      Backoff is the initial delay after a stall before acting. It doubles after each
-                      stalled attempt up to backoffMax. Default 1m.
+                      Backoff is the initial delay between detecting a stall and acting on it
+                      (stopping the run and retrying). Each further stall doubles the delay up
+                      to BackoffMax. Defaults to 1m.
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
                   backoffMax:
-                    description: BackoffMax caps the doubled backoff delay. Default 10m.
+                    description: BackoffMax caps the backoff delay between stall actions.
+                      Defaults to 10m.
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
                   enabled:
-                    description: Enabled turns stalled-job handling on (default true).
-                      When false the job only gets a warning on stall, exactly as before.
+                    description: |-
+                      Enabled toggles automated stall recovery. Defaults to true. When false
+                      the controller only flags the stall (WorkerSyncStale condition +
+                      Warning event) and never touches the worker job.
                     type: boolean
                   maxRetries:
                     description: |-
-                      MaxRetries is the number of stalled attempts after which the job is aborted.
-                      Default 2, max 10. Zero aborts on the first stall.
+                      MaxRetries is how many times a stalled job is retried before it is
+                      aborted (Failed, reason JobStalled). Defaults to 2.
                     format: int32
                     maximum: 10
                     minimum: 0
                     type: integer
                   threshold:
                     description: |-
-                      Threshold is the inactivity duration after which an alive job is considered
-                      stalled. Default 20m.
+                      Threshold is how long a job must be idle (with no busy child process)
+                      before it is considered stalled. Defaults to 20m.
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
-                type: object
-              templateRef:
-                description: |-
-                  TemplateRef references an AgentTemplate in the same namespace.
-                  Exactly one of agentRef or templateRef must be set.
-                properties:
-                  name:
-                    description: Name of the AgentTemplate.
-                    type: string
-                required:
-                - name
                 type: object
               timeout:
                 description: |-
@@ -683,7 +1114,7 @@ spec:
                   not when the Job is created. Queue time (Pending/Queued phases) is excluded.
 
                   If the Job is still running after this duration, the controller stops it
-                  by deleting the Pod (SIGTERM). The Job transitions to Completed with
+                  on the worker. The Job transitions to Completed with
                   condition Stopped, reason "Timeout".
 
                   If not set, the Job runs indefinitely (no timeout).
@@ -693,15 +1124,75 @@ spec:
                 type: string
             type: object
             x-kubernetes-validations:
-            - message: either agentRef or templateRef must be specified
-              rule: has(self.agentRef) || has(self.templateRef)
-            - message: only one of agentRef or templateRef can be specified
-              rule: '!(has(self.agentRef) && has(self.templateRef))'
-            - message: attach requires agentRef
-              rule: '!has(self.attach) || has(self.agentRef)'
+            - message: 'agentRef is required: a job runs on an Agent'
+              rule: has(self.agentRef)
+            - message: agentRef cannot be added or removed on an existing job
+              rule: has(oldSelf.agentRef) == has(self.agentRef)
+            - message: agentRef is immutable
+              rule: '!has(self.agentRef) || !has(oldSelf.agentRef) || self.agentRef
+                == oldSelf.agentRef'
+            - message: 'project is required: a job runs in a Project'
+              rule: has(self.project)
+            - message: project cannot be added or removed on an existing job
+              rule: has(oldSelf.project) == has(self.project)
+            - message: project is immutable
+              rule: '!has(self.project) || !has(oldSelf.project) || self.project ==
+                oldSelf.project'
+            - message: 'model is required: a job names its model'
+              rule: has(self.model) && size(self.model) > 0
           status:
             description: Status represents the current status of the Job
             properties:
+              access:
+                description: |-
+                  Access reports the observed state of the Kubernetes access granted to
+                  this Job's ServiceAccount.
+                properties:
+                  bindings:
+                    description: Bindings is the observed state of each requested
+                      role binding and rule.
+                    items:
+                      description: AccessBinding describes the observed state of one
+                        role binding or own-rule.
+                      properties:
+                        kind:
+                          description: |-
+                            Kind is the role kind for a role binding, or "Role"/"ClusterRole" for an
+                            own rule depending on whether the rule carries a namespace.
+                          enum:
+                          - Role
+                          - ClusterRole
+                          type: string
+                        name:
+                          description: Name is the Role or ClusterRole name.
+                          type: string
+                        namespace:
+                          description: |-
+                            Namespace is the namespace in which a Role is bound, or the namespace in
+                            which a ClusterRole is bound; empty for a cluster-wide binding.
+                          type: string
+                        reason:
+                          description: Reason explains a refused or pending state.
+                          type: string
+                        state:
+                          description: State is granted, pending or refused.
+                          enum:
+                          - granted
+                          - pending
+                          - refused
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      - state
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  serviceAccountName:
+                    description: ServiceAccountName is the ServiceAccount created
+                      for the run.
+                    type: string
+                type: object
               actions:
                 description: Actions records the history of executed declarative actionRequests.
                 items:
@@ -808,18 +1299,228 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              credentials:
+                description: |-
+                  Credentials reports the effective per-run credentials and their origins
+                  (project or job). Secret values are never stored here.
+                items:
+                  description: |-
+                    RunCredentialStatus reports the effective metadata and origin of a credential
+                    delivered to a single run. Secret values are never stored here.
+                  properties:
+                    env:
+                      description: Env is the environment variable name exposed to
+                        the run, if any.
+                      type: string
+                    key:
+                      description: Key is the referenced Secret key, if a single key
+                        was selected.
+                      type: string
+                    message:
+                      description: Message explains a pending, missing, or invalid
+                        credential (never a value).
+                      type: string
+                    mountPath:
+                      description: MountPath is the requested file or directory path,
+                        if any.
+                      type: string
+                    name:
+                      description: Name is the credential name.
+                      type: string
+                    origin:
+                      description: Origin records whether the credential came from
+                        project, session, or job.
+                      type: string
+                    secretName:
+                      description: SecretName is the referenced Kubernetes Secret
+                        name.
+                      type: string
+                    state:
+                      description: State is the delivery state of this credential.
+                      type: string
+                  required:
+                  - name
+                  - origin
+                  - secretName
+                  - state
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              effective:
+                description: Effective reports the resolved settings and their origins
+                  (job > project > agent > config).
+                properties:
+                  contexts:
+                    description: Contexts lists effective context names and their
+                      origins.
+                    items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
+                      properties:
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  credentials:
+                    description: Credentials lists effective credential names and
+                      their origins.
+                    items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
+                      properties:
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  grants:
+                    description: Grants lists the effective sandbox grants (names/paths
+                      only, never values).
+                    properties:
+                      env:
+                        description: Env lists environment variable names or trailing-star
+                          globs passed into the sandbox.
+                        items:
+                          maxLength: 128
+                          pattern: ^[A-Za-z_][A-Za-z0-9_]*\*?$
+                          type: string
+                        maxItems: 128
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      roPaths:
+                        description: ROPaths are absolute paths readable inside the
+                          sandbox.
+                        items:
+                          maxLength: 1024
+                          type: string
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: paths must be absolute and must not be /, /proc,
+                            /dev or contain ..
+                          rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                            && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                            && !p.startsWith('/dev/'))
+                      rwPaths:
+                        description: RWPaths are absolute paths writable inside the
+                          sandbox.
+                        items:
+                          maxLength: 1024
+                          type: string
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: paths must be absolute and must not be /, /proc,
+                            /dev or contain ..
+                          rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                            && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                            && !p.startsWith('/dev/'))
+                    type: object
+                  grantsOrigin:
+                    description: GrantsOrigin reports which layer supplied the effective
+                      sandbox grants, if any.
+                    type: string
+                  instructionsOrigins:
+                    description: InstructionsOrigins lists the instruction layers
+                      joined in order (agent, project, run).
+                    items:
+                      description: |-
+                        RunSettingOrigin identifies the layer that supplied an effective run setting.
+                        Precedence order everywhere: job/session > project > agent > config.
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  mcpServers:
+                    description: MCPServers lists effective MCP server names and their
+                      origins.
+                    items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
+                      properties:
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  skills:
+                    description: Skills lists effective skill names and their origins.
+                    items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
+                      properties:
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               hindsightBank:
-                description: HindsightBank is the effective Hindsight memory bank for
-                  this Job.
+                description: HindsightBank is the effective Hindsight memory bank
+                  for this Job (from its Project).
                 type: string
-              hindsightBankSource:
-                description: HindsightBankSource indicates where HindsightBank was
-                  resolved from (explicit, project, agent, worker).
-                type: string
+              hindsightMemory:
+                description: HindsightMemory reports Hindsight memory save status
+                  for this Job.
+                properties:
+                  bank:
+                    description: Bank is the Hindsight memory bank targeted by the
+                      most recent save.
+                    type: string
+                  lastError:
+                    description: LastError is the most recent save error, if any.
+                    type: string
+                  lastSuccessfulSave:
+                    description: LastSuccessfulSave is the RFC3339 time of the last
+                      successful save.
+                    type: string
+                  waitingItems:
+                    description: WaitingItems is the number of documents waiting to
+                      be sent.
+                    type: integer
+                type: object
               jobId:
                 description: |-
                   JobID is the identifier of the worker job this Job is bound to. It is
-                  assigned by the worker when the job is started (or given in spec.attach).
+                  assigned by the worker when the job is started.
                   The Job and the worker job share one lifecycle.
                 type: string
               observedGeneration:
@@ -836,9 +1537,6 @@ spec:
                 - Completed
                 - Failed
                 type: string
-              podName:
-                description: Kubernetes Pod name
-                type: string
               queuedAt:
                 description: |-
                   QueuedAt is when the Job first started to wait for its Agent. It is set
@@ -848,6 +1546,21 @@ spec:
                   cleared when the Job is admitted to a slot.
                 format: date-time
                 type: string
+              quotaNextCheck:
+                description: |-
+                  QuotaNextCheck is when the operator will next re-check the provider
+                  quota for this held Job. It is set while the Job is held for provider
+                  quota and cleared when the Job is released. It tells the dashboard when
+                  the Job can next start on its own.
+                format: date-time
+                type: string
+              quotaOverridePending:
+                description: |-
+                  QuotaOverridePending is set by admission when the start would be
+                  blocked by the provider quota and the override annotation lets it
+                  through. It is consumed (event plus the Agent's override counter) when
+                  the start actually happens, so each start is recorded exactly once.
+                type: boolean
               session:
                 description: |-
                   Session contains information about the OpenCode session created for this Job.
@@ -911,68 +1624,69 @@ spec:
                     type: string
                 type: object
               stall:
-                description: Stall holds the stalled-job retry state, persisted so
-                  the controller restarts neither reset nor double-count attempts.
+                description: |-
+                  Stall records the operator's stall-recovery state machine. It is written
+                  only while stallPolicy.enabled is true and is what lets the controller
+                  survive restarts without re-retrying or double-retrying: it is neither
+                  reset by worker activity nor by a restart. Worker activity only cancels
+                  a pending backoff wait (the fields are left in place).
                 properties:
                   abortedAt:
-                    description: AbortedAt is when the job was aborted after maxRetries
-                      stalled attempts.
+                    description: |-
+                      AbortedAt is when the Job was aborted because attempts exceeded
+                      maxRetries. The Job ends Failed with reason JobStalled.
                     format: date-time
                     type: string
                   attempt:
-                    description: Attempt is how many stalled attempts have been acted
-                      on (kills+retries issued so far).
+                    description: |-
+                      Attempt is how many stall reactions have been performed so far
+                      (each = one stop-run-and-retry). Starts at 0 while still within the
+                      first backoff wait; incremented after each retry is issued. When
+                      Attempt > maxRetries was reached the job is aborted.
                     format: int32
                     type: integer
                   enabled:
-                    description: Enabled records the effective stall policy enabled
-                      flag in force for this job.
+                    description: |-
+                      Enabled is the resolved stallPolicy.enabled for this Job (from
+                      Job > Agent > config > default). It is recorded so the status readers
+                      (dashboard, CLI) can show the effective behaviour.
                     type: boolean
                   lastRecoveredAt:
-                    description: LastRecoveredAt is when the job last resumed activity
-                      (a pending backoff was cancelled).
+                    description: |-
+                      LastRecoveredAt is when worker activity cancelled a pending backoff
+                      wait (the stall resolved on its own). Kept for audit.
                     format: date-time
                     type: string
                   lastStalledAt:
-                    description: LastStalledAt is when the job was last detected as
-                      stalled.
+                    description: |-
+                      LastStalledAt is when the stall was first detected for the current
+                      attempt (the start of the current backoff wait).
                     format: date-time
                     type: string
                   maxRetries:
-                    description: MaxRetries is the effective retry budget for this
-                      job.
+                    description: MaxRetries is the resolved stallPolicy.maxRetries.
                     format: int32
                     type: integer
                   message:
-                    description: Message describes the current (or last) stall state.
+                    description: Message is a short human-readable description of
+                      the current state.
                     type: string
                   nextActionAt:
-                    description: NextActionAt is when the next stall action (retry
-                      or abort) is due, if a backoff is pending.
+                    description: |-
+                      NextActionAt is when the next stall action (stop-run-and-retry, or
+                      abort) is due. It is nil while the job is not waiting on a stall.
                     format: date-time
                     type: string
                   phase:
                     description: |-
-                      Phase is the stalled-job lifecycle phase: "" (not stalled), Waiting
-                      (stall detected, backoff pending), Recovered (activity resumed), Restarting
-                      (stopping the run and retrying), Aborted (maxRetries exhausted).
+                      Phase is the stall state machine phase:
+                      "" (inactive), "Waiting", "Recovered", "Restarting", "Aborted".
                     type: string
                 type: object
               startTime:
                 description: Start time
                 format: date-time
                 type: string
-              templateRef:
-                description: |-
-                  TemplateRef is the resolved AgentTemplate reference used for this job.
-                  Only set when the job was created with templateRef.
-                properties:
-                  name:
-                    description: Name of the AgentTemplate.
-                    type: string
-                required:
-                - name
-                type: object
               worker:
                 description: Worker holds the state mirrored from the kubeadp-agent
                   worker job.
@@ -1021,7 +1735,8 @@ spec:
                     format: int64
                     type: integer
                   engine:
-                    description: Engine executing this job (e.g. opencode, antigravity, claude-code).
+                    description: Engine executing this job (e.g. opencode, antigravity,
+                      claude-code).
                     type: string
                   finishedAt:
                     description: FinishedAt is when the job finished on the worker.
@@ -1061,15 +1776,24 @@ spec:
                       this job.
                     properties:
                       childCount:
-                        description: ChildCount is the number of live descendant processes
-                          of the job, when the host exposes /proc (else null).
+                        description: |-
+                          ChildCount is the number of live (non-zombie) descendant processes
+                          observed at the sample time, when known.
                         format: int32
                         type: integer
+                      compacting:
+                        description: |-
+                          Compacting is true while the worker compacts the conversation before a retry
+                          starts. The Job is running and holds its slot, but has no process yet.
+                        type: boolean
                       hasBusyChild:
                         description: |-
-                          HasBusyChild is true when the job has at least one live descendant
-                          process (positive evidence it is working even though the activity
-                          log is idle). Nil when /proc is unavailable.
+                          HasBusyChild reports whether the worker observed at least one live
+                          (non-zombie) descendant process of the job process at the sample time.
+                          A job with a busy child is never considered stalled even when idle:
+                          the child is the evidence of ongoing work. Nil means the worker could
+                          not assess children (e.g. /proc unavailable) -- then stall detection
+                          falls back to the idle-time rule and treats the job conservatively.
                         type: boolean
                       lastActivityAt:
                         description: LastActivityAt is the last time the worker observed
@@ -1093,10 +1817,20 @@ spec:
                       job on the worker.
                     format: date-time
                     type: string
+                  pausedAt:
+                    description: PausedAt is when the controller first saw the job
+                      paused. It is unset while the job runs.
+                    format: date-time
+                    type: string
                   pendingPermissions:
                     description: PendingPermissions count awaiting approval.
                     format: int32
                     type: integer
+                  reason:
+                    description: |-
+                      Reason is the worker-reported termination reason for a terminal job (for example
+                      why a job was interrupted or failed), surfaced from the worker's job record.
+                    type: string
                   result:
                     description: Result is the job's final response summary text (size-capped).
                     type: string
@@ -1111,6 +1845,7 @@ spec:
                       later status update of the Job).
                     enum:
                     - running
+                    - paused
                     - done
                     - failed
                     - self-terminated

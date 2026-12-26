@@ -5,7 +5,7 @@
 # - ConfigMaps/Secrets are mounted as volumes (not read via API)
 # - Agent/KubeadpConfig are read by Controller before Pod creation
 # - Job status is updated by Controller, not Agent
-# - Init containers (git-init, context-init, url-fetch) only do file I/O
+# - Init containers (repo-sync, context-init, url-fetch, plugin-init) only do file I/O
 ---
 apiVersion: v1
 kind: ServiceAccount

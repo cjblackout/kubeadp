@@ -8,9 +8,10 @@ export type ReferenceKind =
   | 'template'
   | 'project'
   | 'team'
-  | 'serviceAccount'
-  | 'registry'
-  | 'secret';
+  | 'secret'
+  | 'configmap'
+  | 'pvc'
+  | 'runtimeClass';
 
 export interface ReferencePickerProps {
   kind: ReferenceKind;
@@ -24,7 +25,7 @@ export interface ReferencePickerProps {
   /** Include an explicit empty/none option at the top. */
   includeEmpty?: boolean;
   emptyOptionLabel?: string;
-  /** Allow entering a custom value via an "Other..." option. */
+  /** Allow entering a custom value via an "Other" option. */
   allowCustom?: boolean;
   customPlaceholder?: string;
   id?: string;
@@ -42,9 +43,10 @@ const KIND_LABELS: Record<ReferenceKind, { singular: string; plural: string }> =
   template: { singular: 'template', plural: 'templates' },
   project: { singular: 'project', plural: 'projects' },
   team: { singular: 'team', plural: 'teams' },
-  serviceAccount: { singular: 'service account', plural: 'service accounts' },
-  registry: { singular: 'registry', plural: 'registries' },
   secret: { singular: 'secret', plural: 'secrets' },
+  configmap: { singular: 'config map', plural: 'config maps' },
+  pvc: { singular: 'persistent volume claim', plural: 'persistent volume claims' },
+  runtimeClass: { singular: 'runtime class', plural: 'runtime classes' },
 };
 
 async function fetchReferenceNames(kind: ReferenceKind, namespace?: string): Promise<string[]> {
@@ -69,19 +71,25 @@ async function fetchReferenceNames(kind: ReferenceKind, namespace?: string): Pro
       const res = await api.listTeams(namespace);
       return (res.teams || []).map((t) => t.group);
     }
-    case 'serviceAccount': {
+    case 'secret': {
       if (!namespace) return [];
-      const res = await api.listServiceAccounts(namespace);
-      return (res.serviceAccounts || []).map((sa) => sa.name);
+      const res = await api.listReferences(namespace, 'secrets');
+      return res.items || [];
     }
-    case 'registry': {
-      const res = namespace
-        ? await api.listRegistries(namespace)
-        : await api.listAllRegistries();
-      return (res.registries || []).map((r) => r.name);
+    case 'configmap': {
+      if (!namespace) return [];
+      const res = await api.listReferences(namespace, 'configmaps');
+      return res.items || [];
     }
-    case 'secret':
-      return [];
+    case 'pvc': {
+      if (!namespace) return [];
+      const res = await api.listReferences(namespace, 'persistentvolumeclaims');
+      return res.items || [];
+    }
+    case 'runtimeClass': {
+      const res = await api.listReferences(namespace || 'default', 'runtimeclasses');
+      return res.items || [];
+    }
   }
 }
 
@@ -105,9 +113,12 @@ export default function ReferencePicker({
   'aria-label': ariaLabel,
 }: ReferencePickerProps) {
   const needsNamespace =
-    kind === 'project' || kind === 'team' || kind === 'serviceAccount';
-  const queryEnabled =
-    !staticOptions && kind !== 'secret' && (!needsNamespace || !!namespace);
+    kind === 'project' ||
+    kind === 'team' ||
+    kind === 'secret' ||
+    kind === 'configmap' ||
+    kind === 'pvc';
+  const queryEnabled = !staticOptions && (!needsNamespace || !!namespace);
 
   const { data: fetchedNames, isLoading } = useQuery({
     queryKey: ['reference-picker', kind, namespace || '__all__'],
@@ -137,20 +148,20 @@ export default function ReferencePicker({
     }
     list.push(...baseOptions);
     if (allowCustom) {
-      list.push({ value: OTHER_SENTINEL, label: 'Other...' });
+      list.push({ value: OTHER_SENTINEL, label: 'Other' });
     }
     return list;
   }, [includeEmpty, emptyOptionLabel, baseOptions, allowCustom]);
 
   const kindInfo = KIND_LABELS[kind];
   const effectivePlaceholder = isLoading
-    ? `Loading ${kindInfo.plural}...`
-    : placeholder ?? `Select ${kindInfo.singular}...`;
+    ? `Loading ${kindInfo.plural}`
+    : placeholder ?? `Select ${kindInfo.singular}`;
 
   const effectiveEmptyHint =
     emptyHint ??
     (needsNamespace && !namespace
-      ? `Select a namespace to list ${kindInfo.plural}.`
+      ? `From the namespace of the agent.${allowCustom ? ' Choose Other to type a name.' : ''}`
       : `No ${kindInfo.plural} found${namespace ? ` in ${namespace}` : ''}.`);
 
   const handleSelectChange = (next: string) => {
@@ -187,11 +198,11 @@ export default function ReferencePicker({
           onChange={(e) => onChange(e.target.value)}
           placeholder={customPlaceholder ?? `Enter ${kindInfo.singular} name`}
           aria-label={`Custom ${kindInfo.singular}`}
-          className="block w-full px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-900 shadow-sm focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-200 text-sm font-mono text-stone-700 dark:text-stone-200 placeholder:text-stone-300 dark:placeholder:text-stone-500 placeholder:font-body"
+          className="block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-200 text-sm font-mono text-stone-700 placeholder:text-stone-400 placeholder:font-body"
         />
       )}
       {!isLoading && baseOptions.length === 0 && !isCustomActive && (
-        <p className="text-xs text-stone-400 dark:text-stone-500">{effectiveEmptyHint}</p>
+        <p className="text-xs text-stone-400">{effectiveEmptyHint}</p>
       )}
     </div>
   );

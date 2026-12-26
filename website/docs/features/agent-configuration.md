@@ -1,49 +1,32 @@
 # Agent Configuration
 
-Agent centralizes execution environment configuration:
+An `Agent` centralizes the execution environment: the engine, the image, the workspace, plugins, credentials, concurrency and pod-level customization. Every Agent belongs to a `Team` (`spec.teamRef`) and names at least one `Project` (`spec.projects`); both must exist before the Agent is created. One image serves the Agent, and one `spec.engine` selects the engine (OpenCode, Claude Code or Antigravity).
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
-  name: default
+  name: web-agent
 spec:
   profile: "Default development agent with org standards and GitHub access"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
   workspaceDir: /workspace
-  command: ["opencode", "serve"]
+  engine: opencode
   port: 4096
-  serviceAccountName: kubeadp-agent
 
   # Additional ports (DinD, VS Code, etc.)
   extraPorts:
     - name: docker
       port: 2375
-      targetPort: 2375
       protocol: TCP
-
-  # Default contexts for all jobs (inline ContextItems)
-  contexts:
-    - type: Text
-      text: |
-        # Organization Standards
-        - Use signed commits
-        - Follow Go conventions
-
-  # Skills from external Git repos
-  skills:
-    - name: team-skills
-      git:
-        repository: https://github.com/my-org/ai-skills.git
-        ref: main
-        path: skills/
 
   # OpenCode plugins (installed via npm at pod startup)
   plugins:
     - name: cc-safety-net
-    - name: "@nicholasgriffintn/opencode-plugin-otel"
-      options:
-        endpoint: "http://otel-collector:4318"
 
   # OpenCode configuration (inline YAML object)
   config:
@@ -51,14 +34,13 @@ spec:
     model: google/gemini-2.5-pro
     small_model: google/gemini-2.5-flash
 
-  # Credentials (secrets as env vars or file mounts)
+  # Credentials for the engine sign-in (Secrets as env vars or file mounts)
   credentials:
-    - name: github-token
+    - name: gemini-api
       secretRef:
-        name: github-creds
+        name: gemini-creds
         key: token
-      env: GITHUB_TOKEN
-
+      env: GEMINI_API_KEY
     - name: ssh-key
       secretRef:
         name: ssh-keys
@@ -88,13 +70,6 @@ spec:
     maxJobStarts: 20
     windowSeconds: 3600
 
-  # Shareable terminal link
-  share:
-    enabled: true
-    expiresAt: "2026-12-31T23:59:59Z"
-    allowedIPs:
-      - "10.0.0.0/8"
-
   # Pod-level customization
   podSpec:
     labels:
@@ -122,23 +97,14 @@ spec:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `profile` | string | - | Brief human-readable summary (informational only) |
-| `kubeadpImage` | string | `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` | kubeadp-agent image; server container by default, /tools provisioning when explicit executorImage |
-| `agentImage` | string | - | Deprecated, ignored |
-| `executorImage` | string | `kubeadpImage` | Main worker container image (runs `kubeadp-agent worker`) |
-| `attachImage` | string | - | Deprecated, ignored |
+| `kubeadpImage` | string | `ghcr.io/cjblackout/kubeadp-agent:2026.12.2` | Image that runs the kubeadp-agent daemon (one image per Agent) |
 | `workspaceDir` | string | `/workspace` | Agent working directory |
-| `command` | []string | `kubeadp-agent worker` (default) | Command to run in the worker container |
-| `port` | int32 | 4096 | OpenCode server port |
-| `serviceAccountName` | string | `default` | Kubernetes ServiceAccount for the Agent pod (the namespace's `default` ServiceAccount when neither the Agent nor its template names one) |
-| `teamRef` | object | - | Team membership (`{name}`); required unless the Agent is created from an `AgentTemplate` (`templateRef`). See [Teams](teams.md) |
-| `teamRef` | object | - | References a `Team` in the same namespace (`name`). Agents with the same `teamRef` share one API token and jobset root key (Secret `kubeadp-group-<team>`), so an orchestrator can start jobs on its workers and A2A messages verify across them. See [Teams](teams.md) |
-
-### Context and Knowledge
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `contexts` | []ContextItem | - | Inline context definitions (Text, ConfigMap, Git, Runtime, URL). See [Context System](context-system.md) |
-| `skills` | []SkillSource | - | External SKILL.md sources from Git repos. See [Skills](skills.md) |
+| `port` | int32 | 4096 | Listen port of the daemon API for an Agent that hosts only `jobs`. An Agent that hosts `sessions` listens instead on `spec.sessions.a2a.port` (default 8002) |
+| `engine` | string | - | The engine: `opencode`, `claude-code` or `antigravity` |
+| `engineTerms` | object | - | Data sharing with the provider of Antigravity (`dataSharing`, default `false`). See [Engine setup](engine-setup.md) |
+| `hosts` | []string | `[jobs, sessions]` | What the Agent hosts: `jobs`, `sessions`, or both. See [Agent roles](agent-roles.md) |
+| `teamRef` | object | - | Team membership (`{name}`, a `Team` in the same namespace); required on every Agent, also when created from an `AgentTemplate` (`templateRef`). Every Agent has its own API token Secret (`<name>-kubeadp`, key `api-token`) read only by the controller, the server and that Agent; an orchestrator starts jobs on its workers and A2A verifies across them over the server as the central authority. See [Teams](teams.md) |
+| `projects` | []object | - | Projects attached to the Agent (each `{name}`); required, at least one. Only the repositories and plugins of a Project go into the shared Agent pod; the other Project settings (contexts, skills, MCP servers, instructions, grants, credentials) go to each run that names the Project. See [Projects](projects.md) |
 
 ### Configuration and Extensibility
 
@@ -152,10 +118,21 @@ spec:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `credentials` | []Credential | - | Secrets mounted as env vars or file mounts. See [Security](../security.md) |
+| `credentials` | []Credential | - | Agent credentials for the engine sign-in, mounted as env vars or file mounts. See [Security](../security.md) |
 | `caBundle` | *CABundleConfig | - | Custom CA certificates for TLS. See [Enterprise](enterprise.md) |
-| `proxy` | *ProxyConfig | - | HTTP/HTTPS proxy settings. See [Enterprise](enterprise.md). The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, lowercase too) are also passed through the job sandbox. `worker.sandbox.envAllow` adds further environment variable names (patterns such as `MY_*` are allowed) that reach job processes; `OPENCODE_*` and the env names of `credentials` are always allowed. |
+| `proxy` | *ProxyConfig | - | HTTP/HTTPS proxy settings. See [Enterprise](enterprise.md) |
 | `imagePullSecrets` | []LocalObjectReference | - | Private registry authentication |
+
+**Per-Agent ServiceAccount.** The operator always creates and owns a dedicated ServiceAccount `kubeadp-agent-<name>` for every Agent and runs the Agent's server pod with it (token automount disabled, so no Kubernetes token is mounted unless a manifest itself mounts one via `podSpec`). Grant an Agent extra rights by binding a Role to that account — never by setting `serviceAccountName` on the pod. Kubernetes access for a *run* (Job or AgentSession) is separate: it is declared on the Job or AgentSession and each run gets its own ServiceAccount token. See [Security](../security.md).
+
+Credential mounting:
+
+| `secretRef.key` | `mountPath` | `env` | Result |
+|-----------------|-------------|-------|--------|
+| omitted | omitted | - | every key of the Secret becomes an environment variable |
+| omitted | set | - | whole Secret mounted as a directory (each key a file) |
+| set | omitted | set | single key as an environment variable |
+| set | set | - | single key mounted as a file (`fileMode` defaults to `0600`) |
 
 ### Concurrency Control
 
@@ -163,7 +140,7 @@ spec:
 |-------|------|---------|-------------|
 | `maxConcurrentJobs` | *int32 | - | Maximum number of Jobs running simultaneously. See [Concurrency & Quota](concurrency-quota.md) |
 | `quota` | *QuotaConfig | - | Rate limiting for Job starts. See [Concurrency & Quota](concurrency-quota.md) |
-| `stallPolicy` | *StallPolicy | - | How stalled Jobs on this Agent are retried and aborted (threshold, retries, backoff). Jobs and the KubeadpConfig can override it. See [Job Actions](job-actions.md#stalled-jobs-automatic-retry-backoff-and-abort) |
+| `worker.stallPolicy` | *StallPolicy | - | How stalled Jobs on this Agent are retried and aborted (threshold, retries, backoff). Jobs and the KubeadpConfig can override it. See [Job Actions](job-actions.md#stalled-jobs-automatic-retry-backoff-and-abort) |
 
 ### Persistence and Lifecycle
 
@@ -172,25 +149,31 @@ spec:
 | `persistence` | *PersistenceConfig | - | Session/workspace PVCs. See [Persistence](persistence.md) |
 | `suspend` | bool | false | Scale Deployment to 0 replicas. See [Persistence](persistence.md) |
 | `standby` | *StandbyConfig | - | Automatic suspend/resume lifecycle. See [Persistence](persistence.md) |
+| `updatePolicy.maxWait` | duration | `60m` | How long an update of the pod waits for running jobs. See [Persistence](persistence.md#updates-wait-for-running-jobs) |
+
+### Session Hosting
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `sessions` | *OrchestratorConfig | - | Settings for hosted sessions: A2A (`a2a`), preview ports (`preview`), instruction mounts (`instructions`) and supervisor options (`supervisor`). See [Agent roles](agent-roles.md) |
+| `instructions` | object | - | Managed global instructions for every job (`instructions.global`, a `ConfigMapKeySelector` mounted at `/etc/kubeadp-agent/instructions/global.md`); the pod rolls when the ConfigMap changes |
 
 ### Networking
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `extraPorts` | []ExtraPort | - | Additional Service/Deployment ports (DinD, VS Code, etc.) |
-| `share` | *ShareConfig | - | Shareable terminal link. See [Share Link](share-link.md) |
-| `webTerminal` | *WebTerminalConfig | enabled, port 8443 | Authenticated web terminal for the Agent (ttyd). Set `enabled: false` to turn it off or change `port`. |
+| `extraPorts` | []ExtraPort | - | Additional Service/Deployment ports (DinD, VS Code, etc.); each has `name`, `port` and `protocol` |
 
 ### Pod Customization
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `podSpec` | *AgentPodSpec | - | Pod-level customization (security, scheduling, volumes, etc.). See [Pod Configuration](pod-configuration.md) |
-| `templateRef` | *AgentTemplateReference | - | Inherit base config from an AgentTemplate. See [Agent Templates](agent-templates.md) |
+| `templateRef` | *AgentTemplateReference | - | The template the Agent is an instance of. See [Agent Templates](agent-templates.md) |
 
 ## OpenCode Configuration
 
-The `config` field allows you to provide OpenCode configuration as an inline YAML object:
+The `config` field provides OpenCode configuration as an inline YAML object:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -198,21 +181,41 @@ kind: Agent
 metadata:
   name: opencode-agent
 spec:
-  profile: "OpenCode agent with custom model configuration"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
-  workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
+  engine: opencode
   config:
     $schema: https://opencode.ai/config.json
     model: anthropic/claude-sonnet-4-5
     small_model: anthropic/claude-haiku-4-5
 ```
 
-The configuration is serialized to a config file inside the container and the `OPENCODE_CONFIG` environment variable is set automatically. See [OpenCode configuration schema](https://opencode.ai/config.json) for available options.
+The configuration is serialized to a config file inside the container and the `OPENCODE_CONFIG` environment variable is set automatically. See the [OpenCode configuration schema](https://opencode.ai/config.json) for available options.
+
+### MCP Servers
+
+Engine MCP servers are part of the engine configuration. For OpenCode, prefer one shared server that all agents reach over HTTP:
+
+```yaml
+spec:
+  config:
+    mcp:
+      browser:
+        type: remote
+        url: http://browser-mcp.tools.svc.cluster.local:8931/mcp
+        enabled: true
+```
+
+A local server (`type: local`) runs once for every job. Started with `npx`, it also keeps an npm process in memory next to the server (together about 300 MB per job) and needs the npm registry at every start. Use a local server only when it must see the worktree of the job.
+
+Servers that must run next to the Agent (private network, npm-only distribution) are declared per run with `mcpServers` on the Project, Job or AgentSession, and the same declaration is wired into every engine.
 
 ### External Configuration (configRef)
 
-Alternatively, you can reference a ConfigMap or Secret containing the OpenCode config JSON using `configRef`. This is useful when you want to manage the config separately, share it across multiple Agents, or store sensitive values in Secrets:
+Alternatively, reference a ConfigMap or Secret containing the OpenCode config JSON using `configRef`. This is useful when you want to manage the config separately, share it across multiple Agents, or store sensitive values in Secrets:
 
 **From a ConfigMap:**
 
@@ -222,10 +225,11 @@ kind: Agent
 metadata:
   name: opencode-agent
 spec:
-  profile: "OpenCode agent with ConfigMap-based config"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
-  workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  engine: opencode
   configRef:
     configMapRef:
       name: my-opencode-config
@@ -252,10 +256,11 @@ kind: Agent
 metadata:
   name: opencode-agent
 spec:
-  profile: "OpenCode agent with Secret-based config"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
-  workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  engine: opencode
   configRef:
     secretRef:
       name: my-opencode-config-secret
@@ -264,10 +269,10 @@ spec:
 
 `configRef` fields:
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `configMapRef` | *OpenCodeConfigMapReference | - | Reference a ConfigMap containing the OpenCode config JSON. Mutually exclusive with `secretRef` |
-| `secretRef` | *OpenCodeConfigSecretReference | - | Reference a Secret containing the OpenCode config JSON. Mutually exclusive with `configMapRef` |
+| Field | Type | Description |
+|-------|------|-------------|
+| `configMapRef` | *OpenCodeConfigMapReference | Reference a ConfigMap containing the OpenCode config JSON. Mutually exclusive with `secretRef` |
+| `secretRef` | *OpenCodeConfigSecretReference | Reference a Secret containing the OpenCode config JSON. Mutually exclusive with `configMapRef` |
 
 Nested reference fields (`configMapRef` / `secretRef`):
 
@@ -276,44 +281,15 @@ Nested reference fields (`configMapRef` / `secretRef`):
 | `name` | string | (required) | Name of the ConfigMap/Secret in the same namespace |
 | `key` | string | `opencode.json` | Key in the ConfigMap/Secret containing the OpenCode config JSON |
 
-> **Note**: `config` and `configRef` are mutually exclusive. The controller enforces this at reconcile time (since the `config` field uses `x-kubernetes-preserve-unknown-fields`, CRD-level CEL validation cannot reference it). If both are set, the Agent will fail to reconcile and no Deployment will be created.
+> **Note**: `config` and `configRef` are mutually exclusive. The controller enforces this at reconcile time (since the `config` field uses `x-kubernetes-preserve-unknown-fields`, CRD-level CEL validation cannot reference it). If both are set, the Agent fails to reconcile and no Deployment is created.
 
-## Agent-Only Fields
+## Global Instructions for Every Run
 
-The following fields can only be set on Agent (not on AgentTemplate):
+Every run (job or session) is started with a set of "global instructions" that the daemon embeds into the run's context. This is how you give every run the same organizational rules — code style, commit conventions, security reminders — without repeating them per Job.
 
-| Field | Description |
-|-------|-------------|
-| `profile` | Human-readable agent summary |
-| `port` | OpenCode server port |
-| `persistence` | Session/workspace PVCs |
-| `suspend` | Manual suspend flag |
-| `standby` | Auto suspend/resume config |
-| `share` | Shareable terminal link config |
-| `templateRef` | Reference to AgentTemplate |
+The instructions are read by the daemon from the file named by `KUBEADP_INSTRUCTIONS_FILE`, defaulting to `/etc/kubeadp-agent/instructions/global.md`. When the file is present it is loaded as the global block; when it is absent jobs simply run without a global block.
 
-See [Agent Templates](agent-templates.md) for merge behavior when using `templateRef`.
-
-## Global Instructions for Worker Jobs
-
-Every Worker Agent's job process is started with a set of "global instructions" that the
-agent embeds into each job's context (an `AGENTS.md`-style block). This is how you give
-every job the same organizational rules — code style, commit conventions, security
-reminders — without repeating them per Job.
-
-The instructions are read by `kubeadp-agent worker` from the file named by the
-`KUBEADP_INSTRUCTIONS_FILE` environment variable, defaulting to
-`/etc/kubeadp-agent/instructions/global.md`. When the file is present it is loaded as the
-global block; when it is absent the worker logs
-`instructions: global file ... not present; continuing without it` and jobs simply run
-without a global block.
-
-On a Worker Agent, use the managed `spec.instructions.global` field — it mounts a
-user-owned ConfigMap key read-only at `/etc/kubeadp-agent/instructions/global.md` (the
-worker's default path), and rolls the pod when the referenced ConfigMap changes (the
-controller tracks it with the `kubeadp.io/instructions-hash` annotation). On an
-orchestrator Agent, use the `orchestrator.instructions` field instead, which also
-supports per-session files (see [Agent roles](agent-roles.md)):
+Use the managed `spec.instructions.global` field — it mounts a user-owned ConfigMap key read-only at `/etc/kubeadp-agent/instructions/global.md` (the default path), and rolls the pod when the referenced ConfigMap changes (the controller tracks it with the `kubeadp.io/instructions-hash` annotation):
 
 ```yaml
 apiVersion: v1
@@ -334,56 +310,34 @@ kind: Agent
 metadata:
   name: instructed-agent
 spec:
-  profile: "Worker agent with global instructions for every job"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
-  workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
   instructions:
     global:
       name: agent-global-instructions
       key: global.md
 ```
 
-The `global` selector is a `ConfigMapKeySelector`: `name` and `key` are required,
-`optional` is accepted. Only the `global` key is honoured on a Worker Agent; the
-`sessionsFrom` field of the `instructions` object is ignored there (per-session files
-exist on orchestrator Agents only).
-
-With `podSpec.extraVolumes` + `podSpec.extraVolumeMounts` you can still hand-mount a
-ConfigMap at the default path yourself (for example to combine several keys, or when you
-need the file somewhere other than the default global path):
+The `global` selector is a `ConfigMapKeySelector`: `name` and `key` are required, `optional` is accepted.
 
 Notes:
 
-- With the manual `subPath: global.md` line the single ConfigMap key is mounted as a
-  regular file at the exact default path. Without `subPath` the ConfigMap would be mounted
-  as a directory and the worker would report the file as unreadable. The managed
-  `spec.instructions.global` field handles this for you.
-- Point `KUBEADP_INSTRUCTIONS_FILE` at a different path via `podSpec.extraEnv` if you
-  prefer to keep the file outside `/etc/kubeadp-agent` (for example to avoid clashing with
-  a managed mount), then mount the ConfigMap there instead.
-- The instructions file is read by the worker control plane, **not** by the job's sandbox,
-  so it does not need to be listed in `worker.sandbox.roPaths`.
-- Per-engine materialization details are in the agent documentation
-  (`src/kubeadp-agent/DOCS.md`) and its specification (`src/kubeadp-agent/SPEC.md`); per-session
-  instruction files under
-  `/etc/kubeadp-agent/instructions/sessions/` (or `KUBEADP_INSTRUCTIONS_SESSIONS_DIR`) are
-  layered on top of the global file.
+- With the manual `subPath: global.md` line (via `podSpec.extraVolumeMounts`) a single ConfigMap key is mounted as a regular file at the exact default path. Without `subPath` the ConfigMap would be mounted as a directory and the worker would report the file as unreadable. The managed `spec.instructions.global` field handles this for you.
+- Point `KUBEADP_INSTRUCTIONS_FILE` at a different path via `podSpec.extraEnv` if you prefer to keep the file outside `/etc/kubeadp-agent` (for example to avoid clashing with a managed mount), then mount the ConfigMap there instead.
+- The instructions file is read by the daemon control plane, **not** by the run's sandbox, so it needs no grant to be seen.
+- Per-engine materialization details are in the agent documentation (`src/kubeadp-agent/DOCS.md`) and its specification (`src/kubeadp-agent/SPEC.md`).
 
-## Job Sandbox Visibility (`roPaths` and `envAllow`)
+## Sandbox Visibility (`grants`)
 
-A Job runs inside a sandbox with **its own `HOME` and a private `/tmp`**. The sandbox is
-separate from the Agent pod's filesystem and environment:
+A Job or AgentSession runs inside a sandbox with **its own `HOME` and a private `/tmp`**. The sandbox is separate from the Agent pod's filesystem and environment:
 
-- Files you plant under the pod's `/tmp`, or under the server container's `HOME`, are
-  **not** visible inside a job — the job has its own private `/tmp` and its own `HOME`
-  (`/data/sessions/home` with `persistence.sessions`, else `/tmp`, ephemeral).
-- An environment variable set on the worker pod is only passed to the job process when its
-  name is on the sandbox allow-list.
+- Files planted under the pod's `/tmp`, or under the daemon container's `HOME`, are **not** visible inside a run — the run has its own private `/tmp` and its own `HOME`.
+- An environment variable set with `podSpec.extraEnv` on the Agent is passed into a run's sandbox automatically (its name is added to the sandbox allow-list). A pod variable set some other way must be granted by name.
 
-To give jobs a file, mount it **outside `/tmp`** and (for read access from inside the job)
-list its directory in `worker.sandbox.roPaths`; to give jobs an environment variable, list
-its name in `worker.sandbox.envAllow`. Example — a kubeconfig for a CI cluster:
+What a sandboxed run may see beyond its own places is declared with `grants` (read-only paths, read-write paths, environment variable names) on the **Project, Job or AgentSession** — not on the Agent. Example — a kubeconfig for a CI cluster, mounted into the Agent pod and granted to one Job:
 
 ```yaml
 apiVersion: v1
@@ -405,8 +359,7 @@ data:
     current-context: ci
     users:
       - name: agent
-        user:
-          token: REDACTED
+        user: {}
 
 ---
 apiVersion: kubeadp.io/v1alpha1
@@ -414,18 +367,11 @@ kind: Agent
 metadata:
   name: ci-agent
 spec:
-  profile: "Worker agent with CI kubeconfig available to jobs"
-  executorImage: ghcr.io/cjblackout/kubeadp-devbox:latest
-  workspaceDir: /workspace
-  serviceAccountName: kubeadp-agent
-  worker:
-    sandbox:
-      # The directory holding the kubeconfig is mounted read-only into the job sandbox.
-      roPaths:
-        - /etc/ci-kubeconfig
-      # The variable pointing at the kubeconfig reaches the job process.
-      envAllow:
-        - CI_KUBECONFIG
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
   podSpec:
     extraVolumes:
       - name: ci-kubeconfig
@@ -442,25 +388,38 @@ spec:
     extraEnv:
       - name: CI_KUBECONFIG
         value: /etc/ci-kubeconfig/kubeconfig
+        # set via extraEnv: reaches the run automatically, no env grant needed
+
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ci-checks
+spec:
+  agentRef:
+    name: ci-agent
+  project: web-app
+  model: opencode/big-pickle
+  description: "Run kubectl against the CI cluster."
+  grants:
+    roPaths:
+      - /etc/ci-kubeconfig
 ```
 
-A job can then run `kubectl --kubeconfig "$CI_KUBECONFIG" get nodes`.
+The job can then run `kubectl --kubeconfig "$CI_KUBECONFIG" get nodes`.
 
 Rules of thumb:
 
-- Mount paths are directories; list the mount **directory** (here `/etc/ci-kubeconfig`),
-  not the file, in `roPaths`. Paths must be absolute and must not contain `..`.
-- `envAllow` accepts exact names or trailing-star patterns such as `MY_*`.
-- `OPENCODE_*`, the `env` names of `credentials`, and the proxy variables of `spec.proxy`
-  reach jobs without listing them. Git tokens of Git contexts never reach jobs.
-- Values set via `podSpec.extraEnv` with `valueFrom` (Secrets/ConfigMaps) that you want in
-  jobs work the same way: put the variable's *name* in `envAllow`; the sandbox passes the
-  value through, it is never written to a file or logged.
+- Mount paths are directories; grant the mount **directory** (here `/etc/ci-kubeconfig`), not the file, in `roPaths`. Paths must be absolute and must not contain `..`.
+- `env` accepts exact variable names or trailing-star patterns such as `MY_*`.
+- The env names of the run's `credentials` and the variables set with `podSpec.extraEnv` reach the sandbox without a grant; Git tokens of Git contexts never reach a run. Kubeadp-internal variables (for example `KUBEADP_API_TOKEN*`, opencode passwords, or values pointing at kubeadp's own token files) are filtered even when set through `extraEnv`.
+- Grants on a Project apply to every run that names the Project; a Job or AgentSession can extend them for that run. A `grant` that needs write access uses `rwPaths`.
 
-## Agent Roles (`worker` vs `orchestrator`) and `repo-sync`
+## Jobs, Sessions and `repo-sync`
 
-Agents support `spec.role`:
-- `worker` (default): runs `kubeadp-agent worker` to execute Jobs.
-- `orchestrator`: runs `kubeadp-agent orchestrator` with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`, managing `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), web terminal (`spec.orchestrator.webTerminal`), preview ports (`spec.orchestrator.preview`), instruction mounts (`spec.orchestrator.instructions`), supervisor options (`spec.orchestrator.supervisor`) and job adoption (`spec.orchestrator.adoption`). Persistent storage for an orchestrator Agent is configured with the Agent-level `spec.persistence`. See [Agent roles](agent-roles.md).
+`spec.hosts` says what an Agent hosts (default: both):
 
-Git contexts on all Agents are synced by `kubeadp-agent repo-sync` (configured via `/etc/kubeadp-agent/repo-sync.toml` from `<agent>-repo-sync` ConfigMap): an init container (`--once`) prepares the repositories and a `repo-sync` sidecar keeps them updated.
+- `jobs`: the Agent executes Jobs.
+- `sessions`: the Agent hosts `AgentSession`s, optional A2A (`spec.sessions.a2a`), preview ports (`spec.sessions.preview`), instruction mounts (`spec.sessions.instructions`) and supervisor options (`spec.sessions.supervisor`). Persistent storage is configured with the Agent-level `spec.persistence`. See [Agent roles](agent-roles.md).
+
+Project repositories on all Agents are synced by `kubeadp-agent repo-sync` (configured via `/etc/kubeadp-agent/repo-sync.toml` from the `<agent>-repo-sync` ConfigMap): an init container (`--once`) prepares the repositories and a `repo-sync` sidecar keeps them updated.

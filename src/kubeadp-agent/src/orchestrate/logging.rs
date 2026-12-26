@@ -1,51 +1,37 @@
-use std::io::Write;
-use std::sync::Mutex;
-use std::time::SystemTime;
+// Copyright Contributors to the kubeadp project
 
-static LOG_MUTEX: Mutex<()> = Mutex::new(());
+use chrono::{SecondsFormat, Utc};
 
-/// Returns current UTC timestamp in ISO 8601 / RFC 3339 format (e.g. "2026-10-01T07:12:34Z").
+/// The current time in UTC as RFC 3339, e.g. "2026-10-01T07:12:34Z".
 pub fn rfc3339_now() -> String {
-    let now = match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => d.as_secs(),
-        Err(_) => 0,
-    };
-    let mut tm = libc::tm {
-        tm_sec: 0,
-        tm_min: 0,
-        tm_hour: 0,
-        tm_mday: 0,
-        tm_mon: 0,
-        tm_year: 0,
-        tm_wday: 0,
-        tm_yday: 0,
-        tm_isdst: 0,
-        tm_gmtoff: 0,
-        tm_zone: std::ptr::null(),
-    };
-    unsafe {
-        let t = now as libc::time_t;
-        libc::gmtime_r(&t, &mut tm);
-    }
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec
-    )
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-/// Logs a message to stderr with timestamp and session name.
-/// Example output: `2026-10-01T07:12:34Z [default] Starting Claude Code...`
+/// Logs a lifecycle event of the supervisor or of a session at `info` level.
+/// Callers emitting warnings or errors should use `tracing::warn!` /
+/// `tracing::error!` (or [`log_error`]); the level is never derived from the
+/// wording of the message.
 pub fn log_event(session_name: &str, message: &str) {
-    let timestamp = rfc3339_now();
-    let _lock = LOG_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-    let mut stderr = std::io::stderr();
-    let _ = writeln!(stderr, "{} [{}] {}", timestamp, session_name, message);
-    let _ = stderr.flush();
+    let supervisor = session_name.eq_ignore_ascii_case("supervisor");
+    let component = if supervisor {
+        "orchestrator"
+    } else {
+        "supervisor"
+    };
+    let session = (!supervisor).then_some(session_name);
+    tracing::info!(component, session, "{message}");
+}
+
+/// Logs an error event of the supervisor or of a session with an explicit cause.
+pub fn log_error(session_name: &str, action: &str, error: &str, message: &str) {
+    let supervisor = session_name.eq_ignore_ascii_case("supervisor");
+    let component = if supervisor {
+        "orchestrator"
+    } else {
+        "supervisor"
+    };
+    let session = (!supervisor).then_some(session_name);
+    tracing::error!(component, session, action, error = %error, "{message}");
 }
 
 #[cfg(test)]

@@ -29,8 +29,8 @@ parts:
   orchestrator image —
   the orchestrator pod runs its interactive OAuth shell as a ttyd sidecar from
   this same image.
-- Runtime packages: the union of both images' lists
-   (`git curl ca-certificates procps rsync gcc libc6-dev make pkg-config`, plus `openssh-client patch zsh less psmisc wget nano vim-tiny htop git-lfs bash-completion` that the previous orchestrator image had), tini
+- Runtime packages: `git git-lfs curl ca-certificates procps rsync
+  gcc libc6-dev make pkg-config openssh-client patch less`, tini
   as PID 1, and `agent` (uid/gid 1000, `/bin/bash`) as the container user.
 - The toolchains/CLIs are **not** baked in: they come from the read-only tools
   image volume `/opt/tools` (`docker/modules`), mounted by the pod manifests as
@@ -83,10 +83,8 @@ push, pushes to GHCR, tags `kubeadp-agent-<version>`, and on `main` commits the
 new tag to the `kubeadp-agent` key in `versions/versions.env` (no manifest
 consumes the image yet, so that is the only deploy-side change).
 
-Version numbering follows the other own-build images: `YYYY.MM.<X>` with
-`-rc<N>` prereleases; the Major in `src/kubeadp-agent/VERSION` appears in the rc
-tags only. The `kubeadp-agent` key in `versions/versions.env` starts at the
-placeholder `0000.0.0` and is rewritten by the first on-main build.
+Version numbering is `YYYY.MM.<X>`; pull request builds are tagged
+`pr-<number>-<shortsha>`.
 
 ## Local build
 

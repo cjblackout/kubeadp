@@ -24,11 +24,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
-	batchv1 "k8s.io/api/batch/v1"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -56,6 +55,8 @@ const (
 	// All tests that need an Agent should reference this name in their agentRef.
 	testAgentName      = "test-agent"
 	testAgentNamespace = "default"
+	testProjectName    = "test-project"
+	testTeamName       = "test-team"
 )
 
 func TestControllers(t *testing.T) {
@@ -80,13 +81,8 @@ var _ = BeforeSuite(func() {
 	Expect(cfg).NotTo(BeNil())
 
 	scheme = runtime.NewScheme()
+	Expect(clientgoscheme.AddToScheme(scheme)).To(Succeed())
 	err = kubeadpv1alpha1.AddToScheme(scheme)
-	Expect(err).NotTo(HaveOccurred())
-	err = corev1.AddToScheme(scheme)
-	Expect(err).NotTo(HaveOccurred())
-	err = batchv1.AddToScheme(scheme)
-	Expect(err).NotTo(HaveOccurred())
-	err = appsv1.AddToScheme(scheme)
 	Expect(err).NotTo(HaveOccurred())
 
 	k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
@@ -106,6 +102,12 @@ var _ = BeforeSuite(func() {
 	).SetupWithManager(k8sManager)
 	Expect(err).ToNot(HaveOccurred())
 
+	err = (&ProjectReconciler{
+		Client: k8sManager.GetClient(),
+		Scheme: k8sManager.GetScheme(),
+	}).SetupWithManager(k8sManager)
+	Expect(err).ToNot(HaveOccurred())
+
 	err = (&AgentReconciler{
 		Client:   k8sManager.GetClient(),
 		Scheme:   k8sManager.GetScheme(),
@@ -120,12 +122,6 @@ var _ = BeforeSuite(func() {
 	}).SetupWithManager(k8sManager)
 	Expect(err).ToNot(HaveOccurred())
 
-	err = (&RegistryReconciler{
-		Client: k8sManager.GetClient(),
-		Scheme: k8sManager.GetScheme(),
-	}).SetupWithManager(k8sManager)
-	Expect(err).ToNot(HaveOccurred())
-
 	go func() {
 		defer GinkgoRecover()
 		err = k8sManager.Start(ctx)
@@ -133,6 +129,14 @@ var _ = BeforeSuite(func() {
 	}()
 
 	// Create shared test Agent for tests that need an Agent
+	By("Creating the shared Project and Team")
+	Expect(k8sClient.Create(ctx, &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: testProjectName, Namespace: testAgentNamespace},
+	})).Should(Succeed())
+	Expect(k8sClient.Create(ctx, &kubeadpv1alpha1.Team{
+		ObjectMeta: metav1.ObjectMeta{Name: testTeamName, Namespace: testAgentNamespace},
+	})).Should(Succeed())
+
 	By("Creating shared test Agent")
 	testAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
@@ -140,12 +144,12 @@ var _ = BeforeSuite(func() {
 			Namespace: testAgentNamespace,
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			ServiceAccountName: "test-agent-sa",
-			WorkspaceDir:       "/workspace",
-			Command:            []string{"sh", "-c", "echo 'test agent'"},
+			WorkspaceDir: "/workspace",
+			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+			Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 		},
 	}
-	createReadyAgent(ctx, testAgent)
+	createAgent(ctx, testAgent)
 })
 
 var _ = AfterSuite(func() {
@@ -155,10 +159,9 @@ var _ = AfterSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 })
 
-// createReadyAgent creates an Agent and simulates its Deployment being ready.
-// In envtest no real pods run, so we must fake Deployment readiness to let the
-// Agent controller set status.ready = true.
-func createReadyAgent(ctx context.Context, agent *kubeadpv1alpha1.Agent) {
+// createAgent creates an Agent and waits for its Deployment. No pod runs here, so
+// the Agent does not become ready.
+func createAgent(ctx context.Context, agent *kubeadpv1alpha1.Agent) {
 	ExpectWithOffset(1, k8sClient.Create(ctx, agent)).Should(Succeed())
 
 	// Wait for the Agent controller to create the Deployment
@@ -167,28 +170,4 @@ func createReadyAgent(ctx context.Context, agent *kubeadpv1alpha1.Agent) {
 	Eventually(func() error {
 		return k8sClient.Get(ctx, deployKey, &appsv1.Deployment{})
 	}, timeout, interval).Should(Succeed())
-
-	// Simulate the Deployment having ready replicas (envtest has no kubelet)
-	Eventually(func() error {
-		deploy := &appsv1.Deployment{}
-		if err := k8sClient.Get(ctx, deployKey, deploy); err != nil {
-			return err
-		}
-		deploy.Status.ObservedGeneration = deploy.Generation
-		deploy.Status.UpdatedReplicas = 1
-		deploy.Status.Replicas = 1
-		deploy.Status.ReadyReplicas = 1
-		deploy.Status.AvailableReplicas = 1
-		return k8sClient.Status().Update(ctx, deploy)
-	}, timeout, interval).Should(Succeed())
-
-	// Wait for Agent controller to pick up the ready Deployment and set status.ready
-	agentKey := types.NamespacedName{Name: agent.Name, Namespace: agent.Namespace}
-	Eventually(func() bool {
-		a := &kubeadpv1alpha1.Agent{}
-		if err := k8sClient.Get(ctx, agentKey, a); err != nil {
-			return false
-		}
-		return a.Status.Ready
-	}, timeout, interval).Should(BeTrue())
 }

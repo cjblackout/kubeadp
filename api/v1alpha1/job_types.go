@@ -20,12 +20,12 @@ const (
 	JobPhaseQueued JobPhase = "Queued"
 	// JobPhaseRunning means the job is currently executing
 	JobPhaseRunning JobPhase = "Running"
-	// JobPhaseCompleted means the job execution finished (Pod exited with code 0).
+	// JobPhaseCompleted means the job execution finished (the worker job ended).
 	// This indicates the agent completed its work, not necessarily that the job "succeeded".
 	// The actual outcome should be determined by examining the agent's output.
 	JobPhaseCompleted JobPhase = "Completed"
 	// JobPhaseFailed means the job had a failure
-	// (e.g., Pod crashed, unable to schedule, missing Agent, or application error).
+	// (e.g. missing Agent, refused by the worker, or lost).
 	JobPhaseFailed JobPhase = "Failed"
 )
 
@@ -40,10 +40,6 @@ const (
 	ConditionTypeSucceeded = "Succeeded"
 	// ConditionTypeWorkerReachable indicates whether the worker API was reachable
 	ConditionTypeWorkerReachable = "WorkerReachable"
-	// ConditionTypePodPending is True while the Job's submit Pod has not started (it cannot be
-	// scheduled, its image cannot be pulled, a quota refused its host Pod, ...), with the reason and
-	// message of the Pod. It turns False when the Pod runs.
-	ConditionTypePodPending = "PodPending"
 	// ConditionTypeConfigValid indicates whether the configuration is valid
 	ConditionTypeConfigValid = "ConfigValid"
 	// ConditionTypeActionQueued is True while an action that starts execution on a finished Job (a
@@ -51,6 +47,12 @@ const (
 	// free worker slot (the worker's max_parallel). The action stays in spec.actionRequests, is not
 	// in status.actions yet and runs, in the order it was requested, once the Agent admits it.
 	ConditionTypeActionQueued = "ActionQueued"
+	// ConditionTypeAgentAvailable is True while the Job's referenced Agent resolves, and False
+	// while it is missing. Its LastTransitionTime anchors the "missing since" window for the
+	// AgentNotFound failure (see job_sync.go); it is a dedicated condition precisely because the
+	// Ready condition may have been False earlier for an unrelated reason, and CreationTimestamp
+	// reflects the Job's creation, not the first observation of the missing Agent.
+	ConditionTypeAgentAvailable = "AgentAvailable"
 
 	// ReasonActionWaitingForCapacity: the Agent runs maxConcurrentJobs Jobs, or older waiting Jobs go first.
 	ReasonActionWaitingForCapacity = "WaitingForCapacity"
@@ -63,8 +65,18 @@ const (
 
 	// ReasonAgentError is the reason for Agent errors
 	ReasonAgentError = "AgentError"
-	// ReasonAgentIsOrchestrator is the reason when a Job targets an orchestrator Agent
-	ReasonAgentIsOrchestrator = "AgentIsOrchestrator"
+	// ReasonAgentNotFound is the reason when the Job's referenced Agent no longer exists
+	ReasonAgentNotFound = "AgentNotFound"
+	// ReasonAgentRequired is the reason when a Job names no Agent
+	ReasonAgentRequired = "AgentRequired"
+	// ReasonProjectNotAttached is the reason when a Job names a Project the Agent
+	// is not attached to
+	ReasonProjectNotAttached = "ProjectNotAttached"
+	// ReasonRepositoryRequired is the reason when a Job names no repository and
+	// its Project does not have exactly one repository
+	ReasonRepositoryRequired = "RepositoryRequired"
+	// ReasonAgentDoesNotHostJobs is the reason when a Job targets an Agent that does not host jobs.
+	ReasonAgentDoesNotHostJobs = "AgentDoesNotHostJobs"
 	// ReasonAgentAtCapacity is the reason for Agent capacity limit
 	ReasonAgentAtCapacity = "AgentAtCapacity"
 	// ReasonQuotaExceeded is the reason for Agent quota limit
@@ -77,10 +89,6 @@ const (
 	ReasonNoLimits = "NoLimits"
 	// ReasonCapacityAvailable is the reason for capacity availability
 	ReasonCapacityAvailable = "CapacityAvailable"
-	// ReasonPodCreationError is the reason for Pod creation failures
-	ReasonPodCreationError = "PodCreationError"
-	// ReasonConfigMapCreationError is the reason for ConfigMap creation failures
-	ReasonConfigMapCreationError = "ConfigMapCreationError"
 	// ReasonPermissionRequired is the reason when agent needs permission approval
 	ReasonPermissionRequired = "PermissionRequired"
 	// ReasonQuestionAsked is the reason when agent asks a question
@@ -89,6 +97,12 @@ const (
 	ReasonAgentSuspended = "AgentSuspended"
 	// ReasonAgentServerNotReady is the reason when agent server is not yet ready
 	ReasonAgentServerNotReady = "AgentServerNotReady"
+	// ReasonUpdatePending is the reason when the agent holds a pod-template
+	// update while jobs run; new jobs stay queued until it is applied
+	ReasonUpdatePending = "UpdatePending"
+	// ReasonAgentSandboxNotReady is the reason when the sandbox of the agent
+	// cannot start; jobs stay queued until it can
+	ReasonAgentSandboxNotReady = "AgentSandboxNotReady"
 	// ReasonTimeout is the reason when a job is stopped due to exceeding its timeout
 	ReasonTimeout = "Timeout"
 
@@ -107,16 +121,14 @@ const (
 	// ReasonJobSelfTerminated is set when the worker job self-terminated
 	ReasonJobSelfTerminated = "SelfTerminated"
 	// ReasonJobLost is set when the worker job record was lost on the worker
-	ReasonJobLost = "lost"
+	ReasonJobLost = "Lost"
 	// ReasonJobStalled is set when a Job was aborted after exhausting its
 	// stallPolicy retries: the worker reported the job process alive but
 	// idle (with no busy child) across the configured threshold.
 	ReasonJobStalled = "JobStalled"
 
-	// ReasonSubmitFailed is set when the submit Pod failed before reporting a Job ID
+	// ReasonSubmitFailed is set when the worker did not accept the job
 	ReasonSubmitFailed = "SubmitFailed"
-	// ReasonPodNotFound is set when the submit Pod was not found while the Job was Running without a Job ID
-	ReasonPodNotFound = "PodNotFound"
 	// ReasonWorkerUnreachable is set when the worker API cannot be reached
 	ReasonWorkerUnreachable = "WorkerUnreachable"
 	// ConditionTypeJobLost indicates that the worker job record was lost
@@ -129,8 +141,6 @@ const (
 	ConditionTypeJobStalled = "JobStalled"
 	// ConditionTypeReconcileError indicates that the controller hit an unexpected error or panic while reconciling.
 	ConditionTypeReconcileError = "ReconcileError"
-	// ConditionTypeAdopted indicates that the Job was adopted from an existing worker job or submit pod.
-	ConditionTypeAdopted = "Adopted"
 
 	// ReasonWorkerSyncStale is the CamelCase reason when worker sync is stale.
 	ReasonWorkerSyncStale = "WorkerSyncStale"
@@ -153,6 +163,23 @@ const (
 	ReasonInstructionsMissing = "Missing"
 	// ReasonInstructionsLoaded is the reason when the worker loaded its global instructions.
 	ReasonInstructionsLoaded = "Loaded"
+	// ConditionTypeSandboxReady reports whether the sandbox every job and session
+	// runs in can start in the Pod of the Agent.
+	ConditionTypeSandboxReady = "SandboxReady"
+	// ReasonSandboxProbePassed is the reason when the sandbox can start.
+	ReasonSandboxProbePassed = "ProbePassed"
+	// ReasonSandboxProbeFailed is the reason when the sandbox cannot start.
+	ReasonSandboxProbeFailed = "ProbeFailed"
+	// ConditionTypeEngineSetupRequired reports whether the engine requires
+	// administrator action (such as declaring terms acceptance) before a session
+	// or job can start. Written only when the agent program reports engine_setup.
+	ConditionTypeEngineSetupRequired = "EngineSetupRequired"
+	// ReasonEngineSetupReady is the reason when the engine setup is ready.
+	ReasonEngineSetupReady = "Ready"
+	// ReasonEngineSetupRequired is the reason when the engine requires setup before starting.
+	ReasonEngineSetupRequired = "SetupRequired"
+	// ReasonEngineSetupBlocked is the reason when the engine is blocked on an unknown setup screen.
+	ReasonEngineSetupBlocked = "SetupBlocked"
 	// ConditionTypeMountsVisible reports volume mounts or environment variables
 	// a job cannot see: mounted under the sandbox /tmp or under the server HOME
 	// without being covered by worker.sandbox.roPaths / envAllow.
@@ -163,12 +190,28 @@ const (
 	// ReasonMountsVisible is the reason when all mounted files and environment
 	// variables are visible inside the job sandbox.
 	ReasonMountsVisible = "Visible"
-	// ReasonAdoptedByKey is the CamelCase reason when a Job re-attached by idempotency key.
-	ReasonAdoptedByKey = "AdoptedByKey"
-	// ReasonAdoptedExternal is the CamelCase reason when an external worker job was adopted.
-	ReasonAdoptedExternal = "AdoptedExternal"
-	// AnnotationModelFallback is the annotation fallback key for model
-	AnnotationModelFallback = "kubeadp.io/model"
+	// ConditionTypeStorageBounded reports whether the Agent's persistent
+	// storage (sessions and workspace volumes) stays within the size requested
+	// on their claims. True when both volumes are within their requested size;
+	// False with reason StorageExceeded plus a Warning event when the used
+	// space of either volume exceeds its requested size; Unknown when the
+	// worker does not report storage usage yet (older daemon version).
+	ConditionTypeStorageBounded = "StorageBounded"
+	// ReasonStorageBounded is the reason when both volumes are within their
+	// requested size.
+	ReasonStorageBounded = "Bounded"
+	// ReasonStorageExceeded is the reason when the used space of a volume
+	// exceeds its requested size.
+	ReasonStorageExceeded = "StorageExceeded"
+	// ConditionTypeMemoryReady reports whether Hindsight memory saves are
+	// succeeding. True when the last save succeeded; False with reason
+	// SavesFailing when saves have been failing for more than 10 minutes.
+	ConditionTypeMemoryReady = "MemoryReady"
+	// ReasonMemoryReady is the reason when memory saves are succeeding.
+	ReasonMemoryReady = "Ready"
+	// ReasonMemorySavesFailing is the reason when memory saves have been
+	// failing for more than 10 minutes.
+	ReasonMemorySavesFailing = "SavesFailing"
 	// AnnotationProjectFallback is the annotation fallback key for project
 	AnnotationProjectFallback = "kubeadp.io/project"
 	// WorkerJobFinalizer keeps the Job until its worker job has been cleaned up.
@@ -178,20 +221,17 @@ const (
 	// LabelForkedFrom names the Job a forked Job was created from.
 	LabelForkedFrom = "kubeadp.io/forked-from"
 
-	// LabelAdopted marks a Job created by the adoption reconciler from a worker
-	// job that was started outside of a Job CR (e.g. by an orchestrator session).
-	LabelAdopted = "kubeadp.io/adopted"
-	// AnnotationAdoptedFrom is set on an adopted Job with the jobset id the
-	// worker reports for the job, when it reports one.
-	AnnotationAdoptedFrom = "kubeadp.io/adopted-from"
-	// AnnotationAdoptedPrompt is set on an adopted Job with the first line of
-	// the worker job's prompt.
-	AnnotationAdoptedPrompt = "kubeadp.io/adopted-prompt"
+	// LabelReviewedFrom names the Job a review Job reviews.
+	LabelReviewedFrom = "kubeadp.io/reviewed-from"
 
 	// AnnotationRetryNonce is the annotation key to trigger a declarative retry
 	AnnotationRetryNonce = "kubeadp.io/retry"
 	// AnnotationRetryPrompt is the optional follow-up prompt for a retry annotation
 	AnnotationRetryPrompt = "kubeadp.io/retry-prompt"
+	// AnnotationRetryCompact is the optional compaction flag for a retry
+	// annotation. Valid values are "true" and "false"; any other value is
+	// refused with an event. Unset means the effective default applies.
+	AnnotationRetryCompact = "kubeadp.io/retry-compact"
 
 	// ConditionTypeQuotaWarning is True while a Job is held because an enforcement
 	// of Warn would have been denied by provider quota. The Job stays in phase
@@ -204,14 +244,27 @@ const (
 	ReasonHeldForQuota = "HeldForQuota"
 	// ReasonProviderQuotaDenied is the reason for a Job refused by enforcement of Strict.
 	ReasonProviderQuotaDenied = "ProviderQuotaDenied"
+	// ReasonQuotaUnreadable is the reason for a Job held because the provider
+	// quota cannot be read (no reading at all or the newest reading is stale).
+	ReasonQuotaUnreadable = "QuotaUnreadable"
 
 	// AnnotationQuotaAudit records the would-deny reason on a Job that was admitted
 	// under enforcement of Audit.
 	AnnotationQuotaAudit = "kubeadp.io/quota-audit"
-	// AnnotationQuotaOverride ("true") releases a held Job after the annotation is set.
+	// AnnotationQuotaOverride ("true") releases a held Job in Warn mode only.
 	AnnotationQuotaOverride = "kubeadp.io/quota-override"
 	// LabelQuotaWarning names the window that triggered a Warn hold.
 	LabelQuotaWarning = "kubeadp.io/quota-warning"
+	// LabelQuotaWarningUnreadable is the LabelQuotaWarning value when the hold
+	// is caused by an unreadable provider quota (no window is violated).
+	LabelQuotaWarningUnreadable = "quota-unreadable"
+
+	// AnnotationTrackerTask identifies the external task-tracker task bound to this Job.
+	AnnotationTrackerTask = "kubeadp.io/tracker-task"
+	// AnnotationTrackerURL is the HTTP(S) URL of the external task-tracker task.
+	AnnotationTrackerURL = "kubeadp.io/tracker-url"
+	// AnnotationTrackerReported records the last Job state reported back to the tracker.
+	AnnotationTrackerReported = "kubeadp.io/tracker-reported"
 )
 
 // +genclient
@@ -222,8 +275,6 @@ const (
 // +kubebuilder:printcolumn:JSONPath=`.status.agentRef.name`,name="Agent",type=string
 // +kubebuilder:printcolumn:JSONPath=`.status.jobId`,name="Job ID",type=string
 // +kubebuilder:printcolumn:JSONPath=`.status.worker.status`,name="Worker",type=string
-// +kubebuilder:printcolumn:JSONPath=`.status.templateRef.name`,name="Template",type=string,priority=1
-// +kubebuilder:printcolumn:JSONPath=`.status.podName`,name="Pod",type=string
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
 
 // Job represents a single job execution.
@@ -233,6 +284,15 @@ type Job struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// Spec defines the desired state of Job
+	// The rules live here and not on JobSpec, because the job template of a
+	// CronJob uses the same type and stays editable.
+	// +kubebuilder:validation:XValidation:rule="has(self.agentRef)",message="agentRef is required: a job runs on an Agent"
+	// +kubebuilder:validation:XValidation:rule="has(oldSelf.agentRef) == has(self.agentRef)",message="agentRef cannot be added or removed on an existing job"
+	// +kubebuilder:validation:XValidation:rule="!has(self.agentRef) || !has(oldSelf.agentRef) || self.agentRef == oldSelf.agentRef",message="agentRef is immutable"
+	// +kubebuilder:validation:XValidation:rule="has(self.project)",message="project is required: a job runs in a Project"
+	// +kubebuilder:validation:XValidation:rule="has(oldSelf.project) == has(self.project)",message="project cannot be added or removed on an existing job"
+	// +kubebuilder:validation:XValidation:rule="!has(self.project) || !has(oldSelf.project) || self.project == oldSelf.project",message="project is immutable"
+	// +kubebuilder:validation:XValidation:rule="has(self.model) && size(self.model) > 0",message="model is required: a job names its model"
 	Spec JobSpec `json:"spec"`
 
 	// Status represents the current status of the Job
@@ -253,10 +313,6 @@ type JobHindsight struct {
 	// Enabled toggles Hindsight memory for this job run.
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
-
-	// Bank specifies the memory bank id to use.
-	// +optional
-	Bank string `json:"bank,omitempty"`
 
 	// Query specifies a custom query to prime Hindsight context.
 	// +optional
@@ -282,23 +338,19 @@ type FromPatchSource struct {
 }
 
 // JobSpec defines the Job configuration.
-// Exactly one of agentRef or templateRef must be set.
+// A Job runs as a job on the worker of the Agent named in agentRef.
 // Note: Engine is NOT configurable on Job (engine is an Agent / AgentTemplate property only).
-//
-// +kubebuilder:validation:XValidation:rule="has(self.agentRef) || has(self.templateRef)",message="either agentRef or templateRef must be specified"
-// +kubebuilder:validation:XValidation:rule="!(has(self.agentRef) && has(self.templateRef))",message="only one of agentRef or templateRef can be specified"
-// +kubebuilder:validation:XValidation:rule="!has(self.attach) || has(self.agentRef)",message="attach requires agentRef"
 type JobSpec struct {
-	// Attach binds this Job to a job that already exists on the Agent's worker
-	// (for example one started with kubeadp-cli) instead of starting a new one.
-	// The Job then mirrors and controls that worker job; no job-submit pod is created.
+	// DisplayName is a human readable name, shown in the console and CLI. It is
+	// independent of the object Name: it may be changed at any time without
+	// restarting or renaming the Job. When a Job is created through the server
+	// with a display name but no explicit name, the server derives the object
+	// Name from the display name.
 	// +optional
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="attach is immutable"
-	Attach *JobAttach `json:"attach,omitempty"`
-
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[^\p{Cc}]*$`
+	DisplayName string `json:"displayName,omitempty"`
 	// Description is the job instruction/prompt.
-	// The controller creates ${WORKSPACE_DIR}/job.md with this content
-	// (where WORKSPACE_DIR is configured in Agent.spec.workspaceDir, defaulting to "/workspace").
 	// This is the primary way to tell the agent what to do.
 	//
 	// Example:
@@ -307,19 +359,17 @@ type JobSpec struct {
 	Description *string `json:"description,omitempty"`
 
 	// Contexts provides additional context for the job.
-	// Contexts are processed in array order, with later contexts taking precedence.
-	//
-	// Context priority (lowest to highest):
-	//   1. Agent/Template contexts (defaults)
-	//   2. Job.contexts (Job-specific contexts)
-	//   3. Job.description (highest, becomes ${WORKSPACE_DIR}/job.md)
+	// A context with a mountPath becomes a file or directory of the job's worktree (mountPath is
+	// relative to it); a context without one is added to the instructions of the job. The contexts of
+	// the Agent apply in addition. A Secret named by a context must be one the Agent uses itself. A
+	// context that cannot be resolved fails the Job with reason ContextError.
 	//
 	// Example:
 	//   contexts:
 	//     - type: Text
 	//       text: "Always use conventional commits"
 	//     - type: Git
-	//       mountPath: src
+	//       mountPath: vendor/repo
 	//       git:
 	//         repository: https://github.com/org/repo
 	//         ref: main
@@ -327,24 +377,17 @@ type JobSpec struct {
 	Contexts []ContextItem `json:"contexts,omitempty"`
 
 	// AgentRef references a running Agent in the same namespace.
-	// Exactly one of agentRef or templateRef must be set.
-	// It is immutable once set: a Job stays bound to the Agent that ran it
+	// It is required for a new Job and immutable: a Job stays bound to the Agent that ran it
 	// (it matters most for attached jobs, whose lifecycle follows that Agent).
 	// +optional
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="agentRef is immutable"
 	AgentRef *AgentReference `json:"agentRef,omitempty"`
-
-	// TemplateRef references an AgentTemplate in the same namespace.
-	// Exactly one of agentRef or templateRef must be set.
-	// +optional
-	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
 
 	// Timeout specifies the maximum duration for job execution (maps to max_runtime).
 	// The timeout clock starts when the Job enters the Running phase (status.startTime),
 	// not when the Job is created. Queue time (Pending/Queued phases) is excluded.
 	//
 	// If the Job is still running after this duration, the controller stops it
-	// by deleting the Pod (SIGTERM). The Job transitions to Completed with
+	// on the worker. The Job transitions to Completed with
 	// condition Stopped, reason "Timeout".
 	//
 	// If not set, the Job runs indefinitely (no timeout).
@@ -355,20 +398,25 @@ type JobSpec struct {
 	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
 
-	// Project specifies the target project repository name for this job.
+	// Project names the Project this Job belongs to. The Project must be attached to the
+	// Agent named in agentRef, otherwise the Job fails with condition reason ProjectNotAttached.
 	// Maps to POST /api/v1/jobs project field.
-	// Fallback annotation: kubeadp.io/project.
 	// +optional
 	Project string `json:"project,omitempty"`
+
+	// Repository names one repository of the Project this Job runs on. When empty, the
+	// Project must have exactly one repository, otherwise the Job fails with condition reason
+	// RepositoryRequired.
+	// +optional
+	Repository string `json:"repository,omitempty"`
 
 	// GitRef specifies the git ref (branch, tag, commit) to checkout for the job.
 	// Maps to POST /api/v1/jobs git_ref.
 	// +optional
 	GitRef string `json:"gitRef,omitempty"`
 
-	// Model specifies the LLM model to use for this job execution.
+	// Model specifies the LLM model to use for this job execution. A Job must name one.
 	// Maps to POST /api/v1/jobs model.
-	// Fallback annotation: kubeadp.io/model.
 	// +optional
 	Model string `json:"model,omitempty"`
 
@@ -402,7 +450,7 @@ type JobSpec struct {
 	PrintTimeout *metav1.Duration `json:"printTimeout,omitempty"`
 
 	// Hindsight specifies Hindsight memory parameters for this job.
-	// Maps to POST /api/v1/jobs hindsight, hindsight_bank, hindsight_query.
+	// Maps to POST /api/v1/jobs hindsight, hindsight_query.
 	// +optional
 	Hindsight *JobHindsight `json:"hindsight,omitempty"`
 
@@ -452,6 +500,44 @@ type JobSpec struct {
 	// condition + Warning event) exactly as today.
 	// +optional
 	StallPolicy *StallPolicy `json:"stallPolicy,omitempty"`
+
+	// Grants re-expose selected resources (env, roPaths, rwPaths) to a sandboxed Job.
+	// +optional
+	Grants *SessionGrants `json:"grants,omitempty"`
+
+	// Skills configures external skills for this Job.
+	// +optional
+	Skills []SkillSource `json:"skills,omitempty"`
+
+	// MCPServers configures MCP servers for this Job.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	MCPServers []MCPServerSpec `json:"mcpServers,omitempty"`
+
+	// Instructions selects a ConfigMap key holding instructions for this Job,
+	// appended after Agent and Project instructions.
+	// +optional
+	Instructions *corev1.ConfigMapKeySelector `json:"instructions,omitempty"`
+
+	// Compaction configures compaction for this Job only. It only carries beforeRetry
+	// and overrides the value of the Agent for this Job; a field that is not set
+	// follows the Agent. A CronJob reaches it through spec.jobTemplate.spec.compaction.
+	// +optional
+	Compaction *JobCompaction `json:"compaction,omitempty"`
+
+	// Credentials attach Secrets of the namespace to this Job only, over the
+	// daemon's private per-run directory. They are never mounted into the Agent
+	// pod, stored in the state database, or written to logs.
+	// +optional
+	// +kubebuilder:validation:MaxItems=12
+	Credentials []Credential `json:"credentials,omitempty"`
+
+	// Access declares the Kubernetes access granted to this Job's own
+	// ServiceAccount. The accessed role bindings must exist before the Job
+	// starts. The referenced Agent's access is not inherited.
+	// +optional
+	Access *AccessSpec `json:"access,omitempty"`
 }
 
 // StallPolicy governs the controller's retry-with-backoff-then-abort reaction
@@ -470,7 +556,7 @@ type StallPolicy struct {
 	// before it is considered stalled. Defaults to 20m.
 	// +optional
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	Threshold *metav1.Duration `json:"threshold,omitempty"`
 
 	// MaxRetries is how many times a stalled job is retried before it is
@@ -485,13 +571,13 @@ type StallPolicy struct {
 	// to BackoffMax. Defaults to 1m.
 	// +optional
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	Backoff *metav1.Duration `json:"backoff,omitempty"`
 
 	// BackoffMax caps the backoff delay between stall actions. Defaults to 10m.
 	// +optional
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	BackoffMax *metav1.Duration `json:"backoffMax,omitempty"`
 }
 
@@ -595,7 +681,7 @@ type JobActionRequest struct {
 	// +kubebuilder:validation:Enum=retry;kill;interrupt;pause;resume;message;compact;fork;revert;unrevert;commit;discard;review;clean
 	Type string `json:"type"`
 
-	// Prompt is an optional prompt or message (used by retry, message, fork, commit, revert).
+	// Prompt is an optional prompt or message (used by retry, resume, message, fork, commit, revert).
 	// For revert it is kept as a fallback for manifests that predate the commit field and is
 	// deprecated there.
 	// +optional
@@ -607,10 +693,20 @@ type JobActionRequest struct {
 	// +optional
 	Hindsight string `json:"hindsight,omitempty"`
 
+	// Compact controls whether a retry compacts the conversation before it starts.
+	// Only used by the retry action: unset follows the rule (the effective
+	// compaction.beforeRetry), false starts the retry without a compaction.
+	// +optional
+	Compact *bool `json:"compact,omitempty"`
+
 	// HindsightQuery is a hindsight search query for a retry.
 	// +kubebuilder:validation:MaxLength=2000
 	// +optional
 	HindsightQuery string `json:"hindsightQuery,omitempty"`
+
+	// HindsightTurnSync controls whether a retry stores its turns as they end.
+	// +optional
+	HindsightTurnSync *bool `json:"hindsightTurnSync,omitempty"`
 
 	// Force forces a clean even when the worker job is still running.
 	// +optional
@@ -672,14 +768,6 @@ type JobAction struct {
 	Error string `json:"error,omitempty"`
 }
 
-// JobAttach identifies an existing worker job.
-type JobAttach struct {
-	// JobID is the worker job identifier.
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=128
-	JobID string `json:"jobId"`
-}
-
 // WorkerJobLiveness summarizes the worker's liveness evidence for a running job.
 type WorkerJobLiveness struct {
 	// PIDAlive reports whether the worker process is alive, when known.
@@ -707,6 +795,11 @@ type WorkerJobLiveness struct {
 	// observed at the sample time, when known.
 	// +optional
 	ChildCount *int32 `json:"childCount,omitempty"`
+
+	// Compacting is true while the worker compacts the conversation before a retry
+	// starts. The Job is running and holds its slot, but has no process yet.
+	// +optional
+	Compacting bool `json:"compacting,omitempty"`
 }
 
 // WorkerJobStatus reflects the live state mirrored from the kubeadp-agent worker job.
@@ -715,7 +808,7 @@ type WorkerJobStatus struct {
 	// worker (a status written before that would be rejected by the enum below and block every
 	// later status update of the Job).
 	// +optional
-	// +kubebuilder:validation:Enum=running;done;failed;self-terminated;killed;incomplete;quota-exhausted;lost
+	// +kubebuilder:validation:Enum=running;paused;done;failed;self-terminated;killed;incomplete;quota-exhausted;lost
 	Status string `json:"status,omitempty"`
 
 	// Engine executing this job (e.g. opencode, antigravity, claude-code).
@@ -753,6 +846,10 @@ type WorkerJobStatus struct {
 	// StartedAt is when the job started on the worker.
 	// +optional
 	StartedAt *metav1.Time `json:"startedAt,omitempty"`
+
+	// PausedAt is when the controller first saw the job paused. It is unset while the job runs.
+	// +optional
+	PausedAt *metav1.Time `json:"pausedAt,omitempty"`
 
 	// FinishedAt is when the job finished on the worker.
 	// +optional
@@ -794,6 +891,11 @@ type WorkerJobStatus struct {
 	// +optional
 	BootID string `json:"bootId,omitempty"`
 
+	// Reason is the worker-reported termination reason for a terminal job (for example
+	// why a job was interrupted or failed), surfaced from the worker's job record.
+	// +optional
+	Reason string `json:"reason,omitempty"`
+
 	// Live summarizes the worker's liveness evidence for this job.
 	// +optional
 	Live *WorkerJobLiveness `json:"live,omitempty"`
@@ -814,15 +916,6 @@ type JobExecutionStatus struct {
 	// +optional
 	AgentRef *AgentReference `json:"agentRef,omitempty"`
 
-	// TemplateRef is the resolved AgentTemplate reference used for this job.
-	// Only set when the job was created with templateRef.
-	// +optional
-	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
-
-	// Kubernetes Pod name
-	// +optional
-	PodName string `json:"podName,omitempty"`
-
 	// QueuedAt is when the Job first started to wait for its Agent. It is set
 	// the first time the Job is queued (for any reason) and kept unchanged
 	// while it keeps waiting, so the Job's place in the FIFO queue is stable
@@ -837,7 +930,7 @@ type JobExecutionStatus struct {
 	Session *SessionInfo `json:"session,omitempty"`
 
 	// JobID is the identifier of the worker job this Job is bound to. It is
-	// assigned by the worker when the job is started (or given in spec.attach).
+	// assigned by the worker when the job is started.
 	// The Job and the worker job share one lifecycle.
 	// +optional
 	JobID string `json:"jobId,omitempty"`
@@ -846,13 +939,13 @@ type JobExecutionStatus struct {
 	// +optional
 	Worker *WorkerJobStatus `json:"worker,omitempty"`
 
-	// HindsightBank is the effective Hindsight memory bank for this Job.
+	// HindsightBank is the effective Hindsight memory bank for this Job (from its Project).
 	// +optional
 	HindsightBank string `json:"hindsightBank,omitempty"`
 
-	// HindsightBankSource indicates where HindsightBank was resolved from (explicit, project, agent, worker).
+	// HindsightMemory reports Hindsight memory save status for this Job.
 	// +optional
-	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
+	HindsightMemory *HindsightMemoryStatus `json:"hindsightMemory,omitempty"`
 
 	// Actions records the history of executed declarative actionRequests.
 	// +optional
@@ -879,6 +972,35 @@ type JobExecutionStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Effective reports the resolved settings and their origins (job > project > agent > config).
+	// +optional
+	Effective *RunEffectiveSettings `json:"effective,omitempty"`
+
+	// Credentials reports the effective per-run credentials and their origins
+	// (project or job). Secret values are never stored here.
+	// +optional
+	// +listType=atomic
+	Credentials []RunCredentialStatus `json:"credentials,omitempty"`
+
+	// Access reports the observed state of the Kubernetes access granted to
+	// this Job's ServiceAccount.
+	// +optional
+	Access *AccessStatus `json:"access,omitempty"`
+
+	// QuotaNextCheck is when the operator will next re-check the provider
+	// quota for this held Job. It is set while the Job is held for provider
+	// quota and cleared when the Job is released. It tells the dashboard when
+	// the Job can next start on its own.
+	// +optional
+	QuotaNextCheck *metav1.Time `json:"quotaNextCheck,omitempty"`
+
+	// QuotaOverridePending is set by admission when the start would be
+	// blocked by the provider quota and the override annotation lets it
+	// through. It is consumed (event plus the Agent's override counter) when
+	// the start actually happens, so each start is recorded exactly once.
+	// +optional
+	QuotaOverridePending bool `json:"quotaOverridePending,omitempty"`
 }
 
 // JobStallStatus carries the operator's stall-recovery state between

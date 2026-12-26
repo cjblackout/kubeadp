@@ -27,7 +27,7 @@ if _SYSTEM_DIR not in sys.path:
 
 from framework import CaseSpec
 from lib.wait import poll_until
-from truth import job_worker
+from truth import job_continued, job_worker
 
 MODEL_ERROR = "j5_model_error"
 MODEL_ERROR_TEXT = "Internal server error from provider (500)"
@@ -222,13 +222,13 @@ def run_worker_restart_persist(ctx, engine):
     name = job["metadata"]["name"]
     ctx.assert_eq("persist.before.running", _wait_running(ctx, name), "Running")
     # Every Agent is persistent: the worker's job row survives the restart and
-    # the job converges to its persisted outcome (the terminated run is
-    # classified self-terminated on boot), never lost.
+    # the worker continues the interrupted job, never lost.
     fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
     status = fresh.get("status", {})
     ctx.assert_true("persist.converged",
-                    status.get("phase") in ("Completed", "Failed"),
-                    "phase=%r" % status.get("phase"))
+                    status.get("phase") in ("Completed", "Failed")
+                    or job_continued(fresh),
+                    "phase=%r worker=%r" % (status.get("phase"), job_worker(fresh)))
     worker_status = job_worker(fresh).get("status")
     ctx.assert_true("persist.not.lost", worker_status not in (None, "", "lost"),
                     "worker.status=%r" % worker_status)
@@ -254,8 +254,9 @@ def run_worker_restart_lost(ctx, engine):
     fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
     status = fresh.get("status", {})
     ctx.assert_true("lost.converged",
-                    status.get("phase") in ("Completed", "Failed"),
-                    "phase=%r" % status.get("phase"))
+                    status.get("phase") in ("Completed", "Failed")
+                    or job_continued(fresh),
+                    "phase=%r worker=%r" % (status.get("phase"), job_worker(fresh)))
     worker_status = job_worker(fresh).get("status")
     ctx.assert_true("lost.not.lost", worker_status not in (None, "", "lost"),
                     "worker.status=%r" % worker_status)
@@ -307,6 +308,7 @@ def run_lost_job(ctx, engine):
     gone = [c for c in (status.get("conditions") or []) if (c or {}).get("type") == "JobLost"]
     ctx.assert_true("gone.cond", len(gone) >= 1,
                     "conds=%r" % status.get("conditions"))
+    ctx.assert_eq("gone.cond.reason", gone[0].get("reason"), "Lost")
     ctx.assert_eq("gone.worker.status", job_worker(fresh).get("status"), "lost")
     ctx.assert_true("gone.not.running", status.get("phase") != "Running",
                     "phase=%r" % status.get("phase"))

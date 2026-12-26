@@ -11,6 +11,8 @@ bash tests/stress/run.sh --list
 bash tests/stress/run.sh --dry-run
 ```
 
+The access cases bind the ClusterRole `view` in the stress namespace: install the chart with `controller.access.grantableRoles={view}` (or `grantAny=true`). The audit cases need `kubeadpConfig.a2a.audit.enabled=true`.
+
 ## Safety
 
 - All resources are created inside `kubeadp-stress` (cleaned up on exit/SIGINT/SIGTERM).

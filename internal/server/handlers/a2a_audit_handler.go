@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net/http"
-	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +28,7 @@ import (
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
-// A2A audit sink bounds (SPEC §7.15, M5). The operator keeps a bounded
+// A2A audit sink bounds (SPEC §7.15). The operator keeps a bounded
 // in-memory ring of metadata-only rows, bounds every request body and rate
 // limits each sender, so a misbehaving daemon can neither exhaust the
 // operator's memory nor flood the API.
@@ -104,7 +104,7 @@ func (l *rateLimiter) allow(key string, now time.Time) bool {
 	return true
 }
 
-// A2AAuditHandler serves the operator A2A audit sink (SPEC §7.15, M5):
+// A2AAuditHandler serves the operator A2A audit sink (SPEC §7.15):
 //
 //   - POST /api/v1/a2a/v1/audit — daemons stream batches of metadata-only
 //     audit rows. Authenticated with a kubeadp-mesh ServiceAccount token
@@ -130,6 +130,9 @@ type A2AAuditHandler struct {
 	ring    []types.A2AAuditEntry
 	ringPos int
 	ringLen int
+	// enabled remembers for auditTeamCacheTTL whether auditing is on.
+	enabled   bool
+	enabledAt time.Time
 
 	limiter *rateLimiter
 
@@ -228,8 +231,8 @@ func (h *A2AAuditHandler) GetAudit(w http.ResponseWriter, r *http.Request) {
 	namespaceFilter := r.URL.Query().Get("namespace")
 	limit := auditQueryDefaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
-		var parsed int
-		if _, err := fmt.Sscanf(raw, "%d", &parsed); err != nil || parsed < 0 {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
 			writeError(w, http.StatusBadRequest, "Invalid limit", "limit must be a non-negative integer")
 			return
 		}
@@ -303,6 +306,29 @@ func denialReason(row types.A2AAuditEntry) string {
 		return "policy_denied"
 	}
 	return ""
+}
+
+// appendAudit records one message relayed by the server: always in the metrics,
+// and in the ring when auditing is enabled. Metadata only, never the text.
+func (h *A2AAuditHandler) appendAudit(ctx context.Context, entry types.A2AAuditEntry, fromTeam, toTeam string) {
+	a2a.RecordMessage(fromTeam, toTeam, entry.Outcome, entry.Reason)
+	if reason := denialReason(entry); reason != "" {
+		a2a.RecordDenied(reason, entry.Namespace)
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if now := time.Now(); now.Sub(h.enabledAt) >= auditTeamCacheTTL {
+		h.enabled, h.enabledAt = h.isAuditEnabled(ctx), now
+	}
+	if !h.enabled {
+		return
+	}
+	h.ring[h.ringPos] = entry
+	h.ringPos = (h.ringPos + 1) % auditRingCapacity
+	if h.ringLen < auditRingCapacity {
+		h.ringLen++
+	}
 }
 
 // query returns the matching ring entries newest first, bounded by limit, plus
@@ -428,7 +454,7 @@ func (s *readScope) allows(namespace string) bool {
 // "a2a/audit" subresource (cluster-wide, or per namespace: only the
 // namespaces the caller may read are returned).
 func (h *A2AAuditHandler) authorizeRead(w http.ResponseWriter, r *http.Request) (*readScope, error) {
-	token := extractBearerToken(r.Header.Get("Authorization"))
+	token := ExtractBearerToken(r.Header.Get("Authorization"))
 
 	if token != "" {
 		sender, status, err := h.meshAuthenticate(r)
@@ -561,9 +587,10 @@ func (h *A2AAuditHandler) userMayReadAudit(r *http.Request, userInfo *authmiddle
 }
 
 // meshAuthenticate verifies a kubeadp-mesh audience token and resolves it to
-// the Agent that sent the request (TokenReview + pod -> Agent via the same
-// labels the directory uses). It returns the sender, the HTTP status the
-// caller should answer with, and an error for API failures:
+// the Agent that sent the request via resolveMeshAgent (a2a_auth.go), the
+// single mesh-token -> Agent mapping shared with the directory and policy
+// handlers. It returns the sender, the HTTP status the caller should answer
+// with, and an error for API failures:
 //
 //   - (sender, http.StatusOK, nil) — a valid mesh credential bound to an
 //     Agent pod;
@@ -577,79 +604,14 @@ func (h *A2AAuditHandler) userMayReadAudit(r *http.Request, userInfo *authmiddle
 //
 // The sender is always derived from the token, never from the request body.
 func (h *A2AAuditHandler) meshAuthenticate(r *http.Request) (sender auditSender, status int, err error) {
-	token := extractBearerToken(r.Header.Get("Authorization"))
-	if token == "" {
-		return auditSender{}, 0, nil
-	}
-
-	tr := &authv1.TokenReview{
-		Spec: authv1.TokenReviewSpec{
-			Token:     token,
-			Audiences: []string{a2a.DefaultMeshAudience},
-		},
-	}
-	res, err := h.clientset.AuthenticationV1().TokenReviews().Create(r.Context(), tr, metav1.CreateOptions{})
-	if err != nil {
-		return auditSender{}, 0, err
-	}
-	if !res.Status.Authenticated || !slices.Contains(res.Status.Audiences, a2a.DefaultMeshAudience) {
-		return auditSender{}, 0, nil
-	}
-
-	saNS, saName, ok := parseServiceAccountUsername(res.Status.User.Username)
-	if !ok || saNS == "" || saName == "" {
-		return auditSender{}, 0, nil
-	}
-	sender = auditSender{Namespace: saNS}
-
-	podName := firstExtra(res.Status.User.Extra, meshTokenPodNameKey)
-	if podName == "" {
-		// Not pod-bound: no Agent identity can be derived.
-		a2a.RecordDenied("unknown_principal", saNS)
-		return sender, http.StatusForbidden, nil
-	}
-	podUID := firstExtra(res.Status.User.Extra, meshTokenPodUIDKey)
-
-	var pod corev1.Pod
-	if err := h.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: saNS, Name: podName}, &pod); err != nil {
-		if client.IgnoreNotFound(err) == nil {
-			a2a.RecordDenied("unknown_principal", saNS)
-			return sender, http.StatusForbidden, nil
-		}
-		return sender, 0, err
-	}
-	if podUID != "" && string(pod.UID) != podUID {
-		a2a.RecordDenied("unknown_principal", saNS)
-		return sender, http.StatusForbidden, nil
-	}
-
-	agentName := pod.Labels[agentLabelKey]
-	if agentName == "" {
-		// Job pods stream on behalf of their Agent; resolve through the Job
-		// (kubeadp.io/job -> spec.agentRef).
-		if jobName := pod.Labels[jobLabelKey]; jobName != "" {
-			var job kubeadpv1alpha1.Job
-			if err := h.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: saNS, Name: jobName}, &job); err == nil && job.Spec.AgentRef != nil {
-				agentName = job.Spec.AgentRef.Name
-			}
+	id, status, err := resolveMeshAgent(r.Context(), h.k8sClient, h.clientset, ExtractBearerToken(r.Header.Get("Authorization")))
+	if id != nil {
+		sender = auditSender{Namespace: id.Namespace, Agent: id.Agent, PeerGroup: id.Team}
+		if status == http.StatusOK {
+			return sender, status, nil
 		}
 	}
-	if agentName == "" {
-		a2a.RecordDenied("unknown_principal", saNS)
-		return sender, http.StatusForbidden, nil
-	}
-
-	var agent kubeadpv1alpha1.Agent
-	if err := h.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: saNS, Name: agentName}, &agent); err != nil {
-		if client.IgnoreNotFound(err) == nil {
-			a2a.RecordDenied("unknown_principal", saNS)
-			return sender, http.StatusForbidden, nil
-		}
-		return sender, 0, err
-	}
-	sender.Agent = agent.Name
-	sender.PeerGroup = agentTeamName(&agent)
-	return sender, http.StatusOK, nil
+	return sender, status, err
 }
 
 // bestEffortNamespace returns the sender's namespace when one was derived,

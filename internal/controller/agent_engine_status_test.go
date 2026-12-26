@@ -18,7 +18,6 @@ import (
 
 func TestResolveEffectiveEngine(t *testing.T) {
 	claude := kubeadpv1alpha1.AgentEngineClaudeCode
-	agy := kubeadpv1alpha1.AgentEngineAntigravity
 	oc := kubeadpv1alpha1.AgentEngineOpenCode
 
 	tests := []struct {
@@ -41,48 +40,32 @@ func TestResolveEffectiveEngine(t *testing.T) {
 			want: kubeadpv1alpha1.AgentEngineClaudeCode,
 		},
 		{
-			name:  "falls back to cluster workerDefaults.defaultEngine",
-			agent: &kubeadpv1alpha1.Agent{},
-			clusterCfg: &kubeadpv1alpha1.KubeadpConfig{
-				Spec: kubeadpv1alpha1.KubeadpConfigSpec{
-					WorkerDefaults: &kubeadpv1alpha1.WorkerConfig{
-						DefaultEngine: &agy,
-					},
-				},
-			},
-			want: kubeadpv1alpha1.AgentEngineAntigravity,
-		},
-		{
-			name:  "template engine overrides cluster default",
+			name:  "template engine used when agent engine omitted",
 			agent: &kubeadpv1alpha1.Agent{},
 			tmpl: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{Engine: &claude},
 			},
-			clusterCfg: &kubeadpv1alpha1.KubeadpConfig{
-				Spec: kubeadpv1alpha1.KubeadpConfigSpec{
-					WorkerDefaults: &kubeadpv1alpha1.WorkerConfig{
-						DefaultEngine: &agy,
-					},
-				},
-			},
 			want: kubeadpv1alpha1.AgentEngineClaudeCode,
 		},
 		{
-			name: "agent spec.engine overrides template and cluster default",
+			name: "agent spec.engine overrides template engine",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{Engine: &oc},
 			},
 			tmpl: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{Engine: &claude},
 			},
+			want: kubeadpv1alpha1.AgentEngineOpenCode,
+		},
+		{
+			name:  "falls back to cluster agentDefaults.engine",
+			agent: &kubeadpv1alpha1.Agent{},
 			clusterCfg: &kubeadpv1alpha1.KubeadpConfig{
 				Spec: kubeadpv1alpha1.KubeadpConfigSpec{
-					WorkerDefaults: &kubeadpv1alpha1.WorkerConfig{
-						DefaultEngine: &agy,
-					},
+					AgentDefaults: &kubeadpv1alpha1.AgentDefaultsConfig{Engine: &claude},
 				},
 			},
-			want: kubeadpv1alpha1.AgentEngineOpenCode,
+			want: kubeadpv1alpha1.AgentEngineClaudeCode,
 		},
 	}
 
@@ -97,7 +80,6 @@ func TestResolveEffectiveEngine(t *testing.T) {
 
 func TestUpdateAgentStatus_RecordsEffectiveEngine(t *testing.T) {
 	claude := kubeadpv1alpha1.AgentEngineClaudeCode
-	agy := kubeadpv1alpha1.AgentEngineAntigravity
 
 	scheme := runtime.NewScheme()
 	_ = kubeadpv1alpha1.AddToScheme(scheme)
@@ -126,20 +108,6 @@ func TestUpdateAgentStatus_RecordsEffectiveEngine(t *testing.T) {
 			},
 			wantEngine: kubeadpv1alpha1.AgentEngineClaudeCode,
 		},
-		{
-			name: "cluster workerDefaults.defaultEngine recorded when spec.engine omitted",
-			agent: &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{Name: "agent-cluster-def", Namespace: "default"},
-				Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
-			},
-			clusterCfg: &kubeadpv1alpha1.KubeadpConfig{
-				ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
-				Spec: kubeadpv1alpha1.KubeadpConfigSpec{
-					WorkerDefaults: &kubeadpv1alpha1.WorkerConfig{DefaultEngine: &agy},
-				},
-			},
-			wantEngine: kubeadpv1alpha1.AgentEngineAntigravity,
-		},
 	}
 
 	for _, tc := range tests {
@@ -165,5 +133,41 @@ func TestUpdateAgentStatus_RecordsEffectiveEngine(t *testing.T) {
 				t.Fatalf("Status.Engine = %q, want %q", got.Status.Engine, tc.wantEngine)
 			}
 		})
+	}
+}
+
+func TestEngineChangedGuard_OldReleaseAgent(t *testing.T) {
+	claude := kubeadpv1alpha1.AgentEngineClaudeCode
+	oldAgent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "legacy-claude", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+		Status:     kubeadpv1alpha1.AgentStatus{Engine: claude},
+	}
+
+	// Without spec.engine or cluster default, resolves to opencode != status.engine (claude-code).
+	changed, msg := engineChangedGuard(oldAgent, nil, nil)
+	if !changed {
+		t.Fatalf("expected EngineChanged guard to trigger for old-release agent")
+	}
+	if msg == "" {
+		t.Errorf("expected descriptive EngineChanged message")
+	}
+
+	// With cluster agentDefaults.engine matching status.engine, guard allows reconcile.
+	clusterCfg := &kubeadpv1alpha1.KubeadpConfig{
+		Spec: kubeadpv1alpha1.KubeadpConfigSpec{
+			AgentDefaults: &kubeadpv1alpha1.AgentDefaultsConfig{Engine: &claude},
+		},
+	}
+	if changed, _ := engineChangedGuard(oldAgent, nil, clusterCfg); changed {
+		t.Errorf("expected guard to allow reconcile when agentDefaults.engine matches status.engine")
+	}
+
+	// With explicit spec.engine, guard allows switch.
+	oc := kubeadpv1alpha1.AgentEngineOpenCode
+	explicit := oldAgent.DeepCopy()
+	explicit.Spec.Engine = &oc
+	if changed, _ := engineChangedGuard(explicit, nil, nil); changed {
+		t.Errorf("expected guard to allow reconcile when spec.engine is explicitly set")
 	}
 }

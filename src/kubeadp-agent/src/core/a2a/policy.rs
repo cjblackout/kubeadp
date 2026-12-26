@@ -1125,7 +1125,8 @@ pub async fn fetch_policy_bundle(
         "{}/api/v1/a2a/v1/policy",
         operator_url.trim_end_matches('/')
     );
-    let client = reqwest::Client::builder()
+    let client = super::client::builder_with_server_ca()
+        .map_err(DiscoveryError::Directory)?
         .connect_timeout(super::client::A2A_CONNECT_TIMEOUT)
         .timeout(super::client::A2A_REQUEST_TIMEOUT)
         .build()
@@ -1210,10 +1211,26 @@ pub async fn refresh_policy_once() -> bool {
     };
     let since = global_enforcer().bundle().map(|b| b.revision);
     match fetch_policy_bundle(&ctx.operator_url, ctx.token.as_deref(), since).await {
-        Ok(Some(bundle)) => install_global(bundle),
-        Ok(None) => true, // 304: unchanged, still installed
+        Ok(Some(bundle)) => {
+            crate::logging::succeeded("policy:refresh");
+            install_global(bundle)
+        }
+        Ok(None) => {
+            crate::logging::succeeded("policy:refresh");
+            true // 304: unchanged, still installed
+        }
         Err(err) => {
-            eprintln!("a2a policy: operator policy refresh failed: {err}");
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                "policy:refresh",
+                &crate::logging::FailureContext {
+                    component: "a2a",
+                    msg: "operator policy refresh failed",
+                    ..Default::default()
+                },
+                "retry",
+                &err.to_string(),
+            );
             false
         }
     }
@@ -1273,7 +1290,7 @@ pub async fn register_attested_job(
         "{}/api/v1/a2a/v1/jobs",
         ctx.operator_url.trim_end_matches('/')
     );
-    let client = reqwest::Client::builder()
+    let client = super::client::builder_with_server_ca()?
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| format!("http client: {e}"))?;

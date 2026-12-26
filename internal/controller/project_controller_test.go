@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -30,7 +32,7 @@ func testProject(name string, repos ...string) *kubeadpv1alpha1.Project {
 func testProjectAgent(projects ...string) *kubeadpv1alpha1.Agent {
 	a := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
-		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
+		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
 	}
 	for _, p := range projects {
 		a.Spec.Projects = append(a.Spec.Projects, kubeadpv1alpha1.ProjectReference{Name: p})
@@ -42,14 +44,13 @@ func testProjectAgent(projects ...string) *kubeadpv1alpha1.Agent {
 func TestProjectReposAreInjectedIntoAttachedAgents(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	agent := testProjectAgent("web")
-	agent.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Name: "own", Type: kubeadpv1alpha1.ContextTypeText, Text: "hi"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, testProject("web", "api", "ui")).Build()
 
 	cfg := ResolveAgentConfig(agent)
 	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.contexts) != 3 || cfg.contexts[0].Name != "api" || cfg.contexts[1].Name != "ui" || cfg.contexts[2].Name != "own" {
+	if len(cfg.contexts) != 2 || cfg.contexts[0].Name != "api" || cfg.contexts[1].Name != "ui" {
 		t.Fatalf("contexts = %+v", cfg.contexts)
 	}
 	r := &AgentReconciler{Client: c, Scheme: scheme}
@@ -63,6 +64,29 @@ func TestProjectReposAreInjectedIntoAttachedAgents(t *testing.T) {
 	}
 	if plan.repos[0].link != "/workspace/projects/api" {
 		t.Fatalf("link = %q", plan.repos[0].link)
+	}
+}
+
+func TestAgentWithTwoProjectsOnlyReceivesReposInPod(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent("alpha", "beta")
+	projA := testProject("alpha", "repo-a")
+	projA.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Name: "ctx-a", Type: kubeadpv1alpha1.ContextTypeText, Text: "secret-a"}}
+	projA.Spec.Skills = []kubeadpv1alpha1.SkillSource{{Name: "sk-a", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://example.com/sk-a.git"}}}
+	projB := testProject("beta", "repo-b")
+	projB.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Name: "ctx-b", Type: kubeadpv1alpha1.ContextTypeText, Text: "secret-b"}}
+	projB.Spec.Skills = []kubeadpv1alpha1.SkillSource{{Name: "sk-b", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://example.com/sk-b.git"}}}
+
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, projA, projB).Build()
+	cfg := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.contexts) != 2 || cfg.contexts[0].Name != "repo-a" || cfg.contexts[1].Name != "repo-b" {
+		t.Fatalf("pod contexts must contain only repos, got %+v", cfg.contexts)
+	}
+	if len(cfg.skills) != 0 {
+		t.Fatalf("pod skills must be empty, got %+v", cfg.skills)
 	}
 }
 
@@ -102,6 +126,36 @@ func TestAgentShowsAMissingProject(t *testing.T) {
 	}
 }
 
+// A Project without repositories is recorded for the server Pod to render as an
+// empty repository.
+func TestApplyProjectsCollectsEmptyProjects(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent("web", "data")
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(agent, testProject("web"), testProject("data", "warehouse")).Build()
+	cfg := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.emptyProjects) != 1 || cfg.emptyProjects[0] != "web" {
+		t.Fatalf("emptyProjects = %v, want [web]", cfg.emptyProjects)
+	}
+}
+
+// A Project without repositories whose name equals a repository of another
+// Project of the same Agent is a conflict: both would share one directory.
+func TestEmptyProjectNameConflictsWithAnotherProjectsRepository(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent("web", "data")
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(agent, testProject("web"), testProject("data", "web")).Build()
+	cfg := ResolveAgentConfig(agent)
+	err := applyProjects(context.Background(), c, agent, &cfg)
+	if err == nil || !strings.Contains(err.Error(), `project "web"`) || !strings.Contains(err.Error(), `of project "data"`) {
+		t.Fatalf("applyProjects error = %v, want a conflict naming both projects", err)
+	}
+}
+
 func TestProjectStatusListsAttachedAgents(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	other := testProjectAgent()
@@ -125,7 +179,7 @@ func TestProjectStatusListsAttachedAgents(t *testing.T) {
 	}
 }
 
-func TestProjectCredentialsAreAttachedBeforeTheAgentsOwn(t *testing.T) {
+func TestProjectCredentialsAreNotMountedIntoAgentPod(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	env := "TOKEN"
 	p := testProject("web")
@@ -137,37 +191,38 @@ func TestProjectCredentialsAreAttachedBeforeTheAgentsOwn(t *testing.T) {
 	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.credentials) != 2 || cfg.credentials[0].Name != "api" || cfg.credentials[1].Name != "own" {
-		t.Fatalf("credentials = %+v", cfg.credentials)
+	if len(cfg.credentials) != 1 || cfg.credentials[0].Name != "own" {
+		t.Fatalf("project credentials must not be mounted into the agent pod, got credentials = %+v", cfg.credentials)
 	}
 }
 
 func ptrStr(s string) *string { return &s }
 
-// An Agent without a Project belongs to "default", which the controller creates.
-func TestAgentWithoutProjectGetsTheDefaultProject(t *testing.T) {
+// An Agent without a Project (an object stored before spec.projects was required)
+// is configured with none: no "default" Project is synthesized.
+func TestAgentWithoutProjectGetsNoDefaultProject(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	agent := testProjectAgent()
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
-	if err := ensureDefaultProject(context.Background(), c, agent); err != nil {
-		t.Fatal(err)
-	}
-	var got kubeadpv1alpha1.Project
-	if err := c.Get(context.Background(), types.NamespacedName{Name: "default", Namespace: "ns"}, &got); err != nil {
-		t.Fatal(err)
-	}
 	cfg := ResolveAgentConfig(agent)
 	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
 		t.Fatal(err)
 	}
+	var got kubeadpv1alpha1.ProjectList
+	if err := c.List(context.Background(), &got, client.InNamespace("ns")); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Items) != 0 {
+		t.Fatalf("no Project must be synthesized for an Agent without one, got %d", len(got.Items))
+	}
 }
 
-// The informer cache can lag behind ensureDefaultProject's create; a NotFound is
-// re-checked against the API server before the Agent is marked InvalidProjects.
-func TestApplyProjectsToleratesCacheLagForTheDefaultProject(t *testing.T) {
+// The informer cache can lag behind a Project create; a NotFound is re-checked
+// against the API server before the Agent is marked InvalidProjects.
+func TestApplyProjectsToleratesCacheLagForAnAttachedProject(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
-	agent := testProjectAgent() // belongs to "default"
-	p := testProject("default")
+	agent := testProjectAgent("web")
+	p := testProject("web")
 	cached := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build() // project not in cache
 	direct := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, p).Build()
 	cfg := ResolveAgentConfig(agent)
@@ -297,9 +352,9 @@ func TestApplyProjectHindsightDefaults(t *testing.T) {
 		AutoRetain: &tFalse,
 		TurnSync:   &tTrue,
 	}
-	// Agent with no worker hindsight inherits all project defaults.
+	// Agent with no worker hindsight inherits all project defaults (except bank, which stays on Project).
 	merged := ApplyProjectHindsightDefaults(nil, proj)
-	if merged == nil || merged.Enabled == nil || !*merged.Enabled || merged.Bank != "proj-bank" || merged.Tag != "proj-tag" ||
+	if merged == nil || merged.Enabled == nil || !*merged.Enabled || merged.Tag != "proj-tag" ||
 		merged.AutoRecall == nil || !*merged.AutoRecall || merged.AutoRetain == nil || *merged.AutoRetain ||
 		merged.TurnSync == nil || !*merged.TurnSync {
 		t.Fatalf("merged = %+v", merged)
@@ -308,10 +363,25 @@ func TestApplyProjectHindsightDefaults(t *testing.T) {
 	// Explicit Agent fields take precedence over project defaults.
 	agentBase := &kubeadpv1alpha1.WorkerHindsightConfig{
 		Enabled: &tFalse,
-		Bank:    "agent-bank",
+		Tag:     "agent-tag",
 	}
 	merged2 := ApplyProjectHindsightDefaults(agentBase, proj)
-	if *merged2.Enabled != false || merged2.Bank != "agent-bank" || merged2.Tag != "proj-tag" || !*merged2.AutoRecall {
+	if *merged2.Enabled != false || merged2.Tag != "agent-tag" || !*merged2.AutoRecall {
 		t.Fatalf("merged2 = %+v", merged2)
+	}
+}
+
+// Each Project and its repositories map to the bank of the Project. A repository
+// shared by Projects with different banks is left out instead of picking one.
+func TestApplyProjectsMapsBanksPerProject(t *testing.T) {
+	a, b, d := testProject("a", "shared", "only-a"), testProject("b", "shared", "a"), testProject("d", "only-a")
+	a.Spec.Hindsight = &kubeadpv1alpha1.ProjectHindsight{Bank: "bank-a"}
+	d.Spec.Hindsight = &kubeadpv1alpha1.ProjectHindsight{Bank: "bank-a"}
+	agent := testProjectAgent("a", "b", "d")
+	loaded := map[string]*kubeadpv1alpha1.Project{"a": a, "b": b, "d": d}
+	got := projectBankMap(agentProjects(agent), loaded)
+	want := map[string]string{"a": "bank-a", "b": "b", "d": "bank-a", "only-a": "bank-a"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("banks = %v, want %v", got, want)
 	}
 }

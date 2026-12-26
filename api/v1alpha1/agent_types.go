@@ -13,20 +13,18 @@ import (
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope="Namespaced",shortName=ag
 // +kubebuilder:printcolumn:JSONPath=`.spec.profile`,name="Profile",type=string,priority=1
-// +kubebuilder:printcolumn:JSONPath=`.spec.executorImage`,name="Image",type=string,priority=1
-// +kubebuilder:printcolumn:JSONPath=`.spec.serviceAccountName`,name="ServiceAccount",type=string
+// +kubebuilder:printcolumn:JSONPath=`.spec.kubeadpImage`,name="Image",type=string,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.spec.maxConcurrentJobs`,name="MaxJobs",type=integer,priority=1
 // +kubebuilder:printcolumn:JSONPath=`.status.ready`,name="Ready",type=boolean
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
 
 // Agent defines a running AI agent instance.
-// When created, the controller provisions a Deployment (running OpenCode server) and a Service.
-// Jobs reference Agents via agentRef and connect using `opencode run --attach`.
+// When created, the controller provisions a Deployment (running kubeadp-agent) and a Service.
+// Jobs and AgentSessions reference Agents via agentRef.
 //
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine) || self.spec.engine == self.spec.worker.defaultEngine",message="spec.engine must match spec.worker.defaultEngine when both are set"
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
-// +kubebuilder:validation:XValidation:rule="self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
-// +kubebuilder:validation:XValidation:rule="has(self.spec.workspaceDir) || has(self.spec.templateRef)",message="spec.workspaceDir is required unless spec.templateRef is set"
+// +kubebuilder:validation:XValidation:rule="!(has(self.spec.sessions) && has(self.spec.orchestrator))",message="spec.sessions and deprecated spec.orchestrator cannot both be set"
+// +kubebuilder:validation:XValidation:rule="(!has(self.spec.sessions) && !has(self.spec.orchestrator)) || !has(self.spec.hosts) || size(self.spec.hosts) == 0 || 'sessions' in self.spec.hosts",message="spec.sessions requires sessions in spec.hosts"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.config) || !has(self.spec.configRef)",message="spec.config and spec.configRef are mutually exclusive"
 type Agent struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -84,10 +82,34 @@ type JobStartRecord struct {
 	StartTime metav1.Time `json:"startTime"`
 }
 
+// DeletionPolicy controls what happens to an Agent's persistent volumes when the
+// Agent is deleted.
+type DeletionPolicy string
+
+const (
+	// DeletionPolicyDelete deletes the Agent's PVCs when the Agent is deleted (default).
+	// The claims carry the Agent as their controller owner and are garbage-collected by
+	// Kubernetes when the Agent goes away.
+	DeletionPolicyDelete DeletionPolicy = "Delete"
+
+	// DeletionPolicyRetain keeps the Agent's PVCs when the Agent is deleted. The claims
+	// carry no owner reference and remain in the namespace; an Event is recorded on the
+	// Agent deletion to say they were retained.
+	DeletionPolicyRetain DeletionPolicy = "Retain"
+)
+
 // PersistenceConfig configures persistent storage sizes and storage classes for Agents.
 // Both sessions and workspace PVCs are always created for every Agent; this struct
 // is optional and only overrides the default sizes or StorageClassName.
 type PersistenceConfig struct {
+	// DeletionPolicy controls what happens to the Agent's persistent volumes when the
+	// Agent is deleted. Defaults to "Delete".
+	// Deprecated: use Sessions.DeletionPolicy and Workspace.DeletionPolicy instead.
+	// Still used as the fallback for any volume that does not set its own DeletionPolicy.
+	// +optional
+	// +kubebuilder:validation:Enum=Delete;Retain
+	DeletionPolicy DeletionPolicy `json:"deletionPolicy,omitempty"`
+
 	// Sessions configures the PVC for OpenCode/worker session data (state, SQLite DB).
 	// +optional
 	Sessions *VolumePersistence `json:"sessions,omitempty"`
@@ -99,6 +121,12 @@ type PersistenceConfig struct {
 
 // VolumePersistence defines PVC configuration for a persistent volume.
 type VolumePersistence struct {
+	// DeletionPolicy controls what happens to this volume's PVC when the Agent is
+	// deleted. Falls back to PersistenceConfig.DeletionPolicy, then "Delete".
+	// +optional
+	// +kubebuilder:validation:Enum=Delete;Retain
+	DeletionPolicy DeletionPolicy `json:"deletionPolicy,omitempty"`
+
 	// StorageClassName for the PVC. If empty, uses cluster default StorageClass.
 	// +optional
 	StorageClassName *string `json:"storageClassName,omitempty"`
@@ -201,18 +229,83 @@ type PluginSpec struct {
 	Options *runtime.RawExtension `json:"options,omitempty"`
 }
 
+// MCPServerSpec defines a Model Context Protocol server that is installed from
+// the npm registry and wired into every engine of the Agent.
+//
+// The controller installs the package with the same plugin-init container and
+// shared /plugins volume used for plugins, and passes the server list to the
+// worker, which resolves the package's bin entry and starts it with `node`.
+// Each engine receives the server in its own configuration format
+// (opencode `mcp`, claude-code and antigravity `mcpServers`), so one
+// declaration works for all three engines.
+//
+// Prefer a shared HTTP MCP server when one is available: several Agents then
+// share one running server, and no per-Agent install or process is needed.
+// Use spec.mcpServers for servers that must run next to the Agent (local
+// files, private network, npm-only distribution).
+type MCPServerSpec struct {
+	// Name is the identifier of the MCP server in the engine configuration.
+	// Engines list servers under this name; it must be a unique identifier
+	// made of letters, digits, hyphens and underscores.
+	//
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`
+	Name string `json:"name"`
+
+	// Package is the npm package specifier of the MCP server.
+	// Supports standard npm specifier formats:
+	//   "server-filesystem"                — latest version
+	//   "server-filesystem@0.3.0"          — specific version
+	//   "@org/server-filesystem"           — scoped package
+	//   "@org/server-filesystem@^1.2.0"    — version range
+	//
+	// The package must ship a `bin` entry; the server is started as
+	// `node <bin-entry>` from the shared /plugins volume.
+	//
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	Package string `json:"package"`
+
+	// Args are passed to the server entry point after it.
+	//
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=32
+	Args []string `json:"args,omitempty"`
+
+	// Env sets environment variables for the server process. The server also
+	// inherits the environment of its engine (including the Agent's
+	// spec.credentials env vars).
+	//
+	// +optional
+	// +kubebuilder:validation:MaxProperties=32
+	Env map[string]string `json:"env,omitempty"`
+}
+
 // AgentTemplateReference is a reference to an AgentTemplate in the same namespace.
 type AgentTemplateReference struct {
 	// Name of the AgentTemplate.
 	// +required
 	Name string `json:"name"`
+
+	// Omit names entries of the template's lists (contexts, skills, plugins, mcpServers,
+	// credentials, extraPorts, imagePullSecrets) that this Agent does not take.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	Omit []string `json:"omit,omitempty"`
 }
 
 // AgentSpec defines agent configuration
 type AgentSpec struct {
-	// TemplateRef references an AgentTemplate in the same namespace.
-	// When set, the Agent inherits configuration from the template.
-	// Agent-level fields override template values (scalar: non-zero wins; lists: replace).
+	// TemplateRef references the AgentTemplate this Agent is an instance of.
+	// The Agent takes every setting from the template that it does not set itself; named list
+	// entries of both are combined, and the Agent's entry wins on the same name.
+	// The engine and the role of both must agree, and a template of a team or project is only
+	// for its members; otherwise the condition TemplateValid is False and the Agent keeps
+	// running as it is.
 	// +optional
 	TemplateRef *AgentTemplateReference `json:"templateRef,omitempty"`
 
@@ -228,89 +321,23 @@ type AgentSpec struct {
 	// +optional
 	Profile string `json:"profile,omitempty"`
 
-	// AgentImage specifies the OpenCode init container image.
-	//
-	// Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI
-	// engine (KA-16/KA-17), so no separate opencode init container image is
-	// used any more. Kept for CRD compatibility.
-	// +optional
-	AgentImage string `json:"agentImage,omitempty"`
-
 	// KubeadpImage specifies the kubeadp-agent image.
 	// This image contains the kubeadp-agent and kubeadp-cli binaries and the
-	// bundled opencode CLI; it runs the worker as the server container by
-	// default, and carries the kubeadp-init container that copies the binaries
-	// to /tools when an explicit executorImage is used.
+	// bundled CLI engines; it runs the worker or orchestrator directly as the
+	// main container.
 	// If not specified, defaults to the kubeadp-agent image pinned by the operator release.
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
 
-	// ExecutorImage specifies the main worker container image for job execution.
-	// The container image that actually runs the kubeadp-agent worker in the
-	// server Deployment. When set explicitly, the kubeadp-init container
-	// provisions /tools with kubeadp-agent, kubeadp-cli and the opencode CLI.
-	// If not specified, the kubeadp-image itself runs the worker.
-	// +optional
-	ExecutorImage string `json:"executorImage,omitempty"`
-
-	// AttachImage specifies the lightweight image used for --attach Pods.
-	//
-	// Deprecated: ignored. Job Pods submit jobs to the Agent's kubeadp-agent
-	// worker through kubeadp job-submit from the system image; no
-	// attach image is used any more. Kept for CRD compatibility.
-	// +optional
-	AttachImage string `json:"attachImage,omitempty"`
-
 	// WorkspaceDir specifies the working directory inside the agent container.
-	// This is where job.md and context files are mounted.
+	// This is where projects and context files are placed.
 	// The agent image must support the WORKSPACE_DIR environment variable.
-	// When templateRef is set, this field is inherited from the template if not specified.
+	// Without it the value of the template, then of KubeadpConfig.spec.agentDefaults, then
+	// /workspace is used.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:Pattern=`^/.*`
 	WorkspaceDir string `json:"workspaceDir,omitempty"`
-
-	// Command specifies the entrypoint command for the agent container.
-	// This is optional and overrides the default ENTRYPOINT of the container image.
-	//
-	// If not specified, defaults to:
-	//   ["sh", "-c", "/tools/opencode run \"$(cat ${WORKSPACE_DIR}/job.md)\""]
-	//
-	// The command defines HOW the agent executes jobs. Most users should not
-	// need to customize this. Override only if you need custom execution behavior.
-	//
-	// ## Example
-	//
-	//   command: ["sh", "-c", "/tools/opencode run --format json \"$(cat /workspace/job.md)\""]
-	//
-	// +optional
-	Command []string `json:"command,omitempty"`
-
-	// Contexts provides default contexts for all jobs using this Agent.
-	// These have the lowest priority in context merging.
-	//
-	// Context priority (lowest to highest):
-	//   1. Agent.contexts (Agent-level defaults)
-	//   2. Job.contexts (Job-specific contexts)
-	//   3. Job.description (highest, becomes ${WORKSPACE_DIR}/job.md)
-	//
-	// Use this for organization-wide defaults like coding standards, security policies,
-	// or common tool configurations that should apply to all jobs.
-	// +optional
-	Contexts []ContextItem `json:"contexts,omitempty"`
-
-	// Skills defines external skill sources for the Agent.
-	// Skills are SKILL.md files organized as one-folder-per-skill in Git repositories.
-	// The controller clones skill repositories and auto-injects skills.paths into
-	// the OpenCode configuration so skills are discovered automatically.
-	//
-	// Skills are semantically different from Contexts:
-	//   - Contexts provide knowledge ("what the agent knows")
-	//   - Skills provide capabilities ("what the agent can do")
-	//
-	// When templateRef is set, Agent skills replace template skills (same as contexts).
-	// +optional
-	Skills []SkillSource `json:"skills,omitempty"`
 
 	// Plugins declares OpenCode plugins to load for this Agent.
 	// The controller merges these into the OpenCode configuration's plugin array.
@@ -348,6 +375,7 @@ type AgentSpec struct {
 	// +optional
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:validation:Type=object
 	Config *runtime.RawExtension `json:"config,omitempty"`
 
 	// ConfigMapRef references a ConfigMap containing the OpenCode configuration.
@@ -389,20 +417,6 @@ type AgentSpec struct {
 	// +optional
 	PodSpec *AgentPodSpec `json:"podSpec,omitempty"`
 
-	// ServiceAccountName specifies the Kubernetes ServiceAccount to use for agent pods.
-	// This controls what cluster resources the agent can access via RBAC.
-	//
-	// The ServiceAccount must exist in the Agent's namespace (where Pods run).
-	// Users are responsible for creating the ServiceAccount and appropriate RBAC bindings
-	// based on what permissions their agent needs.
-	// When templateRef is set, this field is inherited from the template if not specified.
-	// When neither names one, the namespace's "default" ServiceAccount is used.
-	//
-	// +optional
-	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
-	ServiceAccountName string `json:"serviceAccountName,omitempty"`
-
 	// MaxConcurrentJobs limits the number of Jobs that can run concurrently
 	// using this Agent. When the limit is reached, new Jobs will enter Queued
 	// phase until capacity becomes available.
@@ -416,6 +430,7 @@ type AgentSpec struct {
 	// Example:
 	//   maxConcurrentJobs: 3  # Only 3 Jobs can run at once
 	// +optional
+	// +kubebuilder:validation:Minimum=0
 	MaxConcurrentJobs *int32 `json:"maxConcurrentJobs,omitempty"`
 
 	// Quota defines rate limiting for Job starts within a sliding time window.
@@ -432,7 +447,7 @@ type AgentSpec struct {
 	Quota *QuotaConfig `json:"quota,omitempty"`
 
 	// CABundle configures custom CA certificates for TLS verification.
-	// The CA bundle is mounted into all init containers (git-init, url-fetch, context-init)
+	// The CA bundle is mounted into all init containers (repo-sync, context-init, plugin-init)
 	// and the worker container, enabling HTTPS access to servers using private/self-signed CAs.
 	//
 	// Compatible with cert-manager trust-manager Bundle resources (ConfigMap with "ca-bundle.crt" key).
@@ -465,8 +480,8 @@ type AgentSpec struct {
 	// ImagePullSecrets is a list of references to secrets for pulling container images
 	// from private registries. These are added to the Pod spec's imagePullSecrets field.
 	//
-	// This is useful when agentImage, executorImage, or attachImage are hosted in
-	// private registries that require authentication (e.g., Harbor, AWS ECR, GCR).
+	// This is useful when kubeadpImage is hosted in private registries
+	// that require authentication (e.g., Harbor, AWS ECR, GCR).
 	//
 	// The referenced Secrets must exist in the same namespace as the Agent and be
 	// of type kubernetes.io/dockerconfigjson.
@@ -478,8 +493,8 @@ type AgentSpec struct {
 	// +optional
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 
-	// Port is the port OpenCode server listens on inside the Agent's Deployment.
-	// Jobs connect to the Agent via this port using `opencode run --attach`.
+	// Port is the listen port of the agent API on an Agent that hosts only jobs.
+	// An Agent that hosts sessions listens on `spec.sessions.a2a.port` instead (default 8002).
 	// Defaults to 4096 if not specified.
 	// +optional
 	// +kubebuilder:default=4096
@@ -535,24 +550,16 @@ type AgentSpec struct {
 	// +optional
 	Standby *StandbyConfig `json:"standby,omitempty"`
 
-	// Share configures a shareable terminal link for this Agent.
-	// When enabled, the controller generates a cryptographic share token and stores it
-	// in a Secret. The kubeadp server exposes a standalone terminal page at
-	// /s/{token} that requires no Kubernetes credentials.
-	//
-	// This enables Agent developers to share terminal access with "Agent Consumers"
-	// (e.g., QA engineers, stakeholders) who don't have cluster access.
+	// UpdatePolicy controls when the controller applies pending pod-template
+	// updates to the Agent's Deployment. By default the controller holds an
+	// update while jobs are running on the Agent and applies it once they
+	// finish (or after maxWait at the latest).
 	//
 	// Example:
-	//   share:
-	//     enabled: true
-	//     expiresAt: "2026-05-01T00:00:00Z"
+	//   updatePolicy:
+	//     maxWait: "30m"   # Apply the update at the latest after 30 minutes
 	// +optional
-	Share *ShareConfig `json:"share,omitempty"`
-
-	// WebTerminal configures the authenticated ttyd web terminal for this Agent (default: enabled on port 8443).
-	// +optional
-	WebTerminal *WebTerminalConfig `json:"webTerminal,omitempty"`
+	UpdatePolicy *UpdatePolicy `json:"updatePolicy,omitempty"`
 
 	// Engine specifies the execution engine for the Agent.
 	// Single source of truth that maps to worker.default_engine.
@@ -560,41 +567,59 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
 	Engine *AgentEngine `json:"engine,omitempty"`
 
+	// EngineTerms sets the data-sharing choice of the engine. Jobs accept the
+	// terms of service themselves, sessions with spec.acceptTerms.
+	// +optional
+	EngineTerms *EngineTermsConfig `json:"engineTerms,omitempty"`
+
 	// Worker configures the kubeadp-agent worker daemon settings.
 	// Mirrors SPEC 9.2 [common] and [worker] configuration keys.
 	// Rendered into ConfigMap <agent>-worker-config mounted at /etc/kubeadp-agent/config.toml.
 	// +optional
 	Worker *WorkerConfig `json:"worker,omitempty"`
 
-	// Role selects the daemon the server pod runs: worker (default) or orchestrator.
-	// Immutable. Sessions (AgentSession) exist on orchestrator Agents only.
+	// Compaction configures conversation compaction for every session and every job of
+	// the Agent, on every engine. A field that is not set is inherited from the
+	// template, then from KubeadpConfig.spec.agentDefaults, then the built-in default.
 	// +optional
-	// +kubebuilder:default=worker
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="role is immutable"
-	Role AgentRole `json:"role,omitempty"`
+	Compaction *CompactionConfig `json:"compaction,omitempty"`
+
+	// Hosts selects which workloads the Agent hosts: jobs, sessions, or both.
+	// Without a value on the Agent and its template, the Agent hosts both.
+	// +optional
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=2
+	// +listType=set
+	Hosts []AgentHost `json:"hosts,omitempty"`
 
 	// Projects attaches the Agent to Projects of its namespace. The Agent receives each
 	// Project's repositories, contexts, skills and plugins (before its own), and runs the Jobs
 	// of those Projects. Jobs name their Project in spec.project.
 	//
-	// Every Agent belongs to at least one Project; the default is the Project "default" of the
-	// namespace, which the controller creates when it is missing.
+	// Every Agent belongs to at least one Project; there is no default, so the Projects must
+	// exist before the Agent is created.
 	//
-	// +optional
-	// +kubebuilder:default={{name: "default"}}
+	// +required
 	// +kubebuilder:validation:MinItems=1
 	// +listType=map
 	// +listMapKey=name
 	Projects []ProjectReference `json:"projects,omitempty"`
 
-	// Orchestrator configures an orchestrator Agent; only allowed when role=orchestrator.
+	// Sessions configures session hosting (A2A, web terminal, preview ports,
+	// instructions, supervisor options); allowed when sessions are hosted.
+	// +optional
+	Sessions *OrchestratorConfig `json:"sessions,omitempty"`
+
+	// Orchestrator is the deprecated alias of Sessions. Read only when Sessions
+	// is unset so upgraded objects keep their settings. Cannot be set together
+	// with Sessions.
 	// +optional
 	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
 
-	// Instructions mounts the global instruction file for worker jobs read-only
+	// Instructions mounts the global instruction file for jobs read-only
 	// at /etc/kubeadp-agent/instructions/global.md. Only the Global key is used;
-	// SessionsFrom is ignored for a worker Agent. Orchestrators keep using
-	// orchestrator.instructions.
+	// SessionsFrom is ignored for jobs. Sessions keep using
+	// sessions.instructions.
 	// +optional
 	Instructions *OrchestratorInstructions `json:"instructions,omitempty"`
 }
@@ -630,7 +655,7 @@ type AgentStatus struct {
 
 	// URL is the in-cluster URL to reach the Agent's OpenCode server.
 	// Format: "http://{service-name}.{namespace}.svc.cluster.local:{port}"
-	// Jobs use this URL with `opencode run --attach` to connect to the Agent.
+	// The controller submits jobs to this URL.
 	// +optional
 	URL string `json:"url,omitempty"`
 
@@ -650,10 +675,6 @@ type AgentStatus struct {
 	// +optional
 	IdleSince *metav1.Time `json:"idleSince,omitempty"`
 
-	// Share contains the status of the share link feature.
-	// +optional
-	Share *ShareStatus `json:"share,omitempty"`
-
 	// Worker contains the observed status of the kubeadp-agent worker daemon.
 	// Mirrored from the worker API.
 	// +optional
@@ -665,22 +686,26 @@ type AgentStatus struct {
 	// +optional
 	Quota *QuotaStatus `json:"quota,omitempty"`
 
-	// Role mirrors spec.role.
+	// Inherited lists what the Agent takes from its template and from the platform defaults.
 	// +optional
-	Role AgentRole `json:"role,omitempty"`
+	// +listType=atomic
+	Inherited []InheritedValue `json:"inherited,omitempty"`
+
+	// Hosts reports the effective workload kinds hosted by this Agent.
+	// +optional
+	// +listType=set
+	Hosts []AgentHost `json:"hosts,omitempty"`
 
 	// Engine is the effective execution engine for this Agent (spec.engine when set,
 	// else inherited from template / KubeadpConfig workerDefaults / built-in default "opencode").
 	// +optional
 	Engine AgentEngine `json:"engine,omitempty"`
 
-	// HindsightBank is the effective default Hindsight memory bank for this Agent.
+	// HindsightMemory reports the worker's Hindsight memory save status: the
+	// targeted bank, the last successful save, items waiting to be sent and the
+	// last error.
 	// +optional
-	HindsightBank string `json:"hindsightBank,omitempty"`
-
-	// HindsightBankSource indicates where HindsightBank was resolved from (project, agent, worker).
-	// +optional
-	HindsightBankSource string `json:"hindsightBankSource,omitempty"`
+	HindsightMemory *HindsightMemoryStatus `json:"hindsightMemory,omitempty"`
 
 	// Orchestrator reports the operator-managed components of an orchestrator Agent.
 	// +optional
@@ -710,15 +735,27 @@ type TeamStatus struct {
 	Members []TeamMember `json:"members,omitempty"`
 }
 
+// InheritedValue is one value an Agent does not set itself.
+type InheritedValue struct {
+	// Field is the path of the value below spec; an entry of a named list is written as
+	// "credentials/github".
+	Field string `json:"field"`
+
+	// From is the source of the value: the template or the platform defaults (KubeadpConfig).
+	// +kubebuilder:validation:Enum=template;platform
+	From string `json:"from"`
+}
+
 // TeamMember describes one member of a peer group.
 type TeamMember struct {
 	// Name is the Agent name.
 	// +required
 	Name string `json:"name"`
 
-	// Role is the member's role (worker or orchestrator).
+	// Hosts lists the workload kinds hosted by this member (jobs, sessions, or both).
 	// +optional
-	Role AgentRole `json:"role,omitempty"`
+	// +listType=set
+	Hosts []AgentHost `json:"hosts,omitempty"`
 
 	// Ready indicates whether the member's server Deployment is ready.
 	// +optional
@@ -739,24 +776,37 @@ type StandbyConfig struct {
 	IdleTimeout metav1.Duration `json:"idleTimeout"`
 }
 
+// UpdatePolicy controls when the controller applies pending pod-template
+// updates to an Agent's Deployment.
+type UpdatePolicy struct {
+	// MaxWait is the maximum time the controller holds a pending pod-template
+	// update while jobs are running on the Agent. Once exceeded, the update is
+	// applied even if jobs are still running; running jobs are interrupted and
+	// can continue on the new pod. Set to "0s" to apply updates immediately
+	// without waiting for running jobs.
+	//
+	// Defaults to 60m when unset. Example: "30m", "1h".
+	// +optional
+	// +kubebuilder:default="60m"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
+	MaxWait *metav1.Duration `json:"maxWait,omitempty"`
+}
+
+// EngineTermsConfig holds the data-sharing choice of the engine.
+type EngineTermsConfig struct {
+	// DataSharing controls whether the engine may share usage data or telemetry
+	// with the provider where the engine offers a supported setting.
+	// Defaults to false.
+	// +optional
+	// +kubebuilder:default=false
+	DataSharing bool `json:"dataSharing,omitempty"`
+}
+
 // ShareConfig configures a shareable terminal link for an Agent.
 // When enabled, the controller generates a cryptographic token stored in a Secret,
 // and the kubeadp server exposes a standalone terminal page at /s/{token}
 // that requires no Kubernetes credentials.
-// WebTerminalConfig configures the authenticated ttyd web terminal.
-type WebTerminalConfig struct {
-	// Enabled controls whether ttyd is started in the Agent pod (default: true).
-	// +optional
-	Enabled *bool `json:"enabled,omitempty"`
-
-	// Port is the TCP port ttyd listens on (default: 8443).
-	// +optional
-	// +kubebuilder:default=8443
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=65535
-	Port int32 `json:"port,omitempty"`
-}
-
 type ShareConfig struct {
 	// Enabled enables the share link feature.
 	// When set to true, the controller generates a share token and stores it in a Secret.
@@ -777,12 +827,23 @@ type ShareConfig struct {
 	//   allowedIPs: ["10.0.0.0/8", "192.168.1.0/24"]
 	// +optional
 	AllowedIPs []string `json:"allowedIPs,omitempty"`
+
+	// ReadOnly keeps the shared terminal link read-only (default: true).
+	// Typing into the session terminal is allowed only when set to false.
+	// +optional
+	// +kubebuilder:default=true
+	ReadOnly *bool `json:"readOnly,omitempty"`
+}
+
+// IsReadOnly returns true unless ReadOnly is explicitly set to false.
+func (s *ShareConfig) IsReadOnly() bool {
+	return s == nil || s.ReadOnly == nil || *s.ReadOnly
 }
 
 // ShareStatus represents the observed state of the share link feature.
 type ShareStatus struct {
 	// SecretName is the name of the Secret containing the share token.
-	// Format: "{agent-name}-share"
+	// Format: "{session-name}-share"
 	// +optional
 	SecretName string `json:"secretName,omitempty"`
 
@@ -792,7 +853,7 @@ type ShareStatus struct {
 	URL string `json:"url,omitempty"`
 
 	// Active indicates whether the share link is currently valid.
-	// False when: share is disabled, expired, or Agent is not ready.
+	// False when: share is disabled, expired, or session is not running.
 	// +optional
 	Active bool `json:"active,omitempty"`
 }
@@ -853,7 +914,7 @@ type InitContainerOverrides struct {
 	// ExtraVolumeMounts defines additional volume mounts for this container.
 	// Referenced volumes must be declared in podSpec.extraVolumes.
 	//
-	// Example — mount a corporate CA bundle into git-init:
+	// Example — mount a corporate CA bundle into repo-sync:
 	//   extraVolumeMounts:
 	//     - name: corp-ca
 	//       mountPath: /etc/ssl/corp
@@ -869,38 +930,14 @@ type InitContainerOverrides struct {
 // container types rather than all containers.
 //
 // Container types and their roles:
-//   - openCodeInit: copies kubeadp-agent, kubeadp-cli and the opencode binary from kubeadpImage to /tools (kubeadp-init container)
 //   - contextInit: copies ConfigMap content into the writable workspace
-//   - gitInit: clones Git repositories for Git contexts (all git-init-* containers)
 //   - repoSync: the repo-sync sidecar and init container that keep Git contexts in sync
 //   - pluginInit: installs OpenCode plugins via npm
 type SystemContainerOverrides struct {
-	// OpenCodeInit configures overrides for the kubeadp-init init container.
-	// This container copies kubeadp-agent, kubeadp-cli and the opencode binary
-	// from kubeadpImage to the /tools volume (the field name is kept for API
-	// compatibility).
-	// +optional
-	OpenCodeInit *InitContainerOverrides `json:"openCodeInit,omitempty"`
-
 	// ContextInit configures overrides for the context-init init container.
 	// This container copies ConfigMap content into the writable workspace directory.
 	// +optional
 	ContextInit *InitContainerOverrides `json:"contextInit,omitempty"`
-
-	// GitInit configures overrides applied to ALL git-init-* init containers.
-	// These containers clone Git repositories for Git-type contexts.
-	//
-	// This is the recommended place to fix HOME for OpenShift SCC environments,
-	// as git-init containers need a writable home directory for git credential helpers.
-	//
-	// Example:
-	//   gitInit:
-	//     extraEnv:
-	//       - name: HOME
-	//         value: /tmp
-	//
-	// +optional
-	GitInit *InitContainerOverrides `json:"gitInit,omitempty"`
 
 	// RepoSync configures overrides applied to the repo-sync sidecar and its
 	// init container (kubeadp-agent repo-sync), which sync the Git contexts of an Agent.
@@ -915,7 +952,7 @@ type SystemContainerOverrides struct {
 
 // AgentPodSpec defines advanced Pod configuration for agent pods.
 // This groups all Pod-level settings that control how the agent container runs.
-// These settings apply to the Agent's Deployment and to Job Pods.
+// These settings apply to the Agent's Deployment.
 type AgentPodSpec struct {
 	// Labels defines additional labels to add to the agent pod.
 	// These labels are applied to the Pod template and enable integration with:
@@ -974,7 +1011,7 @@ type AgentPodSpec struct {
 	RuntimeClassName *string `json:"runtimeClassName,omitempty"`
 
 	// Resources specifies the compute resources (CPU, memory) for the agent container.
-	// This applies to both the Agent's Deployment and Job Pods.
+	// This applies to the Agent's Deployment.
 	// If not specified, uses the cluster's default resource limits.
 	//
 	// Example:
@@ -1102,14 +1139,10 @@ type AgentPodSpec struct {
 	// Use this for fine-grained control when you need different env vars or volume mounts
 	// on specific container types rather than all containers.
 	//
-	// This is particularly useful for OpenShift SCC environments where git-init and
-	// repo-sync containers need HOME=/tmp set explicitly:
+	// This is particularly useful for OpenShift SCC environments where the repo-sync
+	// containers need HOME=/tmp set explicitly:
 	//
 	//   systemContainers:
-	//     gitInit:
-	//       extraEnv:
-	//         - name: HOME
-	//           value: /tmp
 	//     repoSync:
 	//       extraEnv:
 	//         - name: HOME

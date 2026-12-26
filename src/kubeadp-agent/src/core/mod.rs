@@ -17,33 +17,46 @@
 //! HTTP dependency tree.
 
 pub mod a2a_live;
+pub mod access_token;
 pub mod activity;
 pub mod antigravity_cleanup;
 pub mod antigravity_conversations;
+pub mod antigravity_home;
 pub mod args;
 pub mod auth;
+pub mod backoff;
 pub mod commands;
+pub mod compacting;
 pub mod config;
+pub mod contexts;
 pub mod crypto;
 pub mod error;
 pub mod git;
 pub mod hindsight;
+#[cfg(test)]
+pub mod hindsight_mock;
 pub mod hindsight_queue;
 pub mod hindsight_session;
 pub mod instructions;
 pub mod job;
 pub mod job_data;
 pub mod max_runtime;
-pub mod mesh_token;
 pub mod migrations;
 pub mod output;
+pub mod program;
 pub mod proxy;
+pub mod pty;
 pub mod quota;
 pub mod reaper;
+pub mod redact;
 pub mod repos;
 pub mod reposync;
+pub mod run_creds;
+pub mod run_home;
+pub mod run_settings;
 pub mod runner;
 pub mod spawn;
+pub mod storage_usage;
 pub mod workspace_layout;
 
 /// Normalises stored engine identifiers (e.g. `"agy"` -> `"antigravity"`, `"claude"` -> `"claude-code"`).

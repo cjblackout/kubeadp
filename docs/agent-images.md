@@ -1,42 +1,30 @@
 # Agent Images
 
-kubeadp provides a **server image** (`kubeadp-agent`) that runs the Agent's worker process and bundles the `opencode` engine, plus **template executor images** (`devbox`, `echo`) that serve as starting points for building your own customized agents.
+kubeadp provides a **daemon image** (`kubeadp-agent`) that runs every Agent and bundles the `opencode`, `claude-code` and `antigravity` engines, plus a **test agent image** (`echo`) for E2E testing. Build your own customized agent image `FROM` the `kubeadp-agent` image.
 
 ## Container Pattern
 
-An Agent Deployment uses:
-
-1. **Server Container** (`kubeadpImage` by default, or `executorImage` when explicitly set): Runs `kubeadp-agent worker` (persistent multi-session worker). By default this is the `kubeadp-agent` image itself, which already contains `kubeadp-agent`, `kubeadp-cli` **and** the bundled `opencode` CLI under `/usr/local/bin` — no init container is needed.
-2. **Kubeadp Init Container** (`kubeadpImage`, only when an explicit `executorImage` is set): Copies `kubeadp-agent`, `kubeadp-cli` and `opencode` to the shared `/tools` volume so a custom executor image without those binaries can still run the worker.
-3. **OpenCode Init Container** (`agentImage`): **Deprecated and ignored.** Kept only for CRD compatibility; the opencode CLI is bundled into the `kubeadp-agent` image instead.
-4. **Attach Container** (`attachImage`): **Deprecated and ignored.** Job Pods that reference an Agent run `kubeadp job-submit` from the system image.
+Every Agent runs one image, `spec.kubeadpImage`. Its server container runs the `kubeadp-agent` daemon directly from that image; no init container copies binaries. To add your own tools, build an image `FROM` the `kubeadp-agent` image and set it as `spec.kubeadpImage`.
 
 ## Available Images
 
-| Image | Type | Description |
-|-------|------|-------------|
-| `kubeadp-agent` | Server/Worker | Runs `kubeadp-agent worker`; bundles `kubeadp-agent`, `kubeadp-cli`, `opencode` (see `docker/kubeadp-agent/`) |
-| `devbox` | Executor | Universal development environment with Go, Node, Python, kubectl, helm |
-| `echo` | Testing | Minimal Alpine image for E2E testing |
+| Image | Description |
+|-------|-------------|
+| `kubeadp-agent` | Runs every Agent (jobs, sessions or both); contains `kubeadp-agent`, `kubeadp-cli` and the engines (see `docker/kubeadp-agent/`) |
+| `echo` | Minimal Alpine image for E2E testing |
 
 ## Image Resolution
 
-When configuring an Agent, the controller resolves the server container as follows:
-
-| Configuration | Server Container | Init Container |
-|--------------|------------------|------------------|
-| Only `kubeadpImage` set (default) | `kubeadpImage` (runs `kubeadp-agent worker`) | None (binaries come from the image) |
-| Explicit `executorImage` set | `executorImage` (runs `kubeadp-agent worker`) | `kubeadpImage` (copies binaries to `/tools`) |
-| Neither set | Default kubeadp-agent image | None |
-
-`agentImage` and `attachImage` are **ignored**.
+| `kubeadpImage` on the Agent or its template | Image of the server container |
+|--------------|------------------|
+| Set | That image |
+| Not set | The cluster default (`agent.image` of the Helm chart) |
 
 ### Default Images
 
-Cluster-wide default images are configured in the Helm chart (`charts/kubeadp/values.yaml`) and passed to the controller via `--default-agent-image` / `--default-executor-image` (or `KUBEADP_DEFAULT_AGENT_IMAGE` / `KUBEADP_DEFAULT_EXECUTOR_IMAGE`):
+The cluster-wide default agent image is configured in the Helm chart (`charts/kubeadp/values.yaml`, `agent.image`) and passed to the controller via `--default-agent-image` (or `KUBEADP_DEFAULT_AGENT_IMAGE`):
 
-- **Server (`agent.image`)**: `ghcr.io/cjblackout/kubeadp-agent` pinned by `agent.image.digest` in each release. Set `agent.image.digest=""` and `agent.image.tag=<tag>` to select by tag instead (`digest` wins when both are set).
-- **Executor (`agent.executorImage`)**: `ghcr.io/cjblackout/kubeadp-devbox` (default tag `latest`, optional `agent.executorImage.digest` wins over `tag`).
+- **Agent (`agent.image`)**: `ghcr.io/cjblackout/kubeadp-agent` pinned by `agent.image.digest` in each release. Set `agent.image.digest=""` and `agent.image.tag=<tag>` to select by tag instead (`digest` wins when both are set).
 
 Example Helm override to pin a custom agent image per cluster:
 
@@ -46,7 +34,7 @@ helm upgrade --install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --set agent.image.digest=sha256:<digest>
 ```
 
-Explicit `Agent.spec.kubeadpImage` and `Agent.spec.executorImage` fields still override the cluster defaults for API compatibility, and are not exposed in the dashboard UI.
+An explicit `Agent.spec.kubeadpImage` still overrides the cluster default; it is editable in the dashboard.
 
 ## Building Agent Images
 
@@ -60,34 +48,50 @@ docker build -f docker/kubeadp-agent/Dockerfile --build-arg BUILD_SHA=$(git rev-
 
 The opencode CLI's version is pinned by `OPENCODE_VERSION` in `agents/Makefile` (single source of truth) and passed as a build arg by `.github/workflows/build-kubeadp-agent.yml`.
 
-The image also prebakes opencode's `@opencode/plugin` dependency tree at that exact version into `/opt/opencode-deps` (a dedicated node build stage, `node_modules` + `package.json` + `package-lock.json`). On a fresh worker pod opencode otherwise auto-installs this package into `$HOME/.config/opencode` on first start (a multi-minute npm install) and the worker's 15 s `opencode models` probe kills it mid-flight. The agent seeds the config dir from `/opt/opencode-deps` before any opencode process runs (worker/orchestrator start, session/job spawn, the models probe), so opencode finds the plugin already present and locked and skips the install; the kubeadp-init container copies the tree to `/tools/opencode-deps` when an explicit `executorImage` is used.
+The image also prebakes opencode's `@opencode/plugin` dependency tree at that exact version into `/opt/opencode-deps` (a dedicated node build stage, `node_modules` + `package.json` + `package-lock.json`). On a fresh pod opencode otherwise auto-installs this package into `$HOME/.config/opencode` on first start (a multi-minute npm install) and the daemon's 15 s `opencode models` probe kills it mid-flight. The daemon seeds the config dir from `/opt/opencode-deps` (or `$KUBEADP_OPENCODE_DEPS_DIR`) before any opencode process runs (daemon start, session/job spawn, the models probe), so opencode finds the plugin already present and locked and skips the install.
 
-### Executor Images (Local Development / Kind Clusters)
+### Image Size (linux/amd64, release 2026.12.2)
+
+The published image is ~565 MiB compressed (~1.4 GiB on disk). The layers, largest first:
+
+| Layer | Size (compressed) | Content |
+|-------|-------------------|---------|
+| node + npm tree + claude-code | ~236 MiB | claude engine; node also runs npm MCP servers from `/plugins` |
+| runtime apt packages | ~111 MiB | git, compilers/linkers (gcc, libc6-dev, make, pkg-config), shells, editors |
+| Antigravity CLI (agy) | ~101 MiB | antigravity engine |
+| opencode CLI | ~77 MiB | opencode engine |
+| kubeadp-agent + kubeadp-cli | ~11 MiB | daemon and CLI binaries |
+| tini + metadata | ~1 MiB | PID 1, signal handling |
+
+Every Agent pod carries all three engines' payloads regardless of the engine it runs. Splitting engines into separate images (or installing engines on demand) is the biggest remaining lever and a deliberate follow-up, not done here. The compiler/linker packages (gcc, libc6-dev, make, pkg-config) are kept because agents routinely build native dependencies; dropping them from the base and serving them from the optional `/opt/tools` volume is a proposal for a future release.
+
+### Agent Images (Local Development / Kind Clusters)
 
 ```bash
-# Build executor containers (devbox, echo)
-make agent-build AGENT=devbox
+# The image every Agent runs (build context: the repo root)
+docker build -f docker/kubeadp-agent/Dockerfile -t ghcr.io/cjblackout/kubeadp-agent:dev .
 
-# Customize registry and version
-make agent-build AGENT=devbox IMG_REGISTRY=docker.io IMG_ORG=myorg VERSION=v1.0.0
+# The test echo agent
+make agent-build AGENT=echo
 ```
 
 ### Remote/Production Clusters
 
-For remote clusters (OpenShift, EKS, GKE, etc.), use multi-arch build and push:
+For remote clusters (OpenShift, EKS, GKE, etc.), use multi-arch build and push (`make agent-buildx` for the test agents, `docker buildx` for the `kubeadp-agent` image, as done by the `build-kubeadp-agent.yml` workflow):
 
 ```bash
-make agent-buildx AGENT=devbox
+make agent-buildx AGENT=echo
+make docker-buildx   # controller/server image
 ```
 
 ## Creating Custom Agent Images
 
 For detailed guidance on building custom agent images, see the [Agent Developer Guide](../agents/README.md).
 
-### Example Custom Executor
+### Example Custom Agent Image
 
 ```dockerfile
-FROM ghcr.io/cjblackout/kubeadp-devbox:latest
+FROM ghcr.io/cjblackout/kubeadp-agent:latest
 
 # Add your custom tools
 RUN apt-get update && apt-get install -y \
@@ -100,7 +104,7 @@ COPY .bashrc /home/agent/.bashrc
 
 ## Next Steps
 
-- [Getting Started](getting-started.md) - Installation and basic usage
-- [Features](features.md) - Context system, concurrency, and more
-- [Security](security.md) - RBAC, credential management, and best practices
+- [Getting Started](../website/docs/getting-started.md) - Installation and basic usage
+- [Features](../website/docs/features.md) - Context system, concurrency, and more
+- [Security](../website/docs/security.md) - RBAC, credential management, and best practices
 - [Agent Developer Guide](../agents/README.md) - Detailed agent development

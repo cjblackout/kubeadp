@@ -48,21 +48,25 @@ describe('ConfirmDialog', () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it('calls onCancel when backdrop is clicked', () => {
+  it('cancels when the dialog receives a cancel event (Escape)', () => {
     const onCancel = vi.fn();
     const { container } = render(<ConfirmDialog {...defaultProps} onCancel={onCancel} />);
-    // Backdrop is the first overlay div with bg-black/50
-    const backdrop = container.querySelector('.bg-black\\/50');
-    expect(backdrop).toBeInTheDocument();
-    fireEvent.click(backdrop!);
+    const dialog = container.querySelector('dialog')!;
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it('calls onCancel when Escape key is pressed', () => {
+  it('does not cancel when busy', () => {
     const onCancel = vi.fn();
-    render(<ConfirmDialog {...defaultProps} onCancel={onCancel} />);
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(onCancel).toHaveBeenCalledOnce();
+    const onConfirm = vi.fn();
+    const { container } = render(<ConfirmDialog {...defaultProps} busy onCancel={onCancel} onConfirm={onConfirm} />);
+    const dialog = container.querySelector('dialog')!;
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Working…'));
+    expect(onConfirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Cancel'));
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
   it('applies danger variant styles to confirm button', () => {
@@ -81,5 +85,43 @@ describe('ConfirmDialog', () => {
     render(<ConfirmDialog {...defaultProps} variant="default" />);
     const confirmButton = screen.getByText('Confirm');
     expect(confirmButton.className).toContain('bg-primary-600');
+  });
+
+  it('marks the dialog as an alertdialog linked to its title and message', () => {
+    const { container } = render(<ConfirmDialog {...defaultProps} />);
+    const dialog = container.querySelector('dialog[role="alertdialog"]')!;
+    expect(dialog).toBeInTheDocument();
+    const title = container.querySelector<HTMLElement>(`#${dialog.getAttribute('aria-labelledby')!}`)!;
+    const message = container.querySelector<HTMLElement>(`#${dialog.getAttribute('aria-describedby')!}`)!;
+    expect(title.textContent).toBe('Delete Item');
+    expect(message.textContent).toBe('Are you sure you want to delete this?');
+  });
+
+  it('shows an error below the message when provided', () => {
+    render(<ConfirmDialog {...defaultProps} error="The server refused the request." />);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The server refused the request.',
+    );
+    // The message is still shown alongside the error.
+    expect(screen.getByText('Are you sure you want to delete this?')).toBeInTheDocument();
+  });
+
+  it('focuses Cancel first for danger, Confirm otherwise', () => {
+    const danger = render(<ConfirmDialog {...defaultProps} variant="danger" />);
+    expect(screen.getByText('Cancel')).toHaveFocus();
+    danger.unmount();
+
+    render(<ConfirmDialog {...defaultProps} />);
+    expect(screen.getByText('Confirm')).toHaveFocus();
+  });
+
+  it('restores focus to the opener when closed', () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    const { rerender } = render(<ConfirmDialog {...defaultProps} />);
+    opener.focus();
+    rerender(<ConfirmDialog {...defaultProps} open={false} />);
+    expect(opener).toHaveFocus();
+    opener.remove();
   });
 });

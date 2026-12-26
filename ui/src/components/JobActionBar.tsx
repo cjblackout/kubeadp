@@ -1,9 +1,16 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { downloadFile } from '../auth';
 import api, { capabilitiesFor } from '../api/client';
 import ConfirmDialog from './ConfirmDialog';
 import { useToast } from '../contexts/ToastContext';
+import DropdownMenu, { type DropdownMenuItem } from './DropdownMenu';
+import { detailIconButtonClasses } from './EditIconButton';
+import Checkbox from './Checkbox';
+import Dialog from './Dialog';
+import FormField from './FormField';
+import ModelPicker from './ModelPicker';
+import { inputClass } from '../lib/formStyles';
 
 interface JobActionBarProps {
   namespace: string;
@@ -16,436 +23,365 @@ interface JobActionBarProps {
   workerStatus?: string;
   /** True when the job's worktree has uncommitted changes (job.worker.diff.files > 0). */
   hasUncommitted?: boolean;
+  /** The effective Compact Before Retry value (job spec.compaction.beforeRetry or the agent default). */
+  compactBeforeRetry?: boolean;
+  /** The model of the job; a retry or a fork keeps it unless another one is chosen. */
+  model?: string;
 }
 
-export default function JobActionBar({ namespace, name, agentName, jobId, engine, isCompleted, workerStatus, hasUncommitted }: JobActionBarProps) {
+type JobAction =
+  | 'retry'
+  | 'kill'
+  | 'commit'
+  | 'discard'
+  | 'review'
+  | 'interrupt'
+  | 'compact'
+  | 'fork'
+  | 'pause'
+  | 'resume'
+  | 'unrevert'
+  | 'clean'
+  | 'message';
+
+/** What is said once the server took the request. */
+const REQUESTED: Record<JobAction, string> = {
+  retry: 'Retry requested',
+  kill: 'Kill requested',
+  commit: 'Commit requested',
+  discard: 'Files deleted',
+  review: 'Review requested: the new job appears in the list shortly',
+  interrupt: 'Interrupt requested',
+  compact: 'Compaction requested',
+  fork: 'Fork requested: the new job appears in the list shortly',
+  pause: 'Pause requested',
+  resume: 'Resume requested',
+  unrevert: 'Unrevert requested',
+  clean: 'Clean requested',
+  message: 'Message sent',
+};
+
+/** The capability of the engine an action needs, where the names differ. */
+const CAPABILITY: Partial<Record<string, string>> = {
+  retry: 'job.retry',
+  kill: 'job.kill',
+  resume: 'job.resume',
+};
+
+type TextDialog = 'retry' | 'resume' | 'fork' | 'message' | 'commit' | 'export';
+
+const DIALOGS: Record<TextDialog, { title: string; label: string; submit: string; placeholder: string; missing: string }> = {
+  retry: {
+    title: 'Retry Job',
+    label: 'Prompt',
+    submit: 'Retry',
+    placeholder: 'Fix the failing test and run it again',
+    missing: 'This job succeeded: say what it has to do next.',
+  },
+  resume: {
+    title: 'Resume Job',
+    label: 'Prompt',
+    submit: 'Resume',
+    placeholder: 'Go on with the second part',
+    missing: 'Prompt is required.',
+  },
+  fork: {
+    title: 'Fork Job',
+    label: 'Prompt',
+    submit: 'Fork',
+    placeholder: 'Try it with a different library',
+    missing: 'Prompt is required.',
+  },
+  message: {
+    title: 'Send Message',
+    label: 'Message',
+    submit: 'Send',
+    placeholder: 'Leave the old files in place',
+    missing: 'Message is required.',
+  },
+  commit: {
+    title: 'Commit Changes',
+    label: 'Commit Message',
+    submit: 'Commit',
+    placeholder: 'fix: check the links',
+    missing: 'Commit message is required.',
+  },
+  export: {
+    title: 'Commit and Export',
+    label: 'Commit Message',
+    submit: 'Commit and Export',
+    placeholder: 'fix: check the links',
+    missing: 'Commit message is required.',
+  },
+};
+
+/** The files a job created, from the lines "A  120  notes/plan.md" of the change list. */
+export function newFiles(stat: string): string[] {
+  return stat.split('\n').flatMap((line) => /^A\s+\d+\s+(.+)$/.exec(line.trim())?.[1] ?? []);
+}
+
+export default function JobActionBar({ namespace, name, agentName, jobId, engine, isCompleted, workerStatus, hasUncommitted, compactBeforeRetry = true, model = '' }: JobActionBarProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
 
-  const [confirmAction, setConfirmAction] = useState<string | null>(null);
-  const [promptText, setPromptText] = useState('');
-  const [showPromptModal, setShowPromptModal] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'kill' | 'clean' | null>(null);
+  const [dialog, setDialog] = useState<TextDialog | 'discard' | null>(null);
+  const [text, setText] = useState('');
+  const [files, setFiles] = useState<string[]>([]);
+  const [compactFirst, setCompactFirst] = useState(true);
+  const [chosenModel, setChosenModel] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
 
-  // Fetch agent worker capabilities if agentName is present.
+  const open = (next: TextDialog | 'discard') => {
+    setText(next === 'export' ? `Export ${name}` : '');
+    setFiles([]);
+    setCompactFirst(compactBeforeRetry);
+    setChosenModel(model);
+    setProblem(null);
+    setDialog(next);
+  };
+
   // A lost job has no worker job to talk to, so skip the worker endpoint entirely.
   const { data: caps } = useQuery({
     queryKey: ['agentWorkerCaps', namespace, agentName],
     queryFn: () => (agentName ? api.getAgentWorkerCapabilities(namespace, agentName) : null),
     enabled: !!agentName && workerStatus !== 'lost',
   });
-
   const endpoints = capabilitiesFor(caps, engine)?.endpoints || {};
-  // UI action -> worker capability key; actions without a key are always offered.
-  const capabilityKey: Record<string, string> = {
-    retry: 'job.retry',
-    kill: 'job.kill',
-    interrupt: 'interrupt',
-    compact: 'compact',
-    fork: 'fork',
-    revert: 'revert',
-    pause: 'pause',
-    resume: 'job.resume',
-    unrevert: 'unrevert',
+  const support = (action: string) => (caps ? endpoints[CAPABILITY[action] ?? action] : undefined);
+
+  const { data: created, error: filesError, isLoading: filesLoading } = useQuery({
+    queryKey: ['jobNewFiles', namespace, name],
+    queryFn: async () => newFiles(await api.getJobDiff(namespace, name, true)),
+    enabled: dialog === 'discard',
+    staleTime: 0,
+  });
+
+  const requests: Record<JobAction, () => Promise<unknown>> = {
+    // The value is sent only when it differs from what happens anyway.
+    retry: () => api.retryJob(namespace, name, text.trim(), compactFirst === compactBeforeRetry ? undefined : compactFirst, chosenModel || undefined),
+    kill: () => api.killJob(namespace, name),
+    commit: () => api.commitJob(namespace, name, text.trim()),
+    discard: () => api.discardJob(namespace, name, files),
+    review: () => api.reviewJob(namespace, name),
+    interrupt: () => api.interruptJob(namespace, name),
+    compact: () => api.compactJob(namespace, name),
+    fork: () => api.forkJob(namespace, name, text.trim() || undefined, chosenModel || undefined),
+    pause: () => api.pauseJob(namespace, name, true),
+    resume: () => api.resumeJob(namespace, name, text.trim() || undefined),
+    unrevert: () => api.unrevertJob(namespace, name),
+    clean: () => api.cleanJob(namespace, name),
+    message: () => api.messageJob(namespace, name, text.trim()),
+  };
+  const run = useMutation({
+    mutationFn: (action: JobAction) => requests[action](),
+    onSuccess: (_result, action) => {
+      addToast(REQUESTED[action], 'success');
+      setDialog(null);
+      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
+    },
+    onError: (err: Error) => {
+      // In a dialog the message stands next to what was typed.
+      if (dialog) setProblem(err.message);
+      else addToast(`Action failed: ${err.message}`, 'error');
+    },
+  });
+
+  const unavailable =
+    workerStatus === 'lost'
+      ? 'Run actions are unavailable for this job.'
+      : !jobId && !workerStatus
+        ? 'Actions become available once the job has started on its agent.'
+        : undefined;
+
+  const download = (message?: string) =>
+    downloadFile(api.getJobExportUrl(namespace, name, message), `${name}.tar.gz`).then(
+      () => setDialog(null),
+      (e: Error) => {
+        if (message) setProblem(friendlyExportError(e.message));
+        else addToast(`Export failed: ${friendlyExportError(e.message)}`, 'error');
+      },
+    );
+
+  const mayBeEmpty = dialog === 'fork' || dialog === 'resume' || (dialog === 'retry' && workerStatus !== 'done');
+  const submit = () => {
+    if (dialog === 'discard') {
+      if (files.length === 0) setProblem('Choose at least one file.');
+      else run.mutate('discard');
+      return;
+    }
+    if (!dialog) return;
+    if (!text.trim() && !mayBeEmpty) {
+      setProblem(DIALOGS[dialog].missing);
+      return;
+    }
+    if ((dialog === 'fork' || dialog === 'retry') && model && !chosenModel) {
+      setProblem('Model is required.');
+      return;
+    }
+    setProblem(null);
+    if (dialog === 'export') void download(text.trim());
+    else run.mutate(dialog);
   };
 
-  // Mutations
-  const retryMut = useMutation({
-    mutationFn: (p?: string) => api.retryJob(namespace, name, p),
-    onSuccess: () => {
-      addToast('Job Retried: Action succeeded', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
+  const action = (
+    key: JobAction,
+    label: string,
+    onSelect: () => void,
+    options: { show?: boolean; danger?: boolean } = {},
+  ): DropdownMenuItem[] =>
+    support(key) !== 'unsupported' && options.show !== false
+      ? [
+          {
+            label,
+            onSelect,
+            disabled: run.isPending && run.variables === key,
+            danger: options.danger,
+            note: support(key) === 'emulated' ? 'emulated' : undefined,
+          },
+        ]
+      : [];
+  const now = (key: JobAction) => () => run.mutate(key);
 
-  const killMut = useMutation({
-    mutationFn: () => api.killJob(namespace, name),
-    onSuccess: () => {
-      addToast('Job Killed: Action succeeded', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const commitMut = useMutation({
-    mutationFn: (msg: string) => api.commitJob(namespace, name, msg),
-    onSuccess: () => {
-      addToast('Changes Committed: Action succeeded', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const discardMut = useMutation({
-    mutationFn: (paths: string[]) => api.discardJob(namespace, name, paths),
-    onSuccess: () => {
-      addToast('Changes Discarded: Action succeeded', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const reviewMut = useMutation({
-    mutationFn: () => api.reviewJob(namespace, name),
-    onSuccess: () => {
-      addToast('Review Triggered: Action succeeded', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const interruptMut = useMutation({
-    mutationFn: () => api.interruptJob(namespace, name),
-    onSuccess: () => {
-      addToast('Job Interrupted: Action succeeded', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const compactMut = useMutation({
-    mutationFn: () => api.compactJob(namespace, name),
-    onSuccess: () => {
-      addToast('Job Context Compacted: Action succeeded', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const forkMut = useMutation({
-    mutationFn: () => api.forkJob(namespace, name),
-    onSuccess: () => {
-      addToast('Fork requested: the new Job appears in the list shortly', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const pauseMut = useMutation({
-    mutationFn: () => api.pauseJob(namespace, name, true),
-    onSuccess: () => {
-      addToast('Job Paused: Action succeeded', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const resumeMut = useMutation({
-    mutationFn: () => api.resumeJob(namespace, name),
-    onSuccess: () => {
-      addToast('Resume requested', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const unrevertMut = useMutation({
-    mutationFn: () => api.unrevertJob(namespace, name),
-    onSuccess: () => {
-      addToast('Unrevert requested', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const cleanMut = useMutation({
-    mutationFn: () => api.cleanJob(namespace, name),
-    onSuccess: () => {
-      addToast('Clean requested', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const messageMut = useMutation({
-    mutationFn: (text: string) => api.messageJob(namespace, name, text),
-    onSuccess: () => {
-      addToast('Message Sent: Action succeeded', 'success');
-      queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
-    },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
-  });
-
-  const isSupported = (endpoint: string) => {
-    if (!caps) return true; // optimistic if not loaded yet
-    return endpoints[capabilityKey[endpoint] ?? endpoint] !== 'unsupported';
-  };
-
-  const isEmulated = (endpoint: string) => caps && endpoints[capabilityKey[endpoint] ?? endpoint] === 'emulated';
-
-  if (workerStatus === 'lost') {
-    // The lost explanation is shown once, by the Worker Job panel; keep this bar neutral.
-    return (
-      <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl my-4 text-xs text-stone-500">
-        Worker actions are unavailable for this job.
-      </div>
-    );
-  }
-
-  if (!jobId && !workerStatus) {
-    return (
-      <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl my-4 text-xs text-stone-500">
-        Worker actions will be available once this Job is bound to a worker job.
-      </div>
-    );
-  }
+  const items: DropdownMenuItem[] = [
+    ...action('message', 'Message', () => open('message')),
+    ...action('retry', 'Retry', () => open('retry')),
+    ...action('interrupt', 'Interrupt', now('interrupt'), { show: !isCompleted }),
+    ...action('pause', 'Pause', now('pause'), { show: !isCompleted && workerStatus !== 'paused' }),
+    ...action('resume', 'Resume', () => open('resume'), { show: workerStatus === 'paused' }),
+    ...action('compact', 'Compact', now('compact')),
+    ...action('fork', 'Fork', () => open('fork')),
+    ...action('review', 'Review', now('review')),
+    ...action('commit', 'Commit', () => open('commit')),
+    ...action('unrevert', 'Unrevert', now('unrevert')),
+    { label: 'Export', onSelect: () => (hasUncommitted ? open('export') : void download()) },
+    ...action('discard', 'Delete New Files', () => open('discard'), { danger: true }),
+    ...action('clean', 'Clean', () => setConfirmAction('clean'), { danger: true }),
+    ...action('kill', 'Kill', () => setConfirmAction('kill'), { show: !isCompleted, danger: true }),
+  ];
 
   return (
-    <div className="flex flex-wrap items-center gap-2 p-3 bg-stone-50 border border-stone-200 rounded-xl my-4">
-      {/* Retry */}
-      {isSupported('retry') && (
-        <button
-          onClick={() => setShowPromptModal('retry')}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Retry {isEmulated('retry') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Message */}
-      {isSupported('message') && (
-        <button
-          onClick={() => setShowPromptModal('message')}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Message {isEmulated('message') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Interrupt */}
-      {isSupported('interrupt') && !isCompleted && (
-        <button
-          onClick={() => interruptMut.mutate()}
-          disabled={interruptMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors"
-        >
-          Interrupt {isEmulated('interrupt') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Kill */}
-      {isSupported('kill') && !isCompleted && (
-        <button
-          onClick={() => setConfirmAction('kill')}
-          className="px-2.5 py-1 text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors"
-        >
-          Kill
-        </button>
-      )}
-
-      {/* Commit */}
-      {isSupported('commit') && (
-        <button
-          onClick={() => setShowPromptModal('commit')}
-          className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors"
-        >
-          Commit {isEmulated('commit') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Discard */}
-      {isSupported('discard') && (
-        <button
-          onClick={() => setShowPromptModal('discard')}
-          className="px-2.5 py-1 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors"
-        >
-          Discard
-        </button>
-      )}
-
-      {/* Review */}
-      {isSupported('review') && (
-        <button
-          onClick={() => reviewMut.mutate()}
-          disabled={reviewMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Review {isEmulated('review') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Compact */}
-      {isSupported('compact') && (
-        <button
-          onClick={() => compactMut.mutate()}
-          disabled={compactMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Compact {isEmulated('compact') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Fork */}
-      {isSupported('fork') && (
-        <button
-          onClick={() => forkMut.mutate()}
-          disabled={forkMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Fork {isEmulated('fork') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Pause */}
-      {isSupported('pause') && !isCompleted && workerStatus !== 'paused' && (
-        <button
-          onClick={() => pauseMut.mutate()}
-          disabled={pauseMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors"
-        >
-          Pause {isEmulated('pause') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Resume */}
-      {isSupported('resume') && workerStatus === 'paused' && (
-        <button
-          onClick={() => resumeMut.mutate()}
-          disabled={resumeMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Resume {isEmulated('resume') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Unrevert */}
-      {isSupported('unrevert') && (
-        <button
-          onClick={() => unrevertMut.mutate()}
-          disabled={unrevertMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Unrevert {isEmulated('unrevert') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Clean */}
-      {isSupported('clean') && (
-        <button
-          onClick={() => cleanMut.mutate()}
-          disabled={cleanMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Clean {isEmulated('clean') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Export download */}
-      <button
-        onClick={() => {
-          if (hasUncommitted) {
-            setPromptText(`Export ${name}`);
-            setShowPromptModal('export');
-          } else {
-            downloadFile(api.getJobExportUrl(namespace, name), `${name}.tar.gz`).catch((e: Error) =>
-              addToast(`Export failed: ${e.message}`, 'error'),
-            );
-          }
-        }}
-        title="Export the job worktree as an archive"
-        aria-label="Export the job worktree as an archive"
-        className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
+    <>
+      <DropdownMenu
+        items={items}
+        label="Actions"
+        menuLabel="Job actions"
+        title={unavailable}
+        disabled={Boolean(unavailable)}
+        triggerClassName={`${detailIconButtonClasses.replace('w-10', 'px-3')} gap-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed`}
       >
-        Export
-      </button>
+        Actions
+        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </DropdownMenu>
 
-      {/* Prompt / text input modal */}
-      {showPromptModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-5 space-y-4">
-            <h3 className="font-semibold text-stone-900 text-sm capitalize">
-              {showPromptModal === 'retry' && 'Retry with prompt'}
-              {showPromptModal === 'message' && 'Send message to job'}
-              {showPromptModal === 'commit' && 'Commit changes'}
-              {showPromptModal === 'discard' && 'Delete untracked files'}
-              {showPromptModal === 'export' && 'Commit changes to export'}
-            </h3>
-            {showPromptModal === 'retry' && workerStatus === 'done' && (
-              <p className="text-xs text-stone-500">
-                This job finished successfully. A retry needs a follow-up prompt that tells it what to do next.
-              </p>
-            )}
-            {showPromptModal === 'export' && (
-              <p className="text-xs text-stone-500">
-                This job has uncommitted changes. They are committed with the message below before the archive is
-                exported.
-              </p>
-            )}
+      {dialog && dialog !== 'discard' && (
+        <Dialog
+          title={DIALOGS[dialog].title}
+          description={
+            dialog === 'retry'
+              ? 'The job goes on in its own worktree and conversation.'
+              : dialog === 'resume'
+                ? 'The job goes on in its own worktree and conversation, with the messages it got while paused.'
+              : dialog === 'fork'
+                ? 'A new job starts from the files of this one, with its settings.'
+              : dialog === 'export'
+                ? 'The job has uncommitted changes. They are committed first.'
+                : undefined
+          }
+          submitLabel={DIALOGS[dialog].submit}
+          busy={run.isPending}
+          error={problem}
+          onSubmit={submit}
+          onClose={() => setDialog(null)}
+        >
+          <FormField
+            id="job-action-text"
+            label={DIALOGS[dialog].label}
+            required={!mayBeEmpty}
+            hint={!mayBeEmpty ? undefined : dialog === 'fork' ? 'Empty: the prompt of this job.' : dialog === 'resume' ? 'Empty: the job goes on where it stopped.' : 'Empty: the last prompt is sent again.'}
+          >
             <textarea
-              value={promptText}
-              onChange={(e) => setPromptText(e.target.value)}
-              placeholder={
-                showPromptModal === 'commit'
-                  ? 'Commit message'
-                  : showPromptModal === 'export'
-                    ? 'Commit message'
-                    : showPromptModal === 'discard'
-                      ? 'One untracked file path per line'
-                      : 'Enter text...'
-              }
-              rows={4}
-              className="w-full text-xs font-mono p-2 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary-500"
+              id="job-action-text"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={DIALOGS[dialog].placeholder}
+              rows={dialog === 'commit' || dialog === 'export' ? 2 : 5}
+              className={inputClass}
             />
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => {
-                  setShowPromptModal(null);
-                  setPromptText('');
-                }}
-                className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-stone-100 rounded-lg hover:bg-stone-200"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => {
-                  if (showPromptModal === 'retry') retryMut.mutate(promptText);
-                  if (showPromptModal === 'message') messageMut.mutate(promptText);
-                  if (showPromptModal === 'commit') commitMut.mutate(promptText);
-                  if (showPromptModal === 'export') {
-                    const message = promptText.trim();
-                    const url =
-                      message.length > 0
-                        ? api.getJobExportUrl(namespace, name, message)
-                        : api.getJobExportUrl(namespace, name);
-                    downloadFile(url, `${name}.tar.gz`).catch((e: Error) =>
-                      addToast(`Export failed: ${friendlyExportError(e.message)}`, 'error'),
-                    );
-                  }
-                  if (showPromptModal === 'discard') {
-                    discardMut.mutate(promptText.split('\n').map((l) => l.trim()).filter(Boolean));
-                  }
-                  setShowPromptModal(null);
-                  setPromptText('');
-                }}
-                disabled={
-                  !promptText.trim() &&
-                  (showPromptModal === 'message' ||
-                    showPromptModal === 'discard' ||
-                    (showPromptModal === 'retry' && workerStatus === 'done'))
-                }
-                className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40"
-              >
-                Submit
-              </button>
-            </div>
-          </div>
-        </div>
+          </FormField>
+          {(dialog === 'fork' || dialog === 'retry') && agentName && (
+            <ModelPicker id="job-action-model" namespace={namespace} agent={agentName} value={chosenModel} onChange={setChosenModel} />
+          )}
+          {dialog === 'retry' && (
+            <Checkbox
+              checked={compactFirst}
+              onChange={setCompactFirst}
+              label="Compact First"
+              hint="Shortens the conversation before it goes on. The job does not start when that fails."
+            />
+          )}
+        </Dialog>
       )}
 
-      {/* Destructive confirm dialogs */}
+      {dialog === 'discard' && (
+        <Dialog
+          title="Delete New Files"
+          description="Files the job created and did not commit. They cannot be recovered."
+          submitLabel={files.length > 0 ? `Delete ${files.length} ${files.length === 1 ? 'File' : 'Files'}` : 'Delete Files'}
+          danger
+          submitDisabled={(created ?? []).length === 0}
+          busy={run.isPending}
+          error={problem ?? (filesError ? `The files could not be loaded: ${filesError.message}` : null)}
+          onSubmit={submit}
+          onClose={() => setDialog(null)}
+        >
+          {filesLoading ? (
+            <p className="text-sm text-stone-500">Loading files</p>
+          ) : (created ?? []).length === 0 ? (
+            !filesError && <p className="text-sm text-stone-500">The job created no files.</p>
+          ) : (
+            <div className="max-h-72 space-y-2 overflow-y-auto">
+              {created!.map((file) => (
+                <Checkbox
+                  key={file}
+                  className="flex"
+                  checked={files.includes(file)}
+                  onChange={(on) => setFiles(on ? [...files, file] : files.filter((f) => f !== file))}
+                  label={<span className="font-mono text-xs break-all">{file}</span>}
+                />
+              ))}
+            </div>
+          )}
+        </Dialog>
+      )}
+
       <ConfirmDialog
         open={confirmAction === 'kill'}
         title="Kill Job"
-        message="Are you sure you want to kill this running job?"
+        message={`This stops the running job "${name}" in "${namespace}" immediately. Work that has not been committed or saved is lost.`}
         confirmLabel="Kill"
         variant="danger"
         onConfirm={() => {
-          killMut.mutate();
+          run.mutate('kill');
           setConfirmAction(null);
         }}
         onCancel={() => setConfirmAction(null)}
       />
-    </div>
+      <ConfirmDialog
+        open={confirmAction === 'clean'}
+        title="Clean Job"
+        message={`This removes the worktree, branch and record of job "${name}" in "${namespace}". Uncommitted and unmerged work is lost and cannot be recovered.`}
+        confirmLabel="Clean"
+        variant="danger"
+        onConfirm={() => {
+          run.mutate('clean');
+          setConfirmAction(null);
+        }}
+        onCancel={() => setConfirmAction(null)}
+      />
+    </>
   );
 }
 

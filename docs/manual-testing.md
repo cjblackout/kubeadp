@@ -15,15 +15,34 @@ These tests verify that standby auto-suspend is deferred while users have active
 **Precondition**: Agent with `standby.idleTimeout` configured, no active Jobs.
 
 ```bash
-# 1. Create Agent
+# 1. Create Team, Project and Agent
 kubectl apply -f - <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: platform
+  namespace: default
+spec: {}
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+  namespace: default
+spec:
+  displayName: Web App
+---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: test-heartbeat
   namespace: default
 spec:
-  executorImage: "ghcr.io/cjblackout/kubeadp-devbox:latest"
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  kubeadpImage: "ghcr.io/cjblackout/kubeadp-agent:latest"
   workspaceDir: /workspace
   port: 4096
   standby:
@@ -154,7 +173,11 @@ metadata:
   name: test-short-timeout
   namespace: default
 spec:
-  executorImage: "ghcr.io/cjblackout/kubeadp-devbox:latest"
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  kubeadpImage: "ghcr.io/cjblackout/kubeadp-agent:latest"
   workspaceDir: /workspace
   port: 4096
   standby:
@@ -172,11 +195,11 @@ kubectl get agent test-short-timeout -o jsonpath='{.status.conditions}' | jq '.[
 
 ## Git Auto-Sync
 
-The repo-sync sidecar keeps Git contexts current on a fixed interval (`sync.interval`, default 300 s, minimum 30 s). Sync is continuous: both `sync.policy` values (`HotReload`, `Rollout`) behave the same, and new commits do not roll the Agent pod or wait for running Jobs.
+The repo-sync sidecar keeps a Project's Git contexts current on a fixed interval (`sync.interval`, default 300 s, minimum 30 s). Sync is continuous: both `sync.policy` values (`HotReload`, `Rollout`) behave the same, and new commits do not roll the Agent pod or wait for running Jobs.
 
 ### Test 5: Contexts Stay Current
 
-**Precondition**: Agent with a Git context pointing to a repo you can push to.
+**Precondition**: Agent attached to a Project with a Git context pointing to a repo you can push to.
 
 1. Create the Agent and wait for the initial clone
 2. Push a new commit to the remote repo

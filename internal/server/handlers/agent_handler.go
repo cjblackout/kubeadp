@@ -3,27 +3,19 @@
 package handlers
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
 	"sort"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
@@ -118,6 +110,7 @@ func (h *AgentHandler) ListAll(w http.ResponseWriter, r *http.Request) {
 	for _, agent := range paginatedItems {
 		response.Agents = append(response.Agents, agentToResponse(&agent))
 	}
+	populateAgentCounts(ctx, k8sClient, "", response.Agents)
 
 	writeJSON(w, http.StatusOK, response)
 }
@@ -181,8 +174,70 @@ func (h *AgentHandler) List(w http.ResponseWriter, r *http.Request) {
 	for _, agent := range paginatedItems {
 		response.Agents = append(response.Agents, agentToResponse(&agent))
 	}
+	populateAgentCounts(ctx, k8sClient, namespace, response.Agents)
 
 	writeJSON(w, http.StatusOK, response)
+}
+
+// populateAgentCounts fills RunningJobs and SessionsCount for each agent using
+// at most two list calls (one for Jobs, one for AgentSessions). If either list
+// fails (for example due to RBAC restrictions), the corresponding field is left nil.
+func populateAgentCounts(ctx context.Context, k8sClient client.Client, namespace string, agents []types.AgentResponse) {
+	if len(agents) == 0 {
+		return
+	}
+
+	var listOpts []client.ListOption
+	if namespace != "" {
+		listOpts = append(listOpts, client.InNamespace(namespace))
+	}
+
+	var jobList kubeadpv1alpha1.JobList
+	jobsOK := k8sClient.List(ctx, &jobList, listOpts...) == nil
+	runningByAgent := make(map[string]int)
+	if jobsOK {
+		for i := range jobList.Items {
+			j := &jobList.Items[i]
+			if j.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+				continue
+			}
+			agentName := ""
+			if j.Spec.AgentRef != nil && j.Spec.AgentRef.Name != "" {
+				agentName = j.Spec.AgentRef.Name
+			} else if lbl := j.Labels[controller.AgentLabelKey]; lbl != "" {
+				agentName = lbl
+			}
+			if agentName == "" {
+				continue
+			}
+			runningByAgent[j.Namespace+"/"+agentName]++
+		}
+	}
+
+	var sessionList kubeadpv1alpha1.AgentSessionList
+	sessionsOK := k8sClient.List(ctx, &sessionList, listOpts...) == nil
+	sessionsByAgent := make(map[string]int)
+	if sessionsOK {
+		for i := range sessionList.Items {
+			s := &sessionList.Items[i]
+			if s.Spec.AgentRef.Name == "" {
+				continue
+			}
+			sessionsByAgent[s.Namespace+"/"+s.Spec.AgentRef.Name]++
+		}
+	}
+
+	for i := range agents {
+		key := agents[i].Namespace + "/" + agents[i].Name
+		if jobsOK {
+			c := runningByAgent[key]
+			agents[i].RunningJobs = &c
+		}
+		if sessionsOK {
+			c := sessionsByAgent[key]
+			agents[i].SessionsCount = &c
+		}
+	}
 }
 
 // Get returns a specific agent
@@ -194,33 +249,38 @@ func (h *AgentHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		writeError(w, http.StatusNotFound, "Agent not found", err.Error())
+		writeK8sError(w, "Failed to get Agent", err)
 		return
 	}
 
-	writeResourceOutput(w, r, http.StatusOK, &agent, agentToResponse(&agent))
+	resp := agentToResponse(&agent)
+	resp.Spec = &agent.Spec
+	writeResourceOutput(w, r, http.StatusOK, &agent, resp)
 }
 
 // agentToResponse converts an Agent CRD to an API response
 func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp := types.AgentResponse{
-		Name:               agent.Name,
-		Namespace:          agent.Namespace,
-		Profile:            agent.Spec.Profile,
-		Projects:           agent.Spec.Projects,
-		ExecutorImage:      agent.Spec.ExecutorImage,
-		KubeadpImage:       agent.Spec.KubeadpImage,
-		AgentImage:         agent.Spec.AgentImage,
-		WorkspaceDir:       agent.Spec.WorkspaceDir,
-		ServiceAccountName: agent.Spec.ServiceAccountName,
-		ContextsCount:      len(agent.Spec.Contexts),
-		CredentialsCount:   len(agent.Spec.Credentials),
-		CreatedAt:          agent.CreationTimestamp.Time,
-		Labels:             agent.Labels,
+		Name:             agent.Name,
+		Namespace:        agent.Namespace,
+		Profile:          agent.Spec.Profile,
+		Projects:         agent.Spec.Projects,
+		KubeadpImage:     agent.Spec.KubeadpImage,
+		WorkspaceDir:     agent.Spec.WorkspaceDir,
+		CredentialsCount: len(agent.Spec.Credentials),
+		CreatedAt:        agent.CreationTimestamp.Time,
+		Labels:           agent.Labels,
+		ResourceVersion:  agent.ResourceVersion,
+		Generation:       agent.Generation,
+		PodSpec:          agent.Spec.PodSpec,
 	}
 
+	resp.Inherited = agent.Status.Inherited
 	if agent.Spec.TemplateRef != nil {
 		resp.TemplateRef = &types.AgentReference{Name: agent.Spec.TemplateRef.Name}
+	}
+	if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
+		resp.TeamRef = &types.AgentReference{Name: agent.Spec.TeamRef.Name}
 	}
 
 	if agent.Spec.MaxConcurrentJobs != nil {
@@ -238,24 +298,7 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 			IdleTimeout: agent.Spec.Standby.IdleTimeout.Duration.String(),
 		}
 	}
-
-	// Populate share status
-	if agent.Spec.Share != nil {
-		shareInfo := &types.ShareStatusInfo{
-			Enabled:    agent.Spec.Share.Enabled,
-			AllowedIPs: agent.Spec.Share.AllowedIPs,
-		}
-		if agent.Spec.Share.ExpiresAt != nil {
-			t := agent.Spec.Share.ExpiresAt.Time
-			shareInfo.ExpiresAt = &t
-		}
-		if agent.Status.Share != nil {
-			shareInfo.Active = agent.Status.Share.Active
-			shareInfo.SecretName = agent.Status.Share.SecretName
-			shareInfo.URL = agent.Status.Share.URL
-		}
-		resp.Share = shareInfo
-	}
+	resp.UpdatePolicy = updatePolicyToInfo(agent.Spec.UpdatePolicy)
 
 	resp.Persistence = agent.Spec.Persistence
 
@@ -277,9 +320,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp.ServerStatus = serverStatus
 
 	resp.Credentials = credentialsToInfo(agent.Spec.Credentials)
-	resp.Contexts = contextsToItems(agent.Spec.Contexts)
-	resp.SkillsCount = len(agent.Spec.Skills)
-	resp.Skills = skillsToInfo(agent.Spec.Skills)
 	resp.PluginsCount = len(agent.Spec.Plugins)
 	resp.Plugins = pluginsToInfo(agent.Spec.Plugins)
 	resp.Config = rawExtensionToMap(agent.Spec.Config)
@@ -295,9 +335,10 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		resp.Engine = &e
 		resp.EngineSource = "default"
 	}
-	resp.Role = roleOrNil(agent.Spec.Role)
+	resp.Hosts = agent.EffectiveHosts()
 	resp.Worker = agent.Spec.Worker
 	resp.WorkerStatus = agent.Status.Worker
+	resp.Sessions = agent.Spec.SessionsConfig()
 	resp.Orchestrator = agent.Spec.Orchestrator
 	resp.OrchestratorStatus = agent.Status.Orchestrator
 	if agent.Status.Quota != nil || (agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil) {
@@ -317,16 +358,12 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 			if agent.Status.Quota.LastDecision != nil && agent.Status.Quota.LastDecision.WouldDeny {
 				qs.Violation = true
 			}
+			qs.Blocked = agent.Status.Quota.Blocked
+			qs.BlockedMessage = agent.Status.Quota.BlockedMessage
 		}
 		resp.QuotaStatus = qs
 	}
 
-	if agent.Spec.WebTerminal != nil {
-		resp.WebTerminal = &types.WebTerminalConfig{
-			Enabled: agent.Spec.WebTerminal.Enabled,
-			Port:    agent.Spec.WebTerminal.Port,
-		}
-	}
 	resp.Features = features.Compute(features.ScopeInput{Agent: agent})
 	return resp
 }
@@ -368,125 +405,20 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	var req types.CreateAgentRequest
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+	agent := &kubeadpv1alpha1.Agent{}
+	if !decodeManifest(w, r, agent) {
 		return
 	}
-
-	if req.Name == "" {
-		writeError(w, http.StatusBadRequest, "Name is required", "")
+	if agent.Name == "" {
+		writeError(w, http.StatusBadRequest, "metadata.name is required", "")
 		return
 	}
-	if req.TeamRef == nil || req.TeamRef.Name == "" {
-		writeError(w, http.StatusBadRequest, "teamRef.name is required", "")
+	if len(agent.Spec.Projects) == 0 {
+		writeProjectError(w, "project_required", "project is required: every Agent belongs to at least one Project")
 		return
 	}
-	// workspaceDir and serviceAccountName are required only when no template is referenced,
-	// since they can be inherited from the template.
-	if req.TemplateRef == nil {
-		if req.WorkspaceDir == "" {
-			writeError(w, http.StatusBadRequest, "WorkspaceDir is required when no template is specified", "")
-			return
-		}
-		if req.ServiceAccountName == "" {
-			writeError(w, http.StatusBadRequest, "ServiceAccountName is required when no template is specified", "")
-			return
-		}
-		if errs := validation.IsDNS1123Subdomain(req.ServiceAccountName); len(errs) > 0 {
-			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("Invalid serviceAccountName %q: %s", req.ServiceAccountName, strings.Join(errs, "; ")), "")
-			return
-		}
-	}
-
-	agent := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      req.Name,
-			Namespace: namespace,
-		},
-		Spec: kubeadpv1alpha1.AgentSpec{
-			Profile:            req.Profile,
-			TeamRef:            req.TeamRef,
-			WorkspaceDir:       req.WorkspaceDir,
-			ServiceAccountName: req.ServiceAccountName,
-			AgentImage:         req.AgentImage,
-			KubeadpImage:       req.KubeadpImage,
-			ExecutorImage:      req.ExecutorImage,
-			MaxConcurrentJobs:  req.MaxConcurrentJobs,
-		},
-	}
-
-	if req.TemplateRef != nil {
-		agent.Spec.TemplateRef = &kubeadpv1alpha1.AgentTemplateReference{
-			Name: req.TemplateRef.Name,
-		}
-	}
-
-	if req.Standby != nil {
-		d, err := time.ParseDuration(req.Standby.IdleTimeout)
-		if err != nil || d <= 0 {
-			writeError(w, http.StatusBadRequest, "Invalid standby.idleTimeout format", "expected a positive Go duration (e.g. 30m, 1h)")
-			return
-		}
-		agent.Spec.Standby = &kubeadpv1alpha1.StandbyConfig{
-			IdleTimeout: metav1.Duration{Duration: d},
-		}
-	}
-
-	if req.Persistence != nil {
-		agent.Spec.Persistence = &kubeadpv1alpha1.PersistenceConfig{}
-		if req.Persistence.Sessions != nil {
-			agent.Spec.Persistence.Sessions = &kubeadpv1alpha1.VolumePersistence{
-				Size: req.Persistence.Sessions.Size,
-			}
-			if req.Persistence.Sessions.StorageClassName != "" {
-				sc := req.Persistence.Sessions.StorageClassName
-				agent.Spec.Persistence.Sessions.StorageClassName = &sc
-			}
-		}
-		if req.Persistence.Workspace != nil {
-			agent.Spec.Persistence.Workspace = &kubeadpv1alpha1.VolumePersistence{
-				Size: req.Persistence.Workspace.Size,
-			}
-			if req.Persistence.Workspace.StorageClassName != "" {
-				sc := req.Persistence.Workspace.StorageClassName
-				agent.Spec.Persistence.Workspace.StorageClassName = &sc
-			}
-		}
-	}
-
-	if req.Port != nil {
-		agent.Spec.Port = *req.Port
-	}
-
-	if req.Proxy != nil {
-		agent.Spec.Proxy = &kubeadpv1alpha1.ProxyConfig{
-			HttpProxy:  req.Proxy.HttpProxy,
-			HttpsProxy: req.Proxy.HttpsProxy,
-			NoProxy:    req.Proxy.NoProxy,
-		}
-	}
-
-	if len(req.Skills) > 0 {
-		agent.Spec.Skills = req.Skills
-	}
-	if len(req.Plugins) > 0 {
-		agent.Spec.Plugins = req.Plugins
-	}
-
-	if req.Engine != nil {
-		agent.Spec.Engine = req.Engine
-	}
-	if req.Role != nil {
-		agent.Spec.Role = *req.Role
-	}
-	if req.Worker != nil {
-		agent.Spec.Worker = req.Worker
-	}
-	if req.Orchestrator != nil {
-		agent.Spec.Orchestrator = req.Orchestrator
-	}
+	agent.Namespace = namespace
+	agent.Status = kubeadpv1alpha1.AgentStatus{}
 
 	if err := k8sClient.Create(ctx, agent); err != nil {
 		if apierrors.IsAlreadyExists(err) {
@@ -525,23 +457,26 @@ func (h *AgentHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Update replaces the Agent spec from a YAML body.
+// Patch changes the fields of the Agent spec that the request names.
+func (h *AgentHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	agent, ok := patchSpec[kubeadpv1alpha1.Agent](w, r, h.getClient(r.Context()), "agent")
+	if !ok {
+		return
+	}
+	resp := agentToResponse(agent)
+	resp.Spec = &agent.Spec
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// Update replaces the Agent spec from a manifest.
 func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "Failed to read request body", err.Error())
-		return
-	}
-
 	var submitted kubeadpv1alpha1.Agent
-	if err := yaml.Unmarshal(body, &submitted); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
+	if !decodeManifest(w, r, &submitted) {
 		return
 	}
 
@@ -555,32 +490,17 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if submitted.Spec.Role != "" && submitted.Spec.Role != existing.Spec.Role {
-		writeError(w, http.StatusConflict, "role is immutable", fmt.Sprintf("Cannot change agent role from %q to %q", existing.Spec.Role, submitted.Spec.Role))
-		return
-	}
-	if submitted.Spec.ServiceAccountName != "" {
-		if errs := validation.IsDNS1123Subdomain(submitted.Spec.ServiceAccountName); len(errs) > 0 {
-			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("Invalid serviceAccountName %q: %s", submitted.Spec.ServiceAccountName, strings.Join(errs, "; ")), "")
-			return
-		}
-	}
-
-	var flat struct {
-		Projects *[]kubeadpv1alpha1.ProjectReference `json:"projects"`
-	}
-	if err := json.Unmarshal(body, &flat); err == nil && flat.Projects != nil && len(submitted.Spec.Projects) == 0 && submitted.Spec.WorkspaceDir == "" && submitted.Spec.Role == "" {
-		existing.Spec.Projects = *flat.Projects
-		if err := k8sClient.Update(ctx, &existing); err != nil {
-			writeK8sError(w, "Failed to update agent", err)
-			return
-		}
-		writeResourceOutput(w, r, http.StatusOK, &existing, agentToResponse(&existing))
+	if submitted.Generation > 0 && submitted.Generation != existing.Generation {
+		writeError(w, http.StatusConflict, "Conflict", "This agent was modified by someone else. Reload and try again.")
 		return
 	}
 
-	existing.Spec = submitted.Spec
-	if err := k8sClient.Update(ctx, &existing); err != nil {
+	if len(submitted.Spec.Projects) == 0 {
+		writeProjectError(w, "project_required", "project is required: every Agent belongs to at least one Project")
+		return
+	}
+
+	if err := updateSpec(ctx, k8sClient, &existing, func() { existing.Spec = submitted.Spec }); err != nil {
 		writeK8sError(w, "Failed to update agent", err)
 		return
 	}
@@ -596,140 +516,6 @@ func (h *AgentHandler) Suspend(w http.ResponseWriter, r *http.Request) {
 // Resume scales the server deployment back to 1 replica.
 func (h *AgentHandler) Resume(w http.ResponseWriter, r *http.Request) {
 	h.setSuspendState(w, r, false)
-}
-
-// GetShare returns the share token and configuration for an agent.
-// GET /namespaces/{namespace}/agents/{name}/share
-func (h *AgentHandler) GetShare(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		writeError(w, http.StatusNotFound, "Agent not found", err.Error())
-		return
-	}
-
-	resp := types.ShareTokenResponse{
-		Enabled: agent.Spec.Share != nil && agent.Spec.Share.Enabled,
-	}
-
-	if agent.Spec.Share != nil {
-		resp.AllowedIPs = agent.Spec.Share.AllowedIPs
-		if agent.Spec.Share.ExpiresAt != nil {
-			t := agent.Spec.Share.ExpiresAt.Time
-			resp.ExpiresAt = &t
-		}
-	}
-
-	if resp.Enabled && agent.Status.Share != nil {
-		resp.Active = agent.Status.Share.Active
-	}
-
-	// Read the token from the Secret (using server's default client to bypass user RBAC)
-	if agent.Status.Share != nil && agent.Status.Share.SecretName != "" {
-		var secret corev1.Secret
-		if err := h.defaultClient.Get(ctx, client.ObjectKey{
-			Namespace: namespace,
-			Name:      agent.Status.Share.SecretName,
-		}, &secret); err == nil {
-			if token, ok := secret.Data[controller.ShareTokenKey]; ok {
-				resp.Token = string(token)
-				resp.Path = fmt.Sprintf("/s/%s", string(token))
-			}
-		}
-	}
-
-	writeJSON(w, http.StatusOK, resp)
-}
-
-// UpdateShare enables or updates the share configuration for an agent.
-// POST /namespaces/{namespace}/agents/{name}/share
-func (h *AgentHandler) UpdateShare(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	// Authorized via agents/share subresource by authzMiddleware; use server client
-	// so callers with only agents/share do not need full update on agents.
-	k8sClient := h.defaultClient
-
-	var req types.UpdateShareRequest
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
-		return
-	}
-
-	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to get agent", err)
-		return
-	}
-
-	for _, entry := range req.AllowedIPs {
-		if _, _, err := net.ParseCIDR(entry); err != nil && net.ParseIP(entry) == nil {
-			writeError(w, http.StatusBadRequest, "Invalid allowedIPs entry", fmt.Sprintf("%q is not a valid IP address or CIDR", entry))
-			return
-		}
-	}
-
-	shareConfig := &kubeadpv1alpha1.ShareConfig{
-		Enabled:    req.Enabled,
-		AllowedIPs: req.AllowedIPs,
-	}
-
-	if req.ExpiresIn != "" {
-		d, err := time.ParseDuration(req.ExpiresIn)
-		if err != nil || d <= 0 {
-			writeError(w, http.StatusBadRequest, "Invalid expiresIn format", "expected a positive Go duration (e.g. 1h, 24h)")
-			return
-		}
-		expiresAt := metav1.NewTime(time.Now().Add(d))
-		shareConfig.ExpiresAt = &expiresAt
-	}
-
-	agent.Spec.Share = shareConfig
-	if err := k8sClient.Update(ctx, &agent); err != nil {
-		writeK8sError(w, "Failed to update agent share config", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, agentToResponse(&agent))
-}
-
-// DeleteShare disables the share link for an agent.
-// DELETE /namespaces/{namespace}/agents/{name}/share
-func (h *AgentHandler) DeleteShare(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	// Authorized via agents/share subresource by authzMiddleware; use server client
-	// so callers with only agents/share do not need full update on agents.
-	k8sClient := h.defaultClient
-
-	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to get agent", err)
-		return
-	}
-
-	agent.Spec.Share = nil
-	if err := k8sClient.Update(ctx, &agent); err != nil {
-		writeK8sError(w, "Failed to disable share", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, agentToResponse(&agent))
 }
 
 func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, suspend bool) {
@@ -748,7 +534,8 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
-	// Reject suspend if there are active jobs (Running, Queued, Pending)
+	// Reject suspend while jobs run or start. Queued jobs are no reason: they
+	// stay queued and start when the agent is resumed.
 	if suspend {
 		var jobList kubeadpv1alpha1.JobList
 		if err := k8sClient.List(ctx, &jobList,
@@ -769,8 +556,7 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 		}
 	}
 
-	agent.Spec.Suspend = suspend
-	if err := k8sClient.Update(ctx, &agent); err != nil {
+	if err := updateField(ctx, k8sClient, &agent, func() { agent.Spec.Suspend = suspend }); err != nil {
 		writeK8sError(w, "Failed to update Agent", err)
 		return
 	}
@@ -787,6 +573,38 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// UpdateNow forces the agent's next reconcile to apply a pending pod-template
+// update even while jobs are running.
+// POST /api/v1/namespaces/{namespace}/agents/{name}/update-now
+func (h *AgentHandler) UpdateNow(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	ctx := r.Context()
+	k8sClient := h.getClient(ctx)
+
+	var agent kubeadpv1alpha1.Agent
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
+			return
+		}
+		writeK8sError(w, "Failed to get Agent", err)
+		return
+	}
+
+	if err := updateField(ctx, k8sClient, &agent, func() {
+		if agent.Annotations == nil {
+			agent.Annotations = make(map[string]string, 1)
+		}
+		agent.Annotations[controller.UpdateNowAnnotationKey] = time.Now().UTC().Format(time.RFC3339)
+	}); err != nil {
+		writeK8sError(w, "Failed to update Agent", err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, agentToResponse(&agent))
+}
+
 // ListPods handles GET /api/v1/namespaces/{namespace}/agents/{name}/pods.
 func (h *AgentHandler) ListPods(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
@@ -800,13 +618,13 @@ func (h *AgentHandler) ListPods(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get agent", err.Error())
+		writeK8sError(w, "Failed to get agent", err)
 		return
 	}
 
 	var podList corev1.PodList
 	if err := k8sClient.List(ctx, &podList, client.InNamespace(ns), client.MatchingLabels{controller.AgentLabelKey: name}); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to list agent pods", err.Error())
+		writeK8sError(w, "Failed to list agent pods", err)
 		return
 	}
 
@@ -851,7 +669,7 @@ func (h *AgentHandler) GetPodLogs(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Pod not found", err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "Failed to get pod", err.Error())
+		writeK8sError(w, "Failed to get pod", err)
 		return
 	}
 	if pod.Labels[controller.AgentLabelKey] != name {
@@ -865,76 +683,13 @@ func (h *AgentHandler) GetPodLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	container := r.URL.Query().Get("container")
-	follow := r.URL.Query().Get("follow") == "true"
-	var tailLines *int64
-	if tailStr := r.URL.Query().Get("tail"); tailStr != "" {
-		if n, err := strconv.ParseInt(tailStr, 10, 64); err == nil && n > 0 {
-			tailLines = &n
-		}
-	}
-
+	q := r.URL.Query()
 	logOptions := &corev1.PodLogOptions{
-		Container: container,
-		Follow:    follow,
-		TailLines: tailLines,
+		Container: q.Get("container"),
+		Follow:    q.Get("follow") == "true",
+		Previous:  q.Get("previous") == "true",
+		TailLines: parseTailLines(q),
 	}
 
-	stream, err := clientset.CoreV1().Pods(ns).GetLogs(podName, logOptions).Stream(ctx)
-	if err != nil && container != "" {
-		logOptions.Container = ""
-		stream, err = clientset.CoreV1().Pods(ns).GetLogs(podName, logOptions).Stream(ctx)
-	}
-	if err != nil {
-		if apierrors.IsForbidden(err) {
-			writeError(w, http.StatusForbidden, "Forbidden", err.Error())
-			return
-		}
-		writeError(w, http.StatusBadGateway, "Failed to get logs", err.Error())
-		return
-	}
-	defer func() { _ = stream.Close() }()
-
-	if !follow {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, stream)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeError(w, http.StatusInternalServerError, "Streaming not supported", "")
-		return
-	}
-
-	reader := bufio.NewReader(stream)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-			line, readErr := reader.ReadBytes('\n')
-			if len(line) > 0 {
-				content := strings.TrimRight(string(line), "\r\n")
-				writeSSEEvent(w, flusher, types.LogEvent{
-					Type:    "log",
-					Content: &content,
-				})
-			}
-			if readErr != nil {
-				if readErr == io.EOF {
-					writeSSEEvent(w, flusher, types.LogEvent{Type: "done"})
-				} else {
-					writeSSEEvent(w, flusher, types.LogEvent{Type: "error", Message: readErr.Error()})
-				}
-				return
-			}
-		}
-	}
+	streamPodLogs(w, r, clientset, ns, podName, logOptions)
 }

@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -14,9 +15,9 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -39,6 +40,17 @@ const (
 	// ServerStartupHealthPath is the path used for startup and liveness probes.
 	ServerStartupHealthPath = "/healthz"
 
+	// LivenessPortOffset is added to the agent API port for the dedicated
+	// liveness endpoint. That endpoint runs in its own thread and runtime
+	// inside the daemon, so the startup and liveness probes still get an
+	// answer while every worker thread of the main runtime is blocked by
+	// job work.
+	LivenessPortOffset int32 = 1000
+
+	// LivenessListenEnv is the environment variable the daemon reads for the
+	// liveness listener address.
+	LivenessListenEnv = "AGENT_RUN_LIVENESS_LISTEN"
+
 	// KubeadpSecretSuffix is appended to Agent name for the kubeadp auth secret.
 	KubeadpSecretSuffix = "-kubeadp"
 
@@ -57,11 +69,44 @@ const (
 	// KubeadpWorkerConfigMountPath is where config.toml is mounted in the server container.
 	KubeadpWorkerConfigMountPath = "/etc/kubeadp-agent"
 
+	// ProjectBanksConfigMapSuffix is appended to Agent name for the hot-reloaded
+	// project-to-memory-bank ConfigMap.
+	ProjectBanksConfigMapSuffix = "-project-banks"
+
+	// ProjectBanksVolumeName is the volume name for mounting the project-banks ConfigMap.
+	ProjectBanksVolumeName = "project-banks"
+
+	// ProjectBanksMountPath is the directory where project-banks.json is mounted (no SubPath,
+	// so kubelet refreshes it in place without restarting the Agent Pod).
+	ProjectBanksMountPath = "/etc/kubeadp-agent/project-banks"
+
+	// ProjectBanksFileName is the ConfigMap key / filename holding the JSON map of
+	// project (and repository) name to effective Hindsight memory bank.
+	ProjectBanksFileName = "project-banks.json"
+
+	// CompactionConfigMapSuffix is appended to Agent name for the hot-reloaded
+	// compaction configuration ConfigMap.
+	CompactionConfigMapSuffix = "-compaction"
+	// CompactionVolumeName is the volume name for mounting the compaction ConfigMap.
+	CompactionVolumeName = "compaction"
+	// CompactionMountPath is the directory where compaction.toml is mounted (no
+	// SubPath, mirroring project-banks, so kubelet refreshes it in place without
+	// restarting the Agent Pod). The agent program reads it fresh at each use.
+	CompactionMountPath = "/etc/kubeadp-agent/compaction"
+	// CompactionFileName is the ConfigMap key / filename holding the [compaction]
+	// TOML section.
+	CompactionFileName = "compaction.toml"
+
 	// WorkerConfigHashAnnotationKey is the annotation key for the rendered config hash.
 	WorkerConfigHashAnnotationKey = "kubeadp.io/worker-config-hash"
 
 	// KubeadpSecretHashAnnotationKey is the annotation key for the kubeadp Secret content hash.
 	KubeadpSecretHashAnnotationKey = "kubeadp.io/kubeadp-secret-hash"
+
+	// EmptyProjectsHashAnnotationKey carries a hash of the set of the Agent's
+	// Projects without repositories. The server Pod creates one empty repository
+	// per such Project on start, so a change to that set must roll the Pod.
+	EmptyProjectsHashAnnotationKey = "kubeadp.io/empty-projects-hash"
 
 	// KubeadpAPITokenKey is the key in the secret containing the API Bearer token.
 	KubeadpAPITokenKey = "api-token"
@@ -106,16 +151,31 @@ const (
 	// DefaultStartupPeriodSeconds is the period for the startup probe.
 	DefaultStartupPeriodSeconds = 2
 
-	// DefaultLivenessPeriodSeconds is the period for the liveness probe.
-	DefaultLivenessPeriodSeconds = 30
+	// DefaultLivenessPeriodSeconds is the period for the liveness probe. The
+	// liveness route runs on a dedicated thread and answers from a heartbeat
+	// the daemon's main runtime updates, so the tolerance for a busy agent
+	// lives in that 60s heartbeat limit inside the route, not here; a short
+	// period only keeps the detection of a truly stuck daemon fast.
+	DefaultLivenessPeriodSeconds = 10
+
+	// DefaultLivenessTimeoutSeconds is the timeout for the liveness probe.
+	// The liveness route does nothing but read an atomic value, so the
+	// default probe timeout is ample; there is nothing slow to wait for.
+	DefaultLivenessTimeoutSeconds = 5
+
+	// DefaultLivenessFailureThreshold is how many consecutive liveness failures
+	// restart the container. With the 10s period and 5s timeout a stuck daemon
+	// is restarted about 100-110s after it stops making progress, while a
+	// busy but healthy one never fails: the 60s heartbeat limit inside the
+	// liveness route absorbs slow ticks under a saturated CPU.
+	DefaultLivenessFailureThreshold = 5
 
 	// DefaultReadinessPeriodSeconds is the period for the readiness probe.
 	DefaultReadinessPeriodSeconds = 10
 
 	// MeshTokenVolumeName is the projected ServiceAccount token volume carrying
 	// the A2A mesh credential. The mesh token (audience kubeadp-mesh) is what
-	// the daemon presents to the operator directory and to other daemons (M2,
-	// SPEC §7.3).
+	// the daemon presents to the operator directory and to other daemons.
 	MeshTokenVolumeName = "kubeadp-mesh-token"
 
 	// MeshTokenMountPath is where the projected mesh token is mounted.
@@ -152,6 +212,31 @@ const (
 	// A2AAuditEnvVar names the daemon-side env var controlling whether A2A
 	// metadata audit logging and streaming are enabled ("true" or "false").
 	A2AAuditEnvVar = "KUBEADP_A2A_AUDIT"
+
+	// ServerCAConfigMapSuffix is appended to Agent name for the CA ConfigMap
+	// that carries the operator server CA certificate into the Agent's namespace.
+	ServerCAConfigMapSuffix = "-server-ca"
+
+	// ServerCAVolumeName is the volume name for mounting the CA ConfigMap in the
+	// agent pod.
+	ServerCAVolumeName = "server-ca"
+
+	// ServerCAVolumeMountPath is where the CA ConfigMap is mounted in the agent
+	// pod. The CA certificate is read from the file below.
+	ServerCAVolumeMountPath = "/etc/kubeadp/server-ca"
+
+	// ServerCAKey is the key (both in the source Secret and in the per-Agent
+	// ConfigMap) that holds the CA certificate.
+	ServerCAKey = "ca.crt"
+
+	// ServerCAFileEnvVar names the pod env var carrying the path of the mounted
+	// operator server CA certificate (SPEC §7.9: KUBEADP_SERVER_CA_FILE). Only
+	// set when the operator serves HTTPS.
+	ServerCAFileEnvVar = "KUBEADP_SERVER_CA_FILE"
+
+	// ServerCAHashAnnotationKey is the annotation key for the hash of the CA
+	// certificate in the pod template; a changed CA rolls the agent pod.
+	ServerCAHashAnnotationKey = "kubeadp.io/server-ca-hash"
 )
 
 // meshTokenExpirationSeconds is the TTL of the projected mesh SA tokens. It is
@@ -198,6 +283,85 @@ func ServerWorkerConfigMapName(agentName string) string {
 	return agentName + KubeadpWorkerConfigMapSuffix
 }
 
+// ServerProjectBanksConfigMapName returns the ConfigMap name for the Agent's
+// hot-reloaded project-to-memory-bank map.
+func ServerProjectBanksConfigMapName(agentName string) string {
+	return agentName + ProjectBanksConfigMapSuffix
+}
+
+// BuildServerProjectBanksConfigMap creates the ConfigMap mapping each Project
+// name (and repo name) attached to the Agent to its effective Hindsight memory
+// bank. It is mounted as a directory without SubPath and never hashed into the
+// Pod template, so changing a bank never restarts the Agent Pod.
+func BuildServerProjectBanksConfigMap(agent *kubeadpv1alpha1.Agent, banks map[string]string) *corev1.ConfigMap {
+	if banks == nil {
+		banks = map[string]string{}
+	}
+	data, err := json.MarshalIndent(banks, "", "  ")
+	if err != nil {
+		data = []byte("{}")
+	}
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerProjectBanksConfigMapName(agent.Name),
+			Namespace: agent.Namespace,
+			Labels:    getServerLabels(agent.Name),
+		},
+		Data: map[string]string{
+			ProjectBanksFileName: string(data) + "\n",
+		},
+	}
+}
+
+// ServerCompactionConfigMapName returns the ConfigMap name for the Agent's
+// hot-reloaded compaction configuration.
+func ServerCompactionConfigMapName(agentName string) string {
+	return agentName + CompactionConfigMapSuffix
+}
+
+// BuildServerCompactionConfigMap creates the ConfigMap holding the [compaction]
+// TOML section for the Agent. It is mounted as a directory without SubPath and
+// never hashed into the Pod template, so changing a compaction value never
+// restarts the Agent Pod: the agent program reads compaction.toml fresh at each
+// use (start of an engine, automatic compaction, retry). The same section is
+// served to both a worker and an orchestrator Agent.
+func BuildServerCompactionConfigMap(agent *kubeadpv1alpha1.Agent, compactionTOML []byte) *corev1.ConfigMap {
+	if compactionTOML == nil {
+		compactionTOML = []byte{}
+	}
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerCompactionConfigMapName(agent.Name),
+			Namespace: agent.Namespace,
+			Labels:    getServerLabels(agent.Name),
+		},
+		Data: map[string]string{
+			CompactionFileName: string(compactionTOML),
+		},
+	}
+}
+
+// ServerCAConfigMapName returns the per-Agent ConfigMap name that carries the
+// operator server CA certificate.
+func ServerCAConfigMapName(agentName string) string {
+	return agentName + ServerCAConfigMapSuffix
+}
+
+// BuildServerCAConfigMap creates the per-Agent ConfigMap holding the operator
+// server CA certificate (certificate only, never a private key).
+func BuildServerCAConfigMap(agent *kubeadpv1alpha1.Agent, caPEM []byte) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerCAConfigMapName(agent.Name),
+			Namespace: agent.Namespace,
+			Labels:    getServerLabels(agent.Name),
+		},
+		Data: map[string]string{
+			ServerCAKey: string(caPEM),
+		},
+	}
+}
+
 // BuildServerWorkerConfigMap creates a ConfigMap for an Agent's worker config.toml.
 func BuildServerWorkerConfigMap(agent *kubeadpv1alpha1.Agent, configTOML []byte) *corev1.ConfigMap {
 	return &corev1.ConfigMap{
@@ -228,14 +392,11 @@ func ServerURL(agentName, namespace string, port int32, clusterDomain string) st
 	return fmt.Sprintf("http://%s.%s.svc.%s:%d", agentName, namespace, clusterDomain, port)
 }
 
-// KubeadpSecretName returns the Secret name for the kubeadp auth token and jobset root key of an Agent
-// that is in no peer group. Use KubeadpSecretNameFor when the Agent is at hand.
+// KubeadpSecretName returns the Secret name for the kubeadp auth token of an Agent.
+// Use KubeadpSecretNameFor when the Agent is at hand.
 func KubeadpSecretName(agentName string) string {
 	return agentName + KubeadpSecretSuffix
 }
-
-// KubeadpGroupSecretPrefix prefixes the Secret shared by the Agents of a peer group.
-const KubeadpGroupSecretPrefix = "kubeadp-group-"
 
 // KubeadpSecretNameFor returns the per-Agent Secret that holds the Agent's own API token.
 func KubeadpSecretNameFor(agent *kubeadpv1alpha1.Agent) string {
@@ -253,65 +414,34 @@ func ServerWorkspacePVCName(agentName string) string {
 }
 
 // BuildServerWorkspacePVC creates a PersistentVolumeClaim for workspace persistence.
-// BuildServerWorkspacePVC creates a PersistentVolumeClaim for workspace persistence.
 func BuildServerWorkspacePVC(agent *kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
-	var vol *kubeadpv1alpha1.VolumePersistence
-	if agent.Spec.Persistence != nil && agent.Spec.Persistence.Workspace != nil {
-		vol = agent.Spec.Persistence.Workspace
-	} else {
-		vol = &kubeadpv1alpha1.VolumePersistence{}
-	}
-	return buildServerPVC(agent, vol,
+	return buildServerPVCFrom(agent, persistenceVol(agent.Spec.Persistence, "workspace"),
 		ServerWorkspacePVCName(agent.Name), DefaultWorkspacePVCSize, "workspace")
 }
 
 // BuildServerSessionPVC creates a PersistentVolumeClaim for session data persistence.
 func BuildServerSessionPVC(agent *kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error) {
-	var vol *kubeadpv1alpha1.VolumePersistence
-	if agent.Spec.Persistence != nil && agent.Spec.Persistence.Sessions != nil {
-		vol = agent.Spec.Persistence.Sessions
-	} else {
-		vol = &kubeadpv1alpha1.VolumePersistence{}
-	}
-	return buildServerPVC(agent, vol,
+	return buildServerPVCFrom(agent, persistenceVol(agent.Spec.Persistence, "session"),
 		ServerSessionPVCName(agent.Name), DefaultSessionPVCSize, "session")
 }
 
-// buildServerPVC creates a PVC with the given configuration.
-func buildServerPVC(agent *kubeadpv1alpha1.Agent, vol *kubeadpv1alpha1.VolumePersistence, pvcName, defaultSize, label string) (*corev1.PersistentVolumeClaim, error) {
-	size := vol.Size
-	if size == "" {
-		size = defaultSize
+// persistenceVol returns the VolumePersistence for the named volume type from a
+// persistence config, or an empty one when not configured.
+func persistenceVol(p *kubeadpv1alpha1.PersistenceConfig, label string) *kubeadpv1alpha1.VolumePersistence {
+	if p == nil {
+		return &kubeadpv1alpha1.VolumePersistence{}
 	}
-
-	qty, err := resource.ParseQuantity(size)
-	if err != nil {
-		return nil, fmt.Errorf("invalid %s PVC size %q: %w", label, size, err)
+	switch label {
+	case "session":
+		if p.Sessions != nil {
+			return p.Sessions
+		}
+	case "workspace":
+		if p.Workspace != nil {
+			return p.Workspace
+		}
 	}
-
-	pvc := &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      pvcName,
-			Namespace: agent.Namespace,
-			Labels:    getServerLabels(agent.Name),
-		},
-		Spec: corev1.PersistentVolumeClaimSpec{
-			AccessModes: []corev1.PersistentVolumeAccessMode{
-				corev1.ReadWriteOnce,
-			},
-			Resources: corev1.VolumeResourceRequirements{
-				Requests: corev1.ResourceList{
-					corev1.ResourceStorage: qty,
-				},
-			},
-		},
-	}
-
-	if vol.StorageClassName != nil {
-		pvc.Spec.StorageClassName = vol.StorageClassName
-	}
-
-	return pvc, nil
+	return &kubeadpv1alpha1.VolumePersistence{}
 }
 
 // getServerLabels returns the common labels used by Server-mode resources.
@@ -363,29 +493,14 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	// In SCC environments, containers run with random UIDs that have no /etc/passwd entry,
 	// causing HOME=/ (not writable) and SHELL=/sbin/nologin.
 	//
-	// By default the server container runs the kubeadp-agent image itself: the
-	// kubeadp-agent binary and the bundled opencode engine live in /usr/local/bin.
-	// When the user explicitly sets executorImage, a custom worker image without
-	// the binaries, kubeadp-init provisions /tools and the worker + opencode are
-	// read from there instead.
+	// The main container runs the kubeadp-agent image itself: kubeadp-agent,
+	// kubeadp-cli and the bundled engines live in /usr/local/bin.
 	stateRoot := ServerSessionMountPath
 	opencodeBinary := "/usr/local/bin/opencode"
-	daemon := string(agentRole(agent))
 	binPath := "kubeadp-agent"
-	workerCommand := "exec kubeadp-agent " + daemon
 	containerImage := agentCfg.kubeadpImage
 	initPrefix := "true"
-	homeDir := DefaultHomeDir
-	if agentCfg.executorImageExplicit {
-		opencodeBinary = ToolsMountPath + "/opencode"
-		binPath = ToolsMountPath + "/kubeadp-agent"
-		workerCommand = "exec " + binPath + " " + daemon
-		containerImage = agentCfg.executorImage
-		initPrefix = OpenCodeSymlinkCmd
-	}
-	// Point HOME into the session PVC so that opencode engine state
-	// (~/.config/opencode, node_modules, DB) survives pod restarts.
-	homeDir = ServerSessionHomePath
+	homeDir := ServerSessionHomePath
 	envVars := []corev1.EnvVar{
 		{Name: "HOME", Value: homeDir},
 		{Name: "SHELL", Value: DefaultShell},
@@ -394,13 +509,13 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		{Name: "GIT_AUTHOR_EMAIL", Value: "kubeadp@localhost"},
 		{Name: "GIT_COMMITTER_NAME", Value: "kubeadp"},
 		{Name: "GIT_COMMITTER_EMAIL", Value: "kubeadp@localhost"},
-		// Prepend /tools to PATH so the OpenCode and kubeadp-agent binaries (copied by kubeadp-init)
-		// are discoverable from interactive terminals.
-		{Name: "PATH", Value: ToolsMountPath + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
+		{Name: "PATH", Value: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
 		{Name: "WORKSPACE_DIR", Value: agentCfg.workspaceDir},
 		// kubeadp-agent configuration
 		{Name: "KUBEADP_API_TOKEN_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpAPITokenKey},
-		{Name: "KUBEADP_ROLE", Value: daemon},
+		// The worker's own agent name, available to the hindsight retain path so
+		// a job's memory carries the agent tag.
+		{Name: "KUBEADP_AGENT_NAME", Value: agent.Name},
 		{Name: "AGENT_RUN_WORKSPACE_ROOT", Value: agentCfg.workspaceDir},
 		{Name: "AGENT_RUN_STATE_ROOT", Value: stateRoot},
 		{Name: "AGENT_RUN_OPENCODE_PATH", Value: opencodeBinary},
@@ -410,9 +525,14 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		// worker's state_root.
 		{Name: "KUBEADP_SANDBOX_HOME", Value: homeDir},
 		{Name: "AGENT_RUN_API_LISTEN", Value: fmt.Sprintf("0.0.0.0:%d", port)},
+		// Address of the dedicated liveness endpoint (own thread, runtime and
+		// port inside the daemon); the startup and liveness probes target it
+		// so they do not depend on the main runtime.
+		{Name: LivenessListenEnv, Value: fmt.Sprintf("0.0.0.0:%d", port+LivenessPortOffset)},
 	}
+	envVars = append(envVars, hostsEnv(effectiveAgentHosts(agent)))
 
-	// Engine default resolution (M4): the single engine this Agent's daemon
+	// Engine default resolution: the single engine this Agent's daemon
 	// runs on, shared with the orchestrator path.
 	defaultEngine := agentCfg.resolveDefaultEngine()
 	envVars = append(envVars, corev1.EnvVar{
@@ -441,20 +561,12 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	roPathsMap[DefaultPluginsMountBase] = true
 	roPathsMap[filepath.Dir(OpenCodeConfigPath)] = true
 
-	if agentCfg.worker != nil && agentCfg.worker.Sandbox != nil {
-		for _, p := range agentCfg.worker.Sandbox.ROPaths {
-			if filepath.IsAbs(p) && !strings.Contains(p, "..") {
-				roPathsMap[filepath.Clean(p)] = true
-			}
-		}
-	}
-
 	// Check extraEnv for existing KUBEADP_SANDBOX_RO_PATHS
 	for _, ev := range extraEnvVars(agentCfg) {
 		if ev.Name == "KUBEADP_SANDBOX_RO_PATHS" && ev.Value != "" {
 			for _, p := range strings.Split(ev.Value, ":") {
 				p = strings.TrimSpace(p)
-				if filepath.IsAbs(p) && !strings.Contains(p, "..") {
+				if filepath.IsAbs(p) && !hasDotDotElement(p) {
 					roPathsMap[filepath.Clean(p)] = true
 				}
 			}
@@ -482,11 +594,6 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		if cred.Env != nil && *cred.Env != "" {
 			sandboxAllowList = append(sandboxAllowList, *cred.Env)
 		}
-	}
-	// Names the Agent's worker config allows explicitly (worker.sandbox.envAllow); the environment variable
-	// wins over the config file in the worker, so they must be part of it.
-	if agentCfg.worker != nil && agentCfg.worker.Sandbox != nil {
-		sandboxAllowList = append(sandboxAllowList, agentCfg.worker.Sandbox.EnvAllow...)
 	}
 	// spec.proxy puts the proxy variables into the pod; the job sandbox only passes what is allowed.
 	if agentCfg.proxy != nil {
@@ -538,11 +645,20 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		})
 	}
 
+	// MCP servers: the worker resolves each npm package's entry point under
+	// the shared /plugins volume and wires it into every engine's MCP config.
+	if len(agentCfg.mcpServers) > 0 {
+		envVars = append(envVars, mcpServersEnvVar(agentCfg.mcpServers))
+	}
+
 	// Build volume mounts
 	volumeMounts := []corev1.VolumeMount{
 		{Name: ToolsVolumeName, MountPath: ToolsMountPath},
 		{Name: WorkspaceVolumeName, MountPath: agentCfg.workspaceDir},
 		{Name: KubeadpWorkerConfigVolumeName, MountPath: KubeadpWorkerConfigMountPath + "/config.toml", SubPath: "config.toml", ReadOnly: true},
+		{Name: ProjectBanksVolumeName, MountPath: ProjectBanksMountPath, ReadOnly: true},
+		{Name: CompactionVolumeName, MountPath: CompactionMountPath, ReadOnly: true},
+		{Name: accessRuntimeVolumeName, MountPath: accessRuntimeMountPath},
 	}
 
 	// Build volumes
@@ -571,6 +687,37 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 						Name: ServerWorkerConfigMapName(agent.Name),
 					},
 				},
+			},
+		},
+		{
+			Name: ProjectBanksVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{
+						Name: ServerProjectBanksConfigMapName(agent.Name),
+					},
+					Optional: func() *bool { b := true; return &b }(),
+				},
+			},
+		},
+		{
+			Name: CompactionVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{
+						Name: ServerCompactionConfigMapName(agent.Name),
+					},
+					Optional: func() *bool { b := true; return &b }(),
+				},
+			},
+		},
+		{
+			// Per-run Kubernetes access credentials (`spec.access`): a tmpfs
+			// (never the workspace) so the daemon can deliver the token files
+			// of each run into a 0700 directory wiped on pod roll.
+			Name: accessRuntimeVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory},
 			},
 		},
 	}
@@ -666,22 +813,45 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		},
 	)
 
+	// When the operator server serves HTTPS (a server CA is configured), mount
+	// the per-Agent CA ConfigMap and point KUBEADP_SERVER_CA_FILE at it, so the
+	// daemon's A2A clients and the in-pod kubeadp-cli trust the operator. A
+	// changed CA rolls the pod via the pod-template hash annotation.
+	if len(sysCfg.serverCA) > 0 {
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		volumes = append(volumes, corev1.Volume{
+			Name: ServerCAVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{
+						Name: ServerCAConfigMapName(agent.Name),
+					},
+				},
+			},
+		})
+		volumeMounts = append(volumeMounts, corev1.VolumeMount{
+			Name:      ServerCAVolumeName,
+			MountPath: ServerCAVolumeMountPath,
+			ReadOnly:  true,
+		})
+		envVars = append(envVars, corev1.EnvVar{
+			Name:  ServerCAFileEnvVar,
+			Value: ServerCAVolumeMountPath + "/" + ServerCAKey,
+		})
+		annotations[ServerCAHashAnnotationKey] = fmt.Sprintf("%x", sha256.Sum256(sysCfg.serverCA))
+	}
+
 	// Add credentials (secrets as env vars or file mounts)
 	credVols, credMounts, credEnvs, credEnvFroms := buildCredentials(agentCfg.credentials)
 	volumes = append(volumes, credVols...)
 	volumeMounts = append(volumeMounts, credMounts...)
 	envVars = append(envVars, credEnvs...)
 
-	// Track init containers. By default the server container runs the
-	// kubeadp-agent image, which bundles both kubeadp-agent and the opencode
-	// CLI engine, so NO init container is needed. Only when the user explicitly
-	// sets executorImage (a custom worker image without the binaries) does a
-	// single kubeadp-init container provision /tools with kubeadp-agent,
-	// kubeadp-cli and opencode, and the worker command reads them from /tools.
+	// Track init containers. The server container runs the kubeadp-agent image,
+	// which bundles kubeadp-agent, kubeadp-cli and all CLI engines.
 	var initContainers []corev1.Container
-	if agentCfg.executorImageExplicit {
-		initContainers = append(initContainers, buildKubeadpInitContainer(agentCfg.kubeadpImage))
-	}
 
 	// Add context init containers and volumes
 	var contextInitMounts []corev1.VolumeMount
@@ -780,6 +950,8 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		initContainers = append(initContainers, contextInit)
 	}
 
+	initContainers = append(initContainers, buildURLInitContainers(agentCfg, sysCfg)...)
+
 	// Git contexts are synced by repo-sync: the init container (--once) creates the
 	// content before the server starts, the sidecar (--loop) keeps it current.
 	var sidecars []corev1.Container
@@ -799,9 +971,6 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 			}
 			syncMounts = append(syncMounts, corev1.VolumeMount{Name: name, MountPath: dir})
 		}
-		if agentCfg.executorImageExplicit {
-			syncMounts = append(syncMounts, corev1.VolumeMount{Name: ToolsVolumeName, MountPath: ToolsMountPath, ReadOnly: true})
-		}
 		initContainers = append(initContainers, buildRepoSyncContainer("--once", binPath, containerImage, plan, agentCfg.workspaceDir, syncMounts, agentCfg))
 		sidecars = append(sidecars, buildRepoSyncContainer("--loop", binPath, containerImage, plan, agentCfg.workspaceDir, syncMounts, agentCfg))
 		if script := plan.symlinkScript(); script != "" {
@@ -809,9 +978,10 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		}
 	}
 
-	// Add plugin-init container and plugins volume if plugins are configured
-	if len(agentCfg.plugins) > 0 {
-		pluginInit := buildPluginInitContainer(agentCfg.plugins, sysCfg)
+	// Add plugin-init container and plugins volume if plugins or MCP servers
+	// are configured (both install into the same shared volume)
+	if len(agentCfg.plugins) > 0 || len(agentCfg.mcpServers) > 0 {
+		pluginInit := buildPluginInitContainer(agentCfg.plugins, agentCfg.mcpServers, sysCfg)
 		initContainers = append(initContainers, pluginInit)
 
 		volumes = append(volumes, corev1.Volume{
@@ -896,10 +1066,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		}
 		envVars = append(envVars, podNameEnv)
 
-		injectOTelEnv(sysCfg.observability, otelResourceIDs{
-			JobNamespace: agent.Namespace,
-			AgentName:    agent.Name,
-		}, initContainers, &envVars)
+		injectOTelEnv(sysCfg.observability, types.NamespacedName{Namespace: agent.Namespace, Name: agent.Name}, initContainers, &envVars)
 	}
 
 	// Apply user-defined extraEnv and per-container-type systemContainers overrides.
@@ -913,14 +1080,10 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		envVars = append(envVars, env)
 	}
 
-	// Build the worker command running kubeadp-agent worker.
+	// Build the command running the daemon.
 	// When context-init handles config file writing, we don't need inline heredoc.
-	//
-	// By default (no explicit executorImage) the main container IS the
-	// kubeadp-agent image: kubeadp-agent and opencode are already in
-	// /usr/local/bin, so no /tools copy and no symlink are needed. When an
-	// explicit executorImage is used, kubeadp-init provisions /tools with the
-	// binaries and the symlink makes /tools/opencode discoverable.
+	// The main container runs the kubeadp-agent image directly: kubeadp-agent
+	// and all CLI engines live in /usr/local/bin.
 	hasContextInit := len(ctxFileMounts) > 0 || len(ctxDirMounts) > 0
 	homeInitDirs := []string{homeDir}
 	agentCfg.config = withDefaultOpenCodeDisabledProviders(agentCfg.config, agentCfg.engine)
@@ -931,18 +1094,26 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 			"sh", "-c",
 			fmt.Sprintf("%s; cat > %s << 'KOCEOF'\n%s\nKOCEOF\n%s",
 				initPrefix, OpenCodeConfigPath, string(agentCfg.config.Raw),
-				workspaceInitScript(agentCfg.workspaceDir, workerCommand, homeInitDirs...)),
+				workspaceInitScript(agentCfg.workspaceDir, daemonCommand, agentCfg.emptyProjects, homeInitDirs...)),
 		}
 	} else {
 		// Config is written by context-init, or no config at all
 		command = []string{
 			"sh", "-c",
 			fmt.Sprintf("%s; %s", initPrefix,
-				workspaceInitScript(agentCfg.workspaceDir, workerCommand, homeInitDirs...)),
+				workspaceInitScript(agentCfg.workspaceDir, daemonCommand, agentCfg.emptyProjects, homeInitDirs...)),
 		}
 	}
 
 	ports := buildContainerPorts(port, agentCfg.extraPorts)
+	// The dedicated liveness endpoint port: probed by the kubelet, never
+	// exposed through the Service.
+	livenessPort := port + LivenessPortOffset
+	ports = append(ports, corev1.ContainerPort{
+		Name:          "liveness",
+		ContainerPort: livenessPort,
+		Protocol:      corev1.ProtocolTCP,
+	})
 
 	// Build the main container
 	container := corev1.Container{
@@ -956,12 +1127,15 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		VolumeMounts:    volumeMounts,
 		Ports:           ports,
 		// StartupProbe gates liveness and readiness probes until the server
-		// is fully initialized.
+		// is fully initialized. It targets the dedicated liveness port: the
+		// daemon answers it from its own thread as soon as the main runtime
+		// has started (the first heartbeat tick), while the API listener may
+		// still be initializing.
 		StartupProbe: &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
 					Path:   ServerStartupHealthPath,
-					Port:   intstr.FromInt32(port),
+					Port:   intstr.FromInt32(livenessPort),
 					Scheme: corev1.URISchemeHTTP,
 				},
 			},
@@ -970,17 +1144,21 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 			TimeoutSeconds:      DefaultProbeTimeoutSeconds,
 			FailureThreshold:    DefaultStartupFailureThreshold,
 		},
+		// LivenessProbe targets the dedicated liveness port too: it answers
+		// independently of job load and fails only when the daemon's main
+		// runtime stops making progress (stale heartbeat), never because the
+		// agent is busy.
 		LivenessProbe: &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
 					Path:   ServerStartupHealthPath,
-					Port:   intstr.FromInt32(port),
+					Port:   intstr.FromInt32(livenessPort),
 					Scheme: corev1.URISchemeHTTP,
 				},
 			},
 			PeriodSeconds:    DefaultLivenessPeriodSeconds,
-			TimeoutSeconds:   DefaultProbeTimeoutSeconds,
-			FailureThreshold: DefaultProbeFailureThreshold,
+			TimeoutSeconds:   DefaultLivenessTimeoutSeconds,
+			FailureThreshold: DefaultLivenessFailureThreshold,
 		},
 		ReadinessProbe: &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{
@@ -1239,6 +1417,7 @@ func envNameDenied(name, value string) bool {
 		strings.HasPrefix(name, "KUBEADP_JOBSET_ROOT_KEY") ||
 		strings.HasPrefix(name, "KUBEADP_GIT_") ||
 		name == "AGENT_ORCHESTRATE_TOKEN" ||
+		name == "AGENT_RUN_HINDSIGHT_API_KEY" ||
 		name == "OPENCODE_PASSWORD" ||
 		name == "OPENCODE_SERVER_PASSWORD" ||
 		name == "KUBEADP_REPO_SYNC_TOKEN" ||

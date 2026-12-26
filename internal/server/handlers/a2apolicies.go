@@ -18,15 +18,29 @@ import (
 // A2APoliciesHandler handles CRUD HTTP requests for A2APolicy resources.
 type A2APoliciesHandler struct {
 	defaultClient client.Client
+	authEnabled   bool
 }
 
-// NewA2APoliciesHandler creates a new A2APoliciesHandler.
-func NewA2APoliciesHandler(c client.Client) *A2APoliciesHandler {
-	return &A2APoliciesHandler{defaultClient: c}
+// NewA2APoliciesHandler creates a new A2APoliciesHandler. Editing (create,
+// update, delete) an A2APolicy requires a real authenticated user identity: the
+// policies gate agent-to-agent access, so they can never be edited through an
+// unauthenticated (auth disabled) server. Reads stay available.
+func NewA2APoliciesHandler(c client.Client, authEnabled bool) *A2APoliciesHandler {
+	return &A2APoliciesHandler{defaultClient: c, authEnabled: authEnabled}
 }
 
 func (h *A2APoliciesHandler) getClient(r *http.Request) client.Client {
 	return clientFromContext(r.Context(), h.defaultClient)
+}
+
+// refuseEdit answers 403 with a clear message when the server runs without
+// authentication, telling the caller why editing A2A policies is impossible.
+func (h *A2APoliciesHandler) refuseEdit(w http.ResponseWriter) bool {
+	if h.authEnabled {
+		return false
+	}
+	http.Error(w, "Editing A2A policies is disabled: the server runs with authentication switched off", http.StatusForbidden)
+	return true
 }
 
 // A2APolicyItem is the JSON representation of an A2APolicy resource.
@@ -36,10 +50,15 @@ type A2APolicyItem struct {
 	Labels             map[string]string             `json:"labels,omitempty"`
 	Spec               kubeadpv1alpha1.A2APolicySpec `json:"spec"`
 	Ready              bool                          `json:"ready"`
+	Generation         int64                         `json:"generation,omitempty"`
 	ObservedGeneration int64                         `json:"observedGeneration,omitempty"`
 	BundleRevision     int64                         `json:"bundleRevision,omitempty"`
 	Error              string                        `json:"error,omitempty"`
 	CreatedAt          string                        `json:"createdAt,omitempty"`
+	// OwnerKind and OwnerName name the owning object of an operator-managed
+	// policy (a Team, an AgentSession or a Job), from the owner references.
+	OwnerKind string `json:"ownerKind,omitempty"`
+	OwnerName string `json:"ownerName,omitempty"`
 }
 
 // A2APolicyListResponse is returned by List.
@@ -57,8 +76,11 @@ type A2APolicyCreateRequest struct {
 
 // A2APolicyUpdateRequest is the body for Update.
 type A2APolicyUpdateRequest struct {
-	Labels map[string]string             `json:"labels,omitempty"`
-	Spec   kubeadpv1alpha1.A2APolicySpec `json:"spec"`
+	// Generation, when set, must match the resource's current generation; a
+	// mismatch is refused with 409 so a concurrent edit is not overwritten.
+	Generation int64                         `json:"generation,omitempty"`
+	Labels     map[string]string             `json:"labels,omitempty"`
+	Spec       kubeadpv1alpha1.A2APolicySpec `json:"spec"`
 }
 
 func toA2APolicyItem(p kubeadpv1alpha1.A2APolicy) A2APolicyItem {
@@ -79,11 +101,32 @@ func toA2APolicyItem(p kubeadpv1alpha1.A2APolicy) A2APolicyItem {
 		Labels:             p.Labels,
 		Spec:               p.Spec,
 		Ready:              ready,
+		Generation:         p.Generation,
 		ObservedGeneration: p.Status.ObservedGeneration,
 		BundleRevision:     p.Status.BundleRevision,
 		Error:              p.Status.Error,
 		CreatedAt:          createdAt,
+		OwnerKind:          ownerKind(p),
+		OwnerName:          ownerName(p),
 	}
+}
+
+// ownerKind returns the kind of the first owner reference (the object the
+// policy was created for), or the team label for team policies without an
+// owner reference.
+func ownerKind(p kubeadpv1alpha1.A2APolicy) string {
+	for _, ref := range p.OwnerReferences {
+		return ref.Kind
+	}
+	return ""
+}
+
+// ownerName returns the name of the first owner reference.
+func ownerName(p kubeadpv1alpha1.A2APolicy) string {
+	for _, ref := range p.OwnerReferences {
+		return ref.Name
+	}
+	return ""
 }
 
 // List returns all A2APolicy resources in the namespace.
@@ -129,6 +172,9 @@ func (h *A2APoliciesHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 // Create creates a new A2APolicy in the namespace.
 func (h *A2APoliciesHandler) Create(w http.ResponseWriter, r *http.Request) {
+	if h.refuseEdit(w) {
+		return
+	}
 	namespace := chi.URLParam(r, "namespace")
 	k8sClient := h.getClient(r)
 
@@ -161,6 +207,9 @@ func (h *A2APoliciesHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 // Update updates an existing A2APolicy.
 func (h *A2APoliciesHandler) Update(w http.ResponseWriter, r *http.Request) {
+	if h.refuseEdit(w) {
+		return
+	}
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	k8sClient := h.getClient(r)
@@ -178,12 +227,17 @@ func (h *A2APoliciesHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Labels != nil {
-		policy.Labels = req.Labels
+	if req.Generation > 0 && req.Generation != policy.Generation {
+		writeError(w, http.StatusConflict, "Conflict", "The A2APolicy was modified by someone else. Reload and try again.")
+		return
 	}
-	policy.Spec = req.Spec
 
-	if err := k8sClient.Update(r.Context(), &policy); err != nil {
+	if err := updateSpec(r.Context(), k8sClient, &policy, func() {
+		if req.Labels != nil {
+			policy.Labels = req.Labels
+		}
+		policy.Spec = req.Spec
+	}); err != nil {
 		writeK8sError(w, "Failed to update A2APolicy", err)
 		return
 	}
@@ -193,6 +247,9 @@ func (h *A2APoliciesHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 // Delete deletes an A2APolicy by name.
 func (h *A2APoliciesHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	if h.refuseEdit(w) {
+		return
+	}
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	k8sClient := h.getClient(r)

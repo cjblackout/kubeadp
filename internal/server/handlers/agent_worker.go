@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -99,9 +100,7 @@ func writeEngineUnsupported(w http.ResponseWriter, surface, engine string) {
 // surface identified by `surface`. The auth surface (NATIVE login) is served
 // by antigravity (its own OAuth flow), opencode (`opencode auth login` device-code
 // flow) and claude (`claude auth login` PTY flow): the worker proxies it and
-// the engine's own login facility answers. Remote control is NOT gated here:
-// every engine dispatches it natively through the worker's Engine trait, so
-// the operator proxies the request and lets the worker answer.
+// the engine's own login facility answers.
 func engineSurfaceSupported(agent *kubeadpv1alpha1.Agent, surface string) bool {
 	if agent == nil || agent.Spec.Engine == nil {
 		return true
@@ -116,8 +115,6 @@ func engineSurfaceSupported(agent *kubeadpv1alpha1.Agent, surface string) bool {
 		default:
 			return false
 		}
-	case "remote-control":
-		return *agent.Spec.Engine == kubeadpv1alpha1.AgentEngineAntigravity
 	default:
 		return true
 	}
@@ -183,39 +180,6 @@ func (h *AgentWorkerHandler) Models(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, models)
-}
-
-// Logs handles GET .../agents/{name}/worker/logs, proxying the worker's
-// agent-level control-plane log endpoint (/api/v1/logs).
-func (h *AgentWorkerHandler) Logs(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	q := r.URL.Query()
-	if q.Get("plane") == "" {
-		q.Set("plane", "control")
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), antigravityQueryTimeout)
-	defer cancel()
-	body, status, contentType, err := client.Logs(ctx, q)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-	if contentType != "" {
-		w.Header().Set("Content-Type", contentType)
-	} else {
-		w.Header().Set("Content-Type", "application/json")
-	}
-	w.WriteHeader(status)
-	_, _ = w.Write(body)
 }
 
 // Quota handles GET .../agents/{name}/worker/quota
@@ -334,6 +298,7 @@ func quotaSnapshotsFromStatus(s *kubeadpv1alpha1.QuotaStatus) []kubeadp.QuotaSna
 	if s == nil || len(s.Snapshots) == 0 {
 		return nil
 	}
+	now := time.Now()
 	out := make([]kubeadp.QuotaSnapshot, 0, len(s.Snapshots))
 	for i := range s.Snapshots {
 		ss := &s.Snapshots[i]
@@ -344,6 +309,10 @@ func quotaSnapshotsFromStatus(s *kubeadpv1alpha1.QuotaStatus) []kubeadp.QuotaSna
 			Source:     ss.Source,
 			Via:        ss.Via,
 			Note:       ss.Note,
+			// Keep the stored marker and re-derive it for a window whose reset
+			// time passed after the status was mirrored, so the REST answer
+			// never presents a finished period as current.
+			Stale: ss.Stale,
 		}
 		if !ss.FetchedAt.IsZero() {
 			snap.FetchedAt = ss.FetchedAt.UTC().Format(time.RFC3339)
@@ -356,9 +325,14 @@ func quotaSnapshotsFromStatus(s *kubeadpv1alpha1.QuotaStatus) []kubeadp.QuotaSna
 				UsedPercent:      float64(ws.UsedPercent),
 				RemainingPercent: float64(ws.RemainingPercent),
 				ProviderStatus:   kubeadp.QuotaProviderStatus(ws.ProviderStatus),
+				Stale:            ws.Stale,
 			}
 			if ws.ResetsAt != nil && !ws.ResetsAt.IsZero() {
 				w.ResetsAt = ws.ResetsAt.UTC().Format(time.RFC3339)
+				if now.After(ws.ResetsAt.Time) {
+					w.Stale = true
+					snap.Stale = true
+				}
 			}
 			snap.Windows = append(snap.Windows, w)
 		}
@@ -419,9 +393,16 @@ func snapshotsAreStale(snaps []kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.
 	return false
 }
 
+// errJobNotRun: the job waits for its start or ended before it.
+var errJobNotRun = errors.New("the job has not run on its agent")
+
 func writeResolveError(w http.ResponseWriter, err error) {
 	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
 		writeK8sError(w, "Failed to resolve resource", err)
+		return
+	}
+	if errors.Is(err, errJobNotRun) {
+		writeError(w, http.StatusConflict, "NotRun", err.Error())
 		return
 	}
 	writeError(w, http.StatusBadGateway, "ResolveError", err.Error())
@@ -453,6 +434,10 @@ func quotaStatusFromRefresh(ref *kubeadp.QuotaRefreshResponse) *kubeadpv1alpha1.
 			Source:     snap.Source,
 			Via:        snap.Via,
 			Note:       snap.Note,
+			// A fresh snapshot is normally not stale, but the provider may
+			// still report a window whose reset time has already passed; the
+			// worker marks such snapshots and windows stale.
+			Stale: snap.Stale,
 		}
 		ft, err := time.Parse(time.RFC3339, snap.FetchedAt)
 		if err != nil {
@@ -467,9 +452,13 @@ func quotaStatusFromRefresh(ref *kubeadp.QuotaRefreshResponse) *kubeadpv1alpha1.
 				UsedPercent:      int32(math.Round(win.UsedPercent)),
 				RemainingPercent: int32(math.Round(win.RemainingPercent)),
 				ProviderStatus:   kubeadpv1alpha1.QuotaProviderStatus(win.ProviderStatus),
+				Stale:            win.Stale,
 			}
 			if rt, err := time.Parse(time.RFC3339, win.ResetsAt); err == nil {
 				ws.ResetsAt = &metav1.Time{Time: rt}
+				if now.Time.After(rt) {
+					ws.Stale = true
+				}
 			}
 			ss.Windows = append(ss.Windows, ws)
 		}
@@ -717,64 +706,6 @@ func (h *AgentWorkerHandler) AuthDeleteCredentials(w http.ResponseWriter, r *htt
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
-}
-
-// RemoteControlStatus handles GET .../agents/{name}/worker/remote-control/status
-func (h *AgentWorkerHandler) RemoteControlStatus(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	st, err := client.RemoteControlStatus(r.Context())
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, st)
-}
-
-// RemoteControlEnable handles POST .../agents/{name}/worker/remote-control/enable
-func (h *AgentWorkerHandler) RemoteControlEnable(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	if err := client.RemoteControlEnable(r.Context()); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "enabled"})
-}
-
-// RemoteControlDisable handles POST .../agents/{name}/worker/remote-control/disable
-func (h *AgentWorkerHandler) RemoteControlDisable(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	if err := client.RemoteControlDisable(r.Context()); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "disabled"})
 }
 
 // GC handles POST .../agents/{name}/worker/gc

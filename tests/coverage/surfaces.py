@@ -35,7 +35,9 @@ ROUTE_RE = re.compile(
 UI_ROUTE_RE = re.compile(
     r'<Route\s+(?:index|path="([^"]+)")\s+element=\{<(\w+)'
 )
-SIDEBAR_NAV_RE = re.compile(r'<NavLink[^>]*\bto="([^"]+)"')
+SIDEBAR_NAV_RE = re.compile(
+    r'<NavLink[^>]*\bto="([^"]+)"|^\s*to:\s*[\'"]([^\'"]+)[\'"]', re.M
+)
 
 
 def read_text(path: pathlib.Path) -> str:
@@ -68,8 +70,9 @@ def _walk_schema(
     path: str,
     enums: list[tuple[str, list[Any]]],
     required: list[tuple[str, list[str]]],
-    cel_rules: list[tuple[str, str, bool]],
+    cel_rules: list[tuple[str, str, bool, str]],
     durations: list[str] | None = None,
+    duration_paths: list[dict[str, Any]] | None = None,
 ) -> None:
     if not isinstance(node, dict):
         return
@@ -79,6 +82,17 @@ def _walk_schema(
             leaf = path.rsplit(".", 1)[-1].rstrip("[]")
             if leaf and leaf not in durations:
                 durations.append(leaf)
+    if duration_paths is not None and path:
+        desc = node.get("description")
+        if isinstance(desc, str) and "duration" in desc.lower():
+            duration_paths.append(
+                {
+                    "path": path,
+                    "type": node.get("type", ""),
+                    "format": node.get("format", ""),
+                    "has_pattern": "pattern" in node,
+                }
+            )
     if "enum" in node and isinstance(node["enum"], list):
         enums.append((path, node["enum"]))
     if "required" in node and isinstance(node["required"], list):
@@ -90,20 +104,27 @@ def _walk_schema(
         for rule_obj in node["x-kubernetes-validations"]:
             if isinstance(rule_obj, dict) and "rule" in rule_obj:
                 rule_str = str(rule_obj["rule"])
-                cel_rules.append((path, rule_str, "oldSelf" in rule_str))
+                cel_rules.append(
+                    (
+                        path,
+                        rule_str,
+                        "oldSelf" in rule_str,
+                        str(rule_obj.get("message", "")),
+                    )
+                )
     props = node.get("properties")
     if isinstance(props, dict):
         for k, v in props.items():
             if path == "" and k == "status":
                 continue
             child = f"{path}.{k}" if path else k
-            _walk_schema(v, child, enums, required, cel_rules, durations)
+            _walk_schema(v, child, enums, required, cel_rules, durations, duration_paths)
     items = node.get("items")
     if isinstance(items, dict):
-        _walk_schema(items, f"{path}[]", enums, required, cel_rules, durations)
+        _walk_schema(items, f"{path}[]", enums, required, cel_rules, durations, duration_paths)
     add_props = node.get("additionalProperties")
     if isinstance(add_props, dict):
-        _walk_schema(add_props, f"{path}.*", enums, required, cel_rules, durations)
+        _walk_schema(add_props, f"{path}.*", enums, required, cel_rules, durations, duration_paths)
 
 
 def load_crds() -> list[dict[str, Any]]:
@@ -126,9 +147,10 @@ def load_crds() -> list[dict[str, Any]]:
         )
         enums: list[tuple[str, list[Any]]] = []
         required: list[tuple[str, list[str]]] = []
-        cel_rules: list[tuple[str, str, bool]] = []
+        cel_rules: list[tuple[str, str, bool, str]] = []
         durations: list[str] = []
-        _walk_schema(schema, "", enums, required, cel_rules, durations)
+        duration_paths: list[dict[str, Any]] = []
+        _walk_schema(schema, "", enums, required, cel_rules, durations, duration_paths)
         spec_props = (
             schema.get("properties", {}).get("spec", {}).get("properties", {})
         )
@@ -141,9 +163,10 @@ def load_crds() -> list[dict[str, Any]]:
                 "spec_fields": spec_fields,
                 "enums": enums,
                 "durations": durations,
+                "duration_paths": duration_paths,
                 "required": required,
                 "cel_rules": cel_rules,
-                "immut_count": sum(1 for _, _, imm in cel_rules if imm),
+                "immut_count": sum(1 for c in cel_rules if c[2]),
             }
         )
     return out
@@ -174,7 +197,7 @@ def load_sidebar_entries() -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
     for m in SIDEBAR_NAV_RE.finditer(layout_text):
-        to = m.group(1)
+        to = m.group(1) or m.group(2)
         if to not in seen:
             seen.add(to)
             out.append(to)
@@ -190,7 +213,10 @@ def load_worker_routes() -> list[dict[str, str]]:
         return []
     data = json.loads(read_text(path))
     raw = data.get("routes", data) if isinstance(data, dict) else data
-    out: list[dict[str, str]] = []
+    # Probe and metrics routes sit outside the /api/v1 table.
+    out: list[dict[str, str]] = [
+        {"method": "GET", "path": p} for p in ("/healthz", "/readyz", "/metrics")
+    ]
     for r in raw:
         if isinstance(r, dict) and "path" in r:
             out.append(
@@ -224,12 +250,11 @@ def load_helm_values_keys() -> list[str]:
 
 
 def load_condition_types() -> list[str]:
-    """Return status condition types set by internal/controller/*.go."""
+    """Return status condition types from internal/controller and api/v1alpha1."""
     conds: set[str] = set()
-    ctrl_dir = REPO_ROOT / "internal" / "controller"
     ignore = {"Normal", "Warning", "Opaque", "ClusterIP", "Recreate", "RollingUpdate"}
-    if ctrl_dir.exists():
-        for p in sorted(ctrl_dir.glob("*.go")):
+    for src_dir in (REPO_ROOT / "internal" / "controller", REPO_ROOT / "api" / "v1alpha1"):
+        for p in sorted(src_dir.glob("*.go")):
             if p.name.endswith("_test.go"):
                 continue
             txt = read_text(p)
@@ -290,6 +315,23 @@ def export_all() -> dict[str, Any]:
                 "required_group_count": len(c["required"]),
                 "cel_rule_count": len(c["cel_rules"]),
                 "immutable_count": c["immut_count"],
+                "enum_fields": [
+                    {"path": p, "values": [str(v) for v in vals]}
+                    for p, vals in c["enums"]
+                ],
+                "duration_field_paths": c["duration_paths"],
+                "cel_rules": [
+                    {
+                        "path": p,
+                        "rule": r,
+                        "message": msg,
+                        "immutable": imm,
+                    }
+                    for p, r, imm, msg in c["cel_rules"]
+                ],
+                "required_groups": [
+                    {"path": p, "fields": list(fields)} for p, fields in c["required"]
+                ],
             }
             for c in load_crds()
         ],

@@ -8,14 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	authv1 "k8s.io/api/authentication/v1"
 	authzv1 "k8s.io/api/authorization/v1"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -39,16 +37,9 @@ const (
 	meshTokenPodUIDKey  = "authentication.kubernetes.io/pod-uid"
 )
 
-// agentLabelKey and jobLabelKey are the labels the controller puts on pods so
-// a pod can be resolved to the Agent (or Job) it belongs to
-// (internal/controller: job_controller.go AgentLabelKey/JobLabelKey,
-// server_builder.go getServerLabels). Agent server pods carry
-// kubeadp.io/agent=<agent name>; job pods carry kubeadp.io/job=<job name>.
-// They must stay in lockstep with the controller constants.
-const (
-	agentLabelKey = "kubeadp.io/agent"
-	jobLabelKey   = "kubeadp.io/job"
-)
+// agentLabelKey is the label the controller puts on the server pod of an Agent
+// (internal/controller AgentLabelKey), so a pod can be resolved to its Agent.
+const agentLabelKey = "kubeadp.io/agent"
 
 // directoryScope describes how much of the directory the caller may see.
 // A mesh caller (a daemon presenting a kubeadp-mesh ServiceAccount token that
@@ -90,7 +81,7 @@ func agentTeamName(agent *kubeadpv1alpha1.Agent) string {
 
 // A2ADirectoryHandler serves the operator A2A mesh directory: an index over the
 // Agents, AgentSessions and Jobs the operator knows, exposed to the daemons as
-// the authoritative peer index (SPEC §7.7/§7.9, M2).
+// the authoritative peer index (SPEC §7.7/§7.9).
 //
 // Unlike the other /api/v1 routes the directory is not mounted behind the
 // regular user-auth middleware chain. Instead it authenticates in two ways:
@@ -103,6 +94,7 @@ func agentTeamName(agent *kubeadpv1alpha1.Agent) string {
 //     "agents list" (the dashboard/CLI path).
 type A2ADirectoryHandler struct {
 	k8sClient     client.Client
+	listReader    client.Reader
 	clientset     kubernetes.Interface
 	clusterDomain string
 	authConfig    authmiddleware.AuthConfig
@@ -115,6 +107,15 @@ func NewA2ADirectoryHandler(k8sClient client.Client, clientset kubernetes.Interf
 	return &A2ADirectoryHandler{k8sClient: k8sClient, clientset: clientset, clusterDomain: clusterDomain, authConfig: authConfig}
 }
 
+// WithListReader returns a copy of the handler whose directory index is listed
+// from the shared informer cache (never a per-request Kubernetes API call).
+// When nil (the default, and in direct-construction tests) the handler falls
+// back to its k8sClient.
+func (h *A2ADirectoryHandler) WithListReader(reader client.Reader) *A2ADirectoryHandler {
+	h.listReader = reader
+	return h
+}
+
 // GetDirectory serves the peer index. With ?watch=1 it streams change events
 // over Server-Sent Events; otherwise it returns the current snapshot as JSON.
 // It authenticates the caller (mesh token or user token) and scopes the
@@ -122,14 +123,18 @@ func NewA2ADirectoryHandler(k8sClient client.Client, clientset kubernetes.Interf
 func (h *A2ADirectoryHandler) GetDirectory(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	scope, err := h.authenticate(w, r)
+	scope, token, err := h.authenticate(w, r)
 	if err != nil {
 		// authenticate already wrote the error response.
 		return
 	}
 
 	if r.URL.Query().Get("watch") == "1" {
-		h.watch(ctx, w, r, scope)
+		var deadline time.Time
+		if exp, ok := tokenExpiry(token); ok {
+			deadline = exp
+		}
+		h.watch(ctx, w, r, scope, deadline)
 		return
 	}
 
@@ -142,9 +147,10 @@ func (h *A2ADirectoryHandler) GetDirectory(w http.ResponseWriter, r *http.Reques
 }
 
 // authenticate determines who is calling and what they may see. It returns a
-// directoryScope, or writes an error response and returns a non-nil error.
-func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Request) (*directoryScope, error) {
-	token := extractBearerToken(r.Header.Get("Authorization"))
+// directoryScope and the token that authenticated the caller (empty for
+// anonymous callers), or writes an error response and returns a non-nil error.
+func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Request) (*directoryScope, string, error) {
+	token := ExtractBearerToken(r.Header.Get("Authorization"))
 
 	// First try the mesh credential: a kubeadp-mesh audience ServiceAccount
 	// token bound to an Agent pod.
@@ -152,10 +158,10 @@ func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Reques
 		scope, authed, err := h.meshAuthenticate(w, r, token)
 		if err != nil {
 			writeK8sError(w, "Failed to authenticate mesh token", err)
-			return nil, err
+			return nil, "", err
 		}
 		if authed {
-			return scope, nil
+			return scope, token, nil
 		}
 	}
 
@@ -163,7 +169,7 @@ func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Reques
 	// runs without enforced auth, mirror the regular routes: allow the request
 	// (authorization then succeeds for everyone).
 	if !h.authConfig.Enabled {
-		return &directoryScope{ClusterWide: true}, nil
+		return &directoryScope{ClusterWide: true}, token, nil
 	}
 
 	if token == "" && h.authConfig.OIDC != nil {
@@ -175,99 +181,55 @@ func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Reques
 	if token == "" {
 		if !h.authConfig.AllowAnonymous {
 			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return nil, fmt.Errorf("missing token")
+			return nil, "", fmt.Errorf("missing token")
 		}
-		return &directoryScope{ClusterWide: true}, nil
+		return &directoryScope{ClusterWide: true}, "", nil
 	}
 
 	userInfo, err := h.tokenReviewUser(r, token)
 	if err != nil {
 		if errors.Is(err, oidc.ErrNotAllowed) {
 			writeError(w, http.StatusForbidden, "Forbidden", "This account is not allowed to use the dashboard")
-			return nil, err
+			return nil, "", err
 		}
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-		return nil, fmt.Errorf("invalid user token")
+		return nil, "", fmt.Errorf("invalid user token")
 	}
 	if userInfo == nil {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-		return nil, fmt.Errorf("invalid user token")
+		return nil, "", fmt.Errorf("invalid user token")
 	}
 
 	ns := r.URL.Query().Get("namespace")
 	if !h.userCanListAgents(w, r, userInfo, ns) {
-		return nil, fmt.Errorf("forbidden")
+		return nil, "", fmt.Errorf("forbidden")
 	}
 	if ns != "" {
-		return &directoryScope{Namespace: ns}, nil
+		return &directoryScope{Namespace: ns}, token, nil
 	}
-	return &directoryScope{ClusterWide: true}, nil
+	return &directoryScope{ClusterWide: true}, token, nil
 }
 
 // meshAuthenticate verifies a kubeadp-mesh audience token and, when it is
-// bound to a pod that belongs to an Agent (an Agent server pod via the
-// kubeadp.io/agent label, or a job pod via kubeadp.io/job resolved through the
-// Job's spec.agentRef), returns the scope that principal may see.
-// authed=false means the token is not a usable mesh credential and the caller
-// should fall through to the user path.
-//
-// The principal is identified by the pod the projected token is bound to: the
-// Kubernetes API server fills authentication.kubernetes.io/pod-name and
-// .../pod-uid in the TokenReview user extra for a projected ServiceAccount
-// token (SPEC §7.3). Agents run with agent.Spec.ServiceAccountName, which is
-// empty for most Agents, so the pod uses the namespace default ServiceAccount
-// — matching on the ServiceAccount name alone would miss them. The operator
-// reads the pod and resolves it to its Agent through the labels the
-// controller actually puts on pods (server_builder.go getServerLabels). Tokens
-// that are not pod-bound, or whose pod does not belong to an Agent, are
-// rejected: the operator must not hand out directory data to arbitrary
-// ServiceAccounts or workloads.
+// bound to a pod that belongs to an Agent, returns the scope that principal
+// may see. The token -> Agent mapping lives in resolveMeshAgent (a2a_auth.go):
+// TokenReview with the mesh audience, pod-bound ServiceAccount, pod -> Agent
+// via the controller's pod labels, and the ServiceAccount must be the Agent's
+// operator-managed account. authed=false means the token is not a usable mesh
+// credential and the caller should fall through to the user path.
 func (h *A2ADirectoryHandler) meshAuthenticate(w http.ResponseWriter, r *http.Request, token string) (*directoryScope, bool, error) {
-	tr := &authv1.TokenReview{
-		Spec: authv1.TokenReviewSpec{
-			Token:     token,
-			Audiences: []string{a2a.DefaultMeshAudience},
-		},
-	}
-	res, err := h.clientset.AuthenticationV1().TokenReviews().Create(r.Context(), tr, metav1.CreateOptions{})
+	id, status, err := resolveMeshAgent(r.Context(), h.k8sClient, h.clientset, token)
 	if err != nil {
 		return nil, false, err
 	}
-	if !res.Status.Authenticated {
-		return nil, false, nil
-	}
-	if !slices.Contains(res.Status.Audiences, a2a.DefaultMeshAudience) {
-		return nil, false, nil
-	}
-
-	saNS, saName, ok := parseServiceAccountUsername(res.Status.User.Username)
-	if !ok || saNS == "" || saName == "" {
-		return nil, false, nil
-	}
-
-	user := res.Status.User
-	scope := &directoryScope{Namespace: saNS}
-
-	// The token must be bound to a pod that belongs to an Agent.
-	podName := firstExtra(user.Extra, meshTokenPodNameKey)
-	if podName == "" {
-		// Not pod-bound: no Agent identity can be derived.
-		writeJSONError(w, http.StatusForbidden, "forbidden")
-		return nil, false, fmt.Errorf("mesh token is not bound to a pod")
-	}
-	podUID := firstExtra(user.Extra, meshTokenPodUIDKey)
-	owned, team, err := h.agentFromPod(r, saNS, podName, podUID)
-	if err != nil {
-		return nil, false, err
-	}
-	if !owned {
+	if status == http.StatusForbidden {
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return nil, false, fmt.Errorf("mesh token is not bound to an agent pod")
 	}
-
-	scope.Namespace = saNS
-	scope.Team = team
-	return scope, true, nil
+	if id == nil {
+		return nil, false, nil
+	}
+	return &directoryScope{Namespace: id.Namespace, Team: id.Team}, true, nil
 }
 
 // firstExtra returns the first value of the named user extra key.
@@ -277,62 +239,6 @@ func firstExtra(extra map[string]authv1.ExtraValue, key string) string {
 		return ""
 	}
 	return values[0]
-}
-
-// agentFromPod resolves podName (in the token's ServiceAccount namespace, with
-// the pod-uid the token was bound to) to the Agent it belongs to. An Agent
-// server pod carries the kubeadp.io/agent label (server_builder.go
-// getServerLabels); a job pod carries kubeadp.io/job and its job's
-// spec.agentRef names the Agent. It returns (true, team, nil) when the
-// pod belongs to an Agent, (false, "", nil) when it is some other workload,
-// and an error for lookup failures. A UID mismatch is treated as not-owned.
-func (h *A2ADirectoryHandler) agentFromPod(r *http.Request, namespace, podName, expectedUID string) (bool, string, error) {
-	var pod corev1.Pod
-	if err := h.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: podName}, &pod); err != nil {
-		if client.IgnoreNotFound(err) == nil {
-			return false, "", nil
-		}
-		return false, "", err
-	}
-	if expectedUID != "" && string(pod.UID) != expectedUID {
-		return false, "", nil
-	}
-
-	// Agent server pod: kubeadp.io/agent=<agent name>.
-	if agentName := pod.Labels[agentLabelKey]; agentName != "" {
-		var agent kubeadpv1alpha1.Agent
-		if err := h.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err != nil {
-			if client.IgnoreNotFound(err) == nil {
-				return false, "", nil
-			}
-			return false, "", err
-		}
-		return true, agentTeamName(&agent), nil
-	}
-
-	// Job pod: kubeadp.io/job=<job name>; the job names its Agent.
-	if jobName := pod.Labels[jobLabelKey]; jobName != "" {
-		var job kubeadpv1alpha1.Job
-		if err := h.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err != nil {
-			if client.IgnoreNotFound(err) == nil {
-				return false, "", nil
-			}
-			return false, "", err
-		}
-		if job.Spec.AgentRef == nil {
-			return false, "", nil
-		}
-		var agent kubeadpv1alpha1.Agent
-		if err := h.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: job.Spec.AgentRef.Name}, &agent); err != nil {
-			if client.IgnoreNotFound(err) == nil {
-				return false, "", nil
-			}
-			return false, "", err
-		}
-		return true, agentTeamName(&agent), nil
-	}
-
-	return false, "", nil
 }
 
 // tokenReviewUser authenticates a user bearer token (OIDC ID token when
@@ -396,34 +302,49 @@ func (h *A2ADirectoryHandler) userCanListAgents(w http.ResponseWriter, r *http.R
 	return true
 }
 
-// buildIndex lists the Agents, AgentSessions and Jobs of the cluster, applies
-// the caller's scope and the optional role/kind/state/namespace query filters,
-// and maps them to directory entries. Session and Job entries carry the URL of
-// the Agent that hosts them; addressable at a per-task id through the mesh.
+// listObject returns a client.Reader against which to list the directory index:
+// the shared informer cache when one was supplied, otherwise the handler's own
+// client (tests and direct construction).
+func (h *A2ADirectoryHandler) listObject() client.Reader {
+	if h.listReader != nil {
+		return h.listReader
+	}
+	return h.k8sClient
+}
+
+// buildIndex lists the Agents, AgentSessions and Jobs of the cluster (from the
+// shared informer cache, never a per-request Kubernetes API call), applies the
+// caller's scope and the optional role/kind/state/namespace query filters, and
+// maps them to directory entries. Session and Job entries carry the URL of the
+// Agent that hosts them; addressable at a per-task id through the mesh. Only
+// running (not yet finished) jobs are listed.
 func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, scope *directoryScope) ([]types.DirectoryEntry, error) {
 	roleFilter := strings.ToLower(r.URL.Query().Get("role"))
 	kindFilter := strings.ToLower(r.URL.Query().Get("kind"))
 	stateFilter := strings.ToLower(r.URL.Query().Get("state"))
 	namespaceFilter := r.URL.Query().Get("namespace")
 
+	listReader := h.listObject()
+
 	var agentList kubeadpv1alpha1.AgentList
-	if err := h.k8sClient.List(ctx, &agentList); err != nil {
+	if err := listReader.List(ctx, &agentList); err != nil {
 		return nil, err
 	}
 	var sessionList kubeadpv1alpha1.AgentSessionList
-	if err := h.k8sClient.List(ctx, &sessionList); err != nil {
+	if err := listReader.List(ctx, &sessionList); err != nil {
 		return nil, err
 	}
 	var jobList kubeadpv1alpha1.JobList
-	if err := h.k8sClient.List(ctx, &jobList); err != nil {
+	if err := listReader.List(ctx, &jobList); err != nil {
 		return nil, err
 	}
 
 	// Hosting URL, role and peer group per Agent (sessions and jobs derive
 	// them from their hosting Agent).
 	agentURL := make(map[string]string, len(agentList.Items))
-	agentRole := make(map[string]string, len(agentList.Items))
+	agentHosts := make(map[string][]string, len(agentList.Items))
 	agentTeam := make(map[string]string, len(agentList.Items))
+	agentEngine := make(map[string]string, len(agentList.Items))
 	for i := range agentList.Items {
 		agent := &agentList.Items[i]
 		key := agent.Namespace + "/" + agent.Name
@@ -432,9 +353,12 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 		} else {
 			agentURL[key] = h.serverURL(agent.Namespace, agent.Name, agent.Status.ServiceName, h.serverPort(agent))
 		}
-		agentRole[key] = string(agent.Spec.Role)
+		agentHosts[key] = kubeadpv1alpha1.HostsStrings(agent.EffectiveHosts())
 		team := agentTeamName(agent)
 		agentTeam[key] = team
+		if agent.Spec.Engine != nil {
+			agentEngine[key] = string(*agent.Spec.Engine)
+		}
 	}
 
 	entries := make([]types.DirectoryEntry, 0, len(agentList.Items)+len(sessionList.Items)+len(jobList.Items))
@@ -459,10 +383,12 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Namespace:          agent.Namespace,
 			URL:                agentURL[agent.Namespace+"/"+agent.Name],
 			Kind:               "agent",
-			Role:               string(agent.Spec.Role),
+			Hosts:              agentHosts[agent.Namespace+"/"+agent.Name],
 			State:              state,
 			Team:               team,
-			ServiceAccountName: agent.Spec.ServiceAccountName,
+			ServiceAccountName: a2a.AgentSAName(agent.Name),
+			Engine:             agentEngine[agent.Namespace+"/"+agent.Name],
+			Agent:              agent.Name,
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
 			entries = append(entries, entry)
@@ -481,10 +407,13 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Namespace:          session.Namespace,
 			URL:                agentURL[hostKey],
 			Kind:               "session",
-			Role:               agentRole[hostKey],
+			Hosts:              agentHosts[hostKey],
 			State:              strings.ToLower(string(session.Status.Phase)),
 			Team:               team,
-			ServiceAccountName: "kubeadp-session-" + session.Name,
+			ServiceAccountName: a2a.SessionSAName(session.Name),
+			Engine:             agentEngine[hostKey],
+			Agent:              session.Spec.AgentRef.Name,
+			DisplayName:        session.Spec.DisplayName,
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
 			entries = append(entries, entry)
@@ -494,6 +423,13 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 	for i := range jobList.Items {
 		job := &jobList.Items[i]
 		if job.Spec.AgentRef == nil {
+			continue
+		}
+		// Only running jobs are reachable peers; finished/deleting jobs are
+		// excluded from the directory.
+		if job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted ||
+			job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed ||
+			!job.DeletionTimestamp.IsZero() {
 			continue
 		}
 		hostKey := job.Namespace + "/" + job.Spec.AgentRef.Name
@@ -506,10 +442,13 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 			Namespace:          job.Namespace,
 			URL:                agentURL[hostKey],
 			Kind:               "job",
-			Role:               agentRole[hostKey],
+			Hosts:              agentHosts[hostKey],
 			State:              strings.ToLower(string(job.Status.Phase)),
 			Team:               team,
-			ServiceAccountName: "kubeadp-job-" + job.Name,
+			ServiceAccountName: a2a.JobSAName(job.Name),
+			Engine:             agentEngine[hostKey],
+			Agent:              job.Spec.AgentRef.Name,
+			DisplayName:        job.Spec.DisplayName,
 		}
 		if h.matches(entry, roleFilter, kindFilter, stateFilter, namespaceFilter) {
 			entries = append(entries, entry)
@@ -528,8 +467,23 @@ func (h *A2ADirectoryHandler) buildIndex(ctx context.Context, r *http.Request, s
 
 // matches applies the optional role/kind/state/namespace query filters.
 func (h *A2ADirectoryHandler) matches(entry types.DirectoryEntry, roleFilter, kindFilter, stateFilter, namespaceFilter string) bool {
-	if roleFilter != "" && !strings.EqualFold(roleFilter, entry.Role) {
-		return false
+	if roleFilter != "" {
+		want := strings.ToLower(roleFilter)
+		if want == "worker" {
+			want = "jobs"
+		} else if want == "orchestrator" {
+			want = "sessions"
+		}
+		matched := false
+		for _, h := range entry.Hosts {
+			if strings.EqualFold(h, want) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
 	}
 	if kindFilter != "" && !strings.EqualFold(kindFilter, entry.Kind) {
 		return false
@@ -567,8 +521,9 @@ func (h *A2ADirectoryHandler) serverURL(namespace, name, serviceName string, por
 // watch streams the directory snapshot as Server-Sent Events. It sends the
 // current snapshot as the FIRST event (never an empty placeholder), then a new
 // snapshot whenever the directory changes and a heartbeat comment at least
-// once per interval, until the request context is done.
-func (h *A2ADirectoryHandler) watch(ctx context.Context, w http.ResponseWriter, r *http.Request, scope *directoryScope) {
+// once per interval, until the request context is done or the presenting
+// token's expiry (deadline, zero when the token carries no exp claim) passes.
+func (h *A2ADirectoryHandler) watch(ctx context.Context, w http.ResponseWriter, r *http.Request, scope *directoryScope, deadline time.Time) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "Streaming unsupported", "response writer does not support flushing")
@@ -592,9 +547,23 @@ func (h *A2ADirectoryHandler) watch(ctx context.Context, w http.ResponseWriter, 
 	ticker := time.NewTicker(directoryWatchInterval)
 	defer ticker.Stop()
 
+	// A stream must not outlive the token that opened it. When the presenting
+	// token carries an exp claim the stream ends as that moment passes, so the
+	// client reconnects with a fresh token. deadlineCh is nil (never fires)
+	// when the token has no expiry.
+	var deadlineCh <-chan time.Time
+	if !deadline.IsZero() {
+		deadlineTimer := time.NewTimer(time.Until(deadline))
+		defer deadlineTimer.Stop()
+		deadlineCh = deadlineTimer.C
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-deadlineCh:
+			writeSSEComment(w, flusher, "token expired")
 			return
 		case <-ticker.C:
 			raw := h.sendSnapshot(ctx, w, flusher, r, scope)

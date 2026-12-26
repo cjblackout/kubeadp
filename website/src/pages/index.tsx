@@ -30,15 +30,16 @@ kind: Job
 metadata:
   name: update-dependencies
 spec:
-  templateRef:
-    name: ci-runner
+  agentRef:
+    name: dev-agent
   description: |
     Update all dependencies to latest versions.
     Run tests and create a pull request.`;
 
-const helmInstallCmd = `helm repo add kubeadp https://cjblackout.github.io/kubeadp
-helm install kubeadp kubeadp/kubeadp \\
-  --namespace kubeadp-system --create-namespace`;
+const helmInstallCmd = `kubectl create namespace kubeadp-system
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \\
+  --namespace kubeadp-system \\
+  --set server.enabled=true`;
 
 // Hook to fetch GitHub star count
 function useGitHubStars(): number | null {
@@ -69,7 +70,7 @@ function AlphaBanner(): ReactNode {
   return (
     <div className={styles.alphaBanner}>
       <div className="container">
-        This project is in <strong>early alpha</strong> (v0.1.x). Not recommended for production use. API may change without backward compatibility.
+        This project is pre-1.0. Its API (v1alpha1) may change without backward compatibility; current releases are 2026.12.x.
       </div>
     </div>
   );
@@ -118,32 +119,7 @@ function HeroSection(): ReactNode {
   );
 }
 
-// Section 3: Demo Video
-function DemoSection(): ReactNode {
-  return (
-    <section id="demo" className={styles.section}>
-      <div className="container">
-        <div className={styles.sectionHeader}>
-          <Heading as="h2">Demo</Heading>
-          <p className={styles.sectionSubtitle}>
-            See kubeadp in action.
-          </p>
-        </div>
-        <div className={styles.demoVideoContainer}>
-          <iframe
-            className={styles.demoVideo}
-            src="https://www.youtube.com/embed/H_m8PMFQppc"
-            title="kubeadp Demo"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowFullScreen
-          />
-        </div>
-      </div>
-    </section>
-  );
-}
-
-// Section 4: Features
+// Section 3: Features
 type FeatureItem = {
   title: string;
   icon: string;
@@ -236,7 +212,7 @@ function FeaturesSection(): ReactNode {
   );
 }
 
-// Section 5: How It Works (refactored QuickExample)
+// Section 4: How It Works (refactored QuickExample)
 function HowItWorksSection(): ReactNode {
   return (
     <section id="how-it-works" className={styles.section}>
@@ -274,7 +250,7 @@ function HowItWorksSection(): ReactNode {
             <div className={styles.stepContent}>
               <Heading as="h3">Submit a Job</Heading>
               <p>
-                Run stable, repeatable AI jobs in ephemeral Pods. Perfect for
+                Run stable, repeatable AI jobs on your Agents. Perfect for
                 CI/CD pipelines, batch operations, and automated workflows.
               </p>
               <ul className={styles.stepList}>
@@ -296,7 +272,7 @@ function HowItWorksSection(): ReactNode {
   );
 }
 
-// Section 6: Architecture
+// Section 5: Architecture
 function ArchitectureSection(): ReactNode {
   return (
     <section id="architecture" className={clsx(styles.section, styles.sectionAlt)}>
@@ -356,8 +332,8 @@ function ArchitectureSection(): ReactNode {
             <span>Controller, init containers, and utilities all in one image</span>
           </div>
           <div className={styles.archDetail}>
-            <strong>Two-container pattern</strong>
-            <span>Init container copies OpenCode binary, worker container runs the agent</span>
+            <strong>Two-role pattern</strong>
+            <span>The kubeadp-agent image bundles each engine; the container runs the worker or the orchestrator</span>
           </div>
         </div>
       </div>
@@ -365,7 +341,7 @@ function ArchitectureSection(): ReactNode {
   );
 }
 
-// Section 7: FAQ
+// Section 6: FAQ
 type FaqItem = {
   question: string;
   answer: ReactNode;
@@ -388,12 +364,12 @@ const faqItems: FaqItem[] = [
   {
     question: 'Do I need to pay?',
     answer:
-      'kubeadp itself is free and open-source (Apache 2.0). You pay for your own infrastructure (Kubernetes cluster) and any AI model API keys you choose to use.',
+      'kubeadp itself is free and open-source (MIT). You pay for your own infrastructure (Kubernetes cluster) and any AI model API keys you choose to use.',
   },
   {
     question: 'Can I use it in production?',
     answer:
-      'kubeadp is currently in early alpha (v0.1.x). The API may change without backward compatibility. We recommend using it for development, testing, and evaluation while we work toward a stable release.',
+      'kubeadp is pre-1.0 and its API (v1alpha1) may change without backward compatibility. We recommend using it for development, testing, and evaluation while we work toward a stable release.',
   },
 ];
 
@@ -440,7 +416,7 @@ function FaqSection(): ReactNode {
   );
 }
 
-// Section 8: CTA
+// Section 7: CTA
 function CtaSection(): ReactNode {
   return (
     <section className={clsx(styles.section, styles.ctaSection)}>
@@ -478,7 +454,6 @@ export default function Home(): ReactNode {
       <AlphaBanner />
       <HeroSection />
       <main>
-        <DemoSection />
         <FeaturesSection />
         <HowItWorksSection />
         <ArchitectureSection />

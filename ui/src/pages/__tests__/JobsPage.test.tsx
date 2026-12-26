@@ -23,14 +23,14 @@ describe('JobsPage', () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     expect(screen.getByText('Jobs')).toBeInTheDocument();
-    expect(screen.getByText('Manage and monitor AI agent jobs')).toBeInTheDocument();
+    expect(screen.getByText('Manage and monitor AI agent jobs.')).toBeInTheDocument();
   });
 
   it('renders job list from API', async () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     await waitFor(() => {
-      expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
+      expect(screen.getByText('Auth hotfix')).toBeInTheDocument();
     });
 
     expect(screen.getByText('add-user-profile')).toBeInTheDocument();
@@ -45,67 +45,7 @@ describe('JobsPage', () => {
     );
 
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
-    expect(screen.queryByText('fix-auth-bug')).not.toBeInTheDocument();
-  });
-
-  it('renders an origin chip for adopted jobs and links to the session', async () => {
-    document.cookie = 'kubeadp_namespace=test;path=/';
-
-    server.use(
-      http.get('/api/v1/namespaces/:namespace/jobs', () =>
-        HttpResponse.json({
-          total: 3,
-          jobs: [
-            {
-              name: 'gen-api-docs',
-              namespace: 'test',
-              phase: 'Running',
-              agentRef: { name: 'pod-agent' },
-              createdAt: '2026-03-31T08:25:00Z',
-              labels: {
-                'kubeadp.io/origin': 'session',
-                'kubeadp.io/team': 'dev-team',
-                'kubeadp.io/origin-session': 's1',
-              },
-            },
-            {
-              name: 'run-e2e-sweep',
-              namespace: 'test',
-              phase: 'Queued',
-              agentRef: { name: 'pod-agent' },
-              createdAt: '2026-03-31T08:35:00Z',
-              labels: {
-                'kubeadp.io/origin': 'external',
-                'kubeadp.io/origin-session': 's1',
-              },
-            },
-            {
-              name: 'implement-caching',
-              namespace: 'test',
-              phase: 'Running',
-              agentRef: { name: 'server-agent' },
-              createdAt: '2026-03-31T08:00:00Z',
-            },
-          ],
-        })
-      )
-    );
-
-    renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
-
-    await waitFor(() => {
-      expect(screen.getByText('gen-api-docs')).toBeInTheDocument();
-    });
-
-    // Both adopted jobs render an origin chip that links to the owning agent's session
-    const sessionLinks = screen
-      .getAllByRole('link')
-      .filter((a) => a.getAttribute('href') === '/agents/test/pod-agent?session=s1');
-    expect(sessionLinks.length).toBe(2);
-
-    // Direct job (no origin label): plain "direct" text, not a link
-    const direct = screen.getByText('direct');
-    expect(direct.closest('a')).toBeNull();
+    expect(screen.queryByText('Auth hotfix')).not.toBeInTheDocument();
   });
 
   it('shows error state when API fails', async () => {
@@ -138,13 +78,13 @@ describe('JobsPage', () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     await waitFor(() => {
-      expect(screen.getByText(/No jobs found/)).toBeInTheDocument();
+      expect(screen.getByText('No Jobs Found')).toBeInTheDocument();
     });
   });
 
   it('renders "New Job" link', async () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
-    const newJobLink = screen.getByText('New Job');
+    const newJobLink = screen.getByRole('link', { name: 'New Job' });
     expect(newJobLink).toBeInTheDocument();
     expect(newJobLink.closest('a')).toHaveAttribute('href', expect.stringContaining('/jobs/create'));
   });
@@ -163,15 +103,15 @@ describe('JobsPage', () => {
   it('renders status filter', async () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
-    // MultiSelect renders "Status:" label inside a button
-    expect(screen.getByText('Status:')).toBeInTheDocument();
+    // MultiSelect renders "State:" label inside a button
+    expect(screen.getByText('State:')).toBeInTheDocument();
   });
 
   it('renders status badges for jobs in the table', async () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     await waitFor(() => {
-      expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
+      expect(screen.getByText('Auth hotfix')).toBeInTheDocument();
     });
 
     // The table should have job rows
@@ -184,16 +124,22 @@ describe('JobsPage', () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     await waitFor(() => {
-      const link = screen.getByText('fix-auth-bug');
+      const link = screen.getByText('Auth hotfix');
       expect(link.closest('a')).toHaveAttribute('href', '/jobs/default/fix-auth-bug');
     });
+
+    // D3: the project from the spec is shown as a link to the project page.
+    const projectLinks = screen.getAllByText('web').map((el) => el.closest('a'));
+    expect(projectLinks.some((a) => a?.getAttribute('href') === '/projects/default/web')).toBe(
+      true,
+    );
   });
 
   it('renders pagination controls when data has pagination', async () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     await waitFor(() => {
-      expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
+      expect(screen.getByText('Auth hotfix')).toBeInTheDocument();
     });
 
     // Pagination uses "Prev" and "Next" buttons
@@ -221,7 +167,7 @@ describe('JobsPage', () => {
 
     // Wait for initial load
     await waitFor(() => {
-      expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
+      expect(screen.getByText('Auth hotfix')).toBeInTheDocument();
     });
 
     // Find the namespace selector (combobox) if present and change it

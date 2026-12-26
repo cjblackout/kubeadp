@@ -1,8 +1,8 @@
 # Copyright Contributors to the kubeadp project
 SHELL := /bin/bash
 
-# Agent to build (devbox, echo, etc.)
-AGENT ?= devbox
+# Agent to build (echo, etc.)
+AGENT ?= echo
 
 # No-cache option for fresh builds (usage: make NO_CACHE=1 build)
 # This is useful when agent Dockerfiles use dynamic installation methods
@@ -14,7 +14,7 @@ NO_CACHE_FLAG := $(if $(NO_CACHE),--no-cache,)
 # OpenCode version for the kubeadp-agent image's bundled opencode engine
 # (docker/kubeadp-agent/Dockerfile's opencode-downloader stage; single source
 # of truth -- build-kubeadp-agent.yml reads it to pass the build arg).
-OPENCODE_VERSION ?= 2.5.1
+OPENCODE_VERSION ?= 2.6.7
 
 # Image URL configuration
 IMG_REGISTRY ?= ghcr.io
@@ -56,7 +56,7 @@ base-buildx: ## Build and push base image for multiple architectures
 ##@ Agent Images
 
 .PHONY: build
-build: ## Build agent docker image (AGENT=devbox|echo|...)
+build: ## Build agent docker image (AGENT=echo|...)
 	@if [ ! -d "$(AGENT)" ]; then \
 		echo "Error: Agent '$(AGENT)' not found. Available agents:"; \
 		ls -d */ 2>/dev/null | sed 's/\///g' | grep -v '^base$$'; \
@@ -100,7 +100,9 @@ build-all: ## Build base (if exists) and all agent images
 	@for agent in $$(ls -d */ 2>/dev/null | sed 's/\///g' | grep -v '^base$$'); do \
 		echo "Building agent: $$agent"; \
 		$(MAKE) AGENT=$$agent NO_CACHE=$(NO_CACHE) build; \
-	done.PHONY: push-all
+	done
+
+.PHONY: push-all
 push-all: base-push ## Push base and all agent images
 	@for agent in $$(ls -d */ 2>/dev/null | sed 's/\///g' | grep -v '^base$$'); do \
 		echo "Pushing agent: $$agent"; \
@@ -132,7 +134,7 @@ help: ## Display this help
 	@echo ""
 	@echo "Examples:"
 	@echo "  make base-build                              # Build the universal base image"
-	@echo "  make build                                   # Build devbox (default) using base"
+	@echo "  make build                                   # Build echo (default) using base"
 	@echo "  make AGENT=echo build                        # Build the echo agent"
 	@echo "  make NO_CACHE=1 build                        # Build without cache (fetch latest)"
 	@echo "  make NO_CACHE=1 build-all                    # Rebuild all agents without cache"

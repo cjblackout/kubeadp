@@ -1,4 +1,4 @@
-import { AUTH_REQUIRED_EVENT } from '../auth';
+import { AUTH_REQUIRED_EVENT, providerDown, refreshToken } from '../auth';
 // API Client for kubeadp
 
 const API_BASE = '/api/v1';
@@ -67,6 +67,20 @@ export interface JobActionRequest {
   exclude?: string[];
   files?: string[];
   model?: string;
+  compact?: boolean;
+}
+
+export interface CompactionInput {
+  auto?: boolean;
+  thresholdTokens?: number;
+  keepTokens?: number;
+  model?: string;
+  instructions?: string;
+  beforeRetry?: boolean;
+}
+
+export interface JobCompactionInput {
+  beforeRetry?: boolean;
 }
 
 export interface WorkerJobStatus {
@@ -93,7 +107,9 @@ export interface WorkerJobStatus {
     pidStartTimeMatch?: boolean;
     lastActivityAt?: string;
     childCount?: number;
-    busyChild?: boolean;
+    hasBusyChild?: boolean;
+    /** The conversation is compacted before a retry starts. */
+    compacting?: boolean;
   };
 }
 
@@ -111,27 +127,42 @@ export interface JobStallStatus {
 
 export interface Job {
   hindsightBank?: string;
-  hindsightBankSource?: string;
+  hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   name: string;
   namespace: string;
   phase: string;
+  displayName?: string;
   description?: string;
   agentRef?: AgentReference;
-  templateRef?: AgentReference;
+  project?: string;
+  repository?: string;
+  model?: string;
   timeout?: string;
-  podName?: string;
   session?: SessionInfo;
   jobId?: string;
   worker?: WorkerJobStatus;
   stall?: JobStallStatus;
   actionRequests?: JobActionRequest[];
   actions?: JobAction[];
+  trackerTask?: string;
+  trackerUrl?: string;
   startTime?: string;
   completionTime?: string;
   duration?: string;
   createdAt: string;
+  /** When the next quota re-check of a held job is due. */
+  quotaNextCheck?: string;
   conditions?: Condition[];
   labels?: Record<string, string>;
+  resourceVersion?: string;
+  generation?: number;
+  /** The stored spec; present when a single agent was read. */
+  spec?: AgentSpecInput;
+  access?: AccessSpec;
+  accessStatus?: AccessStatus;
+  podSpec?: AgentPodSpec;
+  /** Resolved run settings and their origins (status.effective). */
+  effective?: RunEffectiveSettings;
 }
 
 export interface Pagination {
@@ -156,17 +187,26 @@ export interface FilterParams {
 }
 
 export interface ListJobsParams extends FilterParams {
-  phase?: string;
+  /** Pending, Queued, Running, Completed, Failed or Killed; comma separated. */
+  state?: string;
+}
+
+/** A seed patch source; exactly one of text or configMapKeyRef is set. */
+export interface JobFromPatchInput {
+  text?: string;
+  configMapKeyRef?: { name: string; key?: string; optional?: boolean };
 }
 
 export interface CreateJobRequest {
-  attach?: { jobId: string };
+  annotations?: Record<string, string>;
   name?: string;
+  /** Human readable name; when name is empty the server derives the object name from it. */
+  displayName?: string;
   description?: string;
   agentRef?: AgentReference;
-  templateRef?: { name: string };
   timeout?: string;
   project?: string;
+  repository?: string;
   gitRef?: string;
   model?: string;
   effort?: string;
@@ -175,18 +215,40 @@ export interface CreateJobRequest {
   plan?: boolean;
   printTimeout?: string;
   proxy?: string;
-  hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
-  fromPatch?: string;
+  hindsight?: { enabled?: boolean; query?: string; turnSync?: boolean };
+  fromPatch?: JobFromPatchInput;
+  fromWorktree?: string;
+  maxRuntime?: string;
+  stallPolicy?: WorkerStallPolicyInput;
+  compaction?: JobCompactionInput;
+  contexts?: ContextItem[];
+  access?: AccessSpec;
+  grants?: RunGrantsInput;
+  skills?: AssemblySkillInput[];
+  mcpServers?: MCPServerInput[];
+  instructions?: ConfigMapKeySelectorInput;
+  credentials?: CredentialSpec[];
 }
 
 export interface CreateVolumePersistence {
+  deletionPolicy?: DeletionPolicy;
   storageClassName?: string;
   size?: string;
 }
 
+export type DeletionPolicy = 'Delete' | 'Retain';
+
 export interface CreatePersistenceConfig {
+  /** @deprecated Use sessions.deletionPolicy and workspace.deletionPolicy. */
+  deletionPolicy?: DeletionPolicy;
   sessions?: CreateVolumePersistence;
   workspace?: CreateVolumePersistence;
+}
+
+export interface StorageClassInfo {
+  name: string;
+  provisioner: string;
+  default: boolean;
 }
 
 export interface AssemblySkillInput {
@@ -196,29 +258,22 @@ export interface AssemblySkillInput {
     ref?: string;
     path?: string;
     names?: string[];
+    depth?: number;
+    recurseSubmodules?: boolean;
+    secretRef?: { name: string };
   };
 }
 
 export interface AssemblyPluginInput {
   name: string;
   target?: string;
+  options?: Record<string, unknown>;
 }
 
-export interface CreateAgentTemplateRequest {
-  role?: AgentRole;
-  name: string;
-  teamRef?: { name: string };
-  engine?: 'opencode' | 'antigravity' | 'claude-code';
-  worker?: WorkerConfigInput;
-  kubeadpImage?: string;
-  executorImage?: string;
-  command?: string[];
-  workspaceDir?: string;
-  serviceAccountName?: string;
-  maxConcurrentJobs?: number;
-  skills?: AssemblySkillInput[];
-  plugins?: AssemblyPluginInput[];
-}
+import type { AgentPodSpec } from '../components/pod/types';
+import type { OpenAPISchemaNode } from '../components/pod/schemaValidator';
+
+export type { AgentPodSpec };
 
 export interface WorkerCapacityStatus {
   maxParallel?: number;
@@ -228,6 +283,19 @@ export interface WorkerCapacityStatus {
 export interface WorkerDiskStatus {
   totalBytes?: number;
   freeBytes?: number;
+}
+
+export interface WorkerVolumeStorage {
+  usedBytes?: number;
+  requestedBytes?: number;
+}
+
+export interface WorkerStorageStatus {
+  measuredAt?: string;
+  sessions?: WorkerVolumeStorage;
+  workspace?: WorkerVolumeStorage;
+  engines?: Record<string, number>;
+  totalBytes?: number;
 }
 
 export interface WorkerEngineAuthState {
@@ -261,79 +329,245 @@ export interface WorkerProjectStatus {
   jobs?: number;
 }
 
-export interface WorkerRemoteControlStatus {
-  enabled?: boolean;
-  state?: string;
-}
-
 export interface WorkerStatus {
   version?: string;
   ready?: boolean;
   lastSyncTime?: string;
+  oomKillCount?: number;
+  lastOOMKillAt?: string;
   capacity?: WorkerCapacityStatus;
   disk?: WorkerDiskStatus;
+  storage?: WorkerStorageStatus;
   auth?: WorkerAuthStatus;
   capabilities?: WorkerCapability[];
   models?: string[];
   quota?: WorkerQuotaStatus[];
   projects?: WorkerProjectStatus[];
-  remoteControl?: WorkerRemoteControlStatus;
 }
 
 export interface WorkerConfigInput {
-  maxParallel?: number;
   gcMaxAgeDays?: number;
   stallMinutes?: number;
   launchTimeoutSecs?: number;
   shutdownGraceSecs?: number;
-  defaultModel?: string;
   defaultEffort?: string;
-  defaultBaseBranch?: string;
-  defaultEngine?: 'opencode' | 'antigravity' | 'claude-code';
   maxRuntime?: string;
-  jobsDirName?: string;
-  reposRoot?: string;
+  stallPolicy?: WorkerStallPolicyInput;
+  proxy?: WorkerProxyConfigInput;
+  hindsight?: WorkerHindsightConfigInput;
+  a2a?: WorkerA2AInput;
   sandbox?: {
     roPaths?: string[];
     envAllow?: string[];
   };
 }
 
-export interface CreateAgentRequest {
-  webTerminal?: { enabled: boolean; port?: number };
+export interface WorkerStallPolicyInput {
+  enabled?: boolean;
+  threshold?: string;
+  maxRetries?: number;
+  backoff?: string;
+  backoffMax?: string;
+}
+
+/** One of a literal value or a reference to a secret key. */
+export interface ValueOrSecretRefInput {
+  value?: string;
+  secretKeyRef?: { name?: string; key?: string; optional?: boolean };
+}
+
+export interface WorkerProxyConfigInput {
+  http?: ValueOrSecretRefInput;
+  https?: ValueOrSecretRefInput;
+  noProxy?: ValueOrSecretRefInput;
+}
+
+export interface WorkerHindsightConfigInput {
+  enabled?: boolean;
+  bank?: string;
+  tag?: string;
+  url?: string;
+  profile?: string;
+  autoRecall?: boolean;
+  autoRetain?: boolean;
+  turnSync?: boolean;
+  apiKeySecretRef?: { name?: string; key?: string; optional?: boolean };
+}
+
+export interface WorkerA2AInput {
+  enabled?: boolean;
+  interruptMinSecs?: number;
+  liveStdin?: boolean;
+  liveIdleSecs?: number;
+  mcpEnabled?: boolean;
+  ackSecs?: number;
+  forceSecs?: number;
+  echo?: boolean;
+  inboxTtlSecs?: number;
+}
+
+/** References a ConfigMap key (name/key/optional). */
+export interface ConfigMapKeySelectorInput {
+  name?: string;
+  key?: string;
+  optional?: boolean;
+}
+
+/** Paths and environment variables a run is granted inside its sandbox. */
+export interface RunGrantsInput {
+  roPaths?: string[];
+  rwPaths?: string[];
+  env?: string[];
+}
+
+export type RunSettingOrigin = 'job' | 'session' | 'project' | 'agent' | 'config';
+
+export interface RunSettingEntry {
   name: string;
-  role?: AgentRole;
+  origin: RunSettingOrigin;
+}
+
+export interface RunEffectiveSettings {
+  grantsOrigin?: RunSettingOrigin;
+  grants?: RunGrantsInput;
+  credentials?: RunSettingEntry[];
+  contexts?: RunSettingEntry[];
+  skills?: RunSettingEntry[];
+  mcpServers?: RunSettingEntry[];
+  instructionsOrigins?: RunSettingOrigin[];
+}
+
+/** References a ConfigMap by name only. */
+export interface ConfigMapReferenceInput {
+  name?: string;
+}
+
+export interface CredentialSpec {
+  name: string;
+  secretRef: { name: string; key?: string };
+  mountPath?: string;
+  env?: string;
+  fileMode?: number;
+}
+
+export interface CABundleSpec {
+  configMapRef?: { name: string; key?: string };
+  secretRef?: { name: string; key?: string };
+}
+
+export interface EngineTermsSpec {
+  dataSharing?: boolean;
+}
+
+/** The spec of an Agent as Kubernetes stores it (the fields the console edits). */
+export interface AgentSpecInput {
+  hosts?: AgentHost[];
   profile?: string;
   engine?: 'opencode' | 'antigravity' | 'claude-code';
-  worker?: WorkerConfigInput;
-  orchestrator?: OrchestratorConfig;
-  templateRef?: AgentReference;
+  engineTerms?: EngineTermsSpec;
+  kubeadpImage?: string;
+  command?: string[];
+  templateRef?: { name: string; omit?: string[] };
   teamRef?: { name: string };
   projects?: Array<{ name: string }>;
   workspaceDir?: string;
-  serviceAccountName?: string;
-  // P1: Common configuration
   maxConcurrentJobs?: number;
   suspend?: boolean;
   standby?: StandbyInfo;
+  updatePolicy?: UpdatePolicyInfo;
   persistence?: CreatePersistenceConfig;
-  quota?: QuotaInfo;
-  // P2: Advanced
+  quota?: QuotaInfo & { provider?: Record<string, unknown> };
+  compaction?: CompactionInput;
+  worker?: WorkerConfigInput;
+  sessions?: OrchestratorConfig;
+  orchestrator?: OrchestratorConfig;
   port?: number;
   extraPorts?: { name: string; port: number; protocol?: string }[];
   proxy?: ProxyConfigInfo;
-  caBundle?: string;
-  imagePullSecrets?: string[];
-  credentials?: CredentialInfo[];
-  contexts?: ContextItem[];
+  caBundle?: CABundleSpec;
+  imagePullSecrets?: { name: string }[];
+  credentials?: CredentialSpec[];
   config?: Record<string, unknown>;
-  // Assembly: assets selected from a Registry catalog
-  skills?: AssemblySkillInput[];
+  configRef?: {
+    configMapRef?: { name?: string; key?: string };
+    secretRef?: { name?: string; key?: string };
+  };
+  instructions?: {
+    global?: ConfigMapKeySelectorInput;
+  };
+  share?: {
+    enabled?: boolean;
+    expiresAt?: string;
+    allowedIPs?: string[];
+  };
   plugins?: AssemblyPluginInput[];
+  podSpec?: AgentPodSpec;
+}
+
+export interface MCPServerInput {
+  name: string;
+  package: string;
+  args?: string[];
+  env?: Record<string, string>;
+}
+
+export type AgentTemplateSpecInput = Omit<
+  AgentSpecInput,
+  'templateRef' | 'profile' | 'port' | 'suspend' | 'standby' | 'projects' | 'access'
+> & { projectRef?: { name: string } };
+
+/** A JSON merge patch of a spec; null removes a field. */
+export interface SpecPatch {
+  generation?: number;
+  spec: Record<string, unknown>;
 }
 
 export interface StandbyInfo {
   idleTimeout: string;
+}
+
+export interface UpdatePolicyInfo {
+  maxWait?: string;
+}
+
+export interface ContextSyncConfig {
+  enabled: boolean;
+  interval?: string;
+  policy?: string;
+}
+
+export interface ContextGitSource {
+  repository: string;
+  ref?: string;
+  path?: string;
+  depth?: number;
+  recurseSubmodules?: boolean;
+  secretRef?: { name: string };
+  sync?: ContextSyncConfig;
+}
+
+export interface ContextConfigMapSource {
+  name: string;
+  key?: string;
+  optional?: boolean;
+}
+
+export interface ContextUrlSource {
+  source: string;
+  headers?: Record<string, string>;
+  secretRef?: { name: string };
+  insecureSkipTLSVerify?: boolean;
+  timeout?: number;
+}
+
+export interface ContextSkillSource {
+  repository: string;
+  ref?: string;
+  path?: string;
+  names?: string[];
+  depth?: number;
+  recurseSubmodules?: boolean;
+  secretRef?: { name: string };
 }
 
 export interface ContextItem {
@@ -341,7 +575,75 @@ export interface ContextItem {
   description?: string;
   type: string;
   mountPath?: string;
+  fileMode?: number;
+  text?: string;
+  configMap?: ContextConfigMapSource;
+  git?: ContextGitSource;
+  runtime?: Record<string, never>;
+  url?: ContextUrlSource;
+  skill?: ContextSkillSource;
+}
+
+// ContextInfo is the read-only view of a context as returned by the server. It
+// carries the source of each context exactly as configured, with no secret
+// value: a URL's embedded credentials are removed and only a header flag is
+// carried; a Git source names the credential Secret but never its value.
+export interface ContextGitInfo {
+  repository: string;
+  ref?: string;
+  path?: string;
+  secretName?: string;
   sync?: GitSyncConfig;
+}
+
+export interface ContextConfigMapInfo {
+  name: string;
+  key?: string;
+  optional?: boolean;
+}
+
+export interface ContextUrlInfo {
+  source: string;
+  secretName?: string;
+  hasHeaders?: boolean;
+  hasCredentials?: boolean;
+}
+
+export interface ContextInfo {
+  /** Stable id of this context within its list, used to load its content. */
+  id?: string;
+  name?: string;
+  description?: string;
+  type: string;
+  mountPath?: string;
+  fileMode?: number;
+  text?: string;
+  configMap?: ContextConfigMapInfo;
+  git?: ContextGitInfo;
+  runtime?: Record<string, never>;
+  url?: ContextUrlInfo;
+  skill?: ContextGitInfo;
+  origin?: string;
+}
+
+export interface ContextFile {
+  name: string;
+  content: string;
+  /** True when the file is binary; content is empty and size holds its length. */
+  binary?: boolean;
+  size?: number;
+}
+
+export interface ContextContentResponse {
+  name?: string;
+  type: string;
+  content?: string;
+  files?: ContextFile[];
+  source?: string;
+  truncated?: boolean;
+  /** True when a single-file context is binary; content is empty and size holds its length. */
+  binary?: boolean;
+  size?: number;
 }
 
 export interface GitSyncConfig {
@@ -400,6 +702,7 @@ export interface PluginInfo {
 export interface ShareStatusInfo {
   enabled: boolean;
   active: boolean;
+  readOnly?: boolean;
   secretName?: string;
   url?: string;
   expiresAt?: string;
@@ -409,6 +712,7 @@ export interface ShareStatusInfo {
 export interface ShareTokenResponse {
   enabled: boolean;
   active: boolean;
+  readOnly?: boolean;
   token?: string;
   path?: string;
   expiresAt?: string;
@@ -417,6 +721,7 @@ export interface ShareTokenResponse {
 
 export interface UpdateShareRequest {
   enabled: boolean;
+  readOnly?: boolean;
   expiresIn?: string;
   allowedIPs?: string[];
 }
@@ -499,6 +804,8 @@ export interface QuotaWindow {
   remaining_percent: number;
   resets_at: string;
   provider_status: QuotaProviderStatus;
+  /** Set by the worker/operator when the window's reset time has already passed. */
+  stale?: boolean;
 }
 
 export interface QuotaSnapshot {
@@ -510,6 +817,8 @@ export interface QuotaSnapshot {
   fetched_at: string;
   note?: string;
   windows: QuotaWindow[];
+  /** Set by the worker/operator when the snapshot is expired (age or a passed window reset). */
+  stale?: boolean;
 }
 
 export interface QuotaDecision {
@@ -678,10 +987,6 @@ export function normalizeAuthStart(res: AuthStartResponse): AuthStartResponse {
   return res;
 }
 
-export interface RemoteControlStatusResponse {
-  enabled: boolean;
-}
-
 export interface GCRequest {
   dry_run?: boolean;
 }
@@ -691,7 +996,26 @@ export interface GCResult {
   freed_bytes?: number;
 }
 
-export type AgentRole = 'worker' | 'orchestrator';
+export type AgentHost = 'jobs' | 'sessions';
+export const ALL_AGENT_HOSTS: AgentHost[] = ['jobs', 'sessions'];
+
+export function agentHostsJobs(a?: { hosts?: AgentHost[] } | null): boolean {
+  if (!a || !a.hosts || a.hosts.length === 0) return true;
+  return a.hosts.includes('jobs');
+}
+
+export function agentHostsSessions(a?: { hosts?: AgentHost[] } | null): boolean {
+  if (!a || !a.hosts || a.hosts.length === 0) return true;
+  return a.hosts.includes('sessions');
+}
+
+export function formatHosts(hosts?: AgentHost[]): string {
+  const eff = !hosts || hosts.length === 0 ? ALL_AGENT_HOSTS : hosts;
+  const parts: string[] = [];
+  if (eff.includes('jobs')) parts.push('Jobs');
+  if (eff.includes('sessions')) parts.push('Sessions');
+  return parts.join(', ');
+}
 
 export interface OrchestratorA2AConfig {
   enabled?: boolean;
@@ -699,9 +1023,18 @@ export interface OrchestratorA2AConfig {
   labels?: Record<string, string>;
 }
 
-export interface OrchestratorWebTerminalConfig {
-  enabled?: boolean;
-  port?: number;
+/** Orchestrator supervisor tuning. */
+export interface OrchestratorSupervisorConfig {
+  heartbeatIntervalSecs?: number;
+  staleHeartbeatSecs?: number;
+  shutdownGraceSecs?: number;
+  defaultSandbox?: boolean;
+  claudeSessionArgs?: string;
+}
+
+/** Instructions injected into orchestrator sessions. */
+export interface OrchestratorInstructionsConfig {
+  global?: ConfigMapKeySelectorInput;
 }
 
 export interface OrchestratorRepoSyncConfig {
@@ -721,10 +1054,11 @@ export interface OrchestratorPreviewConfig {
 
 export interface OrchestratorConfig {
   a2a?: OrchestratorA2AConfig;
-  webTerminal?: OrchestratorWebTerminalConfig;
   preview?: OrchestratorPreviewConfig;
   repoSync?: OrchestratorRepoSyncConfig;
   persistence?: OrchestratorPersistenceConfig;
+  supervisor?: OrchestratorSupervisorConfig;
+  instructions?: OrchestratorInstructionsConfig;
 }
 
 export interface OrchestratorStatus {
@@ -735,15 +1069,12 @@ export interface OrchestratorStatus {
 }
 
 export interface Agent {
-  hindsightBank?: string;
-  hindsightBankSource?: string;
-  webTerminal?: { enabled: boolean; port?: number };
+  hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   name: string;
   namespace: string;
-  role?: AgentRole;
+  hosts?: AgentHost[];
   teamRef?: { name: string };
   peerGroup?: string;
-  executorImage?: string;
   kubeadpImage?: string;
   port?: number;
   extraPorts?: { name: string; port: number; protocol?: string }[];
@@ -755,65 +1086,76 @@ export interface Agent {
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   engineSource?: 'spec' | 'default';
   worker?: WorkerConfigInput;
+  sessions?: OrchestratorConfig;
   orchestrator?: OrchestratorConfig;
   orchestratorStatus?: OrchestratorStatus;
   templateRef?: AgentReference;
+  /** What the agent takes from its template and from the platform defaults. */
+  inherited?: Array<{ field: string; from: 'template' | 'platform' }>;
   projects?: Array<{ name: string }>;
   workspaceDir?: string;
-  serviceAccountName?: string;
-  contextsCount: number;
   credentialsCount: number;
-  skillsCount: number;
   pluginsCount: number;
   maxConcurrentJobs?: number;
+  runningJobs?: number;
+  sessionsCount?: number;
   quota?: QuotaInfo;
   quotaStatus?: AgentQuotaSummary;
+  compaction?: CompactionInput;
   credentials?: CredentialInfo[];
-  contexts?: ContextItem[];
-  skills?: SkillInfo[];
   plugins?: PluginInfo[];
   config?: Record<string, unknown>;
   createdAt: string;
   labels?: Record<string, string>;
   standby?: StandbyInfo;
-  share?: ShareStatusInfo;
+  updatePolicy?: UpdatePolicyInfo;
   conditions?: Condition[];
   serverStatus?: ServerStatusInfo;
   workerStatus?: WorkerStatus;
   persistence?: CreatePersistenceConfig;
+  resourceVersion?: string;
+  generation?: number;
+  podSpec?: AgentPodSpec;
+  /** The stored spec; present when a single agent was read. */
+  spec?: AgentSpecInput;
 }
 
 export interface AgentTemplate {
   name: string;
   namespace: string;
+  /** The team or project the template is for; without both it is for every agent. */
   teamRef?: { name: string };
-  role?: AgentRole;
+  projectRef?: { name: string };
+  hosts?: AgentHost[];
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   worker?: WorkerConfigInput;
+  sessions?: OrchestratorConfig;
   orchestrator?: OrchestratorConfig;
   kubeadpImage?: string;
-  executorImage?: string;
   command?: string[];
   workspaceDir?: string;
-  serviceAccountName?: string;
   maxConcurrentJobs?: number;
-  contextsCount: number;
   credentialsCount: number;
-  skillsCount: number;
   pluginsCount: number;
   credentials?: CredentialInfo[];
-  contexts?: ContextItem[];
-  skills?: SkillInfo[];
   plugins?: PluginInfo[];
   config?: Record<string, unknown>;
   createdAt: string;
   labels?: Record<string, string>;
   conditions?: Condition[];
   agentCount: number;
+  podSpec?: AgentPodSpec;
+  generation?: number;
+  /** The stored spec; present when a single template was read. */
+  spec?: AgentTemplateSpecInput;
+  updatePolicy?: UpdatePolicyInfo;
 }
 
 export interface AgentSessionSpec {
   agentRef?: string;
+  project?: string;
+  model?: string;
+  displayName?: string;
   repoURL?: string;
   repoRef?: string;
   sessionID?: string;
@@ -822,7 +1164,6 @@ export interface AgentSessionSpec {
   instructionsName?: string;
   instructionsKey?: string;
   sandbox?: boolean;
-  grantsServiceAccount?: boolean;
   grantsROPaths?: string[];
   grantsRWPaths?: string[];
   grantsEnv?: string[];
@@ -835,12 +1176,66 @@ export interface AgentSessionSpec {
   suspended?: boolean;
 }
 
+// The state of the session's remote control as reported in its status.
+// state is one of NotSupported (the engine cannot do it), Off, Pending,
+// On (name and url are filled) or Unavailable (message carries the reason).
+export interface AgentSessionRemoteControlStatus {
+  state: string;
+  name?: string;
+  url?: string;
+  message?: string;
+}
+
+/** The stored AgentSession spec (nested shape of the CRD). */
+export interface AgentSessionRawSpec {
+  agentRef?: { name: string };
+  project?: string;
+  model?: string;
+  acceptTerms?: boolean;
+  displayName?: string;
+  repo?: { url?: string; ref?: string; secretRef?: { name?: string } };
+  sessionId?: string;
+  remoteName?: string;
+  claudeArgs?: string[];
+  instructions?: { name?: string; key?: string; optional?: boolean };
+  sandbox?: boolean;
+  remoteControl?: boolean;
+  grants?: {
+    roPaths?: string[];
+    rwPaths?: string[];
+    env?: string[];
+    team?: boolean;
+  };
+  contexts?: ContextItem[];
+  skills?: AssemblySkillInput[];
+  mcpServers?: MCPServerInput[];
+  readinessPollSecs?: number;
+  hangTimeoutSecs?: number;
+  killGraceSecs?: number;
+  maxCrashes?: number;
+  crashWindowSecs?: number;
+  failedCooldownSecs?: number;
+  suspended?: boolean;
+  hindsight?: {
+    enabled?: boolean;
+    bank?: string;
+    tag?: string;
+    autoRetain?: boolean;
+    turnSync?: boolean;
+  };
+  access?: AccessSpec;
+  credentials?: CredentialSpec[];
+}
+
 export interface AgentSession {
+  share?: ShareStatusInfo;
   hindsightBank?: string;
-  hindsightBankSource?: string;
+  hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   name: string;
   namespace: string;
   agentName: string;
+  displayName?: string;
+  project?: string;
   engine?: string;
   phase: string;
   pid?: number;
@@ -851,11 +1246,22 @@ export interface AgentSession {
   lastHealthResult?: string;
   paused: boolean;
   controlled: boolean;
+  // Status of the session's remote control (absent for engines that
+  // cannot do it, e.g. OpenCode).
+  remoteControl?: AgentSessionRemoteControlStatus;
   engineReady?: boolean;
   createdAt: string;
   conditions?: Condition[];
   configHash?: string;
+  resourceVersion?: string;
+  generation?: number;
+  access?: AccessSpec;
+  accessStatus?: AccessStatus;
   spec?: AgentSessionSpec;
+  /** The stored spec (nested shape), for carrying along fields the form does not show. */
+  rawSpec?: AgentSessionRawSpec;
+  /** Resolved run settings and their origins (status.effective). */
+  effective?: RunEffectiveSettings;
 }
 
 export interface AgentSessionListResponse {
@@ -866,11 +1272,13 @@ export interface AgentSessionListResponse {
 
 export interface TeamJob {
   name: string;
+  displayName?: string;
   state: string;
 }
 
 export interface TeamSession {
   name: string;
+  displayName?: string;
   phase: string;
   engine?: string;
   restarts?: number;
@@ -879,7 +1287,7 @@ export interface TeamSession {
 
 export interface TeamMember {
   name: string;
-  role: AgentRole;
+  hosts: AgentHost[];
   engine?: 'opencode' | 'antigravity' | 'claude-code';
   engineSource?: 'spec' | 'default';
   ready: boolean;
@@ -891,51 +1299,16 @@ export interface TeamMember {
 export interface TeamJobCounts {
   running: number;
   queued: number;
-  adopted: number;
-}
-
-export interface TeamRateLimitSpec {
-  requestsPerMinute?: number;
-  burst?: number;
 }
 
 export interface TeamA2ASpec {
   enabled?: boolean;
-  maxMessageBytes?: number;
-  rateLimit?: TeamRateLimitSpec;
-}
-
-export interface TeamSandboxSpec {
-  roPaths?: string[];
-  envAllow?: string[];
-}
-
-export interface TeamQuotaWindowSpec {
-  minRemainingPercent?: number;
-  pacing?: boolean;
-  reservePercent?: number;
-}
-
-export interface TeamQuotaWindowsSpec {
-  fiveHour?: TeamQuotaWindowSpec;
-  weekly?: TeamQuotaWindowSpec;
-}
-
-export interface TeamDefaultsSpec {
-  templateRef?: { name: string };
-  projects?: string[];
-  engine?: string;
-  sandbox?: TeamSandboxSpec;
-  maxConcurrentJobs?: number;
-  quota?: TeamQuotaWindowsSpec;
 }
 
 export interface TeamSpec {
   displayName?: string;
   description?: string;
   a2a?: TeamA2ASpec;
-  defaults?: TeamDefaultsSpec;
-  suspend?: boolean;
 }
 
 export interface CreateTeamRequest extends TeamSpec {
@@ -944,7 +1317,7 @@ export interface CreateTeamRequest extends TeamSpec {
 
 export interface Team {
   group: string;
-  secretName: string;
+  namespace?: string;
   valid: boolean;
   status?: 'Healthy' | 'Incomplete' | 'Unavailable';
   reason?: string;
@@ -953,8 +1326,8 @@ export interface Team {
   conditions?: Condition[];
   displayName?: string;
   description?: string;
-  suspend?: boolean;
   spec?: TeamSpec;
+  createdAt?: string;
 }
 
 export interface TeamListResponse {
@@ -963,13 +1336,19 @@ export interface TeamListResponse {
 }
 
 export interface CreateAgentSessionRequest {
-  name: string;
+  name?: string;
+  /** Human readable name; when name is empty the server derives the object name from it. */
+  displayName?: string;
   agentName: string;
+  project?: string;
   sandbox?: boolean;
   repoURL?: string;
   repoRef?: string;
   instructionsName?: string;
   instructionsKey?: string;
+  access?: AccessSpec;
+  /** Full session spec; short fields above take precedence and a differing value is refused. */
+  spec?: AgentSessionRawSpec;
 }
 
 export interface AgentTemplateListResponse {
@@ -1008,19 +1387,27 @@ export interface ConfigResponse {
   proxy?: ProxyConfigInfo;
   workerDefaults?: WorkerConfigInput;
   jobDefaults?: {
-    model?: string;
     effort?: string;
     sandbox?: boolean;
     proxy?: string;
+    hindsight?: { enabled?: boolean; query?: string; turnSync?: boolean };
   };
   labels?: Record<string, string>;
+  /** The stored KubeadpConfig spec, for carrying along fields the form does not show. */
+  rawSpec?: Record<string, unknown>;
+  generation?: number;
 }
 
 // CronJob types
 export interface CronJobTemplateInfo {
   description?: string;
   agentRef?: AgentReference;
-  templateRef?: AgentReference;
+  project?: string;
+  repository?: string;
+  access?: AccessSpec;
+  contexts?: ContextItem[];
+  /** The stored JobSpec of the template, for carrying along fields the form does not show. */
+  spec?: Record<string, unknown>;
 }
 
 export interface CronJob {
@@ -1038,9 +1425,13 @@ export interface CronJob {
   nextScheduleTime?: string;
   totalExecutions: number;
   jobTemplate: CronJobTemplateInfo;
+  /** The stored CronJobSpec, for carrying along fields the form does not show. */
+  spec?: Record<string, unknown>;
   createdAt: string;
   labels?: Record<string, string>;
   conditions?: Condition[];
+  resourceVersion?: string;
+  generation?: number;
 }
 
 export interface CronJobListResponse {
@@ -1055,12 +1446,19 @@ export interface CreateCronJobRequest {
   timeZone?: string;
   concurrencyPolicy?: string;
   suspend?: boolean;
+  /** Create no Job when the submission is refused. */
+  skipOnFailure?: boolean;
+  /** Metadata annotations for created Jobs (e.g. the quota-override of "Start Anyway"). */
+  jobTemplateAnnotations?: Record<string, string>;
   startingDeadlineSeconds?: number;
   maxRetainedJobs?: number;
+  /** Display name of the created jobs. */
+  displayName?: string;
   description?: string;
   agentRef?: AgentReference;
-  templateRef?: { name: string };
+  timeout?: string;
   project?: string;
+  repository?: string;
   gitRef?: string;
   model?: string;
   effort?: string;
@@ -1069,9 +1467,19 @@ export interface CreateCronJobRequest {
   addDirs?: string[];
   printTimeout?: string;
   proxy?: string;
-  hindsight?: { enabled?: boolean; bank?: string; query?: string; turnSync?: boolean };
-  fromPatch?: string;
+  hindsight?: { enabled?: boolean; query?: string; turnSync?: boolean };
+  fromPatch?: JobFromPatchInput;
+  fromWorktree?: string;
+  maxRuntime?: string;
+  stallPolicy?: WorkerStallPolicyInput;
+  compaction?: JobCompactionInput;
   contexts?: ContextItem[];
+  access?: AccessSpec;
+  grants?: RunGrantsInput;
+  skills?: AssemblySkillInput[];
+  mcpServers?: MCPServerInput[];
+  instructions?: ConfigMapKeySelectorInput;
+  credentials?: CredentialSpec[];
 }
 
 export type AuthMode = 'token' | 'oidc' | 'anonymous' | 'disabled';
@@ -1091,92 +1499,23 @@ export interface NamespaceList {
 export interface LogEvent {
   type: 'status' | 'log' | 'error' | 'info' | 'complete';
   phase?: string;
-  podPhase?: string;
   content?: string;
   message?: string;
-}
-
-// Registry types
-export interface RegistryImageMetadata {
-  description?: string;
-  category?: string;
-  tags?: string[];
-  tools?: string[];
-  baseImage?: string;
-  maintainer?: string;
-}
-
-export interface RegistryImageInfo {
-  name: string;
-  image: string;
-  phase: string;
-  digest?: string;
-  lastChecked?: string;
-  message?: string;
-  metadata?: RegistryImageMetadata;
-}
-
-export interface RegistrySkillInfo {
-  name: string;
-  repository?: string;
-  ref?: string;
-  path?: string;
-  names?: string[];
-  phase: string;
-  latestCommit?: string;
-  lastChecked?: string;
-  message?: string;
-  description?: string;
-  tags?: string[];
-}
-
-export interface RegistryPluginInfo {
-  name: string;
-  package: string;
-  target?: string;
-  phase: string;
-  resolvedVersion?: string;
-  lastChecked?: string;
-  message?: string;
-  description?: string;
-  tags?: string[];
-}
-
-export interface RegistrySummary {
-  images: number;
-  skills: number;
-  plugins: number;
-  readyCount: number;
-  totalCount: number;
-}
-
-export interface Registry {
-  name: string;
-  namespace: string;
-  images?: RegistryImageInfo[];
-  skills?: RegistrySkillInfo[];
-  plugins?: RegistryPluginInfo[];
-  summary: RegistrySummary;
-  createdAt: string;
-  labels?: Record<string, string>;
-  conditions?: Condition[];
-}
-
-export interface RegistryListResponse {
-  registries: Registry[];
-  total: number;
-  pagination?: Pagination;
 }
 
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly requestId?: string;
+  /** Seconds from a Retry-After response header, when present. */
+  retryAfter?: number;
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, requestId?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.requestId = requestId;
   }
 }
 
@@ -1185,10 +1524,21 @@ export function isNotFoundError(error: unknown): boolean {
   return (error as { status?: number })?.status === 404;
 }
 
+export function isForbiddenError(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status === 403;
+  return (error as { status?: number })?.status === 403;
+}
+
+export function isConflictError(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status === 409;
+  return (error as { status?: number })?.status === 409;
+}
+
 /** Builds a typed ApiError from a failed response, preferring the server's message. */
 async function httpError(res: Response): Promise<ApiError> {
   // The server answers with JSON ({message|error, code}) or, for authorization refusals, plain text.
   const raw = await res.text().catch(() => '');
+  const requestId = res.headers?.get('X-Request-Id')?.trim() || undefined;
   let message = '';
   let code: string | undefined;
   try {
@@ -1198,7 +1548,7 @@ async function httpError(res: Response): Promise<ApiError> {
   } catch {
     message = raw.trim().slice(0, 300);
   }
-  return new ApiError(res.status, message || `HTTP ${res.status}`, code);
+  return new ApiError(res.status, message || `HTTP ${res.status}`, code, requestId);
 }
 
 /** react-query retry policy: never retry a 4xx answer or 501 Not Implemented (nothing will change), retry others twice. */
@@ -1208,28 +1558,7 @@ export function retryUnlessClientError(failureCount: number, error: unknown): bo
   return failureCount < 2;
 }
 
-let inFlightRefresh: Promise<boolean> | null = null;
-
-async function refreshAuthSession(): Promise<boolean> {
-  if (!inFlightRefresh) {
-    inFlightRefresh = (async () => {
-      try {
-        const res = await fetch('/auth/refresh', {
-          method: 'POST',
-          headers: { 'X-Requested-With': 'kubeadp' },
-        });
-        return res.ok;
-      } catch {
-        return false;
-      } finally {
-        inFlightRefresh = null;
-      }
-    })();
-  }
-  return inFlightRefresh;
-}
-
-export async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function fetchChecked(path: string, options?: RequestInit): Promise<Response> {
   const doFetch = () =>
     fetch(`${API_BASE}${path}`, {
       ...options,
@@ -1242,12 +1571,16 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
   let response = await doFetch();
 
   if (response.status === 401) {
-    const refreshed = await refreshAuthSession();
+    // One retry with a refreshed OIDC token; the shared refresh also reports a
+    // provider outage instead of signing the user out.
+    const refreshed = await refreshToken();
     if (refreshed) {
       response = await doFetch();
     }
     if (response.status === 401) {
-      if (typeof window !== 'undefined') {
+      // The provider being down is not a sign-out: the session is still valid
+      // and the banner explains. A real 401 asks for a login.
+      if (providerDown() === null && typeof window !== 'undefined') {
         window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
       }
       throw await httpError(response);
@@ -1255,14 +1588,27 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
   }
 
   if (!response.ok) {
-    throw await httpError(response);
+    const err = await httpError(response);
+    // Surface Retry-After (rate-limited refresh endpoints) on the thrown error.
+    const retryAfter = response.headers.get('Retry-After');
+    if (retryAfter) {
+      const secs = Number(retryAfter);
+      if (Number.isFinite(secs)) err.retryAfter = secs;
+    }
+    throw err;
   }
 
-  if (response.status === 204) {
-    return undefined as T;
-  }
+  return response;
+}
 
-  return response.json();
+export async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetchChecked(path, options);
+  return response.status === 204 ? (undefined as T) : response.json();
+}
+
+/** Like request but returns the body as text (for endpoints that answer text/plain). */
+export async function requestText(path: string, options?: RequestInit): Promise<string> {
+  return (await fetchChecked(path, options)).text();
 }
 
 /** One entry of a worktree listing: type is f (file), d (directory) or l (symbolic link). */
@@ -1278,12 +1624,40 @@ export const api = {
   getInfo: () => request<ServerInfo>('/info'),
   getNamespaces: () => request<NamespaceList>('/namespaces'),
 
+  // System control-plane logs
+  getSystemLogSources: () => request<SystemLogsResponse>('/system/logs'),
+  fetchSystemLogText: (
+    pod: string,
+    params?: { container?: string; tail?: number; previous?: boolean; sinceSeconds?: number },
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.container) sp.set('container', params.container);
+    if (params?.tail !== undefined) sp.set('tail', String(params.tail));
+    if (params?.previous) sp.set('previous', 'true');
+    if (params?.sinceSeconds !== undefined) sp.set('sinceSeconds', String(params.sinceSeconds));
+    const qs = sp.toString();
+    return requestText(`/system/logs/${encodeURIComponent(pod)}${qs ? `?${qs}` : ''}`);
+  },
+  getSystemLogStreamUrl: (
+    pod: string,
+    params?: { container?: string; tail?: number; previous?: boolean; sinceSeconds?: number },
+  ): string => {
+    const sp = new URLSearchParams();
+    if (params?.container) sp.set('container', params.container);
+    if (params?.tail !== undefined) sp.set('tail', String(params.tail));
+    if (params?.previous) sp.set('previous', 'true');
+    if (params?.sinceSeconds !== undefined) sp.set('sinceSeconds', String(params.sinceSeconds));
+    sp.set('follow', 'true');
+    const qs = sp.toString();
+    return `${API_BASE}/system/logs/${encodeURIComponent(pod)}${qs ? `?${qs}` : ''}`;
+  },
+
   // Jobs
   listAllJobs: (params?: ListJobsParams) => {
     const searchParams = new URLSearchParams();
     if (params?.name) searchParams.set('name', params.name);
     if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.phase) searchParams.set('phase', params.phase);
+    if (params?.state) searchParams.set('state', params.state);
     if (params?.limit) searchParams.set('limit', params.limit.toString());
     if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
     if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
@@ -1295,7 +1669,7 @@ export const api = {
     const searchParams = new URLSearchParams();
     if (params?.name) searchParams.set('name', params.name);
     if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.phase) searchParams.set('phase', params.phase);
+    if (params?.state) searchParams.set('state', params.state);
     if (params?.limit) searchParams.set('limit', params.limit.toString());
     if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
     if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
@@ -1306,16 +1680,29 @@ export const api = {
   getJob: (namespace: string, name: string) =>
     request<Job>(`/namespaces/${namespace}/jobs/${name}`),
 
-  getJobYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/jobs/${name}?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
+  getJobYaml: (namespace: string, name: string) =>
+    requestText(`/namespaces/${namespace}/jobs/${name}?output=yaml`),
 
   createJob: (namespace: string, job: CreateJobRequest) =>
     request<Job>(`/namespaces/${namespace}/jobs`, {
       method: 'POST',
       body: JSON.stringify(job),
+    }),
+
+  /** Changes the display name of a job; the object name is immutable. */
+  patchJobDisplayName: (namespace: string, name: string, displayName: string, generation?: number) =>
+    request<Job>(`/namespaces/${namespace}/jobs/${name}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ generation, spec: { displayName } }),
+    }),
+
+  /** Asks the server for the object name a session or job would derive from a
+   * display name and agent, without creating anything. The naming rule lives
+   * only on the server; the console never duplicates it. */
+  previewObjectName: (namespace: string, resource: 'agentsessions' | 'jobs', displayName: string, agentName: string) =>
+    request<{ name: string }>(`/namespaces/${namespace}/${resource}/name-preview`, {
+      method: 'POST',
+      body: JSON.stringify({ displayName, agentName }),
     }),
 
   deleteJob: (namespace: string, name: string) =>
@@ -1329,10 +1716,10 @@ export const api = {
     }),
 
   // Job Actions
-  retryJob: (namespace: string, name: string, prompt?: string) =>
+  retryJob: (namespace: string, name: string, prompt?: string, compact?: boolean, model?: string) =>
     request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/retry`, {
       method: 'POST',
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt, compact, model }),
     }),
 
   killJob: (namespace: string, name: string) =>
@@ -1386,9 +1773,10 @@ export const api = {
       method: 'POST',
     }),
 
-  forkJob: (namespace: string, name: string) =>
+  forkJob: (namespace: string, name: string, prompt?: string, model?: string) =>
     request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/fork`, {
       method: 'POST',
+      body: JSON.stringify({ prompt, model }),
     }),
 
   resumeJob: (namespace: string, name: string, prompt?: string) =>
@@ -1408,11 +1796,8 @@ export const api = {
       body: JSON.stringify({ commit }),
     }),
 
-  getJobDiff: async (namespace: string, name: string, stat?: boolean): Promise<string> => {
-    const res = await fetch(`${API_BASE}/namespaces/${namespace}/jobs/${name}/diff${stat ? '?stat=true' : ''}`);
-    if (!res.ok) throw await httpError(res);
-    return res.text();
-  },
+  getJobDiff: (namespace: string, name: string, stat?: boolean) =>
+    requestText(`/namespaces/${namespace}/jobs/${name}/diff${stat ? '?stat=true' : ''}`),
 
   getJobFiles: (namespace: string, name: string, path?: string, depth?: number) => {
     const p = new URLSearchParams();
@@ -1426,17 +1811,37 @@ export const api = {
     const p = new URLSearchParams({ path });
     if (lines) p.set('lines', lines);
     if (maxBytes) p.set('max_bytes', maxBytes.toString());
-    const res = await fetch(`${API_BASE}/namespaces/${namespace}/jobs/${name}/cat?${p.toString()}`);
-    if (!res.ok) throw await httpError(res);
-    return res.text();
+    return requestText(`/namespaces/${namespace}/jobs/${name}/cat?${p.toString()}`);
   },
 
-  getJobLog: (namespace: string, name: string, offset?: number) => {
+  /**
+   * A portion of the job log as plain text. `offset` and `limit` are in bytes;
+   * `next_offset` is where the next portion starts and `has_more` (when present)
+   * says whether more follows.
+   */
+  getJobLog: (namespace: string, name: string, offset?: number, limit?: number) => {
     const p = new URLSearchParams();
     if (offset !== undefined) p.set('offset', offset.toString());
+    if (limit !== undefined) p.set('limit', limit.toString());
     const q = p.toString();
-    return request<{ log: string; next_offset: number }>(`/namespaces/${namespace}/jobs/${name}/job-log${q ? `?${q}` : ''}`);
+    return request<{ log: string; next_offset: number; has_more?: boolean }>(`/namespaces/${namespace}/jobs/${name}/job-log${q ? `?${q}` : ''}`);
   },
+
+  /**
+   * The engine session as typed entries, from an offset on. `limit` caps the
+   * read in bytes; `next_offset` is where the next portion starts.
+   */
+  getJobTranscript: (namespace: string, name: string, offset = 0, limit?: number) => {
+    const p = new URLSearchParams({ 'format': 'json', offset: offset.toString() });
+    if (limit !== undefined) p.set('limit', limit.toString());
+    return request<{ entries: LogEntry[] | null; next_offset: number; has_more?: boolean }>(
+      `/namespaces/${namespace}/jobs/${name}/job-log?${p.toString()}`,
+    );
+  },
+
+  /** The final response of the engine in full. */
+  getJobReport: (namespace: string, name: string) =>
+    request<{ report: string }>(`/namespaces/${namespace}/jobs/${name}/report`),
 
   getJobTodo: (namespace: string, name: string) =>
     request<TodoItem[]>(`/namespaces/${namespace}/jobs/${name}/todo`),
@@ -1488,22 +1893,19 @@ export const api = {
   getAgent: (namespace: string, name: string) =>
     request<Agent>(`/namespaces/${namespace}/agents/${name}`),
 
-  getAgentYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/agents/${name}?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
+  getAgentYaml: (namespace: string, name: string) =>
+    requestText(`/namespaces/${namespace}/agents/${name}?output=yaml`),
 
-  createAgent: (namespace: string, agent: CreateAgentRequest) =>
+  createAgent: (namespace: string, name: string, spec: AgentSpecInput) =>
     request<Agent>(`/namespaces/${namespace}/agents`, {
       method: 'POST',
-      body: JSON.stringify(agent),
+      body: JSON.stringify({ metadata: { name }, spec }),
     }),
 
-  updateAgent: (namespace: string, name: string, agent: CreateAgentRequest) =>
+  patchAgent: (namespace: string, name: string, patch: SpecPatch) =>
     request<Agent>(`/namespaces/${namespace}/agents/${name}`, {
-      method: 'PUT',
-      body: JSON.stringify(agent),
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
 
   suspendAgent: (namespace: string, name: string) =>
@@ -1511,6 +1913,9 @@ export const api = {
 
   resumeAgent: (namespace: string, name: string) =>
     request<Agent>(`/namespaces/${namespace}/agents/${name}/resume`, { method: 'POST' }),
+
+  updateAgentNow: (namespace: string, name: string) =>
+    request<Agent>(`/namespaces/${namespace}/agents/${name}/update-now`, { method: 'POST' }),
 
   deleteAgent: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/agents/${name}`, { method: 'DELETE' }),
@@ -1520,37 +1925,32 @@ export const api = {
     request<AgentQuota>(`/namespaces/${namespace}/agents/${name}/quota`),
 
   refreshAgentQuota: async (namespace: string, name: string): Promise<AgentQuota> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/agents/${name}/quota/refresh`, {
+    const response = await fetchChecked(`/namespaces/${namespace}/agents/${name}/quota/refresh`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
     });
-    if (!response.ok) {
-      const err = (await httpError(response)) as Error & { retryAfter?: number };
-      const retryAfter = response.headers.get('Retry-After');
-      if (retryAfter) {
-        const secs = Number(retryAfter);
-        if (Number.isFinite(secs)) err.retryAfter = secs;
-      }
-      throw err;
-    }
     return response.json();
   },
 
   overrideJobQuota: (namespace: string, name: string) =>
     request<{ overridden: boolean }>(`/namespaces/${namespace}/jobs/${name}/quota-override`, { method: 'POST' }),
 
-  // Agent Share
-  getAgentShare: (namespace: string, name: string) =>
-    request<ShareTokenResponse>(`/namespaces/${namespace}/agents/${name}/share`),
+  // Whether the current user may start a quota-held job anyway (the right the
+  // quota-override action requires).
+  getQuotaOverrideRight: (namespace: string, name: string) =>
+    request<{ allowed: boolean }>(`/namespaces/${namespace}/jobs/${name}/quota-override/right`),
 
-  updateAgentShare: (namespace: string, name: string, data: UpdateShareRequest) =>
-    request<Agent>(`/namespaces/${namespace}/agents/${name}/share`, {
+  // Session Share
+  getSessionShare: (namespace: string, name: string) =>
+    request<ShareTokenResponse>(`/namespaces/${namespace}/agentsessions/${name}/share`),
+
+  updateSessionShare: (namespace: string, name: string, data: UpdateShareRequest) =>
+    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/share`, {
       method: 'POST',
       body: JSON.stringify(data),
     }),
 
-  deleteAgentShare: (namespace: string, name: string) =>
-    request<Agent>(`/namespaces/${namespace}/agents/${name}/share`, {
+  deleteSessionShare: (namespace: string, name: string) =>
+    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/share`, {
       method: 'DELETE',
     }),
 
@@ -1584,6 +1984,12 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  patchAgentSession: (namespace: string, name: string, patch: SpecPatch) =>
+    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
   deleteAgentSession: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/agentsessions/${name}`, { method: 'DELETE' }),
 
@@ -1596,12 +2002,11 @@ export const api = {
   restartAgentSession: (namespace: string, name: string) =>
     request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/restart`, { method: 'POST' }),
 
-  getAgentSessionLog: async (namespace: string, name: string, tail?: number): Promise<string> => {
+  getAgentSessionLog: (namespace: string, name: string, tail?: number) => {
     const p = new URLSearchParams();
     if (tail) p.set('tail', tail.toString());
-    const res = await fetch(`${API_BASE}/namespaces/${namespace}/agentsessions/${name}/log?${p.toString()}`);
-    if (!res.ok) throw await httpError(res);
-    return res.text();
+    const q = p.toString();
+    return requestText(`/namespaces/${namespace}/agentsessions/${name}/log${q ? `?${q}` : ''}`);
   },
 
   messageAgentSession: (namespace: string, name: string, text: string) =>
@@ -1649,26 +2054,23 @@ export const api = {
   getAgentTemplate: (namespace: string, name: string) =>
     request<AgentTemplate>(`/namespaces/${namespace}/agenttemplates/${name}`),
 
-  createAgentTemplate: (namespace: string, data: CreateAgentTemplateRequest) =>
+  createAgentTemplate: (namespace: string, name: string, spec: AgentTemplateSpecInput) =>
     request<AgentTemplate>(`/namespaces/${namespace}/agenttemplates`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ metadata: { name }, spec }),
     }),
 
-  updateAgentTemplate: (namespace: string, name: string, data: CreateAgentTemplateRequest) =>
+  patchAgentTemplate: (namespace: string, name: string, patch: SpecPatch) =>
     request<AgentTemplate>(`/namespaces/${namespace}/agenttemplates/${name}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
 
   deleteAgentTemplate: (namespace: string, name: string) =>
     request<void>(`/namespaces/${namespace}/agenttemplates/${name}`, { method: 'DELETE' }),
 
-  getAgentTemplateYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/agenttemplates/${name}?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
+  getAgentTemplateYaml: (namespace: string, name: string) =>
+    requestText(`/namespaces/${namespace}/agenttemplates/${name}?output=yaml`),
 
   // CronJobs
   listAllCronJobs: (params?: FilterParams) => {
@@ -1696,11 +2098,8 @@ export const api = {
   getCronJob: (namespace: string, name: string) =>
     request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`),
 
-  getCronJobYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/cronjobs/${name}?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
+  getCronJobYaml: (namespace: string, name: string) =>
+    requestText(`/namespaces/${namespace}/cronjobs/${name}?output=yaml`),
 
   createCronJob: (namespace: string, cronJob: CreateCronJobRequest) =>
     request<CronJob>(`/namespaces/${namespace}/cronjobs`, {
@@ -1712,6 +2111,12 @@ export const api = {
     request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`, {
       method: 'PUT',
       body: JSON.stringify(data),
+    }),
+
+  patchCronJob: (namespace: string, name: string, patch: SpecPatch) =>
+    request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
 
   deleteCronJob: (namespace: string, name: string) =>
@@ -1746,60 +2151,15 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  getConfigYaml: async (): Promise<string> => {
-    const response = await fetch(`${API_BASE}/config?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
-
-  // Registries
-  listAllRegistries: (params?: FilterParams) => {
-    const searchParams = new URLSearchParams();
-    if (params?.name) searchParams.set('name', params.name);
-    if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.limit) searchParams.set('limit', params.limit.toString());
-    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
-    if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
-    const queryString = searchParams.toString();
-    return request<RegistryListResponse>(`/registries${queryString ? `?${queryString}` : ''}`);
-  },
-
-  listRegistries: (namespace: string, params?: FilterParams) => {
-    const searchParams = new URLSearchParams();
-    if (params?.name) searchParams.set('name', params.name);
-    if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.limit) searchParams.set('limit', params.limit.toString());
-    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
-    if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
-    const queryString = searchParams.toString();
-    return request<RegistryListResponse>(`/namespaces/${namespace}/registries${queryString ? `?${queryString}` : ''}`);
-  },
-
-  getRegistry: (namespace: string, name: string) =>
-    request<Registry>(`/namespaces/${namespace}/registries/${name}`),
-
-  createRegistry: (namespace: string, data: Record<string, unknown>) =>
-    request<Registry>(`/namespaces/${namespace}/registries`, {
-      method: 'POST',
-      body: JSON.stringify(data),
+  patchConfig: (patch: SpecPatch) =>
+    request<ConfigResponse>('/config', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
 
-  updateRegistry: (namespace: string, name: string, data: Record<string, unknown>) =>
-    request<Registry>(`/namespaces/${namespace}/registries/${name}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    }),
+  getConfigYaml: () => requestText(`/config?output=yaml`),
 
-  getRegistryYaml: async (namespace: string, name: string): Promise<string> => {
-    const response = await fetch(`${API_BASE}/namespaces/${namespace}/registries/${name}?output=yaml`);
-    if (!response.ok) throw await httpError(response);
-    return response.text();
-  },
-
-  deleteRegistry: (namespace: string, name: string) =>
-    request<void>(`/namespaces/${namespace}/registries/${name}`, { method: 'DELETE' }),
-
-  // Agent Worker API (M6)
+  // Agent Worker API
   getAgentWorkerInfo: (namespace: string, name: string) =>
     request<any>(`/namespaces/${namespace}/agents/${name}/worker/info`),
 
@@ -1812,25 +2172,8 @@ export const api = {
   getAgentWorkerQuota: (namespace: string, name: string, fresh?: boolean) =>
     request<QuotaResponse>(`/namespaces/${namespace}/agents/${name}/worker/quota${fresh ? '?fresh=true' : ''}`),
 
-  getAgentWorkerProjects: (namespace: string, name: string) =>
-    request<ProjectEntry[]>(`/namespaces/${namespace}/agents/${name}/worker/projects`),
-
-  getAgentWorkerLogs: (
-    namespace: string,
-    name: string,
-    params?: { plane?: string; job?: string; level?: string; q?: string; limit?: number }
-  ) => {
-    const sp = new URLSearchParams();
-    if (params?.plane) sp.set('plane', params.plane);
-    if (params?.job) sp.set('job', params.job);
-    if (params?.level) sp.set('level', params.level);
-    if (params?.q) sp.set('q', params.q);
-    if (params?.limit) sp.set('limit', String(params.limit));
-    const qs = sp.toString();
-    return request<{ entries: LogEntry[]; unknown_lines?: number }>(
-      `/namespaces/${namespace}/agents/${name}/worker/logs${qs ? `?${qs}` : ''}`
-    );
-  },
+  getProjectContextContent: (namespace: string, name: string, context: string) =>
+    request<ContextContentResponse>(`/namespaces/${namespace}/projects/${name}/contexts/${encodeURIComponent(context)}`),
 
   getAgentWorkerJobs: (namespace: string, name: string, filter?: { project?: string; engine?: string; status?: string }) => {
     const p = new URLSearchParams();
@@ -1874,15 +2217,6 @@ export const api = {
   cancelAgentWorkerAuth: (namespace: string, name: string) =>
     request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/auth/cancel`, { method: 'POST' }),
 
-  getAgentWorkerRemoteControlStatus: (namespace: string, name: string) =>
-    request<RemoteControlStatusResponse>(`/namespaces/${namespace}/agents/${name}/worker/remote-control/status`),
-
-  enableAgentWorkerRemoteControl: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/remote-control/enable`, { method: 'POST' }),
-
-  disableAgentWorkerRemoteControl: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/remote-control/disable`, { method: 'POST' }),
-
   runAgentWorkerGC: (namespace: string, name: string, req?: GCRequest) =>
     request<GCResult>(`/namespaces/${namespace}/agents/${name}/worker/gc`, {
       method: 'POST',
@@ -1922,6 +2256,16 @@ export const api = {
     request<Project>(`/namespaces/${namespace}/projects/${name}`, {
       method: 'PUT',
       body: JSON.stringify(data),
+    }),
+
+  patchProject: (
+    namespace: string,
+    name: string,
+    patch: SpecPatch,
+  ) =>
+    request<Project>(`/namespaces/${namespace}/projects/${name}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     }),
 
   deleteProject: (namespace: string, name: string) =>
@@ -1966,57 +2310,230 @@ export const api = {
       `/namespaces/${namespace}/projects/${name}/repos/${encodeURIComponent(repo)}/branches`,
     ),
 
-  listServiceAccounts: (namespace: string) =>
-    request<ServiceAccountListResponse>(`/namespaces/${namespace}/serviceaccounts`),
-
-  createServiceAccount: (namespace: string, data: CreateServiceAccountRequest) =>
-    request<ServiceAccountItem>(`/namespaces/${namespace}/serviceaccounts`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
-
-  deleteServiceAccount: (namespace: string, name: string) =>
-    request<void>(`/namespaces/${namespace}/serviceaccounts/${name}`, {
-      method: 'DELETE',
-    }),
-
   getAgentPods: (namespace: string, name: string) =>
     request<AgentPodsResponse>(`/namespaces/${namespace}/agents/${name}/pods`),
 
+  fetchAgentPodLogText: (
+    namespace: string,
+    name: string,
+    pod: string,
+    params?: { container?: string; tail?: number; previous?: boolean; sinceSeconds?: number },
+  ) => {
+    const p = new URLSearchParams();
+    if (params?.container) p.set('container', params.container);
+    if (params?.tail !== undefined) p.set('tail', String(params.tail));
+    if (params?.previous) p.set('previous', 'true');
+    if (params?.sinceSeconds !== undefined) p.set('sinceSeconds', String(params.sinceSeconds));
+    const q = p.toString();
+    return requestText(
+      `/namespaces/${namespace}/agents/${name}/pods/${encodeURIComponent(pod)}/logs${q ? `?${q}` : ''}`,
+    );
+  },
   getAgentPodLogsUrl: (
     namespace: string,
     name: string,
     pod: string,
-    params?: { container?: string; tail?: number; follow?: boolean },
+    params?: { container?: string; tail?: number; follow?: boolean; previous?: boolean; sinceSeconds?: number },
   ) => {
     const p = new URLSearchParams();
     if (params?.container) p.set('container', params.container);
     if (params?.tail !== undefined) p.set('tail', String(params.tail));
     if (params?.follow !== undefined) p.set('follow', String(params.follow));
+    if (params?.previous) p.set('previous', 'true');
+    if (params?.sinceSeconds !== undefined) p.set('sinceSeconds', String(params.sinceSeconds));
     const q = p.toString();
     return `${API_BASE}/namespaces/${namespace}/agents/${name}/pods/${encodeURIComponent(pod)}/logs${q ? `?${q}` : ''}`;
   },
+
+  getAccessRoles: (namespace: string, params?: { resource?: 'agents' | 'agentsessions' | 'jobs' | 'cronjobs'; name?: string }) => {
+    const p = new URLSearchParams();
+    if (params?.resource) p.set('resource', params.resource);
+    if (params?.name) p.set('name', params.name);
+    const q = p.toString();
+    return request<AccessRolesResponse>(`/namespaces/${namespace}/access/roles${q ? `?${q}` : ''}`);
+  },
+
+  getAccessDiscovery: (namespace: string) =>
+    request<AccessDiscoveryResponse>(`/namespaces/${namespace}/access/discovery`),
+
+  updateSessionAccess: (namespace: string, name: string, access: AccessSpec | null, generation: number) =>
+    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/access`, {
+      method: 'PUT',
+      body: JSON.stringify({ access, generation }),
+    }),
+
+  updateJobAccess: (namespace: string, name: string, access: AccessSpec | null, generation: number) =>
+    request<Job>(`/namespaces/${namespace}/jobs/${name}/access`, {
+      method: 'PUT',
+      body: JSON.stringify({ access, generation }),
+    }),
+
+  listReferences: (
+    namespace: string,
+    kind: 'secrets' | 'configmaps' | 'persistentvolumeclaims' | 'runtimeclasses',
+  ) =>
+    request<{ kind: string; items: string[] }>(`/namespaces/${namespace}/references/${kind}`),
+
+  listStorageClasses: (namespace: string) =>
+    request<{ items: StorageClassInfo[] }>(`/namespaces/${namespace}/storageclasses`),
+
+  getSchema: (kind: string) =>
+    request<{ kind: string; version?: string; schema?: OpenAPISchemaNode }>(`/schemas/${kind}`),
+
+  listRoles: (namespace: string) => request<ListRolesResponse>(`/namespaces/${namespace}/roles`),
+  createRole: (namespace: string, body: RoleRequest) =>
+    request<RoleWriteResponse>(`/namespaces/${namespace}/roles`, { method: 'POST', body: JSON.stringify(body) }),
+  getRole: (namespace: string, name: string) => request<RoleItem>(`/namespaces/${namespace}/roles/${name}`),
+  updateRole: (namespace: string, name: string, body: RoleRequest) =>
+    request<RoleWriteResponse>(`/namespaces/${namespace}/roles/${name}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteRole: (namespace: string, name: string) => request<void>(`/namespaces/${namespace}/roles/${name}`, { method: 'DELETE' }),
+  setRoleAvailable: (namespace: string, name: string, available: boolean) =>
+    request<SetRoleAvailableRequest>(`/namespaces/${namespace}/roles/${name}/available`, { method: 'POST', body: JSON.stringify({ available }) }),
+
+  listClusterRoles: (namespace?: string) => {
+    const q = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
+    return request<ListRolesResponse>(`/clusterroles${q}`);
+  },
+  createClusterRole: (body: RoleRequest) =>
+    request<RoleWriteResponse>(`/clusterroles`, { method: 'POST', body: JSON.stringify(body) }),
+  getClusterRole: (name: string, namespace?: string) => {
+    const q = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
+    return request<RoleItem>(`/clusterroles/${name}${q}`);
+  },
+  updateClusterRole: (name: string, body: RoleRequest) =>
+    request<RoleWriteResponse>(`/clusterroles/${name}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteClusterRole: (name: string) => request<void>(`/clusterroles/${name}`, { method: 'DELETE' }),
+  setClusterRoleAvailable: (name: string, available: boolean) =>
+    request<SetRoleAvailableRequest>(`/clusterroles/${name}/available`, { method: 'POST', body: JSON.stringify({ available }) }),
 };
 
-export interface ServiceAccountUsedBy {
-  kind: string;
+export type AccessRoleKind = 'Role' | 'ClusterRole';
+
+export interface AccessRoleRef {
+  kind: AccessRoleKind;
   name: string;
+  namespace?: string;
 }
 
-export interface ServiceAccountItem {
-  name: string;
-  createdAt: string;
-  labels?: Record<string, string>;
-  usedBy?: ServiceAccountUsedBy[];
+export interface AccessRule {
+  namespace?: string;
+  apiGroups?: string[];
+  resources?: string[];
+  resourceNames?: string[];
+  verbs?: string[];
 }
 
-export interface ServiceAccountListResponse {
-  serviceAccounts: ServiceAccountItem[];
+export interface AccessSpec {
+  roles?: AccessRoleRef[];
+  rules?: AccessRule[];
 }
 
-export interface CreateServiceAccountRequest {
+export type AccessBindingState = 'granted' | 'pending' | 'refused';
+
+export interface AccessBinding {
+  kind: AccessRoleKind;
   name: string;
-  labels?: Record<string, string>;
+  namespace?: string;
+  state: AccessBindingState;
+  reason?: string;
+}
+
+export interface AccessStatus {
+  serviceAccountName?: string;
+  bindings?: AccessBinding[];
+}
+
+export interface AccessPolicyRule {
+  apiGroups?: string[];
+  resources?: string[];
+  resourceNames?: string[];
+  verbs?: string[];
+}
+
+export interface AccessGrantableRole {
+  kind: AccessRoleKind;
+  name: string;
+  namespace?: string;
+  rules?: AccessPolicyRule[];
+}
+
+export interface AccessRolesResponse {
+  roles: AccessGrantableRole[];
+  operatorGrantAny: boolean;
+  canEscalateRole: boolean;
+  canEscalateClusterRole: boolean;
+  canUpdate?: boolean;
+}
+
+export interface AccessAPIResource {
+  name: string;
+  namespaced: boolean;
+  verbs: string[];
+}
+
+export interface AccessAPIGroup {
+  name: string;
+  resources: AccessAPIResource[];
+}
+
+export interface AccessDiscoveryResponse {
+  groups: AccessAPIGroup[];
+}
+
+export type RoleScope = 'namespace' | 'cluster';
+
+export interface RoleUser {
+  kind: 'Job' | 'AgentSession' | 'CronJob';
+  name: string;
+  namespace: string;
+}
+
+/** A policy rule of a native Role/ClusterRole, including nonResourceURLs. */
+export interface RolePolicyRule {
+  apiGroups?: string[];
+  resources?: string[];
+  resourceNames?: string[];
+  verbs?: string[];
+  nonResourceURLs?: string[];
+}
+
+export interface RoleItem {
+  kind: AccessRoleKind;
+  name: string;
+  namespace?: string;
+  scope: RoleScope;
+  system: boolean;
+  availableForAccess: boolean | null;
+  availableError?: string;
+  releasedHere: boolean;
+  usedBy: RoleUser[];
+  usedByIncomplete?: boolean;
+  creationTimestamp: string;
+  resourceVersion: string;
+  /** Parsed policy rules, including nonResourceURLs. */
+  rules: RolePolicyRule[];
+  /** Raw full role object as served, for the Raw view. */
+  object?: unknown;
+}
+
+export interface ListRolesResponse {
+  items: RoleItem[];
+}
+
+export interface RoleRequest {
+  name: string;
+  rules: RolePolicyRule[];
+  availableForAccess?: boolean | null;
+  resourceVersion: string;
+}
+
+export interface RoleWriteResponse {
+  item: RoleItem;
+  warning?: string;
+}
+
+export interface SetRoleAvailableRequest {
+  available: boolean;
 }
 
 export interface ProjectRepo {
@@ -2045,6 +2562,7 @@ export interface ProjectRepoSpec {
   name: string;
   description?: string;
   git: ProjectGitContextSpec;
+  baseBranch?: string;
 }
 
 export interface ProjectGitSkillSpec {
@@ -2066,6 +2584,7 @@ export interface ProjectContextSpec {
   text?: string;
   configMap?: { name: string; key?: string; optional?: boolean };
   git?: ProjectGitContextSpec;
+  baseBranch?: string;
   runtime?: Record<string, never>;
   url?: {
     source: string;
@@ -2129,6 +2648,9 @@ export interface ProjectSpec {
   plugins?: ProjectPluginSpec[];
   credentials?: ProjectCredentialSpec[];
   externalSecrets?: ProjectExternalSecretSpec[];
+  grants?: RunGrantsInput;
+  instructions?: ConfigMapKeySelectorInput;
+  mcpServers?: MCPServerInput[];
   hindsight?: ProjectHindsightSpec;
 }
 
@@ -2147,6 +2669,7 @@ export interface ProjectSecretStatus {
 export interface Project {
   name: string;
   namespace?: string;
+  generation?: number;
   displayName?: string;
   description?: string;
   repos: ProjectRepo[];
@@ -2215,24 +2738,74 @@ export interface LogEntry {
   job_id: string;
   tool?: string;
   status?: string;
+  /** Arguments of a tool call. */
+  input?: unknown;
+  /** Entries with the same step belong together: pieces of one text, a call and its result. */
+  step?: string;
 }
 
-// A2A Mesh (M7)
+// System control-plane logs.
+// One source is a control-plane pod of the release the server runs in.
+export interface SystemLogSource {
+  /** Component: controller, server or tracker. */
+  component: string;
+  /** Pod name. */
+  pod: string;
+  /** Containers the pod exposes logs for. */
+  containers: string[];
+  /** Pod start time (RFC 3339). */
+  start: string;
+  /** Container restart count. */
+  restarts: number;
+  /** Whether the pod is ready. */
+  ready: boolean;
+}
+
+export interface SystemLogsResponse {
+  sources: SystemLogSource[];
+}
+
+// Agent messaging
+// A2ADirectoryEntry mirrors internal/server/types.DirectoryEntry (JSON tags are
+// the source of truth; ui/src/api/__tests__/a2aTypes.test.tsx compares them).
 export interface A2ADirectoryEntry {
-  id?: string;
-  agent_id: string;
+  name: string;
   namespace: string;
-  role?: string;
-  principal_kind?: string;
+  displayName?: string;
+  url?: string;
+  kind?: string;
+  hosts?: string[];
+  state?: string;
   team?: string;
-  endpoint?: string;
-  status?: string;
-  labels?: Record<string, string>;
+  serviceAccountName?: string;
+  engine?: string;
+  agent?: string;
 }
 
 export interface A2ADirectoryResponse {
   entries: A2ADirectoryEntry[];
-  revision?: number;
+  total: number;
+}
+
+// A2ARunRef mirrors internal/server/types.A2ARunRef: the specific session or
+// job (kind/name), the agent that hosts it and its namespace.
+export interface A2ARunRef {
+  kind: string;
+  name: string;
+  agent: string;
+  namespace: string;
+}
+
+// A2ACanMessageResponse mirrors internal/server/types.A2ACanMessageResponse:
+// the server answer to "Can A message B?".
+export interface A2ACanMessageResponse {
+  from: A2ARunRef;
+  to: A2ARunRef;
+  action: string;
+  allowed: boolean;
+  decision: 'allowed' | 'denied_by_rule' | 'denied_by_default' | 'unknown_sender' | 'unknown_receiver';
+  rule?: string;
+  reason: string;
 }
 
 export type A2APolicyEffect = 'Allow' | 'Deny';
@@ -2261,6 +2834,7 @@ export interface A2APolicyRule {
   to?: A2APrincipalSelector;
   actions?: A2APolicyAction[];
   when?: string;
+  ttl?: string;
 }
 
 export interface A2APolicySpec {
@@ -2273,10 +2847,13 @@ export interface A2APolicyItem {
   labels?: Record<string, string>;
   spec: A2APolicySpec;
   ready: boolean;
+  generation?: number;
   observedGeneration?: number;
   bundleRevision?: number;
   error?: string;
   createdAt?: string;
+  ownerKind?: string;
+  ownerName?: string;
 }
 
 export interface A2APolicyListResponse {
@@ -2291,31 +2868,65 @@ export interface A2APolicyCreateRequest {
 }
 
 export interface A2APolicyUpdateRequest {
+  // The generation the page loaded; the server refuses the update with 409
+  // when the policy changed in between.
+  generation?: number;
   labels?: Record<string, string>;
   spec: A2APolicySpec;
 }
 
+// A2AAuditEntry mirrors internal/server/types.A2AAuditEntry: metadata only,
+// never message text. Timestamps are unix seconds.
 export interface A2AAuditEntry {
   timestamp: number;
-  namespace: string;
-  from_agent_id?: string;
-  to_agent_id?: string;
-  action?: string;
+  fromAgentId: string;
+  toAgentId: string;
+  fromRun?: A2ARunRef;
+  toRun?: A2ARunRef;
+  messageId: string;
+  messageSize?: number;
+  channel?: string;
+  deliveredAt?: number;
+  injectedAt?: number;
   outcome: string;
   reason?: string;
   rule?: string;
+  namespace?: string;
 }
 
 export interface A2AAuditQueryResponse {
   rows: A2AAuditEntry[];
   total: number;
   truncated: boolean;
+  enabled: boolean;
+}
+
+export interface A2ACanMessageQuery {
+  from: string;
+  to: string;
+  fromKind?: string;
+  toKind?: string;
+  toNamespace?: string;
+  action?: string;
 }
 
 export const a2aApi = {
   getDirectory: async (namespace?: string): Promise<A2ADirectoryResponse> => {
     const query = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
     return request<A2ADirectoryResponse>(`/a2a/v1/directory${query}`);
+  },
+  canMessage: async (
+    namespace: string,
+    params: A2ACanMessageQuery
+  ): Promise<A2ACanMessageResponse> => {
+    const search = new URLSearchParams({ from: params.from, to: params.to });
+    if (params.fromKind) search.set('fromKind', params.fromKind);
+    if (params.toKind) search.set('toKind', params.toKind);
+    if (params.toNamespace) search.set('toNamespace', params.toNamespace);
+    if (params.action) search.set('action', params.action);
+    return request<A2ACanMessageResponse>(
+      `/namespaces/${encodeURIComponent(namespace)}/a2a/can-message?${search.toString()}`
+    );
   },
   listPolicies: async (namespace: string): Promise<A2APolicyListResponse> => {
     return request<A2APolicyListResponse>(

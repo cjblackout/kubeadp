@@ -25,7 +25,7 @@ func TestUpdateAgentStatusConflictIsAMarker(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", ResourceVersion: "1"},
-		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
+		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
 	}
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).
@@ -50,7 +50,7 @@ func TestUpdateAgentStatusOtherErrorsKeepContext(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", ResourceVersion: "1"},
-		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace", ServiceAccountName: "sa"},
+		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
 	}
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).

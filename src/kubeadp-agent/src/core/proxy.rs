@@ -79,6 +79,76 @@ pub fn build_no_proxy(existing: Option<&str>) -> String {
     entries.join(",")
 }
 
+/// Whether `host` matches a comma-separated `NO_PROXY` list. Entries follow
+/// the usual rules: `*` matches everything, a leading `.` matches the domain
+/// and all its subdomains, anything else matches exactly or as a `.`-prefixed
+/// subdomain. All comparisons are case-insensitive.
+pub fn host_bypasses_proxy(host: &str, no_proxy: Option<&str>) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let Some(list) = no_proxy else {
+        return false;
+    };
+    for entry in list.split(',') {
+        let entry = entry.trim().to_ascii_lowercase();
+        if entry.is_empty() {
+            continue;
+        }
+        if entry == "*" {
+            return true;
+        }
+        if let Some(domain) = entry.strip_prefix('.') {
+            if host == domain || host.ends_with(&format!(".{domain}")) {
+                return true;
+            }
+        } else if host == entry || host.ends_with(&format!(".{entry}")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The lowercase host of an absolute `http://`/`https://` URL, used for
+/// `NO_PROXY` bypass checks.
+pub fn proxy_target_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority
+        .rsplit_once(':')
+        .map(|(h, _)| h)
+        .unwrap_or(authority);
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_ascii_lowercase())
+    }
+}
+
+/// A `ureq` proxy for `target_url` taken from a candidate `proxy_url`, honoring
+/// `NO_PROXY` (with the always-appended cluster defaults for `.cluster.local`
+/// and `.svc`). Returns `None` when there is no proxy, the proxy URL is empty,
+/// or the target host is on the bypass list — so in-cluster services are never
+/// routed through a proxy.
+pub fn ureq_proxy_for_url(proxy_url: Option<&str>, target_url: &str) -> Option<ureq::Proxy> {
+    let proxy_url = proxy_url?.trim();
+    if proxy_url.is_empty() {
+        return None;
+    }
+    let host = proxy_target_host(target_url)?;
+    let no_proxy = build_no_proxy(
+        std::env::var("NO_PROXY")
+            .ok()
+            .or_else(|| std::env::var("no_proxy").ok())
+            .as_deref(),
+    );
+    if host_bypasses_proxy(&host, Some(&no_proxy)) {
+        return None;
+    }
+    ureq::Proxy::new(proxy_url).ok()
+}
+
 /// Configures proxy environment variables on a child process `Command`.
 ///
 /// Precedence:
@@ -334,6 +404,41 @@ mod tests {
     }
 
     #[test]
+    fn test_host_bypasses_proxy_matching_rules() {
+        let defaults = Some("localhost,127.0.0.1,0.0.0.0,.cluster.local,.svc");
+        assert!(host_bypasses_proxy("litellm.ns.svc", defaults));
+        assert!(host_bypasses_proxy(
+            "litellm.ns.svc.cluster.local",
+            defaults
+        ));
+        assert!(host_bypasses_proxy("LOCALHOST", defaults));
+        assert!(
+            host_bypasses_proxy("svc", defaults),
+            "a dot entry matches its own domain too"
+        );
+        assert!(!host_bypasses_proxy("notsvc", defaults));
+        assert!(!host_bypasses_proxy("api.openai.com", defaults));
+
+        assert!(host_bypasses_proxy(
+            "a.internal.corp",
+            Some("internal.corp")
+        ));
+        assert!(host_bypasses_proxy("internal.corp", Some("internal.corp")));
+        assert!(!host_bypasses_proxy(
+            "notinternal.corp",
+            Some("internal.corp")
+        ));
+        assert!(host_bypasses_proxy(
+            "a.internal.corp",
+            Some("internal.CORP")
+        ));
+        assert!(host_bypasses_proxy("anything.example.com", Some("*")));
+        assert!(!host_bypasses_proxy("api.openai.com", None));
+        assert!(!host_bypasses_proxy("", Some("*")));
+        assert!(host_bypasses_proxy("api.openai.com.", Some("openai.com")));
+    }
+
+    #[test]
     fn test_apply_proxy_per_job_override() {
         let mut cmd = Command::new("echo");
         let cfg = Config {
@@ -447,5 +552,27 @@ mod tests {
                 "corp.local,localhost,127.0.0.1,0.0.0.0,.cluster.local,.svc".to_string()
             ))
         );
+    }
+
+    #[test]
+    fn test_ureq_proxy_for_url_bypasses_in_cluster_hosts() {
+        // The in-cluster default URL ends in `.svc`/`.cluster.local`, which the
+        // always-appended cluster defaults cover, so a configured proxy must
+        // never be attached for it.
+        let in_cluster = ureq_proxy_for_url(
+            Some("http://egress:3128"),
+            crate::core::hindsight::HINDSIGHT_DEFAULT_URL,
+        );
+        assert!(
+            in_cluster.is_none(),
+            "in-cluster hindsight service must bypass the proxy"
+        );
+
+        // A plain external host keeps the proxy when nothing bypasses it.
+        let external = ureq_proxy_for_url(Some("http://egress:3128"), "https://api.anthropic.com");
+        assert!(external.is_some());
+
+        // No proxy configured yields none.
+        assert!(ureq_proxy_for_url(None, "https://api.anthropic.com").is_none());
     }
 }

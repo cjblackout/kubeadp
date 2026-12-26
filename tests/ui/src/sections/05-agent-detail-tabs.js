@@ -1,15 +1,21 @@
-const { gotoAndWaitReady, waitForBodyReady, clickTabAndWait } = require('../lib');
+const { gotoAndWaitReady, waitForBodyReady, waitForText, clickTabAndWait } = require('../lib');
 
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
+  const ns = ctx.ns;
+
+  // Detail links on the list page. The header "Create" link and the per-row
+  // "Edit" link share the /agents/ href prefix, so they are excluded.
+  const agentRowLinks = (page) =>
+    page.locator('a[href^="/agents/"]:not([href$="/create"]):not([href$="/edit"])');
 
   await h.step('ui_agents_storage_free', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
   });
 
-  await h.step('ui_agents_executor_image_name', async () => {
+  await h.step('ui_agents_image_name', async () => {
     const body = await page.locator('body').innerText();
-    h.assert(!/kubeopencode/i.test(body), 'Executor image must never show kubeopencode');
+    h.assert(!/kubeopencode/i.test(body), 'Agent image must never show kubeopencode');
   });
 
   await h.step('ui_quota_tab_no_fresh_on_open', async () => {
@@ -23,20 +29,36 @@ async function runSection(page, h, ctx) {
     h.assert(freshCalls.length === 0, `Quota tab sent fresh=true on open: ${freshCalls.join(', ')}`);
   });
 
-  // Sessions now live on the orchestrator Agent page as collapsible sections.
+  // The first agent row is the orchestrator; its detail page has a Sessions
+  // tab (role-based tabs: orchestrators get Sessions, workers get Jobs).
   await h.step('ui_agent_sessions_tab_on_agent_page', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
-    const agentLinks = await page.locator('a[href^="/agents/"]').first();
-    if (await agentLinks.count()) {
-      await agentLinks.first().click();
-      await waitForBodyReady(page);
-      const sessionsTab = page.getByRole('button', { name: 'Orchestrator Sessions' });
-      if (await sessionsTab.count()) {
-        await clickTabAndWait(page, sessionsTab);
-        const body = await page.locator('body').innerText();
-        h.assert(body.length > 20, 'Agent page Sessions tab rendered');
-      }
-    }
+    const agentLinks = agentRowLinks(page);
+    await agentLinks.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await agentLinks.count()) > 0, 'Expected at least one agent detail link on the list page');
+    await agentLinks.first().click();
+    // The list has a Sessions column: wait for the page of the agent.
+    await page.waitForURL(/\/agents\/[^/]+\/[^/?#]+/, { timeout: 10000 });
+    await waitForBodyReady(page);
+    const sessionsTab = page.getByRole('button', { name: 'Sessions', exact: true });
+    await sessionsTab.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await sessionsTab.count()) > 0, 'Orchestrator agent detail page must have a Sessions tab');
+    await clickTabAndWait(page, sessionsTab);
+    const body = await page.locator('body').innerText();
+    h.assert(body.length > 20, 'Agent page Sessions tab rendered');
+
+    // The fixture session reports a live remote control: its row has the link
+    // (https, new tab); state and name stand in its settings.
+    const rcLink = page.getByRole('link', { name: /Open remote control/i });
+    await rcLink.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert(
+      (await rcLink.first().getAttribute('href')) === 'https://remote-control.example/sessions/session-orch-01/rc',
+      'remote control link must point at the reported https address',
+    );
+    h.assert(
+      (await rcLink.first().getAttribute('target')) === '_blank',
+      'remote control link must open a new tab',
+    );
   });
 
   // The global Sessions URL now renders the Sessions page directly.
@@ -44,6 +66,42 @@ async function runSection(page, h, ctx) {
     await page.goto(`${ctx.baseUrl}/sessions`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Sessions$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert(new URL(page.url()).pathname === '/sessions', `Expected URL to stay at /sessions, got ${page.url()}`);
+  });
+
+  // A quota snapshot whose window has already been reset must be shown as
+  // Stale, never as a current limit.
+  await h.step('ui_quota_stale_snapshot_marked', async () => {
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents`);
+    const agentLinks = agentRowLinks(page);
+    await agentLinks.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await agentLinks.count()) > 0, 'Expected at least one agent detail link on the list page');
+    await agentLinks.first().click();
+    await waitForBodyReady(page);
+    const quotaTab = page.getByRole('button', { name: 'Quota', exact: true });
+    await quotaTab.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await quotaTab.count()) > 0, 'Agent detail page must have a Quota tab');
+    await clickTabAndWait(page, quotaTab);
+    const panel = page.locator('[data-testid="quota-panel"]');
+    await panel.first().waitFor({ state: 'visible', timeout: 10000 });
+    // The fixture reports a snapshot whose windows have already been reset,
+    // so the past countdown and the Stale badge must both be present.
+    await waitForText(page, /\breset \d+[dhm] ago\b/, { timeout: 10000 });
+    const text = await panel.innerText();
+    h.assert(/\breset \d+[dhm] ago\b/i.test(text), `Expected an expired window countdown in the quota panel, got: ${text.slice(0, 300)}`);
+    h.assert(/Stale/.test(text), 'an expired quota window must render the Stale badge');
+  });
+
+  // Contexts, skills, and MCP servers belong to the Project, Job, and Agent
+  // Session now: the agent detail page renders no Contexts section; shared
+  // run settings live on the Projects tab.
+  await h.step('ui_agent_no_contexts_section', async () => {
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ns}/worker-opencode`);
+    const body = await page.locator('body').innerText();
+    h.assert(!/\bContexts\b/.test(body), 'Agent detail page must not render a Contexts section');
+    const projectsTab = page.getByRole('button', { name: 'Projects', exact: true });
+    await projectsTab.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await projectsTab.count()) > 0, 'Agent detail page must have a Projects tab');
+    await clickTabAndWait(page, projectsTab);
   });
 }
 

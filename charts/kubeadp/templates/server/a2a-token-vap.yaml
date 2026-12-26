@@ -20,11 +20,23 @@ spec:
         request.userInfo.username == "system:serviceaccount:{{ include "kubeadp.namespace" . }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
   validations:
     - expression: >-
-        request.name.startsWith("kubeadp-session-") || request.name.startsWith("kubeadp-job-")
-      message: "kubeadp control plane may only mint TokenRequests for kubeadp-session-* or kubeadp-job-* ServiceAccounts"
+        request.name.startsWith("kubeadp-session-") || request.name.startsWith("kubeadp-job-") || request.name.startsWith("kubeadp-agent-")
+      message: "kubeadp control plane may only mint TokenRequests for kubeadp-agent-*, kubeadp-session-* or kubeadp-job-* ServiceAccounts"
     - expression: >-
-        object.spec.audiences.size() > 0 && object.spec.audiences.all(a, a == "kubeadp-mesh")
-      message: "kubeadp control plane TokenRequests must be restricted to audience kubeadp-mesh"
+        object.spec.audiences.size() > 0 &&
+        (
+          object.spec.audiences.all(a, a == "kubeadp-mesh") ||
+          (
+            request.userInfo.username == "system:serviceaccount:{{ include "kubeadp.namespace" . }}:{{ include "kubeadp.controller.serviceAccountName" . }}" &&
+            object.spec.audiences.all(a, a == "kubeadp-mesh" || a == "https://kubernetes.default.svc.cluster.local" || a == "https://kubernetes.default.svc" || a == "api"{{ range .Values.controller.access.apiAudiences }} || a == {{ . | quote }}{{ end }})
+          )
+        )
+      message: "kubeadp control plane TokenRequests must use the mesh audience, or for the controller only the mesh or Kubernetes API server audience"
+    - expression: >-
+        has(object.spec.expirationSeconds) &&
+        object.spec.expirationSeconds > 0 &&
+        object.spec.expirationSeconds <= 3600
+      message: "kubeadp control plane TokenRequests must specify a short lifetime (1 to 3600 seconds)"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

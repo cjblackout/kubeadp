@@ -1,19 +1,24 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, Project, ProjectSpec, engineDisplayName } from '../api/client';
+import api, { Agent, Project, ProjectSpec, formatHosts, engineDisplayName } from '../api/client';
+import StatusBadge from '../components/StatusBadge';
+import AgentStatusBadge from '../components/AgentStatusBadge';
+import { EngineLabel, EngineLogo } from '../components/EngineLabel';
+import ContextList from '../components/ContextList';
+import type { ContextInfo, ProjectContextSpec, ProjectCredentialSpec, ProjectExternalSecretSpec } from '../api/client';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import { DetailSkeleton } from '../components/Skeleton';
 import ConditionsSection from '../components/ConditionsSection';
 import RawButton from '../components/RawButton';
+import { EditIconButton } from '../components/EditIconButton';
 import ReferencePicker from '../components/ReferencePicker';
 import { resourceToYaml } from '../lib/yaml';
 import { useToast } from '../contexts/ToastContext';
-import {
-  getUnifiedContexts,
-  getUnifiedCredentials,
-} from '../components/ProjectSpecForm';
+import ConfirmDialog from '../components/ConfirmDialog';
+import { DeleteIconButton } from '../components/ActionIconButtons';
 
 function specFromProject(project: Project): ProjectSpec {
   if (project.spec) {
@@ -33,17 +38,53 @@ function specFromProject(project: Project): ProjectSpec {
   };
 }
 
-function agentStatusLabel(agent?: Agent): { label: string; className: string } {
-  if (!agent) {
-    return { label: 'Unknown', className: 'bg-stone-100 text-stone-600' };
+type CredentialEntry =
+  | { kind: 'secret'; credential: ProjectCredentialSpec }
+  | { kind: 'external'; externalSecret: ProjectExternalSecretSpec };
+
+/** Repositories and skills in the shape of the context list. */
+const repositoryContexts = (spec: ProjectSpec): ProjectContextSpec[] =>
+  (spec.repos ?? []).map((r) => ({ name: r.name, description: r.description, type: 'Git', git: r.git }));
+const givenContexts = (spec: ProjectSpec): ProjectContextSpec[] => [
+  ...(spec.contexts ?? []),
+  ...(spec.skills ?? []).map(
+    (s): ProjectContextSpec => ({ name: s.name, type: 'Skill', skill: s.git ?? { repository: '' } }),
+  ),
+];
+const credentialEntries = (spec: ProjectSpec): CredentialEntry[] => [
+  ...(spec.credentials ?? []).map((credential): CredentialEntry => ({ kind: 'secret', credential })),
+  ...(spec.externalSecrets ?? []).map((externalSecret): CredentialEntry => ({ kind: 'external', externalSecret })),
+];
+
+/** Maps a Project context spec (editable spec shape) to the read-only ContextInfo
+ * shape used by the shared ContextList. */
+function toContextInfo(c: ProjectContextSpec): ContextInfo {
+  const info: ContextInfo = {
+    name: c.name,
+    description: c.description,
+    type: c.type,
+    mountPath: c.mountPath,
+    text: c.text,
+  };
+  if (c.configMap) {
+    info.configMap = { name: c.configMap.name, key: c.configMap.key, optional: c.configMap.optional };
   }
-  if (agent.serverStatus?.suspended) {
-    return { label: 'Suspended', className: 'bg-amber-50 text-amber-700' };
+  if (c.git) {
+    info.git = {
+      repository: c.git.repository,
+      ref: c.git.ref,
+      path: c.git.path,
+      secretName: c.git.secretRef?.name,
+      sync: c.git.sync ? { enabled: !!c.git.sync.enabled, interval: c.git.sync.interval, policy: c.git.sync.policy } : undefined,
+    };
   }
-  if (agent.serverStatus?.ready) {
-    return { label: 'Ready', className: 'bg-emerald-50 text-emerald-700' };
+  if (c.url) {
+    info.url = { source: c.url.source };
   }
-  return { label: 'Pending', className: 'bg-stone-100 text-stone-600' };
+  if (c.skill) {
+    info.skill = { repository: c.skill.repository, ref: c.skill.ref, path: c.skill.path };
+  }
+  return info;
 }
 
 export const ProjectDetailPage: React.FC = () => {
@@ -53,21 +94,28 @@ export const ProjectDetailPage: React.FC = () => {
   const { addToast } = useToast();
 
   const [selectedAgentToAdd, setSelectedAgentToAdd] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [agentToRemove, setAgentToRemove] = useState<string | null>(null);
 
   const { data: project, isLoading, error } = useQuery({
     queryKey: ['project', namespace, name],
     queryFn: () => api.getProject(namespace, name),
   });
 
-  const { data: agentsData } = useQuery({
-    queryKey: ['agents', namespace],
-    queryFn: () => api.listAgents(namespace),
-    enabled: Boolean(namespace),
-  });
+  const { data: agentsData } = useListAll<Agent>(
+    ['project-agents', namespace],
+    (offset) =>
+      api.listAgents(namespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.agents,
+        total: res.total,
+      })),
+    { enabled: Boolean(namespace) },
+  );
 
   const deleteMutation = useMutation({
     mutationFn: () => api.deleteProject(namespace, name),
     onSuccess: () => {
+      setDeleteOpen(false);
       queryClient.invalidateQueries({ queryKey: ['projects', namespace] });
       addToast(`Project "${name}" deleted`, 'success');
       navigate('/projects');
@@ -79,13 +127,13 @@ export const ProjectDetailPage: React.FC = () => {
 
   const attachAgentMutation = useMutation({
     mutationFn: async (agentName: string) => {
-      const target = (agentsData?.agents || []).find((a) => a.name === agentName);
+      const target = (agentsData || []).find((a) => a.name === agentName);
       const existingProjects = target?.projects || [];
       if (existingProjects.some((p) => p.name === name)) return;
       const nextProjects = [...existingProjects, { name }];
-      await api.updateAgent(namespace, agentName, {
-        name: agentName,
-        projects: nextProjects,
+      await api.patchAgent(namespace, agentName, {
+        generation: target?.generation,
+        spec: { projects: nextProjects },
       });
     },
     onSuccess: () => {
@@ -101,13 +149,15 @@ export const ProjectDetailPage: React.FC = () => {
 
   const detachAgentMutation = useMutation({
     mutationFn: async (agentName: string) => {
-      const target = (agentsData?.agents || []).find((a) => a.name === agentName);
+      const target = (agentsData || []).find((a) => a.name === agentName);
       const existingProjects = target?.projects || [];
       const remaining = existingProjects.filter((p) => p.name !== name);
-      const nextProjects = remaining.length > 0 ? remaining : [{ name: 'default' }];
-      await api.updateAgent(namespace, agentName, {
-        name: agentName,
-        projects: nextProjects,
+      if (remaining.length === 0) {
+        throw new Error('an Agent needs at least one Project');
+      }
+      await api.patchAgent(namespace, agentName, {
+        generation: target?.generation,
+        spec: { projects: remaining },
       });
     },
     onSuccess: () => {
@@ -142,11 +192,11 @@ export const ProjectDetailPage: React.FC = () => {
   }
 
   const effectiveSpec = specFromProject(project);
-  const unifiedContexts = getUnifiedContexts(effectiveSpec);
-  const unifiedCredentials = getUnifiedCredentials(effectiveSpec);
-  const plugins = effectiveSpec.plugins || [];
+  const repositories = repositoryContexts(effectiveSpec);
+  const contexts = givenContexts(effectiveSpec);
+  const credentials = credentialEntries(effectiveSpec);
 
-  const allAgents = agentsData?.agents || [];
+  const allAgents = agentsData || [];
   const agentsByName = new Map(allAgents.map((a) => [a.name, a]));
   const attachedAgentNames = project.agents || [];
   const availableAgentsToAdd = allAgents.filter((a) => !attachedAgentNames.includes(a.name));
@@ -165,40 +215,19 @@ export const ProjectDetailPage: React.FC = () => {
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-[60%] sm:min-w-0 flex-1">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <h2 className="font-display text-xl font-bold text-stone-900">
+                <h2 className="font-display text-xl font-bold text-stone-900 break-words">
                   {project.displayName || project.name}
                 </h2>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                    project.valid
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : 'bg-amber-50 text-amber-700'
-                  }`}
-                >
-                  {project.valid ? 'Valid' : 'Pending'}
-                </span>
+                <StatusBadge phase={project.valid ? 'Valid' : 'Pending'} tone={project.valid ? 'ok' : 'warn'} />
               </div>
-              <p className="text-xs text-stone-400 mt-0.5 font-mono">
+              <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">
                 {project.name} · {namespace}
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Link
-                to={`/projects/${namespace}/${name}/edit`}
-                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
-              >
-                Edit
-              </Link>
-              <button
-                type="button"
-                onClick={() => deleteMutation.mutate()}
-                disabled={deleteMutation.isPending}
-                className="px-3 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors disabled:opacity-50"
-              >
-                {deleteMutation.isPending ? 'Deleting...' : 'Delete Project'}
-              </button>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
+              <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
               <RawButton
                 queryKey={['project', namespace, name]}
                 loadYaml={() =>
@@ -219,6 +248,7 @@ export const ProjectDetailPage: React.FC = () => {
                 resource="Project"
                 subtitle={`${namespace}/${name}`}
               />
+              <EditIconButton to={`/projects/${namespace}/${name}/edit`} />
             </div>
           </div>
         </div>
@@ -228,27 +258,27 @@ export const ProjectDetailPage: React.FC = () => {
               {/* Summary metrics */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Contexts</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Repositories</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
-                    {unifiedContexts.length}
+                    {repositories.length}
                   </p>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Agents</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Agents</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
                     {attachedAgentNames.length}
                   </p>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Credentials</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Credentials</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
-                    {unifiedCredentials.length}
+                    {credentials.length}
                   </p>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Plugins</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Contexts</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
-                    {plugins.length}
+                    {contexts.length}
                   </p>
                 </div>
               </div>
@@ -264,79 +294,31 @@ export const ProjectDetailPage: React.FC = () => {
                 </div>
               )}
 
+              <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
+                <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">Repositories</h3>
+                {repositories.length === 0 ? (
+                  <p className="text-sm text-stone-500">None. Jobs work in an empty repository named {name}.</p>
+                ) : (
+                  <ContextList title="" contexts={repositories.map(toContextInfo)} />
+                )}
+              </div>
+
               {/* Contexts Table */}
               <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="font-display text-sm font-semibold text-stone-800">
                     Contexts
                   </h3>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
-                    className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                  >
-                    Manage Contexts
-                  </button>
+                  <EditIconButton to={`/projects/${namespace}/${name}/edit`} />
                 </div>
-                {unifiedContexts.length === 0 ? (
+                {contexts.length === 0 ? (
                   <p className="text-sm text-stone-500">No contexts configured.</p>
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
-                    <table className="min-w-full divide-y divide-stone-200 text-sm">
-                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
-                        <tr>
-                          <th className="px-4 py-2.5">Name</th>
-                          <th className="px-4 py-2.5">Type</th>
-                          <th className="px-4 py-2.5">Source</th>
-                          <th className="px-4 py-2.5">Target</th>
-                          <th className="px-4 py-2.5 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-stone-100">
-                        {unifiedContexts.map((c, i) => {
-                          const source =
-                            c.type === 'Git'
-                              ? c.git?.repository || '—'
-                              : c.type === 'Skill'
-                                ? c.skill?.repository || '—'
-                                : c.type === 'ConfigMap'
-                                  ? c.configMap?.name || '—'
-                                  : c.type === 'URL'
-                                    ? c.url?.source || '—'
-                                    : c.type === 'Runtime'
-                                      ? 'Platform runtime'
-                                      : c.text?.slice(0, 40) || '—';
-                          return (
-                            <tr key={i}>
-                              <td className="px-4 py-2.5 font-medium text-stone-800">
-                                {c.name || `context-${i + 1}`}
-                              </td>
-                              <td className="px-4 py-2.5">
-                                <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 text-xs font-medium">
-                                  {c.type}
-                                </span>
-                              </td>
-                              <td className="px-4 py-2.5 font-mono text-xs text-stone-600 max-w-xs truncate">
-                                {source}
-                              </td>
-                              <td className="px-4 py-2.5 font-mono text-xs text-stone-500">
-                                {c.mountPath || (c.type === 'Skill' ? `/skills/${c.name || i + 1}` : 'Default (agent context file)')}
-                              </td>
-                              <td className="px-4 py-2.5 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
-                                  className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                                >
-                                  Edit
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ContextList
+                    title=""
+                    contexts={contexts.map(toContextInfo)}
+                    loadContent={(id) => api.getProjectContextContent(namespace, name, id)}
+                  />
                 )}
               </div>
 
@@ -346,63 +328,45 @@ export const ProjectDetailPage: React.FC = () => {
                   <h3 className="font-display text-sm font-semibold text-stone-800">
                     Credentials
                   </h3>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
-                    className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                  >
-                    Manage Credentials
-                  </button>
+                  <EditIconButton to={`/projects/${namespace}/${name}/edit`} />
                 </div>
-                {unifiedCredentials.length === 0 ? (
+                {credentials.length === 0 ? (
                   <p className="text-sm text-stone-500">No credentials configured.</p>
                 ) : (
                   <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
                     <table className="min-w-full divide-y divide-stone-200 text-sm">
-                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
+                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500">
                         <tr>
                           <th className="px-4 py-2.5">Name</th>
                           <th className="px-4 py-2.5">Type</th>
                           <th className="px-4 py-2.5">Source</th>
                           <th className="px-4 py-2.5">Target</th>
-                          <th className="px-4 py-2.5 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-stone-100">
-                        {unifiedCredentials.map((entry, i) => (
+                        {credentials.map((entry, i) => (
                           <tr key={i}>
                             <td className="px-4 py-2.5 font-medium text-stone-800">
-                              {entry.kind === 'external'
-                                ? entry.externalSecret?.name
-                                : entry.credential?.name}
+                              {entry.kind === 'external' ? entry.externalSecret.name : entry.credential.name}
                             </td>
                             <td className="px-4 py-2.5">
                               <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 text-xs font-medium">
                                 {entry.kind === 'external'
                                   ? 'External Secret'
-                                  : entry.kind === 'env'
-                                    ? 'Environment Secret'
-                                    : 'Mounted Secret'}
+                                  : entry.credential.mountPath
+                                    ? 'File'
+                                    : 'Variable'}
                               </span>
                             </td>
                             <td className="px-4 py-2.5 font-mono text-xs text-stone-600">
                               {entry.kind === 'external'
-                                ? `${entry.externalSecret?.storeRef?.kind || 'ClusterSecretStore'}/${entry.externalSecret?.storeRef?.name}`
-                                : entry.credential?.secretRef.name}
+                                ? `${entry.externalSecret.storeRef.kind || 'ClusterSecretStore'}/${entry.externalSecret.storeRef.name}`
+                                : entry.credential.secretRef.name}
                             </td>
                             <td className="px-4 py-2.5 font-mono text-xs text-stone-500">
                               {entry.kind === 'external'
-                                ? `${(entry.externalSecret?.data?.length || 0) + (entry.externalSecret?.dataFrom?.length || 0)} mapping(s)`
-                                : entry.credential?.env || entry.credential?.mountPath || 'All keys as env'}
-                            </td>
-                            <td className="px-4 py-2.5 text-right">
-                              <button
-                                type="button"
-                                onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
-                                className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                              >
-                                Edit
-                              </button>
+                                ? `${(entry.externalSecret.data?.length || 0) + (entry.externalSecret.dataFrom?.length || 0)} mapping(s)`
+                                : entry.credential.env || entry.credential.mountPath || 'All keys as variables'}
                             </td>
                           </tr>
                         ))}
@@ -485,8 +449,9 @@ export const ProjectDetailPage: React.FC = () => {
                         options={availableAgentsToAdd.map((a) => ({
                           value: a.name,
                           label: `${a.name} — ${engineDisplayName(a.engine || 'opencode')}${a.engineSource === 'default' ? ' (default)' : ''}`,
+                          icon: <EngineLogo engine={a.engine || 'opencode'} />,
                         }))}
-                        placeholder="Select agent..."
+                        placeholder="Select agent"
                         size="sm"
                         aria-label="Select Agent to Add"
                         className="min-w-[180px]"
@@ -507,10 +472,10 @@ export const ProjectDetailPage: React.FC = () => {
                 ) : (
                   <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
                     <table className="min-w-full divide-y divide-stone-200 text-sm">
-                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
+                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500">
                         <tr>
                           <th className="px-4 py-2.5">Name</th>
-                          <th className="px-4 py-2.5">Role</th>
+                          <th className="px-4 py-2.5">Hosts</th>
                           <th className="px-4 py-2.5">Engine</th>
                           <th className="px-4 py-2.5">Status</th>
                           <th className="px-4 py-2.5 text-right">Actions</th>
@@ -519,7 +484,6 @@ export const ProjectDetailPage: React.FC = () => {
                       <tbody className="divide-y divide-stone-100">
                         {attachedAgentNames.map((agentName) => {
                           const agent = agentsByName.get(agentName);
-                          const st = agentStatusLabel(agent);
                           return (
                             <tr key={agentName}>
                               <td className="px-4 py-2.5 font-medium">
@@ -530,13 +494,13 @@ export const ProjectDetailPage: React.FC = () => {
                                   {agentName}
                                 </Link>
                               </td>
-                              <td className="px-4 py-2.5 text-stone-600 capitalize">
-                                {agent?.role || 'worker'}
+                              <td className="px-4 py-2.5 text-stone-600">
+                                {agent ? formatHosts(agent.hosts) : '—'}
                               </td>
                               <td className="px-4 py-2.5 font-mono text-xs text-stone-600">
                                 {agent ? (
                                   <>
-                                    {engineDisplayName(agent.engine || 'opencode')}
+                                    <EngineLabel engine={agent.engine || 'opencode'} />
                                     {agent.engineSource === 'default' && (
                                       <span className="text-stone-400 ml-1">(default)</span>
                                     )}
@@ -544,15 +508,20 @@ export const ProjectDetailPage: React.FC = () => {
                                 ) : '—'}
                               </td>
                               <td className="px-4 py-2.5">
-                                <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${st.className}`}>
-                                  {st.label}
-                                </span>
+                                {agent ? (
+                                  <AgentStatusBadge
+                                    suspended={agent.serverStatus?.suspended}
+                                    ready={agent.serverStatus?.ready}
+                                  />
+                                ) : (
+                                  '—'
+                                )}
                               </td>
                               <td className="px-4 py-2.5 text-right">
                                 <button
                                   type="button"
                                   disabled={detachAgentMutation.isPending}
-                                  onClick={() => detachAgentMutation.mutate(agentName)}
+                                  onClick={() => setAgentToRemove(agentName)}
                                   className="text-xs font-medium text-rose-600 hover:text-rose-700 disabled:opacity-40"
                                 >
                                   Remove
@@ -573,6 +542,30 @@ export const ProjectDetailPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={agentToRemove !== null}
+        title="Remove Agent"
+        variant="danger"
+        confirmLabel="Remove"
+        busy={detachAgentMutation.isPending}
+        onConfirm={() => {
+          if (agentToRemove) detachAgentMutation.mutate(agentToRemove, { onSettled: () => setAgentToRemove(null) });
+        }}
+        onCancel={() => setAgentToRemove(null)}
+        message={`This removes agent "${agentToRemove ?? ''}" from project "${name}". The agent restarts without the repositories and configuration of the project.`}
+      />
+
+      <ConfirmDialog
+        open={deleteOpen}
+        title="Delete Project"
+        variant="danger"
+        confirmLabel="Delete"
+        busy={deleteMutation.isPending}
+        onConfirm={() => deleteMutation.mutate()}
+        onCancel={() => setDeleteOpen(false)}
+        message={`This removes the project "${name}" in "${namespace}" and its shared configuration (repos, contexts, credentials). Agents that still reference it cannot be updated until they switch to another project.`}
+      />
     </div>
   );
 };

@@ -3,10 +3,12 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
@@ -16,6 +18,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	fakekubeadp "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 )
 
@@ -58,9 +61,6 @@ func TestAgentWorkerHandler(t *testing.T) {
 	r.Get("/namespaces/{namespace}/agents/{name}/worker/quota", h.Quota)
 	r.Get("/namespaces/{namespace}/agents/{name}/worker/projects", h.Projects)
 	r.Get("/namespaces/{namespace}/agents/{name}/worker/auth/status", h.AuthStatus)
-	r.Get("/namespaces/{namespace}/agents/{name}/worker/remote-control/status", h.RemoteControlStatus)
-	r.Post("/namespaces/{namespace}/agents/{name}/worker/remote-control/enable", h.RemoteControlEnable)
-	r.Post("/namespaces/{namespace}/agents/{name}/worker/remote-control/disable", h.RemoteControlDisable)
 	r.Post("/namespaces/{namespace}/agents/{name}/worker/gc", h.GC)
 	r.Post("/namespaces/{namespace}/agents/{name}/worker/init", h.Init)
 	r.Post("/namespaces/{namespace}/agents/{name}/worker/jobs/repair", h.RepairJobs)
@@ -87,14 +87,6 @@ func TestAgentWorkerHandler(t *testing.T) {
 	r.ServeHTTP(wModels, reqModels)
 	if wModels.Code != http.StatusOK {
 		t.Fatalf("expected 200 from worker models, got %d: %s", wModels.Code, wModels.Body.String())
-	}
-
-	// 4. Remote Control Enable
-	reqRC := httptest.NewRequest(http.MethodPost, "/namespaces/default/agents/test-agent/worker/remote-control/enable", nil)
-	wRC := httptest.NewRecorder()
-	r.ServeHTTP(wRC, reqRC)
-	if wRC.Code != http.StatusOK {
-		t.Fatalf("expected 200 from worker remote-control enable, got %d: %s", wRC.Code, wRC.Body.String())
 	}
 
 	// 5. GC
@@ -167,5 +159,68 @@ func TestAgentWorkerHandlerAuthRoutes(t *testing.T) {
 	r.ServeHTTP(wDel, reqDel)
 	if wDel.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for missing agent on delete, got %d: %s", wDel.Code, wDel.Body.String())
+	}
+}
+
+func TestQuotaV2MarksStaleSnapshots(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	now := metav1.NewTime(time.Now())
+	future := metav1.NewTime(time.Now().Add(3 * time.Hour))
+	past := metav1.NewTime(time.Now().Add(-48 * time.Hour))
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Quota: &kubeadpv1alpha1.QuotaConfig{
+				Provider: &kubeadpv1alpha1.QuotaProvider{Enforcement: kubeadpv1alpha1.QuotaEnforcementWarn},
+			},
+		},
+		Status: kubeadpv1alpha1.AgentStatus{
+			Quota: &kubeadpv1alpha1.QuotaStatus{
+				FetchedAt: &now,
+				Snapshots: []kubeadpv1alpha1.QuotaSnapshotStatus{{
+					Engine:    "opencode",
+					FetchedAt: now,
+					Windows: []kubeadpv1alpha1.QuotaWindowStatus{
+						{Name: kubeadpv1alpha1.QuotaWindowFiveHour, Group: "g", RemainingPercent: 60, ResetsAt: &future},
+						{Name: kubeadpv1alpha1.QuotaWindowWeekly, Group: "g", RemainingPercent: 27, ResetsAt: &past},
+					},
+				}},
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
+	h := NewAgentWorkerHandler(cl, "cluster.local")
+	r := chi.NewRouter()
+	r.Get("/namespaces/{namespace}/agents/{name}/quota", h.QuotaV2)
+
+	req := httptest.NewRequest(http.MethodGet, "/namespaces/default/agents/test-agent/quota", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 from quota view, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp struct {
+		Snapshots []kubeadp.QuotaSnapshot `json:"snapshots"`
+		Decision  *kubeadp.QuotaDecision  `json:"decision"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(resp.Snapshots) != 1 || len(resp.Snapshots[0].Windows) != 2 {
+		t.Fatalf("expected one snapshot with two windows, got %s", w.Body.String())
+	}
+	if resp.Snapshots[0].Windows[0].Stale {
+		t.Fatalf("live window must not be stale: %+v", resp.Snapshots[0].Windows[0])
+	}
+	if !resp.Snapshots[0].Windows[1].Stale {
+		t.Fatalf("window past its reset must be marked stale in the REST answer: %+v", resp.Snapshots[0].Windows[1])
+	}
+	if resp.Decision == nil || !resp.Decision.Stale {
+		t.Fatalf("expected the decision to be marked stale for an expired snapshot: %+v", resp.Decision)
 	}
 }

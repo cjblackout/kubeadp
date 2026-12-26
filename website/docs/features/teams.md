@@ -2,13 +2,15 @@
 
 A **Team** is a named Kubernetes resource (`kubeadp.io/v1alpha1`, short name `tm`) that
 gives a group of Agents in one namespace a stable identity: a display name, an optional
-description, declared defaults and A2A policy, and a controller-maintained status. The
-actual mesh mechanics between members — the shared `kubeadp-group-<group>` Secret (API
-token and jobset root key), mutual authentication, and job delegation — are and remain
-driven by the Agents' `spec.teamRef`.
+description, a declared A2A policy, and a controller-maintained status. The
+actual mesh mechanics between members — mutual authentication and job
+delegation — use the Agents' `spec.teamRef`; the A2A mesh authenticates through
+the kubeadp server as the central authority, and every Agent has its own API
+token Secret (`<name>-kubeadp`) read only by the controller, the server and that
+Agent. There is no shared team Secret.
 
-Every Agent belongs to a team: `spec.teamRef.name` is required unless the Agent is created
-from an `AgentTemplate` (`spec.templateRef`).
+Every Agent belongs to a team: `spec.teamRef.name` is required on every Agent, also when it is
+created from an `AgentTemplate` (`spec.templateRef`). An Agent never inherits a team from its template.
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -17,27 +19,27 @@ metadata:
   name: platform
 spec:
   displayName: Platform Team
-  description: Orchestrator and worker agents for platform work
+  description: Agents for platform jobs and sessions
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: lead
 spec:
-  role: orchestrator
+  hosts: [sessions]
   teamRef: {name: platform}
-  teamRef:
-    name: platform
+  projects:
+    - name: web-app
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: builder
 spec:
-  role: worker
+  hosts: [jobs]
   teamRef: {name: platform}
-  teamRef:
-    name: platform
+  projects:
+    - name: web-app
 ```
 
 ## Team spec
@@ -46,16 +48,14 @@ spec:
 |-------|---------|
 | `spec.displayName` | Human-readable name shown in the dashboard |
 | `spec.description` | Free-form description |
-| `spec.a2a.enabled` | Whether agent-to-agent communication is enabled within the team (default `true`) |
-| `spec.a2a.maxMessageBytes` | Cap on A2A message size inside the team |
-| `spec.a2a.rateLimit` | `requestsPerMinute` and `burst` for A2A traffic |
-| `spec.defaults` | Default `templateRef`, `projects`, `engine`, `sandbox`, `maxConcurrentJobs` and `quota` for members |
-| `spec.suspend` | Marks the team suspended |
+| `spec.a2a.enabled` | Whether agent-to-agent communication is enabled within the team (default `true`). When `false`, members of the team cannot message, reply to or see each other in the directory, regardless of any allow rule |
 
 The Team controller maintains **status only**: it does not rewrite member Agents. The
 effective runtime behavior of the mesh (shared credentials, A2A authentication, jobset
-keys) follows each Agent's `spec.teamRef`; declaring `spec.a2a` or `spec.defaults` on
-the Team records the intent but is not enforced on members by the controller.
+keys) follows each Agent's `spec.teamRef`. `spec.a2a.enabled: false` is enforced by the
+operator when it compiles the policy bundle: it yields built-in deny rules for the team
+that stop members from messaging, replying to or reading each other's tasks, even when a
+custom allow rule covers the same team.
 
 ## Team status
 
@@ -65,22 +65,20 @@ Team:
 ```yaml
 status:
   members:
-    - {agent: lead, role: orchestrator, ready: true, activeJobs: 0, sessions: 1}
-    - {agent: builder, role: worker, ready: true, activeJobs: 2}
+    - {agent: lead, hosts: [sessions], ready: true, activeJobs: 0, sessions: 1}
+    - {agent: builder, hosts: [jobs], ready: true, activeJobs: 2}
   orchestrators: 1
   conditions:
     - {type: Ready, status: "True"}
     - {type: MembersReady, status: "True", reason: AllMembersReady}
     - {type: A2AReady, status: "True", reason: Enabled}
-    - {type: QuotaOK, status: "True", reason: WithinQuota}
 ```
 
 | Condition | Meaning |
 |-----------|---------|
-| `Ready` | The team is usable (`Suspended` when `spec.suspend` is set, `MembersNotReady` when members are not ready) |
-| `MembersReady` | `AllMembersReady`, `NoMembers` or `MembersNotReady` |
+| `Ready` | The team is usable (`MembersNotReady` when members are not ready, `AllMembersSuspended` when all are suspended). A suspended member does not count |
+| `MembersReady` | `AllMembersReady`, `NoAgents`, `MembersNotReady` or `AllMembersSuspended` |
 | `A2AReady` | `Enabled` or `Disabled` (from `spec.a2a.enabled`) |
-| `QuotaOK` | `WithinQuota` (a quota is declared and within bounds) |
 
 ## Deleting a Team
 
@@ -97,16 +95,14 @@ The REST API can rewrite an Agent's `spec.teamRef` to another Team:
 POST /api/v1/namespaces/{ns}/teams/{team}/members/{agent}/move   # body: {"targetTeam": "..."}
 ```
 
-The move updates only the Team membership record; it does not change the Agent's
-`spec.teamRef`. Agents that should share credentials must keep the same `teamRef`
-(see [peer groups](agent-roles.md#orchestrator-and-workers-peergroup)).
+The move rewrites the Agent's `spec.teamRef` to the target Team, so the Agent's membership moves with it. Agents of a team do not share credentials: every Agent keeps its own API token Secret, so moving an Agent never changes its credentials.
 
 ## The Teams page
 
 The dashboard **Teams** page lists the teams of a namespace and each team's detail page
 renders the computed topology: orchestrators with their sessions, the workers with their
 readiness and active jobs, and the jobs running on the team with their origin. See
-[Agent Roles and Sessions](agent-roles.md#teams) for the adopted-job labels and the
+[Agent Roles and Sessions](agent-roles.md#teams) for the origin labels and the
 per-team view details.
 
 ## REST API
@@ -129,7 +125,3 @@ From the CLI:
 kubeadp-cli team ls [-n ns]                 # list teams
 kubeadp-cli team describe <group> [-n ns]   # members, sessions, jobs and health of one team
 ```
-
-## Upgrading from `spec.peerGroup`
-
-> **Breaking change:** `Agent.spec.peerGroup` has been removed and `Agent.spec.teamRef` is now mandatory. Before upgrading, create the corresponding `Team` resource in the namespace and set `spec.teamRef.name` on each `Agent`.

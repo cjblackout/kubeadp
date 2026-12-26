@@ -11,7 +11,6 @@ async function runSection(page, h, ctx) {
     ['ui_route_agents', '/agents'],
     ['ui_route_teams', '/teams'],
     ['ui_route_templates', '/templates'],
-    ['ui_route_registries', '/registries'],
     ['ui_route_projects', '/projects'],
     ['ui_route_config', '/config'],
   ];

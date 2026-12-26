@@ -39,7 +39,6 @@ func TestJobJSONRoundTrip(t *testing.T) {
 			Timeout:  &dur,
 			Hindsight: &JobHindsight{
 				Enabled: ptrBool(true),
-				Bank:    "dev-bank",
 				Query:   "context priming",
 			},
 			Proxy: "http://proxy.local:8080",
@@ -115,20 +114,15 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: AgentSpec{
-			Engine: &eng,
+			Engine:            &eng,
+			MaxConcurrentJobs: ptrInt32(8),
 			Worker: &WorkerConfig{
-				MaxParallel:       ptrInt32(8),
 				GCMaxAgeDays:      ptrInt32(7),
 				StallMinutes:      ptrInt32(15),
 				LaunchTimeoutSecs: ptrInt32(30),
 				ShutdownGraceSecs: ptrInt32(25),
-				DefaultModel:      "claude-3-7-sonnet",
 				DefaultEffort:     "medium",
-				DefaultBaseBranch: "main",
-				DefaultEngine:     &eng,
 				MaxRuntime:        "2h",
-				JobsDirName:       ".agent-jobs",
-				ReposRoot:         "/workspace/.agent-repos",
 				Proxy: &WorkerProxyConfig{
 					HTTP: &ValueOrSecretRef{
 						SecretKeyRef: &corev1.SecretKeySelector{
@@ -139,7 +133,6 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 				},
 				Hindsight: &WorkerHindsightConfig{
 					Enabled:    ptrBool(true),
-					Bank:       "bank-1",
 					AutoRecall: ptrBool(true),
 					AutoRetain: ptrBool(false),
 					APIKeySecretRef: &corev1.SecretKeySelector{
@@ -147,20 +140,11 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 						Key:                  "api-key",
 					},
 				},
-				RemoteControl: &WorkerRemoteControlConfig{
-					Enabled:   ptrBool(true),
-					Autostart: ptrBool(true),
-					CheckSecs: ptrInt32(30),
-				},
 				A2A: &WorkerA2AConfig{
 					Enabled:          ptrBool(true),
 					InterruptMinSecs: ptrInt32(15),
 					LiveStdin:        ptrBool(true),
 					Echo:             ptrBool(true),
-				},
-				Sandbox: &WorkerSandboxConfig{
-					ROPaths:  []string{"/workspace/read-only", "/etc/instructions"},
-					EnvAllow: []string{"CUSTOM_FLAG"},
 				},
 			},
 		},
@@ -221,8 +205,8 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 		t.Fatalf("failed to unmarshal agent: %v", err)
 	}
 
-	if decoded.Spec.Worker == nil || *decoded.Spec.Worker.MaxParallel != 8 {
-		t.Errorf("expected MaxParallel 8, got %+v", decoded.Spec.Worker)
+	if decoded.Spec.MaxConcurrentJobs == nil || *decoded.Spec.MaxConcurrentJobs != 8 {
+		t.Errorf("expected MaxConcurrentJobs 8, got %+v", decoded.Spec.MaxConcurrentJobs)
 	}
 	if decoded.Status.Worker == nil || decoded.Status.Worker.Capacity.Running != 2 {
 		t.Errorf("expected worker status running 2, got %+v", decoded.Status.Worker)
@@ -258,7 +242,7 @@ func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 		case filepath.Base(rel) == "kubeadp.io_jobs.yaml":
 			// Assert CEL rules and enum values exist
 			for _, exp := range []string{
-				"either agentRef or templateRef must be specified",
+				"agentRef is required: a job runs on an Agent",
 				"quota-exhausted",
 				"self-terminated",
 			} {
@@ -268,11 +252,9 @@ func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 			}
 		case filepath.Base(rel) == "kubeadp.io_agents.yaml":
 			for _, exp := range []string{
-				"spec.engine must match spec.worker.defaultEngine when both are",
 				"opencode",
 				"antigravity",
 				"claude-code",
-				"roPaths entries must be absolute paths without",
 			} {
 				if !contains(content, exp) {
 					t.Errorf("%s missing expected token %q", rel, exp)

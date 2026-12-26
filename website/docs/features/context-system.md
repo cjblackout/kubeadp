@@ -1,6 +1,6 @@
 # Flexible Context System
 
-Jobs and Agents use inline **ContextItem** to provide additional context to AI agents.
+Projects, Jobs, Cron Jobs and Agent Sessions use inline **ContextItem** to provide additional context to AI agents.
 
 ## Context Types
 
@@ -9,7 +9,7 @@ Jobs and Agents use inline **ContextItem** to provide additional context to AI a
 | **Text** | Inline text content | `text` |
 | **ConfigMap** | Content from a Kubernetes ConfigMap | `configMap.name` |
 | **Git** | Content from a Git repository | `git.repository`, `git.ref`, `mountPath` |
-| **Runtime** | kubeadp platform awareness system prompt | _(none)_ |
+| **Runtime** | Static kubeadp platform explainer (no per-run data) | _(none)_ |
 | **URL** | Content fetched from a remote HTTP/HTTPS URL | `url.source` |
 
 ## Common Fields
@@ -21,20 +21,19 @@ All context types support these optional fields:
 | `name` | string | - | Identifier for logging, XML tags, and deduplication |
 | `description` | string | - | Human-readable documentation (no functional effect) |
 | `type` | string | (required) | Context type: `Text`, `ConfigMap`, `Git`, `Runtime`, or `URL` |
-| `mountPath` | string | - | Destination path (relative to workspaceDir). Empty = write to `.kubeadp/context.md` |
+| `mountPath` | string | - | Destination path (relative to the worktree of the run it belongs to). Empty = the content is added to the run's prompt (Text/ConfigMap/Runtime) or fetched to `.kubeadp/contexts/<name>` with a note in the prompt (URL). A Git context **requires** a `mountPath`. |
 | `fileMode` | *int32 | - | File permission mode (e.g., `493` for `0755` to make scripts executable) |
 
-## Content Aggregation
+## Where the Content Ends Up
 
-Contexts without `mountPath` are written to `.kubeadp/context.md` with XML tags. OpenCode loads this via `OPENCODE_CONFIG_CONTENT`, preserving any existing `AGENTS.md` in the repository.
-
-Contexts **with** `mountPath` are written as files at the specified path relative to workspaceDir. Absolute paths are used as-is.
+- **With `mountPath`:** the worker writes the context into the worktree of the run it belongs to: a single `text` value, one ConfigMap key, or a `Runtime` context becomes a file, all keys of a ConfigMap become a directory of files, a Git context is cloned, a URL is fetched to the path. For a Job, the written files are committed as the first commit of the job branch, so they are not part of the job diff. Relative paths are below the worktree; absolute paths are used as-is.
+- **Without `mountPath`:** a `Text`, single-key `ConfigMap` or `Runtime` context has its content appended to the Job's prompt, wrapped in a `<context name="..." type="...">` block. A `URL` context is fetched to `.kubeadp/contexts/<name>` in the worktree and a note in the prompt points the engine to that file. A `Git` context without a `mountPath` is rejected.
 
 ## Examples
 
 ### Text Context
 
-Inline text content, written to `.kubeadp/context.md` by default:
+Inline text content; without a `mountPath` it is appended to the Job's prompt:
 
 ```yaml
 contexts:
@@ -58,7 +57,7 @@ contexts:
     configMap:
       name: my-scripts
       key: run-tests.sh      # Optional: specific key (default: mount all keys)
-    mountPath: .scripts      # Relative to workspaceDir → /workspace/.scripts/
+    mountPath: .scripts      # Relative to the run's worktree
     fileMode: 493            # 0755 in decimal — makes scripts executable
 ```
 
@@ -76,7 +75,7 @@ contexts:
     git:
       repository: https://github.com/org/repo.git
       ref: main
-      mountPath: source-code
+    mountPath: source-code            # Git contexts need a mountPath
 
   - name: private-repo
     type: Git
@@ -85,9 +84,9 @@ contexts:
       ref: v2.0.0
       secretRef:
         name: github-git-credentials  # Secret with username + password (PAT)
-      mountPath: private-source
       depth: 1                        # Shallow clone (default: 1)
       recurseSubmodules: true         # Clone submodules recursively
+    mountPath: private-source
 
   - name: auto-synced-repo
     type: Git
@@ -114,32 +113,21 @@ kubectl create secret generic github-git-credentials \
   --from-literal=password=ghp_YourGitHubPAT
 ```
 
-**SSH Key Authentication:**
-```bash
-kubectl create secret generic git-ssh-credentials \
-  --from-file=ssh-privatekey=$HOME/.ssh/id_rsa \
-  --from-file=ssh-known-hosts=$HOME/.ssh/known_hosts
-```
+Only `http(s)` repositories are supported, authenticated with a personal access token (no SSH keys).
 
 See [Security - Git Authentication](../security.md#git-authentication-for-private-repositories) for provider-specific username formats.
 
 ### Runtime Context
 
-Injects kubeadp platform awareness into the agent's context. This automatically provides information about the Job, Agent, and cluster environment:
+Adds a short, static explanation of the kubeadp platform to the run: what a Job is, where the work happens (the run's worktree in a named project) and how to talk to the platform. It carries no per-run dynamic data:
 
 ```yaml
 contexts:
   - name: platform-info
-    type: Runtime
+  type: Runtime
 ```
 
-The Runtime context type generates a system prompt with details about:
-- Current Job name and namespace
-- Agent name and configuration
-- Cluster domain and service URLs
-- Workspace directory location
-
-No `mountPath` or other sub-fields are needed for Runtime context.
+With a `mountPath` the text is written to that path in the worktree; without one it is appended to the run's prompt. No other sub-fields are needed.
 
 ### URL Context
 

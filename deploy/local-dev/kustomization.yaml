@@ -24,7 +24,7 @@ namespace: test
 resources:
   - namespace.yaml
   - rbac.yaml
+  - project.yaml
   - agenttemplate.yaml
   - agent.yaml
   - cronjob.yaml
-  - registry.yaml
