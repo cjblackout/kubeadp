@@ -23,6 +23,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
+from truth import DEFAULT_PROJECT
 from lib.wait import poll_until
 
 CRON_LABEL = "kubeadp.io/cronjob"
@@ -75,7 +76,7 @@ def _wait_children(ctx, name: str, want: int, timeout_s: Optional[float] = None)
     try:
         poll_until(_check, timeout=timeout_s, interval=2.0, desc=f"cronjob {name} children={want}")
     except TimeoutError:
-        pass
+        return last[0]
     return last[0]
 
 
@@ -94,13 +95,13 @@ def _wait_total(ctx, name: str, want: int, timeout_s: Optional[float] = None) ->
     try:
         poll_until(_check, timeout=timeout_s, interval=2.0, desc=f"cronjob {name} totalExecutions={want}")
     except TimeoutError:
-        pass
+        return last[0]
     return last[0]
 
 
 def _mk(ctx, name: str, **over) -> None:
     body = {"name": name, "schedule": "*/5 * * * *",
-            "agentRef": {"name": AGENT}, "description": DESCRIPTION}
+            "agentRef": {"name": AGENT}, "project": DEFAULT_PROJECT, "description": DESCRIPTION}
     body.update(over)
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace, {"engine": "opencode"})
     code, _ = ctx.env.rest.post_json(_base(ctx), body)
@@ -132,12 +133,12 @@ def run_reject_invalid(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace, {"engine": "opencode"})
     code, _ = ctx.env.rest.post_json(_base(ctx),
                                      {"name": "j8-bad-sched", "schedule": "99 * * * *",
-                                      "agentRef": {"name": AGENT}})
+                                      "agentRef": {"name": AGENT}, "project": DEFAULT_PROJECT})
     ctx.assert_eq("badsched.code", code, 400)
     code, _ = ctx.env.rest.post_json(_base(ctx),
                                      {"name": "j8-bad-policy", "schedule": "* * * * *",
                                       "concurrencyPolicy": "Never",
-                                      "agentRef": {"name": AGENT}})
+                                      "agentRef": {"name": AGENT}, "project": DEFAULT_PROJECT})
     ctx.assert_eq("badpolicy.code", code, 400)
     code, _ = ctx.env.rest.post_json(_base(ctx),
                                      {"name": "j8-no-ref", "schedule": "* * * * *"})

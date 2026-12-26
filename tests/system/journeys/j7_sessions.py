@@ -35,6 +35,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
+from truth import DEFAULT_PROJECT
 from lib.wait import poll_until
 
 AGENT = "j7-orchestrator"
@@ -79,6 +80,13 @@ def _wait_phase(ctx, name: str, want: str, timeout_s: float = None) -> str:
         return last[0]
 
 
+def _create(ctx, agent: str, **extra):
+    """POST a session with its mandatory fields."""
+    body = {"name": NAME, "agentName": agent, "project": DEFAULT_PROJECT, "acceptTerms": True}
+    body.update(extra)
+    return ctx.env.rest.post_json(_base(ctx), body)
+
+
 def _session_uuid5(name: str) -> str:
     """The deterministic UUIDv5 of a session name (internal/controller/
     orchestrator.go SessionID: UUIDv5 in the DNS namespace, computed from the
@@ -101,8 +109,7 @@ def _session_uuid5(name: str) -> str:
 def run_create_orchestrator(ctx, engine):
     ns = ctx.env.namespace
     ctx.env.cluster.create_agent(AGENT, ns, {"hosts": ["sessions"], "engine": ENGINE})
-    code, resp = ctx.env.rest.post_json(_base(ctx),
-                                        {"name": NAME, "agentName": AGENT, "sandbox": True})
+    code, resp = _create(ctx, AGENT, sandbox=True)
     ctx.assert_eq("create.code", code, 201)
     rspec = (resp or {}).get("spec") or {}
     ctx.assert_eq("resp.agentName", (resp or {}).get("agentName"), AGENT)
@@ -129,23 +136,21 @@ def run_create_orchestrator(ctx, engine):
 def run_deny_non_orchestrator(ctx, engine):
     ns = ctx.env.namespace
     ctx.env.cluster.create_agent(WORKER_AGENT, ns, {"hosts": ["jobs"], "engine": ENGINE})
-    code, resp = ctx.env.rest.post_json(_base(ctx),
-                                        {"name": NAME, "agentName": WORKER_AGENT})
+    code, resp = _create(ctx, WORKER_AGENT)
     ctx.assert_eq("create.code", code, 422)
-    ctx.assert_in("create.error.mentions.orchestrator",
-                  "sessions run on orchestrator agents", (resp or {}).get("error", ""))
+    ctx.assert_in("create.error.names.reason",
+                  "does not host sessions", (resp or {}).get("error", ""))
     ctx.assert_eq("crd.absent", _crd(ctx, NAME), None)
 
 
 # ---------------------------------------------------------------------------
 # J7-03 read back: the response name/agent/namespace match, and the CRD status
-# carries the deterministic sessionId (UUIDv5 of the name) and remoteName
-# (<agent>-<name>) the product derives.
+# carries the deterministic sessionId (UUIDv5 of the name) the product derives.
 # ---------------------------------------------------------------------------
 def run_read_back_ids(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
                                  {"hosts": ["sessions"], "engine": ENGINE})
-    ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
+    _create(ctx, AGENT)
     code, resp = ctx.env.rest.get_json("%s/%s" % (_base(ctx), NAME))
     ctx.assert_eq("get.code", code, 200)
     ctx.assert_eq("resp.name", (resp or {}).get("name"), NAME)
@@ -153,7 +158,6 @@ def run_read_back_ids(ctx, engine):
     ctx.assert_eq("resp.namespace", (resp or {}).get("namespace"), ctx.env.namespace)
     st = (_crd(ctx, NAME) or {}).get("status") or {}
     ctx.assert_eq("crd.status.sessionId", st.get("sessionId"), _session_uuid5(NAME))
-    ctx.assert_eq("crd.status.remoteName", st.get("remoteName"), AGENT + "-" + NAME)
 
 
 def _wait_running_ready(ctx, name: str, timeout_s: float = None) -> None:
@@ -221,7 +225,7 @@ def _retry_transient(fn, *args, attempts=6, delay=2.0, **kwargs):
 def run_message(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
                                   {"hosts": ["sessions"], "engine": ENGINE})
-    ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
+    _create(ctx, AGENT)
     if getattr(ctx.env, "mode", "") == "real":
         _wait_running_ready(ctx, NAME)
     code, _resp = _retry_transient(ctx.env.rest.post_json,
@@ -248,7 +252,7 @@ def run_message(ctx, engine):
 def run_lifecycle(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
                                  {"hosts": ["sessions"], "engine": ENGINE})
-    ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
+    _create(ctx, AGENT)
     ctx.assert_eq("initial.phase", _phase(ctx, NAME), "Pending")
     if getattr(ctx.env, "mode", "") == "real":
         _wait_running_ready(ctx, NAME)
@@ -280,9 +284,9 @@ def run_lifecycle(ctx, engine):
 def run_duplicate(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
                                  {"hosts": ["sessions"], "engine": ENGINE})
-    code, _r = ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
+    code, _r = _create(ctx, AGENT)
     ctx.assert_eq("first.code", code, 201)
-    dcode, dres = ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
+    dcode, dres = _create(ctx, AGENT)
     ctx.assert_eq("second.code", dcode, 409)
     ctx.assert_eq("second.error", (dres or {}).get("error"), "Session already exists")
     cs = (_crd(ctx, NAME) or {}).get("spec") or {}
@@ -298,7 +302,7 @@ def run_duplicate(ctx, engine):
 def run_log_tail(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
                                   {"hosts": ["sessions"], "engine": ENGINE})
-    ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
+    _create(ctx, AGENT)
     if getattr(ctx.env, "mode", "") == "real":
         _wait_running_ready(ctx, NAME)
     log_path = "%s/%s/log" % (_base(ctx), NAME)
@@ -328,7 +332,7 @@ def run_log_tail(ctx, engine):
 def run_delete(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
                                  {"hosts": ["sessions"], "engine": ENGINE})
-    ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
+    _create(ctx, AGENT)
     status, _h, _b = ctx.env.rest.delete("%s/%s" % (_base(ctx), NAME))
     ctx.assert_eq("delete.code", status, 204)
     gcode, _g = ctx.env.rest.get_json("%s/%s" % (_base(ctx), NAME))
@@ -343,7 +347,7 @@ def run_delete(ctx, engine):
 def run_suspended(ctx, engine):
     ns = ctx.env.namespace
     ctx.env.cluster.create_agent(AGENT, ns, {"hosts": ["sessions"], "engine": ENGINE})
-    ctx.env.rest.post_json(_base(ctx), {"name": NAME, "agentName": AGENT})
+    _create(ctx, AGENT)
     crd = _crd(ctx, NAME)
     crd["spec"]["suspended"] = True
     ctx.env.cluster.put(crd)

@@ -110,6 +110,10 @@ def mock_agent_resources() -> Dict[str, Any]:
             "limits": {"cpu": "500m", "memory": "1Gi"}}
 
 
+# The Project of Agents and Jobs of cases that do not care about projects.
+DEFAULT_PROJECT = "mock-project"
+
+
 class Cluster:
     """kubectl-backed truth. All calls raise ClusterError on failure."""
 
@@ -211,14 +215,16 @@ class Cluster:
         })
         return name
 
-    def _ensure_team(self, namespace: str, name: str = "default") -> str:
-        """Ensure a Team exists in `namespace` so Agent.spec.teamRef is valid."""
-        self.apply({
-            "apiVersion": "kubeadp.io/v1alpha1",
-            "kind": "Team",
-            "metadata": {"name": name, "namespace": namespace},
-            "spec": {},
-        })
+    def _ensure_project(self, namespace: str, name: str = DEFAULT_PROJECT) -> str:
+        """Ensure the Project of Agents that name none exists in `namespace`.
+        It lists no repository: its jobs run in an empty one of the same name."""
+        if not self._exists("project", name, namespace):
+            self.apply({
+                "apiVersion": "kubeadp.io/v1alpha1",
+                "kind": "Project",
+                "metadata": {"name": name, "namespace": namespace},
+                "spec": {},
+            })
         return name
 
     def provision_agent(self, namespace: str, agent: str, engine: str,
@@ -264,6 +270,7 @@ class Cluster:
                           "namespace": namespace}],
         })
         team_name = self._ensure_team(namespace)
+        project_name = self._ensure_project(namespace)
         name = real_agent_name(agent, engine)
         self.apply({
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
@@ -272,6 +279,7 @@ class Cluster:
                 **agent_image(),
                 "engine": engine,
                 "teamRef": {"name": team_name},
+                "projects": [{"name": project_name}],
                 "workspaceDir": "/workspace",
                 "podSpec": {
                     "extraEnv": [
@@ -498,6 +506,8 @@ class Cluster:
                                   "namespace": namespace}]})
         team_name = (spec.get("teamRef") or {}).get("name") or "default"
         self._ensure_team(namespace, team_name)
+        if not spec.get("projects"):
+            spec["projects"] = [{"name": self._ensure_project(namespace)}]
         agent = {
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
             "metadata": {"name": name, "namespace": namespace},

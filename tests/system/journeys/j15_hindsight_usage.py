@@ -1,8 +1,8 @@
-"""Journey J15: Per-turn hindsight toggle and per-engine token usage.
+"""Journey J15: memory of a session, and token usage per engine.
 
 Covers:
-- Per-turn hindsight toggle (off by default; Claude Code only, others report unsupported)
-- Input/output token usage per engine
+- A Project that turns memory off turns it off for its sessions
+- The token usage of a job, as the model of each engine reported it
 """
 
 from __future__ import annotations
@@ -16,51 +16,64 @@ if _SYSTEM_DIR not in sys.path:
 
 from framework import CaseSpec
 from lib.cleanup import CleanupStack
+from lib.wait import poll_until
+from truth import job_worker
+
+PROJECT = "j15-proj"
+AGENT = "j15-agent"
+SESSION = "j15-sess"
+USAGE = "j9_usage"
+USAGE_IN, USAGE_OUT = 2048, 256
 
 
-def _ns(ctx) -> str:
-    return ctx.env.namespace
-
-
-def run_hindsight_toggle(ctx, engine) -> None:
-    ns = _ns(ctx)
+def run_memory_off(ctx, engine) -> None:
+    ns = ctx.env.namespace
+    base = f"/api/v1/namespaces/{ns}"
     with CleanupStack() as cleanup:
-        cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/projects/j15-proj"), "delete project j15-proj")
-        cleanup.add(lambda: ctx.env.rest.delete(f"/api/v1/namespaces/{ns}/agentsessions/j15-sess-cc"), "delete session j15-sess-cc")
-        # Project with hindsight config
-        status, _ = ctx.env.rest.post_json(
-            f"/api/v1/namespaces/{ns}/projects",
-            {"name": "j15-proj", "hindsight": {"enabled": False}},
-        )
-        ctx.assert_true("project.create.ok", status in (200, 201), f"POST /projects -> {status}")
+        cleanup.add(lambda: ctx.env.rest.delete(f"{base}/projects/{PROJECT}"), "delete project")
+        cleanup.add(lambda: ctx.env.cluster.delete_agent(AGENT, ns), "delete agent")
+        cleanup.add(lambda: ctx.env.rest.delete(f"{base}/agentsessions/{SESSION}"), "delete session")
+        code, _ = ctx.env.rest.post_json(f"{base}/projects", {"name": PROJECT, "hindsight": {"enabled": False}})
+        ctx.assert_eq("project.create.code", code, 201)
+        ctx.env.cluster.create_agent(AGENT, ns, {"engine": engine, "hosts": ["sessions"],
+                                                 "projects": [{"name": PROJECT}]})
+        code, _ = ctx.env.rest.post_json(f"{base}/agentsessions", {
+            "name": SESSION, "agentName": AGENT, "project": PROJECT, "acceptTerms": True})
+        ctx.assert_eq("session.create.code", code, 201)
 
-        # AgentSession with hindsight enabled on claude-code vs unsupported on opencode
-        status, _ = ctx.env.rest.post_json(
-            f"/api/v1/namespaces/{ns}/agentsessions",
-            {"name": "j15-sess-cc", "agentRef": {"name": "j15-cc-agent"}, "hindsight": {"enabled": True}},
-        )
-        ctx.assert_true("session.hindsight.submitted", status in (200, 201, 400, 404), f"POST agentsessions -> {status}")
+        def _status():
+            return (ctx.env.cluster.get("agentsession", SESSION, ns) or {}).get("status") or {}
+
+        try:
+            poll_until(lambda: _status().get("effective"), timeout=2.0 if ctx.env.mode == "stub" else 90.0,
+                       interval=2.0, desc=f"effective settings of session {SESSION}")
+        except TimeoutError:
+            ctx.assert_true("session.effective.present", False, "status=%r" % _status())
+        ctx.assert_eq("session.bank", _status().get("hindsightBank") or "", "")
 
 
 def run_token_usage_per_engine(ctx, engine) -> None:
-    ns = _ns(ctx)
-    status, body = ctx.env.rest.get_json(f"/api/v1/namespaces/{ns}/jobs")
-    ctx.assert_true("jobs.usage.list.ok", status == 200, f"GET /jobs for usage -> {status}")
+    job = ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE)
+    crd = ctx.env.cluster.get("job", job["metadata"]["name"], ctx.env.namespace) or {}
+    ctx.assert_eq("job.phase", (crd.get("status") or {}).get("phase"), "Completed")
+    usage = job_worker(crd).get("usage") or {}
+    ctx.assert_eq("usage.input", usage.get("input"), USAGE_IN)
+    ctx.assert_eq("usage.output", usage.get("output"), USAGE_OUT)
 
 
 CASES = [
     CaseSpec(
         case_id="J15-01",
-        title="Per-turn hindsight toggle (off by default, Claude Code only)",
+        title="A project turns the memory of its sessions off",
         journey="J15",
-        description="Verify hindsight is off by default and only supported on Claude Code",
-        run=run_hindsight_toggle,
+        description="Create a project with memory off and a session in it; the session has no memory bank",
+        run=run_memory_off,
     ),
     CaseSpec(
         case_id="J15-02",
-        title="Input/output token usage per engine",
+        title="Token usage per engine",
         journey="J15",
-        description="Verify input/output token usage is reported per engine",
+        description="The usage of a finished job equals what the model of the engine reported",
         run=run_token_usage_per_engine,
     ),
 ]

@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests", "system", "mocks"))
 import framework  # noqa: E402
 from framework import CaseSpec, CaseResult, discover_cases, run_case  # noqa: E402
 from rest import RestClient, make_real_rest  # noqa: E402
-from truth import Cluster, ClusterError, PodFS, real_agent_name  # noqa: E402
+from truth import Cluster, ClusterError, DEFAULT_PROJECT, PodFS, real_agent_name  # noqa: E402
 
 JOURNEYS_DIR = os.path.join(HERE, "..", "journeys")
 MOCKS_DIR = os.path.join(HERE, "..", "mocks")
@@ -79,12 +79,23 @@ class Environment:
             # Fallback: <workspaceDir>/.agent-jobs/<project>/<jobId>
             agent_cr = self.cluster.get("agent", agent, self.namespace) or {}
             ws = (agent_cr.get("spec") or {}).get("workspaceDir") or "/workspace"
-            project = (job.get("spec") or {}).get("project") or "workspace"
+            project = (job.get("spec") or {}).get("project") or DEFAULT_PROJECT
             worktree = "%s/.agent-jobs/%s/%s" % (ws, project, status.get("jobId") or "")
         pod, container = self.cluster.agent_server_pod(agent, self.namespace)
         return PodFS(self.cluster, pod, self.namespace, worktree,
                      workspace_root=self._agent_workspace_root(agent),
                      container=container)
+
+    def agent_binaries(self, agent: str, namespace: str, engine: str, names: List[str]) -> List[str]:
+        """Which of `names` the Agent's image carries on its PATH."""
+        if self.mode == "stub":
+            return []
+        self.cluster.create_agent(agent, namespace, {"engine": engine})
+        if self.mode == "fake":
+            return [n for n in names if n == "kubeadp-cli"]
+        pod, container = self.cluster.agent_server_pod(agent, namespace)
+        script = "for n in %s; do command -v $n >/dev/null && echo $n; done; :" % " ".join(names)
+        return self.cluster.exec_in_pod(pod, namespace, ["sh", "-c", script], container=container).split()
 
     def _agent_workspace_root(self, agent: str) -> str:
         agent_cr = self.cluster.get("agent", agent, self.namespace) or {}
@@ -131,6 +142,12 @@ class Environment:
             }
             if spec:
                 s.update(spec)
+            if "project" not in s:
+                # a Job runs in a Project of its Agent; the first one unless the
+                # case names another
+                agent_cr = self.cluster.get("agent", agent or "", self.namespace) or {}
+                attached = (agent_cr.get("spec") or {}).get("projects") or []
+                s["project"] = attached[0]["name"] if attached else DEFAULT_PROJECT
         job = self.cluster.create_job(name, self.namespace, s, scenario, engine, prompt,
                                        max_runtime=max_runtime, wait_terminal=wait_terminal)
         self.jobs.append(name)

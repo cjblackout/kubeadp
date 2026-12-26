@@ -239,7 +239,7 @@ def run_default_workspace_not_listed(ctx, engine):
 # ---------------------------------------------------------------------------
 def _repo_source(ctx, repo: str) -> str:
     if ctx.env.mode != "real":
-        return "mock/%s" % repo
+        return "https://git.example/mock/%s.git" % repo
     info = getattr(ctx.env, "_gitea_info", None)
     if info is None:
         from gitea import ensure_gitea
@@ -258,9 +258,9 @@ def run_job_files_scoped(ctx, engine):
     _agent(ctx, SCOPE_AGENT, {"engine": engine,
                               "projects": [{"name": PROJ}, {"name": PROJ2}]})
     job_a = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
-                               agent=SCOPE_AGENT, spec={"project": REPO_A})
+                               agent=SCOPE_AGENT, spec={"project": PROJ})
     job_b = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
-                               agent=SCOPE_AGENT, spec={"project": REPO_B})
+                               agent=SCOPE_AGENT, spec={"project": PROJ2})
     name_a, name_b = job_a["metadata"]["name"], job_b["metadata"]["name"]
 
     def _names(job_name):

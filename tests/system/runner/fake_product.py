@@ -47,7 +47,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from crd_validate import validate_cr
 from rest import RESTMixin
-from truth import ClusterError, PodFS
+from truth import ClusterError, DEFAULT_PROJECT, PodFS
 
 MOCKS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mocks")
 # charts/kubeadp/crds lives at the repository root, three levels up from here
@@ -685,6 +685,14 @@ class FakeCluster:
         return obj
 
     def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+        spec = dict(spec or {})
+        spec.setdefault("teamRef", {"name": "default"})
+        if not spec.get("projects"):
+            if not self.get("project", DEFAULT_PROJECT, namespace):
+                self.apply({"apiVersion": "kubeadp.io/v1alpha1", "kind": "Project",
+                            "metadata": {"name": DEFAULT_PROJECT, "namespace": namespace},
+                            "spec": {}})
+            spec["projects"] = [{"name": DEFAULT_PROJECT}]
         obj = {
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "Agent",
@@ -695,6 +703,9 @@ class FakeCluster:
         }
         self.apply(obj)
         return obj
+
+    def delete_agent(self, name: str, namespace: str) -> None:
+        self.objects.pop(("agent", namespace, name), None)
 
     def role_token(self, role: str, namespace: str) -> str:
         """The fake authenticates by role (FakeREST._role), not by a k8s
@@ -726,15 +737,11 @@ class FakeCluster:
         return projects
 
     def _project_for(self, spec: Dict[str, Any], namespace: str) -> Optional[Dict[str, Any]]:
-        """The project a job runs in: the repo named by spec.project when the
-        job names one (checked out under <repo.name>/), else the Agent's
-        project (the job runs in the first repo)."""
-        project_name = (spec or {}).get("project", "")
-        if project_name:
-            for p in self.list("project", namespace):
-                for repo in ((p.get("spec") or {}).get("repos") or []):
-                    if repo.get("name") == project_name:
-                        return p
+        """The Project a Job names in spec.project; the first Project of its
+        Agent when it does not exist."""
+        named = self.get("project", (spec or {}).get("project", ""), namespace)
+        if named:
+            return named
         return self._agent_projects(_agent_name(spec or {}), namespace)[0]
 
     def worker_projects(self, agent: str, namespace: str) -> List[Dict[str, Any]]:

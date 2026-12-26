@@ -4,10 +4,10 @@ Mirrors the real orchestrator AgentSession semantics verified against the
 product sources (agentsession_handler.go / agentsession_controller.go /
 orchestrator.go):
 
-- create requires the referenced Agent to exist and carry role=orchestrator
+- create requires the referenced Agent to exist and to host sessions
   (422 otherwise); the response is the just-created CRD and the controller
   converges status (phase Pending, engine = the agent's engine, sessionId =
-  deterministic UUIDv5 of the name, remoteName = <agent>-<name>).
+  deterministic UUIDv5 of the name).
 - start/stop/restart forward to the worker and the CRD status reflects the
   transition (Stopped / Running + restartCount++ / Running).
 - message appends to the session log; log serves it (tail = last N lines).
@@ -97,7 +97,6 @@ class FakeSessionBackend:
             "phase": "Pending",
             "engine": engine,
             "sessionId": session_uuid5(name),
-            "remoteName": (crd["spec"]["agentRef"] or {}).get("name", "") + "-" + name,
             "restartCount": 0,
             "configHash": "cfg-" + name,
             "paused": False,
@@ -127,6 +126,9 @@ class FakeSessionBackend:
             return {"code": 409, "obj": {"error": "Session already exists",
                                          "message": "", "code": 409}}
         spec: Dict[str, Any] = {"agentRef": {"name": agent_name}}
+        for key in ("project", "acceptTerms"):
+            if key in body:
+                spec[key] = body[key]
         if body.get("sandbox") is not None:
             spec["sandbox"] = bool(body.get("sandbox"))
         spec["suspended"] = bool(body.get("suspended", False))

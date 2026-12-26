@@ -32,7 +32,7 @@ MEM = "4Gi"
 CONCURRENCY = 4
 ROUNDS = 6
 BOUND = 5.0  # seconds, the per-call latency bound under load
-# The worker's own concurrency cap (worker.maxParallel) defaults to 3
+# The worker's own concurrency cap (maxConcurrentJobs) defaults to 3
 # (src/kubeadp-agent/src/core/config.rs). The case fires CONCURRENCY jobs, so
 # raise the cap to match -- otherwise the excess job waits/fails at the worker
 # (website/docs/features/concurrency-quota.md).
@@ -51,7 +51,7 @@ def _pod_spec(cpu: str = CPU, mem: str = MEM, mem_req: str = MEM_REQUEST) -> dic
 def _agent_spec(cpu: str = CPU, mem: str = MEM) -> dict:
     return {"engine": ENGINE, "workspaceDir": "/ws",
             "podSpec": {"resources": _pod_spec(cpu, mem)},
-            "worker": {"maxParallel": MAX_PARALLEL}}
+            "maxConcurrentJobs": MAX_PARALLEL}
 
 
 def _agent(ctx, name: str = AGENT, spec: dict = None) -> dict:

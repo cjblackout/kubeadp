@@ -1,4 +1,4 @@
-"""Journey J10: access control (RBAC roles + agent share links).
+"""Journey J10: access control (RBAC roles + session share links).
 
 Each case checks that a role does EXACTLY what its chart ClusterRole allows:
 an allowed action really succeeds, a denied action really changes nothing, and
@@ -23,6 +23,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
+from truth import DEFAULT_PROJECT
 from lib.wait import poll_until
 
 
@@ -31,6 +32,7 @@ OPERATOR = "operator"
 ADMIN = "admin"
 # An agent no non-admin role can create (operator has no agents create).
 PROTECTED_AGENT = "j10-protected"
+SHARED = "j10-share"
 
 
 def _ns(ctx) -> str:
@@ -41,12 +43,25 @@ def _agents(ctx) -> str:
     return "/api/v1/namespaces/%s/agents" % _ns(ctx)
 
 
+def _sessions(ctx) -> str:
+    return "/api/v1/namespaces/%s/agentsessions" % _ns(ctx)
+
+
+def _shared_session(ctx, engine: str) -> None:
+    """A session named SHARED on its own Agent; share links belong to sessions."""
+    ctx.env.cluster.create_agent(SHARED, _ns(ctx), {"engine": engine, "hosts": ["sessions"]})
+    _as(ctx, ADMIN)
+    code, body = ctx.env.rest.post_json(_sessions(ctx), {
+        "name": SHARED, "agentName": SHARED, "project": DEFAULT_PROJECT, "acceptTerms": True})
+    ctx.assert_eq("admin POST session (allowed)", code, 201)
+
+
 def _jobs(ctx) -> str:
     return "/api/v1/namespaces/%s/jobs" % _ns(ctx)
 
 
 def _share(ctx, name: str) -> str:
-    return _agents(ctx) + "/" + name + "/share"
+    return _sessions(ctx) + "/" + name + "/share"
 
 
 def _as(ctx, role: str) -> None:
@@ -78,7 +93,7 @@ def _as(ctx, role: str) -> None:
 
 
 def _wait_share(ctx, name: str, want, timeout_s=None):
-    """Poll GET /agents/<name>/share until `want(body)` holds, or the timeout.
+    """Poll GET /agentsessions/<name>/share until `want(body)` holds, or the timeout.
 
     The product's share Secret + status are written by the agent controller
     AFTER UpdateShare persists spec.share, so a fresh enable needs a short
@@ -97,7 +112,7 @@ def _wait_share(ctx, name: str, want, timeout_s=None):
         return (code, body) if want(body) else None
 
     try:
-        return poll_until(_check, timeout=timeout_s, interval=1.0, desc=f"agent {name} share state")
+        return poll_until(_check, timeout=timeout_s, interval=1.0, desc=f"session {name} share state")
     except TimeoutError:
         return last[0]
 
@@ -138,12 +153,12 @@ def _job_phase(ctx, name: str) -> str:
 
 
 def _job_spec(agent: str) -> dict:
-    return {"agentRef": {"name": agent}, "description": "j10 job"}
+    return {"agentRef": {"name": agent}, "project": DEFAULT_PROJECT, "description": "j10 job"}
 
 
 def _agent_spec(name: str, engine: str) -> dict:
     return {"name": name, "engine": engine, "workspaceDir": "/ws",
-            "teamRef": {"name": "default"}}
+            "teamRef": {"name": "default"}, "projects": [{"name": DEFAULT_PROJECT}]}
 
 
 # ---------------------------------------------------------------------------
@@ -230,16 +245,15 @@ def run_j10_03(ctx, engine) -> None:
 # J10-04: admin enables a share link; the config is readable and active.
 def run_j10_04(ctx, engine) -> None:
     c = ctx
-    c.env.cluster.create_agent("j10-share", _ns(c), {"engine": engine})
-    _as(c, ADMIN)
-    code, _b = c.env.rest.post_json(_share(c, "j10-share"),
+    _shared_session(c, engine)
+    code, _b = c.env.rest.post_json(_share(c, SHARED),
                                     {"enabled": True, "allowedIPs": ["10.0.0.0/8"], "expiresIn": "24h"})
     c.assert_eq("admin POST share (allowed)", code, 200)
 
     # The share Secret + status.active are written by the controller after the
     # spec update lands, so wait until a token is readable and the share is
     # active (the fake converges immediately).
-    code, body = _wait_share(c, "j10-share",
+    code, body = _wait_share(c, SHARED,
                              lambda b: bool(b.get("token")) and bool(b.get("active")))
     c.assert_eq("GET share", code, 200)
     c.assert_eq("share enabled", (body or {}).get("enabled"), True)
@@ -259,22 +273,21 @@ def run_j10_04(ctx, engine) -> None:
 # (TEST-NET-3, 203.0.113.0/24) denies the real client and any fake client IP.
 def run_j10_05(ctx, engine) -> None:
     c = ctx
-    c.env.cluster.create_agent("j10-share", _ns(c), {"engine": engine})
-    _as(c, ADMIN)
-    c.env.rest.post_json(_share(c, "j10-share"),
+    _shared_session(c, engine)
+    c.env.rest.post_json(_share(c, SHARED),
                          {"enabled": True, "allowedIPs": [], "expiresIn": "24h"})
-    _code, s = _wait_share(c, "j10-share", lambda b: bool(b.get("token")))
+    _code, s = _wait_share(c, SHARED, lambda b: bool(b.get("token")))
     token = (s or {}).get("token")
     c.assert_regex("token present", r"^[A-Za-z0-9_-]{43}$", token or "")
 
     code, body = c.env.rest.get_json("/s/" + str(token) + "/info")
     c.assert_eq("info with open allow-list (200)", code, 200)
-    c.assert_eq("info agentName", (body or {}).get("agentName"), "j10-share")
+    c.assert_eq("info sessionName", (body or {}).get("sessionName"), SHARED)
 
     # Re-point the allow-list at a closed range; the same token is now denied.
     # Wait for the share handler's cached Agent view to observe the new allow-list.
     upd_code, _ub = c.env.rest.post_json(
-        _share(c, "j10-share"),
+        _share(c, SHARED),
         {"enabled": True, "allowedIPs": ["203.0.113.0/32"], "expiresIn": "24h"},
     )
     c.assert_eq("admin POST share allow-list update (200)", upd_code, 200)
@@ -286,12 +299,11 @@ def run_j10_05(ctx, engine) -> None:
 # J10-06: a share link with a short expiry stops resolving once it lapses.
 def run_j10_06(ctx, engine) -> None:
     c = ctx
-    c.env.cluster.create_agent("j10-share", _ns(c), {"engine": engine})
-    _as(c, ADMIN)
-    code, _b = c.env.rest.post_json(_share(c, "j10-share"),
+    _shared_session(c, engine)
+    code, _b = c.env.rest.post_json(_share(c, SHARED),
                                     {"enabled": True, "allowedIPs": [], "expiresIn": "1s"})
     c.assert_eq("admin POST share (allowed)", code, 200)
-    _code, s = _wait_share(c, "j10-share", lambda b: bool(b.get("token")))
+    _code, s = _wait_share(c, SHARED, lambda b: bool(b.get("token")))
     token = (s or {}).get("token")
     c.assert_regex("token present", r"^[A-Za-z0-9_-]{43}$", token or "")
 
@@ -306,8 +318,7 @@ def run_j10_06(ctx, engine) -> None:
 # J10-07: an unknown share token is rejected.
 def run_j10_07(ctx, engine) -> None:
     c = ctx
-    c.env.cluster.create_agent("j10-share", _ns(c), {"engine": engine})
-    _as(c, ADMIN)
+    _shared_session(c, engine)
     c.env.rest._client_ip = "127.0.0.1"
     code, body = c.env.rest.get_json("/s/not-a-real-token/info")
     c.assert_eq("invalid share token (404)", code, 404)
@@ -319,15 +330,14 @@ def run_j10_07(ctx, engine) -> None:
 # J10-08: deleting a share link disables it and voids its token.
 def run_j10_08(ctx, engine) -> None:
     c = ctx
-    c.env.cluster.create_agent("j10-share", _ns(c), {"engine": engine})
-    _as(c, ADMIN)
-    c.env.rest.post_json(_share(c, "j10-share"),
+    _shared_session(c, engine)
+    c.env.rest.post_json(_share(c, SHARED),
                          {"enabled": True, "allowedIPs": [], "expiresIn": "24h"})
-    _code, s = _wait_share(c, "j10-share", lambda b: bool(b.get("token")))
+    _code, s = _wait_share(c, SHARED, lambda b: bool(b.get("token")))
     token = (s or {}).get("token")
     c.assert_regex("token present", r"^[A-Za-z0-9_-]{43}$", token or "")
 
-    status, _h, _b = c.env.rest.delete(_share(c, "j10-share"))
+    status, _h, _b = c.env.rest.delete(_share(c, SHARED))
     c.assert_eq("admin DELETE share (allowed)", status, 200)
 
     # Deleting the share drops spec.share (immediate) and the controller removes
@@ -335,7 +345,7 @@ def run_j10_08(ctx, engine) -> None:
     # to be gone (the link stops resolving).
     code, _b = _wait_info_404(c, token)
     c.assert_eq("deleted share link (404)", code, 404)
-    _code, body = c.env.rest.get_json(_share(c, "j10-share"))
+    _code, body = c.env.rest.get_json(_share(c, SHARED))
     c.assert_eq("share disabled", (body or {}).get("enabled"), False)
     c.assert_eq("share no longer active", (body or {}).get("active"), False)
 
