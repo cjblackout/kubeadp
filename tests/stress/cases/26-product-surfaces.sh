@@ -67,6 +67,9 @@ case_surfaces_01_helm_values_switches() {
   cover_surface helm_value imagePullSecrets
   cover_surface helm_value agent
 
+  out="$(helm template rel "$chart" --set controller.quotaHeldRefreshInterval=1m)" || return 1
+  assert_contains "$out" "--quota-held-refresh-interval=1m" "controller.quotaHeldRefreshInterval reaches the controller" || return 1
+
   # tracker on/off
   out="$(helm template rel "$chart" --set tracker.enabled=true \
     --set tracker.secretName=stress-tracker --set tracker.config.tracker.url=http://tracker.example)" || return 1

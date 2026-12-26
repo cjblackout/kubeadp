@@ -213,6 +213,9 @@ is informational only; use the per-window `costUSD` for an actual cost cap.
 4. If nothing is done, the Job stays held; `kubectl get jobs.kubeadp.io -l kubeadp.io/quota-warning`
    lists the held Jobs.
 
+The provider quota is read again for held Jobs at most every 10 minutes per provider account
+(chart value `controller.quotaHeldRefreshInterval`); `status.quotaNextCheck` shows the next reading.
+
 In `Strict` mode there is no step 3. The admission webhook (`webhook.enabled`, on by default)
 refuses the Job with a message that names the window and its reset time, and no Job is created.
 Without the webhook, or when the quota runs out after the creation, the Job fails before it

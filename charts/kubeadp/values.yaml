@@ -24,6 +24,9 @@ controller:
     renewDeadline: 45s
     retryPeriod: 5s
 
+  # How often the provider quota is read again for held Jobs, per provider account.
+  quotaHeldRefreshInterval: 10m
+
   # Resource limits and requests
   resources:
     limits:

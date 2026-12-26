@@ -415,5 +415,10 @@ EOF
   # --- Recovery: the provider answers again and the held Warn Job starts by itself ---
   _q_standin_agent stress-agent-qwarn6 Warn live || return 1
   require_agent_ready "stress-agent-qwarn6" || return $?
-  wait_job_phase stress-job-qwarn6 Completed 600 || return 1
+  # The quota is read again at the time the held Job names.
+  local next wait
+  next="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qwarn6 -o jsonpath='{.status.quotaNextCheck}')" || return 1
+  assert_ne "" "$next" "a held Job names the next reading of the quota" || return 1
+  wait=$(( $(date -d "$next" +%s) - $(date +%s) ))
+  wait_job_phase stress-job-qwarn6 Completed $(( (wait > 0 ? wait : 0) + 120 )) || return 1
 }

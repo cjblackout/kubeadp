@@ -41,6 +41,9 @@ spec:
         - --leader-elect-lease-duration={{ .Values.controller.leaderElection.leaseDuration }}
         - --leader-elect-renew-deadline={{ .Values.controller.leaderElection.renewDeadline }}
         - --leader-elect-retry-period={{ .Values.controller.leaderElection.retryPeriod }}
+        {{- with .Values.controller.quotaHeldRefreshInterval }}
+        - --quota-held-refresh-interval={{ . }}
+        {{- end }}
         - --metrics-bind-address=:8080
         - --health-probe-bind-address=:8081
         {{- if and .Values.server.enabled .Values.server.tls.secretName }}
