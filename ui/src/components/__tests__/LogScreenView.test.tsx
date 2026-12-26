@@ -160,7 +160,7 @@ describe('LogScreenView', () => {
     // The streams stayed open all the time.
     expect(openStreams).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Screen' }));
     expect(screen.getByTestId('log-line-count')).toHaveTextContent('0 of 0 lines');
   });
 

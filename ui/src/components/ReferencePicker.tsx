@@ -25,7 +25,7 @@ export interface ReferencePickerProps {
   /** Include an explicit empty/none option at the top. */
   includeEmpty?: boolean;
   emptyOptionLabel?: string;
-  /** Allow entering a custom value via an "Other..." option. */
+  /** Allow entering a custom value via an "Other" option. */
   allowCustom?: boolean;
   customPlaceholder?: string;
   id?: string;
@@ -148,15 +148,15 @@ export default function ReferencePicker({
     }
     list.push(...baseOptions);
     if (allowCustom) {
-      list.push({ value: OTHER_SENTINEL, label: 'Other...' });
+      list.push({ value: OTHER_SENTINEL, label: 'Other' });
     }
     return list;
   }, [includeEmpty, emptyOptionLabel, baseOptions, allowCustom]);
 
   const kindInfo = KIND_LABELS[kind];
   const effectivePlaceholder = isLoading
-    ? `Loading ${kindInfo.plural}...`
-    : placeholder ?? `Select ${kindInfo.singular}...`;
+    ? `Loading ${kindInfo.plural}`
+    : placeholder ?? `Select ${kindInfo.singular}`;
 
   const effectiveEmptyHint =
     emptyHint ??

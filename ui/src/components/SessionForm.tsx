@@ -499,7 +499,7 @@ export default function SessionForm({
                     markDirty();
                   }}
                   options={(namespacesData?.namespaces || []).map((ns) => ({ value: ns, label: ns }))}
-                  placeholder="Select namespace..."
+                  placeholder="Select namespace"
                   required
                 />
               </div>
@@ -507,7 +507,7 @@ export default function SessionForm({
             {!fixedAgent && (
               <div>
                 <label htmlFor="session-agent" className={labelClass}>
-                  Host Agent <span className="text-red-500">*</span>
+                  Agent <span className="text-red-500">*</span>
                 </label>
                 {isEdit ? (
                   <div>
@@ -536,7 +536,7 @@ export default function SessionForm({
                       markDirty();
                     }}
                     options={orchestratorOptions}
-                    placeholder="Select agent..."
+                    placeholder="Select agent"
                     emptyHint={`No agents that host sessions in ${effectiveNamespace}. Create one first.`}
                     required
                   />

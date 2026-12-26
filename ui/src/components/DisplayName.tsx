@@ -1,29 +1,22 @@
 import React from 'react';
 
 export interface DisplayNameProps {
-  /** The object's name (resource name), always shown. */
+  /** The object's name (resource name). */
   name: string;
-  /** The human readable display name, shown first when it differs from name. */
+  /** The human readable display name. */
   displayName?: string;
   className?: string;
 }
 
 /**
- * Renders a resource's name in the console. When the object has a display name
- * that differs from its object name, the display name is shown first with the
- * object name as secondary text; otherwise only the object name is shown, so
- * objects without a display name look exactly as they always have. Addressing
- * always goes by the object name.
+ * The name of a resource in the console: only its display name, or the object
+ * name when it has none. The tooltip carries the object name.
  */
 export function DisplayName({ name, displayName, className }: DisplayNameProps) {
-  const display = displayName && displayName !== name ? displayName : '';
-  if (!display) {
-    return <span className={className}>{name}</span>;
-  }
+  const text = displayNameText(name, displayName);
   return (
-    <span className={className}>
-      {display}{' '}
-      <span className="ml-1 text-xs font-mono text-stone-400">({name})</span>
+    <span className={className} title={text === name ? undefined : name}>
+      {text}
     </span>
   );
 }

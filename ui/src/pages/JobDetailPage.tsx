@@ -12,7 +12,7 @@ import LogViewer from '../components/LogViewer';
 import SessionPanel from '../components/SessionPanel';
 import TimeAgo from '../components/TimeAgo';
 import HindsightMemoryRows from '../components/HindsightMemoryRows';
-import { DisplayName } from '../components/DisplayName';
+import { DisplayName, displayNameText } from '../components/DisplayName';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { EditIconButton } from '../components/EditIconButton';
 import Breadcrumbs from '../components/Breadcrumbs';
@@ -261,7 +261,7 @@ function JobDetailPage() {
       <Breadcrumbs items={[
         { label: 'Jobs', to: '/jobs' },
         { label: namespace!, isNamespace: true },
-        { label: name! },
+        { label: displayNameText(job.name, job.displayName) },
       ]} />
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
@@ -274,17 +274,6 @@ function JobDetailPage() {
                   <DisplayName name={job.name} displayName={job.displayName} />
                 </h2>
                 <StatusBadge phase={jobStateLabel(job)} />
-                <OriginChip job={job} />
-                {job.jobId && (
-                  <span
-                    data-testid="job-local-id"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 border border-stone-200 text-xs font-mono text-stone-600"
-                    title="Job ID on the agent"
-                  >
-                    <span>{job.jobId}</span>
-                    <CopyButton text={job.jobId} label="Copy local job ID" className="p-0.5 rounded text-stone-400 hover:text-stone-700" />
-                  </span>
-                )}
               </div>
               <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{job.namespace}</p>
             </div>
@@ -455,6 +444,29 @@ function JobDetailPage() {
             )}
 
             <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+              <div>
+                <dt className="text-xs font-display font-semibold text-stone-500">Name</dt>
+                <dd className="mt-1.5 text-xs text-stone-800 font-mono break-all">{job.name}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-display font-semibold text-stone-500">Job ID</dt>
+                <dd className="mt-1.5 flex items-center gap-1 text-xs text-stone-800 font-mono" data-testid="job-local-id">
+                  {job.jobId ? (
+                    <>
+                      <span>{job.jobId}</span>
+                      <CopyButton text={job.jobId} label="Copy job ID" className="p-0.5 rounded text-stone-400 hover:text-stone-700" />
+                    </>
+                  ) : (
+                    '-'
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-display font-semibold text-stone-500">Origin</dt>
+                <dd className="mt-1.5">
+                  <OriginChip job={job} />
+                </dd>
+              </div>
               <div>
                 <dt className="text-xs font-display font-semibold text-stone-500">Project</dt>
                 <dd className="mt-1.5 text-sm text-stone-800">

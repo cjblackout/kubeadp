@@ -76,12 +76,6 @@ describe('SessionDrawer', () => {
       expect(screen.getByDisplayValue('Claude Code')).toBeInTheDocument();
     });
 
-    // D3: the session's project from the spec is a link to the project page.
-    const sessionProjectLink = screen.getAllByRole('link').find(
-      (a) => a.getAttribute('href') === '/projects/default/web',
-    );
-    expect(sessionProjectLink).toBeTruthy();
-
     // Submit with an empty display name triggers inline validation
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(screen.getAllByText('Display name is required.').length).toBeGreaterThan(0);
@@ -161,7 +155,7 @@ describe('SessionDrawer', () => {
     remoteControl,
   });
 
-  it('shows the remote control state, name and link in the session row', async () => {
+  it('links the remote control in the session row', async () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue(orchestrator);
     vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
       sessions: [sessionRow({ state: 'On', name: 'rc-name', url: 'https://rc.example/sessions/rc', message: 'connected' })],
@@ -170,17 +164,17 @@ describe('SessionDrawer', () => {
 
     renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
 
-    await waitFor(() => {
-      expect(screen.getByText('rc-name')).toBeInTheDocument();
-    });
-
-    // The state chip carries the reason as its tooltip.
-    expect(screen.getByTitle('connected')).toHaveTextContent('On');
-
     // The link opens the reported https address in a new tab.
-    const link = screen.getByRole('link', { name: /Open remote control/i });
+    const link = await screen.findByRole('link', { name: /Open remote control/i });
     expect(link).toHaveAttribute('href', 'https://rc.example/sessions/rc');
     expect(link).toHaveAttribute('target', '_blank');
+
+    // State and name are in the settings of the session, not in its row.
+    expect(screen.queryByText('rc-name')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /session rc-session$/, expanded: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Config' }));
+    expect(screen.getByTitle('connected')).toHaveTextContent('On');
+    expect(screen.getByRole('link', { name: 'Edit session rc-session' })).toHaveAttribute('href', '/sessions/default/rc-session/edit');
   });
 
   it('does not link a remote control address that is not https', async () => {
@@ -193,7 +187,7 @@ describe('SessionDrawer', () => {
     renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
 
     await waitFor(() => {
-      expect(screen.getByText('On')).toBeInTheDocument();
+      expect(screen.getByText('rc-session')).toBeInTheDocument();
     });
     expect(screen.queryByRole('link', { name: /Open remote control/i })).not.toBeInTheDocument();
   });

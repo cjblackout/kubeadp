@@ -16,6 +16,7 @@ import AgentTemplateCreatePage from './pages/AgentTemplateCreatePage';
 import AgentTemplateEditPage from './pages/AgentTemplateEditPage';
 import SessionsPage from './pages/SessionsPage';
 import SessionCreatePage from './pages/SessionCreatePage';
+import SessionEditPage from './pages/SessionEditPage';
 import SessionsRedirectPage from './pages/SessionsRedirectPage';
 import TeamsPage from './pages/TeamsPage';
 import AgentMessagingPage from './pages/AgentMessagingPage';
@@ -85,6 +86,7 @@ function App() {
           <Route path="templates/:namespace/:name/edit" element={<AgentTemplateEditPage />} />
           <Route path="sessions" element={<SessionsPage />} />
           <Route path="sessions/create" element={<SessionCreatePage />} />
+          <Route path="sessions/:namespace/:name/edit" element={<SessionEditPage />} />
           <Route path="sessions/:namespace/:name" element={<SessionsRedirectPage />} />
           <Route path="config" element={<ConfigPage />} />
           <Route path="logs" element={<LogsPage />} />

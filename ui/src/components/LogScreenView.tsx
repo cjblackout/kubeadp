@@ -118,9 +118,8 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
     [feed.lines, jobsMap, sessions, filters, maxLines, sources.length],
   );
 
-  const setFilters = useCallback((f: LogFilters) => setView((v) => ({ ...v, filters: f })), []);
+  const applyFilters = useCallback((f: LogFilters, n: number) => setView((v) => ({ ...v, filters: f, maxLines: n })), []);
   const setPrevious = useCallback((b: boolean) => setView((v) => ({ ...v, previous: b })), []);
-  const setMaxLines = useCallback((n: number) => setView((v) => ({ ...v, maxLines: n })), []);
   const setContainer = useCallback((c: string) => setView((v) => ({ ...v, container: c })), []);
 
   return (
@@ -128,9 +127,8 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
       <LogFilterBar
         sources={sources}
         filters={filters}
-        onFiltersChange={setFilters}
         maxLines={maxLines}
-        onMaxLinesChange={setMaxLines}
+        onApply={applyFilters}
         previous={previous}
         onPreviousChange={setPrevious}
         canPrevious={canPrevious}

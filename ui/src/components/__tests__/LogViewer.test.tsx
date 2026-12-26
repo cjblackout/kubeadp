@@ -230,13 +230,13 @@ describe('LogViewer', () => {
     render(<LogViewer {...defaultProps} />);
 
     // Search bar not visible initially
-    expect(screen.queryByPlaceholderText('Search logs...')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Search logs')).not.toBeInTheDocument();
 
     // Click search button
     await user.click(screen.getByTitle('Search (Ctrl+F)'));
 
     // Search bar should appear
-    expect(screen.getByPlaceholderText('Search logs...')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Search logs')).toBeInTheDocument();
   });
 
   it('filters logs by search query', async () => {
@@ -253,7 +253,7 @@ describe('LogViewer', () => {
 
     // Open search
     await user.click(screen.getByTitle('Search (Ctrl+F)'));
-    const searchInput = screen.getByPlaceholderText('Search logs...');
+    const searchInput = screen.getByPlaceholderText('Search logs');
     await user.type(searchInput, 'Error');
 
     // Match count should show
@@ -265,10 +265,10 @@ describe('LogViewer', () => {
     render(<LogViewer {...defaultProps} />);
 
     await user.click(screen.getByTitle('Search (Ctrl+F)'));
-    expect(screen.getByPlaceholderText('Search logs...')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Search logs')).toBeInTheDocument();
 
     await user.click(screen.getByText('Close'));
-    expect(screen.queryByPlaceholderText('Search logs...')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Search logs')).not.toBeInTheDocument();
   });
 
   it('toggles fullscreen', async () => {

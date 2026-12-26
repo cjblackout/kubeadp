@@ -458,7 +458,7 @@ export default function CronJobForm({
                     value: ns,
                     label: ns,
                   }))}
-                  placeholder="Select namespace..."
+                  placeholder="Select namespace"
                   required
                 />
                 {showValidation && errors.namespace && (
@@ -641,7 +641,7 @@ export default function CronJobForm({
                 value: `${a.namespace}/${a.name}`,
                 label: a.name,
               }))}
-              placeholder="Select an agent..."
+              placeholder="Select an agent"
             />
             {showValidation && errors.target && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.target}</p>
@@ -666,7 +666,7 @@ export default function CronJobForm({
               onChange={(e) => setDescription(e.target.value)}
               rows={6}
               required
-              placeholder="Describe what each cron job should do..."
+              placeholder="Describe what each cron job should do"
               className={`${monoInputClass} ${
                 showValidation && errors.description ? 'border-red-500' : ''
               }`}

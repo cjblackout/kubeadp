@@ -117,7 +117,7 @@ function AgentTemplateDetailPage() {
               <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">{tmpl.namespace}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              <CreateButton size="sm" items={[{ label: 'Agent', to: `/agents/create?template=${tmpl.namespace}/${tmpl.name}` }]} />
+              <CreateButton items={[{ label: 'Agent', to: `/agents/create?template=${tmpl.namespace}/${tmpl.name}` }]} />
               <DeleteIconButton onClick={() => setShowDeleteDialog(true)} />
               <RawButton
                 queryKey={['agent-template', namespace!, name!]}

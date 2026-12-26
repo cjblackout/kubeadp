@@ -131,6 +131,7 @@ describe('LogsPage', () => {
 
     await openSourceMenu(user);
     await pickSourceOption(user, 'Tracker · kubeadp-tracker-bridge-5a6b7c8d9-ghi56');
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(screen.getByLabelText('Previous Container')).toBeInTheDocument());
   });
 });
@@ -149,6 +150,7 @@ describe('LogsPage agent sources', () => {
 
     await openSourceMenu(user);
     await pickSourceOption(user, 'All Agents');
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
     written.length = 0;
 
     await waitFor(() => expect(allWritten()).toContain('Job submitted to worker'), { timeout: 4000 });
@@ -164,12 +166,14 @@ describe('LogsPage agent sources', () => {
 
     await openSourceMenu(user);
     await pickSourceOption(user, 'worker-agent');
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
     written.length = 0;
     await waitFor(() => expect(allWritten()).toContain('Job submitted to worker'), { timeout: 4000 });
 
     written.length = 0;
     await user.click(screen.getByRole('button', { name: /Level/ }));
     await user.click(await screen.findByRole('option', { name: 'Error' }));
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
 
     await waitFor(() => expect(allWritten()).toContain('Model provider failed'));
     expect(allWritten()).not.toContain('Job submitted to worker');

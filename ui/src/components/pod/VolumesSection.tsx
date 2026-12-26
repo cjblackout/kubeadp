@@ -98,7 +98,7 @@ export function VolumeMountsEditor({
                       }}
                       options={[
                         ...declaredVolumeNames.map((n) => ({ value: n, label: n })),
-                        { value: '__custom__', label: mount.name || 'Custom...' },
+                        { value: '__custom__', label: mount.name || 'Custom' },
                       ]}
                       disabled={disabled}
                       aria-label={`Mount ${idx + 1} Volume Name`}

@@ -150,7 +150,7 @@ function AgentTemplatesPage() {
         <ResourceFilter
           filters={filters}
           onFilterChange={setFilters}
-          placeholder="Filter templates by name..."
+          placeholder="Filter templates by name"
         />
       </div>
 

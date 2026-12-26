@@ -644,12 +644,12 @@ const SPA_HTML = `<!doctype html>
       else submitBtn.setAttribute('disabled', 'disabled');
     }
     var nsBtn = el('button', { id: 'namespace', type: 'button', 'aria-haspopup': 'listbox' });
-    nsBtn.textContent = 'Select...';
+    nsBtn.textContent = 'Select';
     nsBtn.addEventListener('click', function () { openListbox(nsBtn, [NS], function (v) { state.ns = v; updateSubmit(); }); });
     form.appendChild(nsBtn);
     form.appendChild(el('input', { id: 'name', placeholder: 'Auto-generated if empty' }));
     var agBtn = el('button', { id: 'agent', type: 'button', 'aria-haspopup': 'listbox' });
-    agBtn.textContent = 'Select an agent...';
+    agBtn.textContent = 'Select an agent';
     agBtn.addEventListener('click', function () { openListbox(agBtn, [NS + '/j1-agent'], function (v) { state.agent = v; updateSubmit(); }); });
     form.appendChild(agBtn);
     form.appendChild(el('button', { id: 'attach-job-id', type: 'button', 'aria-haspopup': 'listbox', text: 'Select an agent first...' }));

@@ -262,7 +262,12 @@ function AgentsPage() {
         <ResourceFilter
           filters={filters}
           onFilterChange={setFilters}
-          placeholder="Filter agents by name..."
+          childrenActive={statusFilter.length > 0 || templateFilter.length > 0}
+          onClear={() => {
+            setStatusFilter([]);
+            setTemplateFilter([]);
+          }}
+          placeholder="Filter agents by name"
         >
           <MultiSelect
             options={STATUS_OPTIONS}

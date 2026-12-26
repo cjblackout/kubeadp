@@ -8,9 +8,47 @@ interface ResourceFilterProps {
   /** For kinds that carry no labels. */
   hideLabels?: boolean;
   children?: React.ReactNode;
+  /** Whether one of the filters in `children` is set. */
+  childrenActive?: boolean;
+  /** Resets the filters in `children`. */
+  onClear?: () => void;
 }
 
-function ResourceFilter({ onFilterChange, filters, placeholder, hideLabels = false, children }: ResourceFilterProps) {
+/** Apply and Clear of a filter, the same on every page. */
+export function FilterButtons({
+  onApply,
+  onClear,
+  canApply = true,
+  canClear,
+}: {
+  onApply: () => void;
+  onClear: () => void;
+  canApply?: boolean;
+  canClear: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        onClick={onApply}
+        disabled={!canApply}
+        className="always-dark px-4 py-2 text-sm font-medium text-white bg-stone-800 rounded-lg hover:bg-stone-700 active:bg-stone-900 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm"
+      >
+        Apply
+      </button>
+      <button
+        type="button"
+        onClick={onClear}
+        disabled={!canClear}
+        className="px-4 py-2 text-sm font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm"
+      >
+        Clear
+      </button>
+    </div>
+  );
+}
+
+function ResourceFilter({ onFilterChange, filters, placeholder, hideLabels = false, children, childrenActive = false, onClear }: ResourceFilterProps) {
   const [name, setName] = useState(filters.name);
   const [labelSelector, setLabelSelector] = useState(filters.labelSelector);
 
@@ -27,7 +65,8 @@ function ResourceFilter({ onFilterChange, filters, placeholder, hideLabels = fal
     setName('');
     setLabelSelector('');
     onFilterChange({ name: '', labelSelector: '' });
-  }, [onFilterChange]);
+    onClear?.();
+  }, [onFilterChange, onClear]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -38,7 +77,7 @@ function ResourceFilter({ onFilterChange, filters, placeholder, hideLabels = fal
     [handleApply]
   );
 
-  const hasFilters = name || labelSelector;
+  const hasFilters = !!name || !!labelSelector || childrenActive;
 
   return (
     <div className="bg-white rounded-xl border-0 shadow-card overflow-visible">
@@ -52,7 +91,7 @@ function ResourceFilter({ onFilterChange, filters, placeholder, hideLabels = fal
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={placeholder || 'Filter by name...'}
+            placeholder={placeholder || 'Filter by name'}
             className="block w-full pl-9 pr-3 py-2 rounded-lg border border-stone-200 bg-stone-50 focus:bg-white focus:border-primary-400 focus:ring-1 focus:ring-primary-200 text-sm text-stone-700 placeholder:text-stone-400 transition-colors"
           />
         </div>
@@ -74,25 +113,7 @@ function ResourceFilter({ onFilterChange, filters, placeholder, hideLabels = fal
           </div>
         )}
 
-        <button
-          onClick={handleApply}
-          className="always-dark px-4 py-2 text-sm font-medium text-white bg-stone-800 rounded-lg hover:bg-stone-700 active:bg-stone-900 transition-colors shadow-sm"
-        >
-          Apply
-        </button>
-
-        {hasFilters && (
-          <button
-            onClick={handleClear}
-            className="flex items-center gap-1 px-3 py-2 text-sm text-stone-500 hover:text-stone-700 hover:bg-stone-50 rounded-lg transition-colors"
-          >
-            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-            Clear
-          </button>
-        )}
+        <FilterButtons onApply={handleApply} onClear={handleClear} canClear={hasFilters} />
       </div>
 
       {children && (

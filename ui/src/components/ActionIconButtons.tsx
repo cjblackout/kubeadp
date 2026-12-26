@@ -1,7 +1,7 @@
 // Copyright Contributors to the kubeadp project
 
 import React from 'react';
-import { detailIconButtonClasses } from './EditIconButton';
+import { detailIconButtonBox } from './EditIconButton';
 
 const iconProps = {
   className: 'w-4 h-4',
@@ -13,6 +13,13 @@ const iconProps = {
   strokeLinejoin: 'round',
   'aria-hidden': true,
 } as const;
+
+const tones = {
+  neutral: 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50',
+  warning: 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100',
+  success: 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100',
+  danger: 'border-red-200 bg-red-50 text-red-600 hover:bg-red-100',
+};
 
 export const DeleteIcon = () => (
   <svg {...iconProps}>
@@ -56,9 +63,9 @@ export function ActionIconButton({
   label,
   onClick,
   disabled,
-  tone = '',
+  tone = 'neutral',
   children,
-}: IconButtonProps & { tone?: string; children: React.ReactNode }) {
+}: IconButtonProps & { tone?: keyof typeof tones; children: React.ReactNode }) {
   return (
     <button
       type="button"
@@ -66,7 +73,7 @@ export function ActionIconButton({
       disabled={disabled}
       title={label}
       aria-label={label}
-      className={`${detailIconButtonClasses} disabled:opacity-50 disabled:cursor-not-allowed ${tone}`}
+      className={`${detailIconButtonBox} ${tones[tone]} disabled:opacity-50 disabled:cursor-not-allowed`}
     >
       {children}
     </button>
@@ -75,7 +82,7 @@ export function ActionIconButton({
 
 export function DeleteIconButton({ label = 'Delete', ...props }: Omit<IconButtonProps, 'label'> & { label?: string }) {
   return (
-    <ActionIconButton label={label} tone="hover:!text-red-600" {...props}>
+    <ActionIconButton label={label} tone="danger" {...props}>
       <DeleteIcon />
     </ActionIconButton>
   );
@@ -84,7 +91,7 @@ export function DeleteIconButton({ label = 'Delete', ...props }: Omit<IconButton
 /** Pause icon to suspend, play icon to resume. */
 export function SuspendIconButton({ suspended, ...props }: Omit<IconButtonProps, 'label'> & { suspended: boolean }) {
   return (
-    <ActionIconButton label={suspended ? 'Resume' : 'Suspend'} {...props}>
+    <ActionIconButton label={suspended ? 'Resume' : 'Suspend'} tone={suspended ? 'success' : 'warning'} {...props}>
       {suspended ? <PlayIcon /> : <PauseIcon />}
     </ActionIconButton>
   );

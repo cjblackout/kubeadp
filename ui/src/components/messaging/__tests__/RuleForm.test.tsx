@@ -66,7 +66,7 @@ describe('RuleForm attribute rows', () => {
 
     // Enter a custom agent name.
     fireEvent.click(screen.getByLabelText('Source: agent 1'));
-    fireEvent.click(screen.getByRole('option', { name: 'Other...' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Other' }));
     fireEvent.change(screen.getByLabelText('Custom agent'), { target: { value: 'worker-x' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));

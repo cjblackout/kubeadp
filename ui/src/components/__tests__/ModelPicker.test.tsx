@@ -48,7 +48,7 @@ describe('ModelPicker', () => {
     const trigger = document.getElementById('m')!;
     await waitFor(() => expect(trigger).toBeEnabled());
     fireEvent.click(trigger);
-    fireEvent.click(await screen.findByText('Other...'));
+    fireEvent.click(await screen.findByText('Other'));
     fireEvent.change(screen.getByLabelText('Model name'), { target: { value: 'own' } });
     expect(onChange).toHaveBeenLastCalledWith('own');
   });

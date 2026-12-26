@@ -95,7 +95,7 @@ export function ChipMultiSelect({
   selected,
   onChange,
   formatOption = (v) => v,
-  placeholder = 'Search or type a value...',
+  placeholder = 'Search or type a value',
   allowCustom = true,
 }: ChipMultiSelectProps) {
   const [search, setSearch] = useState('');
@@ -491,8 +491,8 @@ export function RulesEditor({
             <ScopeControl idPrefix={`${idPrefix}-scope`} ownerNamespace={ownerNamespace} mode={scopeMode} otherNamespace={otherNs} onModeChange={setScopeMode} onOtherNamespaceChange={setOtherNs} allowCluster={allowCluster} />
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <ChipMultiSelect id={`${idPrefix}-groups`} label="API Groups" options={discoveredGroups} selected={groups} onChange={setGroups} formatOption={displayGroup} placeholder="Search API groups..." />
-            <ChipMultiSelect id={`${idPrefix}-resources`} label="Resources" options={suggestedResources} selected={resources} onChange={setResources} placeholder="Search or enter resource..." />
+            <ChipMultiSelect id={`${idPrefix}-groups`} label="API Groups" options={discoveredGroups} selected={groups} onChange={setGroups} formatOption={displayGroup} placeholder="Search API groups" />
+            <ChipMultiSelect id={`${idPrefix}-resources`} label="Resources" options={suggestedResources} selected={resources} onChange={setResources} placeholder="Search or enter resource" />
           </div>
           <fieldset className="space-y-2">
             <legend className={labelClass}>Verbs</legend>

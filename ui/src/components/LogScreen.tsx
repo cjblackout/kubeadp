@@ -495,7 +495,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
             Follow
           </button>
           <button type="button" onClick={onClear} className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800">
-            Clear
+            Clear Screen
           </button>
           <button type="button" onClick={copy} className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800">
             {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy Failed' : 'Copy'}

@@ -186,6 +186,15 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
     ),
   },
   {
+    id: 'projects',
+    label: 'Projects',
+    icon: (
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+      </svg>
+    ),
+  },
+  {
     id: 'sessions',
     label: 'Sessions',
     icon: (
@@ -228,15 +237,6 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
         <polyline points="14 2 14 8 20 8" />
         <line x1="16" y1="13" x2="8" y2="13" />
         <line x1="16" y1="17" x2="8" y2="17" />
-      </svg>
-    ),
-  },
-  {
-    id: 'projects',
-    label: 'Projects',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
       </svg>
     ),
   },
@@ -495,16 +495,7 @@ function AgentDetailPage() {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              {agent.serverStatus && (
-                <SuspendResumeButton
-                  namespace={agent.namespace}
-                  name={agent.name}
-                  suspended={agent.serverStatus.suspended}
-                  onSuccess={() => refetch()}
-                />
-              )}
               <CreateButton
-                size="sm"
                 items={[
                   ...(agentHostsJobs(agent)
                     ? [{ label: 'Job', to: `/jobs/create?agent=${agent.namespace}/${agent.name}` }]
@@ -522,6 +513,14 @@ function AgentDetailPage() {
                     : []),
                 ]}
               />
+              {agent.serverStatus && (
+                <SuspendResumeButton
+                  namespace={agent.namespace}
+                  name={agent.name}
+                  suspended={agent.serverStatus.suspended}
+                  onSuccess={() => refetch()}
+                />
+              )}
               <DeleteIconButton onClick={() => setShowDeleteDialog(true)} />
               <RawButton
                 queryKey={['agent', namespace!, name!]}

@@ -93,18 +93,18 @@ describe('SessionForm', () => {
     vi.clearAllMocks();
   });
 
-  it('shows Host Agent dropdown when agent prop is omitted (Sessions page)', async () => {
+  it('shows the Agent dropdown when agent prop is omitted (Sessions page)', async () => {
     renderWithProviders(
       <SessionForm mode="create" namespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
 
-    expect(screen.getByLabelText(/Host Agent/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Agent/)).toBeInTheDocument();
     await waitFor(() => {
       expect(api.listAgents).toHaveBeenCalledWith('default', { limit: 100, offset: 0 });
     });
   });
 
-  it('hides Host Agent dropdown when agent prop is provided (Agent detail page)', async () => {
+  it('hides the Agent dropdown when agent prop is provided (Agent detail page)', async () => {
     renderWithProviders(
       <SessionForm
         mode="create"
@@ -115,7 +115,7 @@ describe('SessionForm', () => {
       />,
     );
 
-    expect(screen.queryByLabelText(/Host Agent/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Agent/)).not.toBeInTheDocument();
     openAdvanced();
     await waitFor(() => {
       const engineInput = screen.getByLabelText(/Engine/i) as HTMLInputElement;

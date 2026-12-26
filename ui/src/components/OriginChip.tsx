@@ -21,11 +21,8 @@ const ORIGIN_EXTERNAL = 'external';
  */
 export default function OriginChip({
   job,
-  hideSubmitted = false,
 }: {
   job: Job;
-  /** Show the chip only for jobs with a special origin. */
-  hideSubmitted?: boolean;
 }) {
   const labels = job.labels || {};
   const origin = labels['kubeadp.io/origin'];
@@ -40,8 +37,6 @@ export default function OriginChip({
   const isFork = Boolean(forkedFrom);
   const isReview = Boolean(reviewedFrom);
   const hasLabel = isSession || isExternal || isFork || isReview;
-
-  if (hideSubmitted && !hasLabel) return null;
 
   const link =
     isReview && job.namespace

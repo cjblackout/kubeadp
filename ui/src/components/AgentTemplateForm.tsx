@@ -625,7 +625,7 @@ export default function AgentTemplateForm({
                   setSelectedTeam('');
                 }}
                 options={namespaces.map((ns) => ({ value: ns, label: ns }))}
-                placeholder="Select namespace..."
+                placeholder="Select namespace"
                 required
               />
               {showValidation && errors.namespace && (
@@ -698,7 +698,7 @@ export default function AgentTemplateForm({
                   value={selectedTeam}
                   onChange={setSelectedTeam}
                   options={teamOptions}
-                  placeholder={teamsLoading ? 'Loading teams...' : 'Select team...'}
+                  placeholder={teamsLoading ? 'Loading teams' : 'Select team'}
                   aria-label="Select team"
                 />
               )}
@@ -1096,7 +1096,7 @@ export default function AgentTemplateForm({
               <ListEditor
                 values={imagePullSecrets}
                 onChange={setImagePullSecrets}
-                placeholder="Secret name for pulling the container image..."
+                placeholder="Secret name for pulling the container image"
                 addLabel="Add Secret"
               />
             </div>

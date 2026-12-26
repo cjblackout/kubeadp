@@ -135,7 +135,7 @@ describe('DashboardPage', () => {
     expect(screen.getByText('Recent Jobs')).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByText(/fix-auth-bug/)).toBeInTheDocument();
+      expect(screen.getByText('Auth hotfix')).toBeInTheDocument();
     });
   });
 
@@ -143,7 +143,7 @@ describe('DashboardPage', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     await waitFor(() => {
-      const link = screen.getByText(/fix-auth-bug/).closest('a');
+      const link = screen.getByText('Auth hotfix').closest('a');
       expect(link).toHaveAttribute('href', '/jobs/default/fix-auth-bug');
     });
   });
@@ -201,7 +201,7 @@ describe('DashboardPage', () => {
       expect(screen.getByText(/No jobs yet/)).toBeInTheDocument();
     });
 
-    expect(screen.getAllByText('New Job')[0]).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'New Job' })[0]).toBeInTheDocument();
   });
 
   it('shows empty state when no agents exist', async () => {

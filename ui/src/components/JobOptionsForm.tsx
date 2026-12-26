@@ -283,16 +283,16 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
   if (part === 'source') {
     return (
       <div className="space-y-4">
-        <ProjectPicker
-          namespace={namespace}
-          agent={agent}
-          project={value.project}
-          onProjectChange={handleProjectChange}
-          repository={value.repository}
-          onRepositoryChange={handleRepoChange}
-          projectError={projectError}
-        />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <ProjectPicker
+            namespace={namespace}
+            agent={agent}
+            project={value.project}
+            onProjectChange={handleProjectChange}
+            repository={value.repository}
+            onRepositoryChange={handleRepoChange}
+            projectError={projectError}
+          />
           <div>
             <label className={labelClass} htmlFor="job-gitRef">Branch</label>
             <Select
@@ -302,12 +302,12 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
               disabled={!effectiveRepo || branchesLoading}
               placeholder={
                 !value.project
-                  ? 'Select a project first...'
+                  ? 'Select a project first'
                   : !effectiveRepo
-                    ? 'Select a repository first...'
+                    ? 'Select a repository first'
                     : branchesLoading
-                      ? 'Loading branches...'
-                      : 'Select branch...'
+                      ? 'Loading branches'
+                      : 'Select branch'
               }
               options={(branchesData?.branches || []).map((b) => ({ value: b, label: b }))}
             />

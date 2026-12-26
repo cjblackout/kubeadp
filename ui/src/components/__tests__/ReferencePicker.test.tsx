@@ -57,7 +57,7 @@ describe('ReferencePicker', () => {
       />,
     );
     fireEvent.click(screen.getByRole('button'));
-    fireEvent.click(screen.getByRole('option', { name: 'Other...' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Other' }));
 
     const customInput = screen.getByLabelText('Custom secret');
     fireEvent.change(customInput, { target: { value: 'custom-secret' } });

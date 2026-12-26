@@ -79,7 +79,7 @@ describe('AgentsPage', () => {
 
   it('renders template filter and search input', async () => {
     renderWithProviders(<AgentsPage />, { initialEntries: ['/agents'] });
-    expect(screen.getByPlaceholderText('Filter agents by name...')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Filter agents by name')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByText('Template:')).toBeInTheDocument();
     });

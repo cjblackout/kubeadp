@@ -840,7 +840,7 @@ export default function AgentForm({
                   markDirty();
                 }}
                 options={namespaceOptions}
-                placeholder="Select namespace..."
+                placeholder="Select namespace"
                 required
               />
             )}
@@ -1374,7 +1374,7 @@ export default function AgentForm({
                 markDirty();
               }}
               label="Projects"
-              allLabel="Select project..."
+              allLabel="Select project"
             />
             {showValidation && fieldErrors.projects && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.projects}</p>
@@ -1393,7 +1393,7 @@ export default function AgentForm({
                 markDirty();
               }}
               options={teamOptions}
-              placeholder={teamsLoading ? 'Loading teams...' : 'Select team...'}
+              placeholder={teamsLoading ? 'Loading teams' : 'Select team'}
               required={!isEdit}
               aria-label="Select team"
             />

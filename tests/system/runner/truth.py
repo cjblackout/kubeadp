@@ -35,6 +35,26 @@ MOCK_ENGINES = ["antigravity", "claude-code", "opencode"]
 MOCK_FILES = ["antigravity", "claude-code", "opencode", "common.py", "scenarios.py"]
 MOCK_CONFIGMAP = "sys-mock-engines"
 MOCK_MOUNT = "/mocks"
+# The mock engines are Python and the agent image has none: the interpreter
+# comes from an image volume.
+PYTHON_IMAGE = "docker.io/library/python:3.13-slim-bookworm"
+PYTHON_MOUNT = "/py"
+MOCK_SHEBANG = ("#!/usr/bin/env -S LD_LIBRARY_PATH={0}/lib PYTHONHOME={0} PYTHONDONTWRITEBYTECODE=1 {0}/bin/python3"
+                .format(PYTHON_MOUNT + "/usr/local"))
+MOCK_VOLUME_MOUNTS = [{"name": "mocks", "mountPath": MOCK_MOUNT},
+                      {"name": "python", "mountPath": PYTHON_MOUNT, "readOnly": True}]
+
+
+def mock_volumes(sources: list) -> list:
+    return [{"name": "mocks", "projected": {"defaultMode": 0o755, "sources": sources}},
+            {"name": "python", "image": {"reference": PYTHON_IMAGE, "pullPolicy": "IfNotPresent"}}]
+
+
+def mock_file(path: str) -> str:
+    """The text of a mock as the pod runs it."""
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read().replace("#!/usr/bin/env python3", MOCK_SHEBANG, 1)
+
 # Only a namespace carrying this label was created by a run and may be reused
 # or deleted by one.
 OWNER_LABEL = "kubeadp.io/system-test"
@@ -249,8 +269,7 @@ class Cluster:
             sources.append({"configMap": {"name": cm}})
             if self._exists("configmap", cm, namespace):
                 continue
-            with open(os.path.join(mocks_dir, fn), "r", encoding="utf-8") as f:
-                data = {fn: f.read()}
+            data = {fn: mock_file(os.path.join(mocks_dir, fn))}
             self.apply({"apiVersion": "v1", "kind": "ConfigMap",
                         "metadata": {"name": cm, "namespace": namespace},
                         "data": data}, server_side=True)
@@ -289,11 +308,10 @@ class Cluster:
                         {"name": "AGENT_RUN_CLAUDE_CODE_PATH", "value": MOCK_MOUNT + "/claude-code"},
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
-                    "extraVolumeMounts": [{"name": "mocks", "mountPath": MOCK_MOUNT}],
+                    "extraVolumeMounts": MOCK_VOLUME_MOUNTS,
                     "resources": mock_agent_resources(),
                     # 0o755: the engine binaries must be executable
-                    "extraVolumes": [{"name": "mocks",
-                                      "projected": {"defaultMode": 0o755, "sources": sources}}],
+                    "extraVolumes": mock_volumes(sources),
                 },
             },
         })
@@ -493,10 +511,9 @@ class Cluster:
             sources.append({"configMap": {"name": cm}})
             if self._exists("configmap", cm, namespace):
                 continue
-            with open(os.path.join(_MOCKS_DIR, fn), "r", encoding="utf-8") as f:
-                self.apply({"apiVersion": "v1", "kind": "ConfigMap",
+            self.apply({"apiVersion": "v1", "kind": "ConfigMap",
                             "metadata": {"name": cm, "namespace": namespace},
-                            "data": {fn: f.read()}}, server_side=True)
+                            "data": {fn: mock_file(os.path.join(_MOCKS_DIR, fn))}}, server_side=True)
         # The operator always creates the per-Agent ServiceAccount
         # (kubeadp-agent-<name>); extra rights are bound to it with a Role.
         sa = agent_sa_name(name)
@@ -527,10 +544,9 @@ class Cluster:
                         {"name": "AGENT_RUN_CLAUDE_CODE_PATH", "value": MOCK_MOUNT + "/claude-code"},
                         {"name": "AGENT_RUN_OPENCODE_PATH", "value": MOCK_MOUNT + "/opencode"},
                     ],
-                    "extraVolumeMounts": [{"name": "mocks", "mountPath": MOCK_MOUNT}],
+                    "extraVolumeMounts": MOCK_VOLUME_MOUNTS,
                     "resources": mock_agent_resources(),
-                    "extraVolumes": [{"name": "mocks",
-                                      "projected": {"defaultMode": 0o755, "sources": sources}}],
+                    "extraVolumes": mock_volumes(sources),
                 },
             },
         }

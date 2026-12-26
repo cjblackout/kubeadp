@@ -40,7 +40,7 @@ describe('JobDetailPage', () => {
     renderJobDetailPage('default', 'fix-auth-bug');
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /fix-auth-bug/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
     });
 
     // D3: the project from the spec is shown as a link to the project page.
@@ -119,7 +119,7 @@ describe('JobDetailPage', () => {
     renderJobDetailPage('default', 'fix-auth-bug');
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /fix-auth-bug/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
     });
 
     // Click the Logs tab
@@ -135,7 +135,7 @@ describe('JobDetailPage', () => {
     renderJobDetailPage('default', 'fix-auth-bug');
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /fix-auth-bug/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole('button', { name: 'Raw' }));
@@ -327,7 +327,7 @@ describe('JobDetailPage', () => {
     renderJobDetailPage('default', 'fix-auth-bug');
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /fix-auth-bug/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
     });
 
     expect(screen.queryByText(/Held for quota:/)).not.toBeInTheDocument();

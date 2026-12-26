@@ -214,7 +214,7 @@ export const ProjectsPage: React.FC = () => {
         <ResourceFilter
           filters={filters}
           onFilterChange={setFilters}
-          placeholder="Filter projects by name or description..."
+          placeholder="Filter projects by name or description"
         />
       </div>
 

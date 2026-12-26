@@ -171,7 +171,7 @@ function MultiSelect({
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search..."
+                  placeholder="Search"
                   className="w-full px-2 py-1 text-xs border border-stone-200 rounded-md bg-stone-50 focus:bg-white focus:border-primary-300 focus:ring-1 focus:ring-primary-100 focus:outline-none text-stone-600 placeholder:text-stone-400 transition-colors"
                 />
               </div>

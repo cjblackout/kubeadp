@@ -16,10 +16,9 @@ describe('DisplayName', () => {
     expect(screen.queryByText(/\(/)).not.toBeInTheDocument();
   });
 
-  it('renders the display name first with the object name as secondary when they differ', () => {
+  it('shows only the display name, with the object name as its tooltip', () => {
     render(<DisplayName name="fix-auth-bug" displayName="Auth hotfix" />);
-    expect(screen.getByText('Auth hotfix')).toBeInTheDocument();
-    expect(screen.getByText('(fix-auth-bug)')).toBeInTheDocument();
+    expect(screen.getByTitle('fix-auth-bug')).toHaveTextContent(/^Auth hotfix$/);
   });
 });
 

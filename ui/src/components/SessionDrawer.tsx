@@ -12,6 +12,7 @@ import SessionForm from './SessionForm';
 import RawButton from './RawButton';
 import AccessTab from './AccessTab';
 import HindsightMemoryRows, { HindsightMemoryInfo } from './HindsightMemoryRows';
+import { EditIconButton } from './EditIconButton';
 import { ActionIconButton, DeleteIconButton, LinkIcon, PlayIcon, RestartIcon, StopIcon } from './ActionIconButtons';
 import { RemoteControlBadge, RemoteControlLink, sessionRemoteControlVisible } from './SessionPanel';
 import { DisplayName } from './DisplayName';
@@ -80,8 +81,9 @@ function effectiveRows(effective?: RunEffectiveSettings): Array<{ name: string; 
   return rows;
 }
 
-function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsightMemory, effective, remoteControl }: {
+function SessionConfigView({ session, spec, configHash, conditions, hindsightBank, hindsightMemory, effective, remoteControl }: {
   spec?: AgentSessionSpec;
+  session: AgentSession;
   configHash?: string;
   conditions?: Array<{ type: string; status: string; reason?: string; message?: string }>;
   hindsightBank?: string;
@@ -112,6 +114,12 @@ function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsi
             <dt className="text-[11px] text-stone-400">Agent</dt>
             <SpecValue value={spec?.agentRef ?? '-'} />
           </div>
+          <SpecRow label="Name" value={session.name} />
+          <SpecRow label="Agent" value={session.agentName} />
+          <SpecRow label="Engine" value={session.engine ? <EngineLabel engine={session.engine} /> : undefined} />
+          <SpecRow label="Project" value={session.project} />
+          <SpecRow label="Model" value={session.rawSpec?.model} />
+          <SpecRow label="Uptime" value={session.uptimeSecs != null ? formatSeconds(session.uptimeSecs) : undefined} />
           <SpecRow label="Repo" value={spec?.repoURL ? `${spec.repoURL}${spec.repoRef ? ` @ ${spec.repoRef}` : ''}` : undefined} />
           <SpecRow label="Engine Arguments" value={claudeArgs || undefined} />
           <SpecRow label="Instructions" value={spec?.instructionsName ? `${spec.instructionsName}${spec.instructionsKey ? `:${spec.instructionsKey}` : ''}` : undefined} />
@@ -396,12 +404,7 @@ export default function SessionDrawer({
                     <span className="shrink-0 inline-flex">
                       <StatusBadge phase={phaseLabel(s.phase)} />
                     </span>
-                    {sessionRemoteControlVisible(s.remoteControl) && s.remoteControl && (
-                      <span className="hidden sm:inline-flex shrink-0">
-                        <RemoteControlBadge rc={s.remoteControl} />
-                      </span>
-                    )}
-                    <span className="min-w-0 text-sm text-stone-800 font-mono [overflow-wrap:anywhere] sm:truncate">
+                    <span className="min-w-0 text-sm text-stone-800 font-medium [overflow-wrap:anywhere] sm:truncate">
                       <DisplayName name={s.name} displayName={s.displayName} className="inline" />
                     </span>
                     {showAgentColumn && s.agentName && (
@@ -412,29 +415,6 @@ export default function SessionDrawer({
                       >
                         {s.agentName}
                       </Link>
-                    )}
-                    <span className="hidden sm:inline text-xs text-stone-500 font-mono">
-                      {s.engine ? <EngineLabel engine={s.engine} /> : '—'}
-                    </span>
-                    {s.project && (
-                      <span className="hidden lg:inline text-xs font-mono">
-                        <Link
-                          to={`/projects/${namespace}/${s.project}`}
-                          className="text-primary-600 hover:text-primary-700 font-medium"
-                        >
-                          {s.project}
-                        </Link>
-                      </span>
-                    )}
-                    {s.uptimeSecs != null && (
-                      <span className="hidden md:inline text-xs text-stone-400 whitespace-nowrap">
-                        up {formatSeconds(s.uptimeSecs)}
-                      </span>
-                    )}
-                    {s.hindsightBank && (
-                      <span className="hidden xl:inline text-xs text-stone-400 font-mono truncate">
-                        bank {s.hindsightBank}
-                      </span>
                     )}
                   </button>
 
@@ -492,6 +472,7 @@ export default function SessionDrawer({
                       subtitle={`${namespace}/${s.name}`}
                       listenHash={false}
                     />
+                    <EditIconButton to={`/sessions/${s.namespace || namespace}/${s.name}/edit`} label={`Edit session ${s.name}`} />
                     <DeleteIconButton label={`Delete session ${s.name}`} onClick={() => setDeleteTarget(s)} />
                   </div>
                 </div>
@@ -554,7 +535,7 @@ export default function SessionDrawer({
                         <div className="flex flex-wrap sm:flex-nowrap gap-2">
                           <input
                             type="text"
-                            placeholder="Type a message to send to the session…"
+                            placeholder="Type a message to send to the session"
                             value={messageText}
                             onChange={(e) => setMessageText(e.target.value)}
                             onKeyDown={(e) => {
@@ -576,6 +557,7 @@ export default function SessionDrawer({
 
                     {view === 'config' && (
                       <SessionConfigView
+                        session={s}
                         spec={s.spec}
                         configHash={s.configHash}
                         conditions={s.conditions}

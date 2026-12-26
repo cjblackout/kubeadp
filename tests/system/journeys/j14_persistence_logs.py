@@ -69,8 +69,6 @@ def run_agent_logs(ctx, engine) -> None:
         code, text = ctx.env.rest.get_text(f"{base}/pods/{pods[0].get('name')}/logs")
         ctx.assert_eq("pod.logs.code", code, 200)
         ctx.assert_in("pod.logs.content", '"level"', text or "")
-        code, _ = ctx.env.rest.get_text(f"{base}/worker/logs")
-        ctx.assert_eq("worker.logs.code", code, 200)
 
 
 def run_kubeadp_cli_only(ctx, engine) -> None:
@@ -93,7 +91,7 @@ CASES = [
         case_id="J14-02",
         title="Agent pods and their logs",
         journey="J14",
-        description="Read the pods of an agent, their logs, and the log of its worker",
+        description="Read the pods of an agent and their logs",
         run=run_agent_logs,
     ),
     CaseSpec(

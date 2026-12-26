@@ -248,7 +248,11 @@ function CronJobsPage() {
         <ResourceFilter
           filters={filters}
           onFilterChange={setFilters}
-          placeholder="Filter cron jobs by name..."
+          childrenActive={statusFilter.length > 0}
+          onClear={() => {
+            setStatusFilter([]);
+          }}
+          placeholder="Filter cron jobs by name"
         >
           <MultiSelect
             label="State"

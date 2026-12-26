@@ -442,7 +442,7 @@ export const ProjectDetailPage: React.FC = () => {
                           label: `${a.name} — ${engineDisplayName(a.engine || 'opencode')}${a.engineSource === 'default' ? ' (default)' : ''}`,
                           icon: <EngineLogo engine={a.engine || 'opencode'} />,
                         }))}
-                        placeholder="Select agent..."
+                        placeholder="Select agent"
                         size="sm"
                         aria-label="Select Agent to Add"
                         className="min-w-[180px]"

@@ -180,8 +180,7 @@ describe('AgentDetailPage', () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
-      const link = screen.getByText('New Job');
-      expect(link.closest('a')).toHaveAttribute(
+      expect(screen.getByRole('link', { name: 'New Job' })).toHaveAttribute(
         'href',
         '/jobs/create?agent=default/opencode-agent'
       );
@@ -324,14 +323,13 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
 
   const drawer = () => screen.getByTestId('session-drawer');
 
-  it('lists each session as a collapsed section with name, status and engine', async () => {
+  it('lists each session as a collapsed section with name and state', async () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
     await clickSessionsTab();
 
-    // The session with a display name shows the display name and the object
-    // name in muted text in the same row; the other session shows its name.
+    // A session shows its display name, or its object name without one.
     await screen.findByText('Release retro');
-    expect(screen.getByText('(sess-1)')).toBeInTheDocument();
+    expect(screen.queryByText('(sess-1)')).not.toBeInTheDocument();
     expect(screen.getByText('sess-2')).toBeInTheDocument();
     expect(screen.getByText('Running')).toBeInTheDocument();
     expect(screen.getByText('Stopped')).toBeInTheDocument();

@@ -54,31 +54,33 @@ def _wait_members(ctx, team: str, want: list) -> list:
 
 def run_team_crud_and_members(ctx, engine) -> None:
     ns = _ns(ctx)
+    # A deleted team goes only after its last member: every engine has its own.
+    alpha, beta, member = ("j13-%s-%s" % (n, engine) for n in ("alpha", "beta", "agent"))
     teams = f"/api/v1/namespaces/{ns}/teams"
     with CleanupStack() as cleanup:
-        cleanup.add(lambda: ctx.env.rest.delete(f"{teams}/j13-team-beta"), "delete team beta")
-        cleanup.add(lambda: ctx.env.rest.delete(f"{teams}/j13-team-alpha"), "delete team alpha")
-        cleanup.add(lambda: ctx.env.cluster.delete_agent("j13-agent-1", ns), "delete agent j13-agent-1")
-        _create_team(ctx, "j13-team-alpha", displayName="Alpha Team")
-        _create_team(ctx, "j13-team-beta")
+        cleanup.add(lambda: ctx.env.rest.delete(f"{teams}/{beta}"), "delete team beta")
+        cleanup.add(lambda: ctx.env.rest.delete(f"{teams}/{alpha}"), "delete team alpha")
+        cleanup.add(lambda: ctx.env.cluster.delete_agent(member, ns), "delete agent")
+        _create_team(ctx, alpha, displayName="Alpha Team")
+        _create_team(ctx, beta)
 
-        code, _h, _b = ctx.env.rest.put(f"{teams}/j13-team-alpha",
+        code, _h, _b = ctx.env.rest.put(f"{teams}/{alpha}",
                                         {"displayName": "Alpha Team Updated", "description": "Updated"})
         ctx.assert_eq("team.update.code", code, 200)
-        spec = (ctx.env.cluster.get("team", "j13-team-alpha", ns) or {}).get("spec") or {}
+        spec = (ctx.env.cluster.get("team", alpha, ns) or {}).get("spec") or {}
         ctx.assert_eq("team.updated.displayName", spec.get("displayName"), "Alpha Team Updated")
 
-        ctx.env.cluster.create_agent("j13-agent-1", ns,
-                                     {"engine": engine, "teamRef": {"name": "j13-team-alpha"}})
-        ctx.assert_eq("team.members", _wait_members(ctx, "j13-team-alpha", ["j13-agent-1"]), ["j13-agent-1"])
+        ctx.env.cluster.create_agent(member, ns,
+                                     {"engine": engine, "teamRef": {"name": alpha}})
+        ctx.assert_eq("team.members", _wait_members(ctx, alpha, [member]), [member])
 
-        code, _ = ctx.env.rest.post_json(f"{teams}/j13-team-alpha/members/j13-agent-1/move",
-                                         {"targetTeam": "j13-team-beta"})
+        code, _ = ctx.env.rest.post_json(f"{teams}/{alpha}/members/{member}/move",
+                                         {"targetTeam": beta})
         ctx.assert_eq("member.move.code", code, 200)
-        ctx.assert_eq("beta.members", _wait_members(ctx, "j13-team-beta", ["j13-agent-1"]), ["j13-agent-1"])
-        ctx.assert_eq("alpha.members", _wait_members(ctx, "j13-team-alpha", []), [])
+        ctx.assert_eq("beta.members", _wait_members(ctx, beta, [member]), [member])
+        ctx.assert_eq("alpha.members", _wait_members(ctx, alpha, []), [])
 
-        code, _h, _b = ctx.env.rest.delete(f"{teams}/j13-team-alpha")
+        code, _h, _b = ctx.env.rest.delete(f"{teams}/{alpha}")
         ctx.assert_eq("team.delete.code", code, 204)
 
 

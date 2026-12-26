@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { FilterButtons } from './ResourceFilter';
 import Select from './Select';
 import MultiSelect from './MultiSelect';
 import Checkbox from './Checkbox';
@@ -8,6 +9,7 @@ import {
   MIN_LEVELS,
   TIME_RANGES,
   DEFAULT_FILTERS,
+  DEFAULT_MAX_LINES,
   MAX_LINES_OPTIONS,
   filterChips,
   removeChip,
@@ -39,9 +41,9 @@ const LABEL = 'mb-1 block text-[10px] font-semibold text-stone-400';
 export interface LogFilterBarProps {
   sources: LogSourceOption[];
   filters: LogFilters;
-  onFiltersChange: (f: LogFilters) => void;
   maxLines: number;
-  onMaxLinesChange: (n: number) => void;
+  /** Called by Apply, Clear and by removing a chip. */
+  onApply: (f: LogFilters, maxLines: number) => void;
   previous: boolean;
   onPreviousChange: (b: boolean) => void;
   canPrevious: boolean;
@@ -58,9 +60,8 @@ export interface LogFilterBarProps {
 export const LogFilterBar: React.FC<LogFilterBarProps> = ({
   sources,
   filters,
-  onFiltersChange,
   maxLines,
-  onMaxLinesChange,
+  onApply,
   previous,
   onPreviousChange,
   canPrevious,
@@ -77,11 +78,19 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
     setOpen(!isMobile);
   }, [isMobile]);
 
-  const set = (patch: Partial<LogFilters>) => onFiltersChange({ ...filters, ...patch });
+  // The choices take effect with Apply; the chips show the applied filters.
+  const [draft, setDraft] = useState(filters);
+  const [draftMax, setDraftMax] = useState(maxLines);
+  useEffect(() => setDraft(filters), [filters]);
+  useEffect(() => setDraftMax(maxLines), [maxLines]);
+  const set = (patch: Partial<LogFilters>) => setDraft((d) => ({ ...d, ...patch }));
+  const same = (a: LogFilters, b: LogFilters) => JSON.stringify(a) === JSON.stringify(b);
+  const applied = same(draft, filters) && draftMax === maxLines;
+  const cleared = same(filters, DEFAULT_FILTERS) && maxLines === DEFAULT_MAX_LINES;
 
   const sourceLabel = (id: string) => sources.find((s) => s.id === id)?.label ?? id;
   const chips = filterChips(filters, sourceLabel);
-  const regexInvalid = filters.textIsRegex && filters.text !== '' && !isValidRegex(filters.text);
+  const regexInvalid = draft.textIsRegex && draft.text !== '' && !isValidRegex(draft.text);
 
   const sourceOptions = sources.map((s) => ({
     value: s.id,
@@ -115,24 +124,21 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
         <span className="text-xs text-stone-500" data-testid="log-line-count">
           {shown} of {loaded} lines
         </span>
-        {chips.length > 0 && (
-          <button
-            type="button"
-            onClick={() => onFiltersChange({ ...DEFAULT_FILTERS })}
-            className="ml-auto rounded-md px-2 py-1 text-xs text-stone-500 hover:text-stone-700"
-          >
-            Clear Filters
-          </button>
-        )}
       </div>
 
       <div className={open ? 'block' : 'hidden'}>
         {/* Controls */}
-        <div className="flex flex-wrap items-end gap-3 border-t border-stone-100 px-3 py-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onApply(draft, draftMax);
+          }}
+          className="flex flex-wrap items-end gap-3 border-t border-stone-100 px-3 py-3"
+        >
           <div className="min-w-[160px]">
             <MultiSelect
               options={sourceOptions}
-              selected={filters.sources}
+              selected={draft.sources}
               onChange={(sources) => set({ sources })}
               label="Source"
               allLabel="Default"
@@ -144,7 +150,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
               id="log-level"
               size="sm"
               options={MIN_LEVELS.map((l) => ({ value: l.value, label: l.label }))}
-              value={filters.minLevel}
+              value={draft.minLevel}
               onChange={(v) => set({ minLevel: v })}
             />
           </div>
@@ -154,7 +160,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
               id="log-range"
               size="sm"
               options={TIME_RANGES.map((t) => ({ value: t.value, label: t.label }))}
-              value={filters.timeRange}
+              value={draft.timeRange}
               onChange={(v) => set({ timeRange: v as LogFilters['timeRange'] })}
             />
           </div>
@@ -164,8 +170,8 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
               id="log-max-lines"
               size="sm"
               options={MAX_LINES_OPTIONS.map((n) => ({ value: String(n), label: String(n) }))}
-              value={String(maxLines)}
-              onChange={(v) => onMaxLinesChange(Number(v))}
+              value={String(draftMax)}
+              onChange={(v) => setDraftMax(Number(v))}
             />
           </div>
           {containers.length > 1 && (
@@ -186,7 +192,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
               id="log-object"
               className={INPUT}
               placeholder="Filter by object"
-              value={filters.object}
+              value={draft.object}
               onChange={(e) => set({ object: e.target.value })}
             />
           </div>
@@ -196,7 +202,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
               id="log-job"
               className={INPUT}
               placeholder="Filter by job"
-              value={filters.job}
+              value={draft.job}
               onChange={(e) => set({ job: e.target.value })}
             />
           </div>
@@ -206,7 +212,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
               id="log-session"
               className={INPUT}
               placeholder="Filter by session"
-              value={filters.session}
+              value={draft.session}
               onChange={(e) => set({ session: e.target.value })}
             />
           </div>
@@ -216,7 +222,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
               id="log-text"
               className={`${INPUT} ${regexInvalid ? 'border-rose-400 focus:border-rose-400 focus:ring-rose-100' : ''}`}
               placeholder="Search text"
-              value={filters.text}
+              value={draft.text}
               onChange={(e) => set({ text: e.target.value })}
             />
             {regexInvalid && <span className="mt-1 block text-[10px] text-rose-500">Invalid regular expression</span>}
@@ -224,7 +230,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
           <div className="pb-1.5">
             <Checkbox
               id="log-regex"
-              checked={filters.textIsRegex}
+              checked={draft.textIsRegex}
               onChange={(b) => set({ textIsRegex: b })}
               label="Regex"
             />
@@ -236,7 +242,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
                 id="log-field"
                 className={`${INPUT} w-1/2`}
                 placeholder="key"
-                value={filters.fieldKey}
+                value={draft.fieldKey}
                 onChange={(e) => set({ fieldKey: e.target.value })}
               />
               <span className="text-xs text-stone-400">=</span>
@@ -244,7 +250,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
                 aria-label="Field value"
                 className={`${INPUT} w-1/2`}
                 placeholder="value"
-                value={filters.fieldValue}
+                value={draft.fieldValue}
                 onChange={(e) => set({ fieldValue: e.target.value })}
               />
             </div>
@@ -259,7 +265,18 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
               />
             </div>
           )}
-        </div>
+          <FilterButtons
+            onApply={() => onApply(draft, draftMax)}
+            onClear={() => {
+              setDraft(DEFAULT_FILTERS);
+              setDraftMax(DEFAULT_MAX_LINES);
+              onApply(DEFAULT_FILTERS, DEFAULT_MAX_LINES);
+            }}
+            canApply={!applied}
+            canClear={!cleared || !applied}
+          />
+          <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+        </form>
 
         {/* Active filters as removable chips */}
         {chips.length > 0 && (
@@ -268,7 +285,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
               <button
                 key={chip.key}
                 type="button"
-                onClick={() => onFiltersChange(removeChip(filters, chip.key))}
+                onClick={() => onApply(removeChip(filters, chip.key), maxLines)}
                 className="flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs text-stone-600 hover:bg-stone-200"
                 data-testid="log-filter-chip"
                 aria-label={`Remove Filter ${chip.label}`}

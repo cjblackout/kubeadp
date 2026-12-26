@@ -108,7 +108,7 @@ describe('AgentTemplateForm (edit mode)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add port' }));
     // Image pull secret
     const secretInput = screen.getByPlaceholderText(
-      'Secret name for pulling the container image...',
+      'Secret name for pulling the container image',
     );
     fireEvent.change(secretInput, { target: { value: 'regcred' } });
     fireEvent.keyDown(secretInput, { key: 'Enter' });

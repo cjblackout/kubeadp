@@ -14,8 +14,8 @@ async function runSection(page, h, ctx) {
     await projectsBtn.waitFor({ state: 'visible', timeout: 10000 });
     const projectsText = (await projectsBtn.innerText()).trim();
     h.assert(
-      projectsText.includes('Select project...') && !projectsText.includes('All'),
-      `Expected #agent-projects empty text to be "Select project...", got "${projectsText}"`,
+      projectsText.includes('Select project') && !projectsText.includes('All'),
+      `Expected #agent-projects empty text to be "Select project", got "${projectsText}"`,
     );
 
     // Two blocks: Sessions and Workspace.

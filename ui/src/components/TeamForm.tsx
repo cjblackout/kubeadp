@@ -130,7 +130,7 @@ export default function TeamForm({
                 value={selectedNamespace}
                 onChange={setSelectedNamespace}
                 options={namespaces.map((ns) => ({ value: ns, label: ns }))}
-                placeholder="Select namespace..."
+                placeholder="Select namespace"
                 required
               />
             </div>

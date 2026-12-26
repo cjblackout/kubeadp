@@ -28,6 +28,12 @@ function hasChip(page, label) {
   return page.getByTestId('log-filter-chip').filter({ hasText: label });
 }
 
+// The filters take effect with Apply; it is disabled when nothing changed.
+async function apply(page) {
+  const button = page.getByRole('button', { name: 'Apply', exact: true });
+  if (await button.isEnabled()) await button.click();
+}
+
 // The checkbox input is visually hidden: a user clicks its label.
 function toggle(page, name) {
   return page.locator('label').filter({ hasText: new RegExp(`^${name}$`) }).first().click();
@@ -82,7 +88,7 @@ async function runSection(page, h, ctx) {
     // Previous Container toggle yet.
     h.assert((await page.getByRole('checkbox', { name: 'Previous Container', exact: true }).count()) === 0, 'Expected no Previous Container toggle by default');
     h.assert((await page.getByTestId('log-filter-chip').count()) === 0, 'Expected no filter chips by default');
-    h.assert((await page.getByRole('button', { name: 'Clear Filters' }).count()) === 0, 'Expected no Clear Filters button by default');
+    h.assert(await page.getByRole('button', { name: 'Clear', exact: true }).isDisabled(), 'Expected Clear disabled without a filter');
 
     const followState = page.getByTestId('log-follow-state');
     h.assert((await followState.textContent()) === 'Following', 'Expected the screen to follow by default');
@@ -106,6 +112,7 @@ async function runSection(page, h, ctx) {
     // Minimum-level filter: only the error line of each pod stays.
     await page.getByRole('button', { name: 'Level' }).click();
     await page.getByRole('option', { name: 'Error', exact: true }).click();
+    await apply(page);
     await waitForCounter(page, '3 of 18 lines');
     h.assert((await hasChip(page, 'Level: error').count()) === 1, 'Expected the Level chip');
     h.assert(page.url().includes('level=error'), 'Expected the level filter in the URL');
@@ -119,18 +126,22 @@ async function runSection(page, h, ctx) {
   await h.step('ui_logs_text_object_field_and_regex', async () => {
     // Plain text filter over the line.
     await page.locator('#log-text').fill('http request');
+    await apply(page);
     await waitForCounter(page, '6 of 18 lines');
     h.assert((await hasChip(page, 'Text: http request').count()) === 1, 'Expected the Text chip');
     await page.locator('#log-text').fill('');
+    await apply(page);
 
     // Object filter: the reconciled agents and the event line.
     await page.locator('#log-object').fill('agent');
+    await apply(page);
     await waitForCounter(page, '9 of 18 lines');
 
     // The field filter ANDs with the object filter; the error line has a
     // requestId but no object, so nothing matches.
     await page.locator('#log-field').fill('requestId');
     await page.getByLabel('Field value').fill('r-7');
+    await apply(page);
     await waitForCounter(page, '0 of 18 lines');
     h.assert((await hasChip(page, 'Field: requestId=r-7').count()) === 1, 'Expected the Field chip');
 
@@ -142,16 +153,21 @@ async function runSection(page, h, ctx) {
 
     // Regular expression over the object name.
     await page.locator('#log-text').fill('agent-[a-z]+');
+    await apply(page);
     await toggle(page, 'Regex');
+    await apply(page);
     await waitForCounter(page, '9 of 18 lines');
     h.assert((await hasChip(page, 'Text: /agent-[a-z]+/').count()) === 1, 'Expected the regex Text chip');
 
     // An invalid expression matches nothing and is marked.
     await page.locator('#log-text').fill('[unclosed');
+    await apply(page);
     await page.getByText('Invalid regular expression').waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     await waitForCounter(page, '0 of 18 lines');
     await page.locator('#log-text').fill('');
+    await apply(page);
     await toggle(page, 'Regex');
+    await apply(page);
     await waitForCounter(page, '18 of 18 lines');
   });
 
@@ -160,11 +176,12 @@ async function runSection(page, h, ctx) {
     // the link; the fixture ignores it, so the line count is unchanged.
     await page.getByRole('button', { name: 'Time Range' }).click();
     await page.getByRole('option', { name: 'Last 5 minutes', exact: true }).click();
+    await apply(page);
     h.assert((await hasChip(page, 'Time: 5m').count()) === 1, 'Expected the Time chip');
     h.assert(page.url().includes('range=5m'), 'Expected the range in the URL');
     await waitForCounter(page, '18 of 18 lines');
 
-    await page.getByRole('button', { name: 'Clear Filters' }).click();
+    await page.getByRole('button', { name: 'Clear', exact: true }).click();
     await waitForCounter(page, '18 of 18 lines');
     h.assert((await page.getByTestId('log-filter-chip').count()) === 0, 'Expected all chips cleared');
     for (const key of ['src', 'level', 'object', 'job', 'session', 'range', 'text', 're', 'fkey', 'fval']) {
@@ -181,6 +198,7 @@ async function runSection(page, h, ctx) {
     await trackerOption.click();
     // The list stays open for several choices: close it like a user does.
     await page.keyboard.press('Escape');
+    await apply(page);
     await page.getByRole('button', { name: 'Source: Tracker · kubeadp-tracker-bridge-5a6b7c8d9-ghi56', exact: true }).waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     await waitForCounter(page, '6 of 6 lines');
     h.assert((await hasChip(page, 'Source: Tracker').count()) === 1, 'Expected the Source chip');
@@ -204,6 +222,7 @@ async function runSection(page, h, ctx) {
     await page.getByRole('button', { name: 'Source: Default' }).click();
     await page.getByRole('button', { name: 'All Agents', exact: true }).click();
     await page.keyboard.press('Escape');
+    await apply(page);
     await page.getByRole('button', { name: 'Source: All Agents', exact: true }).waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
 
     // The three lines of the reachable agent (job wrk-job-101 belongs to
@@ -218,6 +237,7 @@ async function runSection(page, h, ctx) {
     // Job filter over the linked job name (clearing it via the chip keeps the
     // All Agents source selection).
     await page.locator('#log-job').fill('job-running-01');
+    await apply(page);
     await waitForCounter(page, '1 of 3 lines');
     await hasChip(page, 'Job: job-running-01').click();
     await waitForCounter(page, '3 of 3 lines');
@@ -244,8 +264,10 @@ async function runSection(page, h, ctx) {
     await waitForCounter(page, '3 of 3 lines');
 
     await page.locator('#log-text').fill('fetch failed');
+    await apply(page);
     await waitForCounter(page, '1 of 3 lines');
     await page.locator('#log-text').fill('');
+    await apply(page);
     await waitForCounter(page, '3 of 3 lines');
   });
 }

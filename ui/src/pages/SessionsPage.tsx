@@ -12,7 +12,7 @@ import EmptyState, { SessionIcon } from '../components/EmptyState';
 import { EngineLabel } from '../components/EngineLabel';
 import MultiSelect from '../components/MultiSelect';
 import ResourceFilter from '../components/ResourceFilter';
-import ResourceTable, { DeleteActionIcon, ResourceColumn, RowActionButton } from '../components/ResourceTable';
+import ResourceTable, { DeleteActionIcon, EditActionIcon, ResourceColumn, RowActionButton, RowActionLink } from '../components/ResourceTable';
 import StatusBadge from '../components/StatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import { useNamespace } from '../contexts/NamespaceContext';
@@ -170,6 +170,9 @@ export default function SessionsPage() {
       <>
         {s.phase === 'Running' ? button('stop', 'Stop', <StopIcon />) : button('start', 'Start', <PlayIcon />)}
         {button('restart', 'Restart', <RestartIcon />)}
+        <RowActionLink to={`/sessions/${s.namespace}/${s.name}/edit`} title={`Edit ${s.name}`}>
+          <EditActionIcon />
+        </RowActionLink>
         <RowActionButton variant="danger" title={`Delete ${s.name}`} onClick={() => setDeleteTarget(s)}>
           <DeleteActionIcon />
         </RowActionButton>
@@ -193,7 +196,12 @@ export default function SessionsPage() {
         <ResourceFilter
           filters={filters}
           onFilterChange={setFilters}
-          placeholder="Filter sessions by name..."
+          childrenActive={stateFilter.length > 0 || agentFilter.length > 0}
+          onClear={() => {
+            setStateFilter([]);
+            setAgentFilter([]);
+          }}
+          placeholder="Filter sessions by name"
           hideLabels
         >
           {hasOptions && (

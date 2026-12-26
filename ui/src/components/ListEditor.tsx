@@ -113,7 +113,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
 
   const activeKindOption = kinds.find((k) => k.value === selectedKind) ?? kinds[0];
   const effectivePlaceholder =
-    props.placeholder ?? activeKindOption?.placeholder ?? 'Add entry...';
+    props.placeholder ?? activeKindOption?.placeholder ?? 'Add entry';
 
   const handleAdd = () => {
     const trimmed = draft.trim();

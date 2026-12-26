@@ -129,7 +129,7 @@ function ChipMultiSelect({
   selected,
   onChange,
   formatOption = (v) => v,
-  placeholder = 'Search or type a value...',
+  placeholder = 'Search or type a value',
   allowCustom = true,
 }: ChipMultiSelectProps) {
   const [search, setSearch] = useState('');
@@ -951,7 +951,7 @@ export function AccessEditor({
                 selected={ruleGroups}
                 onChange={setRuleGroups}
                 formatOption={displayGroup}
-                placeholder="Search API groups..."
+                placeholder="Search API groups"
               />
 
               <ChipMultiSelect
@@ -960,7 +960,7 @@ export function AccessEditor({
                 options={suggestedResources}
                 selected={ruleResources}
                 onChange={setRuleResources}
-                placeholder="Search or enter resource..."
+                placeholder="Search or enter resource"
               />
             </div>
 

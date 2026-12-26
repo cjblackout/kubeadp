@@ -570,7 +570,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
             rows={2}
             value={value.description || ''}
             onChange={(e) => onChange({ ...value, description: e.target.value })}
-            placeholder="What this project is for..."
+            placeholder="What this project is for"
             className={inputClass}
           />
         </div>
@@ -935,7 +935,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                             type="text"
                             value={newSkillName}
                             onChange={(e) => setNewSkillName(e.target.value)}
-                            placeholder="Add skill directory name..."
+                            placeholder="Add skill directory name"
                             className={inputClass}
                           />
                           <button
@@ -970,7 +970,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                     rows={3}
                     value={ctx.text || ''}
                     onChange={(e) => setCtx({ ...ctx, text: e.target.value })}
-                    placeholder="Context instructions or notes..."
+                    placeholder="Context instructions or notes"
                     className={inputClass}
                   />
                 </div>

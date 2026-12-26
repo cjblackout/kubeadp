@@ -563,7 +563,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                             id="auth-api-key-input"
                             type="password"
                             autoComplete="off"
-                            placeholder={`Enter ${apiFieldLabel} (write-only)...`}
+                            placeholder={`Enter ${apiFieldLabel} (write-only)`}
                             value={authApiKey}
                             onChange={(e) => setAuthApiKey(e.target.value)}
                             className="text-xs border border-stone-200 bg-white rounded px-3 py-1.5 flex-1 font-mono"
@@ -636,7 +636,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                       <div className="flex items-center gap-2">
                         <input
                           type="text"
-                          placeholder="Paste callback / auth code here..."
+                          placeholder="Paste callback / auth code here"
                           value={authCode}
                           onChange={(e) => setAuthCode(e.target.value)}
                           className="text-xs border border-stone-200 bg-white rounded px-3 py-1.5 flex-1 font-mono"

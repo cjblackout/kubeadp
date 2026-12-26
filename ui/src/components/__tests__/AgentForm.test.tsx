@@ -199,7 +199,7 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('Select team...');
+      expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('Select team');
     });
 
     fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'worker-multi' } });
@@ -228,7 +228,7 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Select team/i })).not.toHaveTextContent('Loading teams...');
+      expect(screen.getByRole('button', { name: /Select team/i })).not.toHaveTextContent('Loading teams');
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));

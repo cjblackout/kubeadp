@@ -1,7 +1,7 @@
 // Copyright Contributors to the kubeadp project
 
 import { Link, useNavigate } from 'react-router-dom';
-import { primaryButtonClass, primaryButtonSmClass } from '../lib/formStyles';
+import { detailIconButtonBox } from './EditIconButton';
 import DropdownMenu from './DropdownMenu';
 
 export const PlusIcon = () => (
@@ -17,29 +17,28 @@ export interface CreateItem {
   onClick?: () => void;
 }
 
+const createButtonClass = `${detailIconButtonBox} border-primary-600 bg-primary-600 text-white shadow-sm hover:bg-primary-700`;
+
 /**
- * The button of a page that creates something: "New <thing>", or "Create" with
- * a menu when the page can create several things.
+ * The button of a page that creates something, a plus sign: it is the first of
+ * the actions. Several things to create open a menu.
  */
 export default function CreateButton({
   items,
   className = '',
-  size = 'md',
 }: {
   items: CreateItem[];
   className?: string;
-  /** `sm` next to the icon buttons of a detail header. */
-  size?: 'sm' | 'md';
 }) {
   const navigate = useNavigate();
-  const buttonClass = size === 'sm' ? primaryButtonSmClass : primaryButtonClass;
   if (items.length === 0) return null;
   if (items.length > 1) {
     return (
       <DropdownMenu
         label="Create"
+        title="Create"
         menuLabel="Create"
-        triggerClassName={buttonClass}
+        triggerClassName={createButtonClass}
         className={`relative inline-block ${className}`}
         items={items.map((item) => ({
           label: item.label,
@@ -47,24 +46,19 @@ export default function CreateButton({
         }))}
       >
         <PlusIcon />
-        Create
       </DropdownMenu>
     );
   }
   const [item] = items;
-  const content = (
-    <>
-      <PlusIcon />
-      New {item.label}
-    </>
-  );
+  const label = `New ${item.label}`;
+  const props = { title: label, 'aria-label': label, className: `${createButtonClass} ${className}` };
   return item.to ? (
-    <Link to={item.to} className={`${buttonClass} ${className}`}>
-      {content}
+    <Link to={item.to} {...props}>
+      <PlusIcon />
     </Link>
   ) : (
-    <button type="button" onClick={item.onClick} className={`${buttonClass} ${className}`}>
-      {content}
+    <button type="button" onClick={item.onClick} {...props}>
+      <PlusIcon />
     </button>
   );
 }

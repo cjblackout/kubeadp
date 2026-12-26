@@ -112,7 +112,7 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search namespaces..."
+                placeholder="Search namespaces"
                 className="w-full px-2.5 py-1.5 text-sm border border-stone-200 rounded-md bg-stone-50 text-stone-700 placeholder-stone-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-100"
               />
             </div>

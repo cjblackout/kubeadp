@@ -8,8 +8,7 @@ import { jobStateLabel } from '../utils/jobStatus';
 import { formatDateTime } from '../utils/time';
 import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
-import OriginChip from '../components/OriginChip';
-import { DisplayName } from '../components/DisplayName';
+import { DisplayName, displayNameText } from '../components/DisplayName';
 import { formatTokens, formatCost } from '../components/SessionPanel';
 import ResourceFilter from '../components/ResourceFilter';
 import MultiSelect from '../components/MultiSelect';
@@ -194,7 +193,7 @@ function JobsPage() {
         key: 'name',
         label: 'Name',
         mobileRole: 'name',
-        sortValue: (job) => job.name,
+        sortValue: (job) => displayNameText(job.name, job.displayName),
         render: (job) => (
           <div className="flex items-center gap-2 min-w-0">
             <Link
@@ -203,7 +202,6 @@ function JobsPage() {
             >
               <DisplayName name={job.name} displayName={job.displayName} />
             </Link>
-            <OriginChip job={job} hideSubmitted />
           </div>
         ),
       },
@@ -372,7 +370,13 @@ function JobsPage() {
         <ResourceFilter
           filters={filters}
           onFilterChange={setFilters}
-          placeholder="Filter jobs by name..."
+          childrenActive={stateFilter.length > 0 || agentFilter.length > 0 || cronJobFilter.length > 0}
+          onClear={() => {
+            setStateFilter([]);
+            setAgentFilter([]);
+            setCronJobFilter([]);
+          }}
+          placeholder="Filter jobs by name"
         >
           <MultiSelect
             options={STATE_OPTIONS}

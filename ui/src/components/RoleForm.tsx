@@ -266,7 +266,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
                   value={selectedNamespace}
                   onChange={setSelectedNamespace}
                   options={namespaces.map((ns) => ({ value: ns, label: ns }))}
-                  placeholder="Select namespace..."
+                  placeholder="Select namespace"
                   required
                 />
               )}

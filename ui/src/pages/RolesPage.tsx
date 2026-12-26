@@ -261,7 +261,13 @@ export default function RolesPage() {
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="w-full">
-          <ResourceFilter filters={filters} onFilterChange={setFilters} placeholder="Filter by role name..." />
+          <ResourceFilter filters={filters} onFilterChange={setFilters} placeholder="Filter by role name"
+            childrenActive={scopeFilter !== 'all' || showSystem}
+            onClear={() => {
+              setScopeFilter('all');
+              setShowSystem(false);
+            }}
+          />
         </div>
         <select
           aria-label="Filter by scope"

@@ -20,7 +20,7 @@ const OTHER = '__other__';
 
 /**
  * The mandatory model of a job or session: a dropdown of the models the agent
- * knows. "Other..." takes a name, for an agent that cannot list its models
+ * knows. "Other" takes a name, for an agent that cannot list its models
  * (suspended, not signed in) or a model it does not list.
  */
 export default function ModelPicker({ id, namespace, agent, value, onChange, error }: ModelPickerProps) {
@@ -53,9 +53,9 @@ export default function ModelPicker({ id, namespace, agent, value, onChange, err
             value: m.id,
             label: m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id,
           })),
-          { value: OTHER, label: 'Other...' },
+          { value: OTHER, label: 'Other' },
         ]}
-        placeholder={!agent ? 'Select an agent first' : isLoading ? 'Loading models...' : 'Select a model...'}
+        placeholder={!agent ? 'Select an agent first' : isLoading ? 'Loading models' : 'Select a model'}
         disabled={!agent || isLoading}
         required
       />

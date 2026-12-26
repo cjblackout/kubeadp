@@ -332,7 +332,7 @@ export default function EnvVarsSection({
                             },
                           });
                         }}
-                        options={[...COMMON_FIELD_PATHS, { value: '__custom__', label: 'Custom...' }]}
+                        options={[...COMMON_FIELD_PATHS, { value: '__custom__', label: 'Custom' }]}
                         disabled={disabled}
                         aria-label="Field Path Preset"
                       />

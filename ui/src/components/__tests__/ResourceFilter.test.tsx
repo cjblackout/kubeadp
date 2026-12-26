@@ -11,7 +11,7 @@ describe('ResourceFilter', () => {
 
   it('renders name and label input fields', () => {
     render(<ResourceFilter {...defaultProps} />);
-    expect(screen.getByPlaceholderText('Filter by name...')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Filter by name')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Label selector (e.g. app=myapp)')).toBeInTheDocument();
   });
 
@@ -25,14 +25,14 @@ describe('ResourceFilter', () => {
     expect(screen.getByText('Apply')).toBeInTheDocument();
   });
 
-  it('does not render Clear button when no filters are active', () => {
+  it('always shows Clear, disabled without a filter', () => {
     render(<ResourceFilter {...defaultProps} />);
-    expect(screen.queryByText('Clear')).not.toBeInTheDocument();
+    expect(screen.getByText('Clear')).toBeDisabled();
   });
 
-  it('renders Clear button when filters have values', () => {
+  it('enables Clear when filters have values', () => {
     render(<ResourceFilter {...defaultProps} filters={{ name: 'test', labelSelector: '' }} />);
-    expect(screen.getByText('Clear')).toBeInTheDocument();
+    expect(screen.getByText('Clear')).toBeEnabled();
   });
 
   it('calls onFilterChange when Apply button is clicked', async () => {
@@ -40,7 +40,7 @@ describe('ResourceFilter', () => {
     const user = userEvent.setup();
     render(<ResourceFilter {...defaultProps} onFilterChange={onFilterChange} />);
 
-    const nameInput = screen.getByPlaceholderText('Filter by name...');
+    const nameInput = screen.getByPlaceholderText('Filter by name');
     await user.type(nameInput, 'my-job');
     await user.click(screen.getByText('Apply'));
 
@@ -55,7 +55,7 @@ describe('ResourceFilter', () => {
     const user = userEvent.setup();
     render(<ResourceFilter {...defaultProps} onFilterChange={onFilterChange} />);
 
-    const nameInput = screen.getByPlaceholderText('Filter by name...');
+    const nameInput = screen.getByPlaceholderText('Filter by name');
     await user.type(nameInput, 'search{Enter}');
 
     expect(onFilterChange).toHaveBeenCalledWith({
@@ -87,7 +87,7 @@ describe('ResourceFilter', () => {
       <ResourceFilter {...defaultProps} filters={{ name: 'initial', labelSelector: '' }} />
     );
 
-    const nameInput = screen.getByPlaceholderText('Filter by name...') as HTMLInputElement;
+    const nameInput = screen.getByPlaceholderText('Filter by name') as HTMLInputElement;
     expect(nameInput.value).toBe('initial');
 
     rerender(

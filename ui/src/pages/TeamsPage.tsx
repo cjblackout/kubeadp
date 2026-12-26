@@ -233,7 +233,7 @@ function TeamsPage() {
         <ResourceFilter
           filters={filters}
           onFilterChange={setFilters}
-          placeholder="Filter teams by name or namespace..."
+          placeholder="Filter teams by name or namespace"
         />
       </div>
 

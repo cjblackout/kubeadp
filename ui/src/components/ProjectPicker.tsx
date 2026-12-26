@@ -23,6 +23,7 @@ interface ProjectPickerProps {
  * options are the projects attached to the chosen agent; the picker is disabled
  * until an agent is selected and preselects the project when exactly one is
  * attached. A repository picker appears only when the project has several.
+ * The fields are cells of the grid of the form.
  */
 export default function ProjectPicker({
   namespace = 'default',
@@ -64,7 +65,7 @@ export default function ProjectPicker({
   };
 
   return (
-    <div className={`grid grid-cols-1 gap-4 ${showRepository ? 'sm:grid-cols-2' : ''}`}>
+    <div className="contents">
       <div>
         <label htmlFor="project" className={`${labelClass} after:content-['_*'] after:text-red-500`}>Project</label>
         <Select
@@ -77,10 +78,10 @@ export default function ProjectPicker({
             !hasAgent
               ? 'Select an agent first'
               : projectsLoading
-                ? 'Loading projects...'
+                ? 'Loading projects'
                 : projects.length === 0
                   ? 'No attached projects'
-                  : 'Select a project...'
+                  : 'Select a project'
           }
           options={projects.map((p) => ({
             value: p.name,
@@ -97,7 +98,7 @@ export default function ProjectPicker({
             value={repository ?? ''}
             onChange={(next) => onRepositoryChange?.(next)}
             required
-            placeholder="Select a repository..."
+            placeholder="Select a repository"
             options={repos.map((r) => ({ value: r.name, label: r.name }))}
           />
         </div>

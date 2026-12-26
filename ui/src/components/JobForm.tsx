@@ -269,7 +269,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
                 value={namespace}
                 onChange={handleNamespaceChange}
                 options={(namespacesData?.namespaces || []).map((ns) => ({ value: ns, label: ns }))}
-                placeholder="Select namespace..."
+                placeholder="Select namespace"
                 required
               />
               {showValidation && errors.namespace && (
@@ -291,10 +291,10 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
               }))}
               placeholder={
                 !namespace
-                  ? 'Select a namespace first...'
+                  ? 'Select a namespace first'
                   : availableAgents.length === 0
                     ? 'No agents hosting jobs in this namespace'
-                    : 'Select an agent...'
+                    : 'Select an agent'
               }
             />
             {availableAgents.length > 0 && (
@@ -331,7 +331,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
               onChange={(e) => setDescription(e.target.value)}
               rows={8}
               required
-              placeholder="Describe what you want the AI agent to do..."
+              placeholder="Describe what you want the AI agent to do"
               className={`${monoInputClass} ${
                 showValidation && errors.description ? 'border-red-500' : ''
               }`}

@@ -83,11 +83,11 @@ describe('JobCreatePage', () => {
     });
 
     // Fill description
-    const descriptionInput = screen.getByPlaceholderText('Describe what you want the AI agent to do...');
+    const descriptionInput = screen.getByPlaceholderText('Describe what you want the AI agent to do');
     await user.type(descriptionInput, 'Fix the login bug');
 
     // Open agent SearchableSelect and pick one
-    const agentButton = screen.getByText('Select an agent...');
+    const agentButton = screen.getByText('Select an agent');
     await user.click(agentButton);
 
     // Wait for dropdown options to appear and click the first agent
@@ -134,10 +134,10 @@ describe('JobCreatePage', () => {
     // Fill form
     openAdvanced();
     await user.type(screen.getByPlaceholderText(/Auto-generated/), 'my-job');
-    await user.type(screen.getByPlaceholderText('Describe what you want the AI agent to do...'), 'Fix the bug');
+    await user.type(screen.getByPlaceholderText('Describe what you want the AI agent to do'), 'Fix the bug');
 
     // Select agent via SearchableSelect
-    const agentButton = screen.getByText('Select an agent...');
+    const agentButton = screen.getByText('Select an agent');
     await user.click(agentButton);
 
     await waitFor(() => {
@@ -185,10 +185,10 @@ describe('JobCreatePage', () => {
       expect(screen.getByText(/agents? available/)).toBeInTheDocument();
     });
 
-    await user.type(screen.getByPlaceholderText('Describe what you want the AI agent to do...'), 'Test');
+    await user.type(screen.getByPlaceholderText('Describe what you want the AI agent to do'), 'Test');
 
     // Select agent
-    const agentButton = screen.getByText('Select an agent...');
+    const agentButton = screen.getByText('Select an agent');
     await user.click(agentButton);
     await waitFor(() => {
       const options = screen.getAllByRole('option').filter(

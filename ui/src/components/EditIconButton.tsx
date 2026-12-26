@@ -8,8 +8,9 @@ import { Link } from 'react-router-dom'
  * focus ring, and a full 40px touch target on phone widths (40x40 below
  * the sm breakpoint, compact px-3 py-1.5 above it).
  */
-export const detailIconButtonClasses =
-  'inline-flex items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 shrink-0 w-10 h-10 sm:w-auto sm:h-auto sm:px-3 sm:py-1.5'
+export const detailIconButtonBox =
+  'inline-flex items-center justify-center rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 shrink-0 w-10 h-10 sm:w-auto sm:h-auto sm:px-3 sm:py-1.5'
+export const detailIconButtonClasses = `${detailIconButtonBox} border-stone-200 bg-white text-stone-700 hover:bg-stone-50`
 
 interface EditIconButtonProps {
   /** Route to navigate to; when set the button renders as a Link. */

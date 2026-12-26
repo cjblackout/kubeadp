@@ -39,7 +39,7 @@ describe('JobActionBar retry', () => {
     const submit = screen.getByText('Submit') as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     expect(screen.getByText(/needs a follow-up prompt/i)).toBeTruthy();
-    fireEvent.change(screen.getByPlaceholderText('Enter text...'), { target: { value: 'continue' } });
+    fireEvent.change(screen.getByPlaceholderText('Enter text'), { target: { value: 'continue' } });
     expect(submit.disabled).toBe(false);
   });
 
@@ -160,7 +160,7 @@ describe('JobActionBar retry compact', () => {
   it('presets the checkbox to the effective value', async () => {
     renderBarCompact(false);
     choose('Retry');
-    fireEvent.change(screen.getByPlaceholderText('Enter text...'), { target: { value: 'continue' } });
+    fireEvent.change(screen.getByPlaceholderText('Enter text'), { target: { value: 'continue' } });
     fireEvent.click(screen.getByText('Submit'));
     await waitFor(() => expect((window.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1));
     const body = JSON.parse(lastRequest());
@@ -172,7 +172,7 @@ describe('JobActionBar retry compact', () => {
   it('sends compact when the user changes it away from the effective value', async () => {
     renderBarCompact(true);
     choose('Retry');
-    fireEvent.change(screen.getByPlaceholderText('Enter text...'), { target: { value: 'continue' } });
+    fireEvent.change(screen.getByPlaceholderText('Enter text'), { target: { value: 'continue' } });
     fireEvent.click(screen.getByText('Compact First'));
     fireEvent.click(screen.getByText('Submit'));
     await waitFor(() => expect((window.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1));

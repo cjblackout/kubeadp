@@ -302,7 +302,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
                     ? 'Commit message'
                     : showPromptModal === 'discard'
                       ? 'One untracked file path per line'
-                      : 'Enter text...'
+                      : 'Enter text'
               }
               rows={4}
               className="w-full text-xs font-mono p-2 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary-500"

@@ -281,7 +281,7 @@ function LogViewer({ namespace, jobName, isRunning, job }: LogViewerProps) {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search logs..."
+            placeholder="Search logs"
             className="flex-1 bg-stone-800 text-stone-200 text-xs rounded-lg px-3 py-1.5 border border-stone-700 focus:outline-none focus:border-primary-500 placeholder:text-stone-600"
           />
           {searchQuery && (
