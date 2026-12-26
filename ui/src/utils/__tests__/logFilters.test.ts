@@ -50,13 +50,15 @@ describe('filter URL state', () => {
   });
 
   it('keeps previous and container in the view state', () => {
-    const vs = { filters: DEFAULT_FILTERS, previous: true, container: 'sidecar' };
+    const vs = { filters: DEFAULT_FILTERS, previous: true, container: 'sidecar', maxLines: 200 };
     const params = logViewStateToParams(vs);
     expect(params.prev).toBe('1');
     expect(params.container).toBe('sidecar');
     const parsed = parseLogViewState(new URLSearchParams(params));
     expect(parsed.previous).toBe(true);
     expect(parsed.container).toBe('sidecar');
+    expect(parsed.maxLines).toBe(200);
+    expect(parseLogViewState(new URLSearchParams('max=7')).maxLines).toBe(1000);
   });
 });
 

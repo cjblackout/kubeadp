@@ -6,6 +6,11 @@ import (
 	"github.com/go-logr/logr"
 )
 
+// maxVerbosity is the highest logr verbosity that is logged. The libraries
+// trace from level 4 on, and from level 8 on they print whole request and
+// response bodies, Secrets included.
+const maxVerbosity = 2
+
 // capSink caps the logr level of a line. logr verbosity above debug would be
 // printed by the zap backend as "Level(-2)" and friends instead of a named
 // level, so the root logger and the klog bridge cap every info level at 1
@@ -18,10 +23,13 @@ type capSink struct {
 func (s *capSink) Init(ri logr.RuntimeInfo) { s.sink.Init(ri) }
 
 func (s *capSink) Enabled(level int) bool {
-	return s.sink.Enabled(min(level, s.max))
+	return level <= maxVerbosity && s.sink.Enabled(min(level, s.max))
 }
 
 func (s *capSink) Info(level int, msg string, kv ...any) {
+	if level > maxVerbosity {
+		return
+	}
 	s.sink.Info(min(level, s.max), msg, kv...)
 }
 
@@ -46,8 +54,8 @@ func (s *capSink) WithCallDepth(depth int) logr.LogSink {
 
 var _ logr.LogSink = (*capSink)(nil)
 
-// CapLevels returns a logger that logs every info verbosity above debug as
-// debug, so no line is printed with an unnamed level. Error lines pass
+// CapLevels returns a logger that logs verbosity 2 as debug, so no line is
+// printed with an unnamed level, and drops every higher verbosity. Error lines pass
 // unchanged.
 func CapLevels(logger logr.Logger) logr.Logger {
 	sink := logger.GetSink()

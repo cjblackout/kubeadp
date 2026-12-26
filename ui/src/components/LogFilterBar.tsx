@@ -8,6 +8,7 @@ import {
   MIN_LEVELS,
   TIME_RANGES,
   DEFAULT_FILTERS,
+  MAX_LINES_OPTIONS,
   filterChips,
   removeChip,
   isValidRegex,
@@ -39,8 +40,8 @@ export interface LogFilterBarProps {
   sources: LogSourceOption[];
   filters: LogFilters;
   onFiltersChange: (f: LogFilters) => void;
-  follow: boolean;
-  onFollowChange: (b: boolean) => void;
+  maxLines: number;
+  onMaxLinesChange: (n: number) => void;
   previous: boolean;
   onPreviousChange: (b: boolean) => void;
   canPrevious: boolean;
@@ -58,8 +59,8 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
   sources,
   filters,
   onFiltersChange,
-  follow,
-  onFollowChange,
+  maxLines,
+  onMaxLinesChange,
   previous,
   onPreviousChange,
   canPrevious,
@@ -157,6 +158,16 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
               onChange={(v) => set({ timeRange: v as LogFilters['timeRange'] })}
             />
           </div>
+          <div className="w-24">
+            <label className={LABEL} htmlFor="log-max-lines">Max Lines</label>
+            <Select
+              id="log-max-lines"
+              size="sm"
+              options={MAX_LINES_OPTIONS.map((n) => ({ value: String(n), label: String(n) }))}
+              value={String(maxLines)}
+              onChange={(v) => onMaxLinesChange(Number(v))}
+            />
+          </div>
           {containers.length > 1 && (
             <div className="w-40">
               <label className={LABEL} htmlFor="log-container">Container</label>
@@ -238,17 +249,16 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
               />
             </div>
           </div>
-          <div className="flex items-center gap-4 pb-1.5">
-            {canPrevious && (
+          {canPrevious && (
+            <div className="pb-1.5">
               <Checkbox
                 id="log-previous"
                 checked={previous}
                 onChange={onPreviousChange}
                 label="Previous Container"
               />
-            )}
-            <Checkbox id="log-follow" checked={follow} onChange={onFollowChange} label="Follow" />
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Active filters as removable chips */}

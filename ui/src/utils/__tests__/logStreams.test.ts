@@ -50,7 +50,7 @@ describe('openLogStreams', () => {
     const close = openLogStreams(
       'ns',
       [podSource],
-      { live: true, previous: false },
+      { live: true, previous: false, maxLines: 500 },
       (_s, raw) => lines.push(raw),
       undefined,
       { eventSource: FakeES as never },
@@ -79,7 +79,7 @@ describe('openLogStreams', () => {
     const close = openLogStreams(
       'ns',
       [podSource],
-      { live: true, previous: false },
+      { live: true, previous: false, maxLines: 500 },
       (_s, raw) => lines.push(raw),
       undefined,
       { eventSource: FakeES as never },
@@ -96,7 +96,7 @@ describe('openLogStreams', () => {
     const close = openLogStreams(
       'ns',
       [podSource],
-      { live: false, previous: false },
+      { live: false, previous: false, maxLines: 500 },
       (_s, raw) => lines.push(raw),
       undefined,
       { eventSource: FakeES as never, fetchSystemLogText: vi.fn().mockResolvedValue('a\n\nb\n') },
@@ -113,7 +113,7 @@ describe('openLogStreams', () => {
     const close = openLogStreams(
       'ns',
       [agentSource],
-      { live: true, previous: false },
+      { live: true, previous: false, maxLines: 500 },
       () => {},
       (w) => warnings.push(w),
       { eventSource: FakeES as never, getAgentPods: vi.fn().mockResolvedValue({ pods: [] }) },
@@ -129,7 +129,7 @@ describe('openLogStreams', () => {
     const close = openLogStreams(
       'ns',
       [allAgents],
-      { live: true, previous: false, agents: ['a', 'b'] },
+      { live: true, previous: false, maxLines: 500, agents: ['a', 'b'] },
       (_s, raw) => lines.push(raw),
       undefined,
       {
@@ -153,7 +153,7 @@ describe('openLogStreams', () => {
     const close = openLogStreams(
       'ns',
       [podSource],
-      { live: true, previous: false },
+      { live: true, previous: false, maxLines: 500 },
       (_s, raw) => lines.push(raw),
       undefined,
       { eventSource: FakeES as never },
@@ -174,7 +174,7 @@ describe('openLogStreams', () => {
     const close = openLogStreams(
       'ns',
       [podSource],
-      { live: true, previous: false },
+      { live: true, previous: false, maxLines: 500 },
       (_s, raw) => lines.push(raw),
       undefined,
       { eventSource: FakeES as never },
@@ -195,7 +195,7 @@ describe('openLogStreams', () => {
     const close = openLogStreams(
       'ns',
       [podSource],
-      { live: true, previous: false },
+      { live: true, previous: false, maxLines: 500 },
       () => {},
       (w, all) => {
         warnings.push(w);

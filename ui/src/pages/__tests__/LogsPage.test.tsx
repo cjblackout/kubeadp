@@ -112,7 +112,7 @@ describe('LogsPage', () => {
     expect(screen.getByLabelText('Job')).toBeInTheDocument();
     expect(screen.getByLabelText('Session')).toBeInTheDocument();
     expect(screen.getByLabelText('Text')).toBeInTheDocument();
-    expect(screen.getByLabelText('Follow')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Follow' })).toBeInTheDocument();
 
     await waitFor(() => expect(allWritten()).toContain('Reconciling agent'), { timeout: 4000 });
   });

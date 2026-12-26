@@ -62,6 +62,13 @@ export function plainLogText(text: string): string {
   );
 }
 
+// A dumped document must not fill the screen; Copy and Download keep it whole.
+const MAX_SHOWN_CHARS = 1000;
+function shorten(text: string): string {
+  const rest = text.length - MAX_SHOWN_CHARS;
+  return rest > 0 ? `${text.slice(0, MAX_SHOWN_CHARS)}… (${rest} more characters)` : text;
+}
+
 // Render one line as ANSI text: time, level, source, object, message, fields.
 function renderLine(line: LogLine): string {
   const seg: string[] = [];
@@ -70,13 +77,13 @@ function renderLine(line: LogLine): string {
   const source = lineSource(line);
   seg.push(source ? `${BOLD}${plainLogText(source)}${RESET}` : '');
   seg.push(plainLogText(objectText(line)));
-  seg.push(plainLogText(line.text));
+  seg.push(plainLogText(shorten(line.text)));
   const fields = line.fields
     ? Object.entries(line.fields)
         .map(([k, v]) => `${k}=${v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
         .join(' ')
     : '';
-  if (fields) seg.push(`${DIM}${plainLogText(fields)}${RESET}`);
+  if (fields) seg.push(`${DIM}${plainLogText(shorten(fields))}${RESET}`);
   return seg.filter((s) => s !== '').join('  ');
 }
 
@@ -159,12 +166,14 @@ export interface LogScreenProps {
   stopped?: boolean;
   /** The filtered lines to show, oldest first. */
   lines: LogLine[];
-  /** Follow the end of the log; new lines scroll into view. */
+  /** Follow the end of the log. While it is off the lines do not change. */
   follow: boolean;
-  /** Called when the reader scrolls up, to stop following. */
-  onUserScrollUp?: () => void;
-  /** Called by Jump to End; the view resumes following. */
-  onJumpToEnd?: () => void;
+  /** Lines that arrived since the pause. */
+  newLines?: number;
+  /** Called by the Follow button, by scrolling up, and by the button for new lines. */
+  onFollowChange?: (follow: boolean) => void;
+  /** Called by Clear, to drop the loaded lines. */
+  onClear?: () => void;
   onJobLink?: (job: { namespace: string; name: string; displayName?: string }) => void;
   onSessionLink?: (session: { namespace: string; name: string; displayName?: string; agentRef?: string }) => void;
 }
@@ -174,8 +183,9 @@ export const LogScreen: React.FC<LogScreenProps> = ({
   follow,
   stopped = false,
   emptyMessage,
-  onUserScrollUp,
-  onJumpToEnd,
+  newLines = 0,
+  onFollowChange,
+  onClear,
   onJobLink,
   onSessionLink,
 }) => {
@@ -194,6 +204,8 @@ export const LogScreen: React.FC<LogScreenProps> = ({
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   followRef.current = follow;
+  const onFollowChangeRef = useRef(onFollowChange);
+  onFollowChangeRef.current = onFollowChange;
 
   const isAtBottom = useCallback(() => {
     const term = termRef.current;
@@ -210,7 +222,8 @@ export const LogScreen: React.FC<LogScreenProps> = ({
       disableStdin: true,
       cursorBlink: false,
       fontSize: 13,
-      scrollback: 5000,
+      // More rows than lines: a long line takes several.
+      scrollback: 20000,
       fontFamily: 'ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", monospace',
       theme: TERMINAL_THEME,
     });
@@ -234,8 +247,9 @@ export const LogScreen: React.FC<LogScreenProps> = ({
 
     const onScroll = () => {
       if (programmaticRef.current) return;
-      setAtEnd(isAtBottom());
-      if (!isAtBottom()) onUserScrollUp?.();
+      const end = isAtBottom();
+      setAtEnd(end);
+      if (!end && followRef.current) onFollowChangeRef.current?.(false);
     };
     const scrollDisposable = term.onScroll(onScroll);
 
@@ -358,8 +372,8 @@ export const LogScreen: React.FC<LogScreenProps> = ({
     termRef.current?.scrollToBottom();
     programmaticRef.current = false;
     setAtEnd(true);
-    onJumpToEnd?.();
-  }, [onJumpToEnd]);
+    onFollowChange?.(true);
+  }, [onFollowChange]);
 
   const doSearch = useCallback(
     (direction: 1 | -1) => {
@@ -410,7 +424,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
     <div className="always-dark flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-stone-800 bg-stone-950">
       <div className="flex flex-wrap items-center gap-2 border-b border-stone-800 bg-stone-900 px-3 py-2">
         <span className="text-xs font-medium text-stone-300" data-testid="log-follow-state">
-          {stopped ? 'Stopped' : follow ? 'Following' : 'Paused'}
+          {stopped ? 'Stopped' : follow ? 'Following' : newLines > 0 ? `Paused · ${newLines} new` : 'Paused'}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {searchOpen ? (
@@ -470,6 +484,19 @@ export const LogScreen: React.FC<LogScreenProps> = ({
               Jump to End
             </button>
           )}
+          <button
+            type="button"
+            aria-pressed={follow}
+            onClick={() => (follow ? onFollowChange?.(false) : jumpToEnd())}
+            className={`rounded-md border px-2 py-1 text-xs hover:bg-stone-800 ${
+              follow ? 'border-emerald-700 text-emerald-300' : 'border-stone-700 text-stone-300'
+            }`}
+          >
+            Follow
+          </button>
+          <button type="button" onClick={onClear} className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800">
+            Clear
+          </button>
           <button type="button" onClick={copy} className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800">
             {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy Failed' : 'Copy'}
           </button>

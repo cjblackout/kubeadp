@@ -30,6 +30,10 @@ export const MIN_LEVELS: { value: string; label: string }[] = [
   { value: 'error', label: 'Error' },
 ];
 
+/** Choices for the lines kept and shown; the server sends at most 5000. */
+export const MAX_LINES_OPTIONS = [200, 500, 1000, 2000, 5000];
+export const DEFAULT_MAX_LINES = 1000;
+
 export interface LogFilters {
   /** Selected source ids; empty means the default (all control-plane). */
   sources: string[];
@@ -55,7 +59,7 @@ export interface LogFilters {
 
 export const DEFAULT_FILTERS: LogFilters = {
   sources: [],
-  minLevel: 'debug',
+  minLevel: 'info',
   object: '',
   job: '',
   session: '',
@@ -117,6 +121,8 @@ export interface LogViewState {
   filters: LogFilters;
   previous: boolean;
   container: string;
+  /** Lines loaded per source, kept per level and shown. */
+  maxLines: number;
 }
 
 export function parseLogViewState(sp: URLSearchParams): LogViewState {
@@ -124,6 +130,7 @@ export function parseLogViewState(sp: URLSearchParams): LogViewState {
     filters: parseLogFilters(sp),
     previous: sp.get('prev') === '1',
     container: sp.get('container') ?? '',
+    maxLines: MAX_LINES_OPTIONS.find((n) => String(n) === sp.get('max')) ?? DEFAULT_MAX_LINES,
   };
 }
 
@@ -131,6 +138,7 @@ export function logViewStateToParams(vs: LogViewState): Record<string, string> {
   const out = logFiltersToParams(vs.filters);
   if (vs.previous) out.prev = '1';
   if (vs.container) out.container = vs.container;
+  if (vs.maxLines !== DEFAULT_MAX_LINES) out.max = String(vs.maxLines);
   return out;
 }
 

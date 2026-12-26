@@ -8,8 +8,6 @@ import { AuthEventSource } from '../auth';
 import api, { type AgentPodInfo } from '../api/client';
 import type { LogSourceOption } from './logTypes';
 
-// How many lines the server returns for the initial window and one-shot reads.
-const TAIL_LINES = 500;
 const MAX_RETRY = 5;
 
 // A connection that lived this long was healthy: its end starts the retries anew.
@@ -21,7 +19,7 @@ const HEALTHY_MS = 60_000;
  * ones. The overlap is found by position, not by text: a line that repeats in
  * the log (a stack trace, a plain message) is kept.
  */
-export function createReplayFilter(deliver: (raw: string) => void) {
+export function createReplayFilter(deliver: (raw: string) => void, tail: number) {
   const delivered: string[] = [];
   let base: string[] = [];
   let held: string[] = [];
@@ -29,7 +27,7 @@ export function createReplayFilter(deliver: (raw: string) => void) {
 
   const emit = (raw: string) => {
     delivered.push(raw);
-    if (delivered.length > TAIL_LINES) delivered.shift();
+    if (delivered.length > tail) delivered.shift();
     deliver(raw);
   };
 
@@ -63,6 +61,8 @@ export interface LogStreamOptions {
   previous: boolean;
   container?: string;
   sinceSeconds?: number;
+  /** How many of the last lines each source sends first. */
+  maxLines: number;
 }
 
 export interface LogStreamDeps {
@@ -119,7 +119,7 @@ export function openLogStreams(
   };
 
   const openLive = (url: string, source: LogSourceOption) => {
-    const replay = createReplayFilter((raw) => deliver(source, raw));
+    const replay = createReplayFilter((raw) => deliver(source, raw), opts.maxLines);
     openStreams++;
     const connect = (attempt: number) => {
       if (cancelled) return;
@@ -154,7 +154,7 @@ export function openLogStreams(
   const openSystemPod = (source: LogSourceOption, container?: string) => {
     const params = {
       container,
-      tail: TAIL_LINES,
+      tail: opts.maxLines,
       previous: opts.previous,
       sinceSeconds: opts.sinceSeconds,
     };
@@ -188,7 +188,7 @@ export function openLogStreams(
           openLive(
             api.getAgentPodLogsUrl(namespace, name, pod.name, {
               container,
-              tail: TAIL_LINES,
+              tail: opts.maxLines,
               follow: true,
               sinceSeconds: opts.sinceSeconds,
             }),
@@ -197,7 +197,7 @@ export function openLogStreams(
         } else {
           fetchAgentPodLogText(namespace, name, pod.name, {
             container,
-            tail: TAIL_LINES,
+            tail: opts.maxLines,
             previous: opts.previous,
             sinceSeconds: opts.sinceSeconds,
           })

@@ -99,9 +99,9 @@ describe('LogScreen', () => {
     expect(out).toContain('status=500');
   });
 
-  it('shows the follow state and a Jump to End button when paused above the end', () => {
-    renderScreen({ follow: false });
-    expect(screen.getByTestId('log-follow-state')).toHaveTextContent('Paused');
+  it('shows the paused state with the count of new lines', () => {
+    renderScreen({ follow: false, newLines: 7 });
+    expect(screen.getByTestId('log-follow-state')).toHaveTextContent('Paused · 7 new');
     // atEnd starts true, so no Jump to End initially; verify the label only.
     expect(screen.queryByRole('button', { name: 'Jump to End' })).toBeNull();
   });
@@ -172,6 +172,15 @@ describe('LogScreen', () => {
     expect(written[1]).not.toContain('msg 3');
   });
 
+  it('shortens a very long message on the screen but not in the copy', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderScreen({ lines: [line({ text: 'x'.repeat(3000) })] });
+    expect(allWritten()).toContain('… (2000 more characters)');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(writeText.mock.calls[0][0]).toContain('x'.repeat(3000));
+  });
+
   it('does not move the view when new lines arrive while paused', () => {
     const mk = (n: number) => line({ id: `l${n}`, component: 'server', text: `msg ${n}` });
     const { rerender } = renderScreen({ follow: false, lines: [mk(1)] });
@@ -184,14 +193,14 @@ describe('LogScreen', () => {
     expect(termState.scrollCalls).toBe(scrollBefore);
   });
 
-  it('Jump to End scrolls and resumes following via onJumpToEnd', () => {
-    const onJumpToEnd = vi.fn();
+  it('Jump to End scrolls and resumes following', () => {
+    const onFollowChange = vi.fn();
     termState.bufferLength = 100; // content beyond the viewport: not at the end
-    renderScreen({ follow: false, lines: [line({ id: 'l1', component: 'server', text: 'a' })], onJumpToEnd });
+    renderScreen({ follow: false, lines: [line({ id: 'l1', component: 'server', text: 'a' })], onFollowChange });
     const button = screen.getByRole('button', { name: 'Jump to End' });
     const scrollBefore = termState.scrollCalls;
     fireEvent.click(button);
-    expect(onJumpToEnd).toHaveBeenCalledTimes(1);
+    expect(onFollowChange).toHaveBeenCalledWith(true);
     expect(termState.scrollCalls).toBeGreaterThan(scrollBefore);
   });
 });

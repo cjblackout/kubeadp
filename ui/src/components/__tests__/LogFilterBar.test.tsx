@@ -18,8 +18,8 @@ function renderBar(overrides: Partial<React.ComponentProps<typeof LogFilterBar>>
       sources={sources}
       filters={DEFAULT_FILTERS}
       onFiltersChange={onFiltersChange}
-      follow={true}
-      onFollowChange={vi.fn()}
+      maxLines={1000}
+      onMaxLinesChange={vi.fn()}
       previous={false}
       onPreviousChange={vi.fn()}
       canPrevious={false}
@@ -44,7 +44,7 @@ describe('LogFilterBar', () => {
     expect(screen.getByLabelText('Job')).toBeInTheDocument();
     expect(screen.getByLabelText('Session')).toBeInTheDocument();
     expect(screen.getByLabelText('Text')).toBeInTheDocument();
-    expect(screen.getByLabelText('Follow')).toBeInTheDocument();
+    expect(screen.getByLabelText('Max Lines')).toHaveTextContent('1000');
     expect(screen.getByTestId('log-line-count')).toHaveTextContent('3 of 10');
   });
 
@@ -83,6 +83,6 @@ describe('LogFilterBar', () => {
       filters: { ...DEFAULT_FILTERS, object: 'x', minLevel: 'error', text: 'y' },
     });
     await user.click(screen.getByRole('button', { name: 'Clear Filters' }));
-    expect(onFiltersChange).toHaveBeenCalledWith(expect.objectContaining({ object: '', minLevel: 'debug' }));
+    expect(onFiltersChange).toHaveBeenCalledWith(expect.objectContaining({ object: '', minLevel: 'info' }));
   });
 });

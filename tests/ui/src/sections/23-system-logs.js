@@ -70,13 +70,14 @@ async function runSection(page, h, ctx) {
     await sourceButton.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     h.assert((await page.getByRole('button', { name: 'Level' }).count()) > 0, 'Expected the Level select');
     h.assert((await page.getByRole('button', { name: 'Time Range' }).count()) > 0, 'Expected the Time Range select');
+    h.assert(/1000/.test(await page.locator('#log-max-lines').innerText()), 'Expected Max Lines with 1000');
     h.assert((await page.locator('#log-object').count()) > 0, 'Expected the Object filter');
     h.assert((await page.locator('#log-job').count()) > 0, 'Expected the Job filter');
     h.assert((await page.locator('#log-session').count()) > 0, 'Expected the Session filter');
     h.assert((await page.locator('#log-text').count()) > 0, 'Expected the Text filter');
     h.assert((await page.locator('#log-field').count()) > 0, 'Expected the Field filter');
     h.assert((await page.getByRole('checkbox', { name: 'Regex', exact: true }).count()) > 0, 'Expected the Regex toggle');
-    h.assert((await page.getByRole('checkbox', { name: 'Follow', exact: true }).count()) > 0, 'Expected the Follow toggle');
+    h.assert((await page.getByRole('button', { name: 'Follow', exact: true }).count()) > 0, 'Expected the Follow toggle');
     // No single restarted control-plane pod is selected, so there is no
     // Previous Container toggle yet.
     h.assert((await page.getByRole('checkbox', { name: 'Previous Container', exact: true }).count()) === 0, 'Expected no Previous Container toggle by default');
@@ -98,7 +99,7 @@ async function runSection(page, h, ctx) {
     // loaded lines remain. (Jump to End is only reachable when the screen is
     // scrolled up; the fixture lines fit the viewport, so the component tests
     // cover it.)
-    await toggle(page, 'Follow');
+    await page.getByRole('button', { name: 'Follow', exact: true }).click();
     h.assert((await page.getByTestId('log-follow-state').textContent()) === 'Paused', 'Expected the paused state after turning follow off');
     await waitForCounter(page, '18 of 18 lines');
 
@@ -238,7 +239,7 @@ async function runSection(page, h, ctx) {
       await page.getByRole('button', { name: 'Filters', exact: true }).click();
     }
     // Pausing keeps the stream open and the loaded lines.
-    await toggle(page, 'Follow');
+    await page.getByRole('button', { name: 'Follow', exact: true }).click();
     h.assert((await viewer.getByTestId('log-follow-state').textContent()) === 'Paused', 'Expected the paused state after turning follow off');
     await waitForCounter(page, '3 of 3 lines');
 

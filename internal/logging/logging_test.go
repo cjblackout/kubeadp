@@ -544,7 +544,11 @@ func TestRecovererAnswers500AndLogsStack(t *testing.T) {
 func TestCapLevelsCapsVerbosity(t *testing.T) {
 	sink, logger := testLogger()
 	capped := CapLevels(logger)
-	capped.V(3).Info("too loud")
+	capped.V(8).Info("Response Body", "body", "secret")
+	if capped.V(3).Enabled() {
+		t.Error("verbosity 3 is enabled")
+	}
+	capped.V(2).Info("more detail")
 	capped.V(1).Info("detail")
 	capped.Info("state")
 	Log(capped, LevelWarn, "degraded", nil)

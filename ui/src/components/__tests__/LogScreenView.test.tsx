@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import LogScreenView, { type OpenStreams } from '../LogScreenView';
 import type { LogSourceOption } from '../../utils/logTypes';
@@ -44,9 +44,9 @@ function makeOpenStreams(deliver: (onLine: DeliverLine) => void): OpenStreams {
 }
 
 async function flush() {
-  // The view batches deliveries and flushes at most every 100 ms.
+  // The view batches deliveries and flushes at most every 250 ms.
   await act(async () => {
-    vi.advanceTimersByTime(100);
+    vi.advanceTimersByTime(250);
   });
 }
 
@@ -132,6 +132,36 @@ describe('LogScreenView', () => {
     expect(all.split('00:00:00.000').length - 1).toBe(2);
     expect(all).toContain('ERROR');
     expect(all.indexOf('stack trace line')).toBeGreaterThan(all.indexOf('boom'));
+  });
+
+  it('freezes the screen while Follow is off and counts the new lines', async () => {
+    let send: DeliverLine | undefined;
+    const openStreams = makeOpenStreams((onLine) => {
+      send = onLine;
+    });
+    renderWithProviders(<LogScreenView namespace="default" sources={sources} openStreams={openStreams} />, {
+      initialEntries: ['/logs'],
+    });
+    const log = (n: number) =>
+      send!(sources[0], JSON.stringify({ time: `2026-01-01T00:00:0${n}Z`, level: 'info', component: 'server', message: `m${n}` }));
+    log(1);
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'Follow' }));
+    const before = written.length;
+    log(2);
+    log(3);
+    await flush();
+    expect(written.length).toBe(before);
+    expect(screen.getByTestId('log-follow-state')).toHaveTextContent('Paused · 2 new');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Follow' }));
+    expect(allWritten()).toContain('m3');
+    expect(screen.getByTestId('log-follow-state')).toHaveTextContent('Following');
+    // The streams stayed open all the time.
+    expect(openStreams).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(screen.getByTestId('log-line-count')).toHaveTextContent('0 of 0 lines');
   });
 
   it('flushes a burst of lines in one update, not one per line', async () => {

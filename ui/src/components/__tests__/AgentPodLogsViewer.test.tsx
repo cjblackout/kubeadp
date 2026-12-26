@@ -89,7 +89,7 @@ describe('AgentPodLogsViewer', () => {
     renderWithProviders(<AgentPodLogsViewer namespace="test" agentName="my-agent" />);
 
     expect(screen.getByRole('button', { name: /Source/ })).toBeInTheDocument();
-    expect(screen.getByLabelText('Follow')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Follow' })).toBeInTheDocument();
     await waitFor(() => expect(allWritten()).toContain('job started'), { timeout: 4000 });
     expect(allWritten()).toContain('fetch failed');
   });
