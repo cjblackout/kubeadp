@@ -2139,11 +2139,11 @@ class FakeREST(RESTMixin):
 
     # -- POST: stop (J2) ----------------------------------------------------
     def _r_post_stop(self, job, name, body, params):
-        # The operator only stops a Running job (job_handler.go Stop); a
-        # Queued or terminal job gets a 400 "Job is not running".
+        # The operator stops every job that has not ended (job_handler.go
+        # Stop); an ended one gets a 400 "Job has ended".
         phase = (job.get("status") or {}).get("phase", "")
-        if phase != "Running":
-            return self._err("Job is not running", 400, error="BadRequest")
+        if phase in ("Completed", "Failed"):
+            return self._err("Job has ended", 400, error="BadRequest")
         self.cluster.stop_job(job)
         self.cluster.record_action(job, "stop")
         return self._ok(job_to_response(job))

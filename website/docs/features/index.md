@@ -22,7 +22,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. Here's an 
 - **[CronJob](cronjob.md)** - Scheduled and recurring job execution
 - **[Git Sync](git-auto-sync.md)** - Git contexts kept current by the repo-sync sidecar
 - **[Job Timeout](job-timeout.md)** - Automatic timeout for long-running jobs
-- **[Job Stop](job-stop.md)** - Stop running jobs via annotation
+- **[Job Stop](job-stop.md)** - Stop running and waiting jobs
 - **[Job Cleanup](job-cleanup.md)** - Automatic cleanup of finished Jobs
 - **[Compaction](compaction.md)** - Conversation compaction for sessions and jobs, on every engine
 - **[Job Session](job-session.md)** - OpenCode session info, token usage, and cost in Job status

@@ -602,7 +602,23 @@ func TestJobHandler_Stop(t *testing.T) {
 			wantStatus: http.StatusOK,
 		},
 		{
-			name:    "rejects non-running job",
+			name:    "stops a job that still waits",
+			jobName: "queued-job",
+			objects: []runtime.Object{
+				&kubeadpv1alpha1.Job{
+					ObjectMeta: metav1.ObjectMeta{Name: "queued-job", Namespace: "default"},
+					Spec: kubeadpv1alpha1.JobSpec{
+						AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+					},
+					Status: kubeadpv1alpha1.JobExecutionStatus{
+						Phase: kubeadpv1alpha1.JobPhaseQueued,
+					},
+				},
+			},
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:    "rejects a job that has ended",
 			jobName: "completed-job",
 			objects: []runtime.Object{
 				&kubeadpv1alpha1.Job{

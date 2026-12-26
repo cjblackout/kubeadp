@@ -1,7 +1,7 @@
 ---
 sidebar_position: 12
 title: Job Stop
-description: Stop running jobs via annotation
+description: Stop running and waiting jobs
 ---
 
 # Job Stop
@@ -16,8 +16,10 @@ The annotation stops the Job's worker job (the worker job is killed, its worktre
 kubectl annotate job.kubeadp.io my-job kubeadp.io/stop=true
 ```
 
+`kubeadp-cli job stop my-job` and **Stop** in the dashboard do the same.
+
 When this annotation is detected:
-- The controller stops the worker job
+- The controller stops the worker job; a Job that is still `Pending` or `Queued` never starts
 - Job status is set to `Phase=Completed` with a `Stopped` condition
 - The `Stopped` condition has reason `UserStopped`
 

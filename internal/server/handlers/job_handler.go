@@ -467,7 +467,7 @@ func (h *JobHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Stop stops a running job by adding the stop annotation
+// Stop stops a job that has not ended, also one that still waits, by adding the stop annotation
 func (h *JobHandler) Stop(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
@@ -477,14 +477,14 @@ func (h *JobHandler) Stop(w http.ResponseWriter, r *http.Request) {
 	k8sClient := h.defaultClient
 
 	var job kubeadpv1alpha1.Job
-	var notRunningPhase kubeadpv1alpha1.JobPhase
+	var endedPhase kubeadpv1alpha1.JobPhase
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		notRunningPhase = ""
+		endedPhase = ""
 		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
 			return err
 		}
-		if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
-			notRunningPhase = job.Status.Phase
+		if job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
+			endedPhase = job.Status.Phase
 			return nil
 		}
 		if job.Annotations == nil {
@@ -501,8 +501,8 @@ func (h *JobHandler) Stop(w http.ResponseWriter, r *http.Request) {
 		writeK8sError(w, "Failed to stop job", err)
 		return
 	}
-	if notRunningPhase != "" {
-		writeError(w, http.StatusBadRequest, "Job is not running", fmt.Sprintf("Job phase is %s", notRunningPhase))
+	if endedPhase != "" {
+		writeError(w, http.StatusBadRequest, "Job has ended", fmt.Sprintf("Job phase is %s", endedPhase))
 		return
 	}
 

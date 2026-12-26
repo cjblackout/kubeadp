@@ -79,6 +79,6 @@ kubectl get jobs.kubeadp.io -o custom-columns=NAME:.metadata.name,COST:.status.s
 ## Related
 
 - [Job Timeout](job-timeout.md) — Limit job execution time
-- [Job Stop](job-stop.md) — Stop running jobs via annotation
+- [Job Stop](job-stop.md) — Stop running and waiting jobs
 - [Live Agents](live-agents.md) — Persistent agents with session support
 - [Architecture](../architecture.md) — Complete API reference

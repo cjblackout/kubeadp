@@ -287,7 +287,7 @@ function JobDetailPage() {
               <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{job.namespace}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              {job.phase === 'Running' && (
+              {['Running', 'Queued', 'Pending'].includes(job.phase) && (
                 <button
                   onClick={() => stopMutation.mutate()}
                   disabled={stopMutation.isPending}

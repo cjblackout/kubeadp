@@ -153,6 +153,14 @@ describe('JobDetailPage', () => {
     });
   });
 
+  it('shows Stop button for waiting jobs', async () => {
+    renderJobDetailPage('staging', 'deploy-staging');
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    });
+  });
+
   it('does not show Stop button for completed jobs', async () => {
     renderJobDetailPage('default', 'add-user-profile');
 

@@ -500,7 +500,7 @@ function JobsPage() {
       <ConfirmDialog
         open={batchAction !== null}
         title={batchAction === 'delete' ? 'Delete Jobs' : 'Stop Jobs'}
-        message={`Are you sure you want to ${batchAction} ${selectedJobs.size} job(s)? ${batchAction === 'delete' ? 'This action cannot be undone.' : 'Running jobs will be stopped.'}`}
+        message={`Are you sure you want to ${batchAction} ${selectedJobs.size} job(s)? ${batchAction === 'delete' ? 'This action cannot be undone.' : 'Running and waiting jobs will be stopped.'}`}
         confirmLabel={batchAction === 'delete' ? 'Delete All' : 'Stop All'}
         variant={batchAction === 'delete' ? 'danger' : 'warning'}
         onConfirm={() => {
