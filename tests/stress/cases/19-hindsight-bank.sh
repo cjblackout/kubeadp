@@ -102,7 +102,10 @@ EOF
 # HINDSIGHT_PROJECT_B so recall isolation between projects can be tested.
 ensure_hindsight_agent() {
   if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get agents.kubeadp.io "$HINDSIGHT_AGENT" >/dev/null 2>&1; then
-    return 0
+    # A case that failed may have left another bank.
+    kctl -n "$STRESS_NS" patch projects.kubeadp.io "$HINDSIGHT_PROJECT_A" --type=merge \
+      -p '{"spec":{"hindsight":{"bank":null}}}' >/dev/null
+    return
   fi
   ensure_team "default"
   ensure_project "$HINDSIGHT_PROJECT_A"
