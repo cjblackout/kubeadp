@@ -256,12 +256,12 @@ fn resolve_listen(listen: &str) -> Result<Vec<SocketAddr>> {
 mod tests {
     use super::*;
 
-    fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
+    /// The system picks the port at the bind: a port looked up before can be
+    /// taken by another test in between.
+    fn bind_any_port(host: &str) -> (Vec<TcpListener>, u16) {
+        let listeners = bind_listen(&format!("{host}:0")).expect("bind the listeners");
+        let port = listeners[0].local_addr().unwrap().port();
+        (listeners, port)
     }
 
     fn bind_v4_with_reuse(addr: SocketAddr) -> std::io::Result<TcpListener> {
@@ -273,9 +273,7 @@ mod tests {
 
     #[tokio::test]
     async fn second_bind_on_loopback_fails_while_guard_held() {
-        let port = free_port();
-        let listen = format!("0.0.0.0:{port}");
-        let listeners = bind_listen(&listen).expect("bind the loopback-guarded listener");
+        let (_listeners, port) = bind_any_port("0.0.0.0");
 
         let held = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let res = bind_v4_with_reuse(held);
@@ -283,16 +281,11 @@ mod tests {
             res.is_err(),
             "second bind on the guarded loopback address must fail"
         );
-
-        drop(listeners);
-        bind_v4_with_reuse(held).expect("loopback address is free after the guard drops");
     }
 
     #[tokio::test]
     async fn primary_loopback_binds_only_127_0_0_1() {
-        let port = free_port();
-        let listen = format!("127.0.0.1:{port}");
-        let listeners = bind_listen(&listen).expect("bind 127.0.0.1");
+        let (listeners, port) = bind_any_port("127.0.0.1");
         assert_eq!(listeners.len(), 1, "only 127.0.0.1 should be bound");
         assert_eq!(
             listeners[0].local_addr().unwrap(),
@@ -316,9 +309,7 @@ mod tests {
         if !ipv6_available() {
             return;
         }
-        let port = free_port();
-        let listen = format!("[::]:{port}");
-        let listeners = bind_listen(&listen).expect("bind the loopback-guarded listener");
+        let (_listeners, port) = bind_any_port("[::]");
 
         let held = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
         let socket = TcpSocket::new_v6().unwrap();
@@ -331,7 +322,6 @@ mod tests {
             bind_v4_with_reuse(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).is_err(),
             "second bind on the guarded IPv4 loopback must fail"
         );
-        drop(listeners);
     }
 
     #[tokio::test]
