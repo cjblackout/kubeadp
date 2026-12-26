@@ -88,7 +88,7 @@ func TestReconcileShareReplacesLegacyAgentSecret(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(session, legacy).Build()
 	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
 
-	if _, err := r.reconcileShare(context.Background(), session); err != nil {
+	if err := r.reconcileShare(context.Background(), session); err != nil {
 		t.Fatalf("reconcileShare: %v", err)
 	}
 
@@ -104,6 +104,27 @@ func TestReconcileShareReplacesLegacyAgentSecret(t *testing.T) {
 	}
 	if string(got.Data[ShareTokenKey]) == "old-agent-token" {
 		t.Errorf("expected old agent token to be replaced")
+	}
+}
+
+func TestSessionThatIsNotRunningHasAShareLink(t *testing.T) {
+	scheme := shareControllerTestScheme()
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "waiting", Namespace: "default", UID: "sess-uid-1"},
+		Spec:       kubeadpv1alpha1.AgentSessionSpec{Share: &kubeadpv1alpha1.ShareConfig{Enabled: true}},
+		Status:     kubeadpv1alpha1.AgentSessionStatus{Phase: kubeadpv1alpha1.AgentSessionPhasePending},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(session).WithStatusSubresource(session).Build()
+	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
+	if err := r.writeStatus(context.Background(), session); err != nil {
+		t.Fatalf("writeStatus: %v", err)
+	}
+	var got corev1.Secret
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "waiting-share"}, &got); err != nil {
+		t.Fatalf("a session that waits has a share link: %v", err)
+	}
+	if session.Status.Share == nil || session.Status.Share.Active {
+		t.Errorf("share status = %+v, want an inactive link", session.Status.Share)
 	}
 }
 
@@ -123,7 +144,7 @@ func TestReconcileShareReportsConflictOnForeignSecret(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(session, foreign).Build()
 	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
 
-	if _, err := r.reconcileShare(context.Background(), session); err != nil {
+	if err := r.reconcileShare(context.Background(), session); err != nil {
 		t.Fatalf("reconcileShare: %v", err)
 	}
 

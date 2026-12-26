@@ -113,7 +113,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	pending := func(cond string, status metav1.ConditionStatus, reason, msg string, requeue time.Duration) (ctrl.Result, error) {
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: cond, Status: status, Reason: reason, Message: msg, ObservedGeneration: session.Generation})
 		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
-		if err := r.Status().Update(ctx, &session); err != nil {
+		if err := r.writeStatus(ctx, &session); err != nil {
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: requeue}, nil
@@ -256,7 +256,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 					ObservedGeneration: session.Generation,
 				})
 				session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
-				if err := r.Status().Update(ctx, &session); err != nil {
+				if err := r.writeStatus(ctx, &session); err != nil {
 					return ctrl.Result{}, err
 				}
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -276,7 +276,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 
 	// Keep the session's per-run credentials delivered and renewed.
 	if err := reconcileRunCreds(ctx, r.Client, sessionRunCredsRun(&session), &agent, workerClient, func() error {
-		return r.Status().Update(ctx, &session)
+		return r.writeStatus(ctx, &session)
 	}); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -296,11 +296,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 			ObservedGeneration: session.Generation,
 		})
 	}
-	shareRequeueAfter, shareErr := r.reconcileShare(ctx, &session)
-	if shareErr != nil {
-		logReconcileFailure(logger, shareErr, "Failed to reconcile share link for AgentSession", &session)
-	}
-	if err := r.Status().Update(ctx, &session); err != nil {
+	if err := r.writeStatus(ctx, &session); err != nil {
 		if isHarmlessWriteError(err) {
 			return ctrl.Result{Requeue: true}, nil
 		}
@@ -311,10 +307,16 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	if session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseRunning {
 		requeueAfter = 5 * time.Second
 	}
-	if shareRequeueAfter > 0 && shareRequeueAfter < requeueAfter {
-		requeueAfter = shareRequeueAfter
-	}
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
+}
+
+// writeStatus stores the status of a session. The share link follows the phase
+// of every write, so it exists and ends also while the session does not run.
+func (r *AgentSessionReconciler) writeStatus(ctx context.Context, session *kubeadpv1alpha1.AgentSession) error {
+	if err := r.reconcileShare(ctx, session); err != nil {
+		logReconcileFailure(log.FromContext(ctx), err, "reconcile the share link of the session", session)
+	}
+	return r.Status().Update(ctx, session)
 }
 
 // reportSessionOfSuspendedAgent: no process runs without the pod of the agent.
@@ -332,7 +334,7 @@ func (r *AgentSessionReconciler) reportSessionOfSuspendedAgent(ctx context.Conte
 			ObservedGeneration: session.Generation,
 		})
 	}
-	if err := r.Status().Update(ctx, session); err != nil {
+	if err := r.writeStatus(ctx, session); err != nil {
 		if isHarmlessWriteError(err) {
 			return ctrl.Result{Requeue: true}, nil
 		}

@@ -86,14 +86,13 @@ func ShareSecretName(sessionName string) string {
 // reconcileShare manages the share token lifecycle for an AgentSession.
 // When spec.share.enabled is true, it ensures a share Secret exists with a valid token.
 // When spec.share is nil or enabled is false, it cleans up the Secret.
-// Returns a requeue duration if the share link has an expiry time.
-func (r *AgentSessionReconciler) reconcileShare(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (time.Duration, error) {
+func (r *AgentSessionReconciler) reconcileShare(ctx context.Context, session *kubeadpv1alpha1.AgentSession) error {
 	logger := log.FromContext(ctx)
 
 	shareEnabled := session.Spec.Share != nil && session.Spec.Share.Enabled
 
 	if !shareEnabled {
-		return 0, r.cleanupShare(ctx, session)
+		return r.cleanupShare(ctx, session)
 	}
 
 	// Share is enabled — ensure Secret exists
@@ -104,14 +103,14 @@ func (r *AgentSessionReconciler) reconcileShare(ctx context.Context, session *ku
 	needCreate := false
 	if err != nil {
 		if !apierrors.IsNotFound(err) {
-			return 0, fmt.Errorf("failed to get share Secret: %w", err)
+			return fmt.Errorf("failed to get share Secret: %w", err)
 		}
 		needCreate = true
 	} else if !metav1.IsControlledBy(&existing, session) {
 		if isLegacyAgentShareSecret(&existing) {
 			logger.Info("Deleting legacy Agent share Secret colliding with AgentSession", "secret", secretName, "session", session.Name)
 			if err := r.Delete(ctx, &existing); err != nil && !apierrors.IsNotFound(err) {
-				return 0, fmt.Errorf("failed to delete legacy share Secret: %w", err)
+				return fmt.Errorf("failed to delete legacy share Secret: %w", err)
 			}
 			needCreate = true
 		} else {
@@ -123,7 +122,7 @@ func (r *AgentSessionReconciler) reconcileShare(ctx context.Context, session *ku
 				Message:            fmt.Sprintf("Secret %q already exists and is not owned by this AgentSession", secretName),
 				ObservedGeneration: session.Generation,
 			})
-			return 0, nil
+			return nil
 		}
 	}
 
@@ -131,7 +130,7 @@ func (r *AgentSessionReconciler) reconcileShare(ctx context.Context, session *ku
 		// Generate new token and create Secret
 		token, genErr := generateShareToken()
 		if genErr != nil {
-			return 0, fmt.Errorf("failed to generate share token: %w", genErr)
+			return fmt.Errorf("failed to generate share token: %w", genErr)
 		}
 
 		secret := &corev1.Secret{
@@ -153,26 +152,18 @@ func (r *AgentSessionReconciler) reconcileShare(ctx context.Context, session *ku
 
 		// Set owner reference for automatic cleanup
 		if err := controllerutil.SetControllerReference(session, secret, r.Scheme); err != nil {
-			return 0, fmt.Errorf("failed to set owner reference on share Secret: %w", err)
+			return fmt.Errorf("failed to set owner reference on share Secret: %w", err)
 		}
 
 		logger.Info("Creating share Secret for AgentSession", "secret", secretName)
 		if err := r.Create(ctx, secret); err != nil {
-			return 0, fmt.Errorf("failed to create share Secret: %w", err)
+			return fmt.Errorf("failed to create share Secret: %w", err)
 		}
 	}
 
 	// Check expiry
-	expired := false
-	var requeueAfter time.Duration
-	if session.Spec.Share.ExpiresAt != nil {
-		remaining := time.Until(session.Spec.Share.ExpiresAt.Time)
-		if remaining <= 0 {
-			expired = true
-		} else {
-			requeueAfter = remaining
-		}
-	}
+	expiresAt := session.Spec.Share.ExpiresAt
+	expired := expiresAt != nil && time.Until(expiresAt.Time) <= 0
 
 	paused := session.Spec.Suspended || session.Status.Paused || session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseStopped
 	ready := session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseRunning && !paused
@@ -219,7 +210,7 @@ func (r *AgentSessionReconciler) reconcileShare(ctx context.Context, session *ku
 		})
 	}
 
-	return requeueAfter, nil
+	return nil
 }
 
 // cleanupShare removes the share Secret and clears status/conditions.
