@@ -11,10 +11,10 @@ and its fully-qualified variant {{ include "kubeadp.server.serviceName" . }}.{{ 
 because in-cluster callers may use either form of the cluster-local Service DNS name.
 {{- end }}
 
-Lifecycle & Upgrade Notes (2026.12.1):
-- CRDs are not upgraded automatically by Helm. Apply CRDs first:
+Upgrades:
+- Helm does not upgrade CRDs. Apply them before the chart:
     kubectl apply --server-side -f charts/kubeadp/crds/
-- Every Agent must reference a Team via spec.teamRef (peerGroup was removed).
-- Upgrade operator and kubeadp-agent images together (agent-run -> kubeadp-cli).
-- Uninstall runs the pre-delete hook to clear kubeadp.io/worker-job finalizers
-  from Jobs without deleting CRDs or custom resources.
+- Upgrade the operator and the agent image together.
+- What each release needs is in the upgrade guide of its documentation.
+
+Uninstall: a hook clears the kubeadp.io/worker-job finalizers of the Jobs. CRDs and objects stay.
