@@ -98,7 +98,7 @@ fn patterns() -> &'static Patterns {
     PATTERNS.get_or_init(|| Patterns {
         agy_host: Regex::new(r"(?i)^\s*host\s*name\s*:\s*([A-Za-z0-9._-]+)").unwrap(),
         agy_takeover: Regex::new(
-            r"(?i)open\s+(https://\S+?)\s+on\s+another\s+device\s+to\s+take\s+over",
+            r"(?i)open\s+(https://\S+?)\s+on\s+another\s+device\s+to\s+(?:take\s+over|continue)\b",
         )
         .unwrap(),
         off: Regex::new(
@@ -251,10 +251,17 @@ impl RemoteControlDetector {
             row += 1 + consumed;
         }
         for (i, line) in lines.iter().enumerate() {
-            // A link too long for the row stands on a line of its own, between
-            // "Open" and "on another device to take over".
+            // A link too long for the row stands on lines of its own, between
+            // "Open" and "on another device to ...".
             if line.eq_ignore_ascii_case("open") {
-                self.on_line(&lines[i..lines.len().min(i + 3)].join(" "));
+                let rest = &lines[i + 1..lines.len().min(i + 10)];
+                let end = rest
+                    .iter()
+                    .position(|l| l.to_ascii_lowercase().starts_with("on another device"));
+                if let Some(end) = end {
+                    let link = rest[..end].concat();
+                    self.on_line(&format!("Open {link} {}", rest[end]));
+                }
             } else {
                 self.on_line(line);
             }
@@ -405,6 +412,28 @@ mod tests {
                 "url at split {at}"
             );
         }
+    }
+
+    /// A resumed conversation prints another sentence and a link that takes
+    /// two lines.
+    #[test]
+    fn antigravity_banner_of_a_resumed_conversation() {
+        let mut d = agy();
+        let s = d
+            .feed(
+                "> /remote-control\r\n  ⎿  Remote control on for this session.\r\n     \
+                 Hostname: pod-7-hollow-vortex\r\n     Open\r\n     \
+                 https://antigravity.google.com/r/0ab2504e-2b8f-4df3-bc09-272f6469da6f?\r\n     \
+                 p=c%2F9642cf8f-91fa\r\n     on another device to continue this conversation.\r\n"
+                    .as_bytes(),
+            )
+            .expect("on");
+        assert_eq!(s.state, "On");
+        assert_eq!(s.name.as_deref(), Some("pod-7-hollow-vortex"));
+        assert_eq!(
+            s.url.as_deref(),
+            Some("https://antigravity.google.com/r/0ab2504e-2b8f-4df3-bc09-272f6469da6f?p=c%2F9642cf8f-91fa")
+        );
     }
 
     #[test]

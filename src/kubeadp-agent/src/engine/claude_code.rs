@@ -2522,6 +2522,9 @@ pub(crate) struct ClaudeRemoteControlObserver {
     ever_connected: bool,
     last_poll: std::time::Instant,
     first_poll: Option<std::time::Instant>,
+    /// The last link in the transcript, and how far the transcript was read.
+    link: Option<String>,
+    transcript_read: u64,
 }
 
 impl ClaudeRemoteControlObserver {
@@ -2564,6 +2567,8 @@ impl ClaudeRemoteControlObserver {
             ever_connected: false,
             last_poll: std::time::Instant::now() - std::time::Duration::from_secs(1),
             first_poll: None,
+            link: None,
+            transcript_read: 0,
         }
     }
 
@@ -2607,34 +2612,46 @@ impl ClaudeRemoteControlObserver {
         best.map(|(_, v)| v)
     }
 
-    /// The URL of the last `bridge_status` line in the transcript.
-    fn transcript_link(&self) -> Option<String> {
-        use std::io::{Read, Seek, SeekFrom};
-        let mut f = std::fs::File::open(&self.transcript).ok()?;
-        let len = f.metadata().ok()?.len();
-        let start = len.saturating_sub(64 * 1024);
-        let mut buf = vec![0u8; (len - start) as usize];
-        f.seek(SeekFrom::Start(start)).ok()?;
-        f.read_exact(&mut buf).ok()?;
-        let text = String::from_utf8_lossy(&buf);
-        let mut url = None;
-        // The first line may be partial (the read starts mid-file); skip it
-        // only when the window is truncated, so a short transcript still
-        // yields its link.
-        let mut lines = text.lines();
-        if start > 0 {
-            lines.next();
-        }
-        for line in lines {
-            if line.contains("\"bridge_status\"") {
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+    /// The URL of the last `bridge_status` line in the transcript. The line is
+    /// written once per connection, so only what was added since the last read
+    /// is searched and the link is kept.
+    fn transcript_link(&mut self) -> Option<String> {
+        use std::io::{BufRead, Seek, SeekFrom};
+        let read = |from: u64| -> std::io::Result<(u64, Option<String>)> {
+            let mut f = std::fs::File::open(&self.transcript)?;
+            // A shorter file is a new one.
+            let mut at = if f.metadata()?.len() < from { 0 } else { from };
+            f.seek(SeekFrom::Start(at))?;
+            let mut reader = std::io::BufReader::new(f);
+            let mut line = Vec::new();
+            let mut url = None;
+            loop {
+                line.clear();
+                let n = reader.read_until(b'\n', &mut line)?;
+                // The last line may still be written: it is read again.
+                if n == 0 || line.last() != Some(&b'\n') {
+                    return Ok((at, url));
+                }
+                at += n as u64;
+                let text = String::from_utf8_lossy(&line);
+                if !text.contains("\"bridge_status\"") {
+                    continue;
+                }
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
                     if let Some(u) = v.get("url").and_then(|u| u.as_str()) {
                         url = Some(u.to_string());
                     }
                 }
             }
+        };
+        if let Ok((at, url)) = read(self.transcript_read) {
+            if at < self.transcript_read {
+                self.link = None;
+            }
+            self.transcript_read = at;
+            self.link = url.or(self.link.take());
         }
-        url
+        self.link.clone()
     }
 
     /// Re-read the state file and the transcript; `true` when the observed
@@ -2966,11 +2983,37 @@ mod tests {
         )
         .expect("transcript");
 
-        let obs = ClaudeRemoteControlObserver::new(&session);
+        let mut obs = ClaudeRemoteControlObserver::new(&session);
         assert_eq!(
             obs.transcript_link(),
             Some("https://claude.ai/code/r/xyz987".to_string())
         );
+
+        // A long answer after the link does not lose it, a new link replaces
+        // it, and a new transcript starts over.
+        let append = |text: &str| {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&transcript)
+                .expect("open");
+            f.write_all(text.as_bytes()).expect("append");
+        };
+        append(&format!(
+            "{{\"type\":\"x\",\"t\":\"{}\"}}\n",
+            "a".repeat(200_000)
+        ));
+        assert_eq!(
+            obs.transcript_link().as_deref(),
+            Some("https://claude.ai/code/r/xyz987")
+        );
+        append("{\"subtype\":\"bridge_status\",\"url\":\"https://claude.ai/code/r/new1\"}\n");
+        assert_eq!(
+            obs.transcript_link().as_deref(),
+            Some("https://claude.ai/code/r/new1")
+        );
+        std::fs::write(&transcript, "{\"type\":\"x\"}\n").expect("transcript");
+        assert_eq!(obs.transcript_link(), None);
 
         match saved {
             Some(v) => std::env::set_var("HOME", v),
