@@ -321,6 +321,7 @@ func RequireSubjectAccess(w http.ResponseWriter, r *http.Request, clientset kube
 		logging.RequestLog(r, logging.LevelInfo, "refuse the request: the caller is not allowed",
 			errors.New(message),
 			logging.Object("Request", namespace, perm),
+			logging.Str("user", authmiddleware.GetUserInfo(r.Context()).Username),
 			logging.Str("verb", verb), logging.Int("status", http.StatusForbidden), logging.Action("ignored"))
 		http.Error(w, message, http.StatusForbidden)
 		return false
