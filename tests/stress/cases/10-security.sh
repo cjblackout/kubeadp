@@ -867,6 +867,9 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  access:
+    roles:
+      - { kind: ClusterRole, name: view, namespace: "${STRESS_NS}" }
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
@@ -877,6 +880,9 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  access:
+    roles:
+      - { kind: ClusterRole, name: view, namespace: "${STRESS_NS}" }
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
@@ -887,6 +893,9 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  access:
+    roles:
+      - { kind: ClusterRole, name: view, namespace: "${STRESS_NS}" }
 EOF
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
 
@@ -907,7 +916,7 @@ EOF
       -d "$2" "$3/api/v1/namespaces/$4/jobs"
   ' sh "/run/kubeadp-agent/sessions/${sess_ok}" \
     '{"name":"stress-job-runok","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"from session"}' \
-    "$STRESS_SERVER_URL" "$STRESS_NS" 2>&1)"
+    "$(server_url_in_cluster)" "$STRESS_NS" 2>&1)"
   code_ok="$(tail -n1 <<<"$out_ok")"
   if [[ "$code_ok" != "201" ]]; then
     fail_case "session with right starts a job from its pod" "HTTP ${code_ok}" "$out_ok"
@@ -928,7 +937,7 @@ EOF
       -d "$2" "$3/api/v1/namespaces/$4/jobs"
   ' sh "/run/kubeadp-agent/sessions/${sess_no}" \
     '{"name":"stress-job-runno","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"denied session"}' \
-    "$STRESS_SERVER_URL" "$STRESS_NS" 2>&1)"
+    "$(server_url_in_cluster)" "$STRESS_NS" 2>&1)"
   code_no="$(tail -n1 <<<"$out_no")"
   if [[ "$code_no" != "403" ]]; then
     fail_case "session without right is refused" "HTTP ${code_no}" "$out_no"
@@ -946,7 +955,7 @@ EOF
       -d "$2" "$3/api/v1/namespaces/$4/jobs"
   ' sh "/run/kubeadp-agent/sessions/${sess_nobind}" \
     '{"name":"stress-job-nobind","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"nobind session","access":{"roles":[{"kind":"ClusterRole","name":"view","namespace":"'"${STRESS_NS}"'"}]}}' \
-    "$STRESS_SERVER_URL" "$STRESS_NS" 2>&1)"
+    "$(server_url_in_cluster)" "$STRESS_NS" 2>&1)"
   code_nb="$(tail -n1 <<<"$out_nb")"
   if [[ "$code_nb" != "403" ]]; then
     fail_case "session without bind on spec.access role is refused" "HTTP ${code_nb}" "$out_nb"

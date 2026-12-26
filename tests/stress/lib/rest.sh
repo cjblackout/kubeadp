@@ -2,6 +2,12 @@
 # REST API client, role-based ServiceAccount tokens, and port-forward management.
 
 STRESS_BASE_URL="${STRESS_SERVER_URL:-}"
+
+# The address of the server as seen by a pod; STRESS_BASE_URL is a port-forward
+# of this machine.
+server_url_in_cluster() {
+  printf '%s://%s.%s.svc:%s' "${STRESS_BASE_URL%%://*}" "$STRESS_SERVER_SVC" "$STRESS_OPERATOR_NS" "$STRESS_SERVER_PORT"
+}
 PF_PID=""
 REST_STATUS=""
 REST_BODY=""

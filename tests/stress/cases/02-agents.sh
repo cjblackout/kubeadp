@@ -264,7 +264,7 @@ EOF
     }
 
     # Info endpoint must resolve session A (never session B) and default to readOnly=true
-    info_body="$(curl -fsS "${STRESS_SERVER_URL}/s/${tok_a}/info")"
+    info_body="$(curl -fsS "${STRESS_BASE_URL}/s/${tok_a}/info")"
     echo "$info_body" | jq -e '.sessionName == "stress-share-a" and .readOnly == true' >/dev/null || {
       fail_case "share info session A isolation and readOnly" "$info_body" "expected sessionName=stress-share-a and readOnly=true"
       return 1
@@ -272,7 +272,7 @@ EOF
 
     # Read-only link must not let a typed marker reach the session terminal
     if command -v python3 >/dev/null 2>&1; then
-      python3 - "${STRESS_SERVER_URL}" "${tok_a}" <<'PY' || return 1
+      python3 - "${STRESS_BASE_URL}" "${tok_a}" <<'PY' || return 1
 import sys, base64, hashlib, os, socket, urllib.parse
 base, tok = sys.argv[1], sys.argv[2]
 u = urllib.parse.urlparse(base)
@@ -302,7 +302,7 @@ PY
 
     # Wrong IP address -> 403
     kctl -n "$STRESS_NS" patch agentsessions.kubeadp.io stress-share-a --type=merge -p '{"spec":{"share":{"enabled":true,"allowedIPs":["198.51.100.1/32"]}}}' >/dev/null
-    code="$(curl -s -o /dev/null -w '%{http_code}' "${STRESS_SERVER_URL}/s/${tok_a}/info")"
+    code="$(curl -s -o /dev/null -w '%{http_code}' "${STRESS_BASE_URL}/s/${tok_a}/info")"
     [[ "$code" == "403" ]] || {
       fail_case "share IP restriction" "HTTP $code" "expected 403"
       return 1
@@ -310,7 +310,7 @@ PY
 
     # Expired link -> 404
     kctl -n "$STRESS_NS" patch agentsessions.kubeadp.io stress-share-a --type=merge -p '{"spec":{"share":{"enabled":true,"allowedIPs":[],"expiresAt":"2020-01-01T00:00:00Z"}}}' >/dev/null
-    code="$(curl -s -o /dev/null -w '%{http_code}' "${STRESS_SERVER_URL}/s/${tok_a}/info")"
+    code="$(curl -s -o /dev/null -w '%{http_code}' "${STRESS_BASE_URL}/s/${tok_a}/info")"
     [[ "$code" == "404" ]] || {
       fail_case "share expiry" "HTTP $code" "expected 404"
       return 1
@@ -318,7 +318,7 @@ PY
 
     # Paused session -> 409
     kctl -n "$STRESS_NS" patch agentsessions.kubeadp.io stress-share-a --type=merge -p '{"spec":{"suspended":true,"share":{"enabled":true,"expiresAt":null}}}' >/dev/null
-    code="$(curl -s -o /dev/null -w '%{http_code}' "${STRESS_SERVER_URL}/s/${tok_a}/info")"
+    code="$(curl -s -o /dev/null -w '%{http_code}' "${STRESS_BASE_URL}/s/${tok_a}/info")"
     [[ "$code" == "409" ]] || {
       fail_case "share paused session" "HTTP $code" "expected 409"
       return 1
