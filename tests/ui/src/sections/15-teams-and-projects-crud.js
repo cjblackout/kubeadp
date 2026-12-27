@@ -91,7 +91,8 @@ async function runSection(page, h, ctx) {
           .map((p) => `/projects/${ns}/${p.name}`),
       ];
       for (const url of pages) {
-        const text = await rowText(url, a.name);
+        // The phone layout labels the count of active jobs in the row.
+        const text = (await rowText(url, a.name)).replace(/Active Jobs/g, '');
         const got = engines.filter((e) => text.includes(e));
         h.assert(got.length === 1 && got[0] === want, `${url}: ${a.name} shows engine ${got.join(', ') || 'none'}, expected ${want}`);
         if (url !== '/agents') {
