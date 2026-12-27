@@ -225,7 +225,7 @@ function AgentsPage() {
     if (!deleteTarget) return;
     try {
       await api.deleteAgent(deleteTarget.namespace, deleteTarget.name);
-      addToast(`Agent ${deleteTarget.name} deleted`, 'success');
+      addToast(`Agent "${deleteTarget.name}" deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['agents'] });
     } catch (err) {
       addToast(`Failed to delete agent: ${(err as Error).message}`, 'error');

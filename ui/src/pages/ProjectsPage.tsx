@@ -187,7 +187,7 @@ export const ProjectsPage: React.FC = () => {
     if (!deleteTarget) return;
     try {
       await api.deleteProject(deleteTarget.namespace, deleteTarget.project.name);
-      addToast(`Project ${deleteTarget.project.name} deleted`, 'success');
+      addToast(`Project "${deleteTarget.project.name}" deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['projects'] });
     } catch (err) {
       addToast(`Failed to delete project: ${(err as Error).message}`, 'error');

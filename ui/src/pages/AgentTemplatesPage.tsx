@@ -113,7 +113,7 @@ function AgentTemplatesPage() {
     if (!deleteTarget) return;
     try {
       await api.deleteAgentTemplate(deleteTarget.namespace, deleteTarget.name);
-      addToast(`Template ${deleteTarget.name} deleted`, 'success');
+      addToast(`Template "${deleteTarget.name}" deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['agent-templates'] });
     } catch (err) {
       addToast(`Failed to delete template: ${(err as Error).message}`, 'error');

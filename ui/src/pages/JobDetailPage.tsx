@@ -134,7 +134,7 @@ function JobDetailPage() {
   const deleteMutation = useMutation({
     mutationFn: () => api.deleteJob(namespace!, name!),
     onSuccess: () => {
-      addToast(`Job "${name}" deleted successfully`, 'success');
+      addToast(`Job "${job?.displayName || name}" deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
       navigate('/jobs');
     },

@@ -125,7 +125,7 @@ function CronJobDetailPage() {
   const deleteMutation = useMutation({
     mutationFn: () => api.deleteCronJob(namespace!, name!),
     onSuccess: () => {
-      addToast(`Cron job "${name}" deleted successfully`, 'success');
+      addToast(`Cron job "${name}" deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjobs'] });
       navigate('/cronjobs');
     },
@@ -174,7 +174,7 @@ function CronJobDetailPage() {
   const deleteJobMutation = useMutation({
     mutationFn: (job: { namespace: string; name: string }) => api.deleteJob(job.namespace, job.name),
     onSuccess: (_data, variables) => {
-      addToast(`Job "${variables.name}" deleted successfully`, 'success');
+      addToast(`Job "${variables.name}" deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjob-history', namespace, name] });
       queryClient.invalidateQueries({ queryKey: ['cronjob', namespace, name] });
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
@@ -510,7 +510,7 @@ function CronJobDetailPage() {
       <ConfirmDialog
         open={showDeleteDialog}
         title="Delete Cron Job"
-        message={`Are you sure you want to delete cron job "${name}"? This action cannot be undone.`}
+        message={`Are you sure you want to delete cron job "${name}"? Its jobs are deleted as well. This action cannot be undone.`}
         confirmLabel="Delete"
         variant="danger"
         onConfirm={() => {

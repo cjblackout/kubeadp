@@ -204,7 +204,7 @@ function TeamsPage() {
     if (!deleteTarget) return;
     try {
       await api.deleteTeam(deleteTarget.namespace, deleteTarget.team.group);
-      addToast(`Team ${deleteTarget.team.group} deleted`, 'success');
+      addToast(`Team "${deleteTarget.team.group}" deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['teams'] });
     } catch (err) {
       addToast(`Failed to delete team: ${(err as Error).message}`, 'error');

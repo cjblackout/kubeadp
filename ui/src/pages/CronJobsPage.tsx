@@ -180,7 +180,7 @@ function CronJobsPage() {
     if (!deleteTarget) return;
     try {
       await api.deleteCronJob(deleteTarget.namespace, deleteTarget.name);
-      addToast(`Cron job ${deleteTarget.name} deleted`, 'success');
+      addToast(`Cron job "${deleteTarget.name}" deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjobs'] });
     } catch (err) {
       addToast(`Failed to delete cron job: ${(err as Error).message}`, 'error');
@@ -249,7 +249,7 @@ function CronJobsPage() {
       <ConfirmDialog
         open={deleteTarget !== null}
         title="Delete Cron Job"
-        message={`Are you sure you want to delete cron job "${deleteTarget?.name}"? This action cannot be undone.`}
+        message={`Are you sure you want to delete cron job "${deleteTarget?.name}"? Its jobs are deleted as well. This action cannot be undone.`}
         confirmLabel="Delete"
         variant="danger"
         onConfirm={handleDelete}

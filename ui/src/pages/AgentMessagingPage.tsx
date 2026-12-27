@@ -393,7 +393,7 @@ export default function AgentMessagingPage() {
         await a2aApi.deletePolicy(policy.namespace, policy.name);
       }
       await queryClient.invalidateQueries({ queryKey: ['a2a-policies'] });
-      addToast(`Rule ${policy.spec.rules[index].name} deleted`, 'success');
+      addToast(`Rule "${policy.spec.rules[index].name}" deleted`, 'success');
     } catch (e) {
       addToast(e instanceof Error ? e.message : 'The rule could not be deleted', 'error');
     }

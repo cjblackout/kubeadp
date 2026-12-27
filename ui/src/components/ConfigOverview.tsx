@@ -29,7 +29,7 @@ const WORDS: Record<string, string> = {
 };
 
 /** Parents that only hold the settings of their section. */
-const SILENT = new Set(['proxy', 'openTelemetry', 'observability', 'agentDefaults', 'workerDefaults', 'jobDefaults', 'cleanup']);
+const SILENT = new Set(['systemImage', 'proxy', 'openTelemetry', 'observability', 'agentDefaults', 'workerDefaults', 'jobDefaults', 'cleanup']);
 
 export function settingLabel(path: string[]): string {
   return path
