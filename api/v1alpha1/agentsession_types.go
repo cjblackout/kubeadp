@@ -400,7 +400,7 @@ type AgentSessionRemoteControlStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope="Namespaced",shortName=ags
-// +kubebuilder:validation:XValidation:rule="!self.metadata.name.matches('^[0-9a-f]{8}$')",message="session names must not look like a job id (8 hex characters)"
+// +kubebuilder:validation:XValidation:rule="!self.metadata.name.matches('^([0-9a-f]{8}|[0-9a-f]{12})$')",message="session names must not look like an ID (8 or 12 hexadecimal characters)"
 // +kubebuilder:printcolumn:JSONPath=`.spec.agentRef.name`,name="Agent",type=string
 // +kubebuilder:printcolumn:JSONPath=`.status.phase`,name="Status",type=string
 // +kubebuilder:printcolumn:JSONPath=`.status.engine`,name="Engine",type=string

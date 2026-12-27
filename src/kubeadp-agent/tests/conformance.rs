@@ -733,9 +733,8 @@ async fn run_control_capabilities_dispatch() {
             // Clean the runs, including the one the emulated fork registered.
             if key == "fork" {
                 let db = StateDb::open(&config.state_root).unwrap();
-                let prefix = format!("{run_id}-fork-");
                 for run in db.runs().list(None).unwrap() {
-                    if run.id.starts_with(&prefix) {
+                    if kubeadp_agent::core::job::looks_like_run_id(&run.id) {
                         db.runs().unregister(&run.id);
                     }
                 }

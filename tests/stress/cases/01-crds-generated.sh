@@ -482,13 +482,13 @@ case_crds_053_agentsession_enum_contexts_type() {
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
-# CRD AgentSession CEL rule: session names must not look like a job id (8 hex characters)
+# CRD AgentSession CEL rule: session names must not look like an ID (8 or 12 hexadecimal characters)
 case_crds_054_agentsession_cel_session_names_must_not_look_li() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
-  _gen_ok "valid base accepted for rule session names must not look like a job id (8 hex characters)" || return 1
+  _gen_ok "valid base accepted for rule session names must not look like an ID (8 or 12 hexadecimal characters)" || return 1
   _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "12345678"}}'
-  _gen_reject "CEL rule violated: session names must not look like a job id (8 hex characters)" 'session names must not look like a job id (8 hex characters)' || return 1
+  _gen_reject "CEL rule violated: session names must not look like an ID (8 or 12 hexadecimal characters)" 'session names must not look like an ID (8 or 12 hexadecimal characters)' || return 1
 }
 
 # CRD AgentSession CEL rule: grants require sandbox=true

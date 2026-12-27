@@ -541,10 +541,7 @@ impl EmulatingEngine {
     /// operator's controller can create a child Job and the fork is readable
     /// like any job (SPEC 3.6). Returns the new run/job id.
     async fn emulated_fork(&self, from: &Run) -> Result<RunId, EngineError> {
-        // Random, not counted: a counter starts again with the process, and the
-        // cleanup after a name that exists would remove the earlier fork.
-        let suffix = uuid::Uuid::new_v4().simple().to_string();
-        let new_id = format!("{}-fork-{}", from.id, &suffix[..8]);
+        let new_id = crate::core::job::generate_run_id();
         let new_workdir = fork_workdir(&from.workdir, &new_id)?;
 
         // The state root is needed before the new run exists (to read the
@@ -602,14 +599,14 @@ impl EmulatingEngine {
                 })?;
                 let repo_dir = crate::core::repos::project_git_repo(&config, &src.project);
                 // create_worktree validates `head` against `repo_dir`, resolves
-                // it to a SHA and runs `git worktree add -b agent-run/<new_id>`;
+                // it to a SHA and runs `git worktree add -b job/<new_id>`;
                 // on any failure it tears the partial state down here so the
                 // branch / destination do not leak.
                 let resolved = (|| -> anyhow::Result<()> {
                     let _resolved_sha = crate::core::git::create_worktree(
                         &repo_dir,
                         &new_workdir,
-                        &format!("agent-run/{new_id}"),
+                        &crate::core::job::job_branch(&new_id),
                         &head,
                     )?;
                     // The worktree is checked out at the same commit as the
@@ -625,8 +622,10 @@ impl EmulatingEngine {
                     Ok(())
                 })();
                 if let Err(e) = resolved {
-                    let _ =
-                        crate::core::git::delete_branch(&repo_dir, &format!("agent-run/{new_id}"));
+                    let _ = crate::core::git::delete_branch(
+                        &repo_dir,
+                        &crate::core::job::job_branch(&new_id),
+                    );
                     let _ = std::fs::remove_dir_all(&new_workdir);
                     return Err(EngineError::Internal(format!(
                         "failed to build fork worktree for '{}': {e:#}",
@@ -695,7 +694,7 @@ impl EmulatingEngine {
                     print_timeout: src.print_timeout,
                     created_at: chrono::Utc::now(),
                     worktree_path: new_workdir,
-                    branch: format!("agent-run/{new_id}"),
+                    branch: crate::core::job::job_branch(&new_id),
                     base_ref,
                     conversation_id: None,
                     retry_count: 0,
@@ -799,13 +798,7 @@ fn run_worktree_policy(
 ) -> anyhow::Result<Option<PathBuf>> {
     match run.kind {
         RunKind::Job => {
-            let jobs_root = config.workspace_root.join(&config.jobs_dir_name);
-            let wt = run
-                .workdir
-                .canonicalize()
-                .unwrap_or_else(|_| run.workdir.clone());
-            let jr = jobs_root.canonicalize().unwrap_or(jobs_root);
-            if !wt.starts_with(&jr) {
+            if !crate::core::git::is_under_jobs_root(config, &run.workdir) {
                 // An externally supplied worktree no worker path can write.
                 return Ok(None);
             }
@@ -836,14 +829,13 @@ fn run_worktree_policy(
     }
 }
 
-/// A fresh worktree directory for a fork, derived from the source worktree's
-/// parent (`<parent>/<source-name>-fork-<seq>`).
+/// The worktree directory of a fork: beside the source worktree, named by the
+/// id of the fork like that of every other run.
 fn fork_workdir(source: &Path, new_id: &str) -> Result<PathBuf, EngineError> {
     let parent = source.parent().ok_or_else(|| {
         EngineError::Conflict(format!("worktree {} has no parent", source.display()))
     })?;
-    let name = source.file_name().and_then(|n| n.to_str()).unwrap_or("run");
-    Ok(parent.join(format!("{name}-{new_id}")))
+    Ok(parent.join(new_id))
 }
 
 /// Copies a worktree directory into `dst` (best effort; the `.git` entry is
@@ -1689,7 +1681,7 @@ mod tests {
 
         let placeholder = Run::new("r-fork:pending", RunKind::Job, &src);
         let new_id = engine.fork(&placeholder, &from).await.unwrap();
-        assert!(new_id.starts_with("r-fork-fork-"), "{new_id}");
+        assert!(crate::core::job::looks_like_run_id(&new_id), "{new_id}");
 
         let forked = runs.lookup(&new_id).expect("forked run must be registered");
         assert_eq!(forked.context_id.as_deref(), Some("ctx-f"));
@@ -1797,7 +1789,7 @@ mod tests {
             "worktree",
             "add",
             "-b",
-            "agent-run/r-fork",
+            "job/r-fork",
             src.to_string_lossy().as_ref(),
             "main",
         ]);
@@ -1817,7 +1809,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: src.clone(),
-            branch: "agent-run/r-fork".to_string(),
+            branch: "job/r-fork".to_string(),
             base_ref: "main".to_string(),
             conversation_id: Some("ctx-f".to_string()),
             retry_count: 0,
@@ -1873,7 +1865,7 @@ mod tests {
         (runs, engine, tmp, state_ret, src, repo, src_head)
     }
 
-    /// A job fork builds a REAL git worktree on `agent-run/<id>` at the source
+    /// A job fork builds a REAL git worktree on `job/<id>` at the source
     /// HEAD and carries the source's uncommitted state (tracked diff + untracked
     /// files) over; it also writes a finished/idle job record.
     // The launcher guard deliberately spans the awaited fixture: it
@@ -1903,7 +1895,7 @@ mod tests {
         from.engine = "mock".to_string();
         let placeholder = Run::new("r-fork:pending", RunKind::Job, &src);
         let new_id = engine.fork(&placeholder, &from).await.unwrap();
-        assert!(new_id.starts_with("r-fork-fork-"), "{new_id}");
+        assert!(crate::core::job::looks_like_run_id(&new_id), "{new_id}");
 
         let forked = runs.lookup(&new_id).expect("forked run must be registered");
         let fwt = &forked.workdir;
@@ -1929,7 +1921,7 @@ mod tests {
                 "--abbrev-ref",
                 "HEAD",
             ]),
-            format!("agent-run/{new_id}"),
+            format!("job/{new_id}"),
             "the fork worktree must be checked out on its own branch"
         );
         // The carried tracked diff (modified + deleted) and the untracked file.
@@ -1958,7 +1950,7 @@ mod tests {
             "a fork starts without a conversation"
         );
         assert_eq!(row.retry_count, 0);
-        assert_eq!(row.branch, format!("agent-run/{new_id}"));
+        assert_eq!(row.branch, format!("job/{new_id}"));
         assert_eq!(row.worktree_path, forked.workdir);
         assert_eq!(row.project, "proj");
         assert_eq!(row.model.as_deref(), Some("m-1"));
@@ -1973,7 +1965,7 @@ mod tests {
                 repo.to_string_lossy().as_ref(),
                 "rev-parse",
                 "--verify",
-                &format!("refs/heads/agent-run/{new_id}"),
+                &format!("refs/heads/job/{new_id}"),
             ])
             .chars()
             .all(|c| c.is_ascii_hexdigit()),
@@ -2030,7 +2022,7 @@ mod tests {
             "-C",
             repo.to_string_lossy().as_ref(),
             "rev-parse",
-            &format!("refs/heads/agent-run/{new_id}"),
+            &format!("refs/heads/job/{new_id}"),
         ]);
         assert_ne!(
             fork_tip, src_head,
@@ -2044,7 +2036,7 @@ mod tests {
             "-C",
             repo.to_string_lossy().as_ref(),
             "rev-parse",
-            "refs/heads/agent-run/r-fork",
+            "refs/heads/job/r-fork",
         ]);
         assert_eq!(
             src_branch_tip, src_head,
@@ -2090,7 +2082,7 @@ mod tests {
             .expect("forked run registered")
             .workdir
             .clone();
-        let fork_branch = format!("agent-run/{new_id}");
+        let fork_branch = format!("job/{new_id}");
         let config = engine.config().expect("config attached");
 
         // The fork is dirty (carried uncommitted work), so a plain clean is
@@ -2131,7 +2123,7 @@ mod tests {
         // The source job is untouched: worktree, branch and record intact.
         assert!(src.exists() && src.join("a.txt").exists());
         assert!(
-            crate::core::git::git_ref_exists(&repo, "agent-run/r-fork").unwrap(),
+            crate::core::git::git_ref_exists(&repo, "job/r-fork").unwrap(),
             "the source branch must survive"
         );
         let src_row = JobMetadata::load(&state_root, "r-fork").expect("source record intact");
@@ -2172,7 +2164,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: src.clone(),
-            branch: "agent-run/r-plain".to_string(),
+            branch: "job/r-plain".to_string(),
             base_ref: "main".to_string(),
             conversation_id: Some("ctx-f".to_string()),
             retry_count: 0,
@@ -2227,7 +2219,10 @@ mod tests {
             "a non-git source must give a clear error, got: {err}"
         );
         assert!(
-            !runs.all().iter().any(|r| r.id.contains("-fork-")),
+            !runs
+                .all()
+                .iter()
+                .any(|r| crate::core::job::looks_like_run_id(&r.id)),
             "a failed fork must not register a run"
         );
     }
@@ -2309,7 +2304,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: work.clone(),
-            branch: "agent-run/done-pause-job".to_string(),
+            branch: "job/done-pause-job".to_string(),
             base_ref: "main".to_string(),
             conversation_id: Some("conv-done".to_string()),
             retry_count: 0,
@@ -2419,7 +2414,7 @@ mod tests {
                 print_timeout: None,
                 created_at: started_at,
                 worktree_path: work.clone(),
-                branch: format!("agent-run/{job_id}"),
+                branch: format!("job/{job_id}"),
                 base_ref: "main".to_string(),
                 conversation_id: Some(format!("conv-{engine_id}")),
                 retry_count: 0,
@@ -2610,7 +2605,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: work,
-            branch: "agent-run/kill-paused-job".to_string(),
+            branch: "job/kill-paused-job".to_string(),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,

@@ -850,7 +850,7 @@ mod tests {
             print_timeout: None,
             created_at: Utc::now(),
             worktree_path: worktree,
-            branch: format!("agent-run/{job_id}"),
+            branch: format!("job/{job_id}"),
             base_ref,
             conversation_id: None,
             retry_count: 0,
@@ -1006,7 +1006,7 @@ mod tests {
             .join("proj")
             .join("job1");
         fs::create_dir_all(wt.parent().unwrap()).unwrap();
-        let base = create_worktree(&repo, &wt, "agent-run/job1", "HEAD").unwrap();
+        let base = create_worktree(&repo, &wt, "job/job1", "HEAD").unwrap();
         assert!(wt.join(".git").is_file());
         let gitdir = gitdir_target(&wt).unwrap();
         assert!(
@@ -1036,7 +1036,7 @@ mod tests {
             .join("proj")
             .join("job1");
         fs::create_dir_all(wt.parent().unwrap()).unwrap();
-        create_worktree(&repo, &wt, "agent-run/job1", &base_of_job).unwrap();
+        create_worktree(&repo, &wt, "job/job1", &base_of_job).unwrap();
         // The job "works": modify a tracked file, add a new one.
         fs::write(wt.join("file.txt"), "job edit\n").unwrap();
         fs::write(wt.join("new-file.txt"), "brand new\n").unwrap();
@@ -1065,7 +1065,7 @@ mod tests {
             .join("proj")
             .join("job2");
         fs::create_dir_all(wt2.parent().unwrap()).unwrap();
-        create_worktree(&repo, &wt2, "agent-run/job2", &new_tip).unwrap();
+        create_worktree(&repo, &wt2, "job/job2", &new_tip).unwrap();
         assert_eq!(head_sha(&wt2), new_tip);
     }
 
@@ -1090,7 +1090,7 @@ mod tests {
             .join(".agent-jobs")
             .join("proj")
             .join("job1");
-        create_worktree(&repo, &wt, "agent-run/job1", "HEAD").unwrap();
+        create_worktree(&repo, &wt, "job/job1", "HEAD").unwrap();
 
         // Job work: modify one tracked file, delete the other, add a new
         // file.
@@ -1313,7 +1313,7 @@ mod tests {
             .join("proj")
             .join("jobh");
         fs::create_dir_all(wt.parent().unwrap()).unwrap();
-        create_worktree(&repo, &wt, "agent-run/jobh", "HEAD").unwrap();
+        create_worktree(&repo, &wt, "job/jobh", "HEAD").unwrap();
         let meta_w = test_meta("jobh", "proj", wt.clone(), "HEAD".to_string());
         assert!(!worktree_gitdir_dangling(&wt));
         assert_eq!(
@@ -1330,7 +1330,7 @@ mod tests {
         assert!(admin.join("index").is_file());
         assert_eq!(
             fs::read_to_string(admin.join("HEAD")).unwrap().trim(),
-            "ref: refs/heads/agent-run/jobh"
+            "ref: refs/heads/job/jobh"
         );
     }
 
@@ -1351,7 +1351,7 @@ mod tests {
             .join("proj")
             .join("job1");
         fs::create_dir_all(wt.parent().unwrap()).unwrap();
-        create_worktree(&repo, &wt, "agent-run/job1", "HEAD").unwrap();
+        create_worktree(&repo, &wt, "job/job1", "HEAD").unwrap();
         fs::write(wt.join("file.txt"), "job edit\n").unwrap();
         fs::write(wt.join("artifact.bin"), b"payload").unwrap();
         let admin_path = gitdir_target(&wt).unwrap();

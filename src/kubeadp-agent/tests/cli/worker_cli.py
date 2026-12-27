@@ -1571,7 +1571,7 @@ def cmd_export(rest):
     )
     lines.append("")
     lines.append("  To apply and push from your clone of %s:" % (project or job_id))
-    lines.append("    git switch -c agent-run/%s origin/main" % job_id)
+    lines.append("    git switch -c job/%s origin/main" % job_id)
     if tar:
         lines.append("    tar -xf %s && git add -A && git commit" % out)
         if deleted > 0:

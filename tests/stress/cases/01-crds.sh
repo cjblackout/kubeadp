@@ -386,7 +386,7 @@ spec:
     name: stress-orch
   project: stress-orch
   model: mock/mock-model
-" "session names must not look like a job id (8 hex characters)" || return 1
+" "session names must not look like an ID (8 or 12 hexadecimal characters)" || return 1
 
   crd_expect_reject "AgentSession sandbox=false with grants CEL" "$ns_args" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1

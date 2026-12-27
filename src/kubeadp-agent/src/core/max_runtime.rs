@@ -392,7 +392,7 @@ mod tests {
             print_timeout: None,
             created_at: Utc::now(),
             worktree_path: PathBuf::from("/workspace/wt"),
-            branch: format!("agent-run/{job_id}"),
+            branch: format!("job/{job_id}"),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,

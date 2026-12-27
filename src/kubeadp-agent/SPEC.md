@@ -629,7 +629,7 @@ emulation touches only the run's own worktree and state rows.
 - **fork**: creates a new run with an independent run id, the same engine and
   `run_meta.forked_from` = the source run id. A fork of a **job**
   (`/api/v1/jobs/{job_id}/fork`) creates a **real git worktree** for the fork on
-  a new branch `agent-run/<id>` at the source worktree's HEAD, carrying the
+  a new branch `job/<id>` at the source worktree's HEAD, carrying the
   source's uncommitted state over (modified, staged, deleted and untracked
   files — ignored files are not copied), and writes a **job record** for the
   fork: `jobs.forked_from` = the source job id, no conversation of its own,
@@ -849,7 +849,7 @@ arguments — on at start and after every restart in the same conversation. Unkn
   `SessionStore` (`applied_sessions` table, migration 8; pod roll is only
   needed for `spec.repo` or `spec.instructions` changes in the operator).
   Body = per-session JSON object of §4.2 (max 64 KiB);
-  name validated as lowercase RFC1123-like 1..=63 chars and not an 8-hex job id;
+  name validated as lowercase RFC1123-like 1..=63 chars and not shaped like a run id (8 or 12 hexadecimal characters);
   at most 256 API-applied sessions; rate-limited to 60/min per caller with
   `429 rate_limited` + `Retry-After`. File-defined sessions are immutable
   through the API (`409 session_defined_in_file`). Returns `201` (created) or

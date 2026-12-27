@@ -33,7 +33,7 @@ kubeadp-agent provides background execution of coding agents (antigravity, claud
 
 ## Terminology
 
-- **Job**: A single execution attempt of an agent engine identified by an 8-character hexadecimal string, tracking prompt text, process metadata, engine, and lifecycle status.
+- **Job**: A single execution attempt of an agent engine identified by an 12-character hexadecimal string, tracking prompt text, process metadata, engine, and lifecycle status.
 - **Engine**: The agent implementation a job or session runs on (`antigravity`, `claude`, `opencode`). `antigravity` is the default for jobs; sessions always run on their Agent's configured engine.
 - **Worktree**: A linked Git worktree created under `<workspace_root>/<jobs_dir_name>/<project>/<job_id>` (default `<workspace_root>/.agent-jobs/<project>/<job_id>`) dedicated to an individual job.
 - **Projects**: Repository checkouts live under `<workspace_root>/projects/<name>`; the worker hosts job worktrees from the per-project private bare repositories.

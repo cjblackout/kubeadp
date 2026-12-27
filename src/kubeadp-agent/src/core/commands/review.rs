@@ -5,7 +5,7 @@ use serde_json::json;
 use crate::core::args::ReviewArgs;
 use crate::core::commands::start::check_parallel_limit;
 use crate::core::config::Config;
-use crate::core::job::{generate_unique_job_id, JobMetadata};
+use crate::core::job::{generate_run_id, JobMetadata};
 use crate::core::output::CommandOutput;
 use crate::core::runner::launch_background_job;
 
@@ -157,7 +157,7 @@ pub fn run_with_idempotency(
         &diff_text,
     );
 
-    let review_job_id = generate_unique_job_id(&config.state_root)?;
+    let review_job_id = generate_run_id();
     let log_path = JobMetadata::log_path(&config.state_root, &review_job_id);
 
     // The review job runs in PLAN mode over the target job's existing

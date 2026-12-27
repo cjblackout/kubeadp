@@ -110,15 +110,11 @@ fn default_resume_fail_uptime() -> f64 {
 const MAX_DURATION_SECS: f64 = 30.0 * 24.0 * 3600.0;
 
 /// Validates a session name.
-/// Returns `Err` if the name looks like a job id (exactly 8 lowercase hexadecimal characters).
+/// Returns `Err` if the name looks like a run id.
 pub fn validate_session_name(name: &str) -> Result<(), String> {
-    if name.len() == 8
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if crate::core::job::looks_like_run_id(name) {
         return Err(format!(
-            "Configuration error: session name '{}' looks like a job id (8 lowercase hex characters); session names and job ids share the run id namespace and must be distinguishable",
+            "Configuration error: session name '{}' looks like a run id (8 or 12 lowercase hex characters); session names and job ids share the run id namespace and must be distinguishable",
             name
         ));
     }
@@ -126,8 +122,8 @@ pub fn validate_session_name(name: &str) -> Result<(), String> {
 }
 
 /// Validates a session name supplied via the sessions API (lowercase RFC1123-like,
-/// 1..=63 chars, `[a-z0-9-]`, starting and ending with `[a-z0-9]`, and not an
-/// 8-char hex job id).
+/// 1..=63 chars, `[a-z0-9-]`, starting and ending with `[a-z0-9]`, and not
+/// shaped like a run id).
 pub fn validate_api_session_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 63 {
         return Err(format!(
@@ -1313,7 +1309,7 @@ session_id = "id-b"
 
     #[test]
     fn test_validation_rejects_session_name_looking_like_job_id() {
-        // 8 lowercase hex characters looks like a job id
+        // 8 or 12 lowercase hex characters look like a run id
         assert!(validate_session_name("0c99f41a").is_err());
         assert!(validate_session_name("12345678").is_err());
         assert!(validate_session_name("abcdef01").is_err());
@@ -1327,7 +1323,7 @@ session_id = "id-b"
 
         let s = make_session("0c99f41a");
         let err = s.validate_durations().unwrap_err();
-        assert!(err.contains("looks like a job id"), "err: {err}");
+        assert!(err.contains("looks like a run id"), "err: {err}");
     }
 
     #[test]

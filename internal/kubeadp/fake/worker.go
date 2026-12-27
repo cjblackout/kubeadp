@@ -510,7 +510,7 @@ func (w *Worker) handleJobStart(rw http.ResponseWriter, body []byte) {
 		return
 	}
 
-	id := fmt.Sprintf("%08x", atomic.AddUint64(&w.jobSeq, 1))
+	id := fmt.Sprintf("%012x", atomic.AddUint64(&w.jobSeq, 1))
 	job := &kubeadp.Job{
 		JobID:          id,
 		Status:         "running",
@@ -836,12 +836,12 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"compacted": true}})
 	case m == http.MethodPost && action == "fork":
 		// A job fork creates a real worker job record: a finished, idle git
-		// worktree on its own branch (agent-run/<id>) at the source HEAD,
+		// worktree on its own branch (job/<id>) at the source HEAD,
 		// carrying the source's uncommitted state. The controller then reads
 		// the record via GET and creates the child Job CR.
 		w.mu.Lock()
 		seq := atomic.AddUint64(&w.jobSeq, 1)
-		forkID := fmt.Sprintf("%s-fork-%08x", job.JobID, seq)
+		forkID := fmt.Sprintf("%012x", seq)
 		fork := *job
 		fork.JobID = forkID
 		fork.Status = "done"
@@ -851,9 +851,9 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 		fork.FinishedAt = job.FinishedAt
 		fork.Origin = "fork"
 		fork.Live = nil
-		fork.Branch = "agent-run/" + forkID
+		fork.Branch = "job/" + forkID
 		if src := job.Worktree; src != "" {
-			fork.Worktree = filepath.Join(filepath.Dir(src), filepath.Base(src)+"-fork")
+			fork.Worktree = filepath.Join(filepath.Dir(src), forkID)
 		}
 		w.jobs[forkID] = &fork
 		w.mu.Unlock()

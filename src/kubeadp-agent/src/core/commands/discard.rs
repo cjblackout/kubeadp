@@ -358,7 +358,7 @@ mod tests {
         git(&repo_dir, &["commit", "-m", "initial commit"]);
 
         let wt = ws_dir.join("wt_discard");
-        crate::core::git::create_worktree(&repo_dir, &wt, "agent-run/discardjob", "main").unwrap();
+        crate::core::git::create_worktree(&repo_dir, &wt, "job/discardjob", "main").unwrap();
         std::fs::write(wt.join("scratch.txt"), "tmp\n").unwrap();
 
         let meta = JobMetadata {
@@ -374,7 +374,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: wt.clone(),
-            branch: "agent-run/discardjob".to_string(),
+            branch: "job/discardjob".to_string(),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,
@@ -466,7 +466,7 @@ mod tests {
         git(&repo_dir, &["add", "tracked.txt"]);
         git(&repo_dir, &["commit", "-m", "init"]);
         let wt = temp.path().join("wt");
-        crate::core::git::create_worktree(&repo_dir, &wt, "agent-run/guards", "main").unwrap();
+        crate::core::git::create_worktree(&repo_dir, &wt, "job/guards", "main").unwrap();
         std::fs::write(wt.join("untracked.txt"), "u\n").unwrap();
         std::fs::create_dir_all(wt.join("subdir")).unwrap();
         // A symlink escaping the worktree.

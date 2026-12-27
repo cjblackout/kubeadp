@@ -2119,7 +2119,7 @@ mod tests {
             print_timeout: None,
             created_at: Utc::now(),
             worktree_path: PathBuf::from("/workspace/project-a/.agent-jobs/test1234"),
-            branch: "agent-run/test1234".to_string(),
+            branch: "job/test1234".to_string(),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,

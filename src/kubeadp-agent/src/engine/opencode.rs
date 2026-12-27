@@ -3221,7 +3221,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: dir.path().to_path_buf(),
-            branch: "agent-run/job-1".to_string(),
+            branch: "job/job-1".to_string(),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,

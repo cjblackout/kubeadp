@@ -78,7 +78,7 @@ State files are located under `state_root` (default `~/.agent-run`):
 
 ### SQLite Schema Essentials
 The `jobs` table maintains job records:
-- `job_id` (TEXT PRIMARY KEY): 8-character hex string.
+- `job_id` (TEXT PRIMARY KEY): 12-character hex string (8 for jobs of earlier releases).
 - `project`, `prompt`, `resolved_prompt`, `mode`, `worktree_path`, `branch`, `base_ref`: Job arguments and Git metadata.
 - `created_at` (INTEGER): Epoch nanoseconds for unambiguous temporal ordering.
 - `started_at` (INTEGER): Epoch seconds of the current attempt, reset by `retry`.

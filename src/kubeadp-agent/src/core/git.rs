@@ -103,24 +103,33 @@ pub(crate) fn worker_config() -> Result<&'static crate::core::config::Config> {
         .map_err(|e| anyhow::anyhow!("cannot load the worker configuration: {e}"))
 }
 
-/// True when `dir` lies below the jobs root
-/// (`<workspace_root>/<jobs_dir_name>`), where job worktrees live.
+/// True when `dir` lies in the worktree folder of a job.
 pub fn is_under_jobs_root(config: &crate::core::config::Config, dir: &Path) -> bool {
-    let jobs_root = config.workspace_root.join(&config.jobs_dir_name);
-    let d = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    let r = jobs_root.canonicalize().unwrap_or(jobs_root);
-    d.starts_with(&r)
+    matches!(
+        crate::core::workspace_layout::run_place(config, dir),
+        Some(crate::core::workspace_layout::RunPlace::Job { .. })
+    )
 }
 
-/// The project and the id of the job whose worktree `dir` is (or lies in):
-/// worktrees are `<jobs_root>/<project>/<job_id>`.
+/// The repository and the id of the job whose worktree `dir` is (or lies in).
+/// The place names the job; its repository is read from the record of the job,
+/// never from a file the job can write, and has to belong to the project of the
+/// place. In the layout of an earlier release the path names both.
 fn job_for_worktree(config: &crate::core::config::Config, dir: &Path) -> Option<(String, String)> {
-    let jobs_root = config.workspace_root.join(&config.jobs_dir_name);
-    let d = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    let r = jobs_root.canonicalize().unwrap_or(jobs_root);
-    let mut parts = d.strip_prefix(&r).ok()?.components();
-    let mut next = || Some(parts.next()?.as_os_str().to_str()?.to_string());
-    Some((next()?, next()?))
+    use crate::core::workspace_layout::{run_place, split_key, RunPlace};
+    let RunPlace::Job { id, project, key } = run_place(config, dir)? else {
+        return None;
+    };
+    if id.is_empty() {
+        return None;
+    }
+    if let Some(key) = key {
+        return Some((key, id));
+    }
+    let recorded = crate::core::job::JobMetadata::load(&config.state_root, &id)
+        .ok()?
+        .project;
+    (split_key(&recorded)?.0 == project?).then_some((recorded, id))
 }
 
 /// The admin entry of the linked worktree at `worktree` in `repo`, the
@@ -149,17 +158,13 @@ pub(crate) fn own_worktree_entry(repo: &Path, worktree: &Path) -> Option<(PathBu
     (back == worktree).then_some((repo, entry))
 }
 
-/// True when `dir` lies below the sessions root
-/// (`<workspace_root>/sessions`), where session workdirs live: the operator
-/// renders every session workdir as `<workspace_dir>/sessions/<session>`, so
-/// the sessions root is a reserved, run-writable place like the jobs root.
+/// True when `dir` lies in the folder of a session: `<project>/sessions` of the
+/// workspace, or `sessions` for the sessions of an earlier release.
 pub fn is_under_sessions_root(config: &crate::core::config::Config, dir: &Path) -> bool {
-    let sessions_root = config
-        .workspace_root
-        .join(crate::core::config::SESSIONS_DIR_NAME);
-    let d = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    let r = sessions_root.canonicalize().unwrap_or(sessions_root);
-    d.starts_with(&r)
+    matches!(
+        crate::core::workspace_layout::run_place(config, dir),
+        Some(crate::core::workspace_layout::RunPlace::Session)
+    )
 }
 
 /// True when a run can write `dir` -- by PLACE, not by time: anywhere below
@@ -999,6 +1004,13 @@ pub fn expected_worktree_roots(
 
 /// Validates that the checkout of `project` exists and is a valid git repository.
 pub fn validate_project_repo(workspace_root: &Path, project: &str) -> Result<PathBuf> {
+    if !crate::core::workspace_layout::is_valid_key(project) {
+        return Err(crate::core::error::AgentRunError::invalid(
+            "invalid_project",
+            format!("'{project}' does not name a repository: expected <project>/<context>"),
+        )
+        .into());
+    }
     let project_dir = crate::core::workspace_layout::project_checkout(workspace_root, project);
     if !project_dir.exists() {
         return Err(crate::core::error::AgentRunError::invalid(
@@ -2867,7 +2879,7 @@ mod tests {
         let wt_path = temp.path().join("existing_wt");
         std::fs::create_dir_all(&wt_path).unwrap();
 
-        let err = create_worktree(&repo_dir, &wt_path, "agent-run/branch1", "main").unwrap_err();
+        let err = create_worktree(&repo_dir, &wt_path, "job/branch1", "main").unwrap_err();
         assert!(err
             .to_string()
             .contains("Worktree destination path already exists"));
@@ -2881,13 +2893,8 @@ mod tests {
         init_test_git_repo(&repo_dir);
 
         let wt_path = temp.path().join("new_wt");
-        let err = create_worktree(
-            &repo_dir,
-            &wt_path,
-            "agent-run/branch2",
-            "nonexistent-ref-xyz",
-        )
-        .unwrap_err();
+        let err =
+            create_worktree(&repo_dir, &wt_path, "job/branch2", "nonexistent-ref-xyz").unwrap_err();
         let msg = err.to_string();
         assert!(
             msg.contains("Git reference 'nonexistent-ref-xyz' does not exist"),
@@ -2988,7 +2995,7 @@ mod tests {
             .unwrap();
         assert!(clone_out.status.success());
 
-        create_worktree(&private_repo, &wt, "agent-run/j1", "HEAD").unwrap();
+        create_worktree(&private_repo, &wt, "job/j1", "HEAD").unwrap();
 
         // Without private_repo it is rejected as a foreign repo.
         assert!(validate_external_worktree(&project_dir, &wt).is_err());
@@ -3044,7 +3051,7 @@ mod tests {
         init_test_git_repo(&repo_dir);
 
         let wt_path = temp.path().join("wt_changes");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_changes", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_changes", "main").unwrap();
 
         // Write an uncommitted modification in the worktree
         std::fs::write(wt_path.join("uncommitted.txt"), "dirty worktree").unwrap();
@@ -3096,7 +3103,7 @@ mod tests {
         init_test_git_repo(&repo_dir);
 
         let wt_path = temp.path().join("wt_sweep");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_sweep", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_sweep", "main").unwrap();
         // Simulate the out-of-band breakage that makes `git worktree remove`
         // fail: drop the .git pointer and add an untracked file.
         std::fs::remove_file(wt_path.join(".git")).unwrap();
@@ -3116,18 +3123,18 @@ mod tests {
 
         // A branch at the same tip as main: no unpushed commits either way.
         let status = Command::new("git")
-            .args(["-C", &repo_dir.to_string_lossy(), "branch", "agent-run/cnt"])
+            .args(["-C", &repo_dir.to_string_lossy(), "branch", "job/cnt"])
             .status()
             .unwrap();
         assert!(status.success());
 
         // Base ref exists -> counted against it, result is zero.
-        let n = count_unmerged_unpushed_commits(&repo_dir, "agent-run/cnt", "main").unwrap();
+        let n = count_unmerged_unpushed_commits(&repo_dir, "job/cnt", "main").unwrap();
         assert_eq!(n, 0);
 
         // Base ref missing (and no origin/main either) -> the check falls back
         // to remotes only, which finds nothing, so every commit is counted.
-        let n = count_unmerged_unpushed_commits(&repo_dir, "agent-run/cnt", "nope").unwrap();
+        let n = count_unmerged_unpushed_commits(&repo_dir, "job/cnt", "nope").unwrap();
         assert_eq!(n, 1);
     }
 
@@ -3200,7 +3207,7 @@ mod tests {
         let head_sha = git_sha(&repo_dir, "HEAD");
 
         let wt_path = temp.path().join("wt_head");
-        let sha = create_worktree(&repo_dir, &wt_path, "agent-run/head", "HEAD").unwrap();
+        let sha = create_worktree(&repo_dir, &wt_path, "job/head", "HEAD").unwrap();
 
         // The stored base ref must be the repo's actual current commit SHA,
         // not the literal "HEAD" (which, in the fresh worktree, points at the
@@ -3246,7 +3253,7 @@ mod tests {
         assert!(!git_ref_exists(&repo_dir, "main").unwrap());
 
         let wt_path = temp.path().join("wt_origin");
-        let sha = create_worktree(&repo_dir, &wt_path, "agent-run/from-origin", "main").unwrap();
+        let sha = create_worktree(&repo_dir, &wt_path, "job/from-origin", "main").unwrap();
         assert_eq!(sha, git_sha(&repo_dir, "origin/main"));
     }
 
@@ -3258,7 +3265,7 @@ mod tests {
         init_test_git_repo(&repo_dir);
 
         let wt_path = temp.path().join("wt_new");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_new", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_new", "main").unwrap();
 
         // Untracked (new) file: plain `git diff` never shows this by design;
         // run_diff must make it appear via intent-to-add.
@@ -3315,7 +3322,7 @@ mod tests {
         run(&["commit", "-m", "add second file"]);
 
         let wt_path = temp.join("wt_full");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_full", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_full", "main").unwrap();
 
         // 1. Unstaged modification of a tracked file (file.txt).
         std::fs::write(wt_path.join("file.txt"), "modified-unstaged\n").unwrap();
@@ -3399,7 +3406,7 @@ mod tests {
         let base_sha = git_sha(&repo_dir, "main");
 
         let wt_path = temp.path().join("wt_base");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_base", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_base", "main").unwrap();
 
         // A committed change on the worktree branch vs base.
         std::fs::write(wt_path.join("committed.txt"), "committed change\n").unwrap();
@@ -3439,7 +3446,7 @@ mod tests {
 
         // Dirty worktree -> commits and reports it.
         let wt_path = temp.path().join("wt_commit");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_commit", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_commit", "main").unwrap();
         std::fs::write(wt_path.join("dirty.txt"), "dirty\n").unwrap();
         assert!(
             commit_uncommitted_changes(&wt_path, "job1", "summary", None, None).unwrap(),
@@ -3627,7 +3634,7 @@ mod tests {
         run(&repo_dir, &["commit", "-m", "add todelete2"]);
 
         let wt_path = temp.join("wt_sel");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_sel", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_sel", "main").unwrap();
 
         // M: modified tracked file (5-byte content)
         std::fs::write(wt_path.join("file.txt"), "mod!\n").unwrap();
@@ -3865,7 +3872,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
         init_test_git_repo(&repo_dir);
         let wt_path = temp_keep.path().join("wt_rename");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_rename", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_rename", "main").unwrap();
 
         // Rename the one tracked file (content moves with it).
         std::fs::rename(wt_path.join("file.txt"), wt_path.join("renamed.txt")).unwrap();
@@ -3910,7 +3917,7 @@ mod tests {
         let base_sha = git_sha(&repo_dir, "HEAD");
 
         let wt_path = temp.join("wt_vsbase");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_vsbase", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_vsbase", "main").unwrap();
 
         // Committed past the base: the agent added a file and committed it.
         std::fs::write(wt_path.join("committed.txt"), "committed\n").unwrap();
@@ -4022,7 +4029,7 @@ mod tests {
         let base_sha = git_sha(&repo_dir, "HEAD");
 
         let wt_path = temp_keep.path().join("wt_repl");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_repl", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_repl", "main").unwrap();
 
         // Drop the file from the index and commit: it is gone from the
         // worktree branch's tree, but the base commit still holds it, so
@@ -4269,7 +4276,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
         init_test_git_repo(&repo_dir);
         let wt_path = temp_keep.path().join("wt_colon");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_colon", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_colon", "main").unwrap();
 
         // A file whose name is literally `:foo`: git pathspec magic must
         // never be applied to user choices, so selections address it through
@@ -4346,7 +4353,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
         init_test_git_repo(&repo_dir);
         let wt_path = temp_keep.path().join("wt_utf8");
-        create_worktree(&repo_dir, &wt_path, "agent-run/wt_utf8", "main").unwrap();
+        create_worktree(&repo_dir, &wt_path, "job/wt_utf8", "main").unwrap();
 
         // A changed file whose name is NOT valid UTF-8: it must be listed
         // (with a lossy display path), never silently dropped.
@@ -4452,14 +4459,7 @@ mod tests {
         // A linked worktree of the bare repo.
         let wt = root.join("wt");
         g(
-            &[
-                "worktree",
-                "add",
-                "-q",
-                wt.to_str().unwrap(),
-                "-b",
-                "agent-run/x",
-            ],
+            &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "job/x"],
             &bare,
         );
         // A linked worktree has its own git-dir config that does NOT inherit
@@ -4912,7 +4912,7 @@ mod tests {
         init_test_git_repo(&repo_dir);
 
         let plant = |wt: &Path, job_id: &str| {
-            create_worktree(&repo_dir, wt, &format!("agent-run/{job_id}"), "main").unwrap();
+            create_worktree(&repo_dir, wt, &format!("job/{job_id}"), "main").unwrap();
             let run_git = |dir: &Path, args: &[&str]| {
                 let status = Command::new("git")
                     .current_dir(dir)
@@ -5032,7 +5032,7 @@ mod tests {
         // Commit a tracked file, plant a clean filter on it, then modify it so
         // its stat changes and `git status`/`git diff` run the filter.
         let plant = |wt: &Path, job_id: &str| {
-            create_worktree(&repo_dir, wt, &format!("agent-run/{job_id}"), "main").unwrap();
+            create_worktree(&repo_dir, wt, &format!("job/{job_id}"), "main").unwrap();
             let run_git = |dir: &Path, args: &[&str]| {
                 let status = Command::new("git")
                     .current_dir(dir)
@@ -5133,7 +5133,7 @@ mod tests {
         std::fs::create_dir_all(&repo_dir).unwrap();
         init_test_git_repo(&repo_dir);
         let wt = ws_dir.join("wt_time");
-        create_worktree(&repo_dir, &wt, "agent-run/timejob", "main").unwrap();
+        create_worktree(&repo_dir, &wt, "job/timejob", "main").unwrap();
         for i in 0..300 {
             std::fs::write(wt.join(format!("f{i:04}.txt")), format!("line {i}\n")).unwrap();
         }
@@ -5214,7 +5214,7 @@ mod tests {
         init_test_git_repo(&repo_dir);
 
         let plant = |wt: &Path, job_id: &str| {
-            create_worktree(&repo_dir, wt, &format!("agent-run/{job_id}"), "main").unwrap();
+            create_worktree(&repo_dir, wt, &format!("job/{job_id}"), "main").unwrap();
             let run_git = |dir: &Path, args: &[&str]| {
                 let status = Command::new("git")
                     .current_dir(dir)

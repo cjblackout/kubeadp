@@ -264,7 +264,7 @@ ar() {
 # workspace root's .agent-repos/<project>.git); job branches live there,
 # not in the project checkout.
 PRIVATE_REPO="$WORKSPACE/.agent-repos/proj.git"
-# job_branches <pattern>... lists agent-run/* branches in the private repo.
+# job_branches <pattern>... lists job/* branches in the private repo.
 job_branches() {
   git --git-dir="$PRIVATE_REPO" branch --list "$@" 2>/dev/null | sed 's/^[* ]//'
 }
@@ -278,7 +278,7 @@ start_job() {
   rc=$?
   START_RC=$rc
   START_OUT=$out
-  START_JOB_ID=$(printf '%s\n' "$out" | sed -nE "s/^Job '([0-9a-f]{8})' started.*/\1/p" | head -n 1)
+  START_JOB_ID=$(printf '%s\n' "$out" | sed -nE "s/^Job '([0-9a-f]{12})' started.*/\1/p" | head -n 1)
   [ -n "$START_JOB_ID" ] || START_JOB_ID=""
 }
 
@@ -969,7 +969,7 @@ t_t13() {
     return
   }
   wt=$(ar status "$id" 2>/dev/null | sed -nE 's/^Worktree:[[:space:]]+//p' | head -n 1 | sed 's/ (directory missing on disk)$//')
-  branch="agent-run/$id"
+  branch="job/$id"
   if [ ! -d "$wt" ] || [ -z "$(job_branches "$branch")" ]; then
     cleanup_job "$id"
     rec T13 FAIL "precondition failed: worktree dir or branch missing before clean (wt=$wt)"
@@ -1098,12 +1098,12 @@ t_t14() {
       *"$id"*) for x in "${ids[@]}"; do cleanup_job "$x"; done
                rec T14 FAIL "list still shows gc'd job $id"; return ;;
     esac
-    if [ -n "$(job_branches "agent-run/$id")" ]; then
+    if [ -n "$(job_branches "job/$id")" ]; then
       for x in "${ids[@]}"; do cleanup_job "$x"; done
       rec T14 FAIL "branch of gc'd job $id still exists"
       return
     fi
-    if [ -n "$(git -C "$WORKSPACE/proj" branch --list "agent-run/$id" 2>/dev/null)" ]; then
+    if [ -n "$(git -C "$WORKSPACE/proj" branch --list "job/$id" 2>/dev/null)" ]; then
       for x in "${ids[@]}"; do cleanup_job "$x"; done
       rec T14 FAIL "branch of gc'd job $id leaked into project repo"
       return
@@ -1420,7 +1420,7 @@ t_t19() {
     *"invalid value"*) rec T19 FAIL "valid combination rejected with: $out"; return ;;
   esac
   local vid
-  vid=$(printf '%s\n' "$out" | sed -nE "s/^Job '([0-9a-f]{8})' started.*/\1/p" | head -n 1)
+  vid=$(printf '%s\n' "$out" | sed -nE "s/^Job '([0-9a-f]{12})' started.*/\1/p" | head -n 1)
   if [ -z "$vid" ]; then
     rec T19 FAIL "valid combination started but no job id in output: $out"
     return
@@ -1538,7 +1538,7 @@ t_t21() {
   out=$(ar start proj "@$big" 2>&1)
   rc=$?
   if [ $rc -eq 0 ]; then
-    bigid=$(printf '%s\n' "$out" | sed -nE "s/^Job '([0-9a-f]{8})' started.*/\1/p" | head -n 1)
+    bigid=$(printf '%s\n' "$out" | sed -nE "s/^Job '([0-9a-f]{12})' started.*/\1/p" | head -n 1)
     [ -n "$bigid" ] && { ar kill "$bigid" >/dev/null 2>&1 || true; cleanup_job "$bigid"; }
     rec T21 FAIL "150000-byte prompt was accepted (job $bigid cleaned up)"
     return
@@ -1635,14 +1635,14 @@ t_t24() {
 
 t_t25() {
   local branches proj_branches wts pids
-  branches=$(job_branches "agent-run/*")
+  branches=$(job_branches "job/*")
   if [ -n "$branches" ]; then
-    rec T25 FAIL "leftover agent-run/* branches in private repo: $branches"
+    rec T25 FAIL "leftover job/* branches in private repo: $branches"
     return
   fi
-  proj_branches=$(git -C "$WORKSPACE/proj" branch --list "agent-run/*" 2>/dev/null | sed 's/^[* ]//')
+  proj_branches=$(git -C "$WORKSPACE/proj" branch --list "job/*" 2>/dev/null | sed 's/^[* ]//')
   if [ -n "$proj_branches" ]; then
-    rec T25 FAIL "agent-run/* branches leaked into project repo: $proj_branches"
+    rec T25 FAIL "job/* branches leaked into project repo: $proj_branches"
     return
   fi
   wts=$(git -C "$WORKSPACE/proj" worktree list 2>/dev/null)
@@ -1659,7 +1659,7 @@ t_t25() {
     rec T25 FAIL "fake-antigravity processes still running: $pids"
     return
   fi
-  rec T25 PASS "no agent-run/* branches, no orphan worktrees, no fake-antigravity processes left"
+  rec T25 PASS "no job/* branches, no orphan worktrees, no fake-antigravity processes left"
 }
 
 t_t26() {
@@ -5167,17 +5167,13 @@ t_t185() {
     rec T185 FAIL "claude fork did not report the new run id: $out"
     return
   fi
-  # The fork's worktree is a copied sibling directory: emulated_fork names it
-  # `<job_src_dir>-<id>-fork-<random>` next to the source job worktree, inside the
-  # project's jobs root. Verify a distinctly-named fork directory exists.
+  # The worktree of the fork lies beside that of the source job and has the id
+  # of the fork as its name.
   local src_worktree fw parent
   src_worktree=$(db_field "$cid" "worktree_path")
   parent=$(dirname "$src_worktree")
-  fw=""
-  local cand
-  for cand in "$parent"/*-fork-*; do
-    [ -d "$cand" ] && fw="$cand" && break
-  done
+  fw="$parent/$newid"
+  [ -d "$fw" ] || fw=""
   if [ -z "$fw" ]; then
     cleanup_job "$cid"
     rec T185 FAIL "claude fork produced no fork worktree in $parent (run id $newid): $out"
@@ -5238,11 +5234,8 @@ t_t185() {
   fi
   src_worktree=$(db_field "$aid" "worktree_path")
   parent=$(dirname "$src_worktree")
-  fw=""
-  local cand
-  for cand in "$parent"/*-fork-*; do
-    [ -d "$cand" ] && fw="$cand" && break
-  done
+  fw="$parent/$newid"
+  [ -d "$fw" ] || fw=""
   if [ -z "$fw" ]; then
     cleanup_job "$aid"
     rec T185 FAIL "antigravity fork produced no fork worktree in $parent (run id $newid): $out"

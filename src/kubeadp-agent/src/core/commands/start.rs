@@ -16,7 +16,9 @@ use crate::core::hindsight::{
     append_to_log_file, execute_recall, extract_prompt_text, parse_recall_response,
     prepend_recalled_context, resolve_bank, validate_hindsight_query,
 };
-use crate::core::job::{compute_status, generate_unique_job_id, list_jobs, JobMetadata, JobStatus};
+use crate::core::job::{
+    compute_status, generate_run_id, job_branch, list_jobs, JobMetadata, JobStatus,
+};
 use crate::core::output::CommandOutput;
 use crate::core::runner::{launch_background_job, resolve_prompt};
 
@@ -113,7 +115,7 @@ pub fn resolve_external_base_ref(worktree_path: &std::path::Path) -> String {
 /// Best-effort teardown of a worktree (and its branch) created by a `start`
 /// that failed after `create_worktree` but before the job row was saved.
 ///
-/// Without this the worktree directory and the `agent-run/<job-id>` branch
+/// Without this the worktree directory and the `job/<job-id>` branch
 /// leak: no job record exists, so `list`/`clean`/`gc` cannot find or remove
 /// them. Must only be called for a worktree this start created -- never for
 /// an externally supplied `--from-worktree` path the job does not own.
@@ -183,7 +185,7 @@ struct Worktree {
 }
 
 /// RAII guard for everything a claimed start created: the job row, the
-/// worktree directory and the `agent-run/<job-id>` branch (the latter two only
+/// worktree directory and the `job/<job-id>` branch (the latter two only
 /// for a worktree this start created -- an externally supplied
 /// `--from-worktree` path is never ours to remove), and the in-progress mark
 /// `compute_status` uses to keep the row `Running` during the slow clone.
@@ -730,7 +732,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     let base_ref = resolve_base_ref(args.git_ref.as_deref());
 
     // 5. Generate a collision-free job ID and log path
-    let job_id = generate_unique_job_id(&config.state_root)?;
+    let job_id = generate_run_id();
     let log_path = JobMetadata::log_path(&config.state_root, &job_id);
 
     // 6. Worktree location: either adopt an externally supplied one
@@ -776,12 +778,9 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             source_path,
             source_job_id,
         }) => {
-            let worktree_path = config
-                .workspace_root
-                .join(&config.jobs_dir_name)
-                .join(&args.project)
-                .join(&job_id);
-            let branch_name = format!("agent-run/{}", job_id);
+            let worktree_path =
+                crate::core::workspace_layout::job_worktree(config, &args.project, &job_id);
+            let branch_name = job_branch(&job_id);
             // The worktree is created from the source job's worktree HEAD (a
             // concrete SHA); the base stored on the row is that SHA so later
             // `diff`/`review` compare against the source's concrete commit.
@@ -806,12 +805,9 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             // /workspace/<project> is a git-sync-managed symlink on the server and
             // is deleted/recreated on every upstream sync, which would take every
             // job worktree stored inside it (and its uncommitted work) with it.
-            let worktree_path = config
-                .workspace_root
-                .join(&config.jobs_dir_name)
-                .join(&args.project)
-                .join(&job_id);
-            let branch_name = format!("agent-run/{}", job_id);
+            let worktree_path =
+                crate::core::workspace_layout::job_worktree(config, &args.project, &job_id);
+            let branch_name = job_branch(&job_id);
             output.push_out(format!(
                 "Creating git worktree at {} on branch '{}' (from '{}')...",
                 worktree_path.display(),
@@ -1365,7 +1361,7 @@ mod tests {
                         print_timeout: None,
                         created_at: Utc::now(),
                         worktree_path: std::path::PathBuf::from("/tmp/wt"),
-                        branch: format!("agent-run/race-job-{i}"),
+                        branch: format!("job/race-job-{i}"),
                         base_ref: "HEAD".to_string(),
                         conversation_id: None,
                         retry_count: 0,
@@ -1442,7 +1438,7 @@ mod tests {
             .unwrap();
     }
 
-    /// Asserts no `agent-run/*` branch exists in the repo (the leak check).
+    /// Asserts no `job/*` branch exists in the repo (the leak check).
     fn assert_no_agent_run_branches(project_dir: &std::path::Path) {
         let out = Command::new("git")
             .args([
@@ -1450,14 +1446,14 @@ mod tests {
                 &project_dir.to_string_lossy(),
                 "branch",
                 "--list",
-                "agent-run/*",
+                "job/*",
             ])
             .output()
             .unwrap();
         let branches = String::from_utf8_lossy(&out.stdout).trim().to_string();
         assert!(
             branches.is_empty(),
-            "expected no leaked agent-run/* branches, found: {}",
+            "expected no leaked job/* branches, found: {}",
             branches
         );
     }
@@ -1494,7 +1490,7 @@ mod tests {
         );
 
         // The worktree is gone, no job record was created, and -- crucially --
-        // the `agent-run/<job-id>` branch created before the patch step is not leaked.
+        // the `job/<job-id>` branch created before the patch step is not leaked.
         let jobs_project_dir = config.workspace_root.join(".agent-jobs").join("test-repo");
         assert!(
             !jobs_project_dir.exists()
@@ -1766,13 +1762,13 @@ mod tests {
             .join(".agent-jobs")
             .join("test-repo")
             .join("leakjob1");
-        create_worktree(&project_dir, &worktree_path, "agent-run/leakjob1", "HEAD").unwrap();
+        create_worktree(&project_dir, &worktree_path, "job/leakjob1", "HEAD").unwrap();
         assert!(
             worktree_path.is_dir(),
             "fixture worktree must exist before cleanup"
         );
 
-        cleanup_failed_start_worktree(&project_dir, &worktree_path, "agent-run/leakjob1");
+        cleanup_failed_start_worktree(&project_dir, &worktree_path, "job/leakjob1");
 
         assert!(
             !worktree_path.exists(),
@@ -1781,7 +1777,7 @@ mod tests {
         assert_no_agent_run_branches(&project_dir);
 
         // Idempotent: a second call on the already-gone worktree must not panic.
-        cleanup_failed_start_worktree(&project_dir, &worktree_path, "agent-run/leakjob1");
+        cleanup_failed_start_worktree(&project_dir, &worktree_path, "job/leakjob1");
     }
 
     #[test]
@@ -1800,18 +1796,18 @@ mod tests {
             .join(".agent-jobs")
             .join("test-repo")
             .join("leakjob2");
-        create_worktree(&project_dir, &worktree_path, "agent-run/leakjob2", "HEAD").unwrap();
+        create_worktree(&project_dir, &worktree_path, "job/leakjob2", "HEAD").unwrap();
         std::fs::remove_dir_all(&worktree_path).unwrap();
         let listing = Command::new("git")
             .args(["-C", &project_dir.to_string_lossy(), "worktree", "list"])
             .output()
             .unwrap();
         assert!(
-            String::from_utf8_lossy(&listing.stdout).contains("agent-run/leakjob2"),
+            String::from_utf8_lossy(&listing.stdout).contains("job/leakjob2"),
             "fixture must leave a stale worktree registration"
         );
 
-        cleanup_failed_start_worktree(&project_dir, &worktree_path, "agent-run/leakjob2");
+        cleanup_failed_start_worktree(&project_dir, &worktree_path, "job/leakjob2");
 
         assert!(
             !worktree_path.exists(),
@@ -1862,7 +1858,7 @@ mod tests {
                     pid_start_time
                 ) VALUES (
                     'clashjob1', 'test-repo', 'p', 'p', NULL, NULL, 0, 'accept-edits',
-                    '[]', NULL, 0, '/tmp/clash', 'agent-run/clashjob1', 'main',
+                    '[]', NULL, 0, '/tmp/clash', 'job/clashjob1', 'main',
                     NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL
                 )",
             )
@@ -1886,7 +1882,7 @@ mod tests {
                 .join(".agent-jobs")
                 .join("test-repo")
                 .join("clashjob1"),
-            branch: "agent-run/clashjob1".to_string(),
+            branch: "job/clashjob1".to_string(),
             base_ref: "HEAD".to_string(),
             conversation_id: None,
             retry_count: 0,
@@ -2001,7 +1997,7 @@ mod tests {
         let err = run(&config, &args).unwrap_err();
         assert!(err.to_string().contains("not executable"), "got: {}", err);
 
-        // The worktree and the agent-run/* branch must be torn down on the
+        // The worktree and the job/* branch must be torn down on the
         // error path, exactly like the --from-patch failure tests assert.
         let jobs_project_dir = config.workspace_root.join(".agent-jobs").join("test-repo");
         assert!(
@@ -2063,7 +2059,7 @@ mod tests {
             "no job record may remain after a launch failure"
         );
 
-        // And the worktree directory plus the agent-run/* branch must be gone,
+        // And the worktree directory plus the job/* branch must be gone,
         // exactly like the other failed-start cleanup tests assert.
         let jobs_project_dir = config.workspace_root.join(".agent-jobs").join("test-repo");
         assert!(
@@ -2619,8 +2615,7 @@ mod tests {
             .join(&config.jobs_dir_name)
             .join("test-repo")
             .join("src12345");
-        let src_base =
-            create_worktree(&private_repo, &src_wt, "agent-run/src12345", "HEAD").unwrap();
+        let src_base = create_worktree(&private_repo, &src_wt, "job/src12345", "HEAD").unwrap();
         std::fs::write(src_wt.join("dirty.txt"), "carried over\n").unwrap();
 
         let src_meta = JobMetadata {
@@ -2636,7 +2631,7 @@ mod tests {
             print_timeout: None,
             created_at: Utc::now(),
             worktree_path: src_wt.clone(),
-            branch: "agent-run/src12345".to_string(),
+            branch: "job/src12345".to_string(),
             base_ref: src_base,
             conversation_id: None,
             retry_count: 0,
@@ -2797,7 +2792,7 @@ mod tests {
             "test-repo",
             None,
             &worktree,
-            "agent-run/dead1234",
+            "job/dead1234",
             10,
         );
 
@@ -2860,7 +2855,7 @@ mod tests {
             "test-repo",
             Some("key-abc"),
             &wt,
-            "agent-run/first1234",
+            "job/first1234",
             0,
         );
 
@@ -2955,14 +2950,14 @@ mod tests {
         let private_repo =
             crate::core::repos::ensure_private_repo(&config, "test-repo", &project_dir, "HEAD")
                 .unwrap();
-        create_worktree(&private_repo, &old_wt, "agent-run/stale9999", "HEAD").unwrap();
+        create_worktree(&private_repo, &old_wt, "job/stale9999", "HEAD").unwrap();
         seed_claimed_row(
             &state_root,
             "stale9999",
             "test-repo",
             Some("key-old"),
             &old_wt,
-            "agent-run/stale9999",
+            "job/stale9999",
             10,
         );
 
@@ -3238,7 +3233,7 @@ mod tests {
             print_timeout: None,
             created_at: Utc::now(),
             worktree_path: wt.clone(),
-            branch: "agent-run/live12345".to_string(),
+            branch: "job/live12345".to_string(),
             base_ref: "HEAD".to_string(),
             conversation_id: None,
             retry_count: 0,

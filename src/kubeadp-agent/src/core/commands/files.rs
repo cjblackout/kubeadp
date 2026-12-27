@@ -556,7 +556,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: worktree.clone(),
-            branch: "agent-run/x".to_string(),
+            branch: "job/x".to_string(),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,

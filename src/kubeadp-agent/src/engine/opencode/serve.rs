@@ -2083,7 +2083,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: wt,
-            branch: "agent-run/compacttest".to_string(),
+            branch: "job/compacttest".to_string(),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,

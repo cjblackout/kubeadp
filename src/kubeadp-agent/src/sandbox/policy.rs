@@ -352,6 +352,9 @@ impl SandboxPolicy {
             policy.ro.extend(ro);
         }
         policy.ro.extend(readable);
+        for dir in crate::core::workspace_layout::run_dirs(&config.workspace_root) {
+            policy = policy.with_hidden_path(Some(&dir));
+        }
         policy
             .with_hidden_path(Some(&config.workspace_root.join(&config.jobs_dir_name)))
             .with_hidden_path(Some(
@@ -757,7 +760,8 @@ impl SandboxPolicy {
     ///
     /// If an existing hide entry matches either `<workspace_root>/<jobs_dir_name>`
     /// or the default `<default_workspace_root()>/<default_jobs_dir_name()>`, it is replaced.
-    /// Otherwise, the new path is appended.
+    /// Otherwise, the new path is appended. The folders of the jobs and sessions
+    /// of every project are hidden as well; the run's own worktree is granted.
     pub fn with_workspace_root(
         mut self,
         workspace_root: &Path,
@@ -780,6 +784,11 @@ impl SandboxPolicy {
         }
         if !replaced && !self.hide.iter().any(|h| h == &target) {
             self.hide.push(target);
+        }
+        for dir in crate::core::workspace_layout::run_dirs(workspace_root) {
+            if !self.hide.contains(&dir) {
+                self.hide.push(dir);
+            }
         }
         self
     }

@@ -1,4 +1,4 @@
-use anyhow::{bail, Result};
+use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, Row};
 use std::collections::{HashMap, HashSet};
@@ -731,47 +731,30 @@ pub fn restore_conversation_id(
     db.jobs().restore_conversation_id(job_id, conversation_id)
 }
 
-/// Generates a short, unique, filesystem-safe job id (8-char lowercase hex).
-pub fn generate_job_id() -> String {
-    let rand_bytes: [u8; 4] = rand::random();
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}",
-        rand_bytes[0], rand_bytes[1], rand_bytes[2], rand_bytes[3]
-    )
+/// The branches of jobs, `job/<id>`. A job of an earlier release keeps the
+/// branch of its record, so the branch is read from there and never built anew.
+pub const JOB_BRANCH_PREFIX: &str = "job/";
+
+/// The branch of a new job.
+pub fn job_branch(job_id: &str) -> String {
+    format!("{JOB_BRANCH_PREFIX}{job_id}")
 }
 
-/// Returns whether a job with this exact `job_id` already exists in the
-/// state database. 4-byte random ids have a real birthday-collision
-/// probability at any non-trivial job count, and `JobMetadata::save` is an
-/// upsert, so a colliding id must be detected BEFORE the first write, not
-/// silently absorbed into another job's row.
-pub fn job_id_exists(state_root: &Path, job_id: &str) -> Result<bool> {
-    let db = crate::state::StateDb::open(state_root)?;
-    db.jobs().exists(job_id)
+/// A new id for a job or a session: 12 lowercase hexadecimal characters (48
+/// random bits). It names the folder and the branch of the run. The record of a
+/// run has it as its key, so a duplicate would be refused, never overwritten.
+pub fn generate_run_id() -> String {
+    let bytes: [u8; 6] = rand::random();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Generates a job id that is guaranteed (at call time) not to exist in the
-/// state database: loops [`generate_job_id`] until a free id is found.
-///
-/// Pair this with `JobMetadata::insert_new` for first-time creation of a job
-/// row: the loop removes the practical collision risk and `insert_new` turns
-/// the theoretical remaining race (two concurrent `start`s generating the
-/// same id between check and insert) into a hard error instead of a
-/// silent overwrite of the other job's row.
-pub fn generate_unique_job_id(state_root: &Path) -> Result<String> {
-    // 2^32 possible ids: a few hundred tries make a collision astronomically
-    // unlikely in an already-crowded store; bail out well before that.
-    for _ in 0..1024 {
-        let id = generate_job_id();
-        if !job_id_exists(state_root, &id)? {
-            return Ok(id);
-        }
-    }
-    bail!(
-        "Could not generate a collision-free job id in {} attempts in {}",
-        1024,
-        state_db_path(state_root).display()
-    )
+/// Whether `name` has the shape of a run id: 12 lowercase hexadecimal
+/// characters, or the 8 of earlier releases.
+pub fn looks_like_run_id(name: &str) -> bool {
+    matches!(name.len(), 8 | 12)
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Checks whether an OS process ID is currently alive on Linux via `/proc/<pid>`.
@@ -2749,27 +2732,23 @@ mod tests {
     }
 
     #[test]
-    fn test_job_id_uniqueness_and_format() {
-        let count = 100; // 32-bit ids: 1000 draws collide in ~1 of 8000 runs (birthday); production retries via job_id_exists
-        let mut ids = HashSet::with_capacity(count);
-
-        for _ in 0..count {
-            let id = generate_job_id();
-            assert_eq!(id.len(), 8, "Job ID must be exactly 8 characters long");
-            assert!(
-                id.chars()
-                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
-                "Job ID must be lowercase hex characters: {}",
-                id
-            );
-            ids.insert(id);
+    fn run_ids_have_twelve_hex_characters_and_differ() {
+        let ids: HashSet<String> = (0..1000).map(|_| generate_run_id()).collect();
+        assert_eq!(ids.len(), 1000);
+        for id in &ids {
+            assert!(id.len() == 12 && looks_like_run_id(id), "{id}");
         }
-
-        assert_eq!(
-            ids.len(),
-            count,
-            "All generated job IDs must be unique (no collisions)"
-        );
+        assert!(looks_like_run_id("ece71e51"), "an id of an earlier release");
+        for name in [
+            "ece71e5",
+            "ece71e51a",
+            "ECE71E51",
+            "homelab1",
+            "ece71e51a04g",
+        ] {
+            assert!(!looks_like_run_id(name), "{name}");
+        }
+        assert_eq!(job_branch("ece71e51a04b"), "job/ece71e51a04b");
     }
 
     #[test]
@@ -3458,7 +3437,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             print_timeout: Some("2h".to_string()),
             created_at: Utc::now(),
             worktree_path: PathBuf::from("/workspace/wt"),
-            branch: "agent-run/roundtrip".to_string(),
+            branch: "job/roundtrip".to_string(),
             base_ref: "main".to_string(),
             conversation_id: Some("conv-123".to_string()),
             retry_count: 3,
@@ -3812,7 +3791,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             print_timeout: None,
             created_at: Utc::now(),
             worktree_path: PathBuf::from("/workspace/wt"),
-            branch: format!("agent-run/{}", job_id),
+            branch: format!("job/{}", job_id),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,
@@ -3976,7 +3955,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             git_in(&wt, &["add", "a.txt"]).ok_or(())?;
             git_in(&wt, &["commit", "-q", "-m", "base"]).ok_or(())?;
             let base = sha(&git_in(&wt, &["rev-parse", "HEAD"]).ok_or(())?);
-            git_in(&wt, &["checkout", "-q", "-b", "agent-run/test"]).ok_or(())?;
+            git_in(&wt, &["checkout", "-q", "-b", "job/test"]).ok_or(())?;
             fs::write(wt.join("b.txt"), "b").map_err(|_| ())?;
             git_in(&wt, &["add", "b.txt"]).ok_or(())?;
             git_in(&wt, &["commit", "-q", "-m", "work1"]).ok_or(())?;
@@ -4187,7 +4166,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             print_timeout: None,
             created_at: Utc::now(),
             worktree_path: PathBuf::from("/tmp/dummy"),
-            branch: "agent-run/testkilled".to_string(),
+            branch: "job/testkilled".to_string(),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,
@@ -4440,24 +4419,6 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             untouched.project, "p",
             "existing row must not be overwritten"
         );
-    }
-
-    #[test]
-    fn test_job_id_exists_and_generate_unique_job_id() {
-        let temp_dir = tempfile::tempdir().unwrap();
-        assert!(!job_id_exists(temp_dir.path(), "aaaabbbb").unwrap());
-        make_test_metadata("aaaabbbb", "p", 0)
-            .insert_new(temp_dir.path(), None)
-            .unwrap();
-        assert!(job_id_exists(temp_dir.path(), "aaaabbbb").unwrap());
-        assert!(!job_id_exists(temp_dir.path(), "ffffffff").unwrap());
-
-        // The collision-checking generator never hands out a taken id.
-        let id = generate_unique_job_id(temp_dir.path()).unwrap();
-        assert_eq!(id.len(), 8);
-        assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(id, "aaaabbbb");
-        assert!(!job_id_exists(temp_dir.path(), &id).unwrap());
     }
 
     #[test]

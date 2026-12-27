@@ -27,7 +27,7 @@ use crate::core::args::ProjectsArgs;
 use crate::core::config::Config;
 use crate::core::job::{compute_status, list_jobs, JobStatus};
 use crate::core::output::CommandOutput;
-use crate::core::workspace_layout::{project_source, projects_dir, should_list_project};
+use crate::core::workspace_layout::{is_valid_key, project_checkout, project_source, repositories};
 
 /// Hard cap for one `git` lookup. The commands issue only local operations
 /// (`rev-parse`, `log -1`), so a few seconds is a wide margin over any
@@ -192,14 +192,13 @@ pub struct ProjectBranches {
     pub default: String,
 }
 
-/// Lists the local and origin remote branches of a project checkout under
-/// `<workspace>/projects/<name>` (or `None` when the project name is invalid
-/// or no git repository exists at that path).
+/// Lists the local and origin remote branches of the repository `name` (its
+/// key), or `None` when the name is invalid or no git repository exists there.
 pub fn branches_for_project(config: &Config, name: &str) -> Option<ProjectBranches> {
-    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+    if !is_valid_key(name) {
         return None;
     }
-    let dir = projects_dir(&config.workspace_root).join(name);
+    let dir = project_checkout(&config.workspace_root, name);
     if !dir.is_dir() || !dir.join(".git").exists() {
         return None;
     }
@@ -252,44 +251,32 @@ pub fn branches_for_project(config: &Config, name: &str) -> Option<ProjectBranch
 
 pub fn run(config: &Config, _args: &ProjectsArgs) -> Result<CommandOutput> {
     let counters = job_counters(config)?;
-    let projects = projects_dir(&config.workspace_root);
-
-    // Direct entries of the workspace `projects` directory only: a project is
-    // a directory containing `.git` (symlinks are followed), and
-    // `should_list_project` skips dot-names and the projects directory itself
-    // (a pre-existing `projects/workspace` is listed like any other project).
-    // Stray git directories that sit directly in the workspace root are not
-    // projects.
     let mut rows: Vec<ProjectRow> = Vec::new();
-    if let Ok(entries) = fs::read_dir(&projects) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let dir = entry.path();
-            if !should_list_project(&name, &dir) {
-                continue;
-            }
-            let (head, head_date, head_subject) = head_info(&dir);
-            let (jobs_running, jobs_total) = counters.get(&name).copied().unwrap_or((0, 0));
-            rows.push(ProjectRow {
-                path: dir.display().to_string(),
-                source: project_source(&dir),
-                name,
-                branch: branch_name(&dir),
-                head,
-                head_date,
-                head_subject,
-                shallow: is_shallow(&dir),
-                checked_out_at: checked_out_at(&dir),
-                jobs_running,
-                jobs_total,
-            });
-        }
+    for (name, dir) in repositories(&config.workspace_root) {
+        let (head, head_date, head_subject) = head_info(&dir);
+        let (jobs_running, jobs_total) = counters.get(&name).copied().unwrap_or((0, 0));
+        rows.push(ProjectRow {
+            path: dir.display().to_string(),
+            source: project_source(&dir),
+            name,
+            branch: branch_name(&dir),
+            head,
+            head_date,
+            head_subject,
+            shallow: is_shallow(&dir),
+            checked_out_at: checked_out_at(&dir),
+            jobs_running,
+            jobs_total,
+        });
     }
     rows.sort_by(|a, b| a.name.cmp(&b.name));
 
     let mut output = CommandOutput::new(json!({ "projects": [] }));
     if rows.is_empty() {
-        output.push_out(format!("No projects found under {}", projects.display()));
+        output.push_out(format!(
+            "No repositories found under {}",
+            config.workspace_root.display()
+        ));
         return Ok(output);
     }
 
@@ -611,8 +598,8 @@ mod tests {
         assert_eq!(
             out.stdout_lines,
             [format!(
-                "No projects found under {}",
-                workspace.join("projects").display()
+                "No repositories found under {}",
+                workspace.display()
             )],
             "exactly one notice line for an empty workspace"
         );
@@ -628,7 +615,7 @@ mod tests {
 
         let out = run(&config, &ProjectsArgs {}).unwrap();
         assert!(
-            out.stdout_lines[0].starts_with("No projects found under"),
+            out.stdout_lines[0].starts_with("No repositories found under"),
             "unreadable workspace is an empty list, not an error, got: {:?}",
             out.stdout_lines
         );

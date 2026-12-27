@@ -1233,7 +1233,7 @@ mod tests {
             print_timeout: None,
             created_at,
             worktree_path: PathBuf::from(format!("/fake/worktree/{}", job_id)),
-            branch: format!("agent-run/{}", job_id),
+            branch: format!("job/{}", job_id),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,
@@ -1491,17 +1491,12 @@ mod tests {
         std::fs::write(repo_dir.join("file.txt"), "hello").unwrap();
         run_cmd(&["add", "file.txt"]);
         run_cmd(&["commit", "-m", "initial commit"]);
-        crate::core::git::create_worktree(
-            &repo_dir,
-            &ws_dir.join("ext_wt"),
-            "agent-run/extjob",
-            "main",
-        )
-        .unwrap();
+        crate::core::git::create_worktree(&repo_dir, &ws_dir.join("ext_wt"), "job/extjob", "main")
+            .unwrap();
 
         let job = JobMetadata {
             worktree_path: ws_dir.join("ext_wt"),
-            branch: "agent-run/extjob".to_string(),
+            branch: "job/extjob".to_string(),
             external_worktree: true,
             ..make_test_job("extjob", "myrepo", Utc::now(), JobStatus::Done)
         };
@@ -1517,7 +1512,7 @@ mod tests {
         assert!(JobMetadata::load(&state_dir, "extjob").is_err());
         let branch = std::process::Command::new("git")
             .current_dir(&repo_dir)
-            .args(["branch", "--list", "agent-run/extjob"])
+            .args(["branch", "--list", "job/extjob"])
             .output()
             .unwrap();
         assert!(
@@ -1563,7 +1558,7 @@ mod tests {
         run_cmd(&["add", "file.txt", ".gitignore"]);
         run_cmd(&["commit", "-m", "initial commit"]);
         let wt = ws_dir.join("kept_wt");
-        crate::core::git::create_worktree(&repo_dir, &wt, "agent-run/keptjob", "main").unwrap();
+        crate::core::git::create_worktree(&repo_dir, &wt, "job/keptjob", "main").unwrap();
 
         // An ignored file the agent produced in the worktree. It is invisible
         // to `git status --porcelain` (matched by the committed .gitignore), so
@@ -1582,7 +1577,7 @@ mod tests {
 
         let job = JobMetadata {
             worktree_path: wt.clone(),
-            branch: "agent-run/keptjob".to_string(),
+            branch: "job/keptjob".to_string(),
             ..make_test_job("keptjob", "myrepo", Utc::now(), JobStatus::Done)
         };
         job.save(&state_dir).unwrap();
@@ -1640,7 +1635,7 @@ mod tests {
             "the job's log must be retained while the worktree is kept"
         );
         assert!(
-            git_ref_list(&repo_dir, "agent-run/keptjob"),
+            git_ref_list(&repo_dir, "job/keptjob"),
             "the branch must remain while the worktree it checks out is kept"
         );
     }
@@ -1691,7 +1686,7 @@ mod tests {
         // bookkeeping only, safe to sweep.
         run_cmd(&["commit", "-q", "--allow-empty", "-m", "initial commit"]);
         let wt = ws_dir.join("shell_wt");
-        crate::core::git::create_worktree(&repo_dir, &wt, "agent-run/shelljob", "main").unwrap();
+        crate::core::git::create_worktree(&repo_dir, &wt, "job/shelljob", "main").unwrap();
         assert_eq!(
             fs::read_dir(&wt)
                 .unwrap()
@@ -1718,7 +1713,7 @@ mod tests {
 
         let job = JobMetadata {
             worktree_path: wt.clone(),
-            branch: "agent-run/shelljob".to_string(),
+            branch: "job/shelljob".to_string(),
             ..make_test_job("shelljob", "myrepo", Utc::now(), JobStatus::Done)
         };
         job.save(&state_dir).unwrap();
@@ -1910,7 +1905,7 @@ mod tests {
         run_cmd(&["add", "file.txt"]);
         run_cmd(&["commit", "-m", "initial commit"]);
         let wt = ws_dir.join("stale_wt");
-        crate::core::git::create_worktree(&repo_dir, &wt, "agent-run/stalejob", "main").unwrap();
+        crate::core::git::create_worktree(&repo_dir, &wt, "job/stalejob", "main").unwrap();
         // Remove the worktree directory out-of-band: git keeps the (now
         // stale) registration and refuses `git branch -D` until it is pruned.
         fs::remove_dir_all(&wt).unwrap();
@@ -1924,11 +1919,11 @@ mod tests {
             "fixture must leave a stale worktree registration"
         );
         // Sanity: without the prune, git refuses the branch delete.
-        delete_branch(&repo_dir, "agent-run/stalejob").unwrap_err();
+        delete_branch(&repo_dir, "job/stalejob").unwrap_err();
 
         let job = JobMetadata {
             worktree_path: wt,
-            branch: "agent-run/stalejob".to_string(),
+            branch: "job/stalejob".to_string(),
             ..make_test_job("stalejob", "myrepo", Utc::now(), JobStatus::Done)
         };
         job.save(&state_dir).unwrap();
@@ -1937,7 +1932,7 @@ mod tests {
 
         let branch = std::process::Command::new("git")
             .current_dir(&repo_dir)
-            .args(["branch", "--list", "agent-run/stalejob"])
+            .args(["branch", "--list", "job/stalejob"])
             .output()
             .unwrap();
         assert_eq!(
@@ -2319,13 +2314,8 @@ mod tests {
         let old_time = now - Duration::days(15);
         let mut job = make_test_job("dryrunjob", "proj1", old_time, JobStatus::Done);
         job.worktree_path = ws_dir.join("dryrun_wt");
-        crate::core::git::create_worktree(
-            &repo_dir,
-            &job.worktree_path,
-            "agent-run/dryrunjob",
-            "main",
-        )
-        .unwrap();
+        crate::core::git::create_worktree(&repo_dir, &job.worktree_path, "job/dryrunjob", "main")
+            .unwrap();
         job.save(&state_dir).unwrap();
         crate::core::git::test_support::write_job_policy_file_for_tests(
             &state_dir,
@@ -2431,12 +2421,11 @@ mod tests {
 
         // Job 1: Dirty worktree (uncommitted file)
         let wt_dirty = ws_dir.join("wt_dirty");
-        crate::core::git::create_worktree(&repo_dir, &wt_dirty, "agent-run/j-dirty", "main")
-            .unwrap();
+        crate::core::git::create_worktree(&repo_dir, &wt_dirty, "job/j-dirty", "main").unwrap();
         std::fs::write(wt_dirty.join("uncommitted.txt"), "dirty").unwrap();
         let job_dirty = JobMetadata {
             worktree_path: wt_dirty.clone(),
-            branch: "agent-run/j-dirty".to_string(),
+            branch: "job/j-dirty".to_string(),
             base_ref: "main".to_string(),
             ..make_test_job("j-dirty", "myrepo", old_time, JobStatus::Done)
         };
@@ -2450,7 +2439,7 @@ mod tests {
 
         // Job 2: Unpushed branch (clean worktree, but branch has unpushed commit)
         let wt_unpushed = ws_dir.join("wt_unpushed");
-        crate::core::git::create_worktree(&repo_dir, &wt_unpushed, "agent-run/j-unpushed", "main")
+        crate::core::git::create_worktree(&repo_dir, &wt_unpushed, "job/j-unpushed", "main")
             .unwrap();
         std::fs::write(wt_unpushed.join("committed.txt"), "committed").unwrap();
         run_cmd(&wt_unpushed, &["add", "committed.txt"]);
@@ -2465,7 +2454,7 @@ mod tests {
             .to_string();
         let job_unpushed = JobMetadata {
             worktree_path: wt_unpushed.clone(),
-            branch: "agent-run/j-unpushed".to_string(),
+            branch: "job/j-unpushed".to_string(),
             base_ref: "main".to_string(),
             ..make_test_job("j-unpushed", "myrepo", old_time, JobStatus::Done)
         };
@@ -2479,11 +2468,10 @@ mod tests {
 
         // Job 3: Completely clean job (should be pruned)
         let wt_clean = ws_dir.join("wt_clean");
-        crate::core::git::create_worktree(&repo_dir, &wt_clean, "agent-run/j-clean", "main")
-            .unwrap();
+        crate::core::git::create_worktree(&repo_dir, &wt_clean, "job/j-clean", "main").unwrap();
         let job_clean = JobMetadata {
             worktree_path: wt_clean.clone(),
-            branch: "agent-run/j-clean".to_string(),
+            branch: "job/j-clean".to_string(),
             base_ref: "main".to_string(),
             ..make_test_job("j-clean", "myrepo", old_time, JobStatus::Done)
         };

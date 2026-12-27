@@ -5584,7 +5584,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: tmp.path().join("wt"),
-            branch: "agent-run/cred-job".to_string(),
+            branch: "job/cred-job".to_string(),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,

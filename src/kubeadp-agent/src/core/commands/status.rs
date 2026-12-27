@@ -659,7 +659,7 @@ mod tests {
         std::fs::write(wt.join("base.txt"), "b").unwrap();
         git(&["add", "base.txt"], &wt);
         git(&["commit", "-q", "-m", "base"], &wt);
-        git(&["checkout", "-q", "-b", "agent-run/t"], &wt);
+        git(&["checkout", "-q", "-b", "job/t"], &wt);
         let tip = commit_in(&wt, "job.txt", "job work");
 
         let mut meta = JobMetadata::load(&config.state_root, "sts1").unwrap();
@@ -759,7 +759,7 @@ mod tests {
         std::fs::write(wt.join("base.txt"), "b").unwrap();
         git(&["add", "base.txt"], &wt);
         git(&["commit", "-q", "-m", "base"], &wt);
-        git(&["checkout", "-q", "-b", "agent-run/t"], &wt);
+        git(&["checkout", "-q", "-b", "job/t"], &wt);
 
         let mut meta = JobMetadata::load(&config.state_root, "sts2").unwrap();
         meta.worktree_path = wt.clone();

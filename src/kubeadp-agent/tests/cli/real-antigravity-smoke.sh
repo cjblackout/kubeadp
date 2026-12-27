@@ -214,7 +214,7 @@ start_model_job() {
   local out
   out=$(ar start "$PROJECT" "$prompt" "$@" 2>&1)
   START_RC=$?
-  START_ID=$(printf '%s\n' "$out" | sed -nE "s/^Job '([0-9a-f]{8})' started.*/\1/p" | head -n 1)
+  START_ID=$(printf '%s\n' "$out" | sed -nE "s/^Job '([0-9a-f]{12})' started.*/\1/p" | head -n 1)
   if [ -z "$START_ID" ]; then
     rec "$check_id" FAIL "start failed (rc=$START_RC): $(printf '%s\n' "$out" | head -n 3 | tr '\n' ' ')"
     exit 1
@@ -411,7 +411,7 @@ else
 fi
 
 # R6 no leftover jobs
-n=$(ar list 2>&1 | grep -c -E '^[0-9a-f]{8} ')
+n=$(ar list 2>&1 | grep -c -E '^[0-9a-f]{12} ')
 if [ "$n" -eq 0 ]; then
   rec R6 PASS "no leftover jobs"
 else

@@ -232,7 +232,7 @@ mod tests {
         git(&repo_dir, &["commit", "-m", "initial commit"]);
 
         let wt = ws_dir.join("wt_commit");
-        crate::core::git::create_worktree(&repo_dir, &wt, "agent-run/commitjob", "main").unwrap();
+        crate::core::git::create_worktree(&repo_dir, &wt, "job/commitjob", "main").unwrap();
         std::fs::write(wt.join("changed.txt"), "change").unwrap();
 
         let config = Config {
@@ -255,7 +255,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: wt.clone(),
-            branch: "agent-run/commitjob".to_string(),
+            branch: "job/commitjob".to_string(),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,
@@ -375,7 +375,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: wt.to_path_buf(),
-            branch: "agent-run/commitjob".to_string(),
+            branch: "job/commitjob".to_string(),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,
@@ -422,7 +422,7 @@ mod tests {
         git(&repo_dir, &["commit", "-m", "initial commit"]);
 
         let wt = ws_dir.join("wt_running");
-        crate::core::git::create_worktree(&repo_dir, &wt, "agent-run/commitjob", "main").unwrap();
+        crate::core::git::create_worktree(&repo_dir, &wt, "job/commitjob", "main").unwrap();
         std::fs::write(wt.join("changed.txt"), "change").unwrap();
 
         // A live PID (the test harness's own) makes the job Running.

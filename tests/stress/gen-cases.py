@@ -325,7 +325,7 @@ def _cel_patch(kind, path, message):
     if message == "roPaths entries must be absolute paths without ..":
         p = path
         return [setp(p, ["/gen-ok", "gen-rel/../x"])], message
-    if message == "session names must not look like a job id (8 hex characters)":
+    if message == "session names must not look like an ID (8 or 12 hexadecimal characters)":
         return [("__name__", "12345678")], message
     if message == "grants require sandbox=true":
         return [setp(f"{run}.sandbox", False), setp(f"{run}.grants", {})], message

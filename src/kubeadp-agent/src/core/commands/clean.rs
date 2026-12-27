@@ -427,7 +427,7 @@ mod tests {
                 "worktree",
                 "add",
                 "-b",
-                "agent-run/j1",
+                "job/j1",
                 &wt.to_string_lossy(),
                 "main",
             ],
@@ -444,7 +444,7 @@ mod tests {
             workspace_root: temp.path().join("ws"),
             ..Default::default()
         };
-        save_job(&config.state_root, "j1", &wt, "agent-run/j1");
+        save_job(&config.state_root, "j1", &wt, "job/j1");
 
         run(
             &config,
@@ -459,7 +459,7 @@ mod tests {
         // Without the prune, `git branch -D` fails on the stale registration
         // and `clean` leaks the branch; with it, the branch is gone.
         assert_eq!(
-            git(&repo_dir, &["branch", "--list", "agent-run/j1"]).trim(),
+            git(&repo_dir, &["branch", "--list", "job/j1"]).trim(),
             "",
             "branch must be deleted even though the worktree dir was removed out-of-band"
         );
@@ -531,7 +531,7 @@ mod tests {
                 "worktree",
                 "add",
                 "-b",
-                "agent-run/j-unpushed",
+                "job/j-unpushed",
                 &wt.to_string_lossy(),
                 "main",
             ],
@@ -548,12 +548,7 @@ mod tests {
             workspace_root: temp.path().join("ws"),
             ..Default::default()
         };
-        save_job(
-            &config.state_root,
-            "j-unpushed",
-            &wt,
-            "agent-run/j-unpushed",
-        );
+        save_job(&config.state_root, "j-unpushed", &wt, "job/j-unpushed");
         crate::core::git::test_support::write_job_policy_file_for_tests(
             &config.state_root,
             "j-unpushed",
@@ -581,7 +576,7 @@ mod tests {
         // Verify nothing was removed:
         assert!(wt.exists(), "worktree must still exist");
         assert!(
-            !git(&repo_dir, &["branch", "--list", "agent-run/j-unpushed"]).is_empty(),
+            !git(&repo_dir, &["branch", "--list", "job/j-unpushed"]).is_empty(),
             "branch must still exist"
         );
         assert!(
@@ -605,7 +600,7 @@ mod tests {
                 "worktree",
                 "add",
                 "-b",
-                "agent-run/j-force",
+                "job/j-force",
                 &wt.to_string_lossy(),
                 "main",
             ],
@@ -622,7 +617,7 @@ mod tests {
             workspace_root: temp.path().join("ws"),
             ..Default::default()
         };
-        save_job(&config.state_root, "j-force", &wt, "agent-run/j-force");
+        save_job(&config.state_root, "j-force", &wt, "job/j-force");
 
         let out = run(
             &config,
@@ -645,7 +640,7 @@ mod tests {
         // Verify removal proceeded:
         assert!(!wt.exists(), "worktree must be removed");
         assert_eq!(
-            git(&repo_dir, &["branch", "--list", "agent-run/j-force"]).trim(),
+            git(&repo_dir, &["branch", "--list", "job/j-force"]).trim(),
             "",
             "branch must be removed"
         );
@@ -674,7 +669,7 @@ mod tests {
                 "worktree",
                 "add",
                 "-b",
-                "agent-run/j-keep",
+                "job/j-keep",
                 &wt.to_string_lossy(),
                 "main",
             ],
@@ -690,7 +685,7 @@ mod tests {
             workspace_root: temp.path().join("ws"),
             ..Default::default()
         };
-        save_job(&config.state_root, "j-keep", &wt, "agent-run/j-keep");
+        save_job(&config.state_root, "j-keep", &wt, "job/j-keep");
 
         let err = run(
             &config,
@@ -726,7 +721,7 @@ mod tests {
             "git-ignored file must survive a failed worktree removal"
         );
         assert!(
-            !git(&repo_dir, &["branch", "--list", "agent-run/j-keep"]).is_empty(),
+            !git(&repo_dir, &["branch", "--list", "job/j-keep"]).is_empty(),
             "branch must remain while the worktree it checks out is kept"
         );
         assert!(
@@ -762,7 +757,7 @@ mod tests {
                 "worktree",
                 "add",
                 "-b",
-                "agent-run/j-shell",
+                "job/j-shell",
                 &wt.to_string_lossy(),
                 "main",
             ],
@@ -789,7 +784,7 @@ mod tests {
             workspace_root: temp.path().join("ws"),
             ..Default::default()
         };
-        save_job(&config.state_root, "j-shell", &wt, "agent-run/j-shell");
+        save_job(&config.state_root, "j-shell", &wt, "job/j-shell");
 
         let out = run(
             &config,
@@ -813,7 +808,7 @@ mod tests {
             "worktree left holding only the .git pointer must be swept"
         );
         assert_eq!(
-            git(&repo_dir, &["branch", "--list", "agent-run/j-shell"]).trim(),
+            git(&repo_dir, &["branch", "--list", "job/j-shell"]).trim(),
             "",
             "branch must be removed after the stale registration is pruned"
         );
