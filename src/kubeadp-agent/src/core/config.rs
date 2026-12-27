@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -1656,6 +1658,8 @@ impl Config {
 }
 
 /// Atomically writes content to a target file via a temporary file and rename.
+/// Only the owner can read the file: the configuration may hold the key of the
+/// memory service.
 pub fn atomic_write(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -1663,7 +1667,12 @@ pub fn atomic_write(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
     }
     let rand_suffix: u32 = rand::random();
     let tmp_path = path.with_extension(format!("tmp.{}.{}", std::process::id(), rand_suffix));
-    std::fs::write(&tmp_path, content.as_ref())
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp_path)
+        .and_then(|mut f| f.write_all(content.as_ref()))
         .with_context(|| format!("Failed to write temporary file at {}", tmp_path.display()))?;
     std::fs::rename(&tmp_path, path).with_context(|| {
         format!(
@@ -2234,6 +2243,10 @@ hindsight_profile = "file-profile"
         atomic_write(&target, b"first").unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "first");
         atomic_write(&target, b"second").unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(&target).unwrap().permissions(),
+        );
+        assert_eq!(mode & 0o777, 0o600);
         assert_eq!(fs::read_to_string(&target).unwrap(), "second");
     }
 

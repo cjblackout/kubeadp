@@ -219,6 +219,8 @@ impl StartGuard {
             cleanup_failed_start_worktree(&self.git_repo, &self.worktree_path, &self.branch_name);
         }
         discard_new_job_row(&self.config, &self.job_id);
+        crate::core::access_token::remove_job(&self.config.state_root, &self.job_id);
+        crate::core::run_creds::remove_job_creds_and_marks(&self.config.state_root, &self.job_id);
         crate::core::job::unregister_active_start(&self.job_id);
     }
 }

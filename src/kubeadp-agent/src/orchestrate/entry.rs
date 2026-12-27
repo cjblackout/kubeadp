@@ -441,7 +441,10 @@ struct SupervisorDynamicManager {
 }
 
 impl SupervisorDynamicManager {
-    fn stop_and_join(&self, name: &str, timeout: Duration) {
+    /// Stops the running session and waits for its end. A session that is still
+    /// running after `timeout` is an error: two of them would share one folder.
+    /// The caller tries again; the stop stays requested.
+    fn stop_and_join(&self, name: &str, timeout: Duration) -> Result<(), String> {
         if let Some(old) = self.controls.get(name) {
             old.stop_requested.store(true, Ordering::SeqCst);
             old.paused.store(true, Ordering::SeqCst);
@@ -455,12 +458,11 @@ impl SupervisorDynamicManager {
             if h.is_finished() {
                 let _ = h.join();
             } else {
-                log_event(
-                    name,
-                    "Timed out waiting for session thread to exit during dynamic update",
-                );
+                self.handles.lock().unwrap().insert(name.to_string(), h);
+                return Err(format!("session {name} is still stopping, try again"));
             }
         }
+        Ok(())
     }
 }
 
@@ -507,7 +509,7 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
         let timeout = Duration::from_secs_f64(
             (session_cfg.kill_wait_secs + session_cfg.kill_grace_secs + 2.0).max(5.0),
         );
-        self.stop_and_join(name, timeout);
+        self.stop_and_join(name, timeout)?;
 
         // The start of the session makes the folder of one with a repository.
         if session_cfg.repository.is_none() {
@@ -551,10 +553,11 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
             })
             .unwrap_or(Duration::from_secs(5));
         let session = self.controls.get(name).map(|c| c.config.clone());
-        self.stop_and_join(name, timeout);
+        self.stop_and_join(name, timeout)?;
         self.controls.remove(name);
         self.state.lock().unwrap().sessions.remove(name);
         if let Some(session) = session {
+            crate::orchestrate::session::remove_policy_files(&self.state_root, &session);
             let removed = crate::core::config::Config::load()
                 .and_then(|config| crate::orchestrate::session_repo::remove(&config, &session));
             if let Err(e) = removed {
@@ -1240,6 +1243,30 @@ mod tests {
     use super::*;
     use crate::core::reaper::lock_proc_child_tests;
     use crate::orchestrate::state::{evaluate_status_at, now_epoch_millis};
+
+    #[test]
+    fn a_session_that_does_not_end_in_time_is_not_started_twice() {
+        let manager = SupervisorDynamicManager {
+            config: SupervisorConfig::default(),
+            state_root: PathBuf::from("/nonexistent"),
+            state: Arc::new(Mutex::new(SupervisorState::new(1))),
+            shutdown_flag: Arc::new(AtomicBool::new(false)),
+            controls: SessionControlRegistry::new(),
+            session_logs: Arc::new(SessionLogs::new(1024)),
+            handles: Arc::new(Mutex::new(HashMap::new())),
+        };
+        let (end, wait) = std::sync::mpsc::channel::<()>();
+        let old = thread::spawn(move || {
+            let _ = wait.recv();
+        });
+        manager.handles.lock().unwrap().insert("s".to_string(), old);
+        let short = Duration::from_millis(50);
+        assert!(manager.stop_and_join("s", short).is_err());
+        assert!(manager.handles.lock().unwrap().contains_key("s"));
+        end.send(()).unwrap();
+        assert!(manager.stop_and_join("s", Duration::from_secs(10)).is_ok());
+        assert!(manager.handles.lock().unwrap().is_empty());
+    }
 
     /// The dead-supervisor check must not depend on the child being reaped:
     /// a live child is alive, a SIGKILLed-but-unreaped child (zombie, which

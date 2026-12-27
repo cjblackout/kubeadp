@@ -65,6 +65,21 @@ pub fn ensure_session_workdir(workdir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The sandbox policy file the launch of a session reads.
+fn launch_policy_path(session_id: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("session-policy-{session_id}.json"))
+}
+
+/// Removes the sandbox policy files of a deleted session.
+pub(crate) fn remove_policy_files(state_root: &Path, session: &SessionConfig) {
+    for path in [
+        launch_policy_path(&session.session_id),
+        crate::core::git::session_policy_path(state_root, &session.workdir),
+    ] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 pub fn run_session_loop(
     control: Arc<crate::orchestrate::session_control::SessionControl>,
     supervisor_config: SupervisorConfig,
@@ -1132,7 +1147,16 @@ fn run_session_iteration(
     set_health(&health_reason);
 
     if !ready {
-        return !shutdown.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst);
+        // The program is missing: look again after the poll interval, not at once.
+        let wait = Duration::from_secs_f64(session.readiness_poll_secs.max(1.0));
+        let since = Instant::now();
+        while since.elapsed() < wait {
+            if shutdown.load(Ordering::SeqCst) || paused.load(Ordering::SeqCst) {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        return true;
     }
 
     // 2b. Materialise the instruction-file hierarchy (stream 6, design 6.1/6.2/6.3)
@@ -1917,8 +1941,7 @@ fn run_session_iteration(
         // named by `KUBEADP_A2A_INBOX_DIR` and authenticated by the per-run
         // token set below.
         // (No sandbox grant: the inbox is host-side only.)
-        let policy_path =
-            std::env::temp_dir().join(format!("session-policy-{}.json", session.session_id));
+        let policy_path = launch_policy_path(&session.session_id);
         if let Err(e) = crate::sandbox::SandboxPolicy::write_policy_file(&policy, &policy_path) {
             // A session whose policy file cannot be written must not start
             // unsandboxed: fail the launch with a clear reason like every other
