@@ -2084,17 +2084,27 @@ mod tests {
             rows.iter().any(|r| r.outcome == outcome::DROPPED),
             "an overflow must record a dropped audit row"
         );
+        // Audit rows are metadata-only: `AuditRow` has no text field.
+    }
 
-        // An enqueue that finds a message past its lifetime records it too.
+    #[test]
+    fn an_enqueue_audits_the_expired_messages_it_removes() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("state-root");
+        let dir = inbox_dir_for(&root, "run-expire-enqueue");
+        std::fs::create_dir_all(&dir).unwrap();
+        let inbox = Inbox::new(dir).with_audit_enabled(true);
         let mut old = msg("old", "late");
         old.queued_at = 1;
         inbox.enqueue(old).unwrap();
         inbox.enqueue(msg("next", "text")).unwrap();
-        let rows = audit.rows_for_run("run-expire-drop");
-        assert!(rows
-            .iter()
-            .any(|r| r.message_id == "old" && r.outcome == outcome::EXPIRED));
-        // Audit rows are metadata-only: `AuditRow` has no text field.
+        let expired: Vec<String> = AuditStore::new(root)
+            .rows_for_run("run-expire-enqueue")
+            .into_iter()
+            .filter(|r| r.outcome == outcome::EXPIRED)
+            .map(|r| r.message_id)
+            .collect();
+        assert_eq!(expired, vec!["old".to_string()]);
     }
 
     #[test]
