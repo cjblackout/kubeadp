@@ -10,6 +10,7 @@ import Dialog from './Dialog';
 import FormField from './FormField';
 import Select from './Select';
 import { monoInputClass } from '../lib/formStyles';
+import { addressError } from '../utils/address';
 
 interface SessionShareDialogProps {
   namespace: string;
@@ -129,7 +130,8 @@ function OpenShareDialog({ namespace, sessionName, onClose }: SessionShareDialog
         title="Share Session"
         description={
           <>
-            Anyone with the link can view the terminal of <span className="font-mono">{sessionName}</span>without authentication.
+            Anyone with the link can view the terminal of <span className="font-mono">{sessionName}</span>{' '}
+            without authentication.
           </>
         }
         submitLabel={enabled ? 'Save Settings' : 'Create Link'}
@@ -201,7 +203,7 @@ function OpenShareDialog({ namespace, sessionName, onClose }: SessionShareDialog
           </FormField>
         </div>
         <FormField id="session-share-ips" label="Allowed Addresses" hint="IP addresses or CIDR ranges. Default: any address.">
-          <ListEditor id="session-share-ips" values={allowedIPs} onChange={setAllowedIPs} placeholder="10.0.0.0/8" addLabel="Add Address" mono />
+          <ListEditor id="session-share-ips" values={allowedIPs} onChange={setAllowedIPs} placeholder="10.0.0.0/8" addLabel="Add Address" mono validate={addressError} />
         </FormField>
       </Dialog>
 

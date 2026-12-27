@@ -131,7 +131,7 @@ func (h *JobHandler) listJobs(w http.ResponseWriter, r *http.Request, namespace 
 		if filterOpts.Phase != "" && !MatchesPhaseFilter(string(job.Status.Phase), filterOpts.Phase) {
 			continue
 		}
-		if filterOpts.State != "" && !MatchesPhaseFilter(jobState(&job), filterOpts.State) {
+		if filterOpts.State != "" && !matchesStateFilter(&job, filterOpts.State) {
 			continue
 		}
 		filteredItems = append(filteredItems, job)

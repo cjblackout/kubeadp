@@ -254,7 +254,7 @@ function DashboardPage() {
             <p className="text-[11px] font-display font-medium text-stone-400">Success Rate</p>
             <div className="mt-2 flex items-end gap-2">
               <span className="text-2xl font-display font-bold text-stone-900">
-                {aggregateStats.finishedJobs > 0 ? `${aggregateStats.successRate}%` : '-'}
+                {aggregateStats.finishedJobs > 0 ? `${aggregateStats.successRate}%` : '—'}
               </span>
               {aggregateStats.finishedJobs > 0 && (
                 <span className="text-xs text-stone-400 mb-0.5">{aggregateStats.finishedJobs} finished</span>

@@ -115,7 +115,7 @@ function SessionConfigView({ session, spec, configHash, conditions, hindsightBan
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
             <dt className="text-[11px] text-stone-400">Agent</dt>
-            <SpecValue value={spec?.agentRef ?? '-'} />
+            <SpecValue value={spec?.agentRef ?? '—'} />
           </div>
           <SpecRow label="Name" value={session.name} />
           <SpecRow label="Agent" value={session.agentName} />
@@ -256,6 +256,7 @@ export default function SessionDrawer({
   const [creating, setCreating] = useState(false);
   const [messageText, setMessageText] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<AgentSession | null>(null);
+  const [interruptTarget, setInterruptTarget] = useState<{ session: AgentSession; action: 'stop' | 'restart' } | null>(null);
   const [shareTarget, setShareTarget] = useState<AgentSession | null>(null);
 
   const { data: sessionsData, isLoading, error } = useListAll<AgentSession>(
@@ -425,7 +426,7 @@ export default function SessionDrawer({
                     {s.phase === 'Running' ? (
                       <ActionIconButton
                         label={`Stop session ${s.name}`}
-                        onClick={() => stopMutation.mutate(s.name)}
+                        onClick={() => setInterruptTarget({ session: s, action: 'stop' })}
                         disabled={stopMutation.isPending}
                       >
                         <StopIcon />
@@ -447,7 +448,7 @@ export default function SessionDrawer({
                     </ActionIconButton>
                     <ActionIconButton
                       label={`Restart session ${s.name}`}
-                      onClick={() => restartMutation.mutate(s.name)}
+                      onClick={() => setInterruptTarget({ session: s, action: 'restart' })}
                       disabled={restartMutation.isPending}
                     >
                       <RestartIcon />
@@ -558,13 +559,33 @@ export default function SessionDrawer({
       />
 
       <ConfirmDialog
+        open={!!interruptTarget}
+        title={interruptTarget?.action === 'restart' ? 'Restart Session' : 'Stop Session'}
+        message={
+          <>
+            Are you sure you want to {interruptTarget?.action} session{' '}
+            <DisplayName name={interruptTarget?.session.name ?? ''} displayName={interruptTarget?.session.displayName} />
+            ? The current turn is interrupted. The conversation and the files are retained.
+          </>
+        }
+        confirmLabel={interruptTarget?.action === 'restart' ? 'Restart' : 'Stop'}
+        variant="warning"
+        onConfirm={() => {
+          if (!interruptTarget) return;
+          (interruptTarget.action === 'restart' ? restartMutation : stopMutation).mutate(interruptTarget.session.name);
+          setInterruptTarget(null);
+        }}
+        onCancel={() => setInterruptTarget(null)}
+      />
+
+      <ConfirmDialog
         open={!!deleteTarget}
         title="Delete Session"
         message={
           <>
             Are you sure you want to delete session{' '}
             <DisplayName name={deleteTarget?.name ?? ''} displayName={deleteTarget?.displayName} />
-            ? The folder of the session is deleted; commits that were not pushed are lost.
+            ? The repository of the session is deleted. Commits that were not pushed are lost.
           </>
         }
         confirmLabel="Delete"

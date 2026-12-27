@@ -254,3 +254,31 @@ func TestJobState(t *testing.T) {
 		t.Errorf("jobState of a new job = %q, want empty", got)
 	}
 }
+
+func TestMatchesStateFilter(t *testing.T) {
+	tests := []struct {
+		phase  kubeadpv1alpha1.JobPhase
+		status string
+		filter string
+		want   bool
+	}{
+		{kubeadpv1alpha1.JobPhaseFailed, "lost", "Lost", true},
+		{kubeadpv1alpha1.JobPhaseFailed, "lost", "Failed", true},
+		{kubeadpv1alpha1.JobPhaseCompleted, "failed", "Lost", false},
+		{kubeadpv1alpha1.JobPhaseRunning, "paused", "Paused,Queued", true},
+		{kubeadpv1alpha1.JobPhaseRunning, "paused", "Running", true},
+		{kubeadpv1alpha1.JobPhaseRunning, "running", "Paused", false},
+		{kubeadpv1alpha1.JobPhaseRunning, "failed", "Failed", false},
+	}
+	for _, tt := range tests {
+		job := &kubeadpv1alpha1.Job{}
+		job.Status.Phase = tt.phase
+		job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{Status: tt.status}
+		if got := matchesStateFilter(job, tt.filter); got != tt.want {
+			t.Errorf("matchesStateFilter(%s, %s, %s) = %v, want %v", tt.phase, tt.status, tt.filter, got, tt.want)
+		}
+	}
+	if matchesStateFilter(&kubeadpv1alpha1.Job{}, "Lost") {
+		t.Error("a new job matches Lost")
+	}
+}

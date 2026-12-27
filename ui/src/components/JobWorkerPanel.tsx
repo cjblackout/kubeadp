@@ -4,7 +4,7 @@ import { EngineLabel } from './EngineLabel';
 import { formatDateTime } from '../utils/time';
 
 function fmt(t?: string) {
-  if (!t) return '-';
+  if (!t) return '—';
   const d = new Date(t);
   return isNaN(d.getTime()) ? t : formatDateTime(d);
 }
@@ -15,16 +15,16 @@ export function JobWorkerPanel({ job }: { job: Job }) {
   if (!w || !job.jobId) return null;
   const rows: [string, React.ReactNode][] = [
     ['Job ID', <span className="font-mono">{job.jobId}</span>],
-    ['Status', w.status ? runStatusLabel(w.status) : '-'],
-    ['Engine', w.engine ? <EngineLabel engine={w.engine} /> : '-'],
-    ['Model', w.model || '-'],
+    ['Status', w.status ? runStatusLabel(w.status) : '—'],
+    ['Engine', w.engine ? <EngineLabel engine={w.engine} /> : '—'],
+    ['Model', w.model || '—'],
     ['Started', fmt(w.startedAt)],
     ['Finished', fmt(w.finishedAt)],
-    ['Elapsed', w.elapsedSeconds ? `${Math.round(w.elapsedSeconds)}s` : '-'],
-    ['Branch', w.branch ? <span className="font-mono">{w.branch}</span> : '-'],
-    ['Commit', w.commit ? <span className="font-mono">{w.commit.slice(0, 12)}</span> : '-'],
-    ['Worktree', w.worktree ? <span className="font-mono">{w.worktree}</span> : '-'],
-    ['Conversation', w.conversationId ? <span className="font-mono">{w.conversationId}</span> : '-'],
+    ['Elapsed', w.elapsedSeconds ? `${Math.round(w.elapsedSeconds)}s` : '—'],
+    ['Branch', w.branch ? <span className="font-mono">{w.branch}</span> : '—'],
+    ['Commit', w.commit ? <span className="font-mono">{w.commit.slice(0, 12)}</span> : '—'],
+    ['Worktree', w.worktree ? <span className="font-mono">{w.worktree}</span> : '—'],
+    ['Conversation', w.conversationId ? <span className="font-mono">{w.conversationId}</span> : '—'],
   ];
   if (w.usage) {
     rows.push(['Tokens', `${w.usage.input ?? 0} in / ${w.usage.output ?? 0} out`]);

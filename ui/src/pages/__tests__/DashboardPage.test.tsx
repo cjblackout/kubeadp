@@ -68,7 +68,7 @@ describe('DashboardPage', () => {
       const totalCard = screen.getByText('Total').closest('div')!;
       const value = totalCard.querySelector('p:last-child');
       expect(value).not.toBeNull();
-      expect(value!.textContent).not.toBe('-');
+      expect(value!.textContent).not.toBe('—');
     });
   });
 
@@ -327,7 +327,7 @@ describe('DashboardPage', () => {
     const successCard = card.closest<HTMLElement>('div.bg-white')!;
 
     // No finished jobs → dash headline, no "N finished" subtext.
-    expect(within(successCard).getByText('-')).toBeInTheDocument();
+    expect(within(successCard).getByText('—')).toBeInTheDocument();
     expect(within(successCard).queryByText(/finished/)).not.toBeInTheDocument();
 
     // Bar renders with zero-width segments and a zero legend.
@@ -354,7 +354,7 @@ describe('DashboardPage', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     // Stat cards show '-' when loading
-    const dashes = screen.getAllByText('-');
+    const dashes = screen.getAllByText('—');
     expect(dashes.length).toBe(5); // 5 stat cards
   });
 });

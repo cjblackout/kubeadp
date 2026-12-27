@@ -33,10 +33,10 @@ export interface AgentJobsTableProps {
 function formatDuration(status: string, startedAt?: string, completedAt?: string, fallback?: string): string {
   if (fallback) return fallback;
   // Only a running job has a duration without an end.
-  if (!startedAt || (!completedAt && status.toLowerCase() !== 'running')) return '-';
+  if (!startedAt || (!completedAt && status.toLowerCase() !== 'running')) return '—';
   const startMs = new Date(startedAt).getTime();
   const endMs = completedAt ? new Date(completedAt).getTime() : Date.now();
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return '-';
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return '—';
   return formatSeconds((endMs - startMs) / 1000);
 }
 
@@ -82,7 +82,7 @@ export default function AgentJobsTable({
       key: 'id',
       label: 'Local Job ID',
       mobileLabel: 'Local Job ID',
-      render: (row) => <span className="font-mono text-xs text-stone-800">{row.localJobId || '-'}</span>,
+      render: (row) => <span className="font-mono text-xs text-stone-800">{row.localJobId || '—'}</span>,
     },
     ...(showAgentColumn
       ? [
@@ -99,7 +99,7 @@ export default function AgentJobsTable({
                   {row.agentName}
                 </Link>
               ) : (
-                '-'
+                '—'
               ),
           },
         ]
@@ -109,13 +109,13 @@ export default function AgentJobsTable({
       key: 'engine',
       label: 'Model / Engine',
       mobileRole: 'hidden',
-      render: (row) => <span className="font-mono text-xs text-stone-600">{row.engine ? <EngineLabel engine={row.engine} /> : '-'}</span>,
+      render: (row) => <span className="font-mono text-xs text-stone-600">{row.engine ? <EngineLabel engine={row.engine} /> : '—'}</span>,
     },
     {
       key: 'started',
       label: 'Started',
       mobileLabel: 'Started',
-      render: (row) => <span className="font-mono text-xs text-stone-500">{row.startedAt ? formatDateTime(row.startedAt) : '-'}</span>,
+      render: (row) => <span className="font-mono text-xs text-stone-500">{row.startedAt ? formatDateTime(row.startedAt) : '—'}</span>,
     },
     {
       key: 'duration',

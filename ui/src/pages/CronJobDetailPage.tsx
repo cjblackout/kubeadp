@@ -53,7 +53,7 @@ const HISTORY_COLUMNS: ResourceColumn<Job>[] = [
     key: 'duration',
     label: 'Duration',
     mobileLabel: 'Duration',
-    render: (job) => <span className="font-mono text-xs text-stone-400">{job.duration || '-'}</span>,
+    render: (job) => <span className="font-mono text-xs text-stone-400">{job.duration || '—'}</span>,
   },
   {
     key: 'created',
@@ -382,13 +382,13 @@ function CronJobDetailPage() {
                 <div>
                   <dt className="text-xs text-stone-400">Last Scheduled</dt>
                   <dd className="mt-1 text-sm text-stone-800">
-                    {cronJob.lastScheduleTime ? <TimeAgo date={cronJob.lastScheduleTime} /> : '-'}
+                    {cronJob.lastScheduleTime ? <TimeAgo date={cronJob.lastScheduleTime} /> : '—'}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs text-stone-400">Next Schedule</dt>
                   <dd className="mt-1 text-sm text-stone-800">
-                    {cronJob.nextScheduleTime ? <TimeAgo date={cronJob.nextScheduleTime} /> : '-'}
+                    {cronJob.nextScheduleTime ? <TimeAgo date={cronJob.nextScheduleTime} /> : '—'}
                   </dd>
                 </div>
                 <div>

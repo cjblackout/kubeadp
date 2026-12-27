@@ -460,7 +460,7 @@ function JobDetailPage() {
                       <CopyButton text={job.jobId} label="Copy job ID" className="p-0.5 rounded text-stone-400 hover:text-stone-700" />
                     </>
                   ) : (
-                    '-'
+                    '—'
                   )}
                 </dd>
               </div>
@@ -481,7 +481,7 @@ function JobDetailPage() {
                       {job.project}
                     </Link>
                   ) : (
-                    '-'
+                    '—'
                   )}
                   {job.project && job.repository && job.repository !== job.project && (
                     <span className="ml-1.5 text-xs text-stone-400 font-mono" title={job.repository}>
@@ -492,18 +492,18 @@ function JobDetailPage() {
               </div>
               <div>
                 <dt className="text-xs font-display font-semibold text-stone-500">Duration</dt>
-                <dd className="mt-1.5 text-sm text-stone-800 font-mono text-xs">{job.duration || '-'}</dd>
+                <dd className="mt-1.5 text-sm text-stone-800 font-mono text-xs">{job.duration || '—'}</dd>
               </div>
               <div>
                 <dt className="text-xs font-display font-semibold text-stone-500">Start Time</dt>
                 <dd className="mt-1.5 text-sm text-stone-800">
-                  {job.startTime ? <TimeAgo date={job.startTime} /> : '-'}
+                  {job.startTime ? <TimeAgo date={job.startTime} /> : '—'}
                 </dd>
               </div>
               <div>
                 <dt className="text-xs font-display font-semibold text-stone-500">Completion</dt>
                 <dd className="mt-1.5 text-sm text-stone-800">
-                  {job.completionTime ? <TimeAgo date={job.completionTime} /> : '-'}
+                  {job.completionTime ? <TimeAgo date={job.completionTime} /> : '—'}
                 </dd>
               </div>
               {job.timeout && (

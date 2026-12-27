@@ -254,14 +254,17 @@ export interface FilterChip {
   label: string;
 }
 
+const labelOf = (options: { value: string; label: string }[], value: string) =>
+  options.find((o) => o.value === value)?.label ?? value;
+
 export function filterChips(f: LogFilters, sourceLabel: (id: string) => string): FilterChip[] {
   const chips: FilterChip[] = [];
   for (const id of f.sources) chips.push({ key: `src:${id}`, label: `Source: ${sourceLabel(id)}` });
-  if (f.minLevel !== DEFAULT_FILTERS.minLevel) chips.push({ key: 'level', label: `Level: ${f.minLevel}` });
+  if (f.minLevel !== DEFAULT_FILTERS.minLevel) chips.push({ key: 'level', label: `Level: ${labelOf(MIN_LEVELS, f.minLevel)}` });
   if (f.object) chips.push({ key: 'object', label: `Object: ${f.object}` });
   if (f.job) chips.push({ key: 'job', label: `Job: ${f.job}` });
   if (f.session) chips.push({ key: 'session', label: `Session: ${f.session}` });
-  if (f.timeRange !== 'all') chips.push({ key: 'range', label: `Time: ${f.timeRange}` });
+  if (f.timeRange !== 'all') chips.push({ key: 'range', label: `Time: ${labelOf(TIME_RANGES, f.timeRange)}` });
   if (f.text) chips.push({ key: 'text', label: `Text: ${f.textIsRegex ? `/${f.text}/` : f.text}` });
   if (f.fieldKey) chips.push({ key: 'field', label: `Field: ${f.fieldKey}${f.fieldValue ? `=${f.fieldValue}` : ''}` });
   return chips;

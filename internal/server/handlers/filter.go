@@ -131,6 +131,23 @@ func jobState(job *kubeadpv1alpha1.Job) string {
 	return phase
 }
 
+// matchesStateFilter also finds the states the console shows by the result of
+// the run although they count as another one: Lost counts as Failed, Paused as
+// Running.
+func matchesStateFilter(job *kubeadpv1alpha1.Job, filter string) bool {
+	if MatchesPhaseFilter(jobState(job), filter) {
+		return true
+	}
+	if job.Status.Worker == nil {
+		return false
+	}
+	switch job.Status.Worker.Status {
+	case "lost", "paused":
+		return MatchesPhaseFilter(job.Status.Worker.Status, filter)
+	}
+	return false
+}
+
 // MatchesPhaseFilter checks if a phase matches the filter, supporting comma-separated values (e.g. "Running,Failed")
 func MatchesPhaseFilter(phase, filter string) bool {
 	if filter == "" {

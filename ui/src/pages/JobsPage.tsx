@@ -36,7 +36,11 @@ const STATE_OPTIONS = [
   { value: 'Completed', label: 'Completed' },
   { value: 'Failed', label: 'Failed' },
   { value: 'Killed', label: 'Killed' },
+  { value: 'Lost', label: 'Lost' },
+  { value: 'Paused', label: 'Paused' },
 ];
+
+const jobCount = (n: number) => `${n} ${n === 1 ? 'job' : 'jobs'}`;
 
 function JobsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
@@ -122,6 +126,9 @@ function JobsPage() {
     },
   });
 
+  const filtered = Boolean(
+    filters.name || filters.labelSelector || stateFilter.length || agentFilter.length || cronJobFilter.length,
+  );
   const currentJobs = data?.jobs || [];
   const allSelected = currentJobs.length > 0 && currentJobs.every((t) => selectedJobs.has(`${t.namespace}/${t.name}`));
 
@@ -401,7 +408,7 @@ function JobsPage() {
           selectedJobs.size > 0 ? (
             <div className="bg-primary-50 border-b border-primary-200 px-4 py-2.5 flex items-center justify-between gap-3">
               <span className="text-xs font-medium text-primary-700">
-                {selectedJobs.size} job(s) selected
+                {jobCount(selectedJobs.size)} selected
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -432,12 +439,16 @@ function JobsPage() {
           ) : null
         }
         emptyState={
-          <EmptyState
-            icon={<JobIcon />}
-            title="No Jobs Found"
-            description="Non-interactive runs of an agent."
-            link={{ label: 'View Agents', to: '/agents' }}
-          />
+          filtered ? (
+            <EmptyState icon={<JobIcon />} title="No Jobs Found" description="No job matches the filter." />
+          ) : (
+            <EmptyState
+              icon={<JobIcon />}
+              title="No Jobs Found"
+              description="Non-interactive runs of an agent."
+              link={{ label: 'View Agents', to: '/agents' }}
+            />
+          )
         }
         rowActions={(job) => (
           <RowActionButton
@@ -469,7 +480,7 @@ function JobsPage() {
       <ConfirmDialog
         open={batchAction !== null}
         title={batchAction === 'delete' ? 'Delete Jobs' : 'Stop Jobs'}
-        message={`Are you sure you want to ${batchAction} ${selectedJobs.size} job(s)? ${batchAction === 'delete' ? 'This action cannot be undone.' : 'Running and waiting jobs will be stopped.'}`}
+        message={`Are you sure you want to ${batchAction} ${jobCount(selectedJobs.size)}? ${batchAction === 'delete' ? 'This action cannot be undone.' : 'Running and waiting jobs will be stopped.'}`}
         confirmLabel={batchAction === 'delete' ? 'Delete All' : 'Stop All'}
         variant={batchAction === 'delete' ? 'danger' : 'warning'}
         onConfirm={() => {

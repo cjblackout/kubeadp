@@ -6,6 +6,7 @@ import { EngineLabel, EngineLogo } from './EngineLabel';
 import AgentJobsTable from './AgentJobsTable';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Job, WorkerJob, QuotaResponse, AuthStatusResponse, AuthStartResponse, engineDisplayName } from '../api/client';
+import { runStatusLabel } from '../utils/jobStatus';
 import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { AgentQuotaPanel } from './QuotaPanel';
@@ -383,9 +384,9 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
               onChange={setJobStatusFilter}
               options={[
                 { value: '', label: 'All Statuses' },
-                { value: 'running', label: 'running' },
-                { value: 'done', label: 'done' },
-                { value: 'failed', label: 'failed' },
+                { value: 'running', label: runStatusLabel('running') },
+                { value: 'done', label: runStatusLabel('done') },
+                { value: 'failed', label: runStatusLabel('failed') },
               ]}
             />
             <button

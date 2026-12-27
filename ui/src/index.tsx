@@ -5,6 +5,7 @@ import { ToastProvider } from './contexts/ToastContext';
 import App from './App';
 import { retryUnlessClientError } from './api/client';
 import { consumeFragmentToken, installAuthFetch, loadSession } from './auth';
+import { applyTheme, getStoredTheme } from './utils/theme';
 import './index.css';
 
 const queryClient = new QueryClient({
@@ -20,6 +21,8 @@ const queryClient = new QueryClient({
   },
 });
 
+// Before the first page: the sign-in page follows the stored theme too.
+applyTheme(getStoredTheme());
 consumeFragmentToken();
 installAuthFetch();
 

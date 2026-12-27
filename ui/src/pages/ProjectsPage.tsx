@@ -204,7 +204,7 @@ export const ProjectsPage: React.FC = () => {
             Projects
           </h2>
           <p className="mt-1 text-sm text-stone-500">
-            Contexts, credentials and memory shared by agents.
+            Contexts, skills, credentials and memory shared by agents.
           </p>
         </div>
         <CreateButton items={[{ label: 'Project', to: '/projects/create' }]} className="mt-4 sm:mt-0" />
@@ -232,7 +232,7 @@ export const ProjectsPage: React.FC = () => {
           <EmptyState
             icon={<FolderIcon />}
             title="No Projects"
-            description="Contexts, skills and credentials shared by agents."
+            description="Contexts, skills, credentials and memory shared by agents."
           />
         }
         rowActions={(r) => (

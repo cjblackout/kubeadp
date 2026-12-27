@@ -618,7 +618,7 @@ export default function AgentMessagingPage() {
           <Toolbar onEnter={draft.apply}>
             <SearchInput value={draft.value('search')} onChange={(v) => draft.set('search', v)} placeholder="Search name or selector" />
             <Select size="sm" aria-label="Effect" placeholder="Effect" options={EFFECT_FILTERS.map((e) => ({ value: e, label: e }))} value={draft.value('effect')} onChange={(v) => draft.set('effect', v)} className="w-28" />
-            <Select size="sm" aria-label="Action" placeholder="Action" options={ACTIONS.map((a) => ({ value: a.id, label: a.id }))} value={draft.value('action')} onChange={(v) => draft.set('action', v)} className="w-32" />
+            <Select size="sm" aria-label="Action" placeholder="Action" options={ACTIONS.map((a) => ({ value: a.id, label: a.label }))} value={draft.value('action')} onChange={(v) => draft.set('action', v)} className="w-32" />
             <Select size="sm" aria-label="Team" placeholder="Team" options={teamOptions(ruleTeams(policies))} value={draft.value('team')} onChange={(v) => draft.set('team', v)} className="w-32" />
             <Select size="sm" aria-label="Origin" placeholder="Origin" options={ORIGIN_FILTERS.map((o) => ({ value: o, label: o }))} value={draft.value('origin')} onChange={(v) => draft.set('origin', v)} className="w-28" />
             {isAllNamespaces && (

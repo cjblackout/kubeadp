@@ -10,11 +10,11 @@ function formatTokens(count: number): string {
   return count.toString();
 }
 
-// Format cost string to display value. Returns '-' for missing/zero cost.
+// Format cost string to display value. Returns '—' for missing/zero cost.
 function formatCost(cost?: string): string {
-  if (!cost) return '-';
+  if (!cost) return '—';
   const num = parseFloat(cost);
-  if (isNaN(num) || num === 0) return '-';
+  if (isNaN(num) || num === 0) return '—';
   return `$${num.toFixed(4)}`;
 }
 

@@ -68,7 +68,7 @@ describe('LogFilterBar', () => {
   it('names each chip as the filter it removes, distinct from the source control', () => {
     renderBar({ filters: { ...DEFAULT_FILTERS, sources: ['pod:controller'], minLevel: 'warn' } });
     expect(screen.getByRole('button', { name: 'Remove Filter Source: Controller · controller' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Remove Filter Level: warn' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Filter Level: Warn' })).toBeInTheDocument();
     // The MultiSelect control keeps its own name.
     expect(screen.getByRole('button', { name: /^Source: ?Controller · controller$/ })).toBeInTheDocument();
   });

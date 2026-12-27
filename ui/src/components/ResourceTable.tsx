@@ -215,7 +215,7 @@ export function ResourceTable<T>({
               <thead className="bg-stone-50">
                 <tr>
                   {selectable && (
-                    <th className="px-3 py-3 w-8">
+                    <th className="px-3 py-2.5 w-8 align-middle leading-none">
                       <Checkbox
                         checked={allSelected}
                         onChange={() => onToggleAll!()}
@@ -239,7 +239,7 @@ export function ResourceTable<T>({
                           <button
                             type="button"
                             onClick={() => onSort!(col.key)}
-                            className={`inline-flex items-center gap-1 hover:text-stone-800 transition-colors cursor-pointer select-none ${col.align === 'right' ? 'flex-row-reverse' : ''}`}
+                            className={`inline-flex items-center gap-1 hover:text-stone-800 transition-colors cursor-pointer select-none`}
                           >
                             <span>{col.label}</span>
                             <svg
@@ -285,7 +285,7 @@ export function ResourceTable<T>({
                       className={`hover:bg-stone-50 transition-colors ${expandableRow ? 'cursor-pointer' : ''} ${selected ? 'bg-primary-50/40' : ''} ${rowClassName ? rowClassName(item) : ''}`}
                     >
                       {selectable && (
-                        <td className="px-3 py-3 w-8">
+                        <td className="px-3 py-2.5 w-8 align-middle leading-none">
                           <Checkbox
                             checked={selected}
                             onChange={() => onToggleRow!(item)}
@@ -423,7 +423,7 @@ export function ResourceTable<T>({
                   </div>
                   {metaCols.length > 0 && (
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-stone-500">
-                      {metaCols.slice(0, 4).map((col) => (
+                      {metaCols.slice(0, 5).map((col) => (
                         <span key={col.key} className={`${col.mobileLine ? 'flex basis-full flex-wrap' : 'inline-flex'} items-center gap-1 min-w-0`}>
                           {col.mobileLabel && (
                             <span className="text-stone-400">{col.mobileLabel}:</span>

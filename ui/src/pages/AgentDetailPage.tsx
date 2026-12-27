@@ -65,7 +65,7 @@ function conditionLabel(condition: { type: string; status: string; reason?: stri
 
 // formatBytes renders a byte count as a human-readable size (B, KiB, MiB, GiB, TiB).
 function formatBytes(bytes: number | undefined): string {
-  if (bytes === undefined || bytes === null) return '-';
+  if (bytes === undefined || bytes === null) return '—';
   if (bytes < 1024) return `${bytes} B`;
   const units = ['KiB', 'MiB', 'GiB', 'TiB'];
   let value = bytes;
@@ -1022,7 +1022,7 @@ function AgentDetailPage() {
       <ConfirmDialog
         open={showDeleteDialog}
         title="Delete Agent"
-        message={`Are you sure you want to delete Agent "${name}"? This will remove the deployment, service, and all associated resources. This action cannot be undone.`}
+        message={`Are you sure you want to delete agent "${name}"? This will remove the deployment, service, and all associated resources. This action cannot be undone.`}
         confirmLabel="Delete"
         variant="danger"
         onConfirm={async () => {

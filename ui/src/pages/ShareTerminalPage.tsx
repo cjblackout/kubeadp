@@ -75,7 +75,9 @@ function ShareTerminalPage() {
           const data = await res.json().catch(() => ({ message: 'Invalid or expired share link' }));
           throw new Error(data.message || 'Invalid or expired share link');
         }
-        return res.json();
+        return res.json().catch(() => {
+          throw new Error('Invalid or expired share link');
+        });
       })
       .then((info: ShareInfo) => {
         setShareInfo(info);
