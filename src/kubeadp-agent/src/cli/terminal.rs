@@ -113,7 +113,17 @@ fn refusal(status: u16, body: Option<&[u8]>) -> anyhow::Error {
     match (text("error"), text("message")) {
         (Some(e), Some(m)) => anyhow!("HTTP {status}: {e}: {m}"),
         (Some(t), None) | (None, Some(t)) => anyhow!("HTTP {status}: {t}"),
-        (None, None) => anyhow!("the server refused the terminal: HTTP {status}"),
+        (None, None) => {
+            let plain = body
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .unwrap_or("")
+                .trim();
+            if plain.is_empty() || plain.starts_with('<') {
+                anyhow!("the server refused the terminal: HTTP {status}")
+            } else {
+                anyhow!("the server refused the terminal: HTTP {status}: {plain}")
+            }
+        }
     }
 }
 
@@ -401,6 +411,11 @@ mod tests {
     fn refusal_reads_both_parts_of_the_answer() {
         let e = refusal(403, Some(br#"{"error":"Forbidden","message":"no update"}"#));
         assert_eq!(e.to_string(), "HTTP 403: Forbidden: no update");
+        let e = refusal(401, Some(b"Invalid or expired token\n"));
+        assert_eq!(
+            e.to_string(),
+            "the server refused the terminal: HTTP 401: Invalid or expired token"
+        );
         let e = refusal(502, Some(b"<html>"));
         assert_eq!(e.to_string(), "the server refused the terminal: HTTP 502");
     }

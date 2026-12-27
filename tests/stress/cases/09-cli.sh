@@ -454,3 +454,21 @@ case_cli_06_single_job_under_controller_restart() {
   fi
   return 0
 }
+
+# After auth login --token-file the next commands use that file without any variable; the token is not in the configuration
+case_cli_098_login_token_file_is_used_afterwards() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  local srv="${KUBEADP_SERVER:-$STRESS_BASE_URL}" dir out rc=0
+  dir=$(mktemp -d)
+  (umask 077; printf '%s\n' "${ROLE_TOKENS[admin]}" >"$dir/token")
+  _cli_plain() { env -u KUBEADP_TOKEN -u KUBEADP_TOKEN_FILE -u KUBEADP_SERVER -u KUBEADP_KUBECONFIG -u KUBECONFIG HOME="$dir" KUBEADP_CLI_CONFIG="$dir/config.toml" "$KUBEADP_CLI_BIN" "$@"; }
+  out=$(cd "$dir" && _cli_plain auth login "$srv" --name stress --namespace "$STRESS_NS" --token-file ./token 2>&1) || rc=$?
+  [[ "$rc" -eq 0 ]] || { fail_case "login succeeds" "rc=$rc $out" "kubeadp-cli auth login --token-file"; return 1; }
+  out=$(cd / && _cli_plain get agents 2>&1) || rc=$?
+  [[ "$rc" -eq 0 ]] || { fail_case "the next command is signed in" "rc=$rc $out" "kubeadp-cli get agents"; return 1; }
+  if grep -qF -- "${ROLE_TOKENS[admin]}" "$dir/config.toml"; then
+    fail_case "no token in config.toml" "the token is in the file" "cat config.toml"
+    return 1
+  fi
+  rm -rf "${dir:?}"
+}

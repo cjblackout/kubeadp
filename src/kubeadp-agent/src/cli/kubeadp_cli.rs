@@ -427,7 +427,7 @@ pub enum AuthSubcommand {
         /// Authentication method (token, kubeconfig, oidc, none)
         #[arg(long, default_value = "token")]
         auth_method: String,
-        /// Read the bearer token from a file (never stored in config.toml)
+        /// Read the bearer token from a file; the context keeps the path, not the token
         #[arg(long, conflicts_with = "token_stdin")]
         token_file: Option<std::path::PathBuf>,
         /// Read the bearer token from stdin (never stored in config.toml)
@@ -595,7 +595,9 @@ impl KubeadpCli {
             TopCommand::Get(args) => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let tok =
+                    auth::resolve_bearer_token(self.token.as_deref(), self.server.as_deref())?
+                        .map(|r| r.token);
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let kind = ResourceKind::parse(&args.resource)?;
                 crate::cli::cluster::run_get(
@@ -611,7 +613,9 @@ impl KubeadpCli {
             TopCommand::Describe(args) => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let tok =
+                    auth::resolve_bearer_token(self.token.as_deref(), self.server.as_deref())?
+                        .map(|r| r.token);
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let kind = ResourceKind::parse(&args.resource)?;
                 crate::cli::cluster::run_get(
@@ -627,7 +631,9 @@ impl KubeadpCli {
             TopCommand::List(args) => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let tok =
+                    auth::resolve_bearer_token(self.token.as_deref(), self.server.as_deref())?
+                        .map(|r| r.token);
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let kind = ResourceKind::parse(&args.resource)?;
                 crate::cli::cluster::run_get(
@@ -643,14 +649,18 @@ impl KubeadpCli {
             TopCommand::Agent { command } => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let tok =
+                    auth::resolve_bearer_token(self.token.as_deref(), self.server.as_deref())?
+                        .map(|r| r.token);
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 run_agent_command(&client, &ns, command, self.global_opts.yes)
             }
             TopCommand::Cronjob { command } => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let tok =
+                    auth::resolve_bearer_token(self.token.as_deref(), self.server.as_deref())?
+                        .map(|r| r.token);
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 let (name, action) = match command {
                     CronjobCommand::Trigger { name } => (name, "trigger"),
@@ -667,7 +677,9 @@ impl KubeadpCli {
             TopCommand::Session { command } => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let tok =
+                    auth::resolve_bearer_token(self.token.as_deref(), self.server.as_deref())?
+                        .map(|r| r.token);
                 let client = ClusterClient::new(&server, tok, ca_bundle.as_deref())?;
                 run_session_command(
                     &client,
@@ -682,7 +694,9 @@ impl KubeadpCli {
             TopCommand::Team { command } => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let tok =
+                    auth::resolve_bearer_token(self.token.as_deref(), self.server.as_deref())?
+                        .map(|r| r.token);
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 match command {
                     TeamCommand::Ls => crate::cli::cluster::run_get(
@@ -708,7 +722,9 @@ impl KubeadpCli {
             TopCommand::Template { command } => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let tok =
+                    auth::resolve_bearer_token(self.token.as_deref(), self.server.as_deref())?
+                        .map(|r| r.token);
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 match command {
                     TemplateCommand::Get(args) => crate::cli::cluster::run_get(
@@ -734,14 +750,18 @@ impl KubeadpCli {
             TopCommand::A2a { command } => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let tok =
+                    auth::resolve_bearer_token(self.token.as_deref(), self.server.as_deref())?
+                        .map(|r| r.token);
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 run_a2a_command(&client, &ns, command, global_json)
             }
             TopCommand::Job { command } => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let tok =
+                    auth::resolve_bearer_token(self.token.as_deref(), self.server.as_deref())?
+                        .map(|r| r.token);
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 run_job_command(
                     &client,
@@ -1860,6 +1880,7 @@ fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
                         namespace,
                         auth_method: method,
                         ca_bundle,
+                        token_file: None,
                     },
                     use_now,
                 );
@@ -1884,7 +1905,9 @@ fn login_and_save_context(
     ca_bundle: Option<&str>,
     auth_method: &str,
     token: Option<String>,
+    token_file: Option<&Path>,
 ) -> anyhow::Result<(String, String, String)> {
+    use anyhow::Context;
     let server = server.trim();
     if server.is_empty() {
         anyhow::bail!("server URL must not be empty");
@@ -1913,6 +1936,11 @@ fn login_and_save_context(
                 None
             }
         });
+    // The context keeps the path, never the token.
+    let token_file = token_file
+        .map(std::path::absolute)
+        .transpose()
+        .context("failed to resolve the path of the token file")?;
     let client = ClusterClient::new(server, token, effective_ca.as_deref())?;
     let info = client.get_json("/api/v1/info")?;
     let user = info
@@ -1948,6 +1976,7 @@ fn login_and_save_context(
             namespace: namespace.trim().to_string(),
             auth_method: parsed_method,
             ca_bundle: effective_ca,
+            token_file,
         },
         true,
     );
@@ -1986,7 +2015,8 @@ fn read_login_token(
         }
         return Ok(Some(tok));
     }
-    Ok(auth::resolve_bearer_token(flag_token)?.map(|r| r.token))
+    // The login names its server itself: never the token of another context.
+    Ok(auth::resolve_bearer_token(flag_token, Some(""))?.map(|r| r.token))
 }
 
 fn run_auth_command(
@@ -2021,6 +2051,7 @@ fn run_auth_command(
                 ca_bundle.as_deref(),
                 &auth_method,
                 token,
+                token_file.as_deref(),
             )?;
             println!(
                 "Logged in to {} as {} (auth mode: {}, context \"{}\", namespace \"{}\").",
@@ -2030,11 +2061,20 @@ fn run_auth_command(
                 ctx_name,
                 namespace.trim()
             );
+            if token_stdin
+                || (token_file.is_none()
+                    && std::env::var_os("KUBEADP_TOKEN").is_none()
+                    && flag_token.is_some())
+            {
+                println!(
+                    "The token is not saved. Set KUBEADP_TOKEN or KUBEADP_TOKEN_FILE for the next commands."
+                );
+            }
             Ok(())
         }
         AuthSubcommand::Whoami => {
             let (server, ns, ca_bundle) = resolve_cluster_target(flag_server, flag_namespace)?;
-            let tok = auth::resolve_bearer_token(flag_token)?.map(|r| r.token);
+            let tok = auth::resolve_bearer_token(flag_token, flag_server)?.map(|r| r.token);
             let client = ClusterClient::new(&server, tok, ca_bundle.as_deref())?;
             let info = client.get_json("/api/v1/info")?;
             let user = info
@@ -2067,7 +2107,7 @@ fn run_auth_command(
             Ok(())
         }
         AuthSubcommand::Status | AuthSubcommand::Token => {
-            match auth::resolve_bearer_token(flag_token)? {
+            match auth::resolve_bearer_token(flag_token, flag_server)? {
                 Some(res) => {
                     println!(
                         "Authenticated (source: {:?}, token: <redacted>)",
@@ -2824,6 +2864,7 @@ mod tests {
             None,
             "oidc",
             None,
+            None,
         )
         .unwrap_err();
         assert!(oidc_err.to_string().contains("OIDC"));
@@ -2838,6 +2879,7 @@ mod tests {
             None,
             "token",
             Some("bad-tok".into()),
+            None,
         )
         .unwrap_err();
         h_401.join().unwrap();
@@ -2857,6 +2899,7 @@ mod tests {
             None,
             "token",
             Some(secret_tok.into()),
+            Some(Path::new("/tmp/kubeadp-token")),
         )
         .expect("login succeeds on 200");
         h_ok.join().unwrap();
@@ -2866,6 +2909,7 @@ mod tests {
 
         let raw = std::fs::read_to_string(&path).expect("read config");
         assert!(!raw.contains(secret_tok));
+        assert!(raw.contains("/tmp/kubeadp-token"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

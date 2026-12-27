@@ -25,11 +25,12 @@ kubeadp-cli config context delete prod
 1. `--token`
 2. `KUBEADP_TOKEN`
 3. `KUBEADP_TOKEN_FILE` (projected run token inside an agent, session, or job pod)
-4. Kubeconfig credential (`KUBEADP_KUBECONFIG`, `KUBECONFIG`, `~/.kube/config`)
+4. Token file of the active context (`auth login --token-file`), only for the server of that context
+5. Kubeconfig credential (`KUBEADP_KUBECONFIG`, `KUBECONFIG`, `~/.kube/config`)
 
 ### Logging In
 
-`auth login` calls `GET /api/v1/info` with the supplied credentials before saving the context. If the server refuses the credentials or the TLS certificate is not trusted, it exits non-zero and leaves `config.toml` untouched. Bearer tokens are never accepted as a positional argument and are never written to `config.toml`.
+`auth login` calls `GET /api/v1/info` with the supplied credentials before saving the context. If the server refuses the credentials or the TLS certificate is not trusted, it exits non-zero and leaves `config.toml` untouched. Bearer tokens are never accepted as a positional argument and are never written to `config.toml`. With `--token-file` the context keeps the path of the file and later commands read the token from it, so a renewed token is used at once. A token from stdin or `--token` is only checked: set `KUBEADP_TOKEN` or `KUBEADP_TOKEN_FILE` for the next commands.
 
 ```bash
 # Token from a file

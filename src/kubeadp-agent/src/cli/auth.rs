@@ -4,8 +4,9 @@
 //! 1. `--token` flag
 //! 2. `KUBEADP_TOKEN` environment variable
 //! 3. `KUBEADP_TOKEN_FILE` environment variable (agent projected token)
-//! 4. Kubeconfig credential (`KUBEADP_KUBECONFIG`, `KUBECONFIG`, `~/.kube/config`)
-//! 5. None (only valid against an auth-disabled operator server)
+//! 4. Token file of the active context (`auth login --token-file`), when the server is the one of the context
+//! 5. Kubeconfig credential (`KUBEADP_KUBECONFIG`, `KUBECONFIG`, `~/.kube/config`)
+//! 6. None (only valid against an auth-disabled operator server)
 
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
@@ -28,8 +29,26 @@ pub struct ResolvedToken {
     pub source: TokenSource,
 }
 
-/// Resolve a bearer token using the documented precedence.
-pub fn resolve_bearer_token(flag_token: Option<&str>) -> Result<Option<ResolvedToken>> {
+fn read_token_file(path: PathBuf, what: &str) -> Result<ResolvedToken> {
+    let raw = fs::read_to_string(&path)
+        .with_context(|| format!("failed to read {what} {}", path.display()))?;
+    let token = raw.trim().to_string();
+    if token.is_empty() {
+        return Err(anyhow!("{what} {} is empty", path.display()));
+    }
+    Ok(ResolvedToken {
+        token,
+        source: TokenSource::TokenFile(path),
+    })
+}
+
+/// Resolve a bearer token using the documented precedence. `flag_server` is the
+/// server named outside the context (`--server`, `KUBEADP_SERVER`): the token
+/// of a context is only sent to the server of that context.
+pub fn resolve_bearer_token(
+    flag_token: Option<&str>,
+    flag_server: Option<&str>,
+) -> Result<Option<ResolvedToken>> {
     if let Some(t) = flag_token.map(str::trim).filter(|s| !s.is_empty()) {
         return Ok(Some(ResolvedToken {
             token: t.to_string(),
@@ -50,17 +69,14 @@ pub fn resolve_bearer_token(flag_token: Option<&str>) -> Result<Option<ResolvedT
     if let Ok(path) = std::env::var("KUBEADP_TOKEN_FILE") {
         let path = path.trim();
         if !path.is_empty() {
-            let p = PathBuf::from(path);
-            let raw = fs::read_to_string(&p)
-                .with_context(|| format!("failed to read KUBEADP_TOKEN_FILE {}", p.display()))?;
-            let t = raw.trim().to_string();
-            if t.is_empty() {
-                return Err(anyhow!("KUBEADP_TOKEN_FILE {} is empty", p.display()));
-            }
-            return Ok(Some(ResolvedToken {
-                token: t,
-                source: TokenSource::TokenFile(p),
-            }));
+            return read_token_file(PathBuf::from(path), "KUBEADP_TOKEN_FILE").map(Some);
+        }
+    }
+
+    if flag_server.is_none() {
+        let cfg = super::config::CliConfig::load_from(&super::config::config_path()?)?;
+        if let Some(path) = cfg.active_context().and_then(|(_, c)| c.token_file.clone()) {
+            return read_token_file(path, "the token file of the context").map(Some);
         }
     }
 
@@ -210,9 +226,23 @@ mod tests {
 
     #[test]
     fn flag_takes_precedence_over_env() {
-        let resolved = resolve_bearer_token(Some("flag-tok")).unwrap().unwrap();
+        let resolved = resolve_bearer_token(Some("flag-tok"), None)
+            .unwrap()
+            .unwrap();
         assert_eq!(resolved.token, "flag-tok");
         assert_eq!(resolved.source, TokenSource::Flag);
+    }
+
+    #[test]
+    fn a_token_file_is_read_trimmed_and_must_not_be_empty() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("token");
+        fs::write(&path, "tok-1\n").unwrap();
+        let resolved = read_token_file(path.clone(), "the token file").unwrap();
+        assert_eq!(resolved.token, "tok-1");
+        assert_eq!(resolved.source, TokenSource::TokenFile(path.clone()));
+        fs::write(&path, "\n").unwrap();
+        assert!(read_token_file(path, "the token file").is_err());
     }
 
     #[test]
