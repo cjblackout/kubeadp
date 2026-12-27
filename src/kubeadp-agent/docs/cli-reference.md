@@ -73,12 +73,14 @@ For configuration, contexts, authentication, and in-pod automatic discovery (`KU
 
 - `session ls` — list sessions in the namespace
 - `session get <name>` — get a session by name
-- `session apply [name] [--display-name <D>] --project <P> --model <M>` — create a session on `--agent <NAME>`
+- `session apply [name] [--display-name <D>] --project <P> [--repository <R>] [--base-branch <B>] --model <M>` — create a session on `--agent <NAME>`
 - `session delete <name>` — delete a session
 - `session start <name>` — start a session
 - `session stop <name>` — stop a session
 - `session restart <name>` — restart a session
 - `session logs <name>` — print session logs
+- `session files <name> [path] [--depth <n>]` — list the files in the folder of a session
+- `session cat <name> <path> [--lines <a:b>] [--max-bytes <n>]` — print a file of the folder of a session
 - `session message <name> <message>` — send a message to a session
 - `session attach <name>` — attach to a session's terminal
 - `session share <name> [--expires-in <DUR>] [--allowed-ip <CIDR>] [--allow-typing] [-o text|json]` — enable or update a share link
@@ -104,7 +106,7 @@ For configuration, contexts, authentication, and in-pod automatic discovery (`KU
 
 All job commands operate on Kubernetes `Job` object names in the target namespace.
 
-- `job start <project> <prompt> [--wait] [--timeout <DUR>] [--dry-run] [-o table|wide|json|yaml|name] [--ref <REF>] [--model <M>] [--effort <E>] [--sandbox] [--plan] [--add-dir <DIR>] [--print-timeout <DUR>] [--max-runtime <DUR>] [--proxy <URL>] [--from-worktree <PATH>] [--from-patch <PATH>] [--hindsight on|off] [--hindsight-query <Q>]`
+- `job start <project> <prompt> [--repository <R>] [--wait] [--timeout <DUR>] [--dry-run] [-o table|wide|json|yaml|name] [--ref <REF>] [--model <M>] [--effort <E>] [--sandbox] [--plan] [--add-dir <DIR>] [--print-timeout <DUR>] [--max-runtime <DUR>] [--proxy <URL>] [--from-worktree <PATH>] [--from-patch <PATH>] [--hindsight on|off] [--hindsight-query <Q>]`
 - `job list [-o table|wide|json|yaml|name] [-A]`
 - `job get <name> [-o table|wide|json|yaml|name]`
 - `job logs <name> [-f|--follow] [--timeout <DUR>] [--color auto|always|never]`
