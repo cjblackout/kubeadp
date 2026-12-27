@@ -288,7 +288,7 @@ describe('AgentDetailPage', () => {
     expect(screen.getByText('Workspace')).toBeInTheDocument();
     expect(screen.getByText(/PVC server-agent-server-workspace/)).toBeInTheDocument();
     expect(screen.getByText('20Gi')).toBeInTheDocument();
-    expect(screen.getByText(/storageClass standard/)).toBeInTheDocument();
+    expect(screen.getByText(/storage class standard/)).toBeInTheDocument();
     expect(screen.queryByText(/Ephemeral storage:/)).not.toBeInTheDocument();
   });
 

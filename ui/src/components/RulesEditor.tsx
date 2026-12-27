@@ -131,7 +131,9 @@ function ChipMultiSelect({
       } else if (allowCustom) {
         addValue(search.trim());
       }
-    } else if (e.key === 'Escape') {
+    } else if (e.key === 'Escape' && open) {
+      // Closes the list only, not the editor around it.
+      e.preventDefault();
       setOpen(false);
     }
   };

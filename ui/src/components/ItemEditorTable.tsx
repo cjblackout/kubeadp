@@ -119,6 +119,8 @@ export function ItemEditorTable<T>({
   };
 
   const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // An open list inside the editor has handled the key already.
+    if (e.defaultPrevented) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();

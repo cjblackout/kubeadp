@@ -57,14 +57,9 @@ function MultiSelect({
         setOpen(false);
       }
     }
-    function handleEscape(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false);
-    }
     document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleEscape);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleEscape);
     };
   }, [open]);
 
@@ -77,6 +72,14 @@ function MultiSelect({
       }
     }
   }, [open, options.length]);
+
+  // Closes the list only, not a form or dialog around it.
+  const handleEscape = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Escape' || !open) return;
+    e.preventDefault();
+    setOpen(false);
+    buttonRef.current?.focus();
+  };
 
   const toggle = (value: string) => {
     if (selected.includes(value)) {
@@ -103,7 +106,7 @@ function MultiSelect({
       : `${selected.length} selected`;
 
   return (
-    <div className="relative" ref={ref}>
+    <div className="relative" ref={ref} onKeyDown={handleEscape}>
       <button
         ref={buttonRef}
         id={id}

@@ -430,7 +430,7 @@ function AgentDetailPage() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-[60%] sm:min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <h2 className="font-display text-xl font-bold text-stone-900">{agent.name}</h2>
+                <h2 className="font-display text-xl font-bold text-stone-900 break-words">{agent.name}</h2>
                 <span className="text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200">
                   <EngineLabel engine={agent.engine || 'opencode'} />
                   {agent.engineSource === 'default' && (
@@ -623,7 +623,7 @@ function AgentDetailPage() {
                           )}
                           <p className="text-xs text-stone-500 mt-1 font-mono break-words">
                             PVC {vol.pvc}
-                            {vol.storageClassName ? ` · storageClass ${vol.storageClassName}` : ' · default storage class'}
+                            {vol.storageClassName ? ` · storage class ${vol.storageClassName}` : ' · default storage class'}
                           </p>
                         </div>
                       ))}

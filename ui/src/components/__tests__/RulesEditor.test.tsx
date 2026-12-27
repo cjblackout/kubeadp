@@ -28,6 +28,17 @@ describe('RulesEditor', () => {
     expect(onChange).toHaveBeenCalledWith([{ apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list', 'patch'] }]);
   });
 
+  it('Escape closes the open list and keeps the rule being written', async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(screen.getByRole('button', { name: '+ Add Rule' }));
+    await user.type(screen.getByLabelText('Resources'), 'pods{Enter}{Escape}');
+    expect(screen.getByRole('button', { name: 'Add Rule' })).toBeInTheDocument();
+    expect(screen.getByText('pods')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('button', { name: 'Add Rule' })).not.toBeInTheDocument();
+  });
+
   it('names what is missing', async () => {
     const user = userEvent.setup();
     const onChange = show();
