@@ -92,6 +92,8 @@ pub const SA_CA_PATH: &str = "/var/run/secrets/kubernetes.io/serviceaccount/ca.c
 pub const SA_NAMESPACE_PATH: &str = "/var/run/secrets/kubernetes.io/serviceaccount/namespace";
 /// Card fetch timeout for discovery.
 pub const CARD_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// Agent cards fetched at the same time.
+const CARD_FETCHES_AT_ONCE: usize = 16;
 /// Hard size cap on fetched agent cards (64 KB). Bodies exceeding this are rejected.
 pub const MAX_CARD_BYTES: usize = 64 * 1024;
 /// Connect (TCP/TLS) phase cap of the shared peer HTTP client: an unreachable
@@ -902,21 +904,27 @@ async fn agents_from_entries(
     http_client: &Option<reqwest::Client>,
 ) -> HashMap<(String, String), AgentEntry> {
     let mut agents = HashMap::new();
-    for (name, ns, url) in entries {
-        // Enforce RFC 1123 validation on discovered name and namespace
-        if !is_valid_rfc1123_label(&name) || !is_valid_rfc1123_label(&ns) {
-            continue;
-        }
-        let card = if let Some(ref client) = http_client {
-            let fetch_url = url_override(&name, &ns).unwrap_or_else(|| url.clone());
-            tokio::time::timeout(CARD_FETCH_TIMEOUT, fetch_agent_card(client, &fetch_url))
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-
+    // Enforce RFC 1123 validation on discovered name and namespace
+    let valid = entries
+        .into_iter()
+        .filter(|(name, ns, _)| is_valid_rfc1123_label(name) && is_valid_rfc1123_label(ns));
+    // Several at a time: a peer that does not answer costs its full timeout.
+    // `buffered` keeps the order, the first entry of a name wins.
+    let mut with_cards = futures::stream::iter(valid)
+        .map(|(name, ns, url)| async move {
+            let card = if let Some(client) = http_client {
+                let fetch_url = url_override(&name, &ns).unwrap_or_else(|| url.clone());
+                tokio::time::timeout(CARD_FETCH_TIMEOUT, fetch_agent_card(client, &fetch_url))
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            (name, ns, url, card)
+        })
+        .buffered(CARD_FETCHES_AT_ONCE);
+    while let Some((name, ns, url, card)) = with_cards.next().await {
         // Agents are keyed by (namespace, name). Locally discovered/existing entries are preserved
         // and cannot be overwritten by conflicting peers.
         agents
@@ -928,6 +936,8 @@ async fn agents_from_entries(
                 card,
             });
     }
+
+    drop(with_cards);
 
     // Static peer registry (`A2A_PEERS`): merges into the same registry.
     // Discovered entries win (or_insert): a static entry only fills a name the

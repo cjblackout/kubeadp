@@ -151,13 +151,20 @@ fn task_from_backend(backend: &Arc<dyn TaskBackend>, id: &str) -> Result<Task, A
     backend.get_task(id).map(Task::from).map_err(to_sdk_error)
 }
 
+/// A backend call that panicked or was cut off by the shutdown: the caller gets
+/// an error instead of a broken connection.
+fn backend_failed(e: tokio::task::JoinError) -> A2AError {
+    tracing::error!("an A2A backend call did not finish: {e}");
+    A2AError::internal("the request could not be completed")
+}
+
 async fn task_from_backend_blocking(
     backend: Arc<dyn TaskBackend>,
     id: String,
 ) -> Result<Task, A2AError> {
     tokio::task::spawn_blocking(move || task_from_backend(&backend, &id))
         .await
-        .expect("spawn_blocking task panicked or runtime shut down")
+        .map_err(backend_failed)?
 }
 
 #[async_trait]
@@ -240,7 +247,7 @@ impl RequestHandler for ServerRequestHandler {
             )
         })
         .await
-        .expect("spawn_blocking task panicked or runtime shut down")?;
+        .map_err(backend_failed)??;
 
         // Non-streaming delivery per A2A §7.4.2: return the (long-lived) task
         // in its current state; the session keeps running. The client then
@@ -291,7 +298,7 @@ impl RequestHandler for ServerRequestHandler {
             backend.list_tasks(context_id.as_deref(), status.as_ref())
         })
         .await
-        .expect("spawn_blocking task panicked or runtime shut down")
+        .map_err(backend_failed)?
         .map_err(to_sdk_error)?;
 
         // Enforce stable ordering by task id
@@ -355,7 +362,7 @@ impl RequestHandler for ServerRequestHandler {
                 .map_err(to_sdk_error)
         })
         .await
-        .expect("spawn_blocking task panicked or runtime shut down")
+        .map_err(backend_failed)?
     }
 
     async fn subscribe_to_task(

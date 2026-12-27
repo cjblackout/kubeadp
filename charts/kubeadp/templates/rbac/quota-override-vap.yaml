@@ -43,7 +43,7 @@ spec:
     - name: isOperator
       expression: >-
         request.userInfo.username ==
-        "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
+        "system:serviceaccount:{{ include "kubeadp.namespace" . }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
   validations:
     - expression: >-
         !variables.overrideAdded ||
@@ -101,7 +101,7 @@ spec:
     - name: isOperator
       expression: >-
         request.userInfo.username ==
-        "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
+        "system:serviceaccount:{{ include "kubeadp.namespace" . }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
   validations:
     - expression: >-
         !variables.templateOverrideAdded ||

@@ -149,6 +149,22 @@ impl ClusterClient {
         })
     }
 
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
+    /// The TLS settings of this client for connections other than requests.
+    pub fn tls_config(&self) -> Result<Arc<rustls::ClientConfig>> {
+        match self.ca_bundle.as_deref() {
+            Some(path) => Self::build_tls_config(path),
+            None => Self::tls_config_with(Self::load_roots("")?),
+        }
+    }
+
     fn build_agent(
         base_url: &str,
         ca_bundle: Option<&str>,
@@ -175,6 +191,10 @@ impl ClusterClient {
             .with_context(|| format!("failed to read CA bundle '{}'", path))?;
         let roots = Self::load_roots(&pem)
             .with_context(|| format!("failed to parse a certificate in CA bundle '{}'", path))?;
+        Self::tls_config_with(roots)
+    }
+
+    fn tls_config_with(roots: rustls::RootCertStore) -> Result<Arc<rustls::ClientConfig>> {
         // Name the `ring` provider explicitly: the test binary compiles both
         // `ring` and `aws-lc-rs` (the a2a tree), so rustls cannot auto-detect a
         // single process-level provider and `ClientConfig::builder()` would

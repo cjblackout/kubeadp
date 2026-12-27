@@ -61,7 +61,11 @@ identity. The terminal lives inside the session's section on the owning Agent's 
 same RBAC:
 
 ```bash
-kubeadp-cli session attach <session-name> -n <namespace>
+kubeadp-cli session attach <session-name> -n <namespace>           # read-only
+kubeadp-cli session attach <session-name> -n <namespace> --write   # type into the session
 ```
 
-The connection is read-only by default; it becomes read-write when the caller also has `update` permission on `agentsessions/terminal`.
+- `--write` requires `update` on `agentsessions/terminal`.
+- `Ctrl-]` detaches; in a read-only terminal `Ctrl-C` does too.
+- The window size of the local terminal is sent with `--write`.
+- `https://` servers are verified with the CA bundle of the CLI configuration (`auth login --ca-bundle`) and the public root certificates.

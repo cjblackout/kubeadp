@@ -49,7 +49,7 @@ webhooks:
     clientConfig:
       service:
         name: {{ include "kubeadp.fullname" . }}-webhook
-        namespace: {{ .Release.Namespace }}
+        namespace: {{ include "kubeadp.namespace" . }}
         path: /validate-kubeadp-io-v1alpha1-job
     rules:
       - apiGroups: ["kubeadp.io"]

@@ -205,7 +205,7 @@ function DashboardPage() {
           >
             <p className="text-xs font-medium opacity-70">{stat.label}</p>
             <p className={`text-2xl font-display font-bold mt-1 ${stat.accent}`}>
-              {isLoading ? '-' : stat.value}
+              {isLoading ? '—' : stat.value}
             </p>
           </div>
         ))}

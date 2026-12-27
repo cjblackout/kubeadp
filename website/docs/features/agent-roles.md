@@ -212,7 +212,7 @@ Opening a session's section on the Agent page shows a **terminal cockpit** that 
 - **Tabs.** The cockpit also hosts the ring **Log** (manual refresh), the **Message** form, and a **Config** view rendering the session spec, `status.configHash`, and conditions.
 - **One section open at a time.** Expanding one session collapses the others, which disconnects their terminals; only the open section has a live terminal attached. Agents that host `jobs` show the **Jobs** tab; Agents that host `sessions` show the **Sessions** tab; Agents hosting both show both.
 
-From the command line, `kubeadp-cli session attach <session-name> [-n ns] [--server URL]` attaches the same terminal over WebSocket using the kubeconfig bearer token (Ctrl-] detaches).
+From the command line, `kubeadp-cli session attach <session-name> [-n ns] [--server URL] [--write]` attaches the same terminal with the token of the current kubeconfig context: read-only, or read-write with `--write` (Ctrl-] detaches).
 
 ## Access control
 

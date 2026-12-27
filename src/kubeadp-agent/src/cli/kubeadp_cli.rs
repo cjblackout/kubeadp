@@ -279,7 +279,7 @@ pub enum AgentCommand {
     },
     /// Cancel an in-progress engine authentication flow on an agent
     AuthCancel { name: String },
-    /// Attach to an agent's terminal
+    /// Open a shell on an agent (Ctrl-] detaches)
     Attach { name: String },
 }
 
@@ -334,8 +334,13 @@ pub enum SessionCommand {
     },
     /// Send a message to a session
     Message { name: String, message: String },
-    /// Attach to a session's terminal
-    Attach { name: String },
+    /// Attach to a session's terminal, read-only by default (Ctrl-] detaches)
+    Attach {
+        name: String,
+        /// Type into the session; requires update on agentsessions/terminal
+        #[arg(long)]
+        write: bool,
+    },
     /// Enable or update a share link for a session (read-only by default)
     Share {
         /// Session object name
@@ -639,15 +644,8 @@ impl KubeadpCli {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(&server, tok.clone(), ca_bundle.as_deref())?;
-                run_agent_command(
-                    &client,
-                    &server,
-                    &ns,
-                    tok.as_deref(),
-                    command,
-                    self.global_opts.yes,
-                )
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
+                run_agent_command(&client, &ns, command, self.global_opts.yes)
             }
             TopCommand::Cronjob { command } => {
                 let (server, ns, ca_bundle) =
@@ -670,12 +668,11 @@ impl KubeadpCli {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(&server, tok.clone(), ca_bundle.as_deref())?;
+                let client = ClusterClient::new(&server, tok, ca_bundle.as_deref())?;
                 run_session_command(
                     &client,
                     &server,
                     &ns,
-                    tok.as_deref(),
                     self.agent.as_deref(),
                     command,
                     self.global_opts.yes,
@@ -769,9 +766,7 @@ impl KubeadpCli {
 
 fn run_agent_command(
     client: &ClusterClient,
-    server: &str,
     ns: &str,
-    tok: Option<&str>,
     command: AgentCommand,
     yes: bool,
 ) -> anyhow::Result<()> {
@@ -860,9 +855,9 @@ fn run_agent_command(
         }
         AgentCommand::Attach { name } => {
             crate::cli::terminal::attach_terminal(
-                server,
+                client,
                 &format!("{}/terminal", base(&name)),
-                tok,
+                false,
             )?;
         }
     }
@@ -874,7 +869,6 @@ fn run_session_command(
     client: &ClusterClient,
     server: &str,
     ns: &str,
-    tok: Option<&str>,
     agent: Option<&str>,
     command: SessionCommand,
     yes: bool,
@@ -991,11 +985,15 @@ fn run_session_command(
             ))?;
             print!("{}", text);
         }
-        SessionCommand::Attach { name } => {
+        SessionCommand::Attach { name, write } => {
+            let mode = if write { "rw" } else { "ro" };
             crate::cli::terminal::attach_terminal(
-                server,
-                &format!("/api/v1/namespaces/{}/agentsessions/{}/terminal", ns, name),
-                tok,
+                client,
+                &format!(
+                    "/api/v1/namespaces/{}/agentsessions/{}/terminal?mode={}",
+                    ns, name, mode
+                ),
+                !write,
             )?;
         }
         SessionCommand::Share {

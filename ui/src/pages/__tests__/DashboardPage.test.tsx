@@ -353,7 +353,7 @@ describe('DashboardPage', () => {
 
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
-    // Stat cards show '-' when loading
+    // Stat cards show a dash when loading
     const dashes = screen.getAllByText('—');
     expect(dashes.length).toBe(5); // 5 stat cards
   });

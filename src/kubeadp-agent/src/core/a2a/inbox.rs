@@ -739,6 +739,7 @@ impl InboxStore {
     pub fn enqueue(&self, msg: QueuedMessage) -> Result<EnqueueOutcome, String> {
         let (run_id, message_id) = self.key(&msg.message_id);
         let mut dropped = Vec::new();
+        let mut expired = Vec::new();
         let outcome = self.with_conn(|conn| {
             conn.execute_batch("BEGIN IMMEDIATE")
                 .map_err(|e| format!("failed to begin enqueue transaction: {e}"))?;
@@ -778,7 +779,7 @@ impl InboxStore {
                 if inserted == 0 {
                     return Ok(EnqueueOutcome::Duplicate);
                 }
-                self.prune_and_bound(conn, msg.queued_at, &mut dropped)?;
+                self.prune_and_bound(conn, msg.queued_at, &mut dropped, &mut expired)?;
                 Ok(EnqueueOutcome::Stored)
             })();
             match outcome {
@@ -799,19 +800,20 @@ impl InboxStore {
         if outcome == Ok(EnqueueOutcome::Stored) {
             self.record_audit(&msg);
         }
-        if !dropped.is_empty() {
-            self.record_dropped_audits(dropped);
-        }
+        self.record_removed_audits(dropped, outcome::DROPPED);
+        self.record_removed_audits(expired, outcome::EXPIRED);
         outcome
     }
 
-    /// Records the `dropped` audit rows for messages the bounded queue
-    /// removed, best effort.
-    fn record_dropped_audits(&self, dropped: Vec<QueuedMessage>) {
+    /// Records the audit rows for messages an enqueue removed, best effort.
+    fn record_removed_audits(&self, removed: Vec<QueuedMessage>, reason: &str) {
+        if removed.is_empty() {
+            return;
+        }
         let Some(audit) = self.audit() else {
             return;
         };
-        for m in dropped {
+        for m in removed {
             let _ = audit.record(AuditRow {
                 run_id: self.run_id(),
                 message_id: m.message_id.clone(),
@@ -822,7 +824,7 @@ impl InboxStore {
                 channel: None,
                 delivered_at: Some(m.queued_at),
                 injected_at: None,
-                outcome: outcome::DROPPED.to_string(),
+                outcome: reason.to_string(),
                 timestamp: now_unix(),
             });
         }
@@ -838,19 +840,43 @@ impl InboxStore {
     /// `a2a_message` row (sender [`NOTE_SENDER`], newest `queued_at`), which
     /// `pending`/`drain` serve and an injection consumes like any message. Any
     /// dropped (bounded-queue) messages are pushed into `dropped` so the
-    /// caller can audit them (SPEC §7.15); their text is deleted at once.
+    /// caller can audit them (SPEC §7.15), expired ones into `expired`; their
+    /// text is deleted at once.
     fn prune_and_bound(
         &self,
         conn: &Connection,
         now: u64,
         dropped: &mut Vec<QueuedMessage>,
+        expired: &mut Vec<QueuedMessage>,
     ) -> Result<(), String> {
         let (run_id,) = (self.run_id(),);
-        conn.execute(
-            "DELETE FROM a2a_message WHERE run_id=?1 AND fake=?2 AND injected_at IS NULL AND (?3 - queued_at) >= ?4",
-            rusqlite::params![run_id, i64::from(self.fake), now, self.ttl_secs],
-        )
-        .map_err(|e| format!("failed to prune the A2A inbox: {e}"))?;
+        let prune_error = |e| format!("failed to prune the A2A inbox: {e}");
+        let mut stmt = conn
+            .prepare(
+                "DELETE FROM a2a_message WHERE run_id=?1 AND fake=?2 AND injected_at IS NULL AND (?3 - queued_at) >= ?4
+                 RETURNING message_id, sender, framed, queued_at",
+            )
+            .map_err(prune_error)?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![run_id, i64::from(self.fake), now, self.ttl_secs],
+                |row| {
+                    Ok(QueuedMessage {
+                        message_id: row.get(0)?,
+                        sender: row.get(1)?,
+                        framed: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                        queued_at: row.get(3)?,
+                        hop: 0,
+                        context_id: None,
+                        task_id: None,
+                    })
+                },
+            )
+            .map_err(prune_error)?;
+        for row in rows {
+            expired.push(row.map_err(prune_error)?);
+        }
+        drop(stmt);
         // Acknowledged rows are the dedupe store only for the retention
         // window: without this prune a long-lived run's injected history
         // grows without bound.
@@ -2058,6 +2084,16 @@ mod tests {
             rows.iter().any(|r| r.outcome == outcome::DROPPED),
             "an overflow must record a dropped audit row"
         );
+
+        // An enqueue that finds a message past its lifetime records it too.
+        let mut old = msg("old", "late");
+        old.queued_at = 1;
+        inbox.enqueue(old).unwrap();
+        inbox.enqueue(msg("next", "text")).unwrap();
+        let rows = audit.rows_for_run("run-expire-drop");
+        assert!(rows
+            .iter()
+            .any(|r| r.message_id == "old" && r.outcome == outcome::EXPIRED));
         // Audit rows are metadata-only: `AuditRow` has no text field.
     }
 
