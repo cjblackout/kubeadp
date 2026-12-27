@@ -41,14 +41,16 @@ async function runSection(page, h, ctx) {
     h.assert((await page.getByRole('heading', { name: /^Topology$/ }).count()) === 0, 'Topology section should be removed');
     h.assert((await page.getByRole('heading', { name: /^Sessions$/ }).count()) > 0, 'Expected the Sessions section');
     h.assert((await page.getByRole('heading', { name: /^Jobs$/ }).count()) > 0, 'Expected the Jobs section');
-    const table = page.locator('table').first();
+    // On a phone the table is a list.
+    const phone = Boolean(ctx.projectName?.includes('mobile'));
+    const table = page.locator(phone ? 'ul[aria-label="Agents"]' : 'table[aria-label="Agents"]');
     await table.waitFor({ state: 'visible', timeout: 10000 });
-    const headers = await table.locator('thead th').allTextContents();
-    const headerText = headers.join(' ');
-    h.assert(/Name/i.test(headerText) && /Hosts/i.test(headerText) && /Status/i.test(headerText) && /Engine/i.test(headerText),
-      `Expected Name/Hosts/Status/Engine columns in Agents table, got: ${headerText}`);
-    const rows = table.locator('tbody tr');
-    h.assert((await rows.count()) >= 3, 'Expected at least 3 member rows in the Agents table');
+    if (!phone) {
+      const headerText = (await table.locator('thead th').allTextContents()).join(' ');
+      h.assert(/Name/i.test(headerText) && /Hosts/i.test(headerText) && /Status/i.test(headerText) && /Engine/i.test(headerText),
+        `Expected Name/Hosts/Status/Engine columns in Agents table, got: ${headerText}`);
+    }
+    h.assert((await table.locator(phone ? 'li' : 'tbody tr').count()) >= 3, 'Expected at least 3 member rows in the Agents table');
     for (const member of ['orch-antigravity', 'worker-opencode', 'worker-claude']) {
       const link = table.locator(`a[href="/agents/${ns}/${member}"]`);
       h.assert((await link.count()) > 0, `Expected a link to member ${member}`);
@@ -64,8 +66,8 @@ async function runSection(page, h, ctx) {
     const body = await page.locator('body').innerText();
     h.assert(/Healthy/.test(body), 'Expected the team health to be Healthy');
     h.assert(/Running jobs/i.test(body) && /Queued jobs/i.test(body), 'Expected the job stat cards');
-    const rowTexts = await page.locator('table tbody tr').allInnerTexts();
-    const hasLiveActiveMember = rowTexts.some((t) => /\bLive\b/.test(t) && /\b1\s*$/.test(t));
+    const rowTexts = await page.locator('table[aria-label="Agents"] tbody tr, ul[aria-label="Agents"] > li').allInnerTexts();
+    const hasLiveActiveMember = rowTexts.some((t) => /\bLive\b/.test(t) && /\b1\b/.test(t));
     h.assert(hasLiveActiveMember, `Expected a Live member row with 1 active job, got rows: ${JSON.stringify(rowTexts)}`);
   });
 
@@ -74,7 +76,7 @@ async function runSection(page, h, ctx) {
     const engines = ['Antigravity', 'Claude Code', 'OpenCode'];
     const rowText = async (url, agent) => {
       await page.goto(`${ctx.baseUrl}${url}`, { waitUntil: 'domcontentloaded' });
-      const row = page.locator('tr', { has: page.locator(`a[href="/agents/${ns}/${agent}"]`) }).first();
+      const row = page.locator('tbody tr, ul[aria-label="Agents"] > li', { has: page.locator(`a[href="/agents/${ns}/${agent}"]`) }).first();
       await row.waitFor({ state: 'visible', timeout: 10000 });
       return row.innerText();
     };
@@ -99,6 +101,52 @@ async function runSection(page, h, ctx) {
         }
       }
     }
+  });
+
+  await h.step('ui_detail_pages_fit_and_delete_is_last', async () => {
+    const urls = [
+      `/teams/${ns}/core-team`,
+      `/projects/${ns}/default`,
+      `/cronjobs/${ns}/nightly-audit#history`,
+      `/agents/${ns}/worker-opencode`,
+      `/agents/${ns}/worker-opencode#jobs`,
+      '/roles/default/configmap-reader',
+    ];
+    for (const url of urls) {
+      await page.goto('about:blank');
+      await page.goto(`${ctx.baseUrl}${url}`, { waitUntil: 'domcontentloaded' });
+      const del = page.getByRole('button', { name: 'Delete', exact: true }).first();
+      await del.waitFor({ state: 'visible', timeout: 10000 });
+      h.assert(await del.evaluate((el) => !el.nextElementSibling), `${url}: Delete is not the last button of its row`);
+      if (!ctx.projectName?.includes('mobile')) continue;
+      const cut = await page.evaluate(() =>
+        [...document.querySelectorAll('main table')]
+          .map((t) => t.parentElement)
+          .filter((e) => e.scrollWidth > e.clientWidth + 1)
+          .map((e) => e.textContent.slice(0, 80)));
+      h.assert(cut.length === 0, `${url}: tables wider than the phone: ${cut.join(' | ')}`);
+    }
+    await page.goto(`${ctx.baseUrl}/projects/${ns}/default`, { waitUntil: 'domcontentloaded' });
+    const contexts = page.locator('[aria-label="Contexts list"]');
+    await contexts.waitFor({ state: 'visible', timeout: 10000 });
+    h.assert(!/https?:/.test(await contexts.innerText()), 'Expected a closed context to show its name and type only');
+    await contexts.getByRole('button', { name: 'Expand row' }).first().click();
+    h.assert(/https?:/.test(await contexts.innerText()), 'Expected the source of a context after opening it');
+  });
+
+  await h.step('ui_session_log_and_files', async () => {
+    await page.goto(`${ctx.baseUrl}/agents/${ns}/orch-antigravity#sessions`, { waitUntil: 'domcontentloaded' });
+    await page.locator('button[aria-expanded="false"]').filter({ hasText: /Release retro/ }).first().click();
+    await page.getByRole('button', { name: 'Log', exact: true }).click();
+    const log = page.getByTestId('session-log');
+    await log.getByText('Following').waitFor({ state: 'visible', timeout: 10000 });
+    await log.locator('.xterm').waitFor({ state: 'visible', timeout: 10000 });
+    await log.getByRole('button', { name: 'Follow', exact: true }).click();
+    await log.getByText('Paused').waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('button', { name: 'Files', exact: true }).click();
+    await page.getByText('src/', { exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByText('README.md', { exact: true }).first().click();
+    await page.getByText('# Release retro').waitFor({ state: 'visible', timeout: 10000 });
   });
 
   await h.step('ui_teams_create_form', async () => {

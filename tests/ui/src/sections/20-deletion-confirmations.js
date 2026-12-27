@@ -100,7 +100,7 @@ async function runSection(page, h, ctx) {
       if (req.method() === 'PATCH' && /\/agents\/worker-opencode$/.test(req.url())) patches.push(req.postDataJSON());
     });
     await gotoAndWaitReady(page, `${ctx.baseUrl}/projects/${ns}/default`);
-    const row = page.locator('tr').filter({ hasText: 'worker-opencode' }).first();
+    const row = page.locator('tbody tr, ul[aria-label="Agents"] > li').filter({ hasText: 'worker-opencode' }).first();
     await row.getByRole('button', { name: 'Remove' }).click();
     const dlg = page.getByRole('alertdialog');
     await dlg.getByRole('heading', { name: 'Remove Agent' }).waitFor({ state: 'visible', timeout: 10000 });

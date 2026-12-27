@@ -725,6 +725,14 @@ async function installMockRoutes(page, state) {
     if (/\/jobs\/[^/]+\/logs$/.test(p)) return text('', 200, 'text/event-stream');
     if (/\/jobs\/[^/]+\/diff$/.test(p)) return text('');
     if (/\/jobs\/[^/]+\/files$/.test(p)) return json([]);
+    if (/\/agentsessions\/[^/]+\/files$/.test(p)) {
+      return json([
+        { name: 'README.md', type: 'f', size: 18, mtime: '2026-01-05T10:00:00Z' },
+        { name: 'src', type: 'd', size: 4096, mtime: '2026-01-05T10:00:00Z' },
+      ]);
+    }
+    if (/\/agentsessions\/[^/]+\/cat$/.test(p)) return text('# Release retro\n');
+    if (/\/agentsessions\/[^/]+\/log$/.test(p)) return text('session started\nreading README.md\n');
     if (/\/jobs\/[^/]+\/cat$/.test(p)) return text('');
     if (/\/jobs\/[^/]+\/todo$/.test(p)) return json([]);
     if (/\/jobs\/[^/]+\/permissions$/.test(p)) return json([]);

@@ -1,9 +1,7 @@
 // Copyright Contributors to the kubeadp project
 import React from 'react';
 import type { RoleItem, RolePolicyRule } from '../api/client';
-
-const TH = 'px-4 py-2.5 text-left text-[11px] font-display font-medium text-stone-400';
-const TD = 'px-4 py-2.5 text-sm';
+import { ResourceTable, type ResourceColumn } from './ResourceTable';
 
 /** Join a list of values for display: an empty list is a dash, the empty API
  *  group ("") is shown as "core". */
@@ -11,6 +9,28 @@ function joinList(values?: string[]): string {
   if (!values || values.length === 0) return '—';
   return values.map((v) => (v === '' ? 'core' : v)).join(', ');
 }
+
+const column = (
+  key: keyof RolePolicyRule,
+  label: string,
+  mobileRole?: 'name',
+): ResourceColumn<RolePolicyRule> => ({
+  key,
+  label,
+  mobileRole,
+  mobileLabel: label,
+  mobileLine: true,
+  className: 'whitespace-normal',
+  render: (rule) => <span className={mobileRole ? 'whitespace-normal' : 'min-w-0 break-words'}>{joinList(rule[key])}</span>,
+});
+
+const COLUMNS: ResourceColumn<RolePolicyRule>[] = [
+  column('verbs', 'Verbs', 'name'),
+  column('resources', 'Resources'),
+  column('apiGroups', 'API Groups'),
+  column('resourceNames', 'Names'),
+  column('nonResourceURLs', 'Non-Resource URLs'),
+];
 
 /** Read-only table of a role's policy rules. An empty cell is a dash (not a
  *  wildcard); the empty API group is shown as "core". Scope is deliberately
@@ -21,29 +41,14 @@ export function RoleRuleRows({ rules }: { rules: RolePolicyRule[] }) {
     return <p className="text-sm text-stone-500">This role grants no permissions.</p>;
   }
   return (
-    <div className="overflow-x-auto rounded-lg border border-stone-200">
-      <table className="w-full min-w-[560px]">
-        <thead>
-          <tr className="border-b border-stone-200 bg-stone-50">
-            <th className={TH}>Verbs</th>
-            <th className={TH}>Resources</th>
-            <th className={TH}>API Groups</th>
-            <th className={TH}>Names</th>
-            <th className={TH}>Non-Resource URLs</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rules.map((rule, i) => (
-            <tr key={i} className="border-b border-stone-100 last:border-0">
-              <td className={TD}>{joinList(rule.verbs)}</td>
-              <td className={TD}>{joinList(rule.resources)}</td>
-              <td className={TD}>{joinList(rule.apiGroups)}</td>
-              <td className={TD}>{joinList(rule.resourceNames)}</td>
-              <td className={TD}>{joinList(rule.nonResourceURLs)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="rounded-xl border border-stone-200">
+      <ResourceTable<RolePolicyRule>
+        rows={rules}
+        columns={COLUMNS}
+        getRowKey={(rule) => String(rules.indexOf(rule))}
+        emptyState={null}
+        ariaLabel="Rules"
+      />
     </div>
   );
 }

@@ -223,22 +223,19 @@ function ContextExpandedBody({
         </div>
         {item.type === 'Git' ? (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-            <div>
-              <span className="font-medium text-stone-500">Branch: </span>
-              <span className="font-mono text-stone-700">{worker?.branch || src?.ref || '—'}</span>
-            </div>
-            <div>
-              <span className="font-medium text-stone-500">Commit: </span>
-              <span className="font-mono text-stone-700">{worker?.head ? worker.head.slice(0, 8) : '—'}</span>
-            </div>
-            <div>
-              <span className="font-medium text-stone-500">Path: </span>
-              <span className="font-mono text-stone-700 break-all">{worker?.path || src?.path || '—'}</span>
-            </div>
-            <div>
-              <span className="font-medium text-stone-500">Jobs: </span>
-              <span className="font-mono text-stone-700">{worker?.jobs_count ?? '—'}</span>
-            </div>
+            {[
+              ['Branch', worker?.branch || src?.ref],
+              ['Commit', worker?.head?.slice(0, 8)],
+              ['Path', worker?.path || src?.path],
+              ['Jobs', worker?.jobs_count],
+            ]
+              .filter(([, value]) => value !== undefined && value !== '')
+              .map(([label, value]) => (
+                <div key={label}>
+                  <span className="font-medium text-stone-500">{label}: </span>
+                  <span className="font-mono text-stone-700 break-all">{value}</span>
+                </div>
+              ))}
           </div>
         ) : (
           src?.path && (
@@ -338,10 +335,12 @@ function ContextExpandedBody({
     <div className="space-y-2">
       {item.description && <p className="text-xs text-stone-500">{item.description}</p>}
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-xs">
-        <span>
-          <span className="font-medium text-stone-500">Mount Path: </span>
-          <span className="font-mono text-stone-700 break-all">{item.mountPath || '—'}</span>
-        </span>
+        {item.mountPath && (
+          <span>
+            <span className="font-medium text-stone-500">Mount Path: </span>
+            <span className="font-mono text-stone-700 break-all">{item.mountPath}</span>
+          </span>
+        )}
         <span>
           <span className="font-medium text-stone-500">Origin: </span>
           <span className="text-stone-700">{originLabel(item.origin)}</span>
@@ -461,7 +460,7 @@ export default function ContextList({
         columns={columns}
         getRowKey={(row) => row.key}
         emptyState={<p className="text-sm text-stone-400">No contexts.</p>}
-        ariaLabel={`${title} list`}
+        ariaLabel={`${title || 'Contexts'} list`}
         renderExpanded={(row) => (
           <ContextExpandedBody row={row} content={content[row.key]} onExpand={ensureLoaded} />
         )}
