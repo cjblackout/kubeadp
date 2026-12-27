@@ -827,7 +827,7 @@ fn build_retry_prompt(
 
 /// Claims the retry slot for this attempt and holds the conversation-writer
 /// marker for its duration. Sets the meta to Running with a fresh pid anchor,
-/// then, under the per-host slot lock: enforces max-parallel, admits quota,
+/// admits quota, then, under the per-host slot lock: enforces max-parallel,
 /// runs the atomic conditional claim (`retry_count` guard), clears the settled
 /// memory status, unpauses, and persists the Running row. Returns the writer
 /// guard that must live until the attempt's program stops writing the
@@ -889,6 +889,27 @@ fn claim_retry_slot(
         }
     };
 
+    // The quota check can ask the provider, which takes up to a minute: it runs
+    // before the slot lock, so it never holds up the start of another job.
+    check_parallel_limit(config)?;
+    let quota_engine: String = match job_engine {
+        Some(je) => je.id().to_string(),
+        None => meta
+            .engine
+            .as_deref()
+            .or(config.default_engine.as_deref())
+            .unwrap_or("antigravity")
+            .to_string(),
+    };
+    let quota_model = meta.model.as_deref().or(config.default_model.as_deref());
+    let quota_decision = crate::core::quota::admit(config, &quota_engine, quota_model);
+    if !quota_decision.allowed {
+        return Err(crate::core::error::AgentRunError::quota_denied(
+            quota_decision.reasons.join("; "),
+        )
+        .into());
+    }
+
     // Enforce the same max-parallel limit `start` applies and reserve the slot
     // atomically with claiming + persisting the `Running` row (with cleared
     // pid/exit_code and fresh `started_at`) so concurrent `start`/`retry`
@@ -896,23 +917,6 @@ fn claim_retry_slot(
     {
         let _slot_guard = crate::core::commands::start::parallel_slot_lock();
         check_parallel_limit(config)?;
-        let quota_engine: String = match job_engine {
-            Some(je) => je.id().to_string(),
-            None => meta
-                .engine
-                .as_deref()
-                .or(config.default_engine.as_deref())
-                .unwrap_or("antigravity")
-                .to_string(),
-        };
-        let quota_model = meta.model.as_deref().or(config.default_model.as_deref());
-        let quota_decision = crate::core::quota::admit(config, &quota_engine, quota_model);
-        if !quota_decision.allowed {
-            return Err(crate::core::error::AgentRunError::quota_denied(
-                quota_decision.reasons.join("; "),
-            )
-            .into());
-        }
         claim_retry_attempt(&config.state_root, &meta.job_id, expected_retry_count)?;
         // Clear the previous run's settled memory status so the new run is
         // tracked as unsettled until its own retain completes.

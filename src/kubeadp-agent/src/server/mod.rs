@@ -2019,7 +2019,10 @@ async fn log_job(
             loop {
                 let c = Arc::clone(&cfg);
                 let id = jid.clone();
-                let res = run_blocking(move || read_log_bytes(&c, &id, cur_offset, None)).await;
+                // In pieces, so a long log is never held in memory as a whole.
+                let res =
+                    run_blocking(move || read_log_bytes(&c, &id, cur_offset, Some(LOG_LIMIT_MAX)))
+                        .await;
                 match res {
                     Ok((mut bytes, new_offset, _)) => {
                         let new_offset = complete_lines(&mut bytes, new_offset);
