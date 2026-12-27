@@ -132,7 +132,7 @@ function CronJobDetailPage() {
   const triggerMutation = useMutation({
     mutationFn: () => api.triggerCronJob(namespace!, name!),
     onSuccess: () => {
-      addToast(`Cron job "${name}" triggered successfully`, 'success');
+      addToast(`Cron job "${name}" triggered`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjob', namespace, name] });
       queryClient.invalidateQueries({ queryKey: ['cronjob-history', namespace, name] });
     },

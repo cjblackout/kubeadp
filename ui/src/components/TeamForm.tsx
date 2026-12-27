@@ -53,7 +53,7 @@ export default function TeamForm({ mode, initial, namespace: fixedNamespace, onS
       const team = name.trim();
       queryClient.invalidateQueries({ queryKey: ['teams'] });
       queryClient.invalidateQueries({ queryKey: ['team', namespace, team] });
-      addToast(`Team "${team}" ${isEdit ? 'updated' : 'created'} successfully`, 'success');
+      addToast(`Team "${team}" ${isEdit ? 'updated' : 'created'}`, 'success');
       onSuccess(team, namespace);
     },
     onError: (err: Error) => addToast(`Failed to ${isEdit ? 'update' : 'create'} team: ${err.message}`, 'error'),

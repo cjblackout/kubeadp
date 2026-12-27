@@ -672,7 +672,7 @@ const SPA_HTML = `<!doctype html>
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       }).then(function () {
-        toast('Job "' + name + '" created successfully');
+        toast('Job "' + name + '" created');
         // SPA navigation (no full reload, so the toast survives for the
         // spec's toastText poll): pushState + re-render the detail page.
         history.pushState({}, '', '/jobs/' + enc(state.ns) + '/' + enc(name));

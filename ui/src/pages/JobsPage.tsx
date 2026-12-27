@@ -183,7 +183,7 @@ function JobsPage() {
     setBatchAction(null);
     queryClient.invalidateQueries({ queryKey: ['jobs'] });
     if (failed === 0) {
-      addToast(`${success} job(s) ${action === 'delete' ? 'deleted' : 'stopped'} successfully`, 'success');
+      addToast(`${success} ${success === 1 ? 'job' : 'jobs'} ${action === 'delete' ? 'deleted' : 'stopped'}`, 'success');
     } else {
       addToast(`${success} succeeded, ${failed} failed`, 'error');
     }

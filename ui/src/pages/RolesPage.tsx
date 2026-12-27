@@ -228,7 +228,7 @@ export default function RolesPage() {
       } else {
         await api.deleteRole(deleteTarget.namespace!, deleteTarget.name);
       }
-      addToast(`Deleted role "${deleteTarget.name}".`, 'success');
+      addToast(`Role "${deleteTarget.name}" deleted`, 'success');
       setDeleteTarget(null);
       queryClient.invalidateQueries({ queryKey: ['roles'] });
       queryClient.invalidateQueries({ queryKey: ['clusterroles'] });

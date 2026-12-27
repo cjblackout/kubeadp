@@ -197,7 +197,7 @@ function ShareTerminalPage() {
             </svg>
           </div>
           <h1 className="text-lg font-medium text-stone-200 mb-2">Share Link Unavailable</h1>
-          <p className="text-sm text-stone-500">{errorMessage || 'This share link is invalid or has expired.'}</p>
+          <p className="text-sm text-stone-400">{errorMessage || 'This share link is invalid or has expired.'}</p>
         </div>
       </div>
     );
@@ -209,7 +209,7 @@ function ShareTerminalPage() {
       <div className="always-dark min-h-screen bg-stone-950 flex items-center justify-center">
         <div className="text-center">
           <div className="w-5 h-5 border-2 border-stone-700 border-t-emerald-400 rounded-full animate-spin mx-auto mb-3" />
-          <p className="text-sm text-stone-500">Connecting...</p>
+          <p className="text-sm text-stone-400">Connecting...</p>
         </div>
       </div>
     );
@@ -230,13 +230,13 @@ function ShareTerminalPage() {
         <div className="flex items-center space-x-3">
           <div className="flex items-center space-x-2">
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${statusDot}`} />
-            <span className="text-[11px] font-medium text-stone-500">Terminal</span>
+            <span className="text-[11px] font-medium text-stone-400">Terminal</span>
           </div>
           <span className="text-sm text-stone-300 font-mono">{shareInfo.sessionName}</span>
           {shareInfo.readOnly && (
             <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-stone-700 text-stone-200">Read-Only</span>
           )}
-          <span className="text-[11px] text-stone-600">{shareInfo.namespace}</span>
+          <span className="text-[11px] text-stone-400">{shareInfo.namespace}</span>
           {shareInfo.expiresAt && (() => {
             const expiry = formatExpiry(shareInfo.expiresAt);
             return (
@@ -255,7 +255,7 @@ function ShareTerminalPage() {
         <div className="flex items-center space-x-1">
           <button
             onClick={() => setIsMaximized(!isMaximized)}
-            className="p-1.5 rounded-md text-stone-500 hover:text-stone-300 hover:bg-white/5 transition-colors"
+            className="p-1.5 rounded-md text-stone-400 hover:text-stone-200 hover:bg-white/5 transition-colors"
             title={isMaximized ? 'Restore' : 'Maximize'}
           >
             {isMaximized ? (
@@ -300,8 +300,8 @@ function ShareTerminalPage() {
       {/* Footer */}
       {!isMaximized && (
       <div className="px-4 py-1.5 bg-stone-900/50 border-t border-stone-800/40 flex items-center justify-between gap-3 flex-shrink-0">
-        <span className="text-[10px] text-stone-700">Powered by kubeadp</span>
-        <span className="text-[10px] text-stone-600 truncate max-w-xs">{shareInfo.agentName}</span>
+        <span className="text-[10px] text-stone-400">Powered by kubeadp</span>
+        <span className="text-[10px] text-stone-400 truncate max-w-xs">{shareInfo.agentName}</span>
       </div>
       )}
     </div>

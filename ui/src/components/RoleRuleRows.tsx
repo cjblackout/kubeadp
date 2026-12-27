@@ -25,10 +25,10 @@ const column = (
 });
 
 const COLUMNS: ResourceColumn<RolePolicyRule>[] = [
-  column('verbs', 'Verbs', 'name'),
+  column('verbs', 'Allowed Actions', 'name'),
   column('resources', 'Resources'),
   column('apiGroups', 'API Groups'),
-  column('resourceNames', 'Names'),
+  column('resourceNames', 'Resource Names'),
   column('nonResourceURLs', 'Non-Resource URLs'),
 ];
 

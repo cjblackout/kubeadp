@@ -71,7 +71,7 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
       const ns = proj.namespace || namespace;
       queryClient.invalidateQueries({ queryKey: ['projects'] });
       queryClient.invalidateQueries({ queryKey: ['project', ns, proj.name] });
-      addToast(`Project "${proj.name}" ${isEdit ? 'updated' : 'created'} successfully`, 'success');
+      addToast(`Project "${proj.name}" ${isEdit ? 'updated' : 'created'}`, 'success');
       onSuccess(proj, ns);
     },
     onError: (err: Error) => addToast(`Failed to ${isEdit ? 'update' : 'create'} project: ${err.message}`, 'error'),

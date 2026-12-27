@@ -42,7 +42,7 @@ function RoleDetailPage() {
       setDeleteOpen(false);
       queryClient.invalidateQueries({ queryKey: ['roles'] });
       queryClient.invalidateQueries({ queryKey: ['clusterroles'] });
-      addToast(`Deleted role "${name}".`, 'success');
+      addToast(`Role "${name}" deleted`, 'success');
       navigate('/roles');
     },
     onError: (e: Error) => addToast(`Could not delete role: ${e.message}`, 'error'),

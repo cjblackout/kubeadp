@@ -237,7 +237,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   const submitCodeMutation = useMutation({
     mutationFn: (code: string) => api.submitAgentWorkerAuthCode(agent.namespace, agent.name, code),
     onSuccess: () => {
-      addToast('Auth code submitted successfully', 'success');
+      addToast('Auth code submitted', 'success');
       setAuthCode('');
       setAuthStartResult(null);
       refetchAuth();

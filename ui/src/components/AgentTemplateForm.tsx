@@ -109,7 +109,7 @@ export default function AgentTemplateForm({
     onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['agent-templates'] });
       queryClient.invalidateQueries({ queryKey: ['agent-template'] });
-      addToast(`Template "${saved.name}" ${isEdit ? 'updated' : 'created'} successfully`, 'success');
+      addToast(`Template "${saved.name}" ${isEdit ? 'updated' : 'created'}`, 'success');
       onSuccess(saved);
     },
     onError: (err: Error) => addToast(`Failed to ${isEdit ? 'update' : 'create'} template: ${err.message}`, 'error'),

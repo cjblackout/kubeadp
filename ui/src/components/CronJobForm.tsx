@@ -116,7 +116,7 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
     onSuccess: (cj) => {
       queryClient.invalidateQueries({ queryKey: ['cronjobs'] });
       queryClient.invalidateQueries({ queryKey: ['cronjob', cj.namespace, cj.name] });
-      addToast(`Cron job "${cj.name}" ${isEdit ? 'updated' : 'created'} successfully`, 'success');
+      addToast(`Cron job "${cj.name}" ${isEdit ? 'updated' : 'created'}`, 'success');
       onSuccess(cj);
     },
     onError: (err: Error) => {
