@@ -422,7 +422,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     const dialog = screen.getByRole('heading', { name: 'Delete Session' }).closest('dialog') as HTMLElement;
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 
-    await screen.findByText(/Session "sess-1" deleted/);
+    await screen.findByText(/Session "Release retro" deleted/);
     // The open section collapsed, disconnecting its terminal.
     expect(screen.queryByTestId('session-terminal-sess-1')).not.toBeInTheDocument();
   });
