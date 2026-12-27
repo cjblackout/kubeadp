@@ -291,7 +291,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	}
 
 	// Keep the session's per-run credentials delivered and renewed.
-	if err := reconcileRunCreds(ctx, r.Client, sessionRunCredsRun(&session), &agent, workerClient, func() error {
+	if err := reconcileRunCreds(ctx, r.Client, r.sessionPayloadRun(&session, &agent), &agent, workerClient, func() error {
 		return r.writeStatus(ctx, &session)
 	}); err != nil {
 		return ctrl.Result{}, err

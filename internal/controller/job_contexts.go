@@ -84,7 +84,8 @@ func (r *JobReconciler) jobInputs(ctx context.Context, job *kubeadpv1alpha1.Job,
 }
 
 // buildSessionContexts resolves Project and AgentSession contexts into the
-// same JobContexts wire form used by Jobs (without mutating a job prompt).
+// same JobContexts wire form used by Jobs, and returns the text of the contexts
+// without a path.
 func buildSessionContexts(
 	ctx context.Context,
 	r *JobReconciler,
@@ -92,12 +93,12 @@ func buildSessionContexts(
 	projectName string,
 	sessionContexts []kubeadpv1alpha1.ContextItem,
 	cfg agentConfig,
-) (*kubeadp.JobContexts, error) {
+) (*kubeadp.JobContexts, string, error) {
 	var projectCtxs []kubeadpv1alpha1.ContextItem
 	if projectName != "" {
 		var proj kubeadpv1alpha1.Project
 		if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: projectName}, &proj); err != nil {
-			return nil, fmt.Errorf("project %q contexts: %w", projectName, err)
+			return nil, "", fmt.Errorf("project %q contexts: %w", projectName, err)
 		}
 		projectCtxs = proj.Spec.Contexts
 	}
@@ -118,22 +119,22 @@ func buildSessionContexts(
 	}
 	mergedCtxs = append(mergedCtxs, sessionContexts...)
 	if len(mergedCtxs) == 0 {
-		return nil, nil
+		return nil, "", nil
 	}
 
 	var contexts kubeadp.JobContexts
-	var dummyReq kubeadp.StartRequest
+	var req kubeadp.StartRequest
 	used := map[string]string{}
 	for i := range mergedCtxs {
 		item := &mergedCtxs[i]
 		name := defaultString(item.Name, fmt.Sprintf("context-%d", i+1))
 		var added kubeadp.JobContexts
-		if err := r.addJobContext(ctx, namespace, cfg, name, item, &dummyReq, &added); err != nil {
-			return nil, fmt.Errorf("context %q: %w", name, err)
+		if err := r.addJobContext(ctx, namespace, cfg, name, item, &req, &added); err != nil {
+			return nil, "", fmt.Errorf("context %q: %w", name, err)
 		}
 		for _, p := range added.Paths() {
 			if other, ok := used[p]; ok {
-				return nil, fmt.Errorf("contexts %q and %q have the same path %q", other, name, p)
+				return nil, "", fmt.Errorf("contexts %q and %q have the same path %q", other, name, p)
 			}
 			used[p] = name
 		}
@@ -142,9 +143,9 @@ func buildSessionContexts(
 		contexts.URLs = append(contexts.URLs, added.URLs...)
 	}
 	if len(used) == 0 {
-		return nil, nil
+		return nil, req.Prompt, nil
 	}
-	return &contexts, nil
+	return &contexts, req.Prompt, nil
 }
 
 func (r *JobReconciler) addJobContext(ctx context.Context, namespace string, cfg agentConfig, name string, item *kubeadpv1alpha1.ContextItem, req *kubeadp.StartRequest, contexts *kubeadp.JobContexts) error {

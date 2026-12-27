@@ -21,13 +21,13 @@ All context types support these optional fields:
 | `name` | string | - | Identifier for logging, XML tags, and deduplication |
 | `description` | string | - | Human-readable documentation (no functional effect) |
 | `type` | string | (required) | Context type: `Text`, `ConfigMap`, `Git`, `Runtime`, or `URL` |
-| `mountPath` | string | - | Destination path (relative to the worktree of the run it belongs to). Empty = the content is added to the run's prompt (Text/ConfigMap/Runtime) or fetched to `.kubeadp/contexts/<name>` with a note in the prompt (URL). A Git context **requires** a `mountPath`. |
+| `mountPath` | string | - | Destination path (relative to the worktree of the run it belongs to). Empty = the content is added to the prompt of a job or the instructions of a session (Text/ConfigMap/Runtime) or fetched to `.kubeadp/contexts/<name>` with a note in the prompt (URL). A Git context **requires** a `mountPath`. |
 | `fileMode` | *int32 | - | File permission mode (e.g., `493` for `0755` to make scripts executable) |
 
 ## Where the Content Ends Up
 
 - **With `mountPath`:** the worker writes the context into the worktree of the run it belongs to: a single `text` value, one ConfigMap key, or a `Runtime` context becomes a file, all keys of a ConfigMap become a directory of files, a Git context is cloned, a URL is fetched to the path. For a Job, the written files are committed as the first commit of the job branch, so they are not part of the job diff. Relative paths are below the worktree; absolute paths are used as-is.
-- **Without `mountPath`:** a `Text`, single-key `ConfigMap` or `Runtime` context has its content appended to the Job's prompt, wrapped in a `<context name="..." type="...">` block. A `URL` context is fetched to `.kubeadp/contexts/<name>` in the worktree and a note in the prompt points the engine to that file. A `Git` context without a `mountPath` is rejected.
+- **Without `mountPath`:** a `Text`, single-key `ConfigMap` or `Runtime` context has its content appended to the Job's prompt, or to the instructions of an AgentSession, wrapped in a `<context name="..." type="...">` block. A `URL` context is fetched to `.kubeadp/contexts/<name>` in the worktree and a note in the prompt (or the instructions) points the engine to that file. A `Git` context without a `mountPath` is rejected.
 
 ## Examples
 

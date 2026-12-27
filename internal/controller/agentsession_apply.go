@@ -188,7 +188,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		return nil, ctrl.Result{RequeueAfter: sessionMinBackoff}, true, nil
 	}
 
-	contexts, err := r.sessionContexts(ctx, session, agent, workspaceDir)
+	contexts, _, err := r.sessionContexts(ctx, session, agent, workspaceDir)
 	if err != nil {
 		sessionRunCredsRun(session).setCondition(metav1.ConditionFalse, runCredsReasonSettingsInvalid, err.Error())
 		logReconcileFailureFrom(ctx, err, "resolve the contexts of the session", session, logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))

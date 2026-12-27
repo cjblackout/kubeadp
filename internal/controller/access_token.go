@@ -507,7 +507,7 @@ func (r *AgentSessionReconciler) sessionApplyBody(
 		}
 		body.AccessToken = spec
 	}
-	run := sessionRunCredsRun(session)
+	run := r.sessionPayloadRun(session, agent)
 	res := buildRunPayload(ctx, r.Client, run, agent, false)
 	session.Status.Credentials = res.Statuses
 	if res.Err != nil {
@@ -522,11 +522,24 @@ func (r *AgentSessionReconciler) sessionApplyBody(
 	return body, nil
 }
 
-// sessionContexts resolves the contexts of the Project and of the session in
-// the form jobs use; nil without any.
-func (r *AgentSessionReconciler) sessionContexts(ctx context.Context, session *kubeadpv1alpha1.AgentSession, agent *kubeadpv1alpha1.Agent, workspaceDir string) (*kubeadp.JobContexts, error) {
+// sessionPayloadRun is the run of a session whose payload carries its contexts
+// without a path.
+func (r *AgentSessionReconciler) sessionPayloadRun(session *kubeadpv1alpha1.AgentSession, agent *kubeadpv1alpha1.Agent) runCredsRun {
+	run := sessionRunCredsRun(session)
+	run.contextText = func(ctx context.Context) (string, error) {
+		_, text, err := r.sessionContexts(ctx, session, agent, ResolveAgentConfig(agent).workspaceDir)
+		return text, err
+	}
+	return run
+}
+
+// sessionContexts resolves the contexts of the Project and of the session: the
+// files in the form jobs use, nil without any, and the text of the contexts
+// without a path. A job gets that text with its prompt, a session with its
+// instructions.
+func (r *AgentSessionReconciler) sessionContexts(ctx context.Context, session *kubeadpv1alpha1.AgentSession, agent *kubeadpv1alpha1.Agent, workspaceDir string) (*kubeadp.JobContexts, string, error) {
 	if session.Spec.Project == "" && len(session.Spec.Contexts) == 0 {
-		return nil, nil
+		return nil, "", nil
 	}
 	cfg := ResolveAgentConfig(agent)
 	cfg.workspaceDir = workspaceDir

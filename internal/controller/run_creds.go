@@ -424,6 +424,9 @@ func loadProjectCredentials(ctx context.Context, c client.Reader, namespace, pro
 }
 
 type runCredsRun struct {
+	// contextText returns the contexts without a path, which a session gets
+	// with its instructions; nil for a job, whose prompt holds them.
+	contextText func(ctx context.Context) (string, error)
 	obj             client.Object
 	agentName       string
 	project         string
@@ -713,6 +716,16 @@ func buildRunPayload(
 		res.Reason = reason
 		res.Err = err
 		return res
+	}
+	if run.contextText != nil {
+		text, err := run.contextText(ctx)
+		if err != nil {
+			res.Reason, res.Err = runCredsReasonSettingsInvalid, err
+			return res
+		}
+		if text != "" {
+			payload.Instructions = append(payload.Instructions, kubeadp.RunInstructionEntry{Origin: string(run.settingOrigin), Content: text})
+		}
 	}
 
 	// Refuse starting on an older agent that does not advertise run.settings

@@ -227,13 +227,29 @@ func TestAgentSessionReconcileLiveApply(t *testing.T) {
 	if n := applies(); n != 1 {
 		t.Fatalf("an unchanged session was applied %d times, want 1", n)
 	}
-	got.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Type: kubeadpv1alpha1.ContextTypeText, Text: "rules"}}
+	got.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Type: kubeadpv1alpha1.ContextTypeText, Text: "rules", MountPath: "rules.md"}}
 	if err := cl.Update(ctx, &got); err != nil {
 		t.Fatalf("update contexts: %v", err)
 	}
 	reconcileTwice()
 	if n := applies(); n != 2 {
 		t.Fatalf("changed contexts led to %d applies in total, want 2", n)
+	}
+
+	// A context without a path reaches the session with its instructions.
+	got.Spec.Contexts = append(got.Spec.Contexts, kubeadpv1alpha1.ContextItem{Type: kubeadpv1alpha1.ContextTypeText, Text: "always answer in rhymes"})
+	if err := cl.Update(ctx, &got); err != nil {
+		t.Fatalf("update contexts: %v", err)
+	}
+	reconcileTwice()
+	delivered := 0
+	for _, req := range w.Requests() {
+		if req.Method == http.MethodPut && strings.Contains(string(req.Body), "always answer in rhymes") {
+			delivered++
+		}
+	}
+	if delivered != 1 {
+		t.Fatalf("the text of the context was delivered %d times, want 1", delivered)
 	}
 
 	// 2. Live change -> hash updates
