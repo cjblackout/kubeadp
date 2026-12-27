@@ -154,7 +154,11 @@ fn task_from_backend(backend: &Arc<dyn TaskBackend>, id: &str) -> Result<Task, A
 /// A backend call that panicked or was cut off by the shutdown: the caller gets
 /// an error instead of a broken connection.
 fn backend_failed(e: tokio::task::JoinError) -> A2AError {
-    tracing::error!("an A2A backend call did not finish: {e}");
+    tracing::error!(
+        error = %e,
+        action = "the request was answered with an internal error",
+        "an A2A backend call did not finish"
+    );
     A2AError::internal("the request could not be completed")
 }
 
