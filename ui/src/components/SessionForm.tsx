@@ -498,7 +498,7 @@ export default function SessionForm({
         title={isEdit ? `Edit ${state.displayName || initial?.name || 'Session'}` : 'New Session'}
         subtitle={
           isEdit
-            ? 'Changes to the model, repository or command-line arguments restart the session.'
+            ? 'Changes to the model, context or command-line arguments restart the session.'
             : fixedAgent
               ? `Interactive terminal on agent ${fixedAgent}.`
               : 'Interactive terminal on an agent.'

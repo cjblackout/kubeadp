@@ -44,7 +44,7 @@ describe('JobCreatePage', () => {
     render();
     expect(screen.getByRole('heading', { name: 'New Job' })).toBeInTheDocument();
     const titles = [...document.querySelectorAll('[data-section-title]')].map((e) => e.textContent);
-    expect(titles.slice(0, 2)).toEqual(['Task', 'Agent and Repository']);
+    expect(titles.slice(0, 2)).toEqual(['Task', 'Agent and Project']);
     expect(screen.queryByLabelText('Namespace')).toBeNull();
   });
 

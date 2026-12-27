@@ -148,8 +148,8 @@ export function jobSpecSections({
     },
     agent: {
       id: 'section-agent',
-      title: 'Agent and Repository',
-      description: 'Agent, project, repository and model.',
+      title: 'Agent and Project',
+      description: 'Agent, project, context, branch and model.',
       hasError: !!errors.agent || !!errors.project || !!errors.model,
       render: () => (
         <div className="space-y-4">

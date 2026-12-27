@@ -390,7 +390,7 @@ dialog::backdrop {
 /* A list cell: one long value must not push the other columns off the screen.
    The small margin keeps the focus ring of a link visible. */
 .cell-clip {
-  max-width: 24rem;
+  max-width: 16rem;
   margin: -2px -4px;
   padding: 2px 4px;
   overflow: hidden;

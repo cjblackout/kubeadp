@@ -1136,7 +1136,7 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
   ];
 
   return (
-    <div data-testid="agent-projects-panel">
+    <div data-testid="agent-projects-panel" className="px-4 sm:px-6 py-5">
       <div className="flex items-center justify-between gap-2 mb-3">
         <h3 className="text-xs font-display font-semibold text-stone-500">Projects</h3>
         {!editing && (
