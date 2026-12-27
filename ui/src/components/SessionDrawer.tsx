@@ -113,10 +113,6 @@ function SessionConfigView({ session, spec, configHash, conditions, hindsightBan
       <div>
         <h4 className="text-xs font-display font-semibold text-stone-500 mb-2">Session Settings</h4>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-            <dt className="text-[11px] text-stone-400">Agent</dt>
-            <SpecValue value={spec?.agentRef ?? '—'} />
-          </div>
           <SpecRow label="Name" value={session.name} />
           <SpecRow label="Agent" value={session.agentName} />
           <SpecRow label="Engine" value={session.engine ? <EngineLabel engine={session.engine} /> : undefined} />
@@ -191,7 +187,7 @@ function SessionConfigView({ session, spec, configHash, conditions, hindsightBan
         <h4 className="text-xs font-display font-semibold text-stone-500 mb-2">Configuration</h4>
         <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
           <dt className="text-[11px] text-stone-400">Configuration Fingerprint</dt>
-          <SpecValue value={configHash || 'pending-restart'} />
+          <SpecValue value={configHash || 'Pending restart'} />
         </div>
       </div>
 
