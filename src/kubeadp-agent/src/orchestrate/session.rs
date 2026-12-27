@@ -1942,6 +1942,12 @@ fn run_session_iteration(
         // token set below.
         // (No sandbox grant: the inbox is host-side only.)
         let policy_path = launch_policy_path(&session.session_id);
+        for path in policy.missing_ro_paths() {
+            log_event(
+                &session.name,
+                &format!("read-only path {} does not exist, skipped", path.display()),
+            );
+        }
         if let Err(e) = crate::sandbox::SandboxPolicy::write_policy_file(&policy, &policy_path) {
             // A session whose policy file cannot be written must not start
             // unsandboxed: fail the launch with a clear reason like every other

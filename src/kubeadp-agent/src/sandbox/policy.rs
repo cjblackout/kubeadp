@@ -799,22 +799,38 @@ impl SandboxPolicy {
         self
     }
 
+    /// The configured `ro` paths that do not exist. Paths every policy lists
+    /// although an agent may have none of them are left out.
+    pub fn missing_ro_paths(&self) -> Vec<&Path> {
+        self.ro
+            .iter()
+            .map(PathBuf::as_path)
+            .filter(|p| !p.exists() && !is_optional_ro_path(p))
+            .collect()
+    }
+
     /// Skips non-existent `ro` paths with a warning on stderr.
     /// Missing `ro` paths (default or from `sandbox_ro_paths`) do not abort setup,
     /// while missing `rw`, `hide`, or `secret` paths remain fail-closed.
     pub fn filter_missing_ro_paths(&mut self) {
-        self.ro.retain(|p| {
-            if !p.exists() {
-                super::note(&format!(
-                    "sandbox: ro path {} does not exist, skipped",
-                    p.display()
-                ));
-                false
-            } else {
-                true
-            }
-        });
+        for p in self.missing_ro_paths() {
+            super::note(&format!(
+                "sandbox: ro path {} does not exist, skipped",
+                p.display()
+            ));
+        }
+        self.ro.retain(|p| p.exists());
     }
+}
+
+/// Whether a read-only path is one the product adds itself to every policy: the
+/// default list, and the folders for skills, plugins and context, which exist
+/// only when an agent uses them.
+fn is_optional_ro_path(path: &Path) -> bool {
+    path == Path::new("/skills")
+        || path == Path::new("/plugins")
+        || path.file_name().is_some_and(|name| name == ".kubeadp")
+        || SandboxPolicy::default().ro.iter().any(|p| p == path)
 }
 
 /// The paths to hide for one configured secret file: the path as configured. (The gVisor and
@@ -1935,9 +1951,15 @@ mod tests {
         let missing = dir.path().join("does-not-exist");
 
         let mut policy = SandboxPolicy {
-            ro: vec![existing.clone(), missing.clone()],
+            ro: vec![
+                existing.clone(),
+                missing.clone(),
+                dir.path().join(".kubeadp"),
+            ],
             ..Default::default()
         };
+        // Only the path somebody configured is worth a word.
+        assert_eq!(policy.missing_ro_paths(), vec![missing.as_path()]);
         policy.filter_missing_ro_paths();
         assert_eq!(policy.ro, vec![existing]);
     }

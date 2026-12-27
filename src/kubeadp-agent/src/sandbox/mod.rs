@@ -29,8 +29,11 @@ pub mod seccomp;
 static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Prints a note on the setup of the sandbox; it does not stop the command.
+/// Nothing is printed to a terminal: there it would be the first thing a viewer
+/// of the session reads. The supervisor logs missing paths of a session itself.
 fn note(text: &str) {
-    if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+    use std::io::IsTerminal;
+    if !QUIET.load(std::sync::atomic::Ordering::Relaxed) && !std::io::stderr().is_terminal() {
         eprintln!("{text}");
     }
 }
