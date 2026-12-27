@@ -4,7 +4,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import api from '../api/client';
+import api, { isForbiddenError } from '../api/client';
+import { useNamespace } from '../contexts/NamespaceContext';
 import { fetchAllPages, LIST_PAGE_SIZE } from '../hooks/useListAll';
 
 interface Hit {
@@ -19,18 +20,18 @@ const MAX_HITS = 50;
 const page = (offset: number) => ({ limit: LIST_PAGE_SIZE, offset });
 
 /** What the search covers. A kind the caller may not list is left out. */
-const SOURCES: { kind: string; load: () => Promise<Hit[]> }[] = [
+const SOURCES: { kind: string; load: (ns?: string) => Promise<Hit[]> }[] = [
   {
     kind: 'Agent',
-    load: async () =>
-      (await fetchAllPages((o) => api.listAllAgents(page(o)).then((r) => ({ items: r.agents, total: r.total })))).map(
+    load: async (ns) =>
+      (await fetchAllPages((o) => (ns ? api.listAgents(ns, page(o)) : api.listAllAgents(page(o))).then((r) => ({ items: r.agents, total: r.total })))).map(
         (a) => ({ kind: 'Agent', name: a.name, namespace: a.namespace, to: `/agents/${a.namespace}/${a.name}` }),
       ),
   },
   {
     kind: 'Job',
-    load: async () =>
-      (await fetchAllPages((o) => api.listAllJobs(page(o)).then((r) => ({ items: r.jobs, total: r.total })))).map(
+    load: async (ns) =>
+      (await fetchAllPages((o) => (ns ? api.listJobs(ns, page(o)) : api.listAllJobs(page(o))).then((r) => ({ items: r.jobs, total: r.total })))).map(
         (j) => ({
           kind: 'Job',
           name: j.name,
@@ -42,9 +43,9 @@ const SOURCES: { kind: string; load: () => Promise<Hit[]> }[] = [
   },
   {
     kind: 'Cron Job',
-    load: async () =>
+    load: async (ns) =>
       (
-        await fetchAllPages((o) => api.listAllCronJobs(page(o)).then((r) => ({ items: r.cronJobs, total: r.total })))
+        await fetchAllPages((o) => (ns ? api.listCronJobs(ns, page(o)) : api.listAllCronJobs(page(o))).then((r) => ({ items: r.cronJobs, total: r.total })))
       ).map((c) => ({
         kind: 'Cron Job',
         name: c.name,
@@ -54,10 +55,10 @@ const SOURCES: { kind: string; load: () => Promise<Hit[]> }[] = [
   },
   {
     kind: 'Template',
-    load: async () =>
+    load: async (ns) =>
       (
         await fetchAllPages((o) =>
-          api.listAllAgentTemplates(page(o)).then((r) => ({ items: r.templates, total: r.total })),
+          (ns ? api.listAgentTemplates(ns, page(o)) : api.listAllAgentTemplates(page(o))).then((r) => ({ items: r.templates, total: r.total })),
         )
       ).map((t) => ({
         kind: 'Template',
@@ -68,10 +69,10 @@ const SOURCES: { kind: string; load: () => Promise<Hit[]> }[] = [
   },
   {
     kind: 'Session',
-    load: async () =>
+    load: async (ns) =>
       (
         await fetchAllPages((o) =>
-          api.listAllAgentSessions(page(o)).then((r) => ({ items: r.sessions, total: r.total })),
+          (ns ? api.listAgentSessions(ns, page(o)) : api.listAllAgentSessions(page(o))).then((r) => ({ items: r.sessions, total: r.total })),
         )
       ).map((s) => ({
         kind: 'Session',
@@ -108,6 +109,16 @@ const NAMESPACED: { kind: string; load: (ns: string) => Promise<Hit[]> }[] = [
       })),
   },
 ];
+
+/** The hits of all namespaces; who may not list those gets the selected namespace. */
+async function loadAllowed(load: (ns?: string) => Promise<Hit[]>, selected?: string): Promise<Hit[]> {
+  try {
+    return await load();
+  } catch (error) {
+    if (selected && isForbiddenError(error)) return load(selected);
+    throw error;
+  }
+}
 
 /** Hits whose names contain every word; a name that starts with the text comes first. */
 export function rankHits(hits: Hit[], text: string): Hit[] {
@@ -164,6 +175,8 @@ export default function SearchDialog() {
 
   useEffect(() => setOpen(false), [location.pathname, location.search]);
 
+  const { namespace, isAllNamespaces } = useNamespace();
+  const selectedNamespace = isAllNamespaces ? undefined : namespace;
   const { data: namespacesData } = useQuery({
     queryKey: ['namespaces'],
     queryFn: () => api.getNamespaces(),
@@ -172,8 +185,12 @@ export default function SearchDialog() {
   const options = { enabled: open, staleTime: 30_000, retry: false as const };
   const queries = useQueries({
     queries: [
-      ...SOURCES.map((s) => ({ queryKey: ['search', s.kind], queryFn: s.load, ...options })),
-      ...(namespacesData?.namespaces ?? []).flatMap((ns) =>
+      ...SOURCES.map((s) => ({
+        queryKey: ['search', s.kind, 'all', selectedNamespace],
+        queryFn: () => loadAllowed(s.load, selectedNamespace),
+        ...options,
+      })),
+      ...(namespacesData?.namespaces ?? (selectedNamespace ? [selectedNamespace] : [])).flatMap((ns) =>
         NAMESPACED.map((s) => ({ queryKey: ['search', s.kind, ns], queryFn: () => s.load(ns), ...options })),
       ),
     ],

@@ -5,7 +5,7 @@
 // retry, dedup and line-extraction behaviour is implemented once.
 
 import { AuthEventSource } from '../auth';
-import api, { type AgentPodInfo } from '../api/client';
+import api, { ApiError, type AgentPodInfo } from '../api/client';
 import type { LogSourceOption } from './logTypes';
 
 const MAX_RETRY = 5;
@@ -78,6 +78,13 @@ export interface LogStreamDeps {
     params: { container?: string; tail: number; previous: boolean; sinceSeconds?: number },
   ) => Promise<string>;
   getAgentPods?: (namespace: string, agent: string) => Promise<{ pods: AgentPodInfo[] | null }>;
+}
+
+/** Why the logs of an agent are missing: a refusal is not an unreachable agent. */
+function unavailable(agent: string, error: unknown): string {
+  return error instanceof ApiError && error.status === 403
+    ? error.message
+    : `Agent ${agent} is not reachable.`;
 }
 
 // The raw line of an SSE message, or null for non-line events (done, error,
@@ -208,11 +215,11 @@ export function openLogStreams(
                 .filter((l) => l.length > 0)
                 .forEach((l) => deliver(source, l));
             })
-            .catch(() => onWarning?.(`Agent ${name} is not reachable.`));
+            .catch((error) => onWarning?.(unavailable(name, error)));
         }
       })
-      .catch(() => {
-        if (!cancelled) onWarning?.(`Agent ${name} is not reachable.`);
+      .catch((error) => {
+        if (!cancelled) onWarning?.(unavailable(name, error));
       });
   };
 

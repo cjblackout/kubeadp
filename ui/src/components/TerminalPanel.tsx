@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { createXterm } from '../utils/terminal';
 import { getToken } from '../auth';
+import { httpError } from '../api/client';
 
 interface TerminalPanelProps {
   namespace: string;
@@ -54,10 +55,12 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${location.host}/api/v1/namespaces/${namespace}/agents/${agentName}/terminal${getToken() ? `?access_token=${encodeURIComponent(getToken())}` : ''}`;
     const ws = new WebSocket(wsUrl);
+    let opened = false;
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
 
     ws.onopen = () => {
+      opened = true;
       setConnected(true);
       // Send initial terminal size
       const dims = fitAddon.proposeDimensions();
@@ -85,6 +88,16 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
     ws.onerror = () => {
       setConnected(false);
       term.write('\r\n\x1b[31m[Connection error]\x1b[0m\r\n');
+      if (opened) return;
+      // The browser hides why a terminal was refused; a plain request tells.
+      void fetch(`/api/v1/namespaces/${namespace}/agents/${agentName}/terminal`)
+        .then(async (response) => {
+          if (![401, 403, 404, 409].includes(response.status)) return;
+          const { message } = await httpError(response);
+          if (terminalRef.current !== term) return;
+          term.write(`\x1b[31m${message.replace(/\p{Cc}+/gu, ' ')}\x1b[0m\r\n`);
+        })
+        .catch(() => undefined);
     };
 
     // Send keystrokes to server

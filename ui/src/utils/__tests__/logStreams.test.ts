@@ -1,3 +1,4 @@
+import { ApiError } from '../../api/client';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { openLogStreams } from '../logStreams';
 import type { LogSourceOption } from '../logTypes';
@@ -104,6 +105,25 @@ describe('openLogStreams', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(lines).toEqual(['a', 'b']);
     expect(instances.length).toBe(0);
+    close();
+  });
+
+  it('names a missing right instead of an unreachable agent', async () => {
+    const { FakeES } = makeEventSource();
+    const warnings: string[] = [];
+    const close = openLogStreams(
+      'ns',
+      [agentSource],
+      { live: true, previous: false, maxLines: 500 },
+      () => {},
+      (w) => warnings.push(w),
+      {
+        eventSource: FakeES as never,
+        getAgentPods: vi.fn().mockRejectedValue(new ApiError(403, 'cannot list resource "pods"')),
+      },
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(warnings).toEqual(['cannot list resource "pods"']);
     close();
   });
 

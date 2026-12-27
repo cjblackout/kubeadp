@@ -4,7 +4,7 @@ import CreateMenu from './CreateMenu';
 import SearchDialog from './SearchDialog';
 import PageErrorBoundary from './PageErrorBoundary';
 import { useQuery } from '@tanstack/react-query';
-import api, { type Agent } from '../api/client';
+import api, { isForbiddenError, type Agent } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import NamespaceSelector from './NamespaceSelector';
@@ -289,9 +289,12 @@ function Layout() {
   });
 
   const { data: jobsData } = useQuery({
-    queryKey: ['sidebar-jobs'],
-    queryFn: () => api.listAllJobs({ limit: 20, sortOrder: 'desc' }),
-    refetchInterval: 5000,
+    queryKey: ['sidebar-jobs', namespace],
+    queryFn: () => {
+      const params = { limit: 20, sortOrder: 'desc' as const };
+      return namespace === ALL_NAMESPACES ? api.listAllJobs(params) : api.listJobs(namespace, params);
+    },
+    refetchInterval: (query) => (isForbiddenError(query.state.error) ? false : 5000),
   });
 
   const { data: systemLogSources } = useQuery({

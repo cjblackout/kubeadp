@@ -2,6 +2,7 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { ApiError } from '../../api/client';
 import ResourceTable, { ResourceColumn } from '../ResourceTable';
 
 interface Item {
@@ -94,6 +95,11 @@ describe('ResourceTable', () => {
     const nameHeader = screen.getByRole('button', { name: 'Name' });
     fireEvent.click(nameHeader);
     expect(onSort).toHaveBeenCalledWith('name');
+  });
+
+  it('asks for a namespace when the list is refused', () => {
+    renderTable({ error: new ApiError(403, 'Forbidden') });
+    expect(screen.getByText('Select a namespace your account has access to.')).toBeInTheDocument();
   });
 
   it('renders error state with retry button', () => {

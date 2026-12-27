@@ -8,7 +8,10 @@ const EXP_KEY = 'kubeadp.token.exp';
 const REFRESH_HEADER = { 'X-Requested-With': 'kubeadp' };
 export const SESSION_EVENT = 'kubeadp-session-changed';
 export const FORBIDDEN_EVENT = 'kubeadp-forbidden';
-let lastForbidden = 0;
+/** Lookups that only decide what is offered: a refusal is no news to the user. */
+const OPTIONAL_LOOKUPS = /\/api\/v1\/(namespaces|system\/logs)$/;
+// Refusals already announced: lists are polled, the notice appears once.
+const announcedRefusals = new Set<string>();
 export const AUTH_REQUIRED_EVENT = 'kubeadp-auth-required';
 // The identity provider cannot be reached; the session is kept and retried.
 export const PROVIDER_UNAVAILABLE_EVENT = 'kubeadp-provider-unavailable';
@@ -293,11 +296,14 @@ export function installAuthFetch(): void {
       // signed in (the banner explains) instead of asking for a login.
       if (response.status === 401 && providerDownAt === null) window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
     }
-    if (sameOriginApi && response.status === 403 && Date.now() - lastForbidden > 10_000) {
+    if (sameOriginApi && response.status === 403 && !OPTIONAL_LOOKUPS.test(url.split('?')[0])) {
       // Signed in, but Kubernetes RBAC refuses: say so instead of showing empty lists.
-      lastForbidden = Date.now();
-      const text = await response.clone().text().catch(() => '');
-      window.dispatchEvent(new CustomEvent(FORBIDDEN_EVENT, { detail: text.trim() }));
+      const text = (await response.clone().text().catch(() => '')).trim();
+      const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+      if (method.toUpperCase() !== 'GET' || !announcedRefusals.has(text)) {
+        announcedRefusals.add(text);
+        window.dispatchEvent(new CustomEvent(FORBIDDEN_EVENT, { detail: text }));
+      }
     }
     return response;
   };

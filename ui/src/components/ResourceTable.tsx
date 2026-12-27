@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import Checkbox from './Checkbox';
 import Select from './Select';
 import { TableSkeleton } from './Skeleton';
+import { isForbiddenError } from '../api/client';
 import type { SortOrder } from '../hooks/useFilterState';
 
 export interface ResourceColumn<T> {
@@ -226,6 +227,9 @@ export function ResourceTable<T>({
         <p className="text-red-700 text-sm">
           {errorTitle ? `${errorTitle}: ${message}` : message}
         </p>
+        {isForbiddenError(error) && (
+          <p className="mt-1 text-sm text-red-700">Select a namespace your account has access to.</p>
+        )}
         {onRetry && (
           <button
             type="button"

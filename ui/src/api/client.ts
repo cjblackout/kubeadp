@@ -1545,7 +1545,7 @@ export function isConflictError(error: unknown): boolean {
 }
 
 /** Builds a typed ApiError from a failed response, preferring the server's message. */
-async function httpError(res: Response): Promise<ApiError> {
+export async function httpError(res: Response): Promise<ApiError> {
   // The server answers with JSON ({message|error, code}) or, for authorization refusals, plain text.
   const raw = await res.text().catch(() => '');
   const requestId = res.headers?.get('X-Request-Id')?.trim() || undefined;
