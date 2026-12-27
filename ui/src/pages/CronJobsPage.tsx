@@ -220,10 +220,7 @@ function CronJobsPage() {
         onRetry={() => refetch()}
         sortKey={sort.key}
         sortOrder={sort.order}
-        onSort={(key) => {
-          toggleSort(key);
-          setCurrentPage(1);
-        }}
+        onSort={toggleSort}
         ariaLabel="Cron Jobs"
         emptyState={
           <EmptyState

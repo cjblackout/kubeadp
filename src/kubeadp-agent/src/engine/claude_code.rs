@@ -118,6 +118,37 @@ pub(crate) fn read_claude_api_key(home: &Path) -> Option<String> {
     crate::core::auth::read_trimmed_secret_file(&claude_api_key_path(home))
 }
 
+/// How long an answer of `claude auth status` holds while the sign-in file
+/// does not change. Every read of the worker status asks for it, and each
+/// answer costs a start of the program.
+const AUTH_ANSWER_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Size and time of the sign-in file; a login, a renewal and a logout change it.
+type CredentialsStamp = Option<(u64, std::time::SystemTime)>;
+
+struct AuthAnswer {
+    signed_in: bool,
+    credentials: CredentialsStamp,
+    asked: std::time::Instant,
+}
+
+/// The last answer per program and home.
+static AUTH_ANSWERS: std::sync::LazyLock<Mutex<HashMap<(PathBuf, PathBuf), AuthAnswer>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn credentials_stamp(home: &Path) -> CredentialsStamp {
+    let meta = std::fs::metadata(home.join(".claude/.credentials.json")).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// The next question starts the program again (after a login or logout here).
+fn forget_auth_answers() {
+    AUTH_ANSWERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
 pub(crate) fn write_claude_api_key(home: &Path, api_key: &str) -> anyhow::Result<()> {
     crate::core::auth::write_secret_file_0600(
         &claude_api_key_path(home),
@@ -1087,12 +1118,30 @@ impl Engine for ClaudeCodeEngine {
             return Ok(true);
         }
         let program = self.configured_program(config);
+        let credentials = credentials_stamp(&config.home);
+        let key = (program.clone(), config.home.clone());
+        // Held while the program runs: callers that arrive meanwhile share its answer.
+        let mut answers = AUTH_ANSWERS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(known) = answers.get(&key) {
+            if known.credentials == credentials && known.asked.elapsed() < AUTH_ANSWER_TTL {
+                return Ok(known.signed_in);
+            }
+        }
         let mut cmd = crate::core::program::engine_program(&program, &config.home, &[])
             .map_err(|e| EngineError::Internal(format!("claude auth status failed: {e}")))?;
         cmd.args(["auth", "status"]);
         let out = crate::core::reaper::output_tracked(&mut cmd)
             .map_err(|e| EngineError::Internal(format!("claude auth status failed: {e}")))?;
-        Ok(out.status.success())
+        let signed_in = out.status.success();
+        answers.insert(
+            key,
+            AuthAnswer {
+                signed_in,
+                credentials,
+                asked: std::time::Instant::now(),
+            },
+        );
+        Ok(signed_in)
     }
 
     fn auth_providers_status(
@@ -1204,6 +1253,7 @@ impl Engine for ClaudeCodeEngine {
         let mut cmd = std::process::Command::new(&program);
         cmd.args(["auth", "logout"]);
         let _ = crate::core::reaper::output_tracked(&mut cmd);
+        forget_auth_answers();
         Ok(())
     }
 
@@ -1488,6 +1538,7 @@ impl Engine for ClaudeCodeEngine {
             }
             return Err(EngineError::Internal(message));
         }
+        forget_auth_answers();
 
         Ok(crate::core::auth::AuthResult {
             engine: ENGINE_ID.to_string(),
@@ -4341,6 +4392,38 @@ exit 0
         for handle in jobs2.values_mut() {
             let _ = handle.child.kill();
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_status_starts_the_program_again_only_for_a_changed_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let starts = home.join("starts");
+        let program = dir.path().join("fake-claude");
+        crate::core::spawn::write_executable_script(
+            &program,
+            &format!("#!/bin/sh\necho x >> '{}'\n", starts.display()),
+        )
+        .unwrap();
+        let cfg = crate::core::config::Config {
+            claude_code_path: program.clone(),
+            home: home.clone(),
+            state_root: dir.path().join("state"),
+            ..Default::default()
+        };
+        let engine = ClaudeCodeEngine::new(program, None);
+        let count = || std::fs::read_to_string(&starts).unwrap().lines().count();
+        for _ in 0..5 {
+            assert!(engine.auth_status(&cfg).unwrap());
+        }
+        let first = count();
+        // Tests run in parallel and a login in another one clears the answers.
+        assert!(first < 5, "started {first} times for 5 questions");
+        std::fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
+        assert!(engine.auth_status(&cfg).unwrap());
+        assert!(count() > first, "a changed sign-in must be asked for again");
     }
 
     #[cfg(unix)]

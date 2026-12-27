@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import Checkbox from './Checkbox';
 import Select from './Select';
 import { TableSkeleton } from './Skeleton';
@@ -185,7 +185,7 @@ export function ResourceTable<T>({
   // list starts at the first page; a page that no longer exists is the last one.
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
-  const { search } = useLocation();
+  const { search } = window.location;
   useEffect(() => setPage(1), [search, sortKey, sortOrder, isLoading]);
   const pages = Math.max(1, Math.ceil(sortedRows.length / pageSize));
   const current = Math.min(page, pages);
