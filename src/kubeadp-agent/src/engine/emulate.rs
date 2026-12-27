@@ -619,14 +619,19 @@ impl EmulatingEngine {
                         &new_workdir,
                         src_policy,
                     )?;
-                    Ok(())
+                    crate::core::job_data::seed_fork_job_data(state_root, &from.id, &new_id)
                 })();
                 if let Err(e) = resolved {
+                    // The worktree first: git keeps a branch that is checked out.
+                    let _ = crate::core::git::remove_worktree(&repo_dir, &new_workdir);
+                    let _ = std::fs::remove_dir_all(&new_workdir);
                     let _ = crate::core::git::delete_branch(
                         &repo_dir,
                         &crate::core::job::job_branch(&new_id),
                     );
-                    let _ = std::fs::remove_dir_all(&new_workdir);
+                    let _ = std::fs::remove_dir_all(crate::core::job_data::job_data_dir(
+                        state_root, &new_id,
+                    ));
                     return Err(EngineError::Internal(format!(
                         "failed to build fork worktree for '{}': {e:#}",
                         new_id
@@ -654,14 +659,6 @@ impl EmulatingEngine {
         new_run.id = new_id.clone();
         new_run.status = RunStatus::Pending;
 
-        if let Some(sr) = state_root.as_deref() {
-            if let Err(e) = crate::core::job_data::seed_fork_job_data(sr, &from.id, &new_id) {
-                return Err(EngineError::Internal(format!(
-                    "failed to seed fork job data for '{}': {e:#}",
-                    new_id
-                )));
-            }
-        }
         new_run.workdir = new_workdir.clone();
         new_run.started_at = None;
         new_run.ended_at = None;
@@ -1863,6 +1860,45 @@ mod tests {
         let src_head = git(&["-C", src.to_string_lossy().as_ref(), "rev-parse", "HEAD"]);
         let state_ret = root.join("state");
         (runs, engine, tmp, state_ret, src, repo, src_head)
+    }
+
+    // The source is read in its sandbox: the launcher guard is held for the body.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn a_failed_fork_of_a_job_leaves_nothing_behind() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+        let (runs, engine, _tmp, state_root, src, repo, _) = fork_job_fixture("r-fork").await;
+        // The copy of the conversation is the last step and fails: no database.
+        let data = crate::core::job_data::job_data_dir(&state_root, "r-fork").join("data/opencode");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("opencode.db"), "no database at all").unwrap();
+
+        let mut from = Run::new("r-fork", RunKind::Job, &src);
+        from.engine = "mock".to_string();
+        let placeholder = Run::new("r-fork:pending", RunKind::Job, &src);
+        let before = runs.all().len();
+        engine.fork(&placeholder, &from).await.unwrap_err();
+
+        assert_eq!(runs.all().len(), before);
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let branches = git(&["branch", "--list", "job/*", "--format=%(refname:short)"]);
+        assert_eq!(branches.trim(), "job/r-fork");
+        let worktrees = git(&["worktree", "list", "--porcelain"]);
+        assert_eq!(worktrees.matches("worktree ").count(), 2, "{worktrees}");
+        let kept: Vec<_> = std::fs::read_dir(data.ancestors().nth(3).unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(kept, ["r-fork"]);
     }
 
     /// A job fork builds a REAL git worktree on `job/<id>` at the source

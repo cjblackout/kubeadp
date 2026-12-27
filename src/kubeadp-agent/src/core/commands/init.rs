@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use crate::core::args::InitArgs;
@@ -134,6 +134,10 @@ pub fn run(config: &Config, args: &InitArgs) -> Result<CommandOutput> {
                 format!("Failed to create destination file at {}", to_path.display())
             })?;
 
+        // The mode above counts only for a new file.
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("Failed to restrict access to {}", to_path.display()))?;
+
         file.write_all(val.as_bytes())
             .with_context(|| format!("Failed to write content to {}", to_path.display()))?;
 
@@ -169,8 +173,6 @@ pub fn run(config: &Config, args: &InitArgs) -> Result<CommandOutput> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use tempfile::tempdir;
 
@@ -189,6 +191,9 @@ mod tests {
         let _env_lock = crate::core::lock_test_env();
         let tmp = tempdir().unwrap();
         let to_path = tmp.path().join("secret.txt");
+        // A file that exists already must not keep its wider mode.
+        fs::write(&to_path, "old").unwrap();
+        fs::set_permissions(&to_path, fs::Permissions::from_mode(0o644)).unwrap();
         std::env::set_var("AGENT_RUN_INIT_TEST_SECRET", "s3cret-value");
         let config = test_config();
         let args = InitArgs {
