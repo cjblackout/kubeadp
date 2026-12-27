@@ -33,7 +33,7 @@ spec:
 EOF
 }
 
-# _layout_session <name> <agent> [extra spec line]
+# _layout_session <name> <agent> <repository>
 _layout_session() {
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -43,7 +43,7 @@ spec:
   agentRef: { name: $2 }
   project: $2
   model: mock/mock-model
-  $3
+  repository: "$3"
 EOF
 }
 
@@ -60,7 +60,7 @@ case_layout_01_sessions_and_jobs_of_one_repository() {
   cleanup_k8s agentsessions.kubeadp.io "${ag}-a" "$STRESS_NS"
   cleanup_k8s agentsessions.kubeadp.io "${ag}-b" "$STRESS_NS"
   _layout_setup "$ag" || return 1
-  _layout_session "${ag}-a" "$ag" "repository: hello" || return 1
+  _layout_session "${ag}-a" "$ag" "hello" || return 1
   _layout_session "${ag}-b" "$ag" "" || return 1
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   wait_agent_ready "$ag" 180 || return 1

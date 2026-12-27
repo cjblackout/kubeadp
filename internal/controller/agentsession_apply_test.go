@@ -225,6 +225,10 @@ func TestAgentSessionReconcileLiveApply(t *testing.T) {
 	if err := cl.Create(ctx, mig); err != nil {
 		t.Fatalf("create migrating session: %v", err)
 	}
+	mig.Status.WorkDir = "/workspace/sessions/migrating"
+	if err := cl.Status().Update(ctx, mig); err != nil {
+		t.Fatal(err)
+	}
 	migNN := types.NamespacedName{Namespace: "default", Name: "migrating"}
 	res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: migNN})
 	if err != nil || res.RequeueAfter == 0 {

@@ -99,7 +99,7 @@ Repositories, jobs and sessions now lie in the folder of their Project. Details:
 | 2026.12.1 | 2026.12.2 |
 | --- | --- |
 | `/workspace/projects/<repository>` | `/workspace/<project>/contexts/<repository>`; the old path is a link |
-| `/workspace/<repository>` (link) | no longer exists; `/workspace/<name>` is the folder of the Project of that name |
+| `/workspace/<repository>` (link) | not created any more; an existing link stays, unless a Project has that name: then it is the folder of the Project |
 | `/workspace/.agent-jobs/<repository>/<id>`, branch `agent-run/<id>` | `/workspace/<project>/jobs/<id>`, branch `job/<id>` |
 | `/workspace/sessions/<name>` | `/workspace/<project>/sessions/<id>`, branch `session/<id>` |
 | job id: 8 characters | 12 characters |
@@ -114,6 +114,20 @@ Repositories, jobs and sessions now lie in the folder of their Project. Details:
 - Existing jobs keep their folder, their branch `agent-run/<id>` and their id, also for a retry.
 - Existing sessions keep their folder `/workspace/sessions/<name>`, their files, uncommitted changes and conversation. They only get an id.
 - When two Projects have a repository of the same name, `/workspace/projects/<name>` is not linked.
+
+**Write access to `/workspace`.** `spec.grants.rwPaths: [/workspace]` on an AgentSession opens the folders of all jobs and sessions and the source of every repository to it. A session with a repository of its own needs no such grant: its folder is always writable and `contexts/` readable. Remove the grant when you create the session again.
+
+**Old checkouts.** repo-sync downloads every repository once into a new folder. The one of 2026.12.1 stays in `/workspace/.roots`, because sessions may have attached worktrees to it. Remove it when only its own checkout is listed:
+
+```bash
+kubectl -n <namespace> exec deploy/<agent>-server -c repo-sync -- sh -c '
+  for r in /workspace/.roots/*; do
+    grep -q "root = \"$r\"" /etc/kubeadp-agent/repo-sync.toml && continue
+    echo "unused: $r"; git -C "$r" worktree list
+  done'
+# then, for a listed folder without worktrees outside of it:
+kubectl -n <namespace> exec deploy/<agent>-server -c kubeadp-agent -- rm -rf /workspace/.roots/<name>
+```
 
 **Sessions with `spec.repo`** keep working, as an own clone outside the Project. To use the repository of the Project: push the work of the session, delete the AgentSession and create it again without `spec.repo`; `spec.repository` is needed when the Project has several. The credential of `spec.repo` was only used for the first clone, so nothing changes for a push.
 
