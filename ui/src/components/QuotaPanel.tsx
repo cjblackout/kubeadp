@@ -602,43 +602,26 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
         retryAfter={retryAfter}
         onRefresh={() => refreshMutation.mutate()}
       />
-      {quota && (!quota.snapshots || quota.snapshots.length === 0) && (
-        <div className="px-4 pb-5 space-y-2">
-          <div className="text-xs font-semibold text-stone-500">
-            Quota &amp; Rate Limits
-          </div>
-          {legacyLoading ? (
-            <p className="text-xs text-stone-400">Loading quota...</p>
-          ) : legacyQuota?.buckets && legacyQuota.buckets.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {legacyQuota.buckets.map((entry) => (
-                <div
-                  key={entry.name}
-                  className="bg-stone-50 border border-stone-200 rounded-md p-3"
-                >
-                  <div className="flex items-center justify-between gap-3 mb-1">
-                    <span className="text-xs font-medium text-stone-800">
-                      {entry.name}
+      {quota && !quota.snapshots?.length && !legacyLoading && !!legacyQuota?.buckets?.length && (
+        <div className="px-4 pb-5">
+          <h4 className="mb-2 text-xs font-semibold text-stone-500">Limits Reported by the Agent</h4>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {legacyQuota.buckets.map((entry) => (
+              <div key={entry.name} className="bg-stone-50 border border-stone-200 rounded-md p-3">
+                <div className="flex items-center justify-between gap-3 mb-1">
+                  <span className="text-xs font-medium text-stone-800">{entry.name}</span>
+                  {entry.remaining !== undefined && entry.limit !== undefined && (
+                    <span className="text-xs text-stone-600 font-semibold">
+                      {entry.remaining} / {entry.limit}
                     </span>
-                    {entry.remaining !== undefined && entry.limit !== undefined && (
-                      <span className="text-xs text-stone-600 font-semibold">
-                        {entry.remaining} / {entry.limit}
-                      </span>
-                    )}
-                  </div>
-                  {entry.percent !== undefined && (
-                    <p className="text-[11px] text-stone-400">
-                      {entry.percent.toFixed(0)}% used
-                    </p>
                   )}
                 </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-stone-400">
-              No active quota limits or groups reported.
-            </p>
-          )}
+                {entry.percent !== undefined && (
+                  <p className="text-[11px] text-stone-400">{entry.percent.toFixed(0)}% used</p>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

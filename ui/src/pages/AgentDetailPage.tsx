@@ -1,6 +1,7 @@
 import FactChip from '../components/FactChip';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { useHashTab } from '../hooks/useHashTab';
 import { formatDateTime, formatISODate } from '../utils/time';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Team, Project, agentHostsJobs, agentHostsSessions, formatHosts } from '../api/client';
@@ -337,6 +338,8 @@ function TeamPanel({ agent }: { agent: Agent }) {
   );
 }
 
+const TAB_IDS: readonly TabId[] = TABS.map((t) => t.id);
+
 function AgentDetailPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const navigate = useNavigate();
@@ -346,16 +349,7 @@ function AgentDetailPage() {
   const [deleting, setDeleting] = useState(false);
   const [showUpdateDialog, setShowUpdateDialog] = useState(false);
 
-  // Determine initial tab from URL hash
-  const hashTab = location.hash.replace('#', '') as TabId;
-  const initialTab: TabId = TABS.some((t) => t.id === hashTab) ? hashTab : 'overview';
-  const [activeTab, setActiveTab] = useState<TabId>(initialTab);
-
-  const handleTabChange = (tab: TabId) => {
-    setActiveTab(tab);
-    // Update URL hash without creating a new history entry
-    window.history.replaceState(null, '', `${location.pathname}#${tab}`);
-  };
+  const [activeTab, handleTabChange, setActiveTab] = useHashTab(TAB_IDS, 'overview');
 
   const { data: agent, isLoading, error, refetch } = useQuery({
     queryKey: ['agent', namespace, name],

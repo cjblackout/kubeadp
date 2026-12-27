@@ -1,6 +1,7 @@
 import FactChip from '../components/FactChip';
 import React, { useState } from 'react';
-import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useHashTab } from '../hooks/useHashTab';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { type Job } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
@@ -90,23 +91,17 @@ const CRONJOB_TABS: { id: CronJobTabId; label: string; icon: React.ReactNode }[]
   },
 ];
 
+const TAB_IDS: readonly CronJobTabId[] = ['overview', 'history'];
+
 function CronJobDetailPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const navigate = useNavigate();
-  const location = useLocation();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleteJobName, setDeleteJobName] = useState<string | null>(null);
 
-  const hashTab = location.hash.replace('#', '') as CronJobTabId;
-  const initialTab: CronJobTabId = ['overview', 'history'].includes(hashTab) ? hashTab : 'overview';
-  const [activeTab, setActiveTab] = useState<CronJobTabId>(initialTab);
-
-  const handleTabChange = (tab: CronJobTabId) => {
-    setActiveTab(tab);
-    window.history.replaceState(null, '', `${location.pathname}#${tab}`);
-  };
+  const [activeTab, handleTabChange] = useHashTab(TAB_IDS, 'overview');
 
   const { data: cronJob, isLoading, error } = useQuery({
     queryKey: ['cronjob', namespace, name],

@@ -1,6 +1,7 @@
 import FactChip from '../components/FactChip';
 import React, { useState } from 'react';
-import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useHashTab } from '../hooks/useHashTab';
 import { useQuery } from '@tanstack/react-query';
 import api, { formatHosts } from '../api/client';
 import { EngineLabel } from '../components/EngineLabel';
@@ -47,21 +48,15 @@ const TEMPLATE_TABS: { id: TemplateTabId; label: string; icon: React.ReactNode }
   },
 ];
 
+const TAB_IDS: readonly TemplateTabId[] = ['overview', 'agents'];
+
 function AgentTemplateDetailPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const navigate = useNavigate();
-  const location = useLocation();
   const { addToast } = useToast();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
-  const hashTab = location.hash.replace('#', '') as TemplateTabId;
-  const initialTab: TemplateTabId = ['overview', 'agents'].includes(hashTab) ? hashTab : 'overview';
-  const [activeTab, setActiveTab] = useState<TemplateTabId>(initialTab);
-
-  const handleTabChange = (tab: TemplateTabId) => {
-    setActiveTab(tab);
-    window.history.replaceState(null, '', `${location.pathname}#${tab}`);
-  };
+  const [activeTab, handleTabChange] = useHashTab(TAB_IDS, 'overview');
 
   const { data: tmpl, isLoading, error } = useQuery({
     queryKey: ['agent-template', namespace, name],

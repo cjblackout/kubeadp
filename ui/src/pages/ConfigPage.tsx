@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React from 'react';
+import { useHashTab } from '../hooks/useHashTab';
 import { useQuery } from '@tanstack/react-query';
-import { useLocation } from 'react-router-dom';
 import api, { isNotFoundError } from '../api/client';
 import Labels from '../components/Labels';
 import Breadcrumbs from '../components/Breadcrumbs';
@@ -46,21 +46,15 @@ spec:
     ttlSecondsAfterFinished: 3600
     maxRetainedJobs: 100`;
 
+const TAB_IDS: readonly ConfigTabId[] = ['overview', 'settings'];
+
 function ConfigPage() {
-  const location = useLocation();
   const { data: config, isLoading, error } = useQuery({
     queryKey: ['config'],
     queryFn: () => api.getConfig(),
   });
 
-  const hashTab = location.hash.replace('#', '') as ConfigTabId;
-  const initialTab: ConfigTabId = ['overview', 'settings'].includes(hashTab) ? hashTab : 'overview';
-  const [activeTab, setActiveTab] = useState<ConfigTabId>(initialTab);
-
-  const handleTabChange = (tab: ConfigTabId) => {
-    setActiveTab(tab);
-    window.history.replaceState(null, '', `${location.pathname}#${tab}`);
-  };
+  const [activeTab, handleTabChange] = useHashTab(TAB_IDS, 'overview');
 
   if (isLoading) {
     return <DetailSkeleton />;

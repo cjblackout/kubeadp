@@ -1,6 +1,7 @@
 import FactChip from '../components/FactChip';
 import React, { useState } from 'react';
-import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useHashTab } from '../hooks/useHashTab';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
 import { EngineLabel } from '../components/EngineLabel';
@@ -109,10 +110,11 @@ const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
   },
 ];
 
+const TAB_IDS: readonly JobTabId[] = ['overview', 'transcript', 'logs', 'diff', 'files', 'todo'];
+
 function JobDetailPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const navigate = useNavigate();
-  const location = useLocation();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
   const [showStopDialog, setShowStopDialog] = useState(false);
@@ -120,16 +122,7 @@ function JobDetailPage() {
   const [showEditNameDialog, setShowEditNameDialog] = useState(false);
   const [editName, setEditName] = useState('');
 
-  const hashTab = location.hash.replace('#', '') as JobTabId;
-  const initialTab: JobTabId = ['overview', 'transcript', 'logs', 'diff', 'files', 'todo'].includes(hashTab)
-    ? hashTab
-    : 'overview';
-  const [activeTab, setActiveTab] = useState<JobTabId>(initialTab);
-
-  const handleTabChange = (tab: JobTabId) => {
-    setActiveTab(tab);
-    window.history.replaceState(null, '', `${location.pathname}#${tab}`);
-  };
+  const [activeTab, handleTabChange] = useHashTab(TAB_IDS, 'overview');
 
   const deleteMutation = useMutation({
     mutationFn: () => api.deleteJob(namespace!, name!),

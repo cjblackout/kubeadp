@@ -573,7 +573,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                           </button>
                         </div>
                         <p className="text-[11px] text-stone-400">
-                          Stored write-only (mode 0600) on the agent home volume; never echoed back.
+                          Stored write-only (mode 0600) on the agent home volume; not displayed again.
                         </p>
                       </form>
                     ) : (
