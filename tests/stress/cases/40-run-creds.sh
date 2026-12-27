@@ -339,7 +339,7 @@ EOF
   assert_not_contains "$logs" "stress-rc-secret-alpha-v1" "no secret in agent pod logs" || return 1
 }
 
-# Per-run credential directory is removed after the Job finishes.
+# Per-run credential directory is removed within a minute after the Job finishes.
 case_run_creds_07_cleanup_after_end() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   cleanup_init
@@ -363,12 +363,15 @@ EOF
   local jid pod
   jid="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-rc-clean -o jsonpath='{.status.jobId}' 2>/dev/null || true)"
   pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-rc-agent" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
-  if [[ -n "$jid" && -n "$pod" ]]; then
-    if kctl -n "$STRESS_NS" exec "$pod" -- sh -c "test -d '/run/kubeadp-agent/jobs/${jid}/creds'" 2>/dev/null; then
-      fail_case "creds dir after end" "present" "removed"
-      return 1
-    fi
+  if [[ -z "$jid" || -z "$pod" ]]; then
+    fail_case "the job has an id and its agent a pod" "job id '${jid}', pod '${pod}'" "stress-rc-clean"
+    return 1
   fi
+  _creds_dir_gone() {
+    [[ "$(kctl -n "$STRESS_NS" exec "$pod" -- sh -c "test -d '/run/kubeadp-agent/jobs/${jid}/creds' && echo present || echo gone" 2>/dev/null)" == "gone" ]]
+  }
+  # The agent removes the credentials of finished jobs once a minute.
+  poll_until 75 3 "the credentials of the finished job are removed" _creds_dir_gone || return 1
 }
 
 # The credential policy: a user who may create Projects and Jobs but may not read
