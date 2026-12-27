@@ -133,6 +133,14 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/sessions/{name}/cat"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/sessions/{name}/files"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/sessions/{name}/log"
   },
   {

@@ -2577,6 +2577,18 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/v1/sessions/{name}/cat",
+        "/api/v1/sessions/sess56/cat",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "GET",
+        "/api/v1/sessions/{name}/files",
+        "/api/v1/sessions/sess56/files",
+        "tests/orchestrate/run-tests.sh",
+    ),
+    (
+        "GET",
         "/api/v1/sessions/{name}/log",
         "/api/v1/sessions/sess56/log",
         "tests/orchestrate/run-tests.sh",

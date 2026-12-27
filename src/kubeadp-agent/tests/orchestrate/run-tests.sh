@@ -3642,11 +3642,15 @@ EOF
 }
 
 # ==============================================================================
-# T56: /api/v1/sessions/{name}/log serves a redacted tail
+# T56: /api/v1/sessions/{name}/log serves a redacted tail; /files and /cat
+# read the folder of the session and nothing outside of it
 # ==============================================================================
 test_t56() {
     local tdir="${TEST_TMP}/t56"
-    mkdir -p "$tdir/home" "$tdir/work" "$tdir/control"
+    mkdir -p "$tdir/home" "$tdir/work/.git" "$tdir/control"
+    echo "own text" > "$tdir/work/own.txt"
+    echo "secret" > "$tdir/outside.txt"
+    ln -s "$tdir/outside.txt" "$tdir/work/link.txt"
     local log_file="$tdir/fake-claude.log"
     local state_file="$tdir/state.json"
     local cfg_file="$tdir/config.json"
@@ -3690,10 +3694,21 @@ EOF
         sleep 0.05
     done
 
+    local files=$(curl -s "http://${listen}/api/v1/sessions/sess56/files")
+    local cat=$(curl -s "http://${listen}/api/v1/sessions/sess56/cat?path=own.txt")
+    local refused="" p
+    for p in link.txt ../outside.txt .git/config; do
+        refused+="$(curl -s -o /dev/null -w '%{http_code}' "http://${listen}/api/v1/sessions/sess56/cat?path=$p") "
+    done
+    local unknown=$(curl -s -o /dev/null -w '%{http_code}' "http://${listen}/api/v1/sessions/nope/files")
+
     stop_supervisor "$spid"
 
-    if [ "$log_ok" -eq 1 ]; then
-        rec "T56" "PASS" "/api/v1/sessions/sess56/log served a tail"
+    if [ "$log_ok" -eq 1 ] && ! { echo "$files" | grep -q 'own.txt' && ! echo "$files" | grep -q '"\.git"' \
+        && echo "$cat" | grep -q 'own text' && [ "$refused" = "400 400 400 " ] && [ "$unknown" = 404 ]; }; then
+        rec "T56" "FAIL" "files of the session (files: $files, cat: $cat, refused: $refused, unknown: $unknown)"
+    elif [ "$log_ok" -eq 1 ]; then
+        rec "T56" "PASS" "/api/v1/sessions/sess56 served a log tail and its own files only"
     else
         rec "T56" "FAIL" "/api/v1/sessions/sess56/log did not return a tail (body: '$body')"
     fi
