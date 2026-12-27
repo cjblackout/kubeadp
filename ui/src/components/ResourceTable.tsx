@@ -449,7 +449,7 @@ export function ResourceTable<T>({
               type="button"
               onClick={() => pagination.onPageChange(Math.max(1, pagination.page - 1))}
               disabled={pagination.page <= 1}
-              className="px-3 py-1.5 text-sm font-medium text-stone-600 bg-stone-100 rounded-lg hover:bg-stone-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="min-h-9 px-3 py-1.5 text-sm font-medium text-stone-600 bg-stone-100 rounded-lg hover:bg-stone-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               Previous
             </button>
@@ -457,7 +457,7 @@ export function ResourceTable<T>({
               type="button"
               onClick={() => pagination.onPageChange(pagination.page + 1)}
               disabled={!pagination.hasMore}
-              className="ml-3 px-3 py-1.5 text-sm font-medium text-stone-600 bg-stone-100 rounded-lg hover:bg-stone-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="ml-3 min-h-9 px-3 py-1.5 text-sm font-medium text-stone-600 bg-stone-100 rounded-lg hover:bg-stone-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               Next
             </button>
@@ -532,7 +532,7 @@ export function RowActionLink({
       to={to}
       title={title}
       aria-label={title}
-      className="inline-flex items-center justify-center w-7 h-7 rounded-md text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors"
+      className="inline-flex items-center justify-center w-7 h-7 max-sm:w-9 max-sm:h-9 rounded-md text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors"
     >
       {children}
     </Link>
@@ -564,7 +564,7 @@ export function RowActionButton({
       title={title}
       aria-label={title}
       disabled={disabled}
-      className={`inline-flex items-center justify-center w-7 h-7 rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${colorClass}`}
+      className={`inline-flex items-center justify-center w-7 h-7 max-sm:w-9 max-sm:h-9 rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${colorClass}`}
     >
       {children}
     </button>

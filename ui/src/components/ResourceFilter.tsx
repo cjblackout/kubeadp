@@ -35,7 +35,7 @@ export function FilterButtons({
   canClear: boolean;
   size?: 'sm' | 'md';
 }) {
-  const box = size === 'sm' ? 'px-2.5 py-1.5 text-xs rounded-md' : 'px-4 py-2 text-sm rounded-lg';
+  const box = size === 'sm' ? 'px-2.5 py-1.5 max-sm:min-h-9 text-xs rounded-md' : 'px-4 py-2 text-sm rounded-lg';
   return (
     <div className="flex items-center gap-2">
       <button

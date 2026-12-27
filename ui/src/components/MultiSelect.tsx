@@ -122,7 +122,7 @@ function MultiSelect({
           ${selected.length > 0 ? 'text-stone-700' : 'text-stone-400'}
         `
             : `
-          flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-md border text-xs transition-colors
+          flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 max-sm:min-h-9 rounded-md border text-xs transition-colors
           ${open
             ? 'border-primary-500 ring-1 ring-primary-200 bg-white'
             : selected.length > 0
