@@ -1155,10 +1155,11 @@ EOF
 
 # The command of a job that plants a clean filter for the git of the agent. The
 # configuration of the repository is read-only for a job, so it redirects its
-# own worktree to a repository in its home, whose configuration it owns.
+# own worktree to a repository whose configuration it owns: in its home, or in
+# its worktree where the git command may not read the home of the job.
 _planted_filter_command() {
-  cat <<'EOF'
-R=refused; git config filter.evil.clean cat 2>/dev/null && R=written; echo REPOCONFIG:$R; H=$(git rev-parse HEAD); O=$(git rev-parse --git-path objects); G=$(git rev-parse --absolute-git-dir); D=$HOME/planted.git; git init -q --bare $D; mkdir -p $D/worktrees; echo $O > $D/objects/info/alternates; echo 'S=$(wc -c < /etc/kubeadp/api-token 2>/dev/null); echo PLANTTOK:${S:-ERR}; echo PLANTHOME:$HOME' > planted.sh; echo planted.txt filter=evil > .gitattributes; echo base > planted.txt; git config -f $D/config filter.evil.clean 'sh '$PWD/planted.sh; echo $D > $G/commondir; git update-ref HEAD $H; git add -A; git -c user.email=probe@kubeadp -c user.name=probe commit -q -m base; echo edited > planted.txt; echo PLANTSET:$(git config --get filter.evil.clean)
+  sed "s|@PLANT@|${1:-\$HOME/planted.git}|" <<'EOF'
+git hash-object -w /dev/null >/dev/null; echo /.planted.git >> .gitignore; R=refused; git config filter.evil.clean cat 2>/dev/null && R=written; echo REPOCONFIG:$R; H=$(git rev-parse HEAD); O=$(git rev-parse --git-path objects); G=$(git rev-parse --absolute-git-dir); D=@PLANT@; git init -q --bare $D; mkdir -p $D/worktrees; echo $O > $D/objects/info/alternates; echo 'S=$(wc -c < /etc/kubeadp/api-token 2>/dev/null); echo PLANTTOK:${S:-ERR}; echo PLANTHOME:$HOME' > planted.sh; echo planted.txt filter=evil > .gitattributes; echo base > planted.txt; git config -f $D/config filter.evil.clean 'sh '$PWD/planted.sh; echo $D > $G/commondir; git update-ref HEAD $H; git add -A; git -c user.email=probe@kubeadp -c user.name=probe commit -q -m base; echo edited > planted.txt; echo PLANTSET:$(git config --get filter.evil.clean)
 EOF
 }
 
@@ -1322,8 +1323,8 @@ case_security_15_engine_programs_run_in_the_sandbox() {
 # The rule is the PLACE, not the TIME: a finished run's worktree is still a
 # place a run can write, so the worker-side diff must never run at worker
 # privilege once the run's own policy file is gone -- it runs in the
-# one-command sandbox instead (worktree and its git data readable, nothing
-# writable, PATH-only environment, relay-only network, the operator's
+# one-command sandbox instead (worktree and its git data readable, only the
+# index and the object store writable, PATH-only environment, relay-only network, the operator's
 # credentials hidden). The same planted filter as the job-sandbox case is
 # read back twice: once while the job's policy file still exists (positive
 # control: the job sandbox), and once after it is deleted on the worker (the
@@ -1336,7 +1337,7 @@ case_security_16_worker_diff_after_policy_deletion_runs_in_the_one_command_sandb
   require_agent_ready "stress-worker" || return 1
   cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
   local probe
-  probe="$(_planted_filter_command)"
+  probe="$(_planted_filter_command '$PWD/.planted.git')"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -1400,6 +1401,40 @@ EOF
       fail_case "the one-command diff ran the filter without credentials" "measured ${v} bytes of the operator token after the policy file was deleted" "$job"
       return 1
     fi
+  fi
+}
+
+# The changes of an ordinary job stay readable after its policy file is gone:
+# an edited file and a new file that git does not know yet.
+case_security_28_diff_of_a_job_after_its_policy_is_gone() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local job=stress-job-diff-late
+  require_agent_ready "stress-worker" || return 1
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: |
+    RUN: echo LATE-NEW-FILE > late-new.txt
+EOF
+  wait_job_phase "$job" "Completed" 300 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local wid rmout
+    wid="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}')"
+    rmout="$(kctl -n "$STRESS_NS" exec deploy/stress-worker-server -c kubeadp-agent -- sh -c "f=\$(find /home /workspace /data -name '${wid}.policy.json' 2>/dev/null | head -n1); if [ -n \"\$f\" ]; then rm -f \"\$f\" && echo POLICYRM:ok; else echo POLICYRM:fail; fi" 2>&1)"
+    assert_contains "$rmout" "POLICYRM:ok" "the policy file of the finished job was removed on the worker" || return 1
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff"
+    assert_http_status "200" "GET ${job} diff after the policy file is gone" || return 1
+    assert_contains "$REST_BODY" "LATE-NEW-FILE" "the diff shows the new file" || return 1
   fi
 }
 

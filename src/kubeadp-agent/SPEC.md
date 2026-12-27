@@ -1965,14 +1965,16 @@ not about the run's lifecycle. The safe forms are the only forms:
   by the run and grant nothing: the entry counts only when it lies in
   `<repo>/worktrees` and points back at the worktree, because a grant
   uncovers its target even below a hidden path. The grants of a job or of its
-  retry follow the same rule. Nothing is
+  retry follow the same rule. Of a job worktree the
+  object store and its own admin entry are writable, because a diff marks new
+  files in the index; the run itself could write both. Nothing else is
   writable, no private tmp, an environment carrying nothing but `PATH`, and
   relay-only network. The jobs root and the sessions root are added to the
   policy's hidden paths (so the command cannot read any other run's
   worktree; the grants for the probed place itself take precedence), and the
   agent credentials stay hidden. A filter, fsmonitor or hook a run planted
   in the repository can then execute -- if at all -- only inside this
-  sandbox: no credentials, no network, no writes. It is never at worker
+  sandbox: no credentials, no network, no other writes. It is never at worker
   privilege.
 - The repair of a job worktree runs no git there. A worktree counts as
   orphaned only when its `.git` file names no directory with a `HEAD`; a git

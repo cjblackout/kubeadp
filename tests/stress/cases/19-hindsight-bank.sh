@@ -590,6 +590,7 @@ spec:
   agentRef:
     name: ${orch}
   project: ${HINDSIGHT_PROJECT_A}
+  model: mock/mock-model
   hindsight:
     enabled: true
     turnSync: true

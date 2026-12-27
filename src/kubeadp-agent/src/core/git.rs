@@ -239,7 +239,8 @@ pub fn one_command_policy_path(state_root: &Path, dir: &Path) -> PathBuf {
 /// [`dir_run_writable`]), and -- in a place a run can write (a job worktree,
 /// a session workdir), live or finished -- the command in a one-command
 /// sandbox: a policy made for this one invocation only, with the place and
-/// its git dir readable and nothing else, no network and no environment
+/// its git dir readable (of a job worktree the index and the object store
+/// writable, which a diff needs) and nothing else, no network and no environment
 /// beyond `PATH` (see [`SandboxPolicy::for_one_command`]). A filter,
 /// fsmonitor, hook or `.git` pointer a run planted in the repository config
 /// can then execute -- if at all -- only inside that sandbox, never at
@@ -281,7 +282,7 @@ pub(crate) fn one_command_git_with_config(
     if !private_network_available() {
         // The runs of this pod share its network for the same reason. Refusing
         // here would break fork and start-from-worktree; the command still has
-        // no credentials and can write nothing.
+        // no credentials and can write nothing that the run could not.
         policy.net = "host".to_string();
     }
     let path = one_command_policy_path(&config.state_root, dir);

@@ -308,13 +308,15 @@ impl SandboxPolicy {
     /// Builds the policy for ONE worker-side git command in a place a run can
     /// write (a job worktree, a session workdir) after the run's own policy is
     /// gone or the command is a worker-side probe of such a place: the
-    /// worktree and its git dir are readable, nothing else is writable, there
-    /// is no private tmp, the environment carries nothing but `PATH`, and the
+    /// worktree and its git dir are readable, of a job worktree only the object
+    /// store and its own admin entry are writable (a diff marks new files in the
+    /// index; the run could write both), there is no private tmp, the
+    /// environment carries nothing but `PATH`, and the
     /// network is relay-only (the caller falls back to the network of the pod
     /// where the node allows no namespaces). A filter, fsmonitor or hook a run planted in
     /// the repository's config can then execute -- if at all -- only inside
-    /// this sandbox (no credentials, no network, no writes), never at worker
-    /// privilege.
+    /// this sandbox (no credentials, no network, no writes beyond those of the
+    /// run itself), never at worker privilege.
     ///
     /// `dir` is the worktree (or checkout) the command runs in. `own` is its
     /// private repository and its admin entry there, as
@@ -340,8 +342,13 @@ impl SandboxPolicy {
         policy.shared_rw.clear();
         let mut readable = vec![dir.to_path_buf()];
         if let Some((repo, entry)) = own {
-            let (rw, ro) = crate::core::runner::project_repo_grants(repo, entry);
-            readable.extend(rw);
+            let (run_rw, ro) = crate::core::runner::project_repo_grants(repo, entry);
+            let objects = repo.join("objects");
+            let (rw, rest): (Vec<_>, Vec<_>) = run_rw
+                .into_iter()
+                .partition(|p| p == entry || *p == objects);
+            policy.rw = rw;
+            readable.extend(rest);
             policy.ro.extend(ro);
         }
         policy.ro.extend(readable);
@@ -2081,16 +2088,18 @@ mod tests {
     }
 
     #[test]
-    fn one_command_policy_reads_the_place_and_its_repository_only() {
+    fn one_command_policy_writes_the_index_and_the_objects_only() {
         let root = Path::new("/w");
         let dir = root.join(".agent-jobs/proj/j1");
         let repo = root.join(".agent-repos/proj.git");
         let own = (repo.clone(), repo.join("worktrees/j1"));
         let p = SandboxPolicy::for_one_command(&one_command_config(root), &dir, Some(&own));
-        assert!(p.rw.is_empty() && p.shared_rw.is_empty() && p.tmp.is_empty());
+        // A diff writes the index and the object of an empty new file.
+        assert_eq!(p.rw, [repo.join("objects"), own.1.clone()]);
+        assert!(p.shared_rw.is_empty() && p.tmp.is_empty());
         assert_eq!(p.env_allow, ["PATH"]);
         assert_eq!(p.net, "relay");
-        for want in [&dir, &own.1, &repo.join("objects"), &repo.join("config")] {
+        for want in [&dir, &repo.join("refs"), &repo.join("config")] {
             assert!(p.ro.contains(want), "{want:?} must be readable: {:?}", p.ro);
         }
         assert!(!p.ro.contains(&repo), "never the repository as a whole");
