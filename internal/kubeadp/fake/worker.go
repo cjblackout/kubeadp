@@ -950,7 +950,9 @@ func (w *Worker) handleSessionRoutes(rw http.ResponseWriter, req *http.Request, 
 			return
 		}
 		canonical, _ := json.Marshal(raw)
-		hash := fmt.Sprintf("%x", sha256.Sum256(canonical))
+		// The agent hashes the session with its own defaults, so its hash is
+		// never the one the operator computes.
+		hash := fmt.Sprintf("%x", sha256.Sum256(append(canonical, "defaults"...)))
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		if existing, ok := w.sessions[name]; ok {

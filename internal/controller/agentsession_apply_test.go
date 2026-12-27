@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 	"reflect"
 	"strconv"
@@ -200,6 +201,40 @@ func TestAgentSessionReconcileLiveApply(t *testing.T) {
 		t.Fatalf("unexpected status: %+v", got.Status)
 	}
 	firstHash := got.Status.ConfigHash
+
+	// An unchanged session is not applied again; changed contexts are.
+	applies := func() int {
+		n := 0
+		for _, req := range w.Requests() {
+			if req.Method == http.MethodPut && req.Path == "/api/v1/sessions/alpha" {
+				n++
+			}
+		}
+		return n
+	}
+	reconcileTwice := func() {
+		t.Helper()
+		for range 2 {
+			if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: nn}); err != nil {
+				t.Fatalf("reconcile failed: %v", err)
+			}
+		}
+		if err := cl.Get(ctx, nn, &got); err != nil {
+			t.Fatalf("get session: %v", err)
+		}
+	}
+	reconcileTwice()
+	if n := applies(); n != 1 {
+		t.Fatalf("an unchanged session was applied %d times, want 1", n)
+	}
+	got.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Type: kubeadpv1alpha1.ContextTypeText, Text: "rules"}}
+	if err := cl.Update(ctx, &got); err != nil {
+		t.Fatalf("update contexts: %v", err)
+	}
+	reconcileTwice()
+	if n := applies(); n != 2 {
+		t.Fatalf("changed contexts led to %d applies in total, want 2", n)
+	}
 
 	// 2. Live change -> hash updates
 	got.Spec.MaxCrashes = ptr.To(int32(5))

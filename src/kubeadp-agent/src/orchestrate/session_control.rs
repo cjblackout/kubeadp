@@ -208,6 +208,25 @@ impl SessionControl {
         }
     }
 
+    /// A fresh control for the next thread of the same session. It keeps the
+    /// hash of the applied config: the slot also holds the paths of the engine
+    /// programs, and a hash of those would make the next, unchanged apply
+    /// replace and restart the session.
+    pub fn respawned(&self) -> Self {
+        let config = self
+            .config_slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let fresh = Self::with_source(config, self.source);
+        fresh
+            .config_hash
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone_from(&self.config_hash.lock().unwrap_or_else(|e| e.into_inner()));
+        fresh
+    }
+
     /// Fans out raw PTY output to any attached terminal subscribers.
     pub fn broadcast_pty_output(&self, raw: &[u8]) {
         self.pty_broadcaster.broadcast(raw);
@@ -396,5 +415,20 @@ mod tests {
         }
         let text = String::from_utf8(got).expect("utf-8");
         assert_eq!(text, "key=sk-abcdef1234567890ab");
+    }
+
+    #[test]
+    fn a_respawned_control_keeps_the_hash_of_the_applied_config() {
+        let applied = SessionControl::with_source(sample_config("a"), SessionSource::Api);
+        let hash = applied.config_hash.lock().unwrap().clone();
+        applied.config_slot.lock().unwrap().claude_code_binary =
+            std::path::PathBuf::from("/opt/claude");
+        let fresh = applied.respawned();
+        assert_eq!(*fresh.config_hash.lock().unwrap(), hash);
+        assert_eq!(fresh.source, SessionSource::Api);
+        assert_eq!(
+            fresh.config.claude_code_binary,
+            std::path::PathBuf::from("/opt/claude")
+        );
     }
 }

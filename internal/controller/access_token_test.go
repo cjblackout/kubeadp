@@ -424,7 +424,7 @@ func TestSessionApplyBodyEmbedsToken(t *testing.T) {
 	c, _ := tokenIssuingClient(t, scheme, agent, session)
 	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
 
-	body, err := r.sessionApplyBody(context.Background(), session, agent, "/workspace", "", false)
+	body, err := r.sessionApplyBody(context.Background(), session, agent, nil, "/workspace", "", false)
 	if err != nil {
 		t.Fatalf("sessionApplyBody: %v", err)
 	}
@@ -459,7 +459,7 @@ func TestSessionApplyBodyWithoutAccessStaysPlain(t *testing.T) {
 	c, _ := tokenIssuingClient(t, scheme, agent, session)
 	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
 
-	body, err := r.sessionApplyBody(context.Background(), session, agent, "/workspace", "", false)
+	body, err := r.sessionApplyBody(context.Background(), session, agent, nil, "/workspace", "", false)
 	if err != nil {
 		t.Fatalf("sessionApplyBody: %v", err)
 	}

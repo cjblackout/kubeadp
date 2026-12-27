@@ -493,15 +493,20 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
         // thread switch the engine live (the engine's remote-control command
         // once it is quiet, or an engine process restart after a timeout).
         if let Some(ctrl) = self.controls.get(name) {
-            if differs_only_in_remote_control(&ctrl.config, &session_cfg) {
-                let mut cfg = session_cfg;
-                cfg.use_supervisor_binaries(&self.config);
-                {
-                    let mut slot = ctrl.config_slot.lock().unwrap_or_else(|e| e.into_inner());
-                    slot.clone_from(&cfg);
-                }
+            let mut cfg = session_cfg.clone();
+            cfg.use_supervisor_binaries(&self.config);
+            // The slot holds the setting in force; the config of the control
+            // is the one the session was applied with.
+            let mut slot = ctrl.config_slot.lock().unwrap_or_else(|e| e.into_inner());
+            let mut current = slot.clone();
+            current.use_supervisor_binaries(&self.config);
+            if differs_only_in_remote_control(&current, &cfg) {
+                *slot = cfg;
+                drop(slot);
+                // The hash is that of the config as applied, without the paths
+                // of the engine programs, like after every other apply.
                 *ctrl.config_hash.lock().unwrap_or_else(|e| e.into_inner()) =
-                    cfg.config_hash().unwrap_or_default();
+                    session_cfg.config_hash().unwrap_or_default();
                 ctrl.rc_switch.store(true, Ordering::SeqCst);
                 return Ok(());
             }
@@ -1060,14 +1065,7 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
                 // The fresh control starts from the shared slot, so a live
                 // remote-control switch that updated it is kept across the
                 // respawn.
-                let fresh = Arc::new(SessionControl::with_source(
-                    control
-                        .config_slot
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone(),
-                    control.source,
-                ));
+                let fresh = Arc::new(control.respawned());
                 if let Some(h) = spawn_session_thread(
                     &name,
                     &config,

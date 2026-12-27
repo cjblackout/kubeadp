@@ -4,6 +4,8 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -186,7 +188,17 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		return nil, ctrl.Result{RequeueAfter: sessionMinBackoff}, true, nil
 	}
 
-	needsApply := kubeadp.IsNotFound(getErr) || wSession == nil || wSession.ConfigHash != desiredHash || session.Status.ConfigHash != desiredHash
+	contexts, err := r.sessionContexts(ctx, session, agent, workspaceDir)
+	if err != nil {
+		sessionRunCredsRun(session).setCondition(metav1.ConditionFalse, runCredsReasonSettingsInvalid, err.Error())
+		logReconcileFailureFrom(ctx, err, "resolve the contexts of the session", session, logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
+		if err := r.writeStatus(ctx, session); err != nil {
+			return nil, ctrl.Result{}, true, err
+		}
+		return nil, ctrl.Result{RequeueAfter: accessTokenRetryBackoff}, true, nil
+	}
+	applied := appliedSessionRecord(desiredHash, contexts, agentBootID(agent))
+	needsApply := kubeadp.IsNotFound(getErr) || wSession == nil || session.Annotations[appliedSessionAnnotation] != applied+wSession.ConfigHash
 	if !needsApply {
 		if wSession.Source != "" {
 			session.Status.Source = wSession.Source
@@ -225,7 +237,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		}
 	}
 
-	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
+	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, contexts, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
 	if tokenErr != nil {
 		logReconcileFailureFrom(ctx, tokenErr, "request the access token of the session", session, logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
 		if err := r.writeStatus(ctx, session); err != nil {
@@ -283,7 +295,11 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	}
 
 	now := metav1.Now()
-	session.Status.ConfigHash = res.ConfigHash
+	if err := r.recordAppliedSession(ctx, session, applied+res.ConfigHash); err != nil {
+		// Without the record the next reconcile applies the same configuration
+		// again, which the agent answers without touching the session.
+		log.FromContext(ctx).V(1).Info("recording the applied session failed", "error", err)
+	}
 	session.Status.AppliedAt = &now
 	session.Status.Source = "api"
 	session.Status.LastAppliedRepo, session.Status.LastAppliedInstructions = encodeSessionRollSpec(session.Spec.Repo, session.Spec.Instructions)
@@ -315,6 +331,34 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		ObservedGeneration: session.Generation,
 	})
 	return &res.Session, ctrl.Result{}, false, nil
+}
+
+// appliedSessionAnnotation records what the agent last accepted: the
+// configuration and the contexts the operator sent, the start of the agent that
+// received them and the hash the agent reports for them. The agent hashes the
+// configuration with its own defaults, so its hash never equals the operator's
+// and only a change of it says something.
+const appliedSessionAnnotation = "kubeadp.io/applied-session"
+
+// appliedSessionRecord is the part of the record known before the apply; the
+// hash of the agent follows it.
+func appliedSessionRecord(configHash string, contexts any, bootID string) string {
+	raw, _ := json.Marshal(contexts)
+	return fmt.Sprintf("%x/%s/", sha256.Sum256(append([]byte(configHash+"\x00"), raw...)), bootID)
+}
+
+func (r *AgentSessionReconciler) recordAppliedSession(ctx context.Context, session *kubeadpv1alpha1.AgentSession, record string) error {
+	if session.Annotations[appliedSessionAnnotation] == record {
+		return nil
+	}
+	updated := session.DeepCopy()
+	metav1.SetMetaDataAnnotation(&updated.ObjectMeta, appliedSessionAnnotation, record)
+	if err := r.Patch(ctx, updated, client.MergeFrom(session)); err != nil {
+		return err
+	}
+	session.Annotations = updated.Annotations
+	session.ResourceVersion = updated.ResourceVersion
+	return nil
 }
 
 func sessionApplyBackoff(session *kubeadpv1alpha1.AgentSession) time.Duration {
