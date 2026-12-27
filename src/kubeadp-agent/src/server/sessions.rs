@@ -144,6 +144,8 @@ pub fn router(state: Arc<SessionsApiState>) -> Router<()> {
         .route("/api/v1/sessions/{name}/stop", post(stop_session))
         .route("/api/v1/sessions/{name}/restart", post(restart_session))
         .route("/api/v1/sessions/{name}/log", get(get_session_log))
+        .route("/api/v1/sessions/{name}/files", get(session_files))
+        .route("/api/v1/sessions/{name}/cat", get(session_cat))
         .route("/api/v1/sessions/{name}/message", post(inject_message))
         .route(
             "/api/v1/sessions/{name}/attach",
@@ -1117,6 +1119,63 @@ async fn get_session_log(
         _ => text.as_ref(),
     };
     Json(json!({ "session": name, "log": text })).into_response()
+}
+
+/// The folder of a session, or the response for an unknown one.
+#[allow(clippy::result_large_err)]
+fn session_folder(state: &SessionsApiState, name: &str) -> Result<std::path::PathBuf, Response> {
+    let control = state.controls.get(name).ok_or_else(|| {
+        api_error(
+            StatusCode::NOT_FOUND,
+            "session_not_found",
+            format!("no session named '{name}'"),
+        )
+    })?;
+    let folder = control.config.workdir.clone();
+    if !folder.is_dir() {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "worktree_not_found",
+            format!("the folder of session '{name}' does not exist yet"),
+        ));
+    }
+    Ok(folder)
+}
+
+/// `GET /api/v1/sessions/{name}/files?path=&depth=` -- as for a job.
+async fn session_files(
+    Extension(state): Extension<Arc<SessionsApiState>>,
+    ApiPath(name): ApiPath<String>,
+    ApiQuery(q): ApiQuery<super::FilesQuery>,
+) -> Response {
+    let folder = match session_folder(&state, &name) {
+        Ok(folder) => folder,
+        Err(response) => return response,
+    };
+    let list = move || crate::core::commands::files::files_in(&folder, q.path.as_deref(), q.depth);
+    match super::run_blocking(list).await {
+        Ok(output) => Json(output).into_response(),
+        Err(err) => super::error_to_response(err),
+    }
+}
+
+/// `GET /api/v1/sessions/{name}/cat?path=&lines=&max_bytes=` -- as for a job.
+async fn session_cat(
+    Extension(state): Extension<Arc<SessionsApiState>>,
+    ApiPath(name): ApiPath<String>,
+    ApiQuery(q): ApiQuery<super::CatQuery>,
+) -> Response {
+    let folder = match session_folder(&state, &name) {
+        Ok(folder) => folder,
+        Err(response) => return response,
+    };
+    let read = move || {
+        crate::core::commands::files::cat_in(&folder, &q.path, q.lines.as_deref(), q.max_bytes)
+    };
+    match super::run_blocking(read).await {
+        Ok(output) => Json(output).into_response(),
+        Err(err) => super::error_to_response(err),
+    }
 }
 
 // ---------------------------------------------------------------------------

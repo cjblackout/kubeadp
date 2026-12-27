@@ -401,7 +401,7 @@ t_t01() {
     top_subs[auth]="login status token whoami logout"
     top_subs[agent]="suspend resume quota quota-refresh info models projects gc init repair auth auth-cancel attach"
     top_subs[cronjob]="trigger suspend resume"
-    top_subs[session]="ls get apply delete start stop restart logs message attach share unshare"
+    top_subs[session]="ls get apply delete start stop restart logs files cat message attach share unshare"
     top_subs[team]="ls describe"
     top_subs[template]="get describe"
     top_subs[a2a]="directory policies audit"

@@ -268,11 +268,16 @@ pub fn files(config: &Config, args: &FilesArgs) -> Result<CommandOutput> {
     // A git-sync repo re-init can orphan the worktree: re-attach it so
     // follow-up git operations (diff/commit) work; no-op when healthy.
     crate::core::repos::auto_repair_worktree(config, &meta);
-    let path_str = match args.path.as_deref().map(str::trim) {
+    files_in(worktree, args.path.as_deref(), args.depth)
+}
+
+/// [`files`] for the folder of any run.
+pub fn files_in(worktree: &Path, path: Option<&str>, depth: Option<u32>) -> Result<CommandOutput> {
+    let path_str = match path.map(str::trim) {
         Some(p) if !p.is_empty() => p.to_string(),
         _ => ".".to_string(),
     };
-    let depth = args.depth.unwrap_or(1).clamp(1, MAX_LIST_DEPTH);
+    let depth = depth.unwrap_or(1).clamp(1, MAX_LIST_DEPTH);
 
     let rt = resolve_target(worktree, &path_str)?;
     if rt.is_link {
@@ -408,7 +413,17 @@ pub fn cat(config: &Config, args: &CatArgs) -> Result<CommandOutput> {
     // A git-sync repo re-init can orphan the worktree: re-attach it so
     // follow-up git operations (diff/commit) work; no-op when healthy.
     crate::core::repos::auto_repair_worktree(config, &meta);
-    let path_str = args.path.trim();
+    cat_in(worktree, &args.path, args.lines.as_deref(), args.max_bytes)
+}
+
+/// [`cat`] for the folder of any run.
+pub fn cat_in(
+    worktree: &Path,
+    path: &str,
+    lines: Option<&str>,
+    max_bytes: Option<u64>,
+) -> Result<CommandOutput> {
+    let path_str = path.trim();
     if path_str.is_empty() {
         return Err(refuse("invalid_path", "path is empty".to_string()));
     }
@@ -441,8 +456,7 @@ pub fn cat(config: &Config, args: &CatArgs) -> Result<CommandOutput> {
         ));
     }
     let size = fmeta.len();
-    let max_bytes = args
-        .max_bytes
+    let max_bytes = max_bytes
         .unwrap_or(DEFAULT_MAX_BYTES)
         .min(HARD_CAP_MAX_BYTES);
 
@@ -480,7 +494,7 @@ pub fn cat(config: &Config, args: &CatArgs) -> Result<CommandOutput> {
     let file_truncated = size > take;
     let text = String::from_utf8_lossy(&buf).into_owned();
 
-    let content = if let Some(spec) = args.lines.as_deref() {
+    let content = if let Some(spec) = lines {
         let (start, end) =
             parse_lines_spec(spec).map_err(|e| refuse("invalid_lines", e.to_string()))?;
         apply_lines(&text, start, end)

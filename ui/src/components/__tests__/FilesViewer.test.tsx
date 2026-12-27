@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import JobFilesViewer from '../JobFilesViewer';
+import FilesViewer from '../FilesViewer';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -28,15 +28,15 @@ function mockWorker() {
   return calls;
 }
 
-function renderViewer() {
+function renderViewer(kind: 'jobs' | 'agentsessions' = 'jobs') {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <JobFilesViewer namespace="ns" name="j" />
+      <FilesViewer kind={kind} namespace="ns" name="j" />
     </QueryClientProvider>,
   );
 }
 
-describe('JobFilesViewer', () => {
+describe('FilesViewer', () => {
   it('lists the entries the worker reports, directories first, and opens a file', async () => {
     const calls = mockWorker();
     renderViewer();
@@ -47,6 +47,14 @@ describe('JobFilesViewer', () => {
     fireEvent.click(file);
     await waitFor(() => expect(screen.getByText('file body')).toBeTruthy());
     expect(calls.some((u) => u.includes('/cat') && u.includes('path=hello.txt'))).toBe(true);
+  });
+
+  it('reads the folder of a session', async () => {
+    const calls = mockWorker();
+    renderViewer('agentsessions');
+    fireEvent.click(await screen.findByText('hello.txt'));
+    await screen.findByText('file body');
+    expect(calls.every((u) => u.includes('/namespaces/ns/agentsessions/j/'))).toBe(true);
   });
 
   it('descends into a directory and goes back up', async () => {

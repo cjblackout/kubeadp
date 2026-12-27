@@ -502,6 +502,30 @@ func (h *AgentSessionHandler) Log(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, logData)
 }
 
+// Files handles GET .../agentsessions/{name}/files
+func (h *AgentSessionHandler) Files(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "name")
+	serveFiles(w, r, func(ctx context.Context, path string, depth *uint32) ([]kubeadp.FileEntry, error) {
+		c, err := h.getWorkerClientForSession(ctx, h.getClient(r), chi.URLParam(r, "namespace"), name)
+		if err != nil {
+			return nil, resolveError{err}
+		}
+		return c.SessionFiles(ctx, name, path, depth)
+	})
+}
+
+// Cat handles GET .../agentsessions/{name}/cat
+func (h *AgentSessionHandler) Cat(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "name")
+	serveFile(w, r, func(ctx context.Context, path, lines string, maxBytes *uint64) (string, error) {
+		c, err := h.getWorkerClientForSession(ctx, h.getClient(r), chi.URLParam(r, "namespace"), name)
+		if err != nil {
+			return "", resolveError{err}
+		}
+		return c.SessionCat(ctx, name, path, lines, maxBytes)
+	})
+}
+
 // Message injects a prompt or text message into a running session
 func (h *AgentSessionHandler) Message(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")

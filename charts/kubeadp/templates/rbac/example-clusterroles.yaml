@@ -37,6 +37,7 @@ rules:
     - "agents/quota"
     - "agents/a2a/audit"
     - "agentsessions/logs"
+    - "agentsessions/files"
     - "agentsessions/terminal"
   verbs: ["get"]
 - apiGroups: ["kubeadp.io"]
@@ -89,6 +90,7 @@ rules:
     - "agents/quota"
     - "agents/a2a/audit"
     - "agentsessions/logs"
+    - "agentsessions/files"
     - "agentsessions/terminal"
   verbs: ["get"]
 - apiGroups: ["kubeadp.io"]

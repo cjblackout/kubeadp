@@ -899,7 +899,11 @@ type FileEntry struct {
 
 // Files lists the entries of a directory of the job's worktree (the root by default).
 func (c *Client) Files(ctx context.Context, jobID string, pathFilter string, depth *uint32) ([]FileEntry, error) {
-	path := fmt.Sprintf("/api/v1/jobs/%s/files", url.PathEscape(jobID))
+	return c.listFiles(ctx, fmt.Sprintf("/api/v1/jobs/%s/files", url.PathEscape(jobID)), pathFilter, depth)
+}
+
+// listFiles lists the files of the folder of a job or session.
+func (c *Client) listFiles(ctx context.Context, path, pathFilter string, depth *uint32) ([]FileEntry, error) {
 	q := make(url.Values)
 	if pathFilter != "" {
 		q.Set("path", pathFilter)
@@ -920,7 +924,11 @@ func (c *Client) Files(ctx context.Context, jobID string, pathFilter string, dep
 
 // Cat reads a file from the job's worktree.
 func (c *Client) Cat(ctx context.Context, jobID, filePath string, lines string, maxBytes *uint64) (string, error) {
-	path := fmt.Sprintf("/api/v1/jobs/%s/cat", url.PathEscape(jobID))
+	return c.readFile(ctx, fmt.Sprintf("/api/v1/jobs/%s/cat", url.PathEscape(jobID)), filePath, lines, maxBytes)
+}
+
+// readFile reads one file of the folder of a job or session.
+func (c *Client) readFile(ctx context.Context, path, filePath, lines string, maxBytes *uint64) (string, error) {
 	q := make(url.Values)
 	q.Set("path", filePath)
 	if lines != "" {

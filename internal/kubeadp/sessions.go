@@ -123,6 +123,16 @@ func (c *Client) SessionLog(ctx context.Context, name string, tail *uint64) (str
 	return resp.Log, nil
 }
 
+// SessionFiles lists files of the folder of a session.
+func (c *Client) SessionFiles(ctx context.Context, name, pathFilter string, depth *uint32) ([]FileEntry, error) {
+	return c.listFiles(ctx, fmt.Sprintf("/api/v1/sessions/%s/files", url.PathEscape(name)), pathFilter, depth)
+}
+
+// SessionCat reads a file of the folder of a session.
+func (c *Client) SessionCat(ctx context.Context, name, filePath, lines string, maxBytes *uint64) (string, error) {
+	return c.readFile(ctx, fmt.Sprintf("/api/v1/sessions/%s/cat", url.PathEscape(name)), filePath, lines, maxBytes)
+}
+
 // SessionMessage injects a message into the session PTY or server API.
 // 202 is accepted, 409 is mapped to ErrConflict ("not_running"), 429 to rate_limited, 503 to not_ready.
 func (c *Client) SessionMessage(ctx context.Context, name, text string) (*SessionMessageResponse, error) {

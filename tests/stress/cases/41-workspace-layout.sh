@@ -125,6 +125,22 @@ EOF
   ' -- "$ag" "$a" "$b" "$job" "$(_layout_field agentsessions.kubeadp.io "${ag}-a" .status.sessionId)" 2>&1 || true)"
   assert_eq "CHECKED" "$answer" "folders, branches and isolation" || return 1
 
+  # The Files page of the session: its own files, nothing outside of them.
+  local files="/api/v1/namespaces/${STRESS_NS}/agentsessions/${ag}-a"
+  rest_call admin GET "${files}/files"
+  assert_http_status "200" "files of a session" || return 1
+  assert_jq "$REST_BODY" 'map(.name) | index("own.txt") != null and index(".git") == null' "the files of the session are listed" || return 1
+  rest_call admin GET "${files}/cat?path=own.txt"
+  assert_http_status "200" "a file of a session" || return 1
+  assert_contains "$REST_BODY" "own" "content of the file" || return 1
+  local refused
+  for refused in "../${b}/README" "/etc/passwd" ".git/config"; do
+    rest_call admin GET "${files}/cat?path=${refused}"
+    assert_http_status "400" "a session does not show ${refused}" || return 1
+  done
+  rest_call no-perm GET "${files}/files"
+  assert_http_status "403" "files of a session without the right" || return 1
+
   # The folder goes with the session, and only that one.
   kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "${ag}-a" --wait=true --timeout=90s >/dev/null || return 1
   answer="$(kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- ls "/workspace/${ag}/sessions" 2>&1 || true)"

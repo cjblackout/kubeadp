@@ -789,71 +789,24 @@ func (h *JobActionHandler) Diff(w http.ResponseWriter, r *http.Request) {
 
 // Files handles GET .../jobs/{name}/files
 func (h *JobActionHandler) Files(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	pathFilter := r.URL.Query().Get("path")
-	var depth *uint32
-	if dStr := r.URL.Query().Get("depth"); dStr != "" {
-		d, err := strconv.ParseUint(dStr, 10, 32)
+	serveFiles(w, r, func(ctx context.Context, path string, depth *uint32) ([]kubeadp.FileEntry, error) {
+		c, _, jobID, err := h.resolveJobWorker(ctx, chi.URLParam(r, "namespace"), chi.URLParam(r, "name"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "Invalid depth parameter", "depth must be a non-negative integer")
-			return
+			return nil, resolveError{err}
 		}
-		d32 := uint32(d)
-		depth = &d32
-	}
-
-	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	fileList, err := adpClient.Files(r.Context(), jobID, pathFilter, depth)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	if fileList == nil {
-		fileList = []kubeadp.FileEntry{}
-	}
-	writeJSON(w, http.StatusOK, fileList)
+		return c.Files(ctx, jobID, path, depth)
+	})
 }
 
 // Cat handles GET .../jobs/{name}/cat
 func (h *JobActionHandler) Cat(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	filePath := r.URL.Query().Get("path")
-	lines := r.URL.Query().Get("lines")
-	var maxBytes *uint64
-	if mbStr := r.URL.Query().Get("max_bytes"); mbStr != "" {
-		mb, err := strconv.ParseUint(mbStr, 10, 64)
+	serveFile(w, r, func(ctx context.Context, path, lines string, maxBytes *uint64) (string, error) {
+		c, _, jobID, err := h.resolveJobWorker(ctx, chi.URLParam(r, "namespace"), chi.URLParam(r, "name"))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "Invalid max_bytes parameter", "max_bytes must be a non-negative integer")
-			return
+			return "", resolveError{err}
 		}
-		maxBytes = &mb
-	}
-
-	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	content, err := adpClient.Cat(r.Context(), jobID, filePath, lines, maxBytes)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(content))
+		return c.Cat(ctx, jobID, path, lines, maxBytes)
+	})
 }
 
 // Report handles GET .../jobs/{name}/report: the final response of the engine

@@ -2,29 +2,31 @@ import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api, { retryUnlessClientError, type JobFileEntry } from '../api/client';
 
-interface JobFilesViewerProps {
+interface FilesViewerProps {
+  /** The run whose folder is shown. */
+  kind: 'jobs' | 'agentsessions';
   namespace: string;
   name: string;
   project?: string;
   worktree?: string;
 }
 
-export default function JobFilesViewer({ namespace, name, project, worktree }: JobFilesViewerProps) {
+export default function FilesViewer({ kind, namespace, name, project, worktree }: FilesViewerProps) {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  // The directory being listed, relative to the worktree root ('' is the root).
+  // The directory being listed, relative to the folder of the run ('' is the root).
   const [dir, setDir] = useState('');
 
-  // Reset directory and selection when switching jobs so a previous job's
-  // subdirectory never leaks into the next job's file tree.
+  // Reset directory and selection when switching runs so a previous run's
+  // subdirectory never leaks into the next one.
   useEffect(() => {
     setDir('');
     setSelectedFile(null);
-  }, [namespace, name]);
+  }, [kind, namespace, name]);
 
   const { data: files, isLoading: filesLoading, error: filesError, refetch: refetchFiles } = useQuery({
     retry: retryUnlessClientError,
-    queryKey: ['jobFiles', namespace, name, dir],
-    queryFn: () => api.getJobFiles(namespace, name, dir || undefined),
+    queryKey: ['runFiles', kind, namespace, name, dir],
+    queryFn: () => api.getRunFiles(kind, namespace, name, dir || undefined),
   });
 
   const join = (entry: JobFileEntry) => (dir ? `${dir}/${entry.name}` : entry.name);
@@ -35,8 +37,8 @@ export default function JobFilesViewer({ namespace, name, project, worktree }: J
   );
 
   const { data: fileContent, isLoading: contentLoading } = useQuery({
-    queryKey: ['jobCat', namespace, name, selectedFile],
-    queryFn: () => (selectedFile ? api.getJobCat(namespace, name, selectedFile) : null),
+    queryKey: ['runFile', kind, namespace, name, selectedFile],
+    queryFn: () => (selectedFile ? api.getRunFile(kind, namespace, name, selectedFile) : null),
     enabled: !!selectedFile,
   });
 
@@ -44,7 +46,7 @@ export default function JobFilesViewer({ namespace, name, project, worktree }: J
     <div className="flex flex-col sm:flex-row border border-stone-200 rounded-xl overflow-hidden bg-white h-[560px] sm:h-[450px]">
       {/* File List */}
       <div className="w-full sm:w-1/3 max-h-40 sm:max-h-none border-b sm:border-b-0 sm:border-r border-stone-200 overflow-y-auto p-3 bg-stone-50">
-        <h4 className="text-xs font-semibold text-stone-500 mb-1">Worktree Files</h4>
+        <h4 className="text-xs font-semibold text-stone-500 mb-1">Files</h4>
         {(project || worktree) && (
           <div className="mb-2 text-[11px] font-mono text-stone-500 space-y-0.5">
             {project && (
@@ -65,7 +67,7 @@ export default function JobFilesViewer({ namespace, name, project, worktree }: J
             <span className="truncate" title={dir}>/{dir}</span>
           </div>
         )}
-        {filesLoading && <div className="text-xs text-stone-400">Loading files...</div>}
+        {filesLoading && <div className="text-xs text-stone-400">Loading files</div>}
         {!!filesError && (
           <div className="text-xs text-red-600">
             {(filesError as Error).message}{' '}
@@ -103,7 +105,7 @@ export default function JobFilesViewer({ namespace, name, project, worktree }: J
           <span>{selectedFile || 'Select a file to view'}</span>
         </div>
         <div className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed">
-          {contentLoading && <div className="text-stone-500">Loading content...</div>}
+          {contentLoading && <div className="text-stone-500">Loading content</div>}
           {!selectedFile && <div className="text-stone-500">No file selected.</div>}
           {selectedFile && !contentLoading && (
             <pre className="whitespace-pre">{fileContent || '(empty file)'}</pre>

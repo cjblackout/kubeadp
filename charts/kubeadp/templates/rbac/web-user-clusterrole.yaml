@@ -152,7 +152,7 @@ rules:
   verbs: ["update"]
 # AgentSession subresources
 - apiGroups: ["kubeadp.io"]
-  resources: ["agentsessions/logs"]
+  resources: ["agentsessions/logs", "agentsessions/files"]
   verbs: ["get"]
 - apiGroups: ["kubeadp.io"]
   resources: ["agentsessions/input"]

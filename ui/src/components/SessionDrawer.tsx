@@ -13,6 +13,7 @@ import RawButton from './RawButton';
 import AccessTab from './AccessTab';
 import HindsightMemoryRows, { HindsightMemoryInfo } from './HindsightMemoryRows';
 import { EditIconButton } from './EditIconButton';
+import FilesViewer from './FilesViewer';
 import { ActionIconButton, DeleteIconButton, LinkIcon, PlayIcon, RestartIcon, StopIcon } from './ActionIconButtons';
 import { RemoteControlBadge, RemoteControlLink, sessionRemoteControlVisible } from './SessionPanel';
 import { DisplayName } from './DisplayName';
@@ -21,11 +22,12 @@ import { formatConditionType, formatReason, formatStatus, formatConditionMessage
 import { formatSeconds } from '../utils/time';
 import StatusBadge from './StatusBadge';
 
-type View = 'terminal' | 'log' | 'message' | 'config' | 'access';
+type View = 'terminal' | 'log' | 'message' | 'files' | 'config' | 'access';
 
 const VIEWS: Array<{ id: View; label: string }> = [
   { id: 'terminal', label: 'Terminal' },
   { id: 'log', label: 'Log' },
+  { id: 'files', label: 'Files' },
   { id: 'config', label: 'Config' },
   { id: 'access', label: 'Access' },
 ];
@@ -529,6 +531,16 @@ export default function SessionDrawer({
                           </button>
                         </div>
                       </div>
+                    )}
+
+                    {view === 'files' && (
+                      <FilesViewer
+                        kind="agentsessions"
+                        namespace={s.namespace}
+                        name={s.name}
+                        project={s.project}
+                        worktree={s.workDir}
+                      />
                     )}
 
                     {view === 'config' && (

@@ -860,22 +860,22 @@ fn parse_list_query(raw: Option<&str>) -> Result<ListQuery, String> {
 /// `files?path=&depth=` query (path defaults to the worktree root, depth is
 /// clamped to 1..=4 server-side).
 #[derive(Debug, Deserialize)]
-struct FilesQuery {
+pub(crate) struct FilesQuery {
     #[serde(default)]
-    path: Option<String>,
+    pub(crate) path: Option<String>,
     #[serde(default)]
-    depth: Option<u32>,
+    pub(crate) depth: Option<u32>,
 }
 
 /// `cat?path=&lines=&max_bytes=` query (`path` is required -- a missing
 /// parameter is a 400 from the query extractor, like `DiffQuery.base`).
 #[derive(Debug, Deserialize)]
-struct CatQuery {
-    path: String,
+pub(crate) struct CatQuery {
+    pub(crate) path: String,
     #[serde(default)]
-    lines: Option<String>,
+    pub(crate) lines: Option<String>,
     #[serde(default)]
-    max_bytes: Option<u64>,
+    pub(crate) max_bytes: Option<u64>,
 }
 
 /// `clean?force=&purge_log=` query.

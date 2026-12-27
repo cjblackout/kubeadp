@@ -792,6 +792,8 @@ POST   /api/v1/sessions/{name}/start
 POST   /api/v1/sessions/{name}/stop
 POST   /api/v1/sessions/{name}/restart
 GET    /api/v1/sessions/{name}/log?tail=<n>
+GET    /api/v1/sessions/{name}/files?path=&depth=         files of the folder of the session, rules of the job route
+GET    /api/v1/sessions/{name}/cat?path=&lines=&max_bytes= text of one file
 POST   /api/v1/sessions/{name}/message
 GET    /api/v1/sessions/{name}/attach?mode=ro|rw   (WebSocket)
 PUT    /api/v1/sessions/{name}/access-token        (operator: renew the run's API token, §6.6a)
@@ -1258,6 +1260,8 @@ POST   /api/v1/sessions/{name}/start
 POST   /api/v1/sessions/{name}/stop
 POST   /api/v1/sessions/{name}/restart
 GET    /api/v1/sessions/{name}/log?tail=
+GET    /api/v1/sessions/{name}/files?path=&depth=
+GET    /api/v1/sessions/{name}/cat?path=&lines=&max_bytes=
 POST   /api/v1/sessions/{name}/message {"text": "..."}
 GET    /api/v1/sessions/{name}/attach[?mode=ro|rw]  WebSocket terminal attach
 ```

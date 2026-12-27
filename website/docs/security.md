@@ -41,7 +41,7 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 | Contexts | `kubeadp.io` `agents/contexts`, `agenttemplates/contexts`, `projects/contexts` | get | Context sources and content on agent, template and project pages; the referenced ConfigMap is read as the caller |
 | Agent worker proxy | `kubeadp.io` `agents/worker/info`, `worker/capabilities`, `worker/models`, `worker/quota`, `worker/projects`, `worker/jobs`, `worker/auth`, `agents/pods`, `agents/pods/log` (get); `agents/worker/auth`, `agents/worker/maintenance`, `agents/worker/jobs`, `agents/quota` (update) | get, update | Agent worker tabs, pod and log view |
 | Provider quota | `kubeadp.io` `agents/quota` | get, update | Quota panel, quota refresh |
-| Session logs & input | `kubeadp.io` `agentsessions/logs` (get), `agentsessions/input` (update) | get, update | AgentSession detail page |
+| Session logs & input | `kubeadp.io` `agentsessions/logs`, `agentsessions/files` (get), `agentsessions/input` (update) | get, update | AgentSession detail page |
 | Session terminal | `kubeadp.io` `agentsessions/terminal` (get; read-write attach additionally requires update) | get, update | Session terminal cockpit, `kubeadp-cli session attach` |
 | Teams overview | `kubeadp.io` `agents/teams` | get, list | Teams overview and detail pages |
 | A2A mesh audit | `kubeadp.io` `agents/a2a/audit` | get | A2A audit view (`GET /api/v1/a2a/v1/audit`, off by default via `KubeadpConfig.spec.a2a.audit.enabled: false`); the ingest route (`POST`) is mesh-token only |
@@ -80,7 +80,7 @@ rules:
     resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["kubeadp.io"]
-    resources: ["jobs/logs", "jobs/diff", "jobs/files", "jobs/events", "jobs/todo", "agentsessions/logs"]
+    resources: ["jobs/logs", "jobs/diff", "jobs/files", "jobs/events", "jobs/todo", "agentsessions/logs", "agentsessions/files"]
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["pods"]
@@ -614,6 +614,8 @@ The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/
 | `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/stop` | `agentsessions` | `update` | — |
 | `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/restart` | `agentsessions` | `update` | — |
 | `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log` | `agentsessions` | `get` | `logs` |
+| `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/files` | `agentsessions` | `get` | `files` |
+| `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/cat` | `agentsessions` | `get` | `files` |
 | `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/message` | `agentsessions` | `update` | `input` |
 | `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal` | `agentsessions` | `get` | `terminal` |
 | `GET /api/v1/namespaces/{namespace}/teams` | `agents` | `list` | `teams` |

@@ -636,6 +636,8 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/{name}/stop", agentSessionHandler.Stop)
 			r.With(s.authzMiddleware).Post("/{name}/restart", agentSessionHandler.Restart)
 			r.With(s.authzMiddleware).Get("/{name}/log", agentSessionHandler.Log)
+			r.With(s.authzMiddleware).Get("/{name}/files", agentSessionHandler.Files)
+			r.With(s.authzMiddleware).Get("/{name}/cat", agentSessionHandler.Cat)
 			r.With(s.authzMiddleware).Post("/{name}/message", agentSessionHandler.Message)
 			r.With(s.authzMiddleware).Get("/{name}/terminal", agentSessionHandler.ServeSessionTerminal)
 			r.With(s.authzMiddleware).Get("/{name}/share", agentSessionHandler.GetShare)

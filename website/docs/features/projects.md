@@ -84,6 +84,8 @@ Base work on `origin/main` rather than on a local `main`: the local branch does 
 
 **Two sessions, one branch.** Every session can check out any branch, also the same one. They notice each other when they push: the second push is refused until the session has taken over the commits of the first, as with two clones on two computers.
 
+**Files.** The Files tab of a job or session shows its folder, without `.git`; on the command line `kubeadp-cli job files|cat` and `kubeadp-cli session files|cat` (right `jobs/files`, `agentsessions/files`).
+
 **Push.** Jobs and sessions push with their own credentials (`spec.credentials` of the Project, Job or AgentSession), not with the credential of repo-sync.
 
 **Several repositories.** A Project with several repositories needs `spec.repository` on the Job or AgentSession. The others are readable in `contexts/`.

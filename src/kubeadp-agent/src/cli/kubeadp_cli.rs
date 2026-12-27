@@ -311,6 +311,27 @@ pub enum SessionCommand {
     Restart { name: String },
     /// Print session logs
     Logs { name: String },
+    /// List the files in the folder of a session
+    Files {
+        name: String,
+        /// Path inside the folder
+        path: Option<String>,
+        /// Levels to list (1 to 4, default 1)
+        #[arg(long)]
+        depth: Option<u32>,
+    },
+    /// Print a file of the folder of a session
+    Cat {
+        name: String,
+        /// Path inside the folder
+        path: String,
+        /// Lines to print, for example 10:40
+        #[arg(long)]
+        lines: Option<String>,
+        /// Maximum number of bytes to read
+        #[arg(long)]
+        max_bytes: Option<u64>,
+    },
     /// Send a message to a session
     Message { name: String, message: String },
     /// Attach to a session's terminal
@@ -911,6 +932,24 @@ fn run_session_command(
             );
             println!("{}", serde_json::to_string_pretty(&v)?);
         }
+        SessionCommand::Files { name, path, depth } => print_files(
+            client,
+            &format!("/api/v1/namespaces/{ns}/agentsessions/{name}"),
+            path,
+            depth,
+        )?,
+        SessionCommand::Cat {
+            name,
+            path,
+            lines,
+            max_bytes,
+        } => print_file(
+            client,
+            &format!("/api/v1/namespaces/{ns}/agentsessions/{name}"),
+            &path,
+            lines.as_deref(),
+            max_bytes,
+        )?,
         SessionCommand::Delete { name } => {
             confirm_deletion(yes, &format!("Delete session \"{}\"?", name))?;
             let v =
@@ -1110,33 +1149,15 @@ fn run_job_command(
             }
         }
         JobCommand::Files(args) => {
-            let mut qs = Vec::new();
-            if let Some(p) = &args.path {
-                qs.push(format!("path={}", urlencode(p)));
-            }
-            if let Some(d) = args.depth {
-                qs.push(format!("depth={d}"));
-            }
-            let path = if qs.is_empty() {
-                format!("{}/files", job_path(&args.job_id))
-            } else {
-                format!("{}/files?{}", job_path(&args.job_id), qs.join("&"))
-            };
-            let v = client.get_json(&path)?;
-            println!("{}", serde_json::to_string_pretty(&v)?);
+            print_files(client, &job_path(&args.job_id), args.path, args.depth)?
         }
-        JobCommand::Cat(args) => {
-            let mut qs = vec![format!("path={}", urlencode(&args.path))];
-            if let Some(l) = &args.lines {
-                qs.push(format!("lines={}", urlencode(l)));
-            }
-            if let Some(mb) = args.max_bytes {
-                qs.push(format!("max_bytes={mb}"));
-            }
-            let text =
-                client.get_text(&format!("{}/cat?{}", job_path(&args.job_id), qs.join("&")))?;
-            print!("{}", text);
-        }
+        JobCommand::Cat(args) => print_file(
+            client,
+            &job_path(&args.job_id),
+            &args.path,
+            args.lines.as_deref(),
+            args.max_bytes,
+        )?,
         JobCommand::Export(args) => {
             let mut qs = Vec::new();
             if args.tar {
@@ -2127,6 +2148,47 @@ fn init_body(args: &InitArgs) -> Value {
         obj.insert("hindsight_profile".to_string(), json!(v));
     }
     body
+}
+
+/// Lists the files in the folder of the job or session at `base`.
+fn print_files(
+    client: &ClusterClient,
+    base: &str,
+    path: Option<String>,
+    depth: Option<u32>,
+) -> anyhow::Result<()> {
+    let mut query = Vec::new();
+    if let Some(path) = path {
+        query.push(format!("path={}", urlencode(&path)));
+    }
+    if let Some(depth) = depth {
+        query.push(format!("depth={depth}"));
+    }
+    let v = client.get_json(&format!("{base}/files?{}", query.join("&")))?;
+    println!("{}", serde_json::to_string_pretty(&v)?);
+    Ok(())
+}
+
+/// Prints one file of the folder of the job or session at `base`.
+fn print_file(
+    client: &ClusterClient,
+    base: &str,
+    path: &str,
+    lines: Option<&str>,
+    max_bytes: Option<u64>,
+) -> anyhow::Result<()> {
+    let mut query = vec![format!("path={}", urlencode(path))];
+    if let Some(lines) = lines {
+        query.push(format!("lines={}", urlencode(lines)));
+    }
+    if let Some(max_bytes) = max_bytes {
+        query.push(format!("max_bytes={max_bytes}"));
+    }
+    print!(
+        "{}",
+        client.get_text(&format!("{base}/cat?{}", query.join("&")))?
+    );
+    Ok(())
 }
 
 /// Converts CLI `StartArgs` (resolved against `caller_cwd`) into the kubeadp

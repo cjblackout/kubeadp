@@ -22,7 +22,7 @@ import RawButton from '../components/RawButton';
 import JobActionBar from '../components/JobActionBar';
 import { JobWorkerPanel, JobActionsPanel } from '../components/JobWorkerPanel';
 import EffectiveSettingsPanel from '../components/EffectiveSettingsPanel';
-import JobFilesViewer from '../components/JobFilesViewer';
+import FilesViewer from '../components/FilesViewer';
 import JobDiffViewer from '../components/JobDiffViewer';
 import JobTodoViewer from '../components/JobTodoViewer';
 import JobTranscriptViewer from '../components/JobTranscriptViewer';
@@ -551,7 +551,8 @@ function JobDetailPage() {
         {/* Files Tab */}
         {activeTab === 'files' && job.worker?.status !== 'lost' && (
           <div className="px-6 py-5">
-            <JobFilesViewer
+            <FilesViewer
+              kind="jobs"
               namespace={namespace!}
               name={name!}
               project={job.project}

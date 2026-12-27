@@ -43,6 +43,8 @@ var Implemented = map[string]string{
 	"GET /api/v1/sessions":                        "SessionsList",
 	"GET /api/v1/sessions/{name}":                 "SessionGet",
 	"GET /api/v1/sessions/{name}/log":             "SessionLog",
+	"GET /api/v1/sessions/{name}/files":           "SessionFiles",
+	"GET /api/v1/sessions/{name}/cat":             "SessionCat",
 	"PUT /api/v1/sessions/{name}":                 "ApplySession",
 	"POST /api/v1/auth":                           "AuthStart",
 	"POST /api/v1/auth/cancel":                    "AuthCancel",

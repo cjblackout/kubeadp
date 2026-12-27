@@ -487,7 +487,7 @@ const SPA_HTML = `<!doctype html>
 
   function filesPane(job, ns, name) {
     var p = el('div');
-    p.appendChild(el('h4', { text: 'Worktree Files' }));
+    p.appendChild(el('h4', { text: 'Files' }));
     var ul = el('ul');
     var empty = el('li', null, [el('p', { text: 'No files found' })]);
     ul.appendChild(empty);

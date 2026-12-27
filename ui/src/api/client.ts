@@ -1808,19 +1808,19 @@ export const api = {
   getJobDiff: (namespace: string, name: string, stat?: boolean) =>
     requestText(`/namespaces/${namespace}/jobs/${name}/diff${stat ? '?stat=true' : ''}`),
 
-  getJobFiles: (namespace: string, name: string, path?: string, depth?: number) => {
+  getRunFiles: (kind: 'jobs' | 'agentsessions', namespace: string, name: string, path?: string, depth?: number) => {
     const p = new URLSearchParams();
     if (path) p.set('path', path);
     if (depth) p.set('depth', depth.toString());
     const q = p.toString();
-    return request<JobFileEntry[]>(`/namespaces/${namespace}/jobs/${name}/files${q ? `?${q}` : ''}`);
+    return request<JobFileEntry[]>(`/namespaces/${namespace}/${kind}/${name}/files${q ? `?${q}` : ''}`);
   },
 
-  getJobCat: async (namespace: string, name: string, path: string, lines?: string, maxBytes?: number): Promise<string> => {
+  getRunFile: async (kind: 'jobs' | 'agentsessions', namespace: string, name: string, path: string, lines?: string, maxBytes?: number): Promise<string> => {
     const p = new URLSearchParams({ path });
     if (lines) p.set('lines', lines);
     if (maxBytes) p.set('max_bytes', maxBytes.toString());
-    return requestText(`/namespaces/${namespace}/jobs/${name}/cat?${p.toString()}`);
+    return requestText(`/namespaces/${namespace}/${kind}/${name}/cat?${p.toString()}`);
   },
 
   /**

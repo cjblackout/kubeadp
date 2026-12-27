@@ -201,7 +201,7 @@ class JobDetailPage {
   async fileEntries() {
     await this.switchTab('Files');
     const p = this.page;
-    await p.locator('h4', { hasText: 'Worktree Files' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    await p.locator('h4', { hasText: 'Files' }).first().waitFor({ state: 'visible', timeout: 15000 });
     await this.r.waitFor(async () => {
       if (await p.locator('ul li button[title]').count()) return true;
       if (await p.locator('text=/^No files found/').count()) return true;

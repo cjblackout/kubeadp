@@ -509,6 +509,7 @@ Job statuses: `running`, `done`, `failed`, `self-terminated`, `killed`, `incompl
 - `POST /api/v1/sessions/{name}/start`: Starts a stopped session.
 - `POST /api/v1/sessions/{name}/stop`: Halts a running session.
 - `POST /api/v1/sessions/{name}/restart`: Restarts a session process group.
+- `GET /api/v1/sessions/{name}/files?path=&depth=` and `/cat?path=`: Lists and reads the files of the folder of the session; `.git` and links that lead out of the folder are refused.
 - `GET /api/v1/sessions/{name}/log?tail=5000`: Returns sanitized log lines from the session ring buffer.
 - `POST /api/v1/sessions/{name}/message`: Injects text into the session PTY (`{"text": "..."}`); delivery format follows the session's engine (claude: bracketed paste; antigravity: one stream-json user NDJSON line).
 

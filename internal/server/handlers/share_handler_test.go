@@ -433,7 +433,7 @@ func TestShareRevalidateClosesWhenIPRemoved(t *testing.T) {
 	if ok {
 		t.Fatalf("expected revalidation to close connection from disallowed IP")
 	}
-	if !strings.Contains(msg, "allowed IP") {
+	if !strings.Contains(msg, "address is not allowed") {
 		t.Errorf("unexpected message %q", msg)
 	}
 }
