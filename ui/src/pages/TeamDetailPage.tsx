@@ -3,7 +3,7 @@ import FactChip from '../components/FactChip';
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { Job, formatHosts } from '../api/client';
+import api, { Job, type Team, formatHosts } from '../api/client';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import { EngineLabel } from '../components/EngineLabel';
 import Breadcrumbs from '../components/Breadcrumbs';
@@ -21,6 +21,43 @@ import { LIST_PAGE_SIZE, useListAll } from '../hooks/useListAll';
 import { resourceToYaml } from '../lib/yaml';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { ActionIconButton, DeleteIconButton, RestartIcon } from '../components/ActionIconButtons';
+import { ResourceTable, type ResourceColumn } from '../components/ResourceTable';
+
+type TeamMember = Team['members'][number];
+
+const memberColumns = (namespace: string): ResourceColumn<TeamMember>[] => [
+  {
+    key: 'name',
+    label: 'Name',
+    mobileRole: 'name',
+    render: (m) => (
+      <Link to={`/agents/${namespace}/${m.name}`} className="font-medium text-stone-800 hover:text-primary-600 transition-colors">
+        {m.name}
+      </Link>
+    ),
+  },
+  { key: 'hosts', label: 'Hosts', mobileLabel: 'Hosts', render: (m) => <span className="text-stone-600">{formatHosts(m.hosts)}</span> },
+  {
+    key: 'engine',
+    label: 'Engine',
+    render: (m) => {
+      const engine = m.engine || m.sessions?.[0]?.engine;
+      return (
+        <span className="font-mono text-xs text-stone-500">
+          {engine ? <EngineLabel engine={engine} /> : '—'}
+          {m.engineSource === 'default' && <span className="text-stone-400 ml-1">(default)</span>}
+        </span>
+      );
+    },
+  },
+  {
+    key: 'jobs',
+    label: 'Active Jobs',
+    mobileLabel: 'Active Jobs',
+    render: (m) => <span className="text-xs text-stone-500">{m.activeJobs}</span>,
+  },
+  { key: 'status', label: 'Status', mobileRole: 'state', render: (m) => <AgentStatusBadge suspended={m.suspended} ready={m.ready} /> },
+];
 
 function TeamDetailPage() {
   const { namespace = '', group = '' } = useParams<{ namespace: string; group: string }>();
@@ -160,7 +197,6 @@ function TeamDetailPage() {
               <ActionIconButton label="Refresh" onClick={() => refetch()}>
                 <RestartIcon />
               </ActionIconButton>
-              <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
               <RawButton
                 queryKey={['team', namespace, group]}
                 loadYaml={() =>
@@ -182,6 +218,7 @@ function TeamDetailPage() {
                 subtitle={`${namespace}/${team.group}`}
               />
               <EditIconButton to={`/teams/${namespace}/${team.group}/edit`} />
+              <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
             </div>
           </div>
         </div>
@@ -261,67 +298,13 @@ function TeamDetailPage() {
                 {team.members.length === 0 ? (
                   <p className="px-5 py-6 text-sm text-stone-500">No members in this team.</p>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-stone-100">
-                      <thead className="bg-stone-50/70">
-                        <tr>
-                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400">
-                            Name
-                          </th>
-                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400">
-                            Hosts
-                          </th>
-                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400">
-                            Status
-                          </th>
-                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400">
-                            Engine
-                          </th>
-                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400">
-                            Active Jobs
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-stone-100 bg-white dark:bg-transparent">
-                        {team.members.map((m) => {
-                          const engine =
-                            m.engine || m.sessions?.[0]?.engine;
-                          return (
-                            <tr
-                              key={m.name}
-                              className="hover:bg-stone-50/70 transition-colors"
-                            >
-                              <td className="px-5 py-3.5 whitespace-nowrap text-sm">
-                                <Link
-                                  to={`/agents/${namespace}/${m.name}`}
-                                  className="font-medium text-stone-800 hover:text-primary-600 transition-colors"
-                                >
-                                  {m.name}
-                                </Link>
-                              </td>
-                              <td className="px-5 py-3.5 whitespace-nowrap text-sm">
-                                <span className="px-2 py-0.5 rounded text-xs font-semibold bg-stone-100 text-stone-600">
-                                  {formatHosts(m.hosts)}
-                                </span>
-                              </td>
-                              <td className="px-5 py-3.5 whitespace-nowrap text-sm">
-                                <AgentStatusBadge suspended={m.suspended} ready={m.ready} />
-                              </td>
-                              <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-stone-500">
-                                {engine ? <EngineLabel engine={engine} /> : '—'}
-                                {m.engineSource === 'default' && (
-                                  <span className="text-stone-400 ml-1">(default)</span>
-                                )}
-                              </td>
-                              <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-500">
-                                {m.activeJobs}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ResourceTable<TeamMember>
+                    rows={team.members}
+                    columns={memberColumns(namespace)}
+                    getRowKey={(m) => m.name}
+                    emptyState={null}
+                    ariaLabel="Agents"
+                  />
                 )}
               </div>
 

@@ -120,7 +120,6 @@ function AgentTemplateDetailPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <CreateButton items={[{ label: 'Agent', to: `/agents/create?template=${tmpl.namespace}/${tmpl.name}` }]} />
-              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} />
               <RawButton
                 queryKey={['agent-template', namespace!, name!]}
                 loadYaml={() => api.getAgentTemplateYaml(namespace!, name!)}
@@ -128,6 +127,7 @@ function AgentTemplateDetailPage() {
                 subtitle={`${namespace}/${name}`}
               />
               <EditIconButton to={`/templates/${tmpl.namespace}/${tmpl.name}/edit`} />
+              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} />
             </div>
           </div>
         </div>

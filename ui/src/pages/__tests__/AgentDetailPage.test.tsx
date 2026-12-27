@@ -16,6 +16,12 @@ vi.mock('../../components/TerminalPanel', () => ({
   default: () => <div data-testid="terminal-panel">TerminalPanel</div>,
 }));
 
+vi.mock('../../components/LogScreen', () => ({
+  LogScreen: ({ lines }: { lines: Array<{ id: string; text: string }> }) => (
+    <div data-testid="log-screen">{lines.map((l) => <div key={l.id}>{l.text}</div>)}</div>
+  ),
+}));
+
 vi.mock('../../components/SessionTerminal', () => ({
   default: ({ sessionName }: { sessionName: string }) => (
     <div data-testid={`session-terminal-${sessionName}`}>Terminal for {sessionName}</div>
@@ -384,7 +390,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
     await userEvent.click(within(drawer()).getByRole('button', { name: 'Log' }));
 
-    await screen.findByText(/session log line/);
+    expect(await screen.findAllByText(/session log line/)).toHaveLength(3);
   });
 
   it('hides the Message option for an orchestrator session', async () => {

@@ -37,7 +37,7 @@ export function JobWorkerPanel({ job }: { job: Job }) {
         {w.pendingPermissions != null && w.pendingPermissions > 0 && (
           <span
             role="status"
-            className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800 normal-case tracking-normal"
+            className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-100 text-amber-800 normal-case tracking-normal"
           >
             {w.pendingPermissions} pending permission{w.pendingPermissions === 1 ? '' : 's'}
           </span>

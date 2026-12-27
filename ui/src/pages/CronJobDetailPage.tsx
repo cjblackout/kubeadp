@@ -2,7 +2,7 @@ import FactChip from '../components/FactChip';
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api from '../api/client';
+import api, { type Job } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import { DisplayName } from '../components/DisplayName';
 import { jobStateLabel } from '../utils/jobStatus';
@@ -18,6 +18,50 @@ import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 import { describeCronExpression } from '../utils/cron';
 import { DeleteIconButton, SuspendIconButton } from '../components/ActionIconButtons';
+import { DeleteActionIcon, ResourceTable, RowActionButton, type ResourceColumn } from '../components/ResourceTable';
+
+const HISTORY_COLUMNS: ResourceColumn<Job>[] = [
+  {
+    key: 'name',
+    label: 'Name',
+    mobileRole: 'name',
+    render: (job) => (
+      <Link to={`/jobs/${job.namespace}/${job.name}`} className="font-medium text-stone-800 hover:text-primary-600 transition-colors">
+        <DisplayName name={job.name} displayName={job.displayName} />
+      </Link>
+    ),
+  },
+  {
+    key: 'status',
+    label: 'Status',
+    mobileRole: 'state',
+    render: (job) => {
+      const diff = job.worker?.diff;
+      return (
+        <span className="inline-flex items-center gap-1.5">
+          <StatusBadge phase={jobStateLabel(job)} />
+          {diff && ((diff.files ?? 0) > 0 || (diff.additions ?? 0) > 0 || (diff.deletions ?? 0) > 0) && (
+            <span className="text-[10px] font-mono text-stone-500">
+              <span className="text-emerald-600">+{diff.additions}</span>/<span className="text-rose-600">-{diff.deletions}</span>
+            </span>
+          )}
+        </span>
+      );
+    },
+  },
+  {
+    key: 'duration',
+    label: 'Duration',
+    mobileLabel: 'Duration',
+    render: (job) => <span className="font-mono text-xs text-stone-400">{job.duration || '-'}</span>,
+  },
+  {
+    key: 'created',
+    label: 'Created',
+    mobileLabel: 'Created',
+    render: (job) => <span className="text-xs text-stone-400"><TimeAgo date={job.createdAt} /></span>,
+  },
+];
 
 type CronJobTabId = 'overview' | 'history';
 
@@ -220,7 +264,6 @@ function CronJobDetailPage() {
                 onClick={() => (cronJob.suspend ? resumeMutation : suspendMutation).mutate()}
                 disabled={resumeMutation.isPending || suspendMutation.isPending}
               />
-              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} disabled={deleteMutation.isPending} />
               <RawButton
                 queryKey={['cronjob', namespace!, name!]}
                 loadYaml={() => api.getCronJobYaml(namespace!, name!)}
@@ -228,6 +271,7 @@ function CronJobDetailPage() {
                 subtitle={`${namespace}/${name}`}
               />
               <EditIconButton to={`/cronjobs/${cronJob.namespace}/${cronJob.name}/edit`} />
+              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} disabled={deleteMutation.isPending} />
             </div>
           </div>
         </div>
@@ -435,74 +479,23 @@ function CronJobDetailPage() {
                 No executions.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-stone-100">
-                <thead className="bg-stone-50/60">
-                  <tr>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500">
-                      Name
-                    </th>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500">
-                      Status
-                    </th>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500 hidden sm:table-cell">
-                      Duration
-                    </th>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500">
-                      Created
-                    </th>
-                    <th className="px-5 py-3 text-right text-xs font-display font-semibold text-stone-500">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="bg-white divide-y divide-stone-100">
-                  {history.map((job) => (
-                    <tr key={`${job.namespace}/${job.name}`} className="hover:bg-stone-50/60 transition-colors">
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <Link
-                          to={`/jobs/${job.namespace}/${job.name}`}
-                          className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
-                        >
-                          <DisplayName name={job.name} displayName={job.displayName} />
-                        </Link>
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <StatusBadge phase={jobStateLabel(job)} />
-                          {job.worker?.diff && ((job.worker.diff.files ?? 0) > 0 || (job.worker.diff.additions ?? 0) > 0 || (job.worker.diff.deletions ?? 0) > 0) && (
-                            <span className="text-[10px] font-mono text-stone-500">
-                              <span className="text-emerald-600">+{job.worker.diff.additions}</span>/<span className="text-rose-600">-{job.worker.diff.deletions}</span>
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap text-sm text-stone-400 hidden sm:table-cell font-mono text-xs">
-                        {job.duration || '-'}
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-400">
-                        <TimeAgo date={job.createdAt} />
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap text-right">
-                        <button
-                          onClick={() => setDeleteJobName(job.name)}
-                          disabled={deleteJobMutation.isPending}
-                          className="text-stone-400 hover:text-red-600 transition-colors p-1 rounded hover:bg-red-50"
-                          title="Delete job"
-                        >
-                          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="3 6 5 6 21 6" />
-                            <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
-                            <line x1="10" y1="11" x2="10" y2="17" />
-                            <line x1="14" y1="11" x2="14" y2="17" />
-                          </svg>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
+              <ResourceTable<Job>
+                rows={history}
+                columns={HISTORY_COLUMNS}
+                getRowKey={(job) => `${job.namespace}/${job.name}`}
+                emptyState={null}
+                ariaLabel="Execution history"
+                rowActions={(job) => (
+                  <RowActionButton
+                    title="Delete job"
+                    variant="danger"
+                    onClick={() => setDeleteJobName(job.name)}
+                    disabled={deleteJobMutation.isPending}
+                  >
+                    <DeleteActionIcon />
+                  </RowActionButton>
+                )}
+              />
             )}
 
             {historyData?.pagination && historyData.pagination.totalCount > 20 && (

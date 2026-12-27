@@ -3505,7 +3505,9 @@ exit 0
 
         // The delivered prompt must reach the fake claude as exactly one
         // newline-terminated stream-json user line.
-        assert!(wait_until(5000, || tmp.path().join("stdin.log").exists()));
+        assert!(wait_until(5000, || {
+            std::fs::read_to_string(tmp.path().join("stdin.log")).is_ok_and(|s| s.ends_with('\n'))
+        }));
         let stdin_log = std::fs::read_to_string(tmp.path().join("stdin.log")).unwrap();
         let line = stdin_log.trim_end();
         let value: serde_json::Value = serde_json::from_str(line).expect("stdin line is json");

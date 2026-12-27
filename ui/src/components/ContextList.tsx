@@ -107,51 +107,6 @@ function SyncBadge({ item }: { item: ContextInfo }) {
   );
 }
 
-function SourceCell({ item }: { item: ContextInfo }) {
-  switch (item.type) {
-    case 'Git':
-    case 'Skill': {
-      const src = item.git || item.skill;
-      const web = item.type === 'Git' ? gitWebUrl(src?.repository, src?.ref, src?.path) : null;
-      const repo = src?.repository || '—';
-      return web ? (
-        <a
-          href={web}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="font-mono text-xs text-primary-600 hover:underline break-all"
-          title={repo}
-        >
-          {repo}
-        </a>
-      ) : (
-        <span className="font-mono text-xs text-stone-600 break-all">{repo}</span>
-      );
-    }
-    case 'URL': {
-      const src = item.url?.source || '—';
-      return (
-        <span className="font-mono text-xs text-stone-600 break-all" title={src}>
-          {src}
-        </span>
-      );
-    }
-    case 'ConfigMap':
-      return (
-        <span className="font-mono text-xs text-stone-600">
-          {item.configMap?.name || '—'}
-          {item.configMap?.key ? `:${item.configMap.key}` : ''}
-        </span>
-      );
-    case 'Text':
-      return <span className="text-xs text-stone-500">Inline text</span>;
-    case 'Runtime':
-      return <span className="text-xs text-stone-500">Platform runtime</span>;
-    default:
-      return <span className="text-xs text-stone-500">—</span>;
-  }
-}
-
 /** Monospace text with line numbers, matching the existing file viewer. */
 function LineNumberedText({ text }: { text: string }) {
   const lines = text.length ? text.split('\n') : [''];
@@ -259,11 +214,11 @@ function ContextExpandedBody({
         <div className="text-xs text-stone-600">
           <span className="font-medium text-stone-500">Repository: </span>
           {web ? (
-            <a href={web} target="_blank" rel="noreferrer noopener" className="text-primary-600 hover:underline font-mono">
+            <a href={web} target="_blank" rel="noreferrer noopener" className="text-primary-600 hover:underline font-mono break-all">
               {src?.repository}
             </a>
           ) : (
-            <span className="font-mono">{src?.repository}</span>
+            <span className="font-mono break-all">{src?.repository || '—'}</span>
           )}
         </div>
         {item.type === 'Git' ? (
@@ -278,7 +233,7 @@ function ContextExpandedBody({
             </div>
             <div>
               <span className="font-medium text-stone-500">Path: </span>
-              <span className="font-mono text-stone-700">{worker?.path || item.mountPath || src?.path || '—'}</span>
+              <span className="font-mono text-stone-700 break-all">{worker?.path || src?.path || '—'}</span>
             </div>
             <div>
               <span className="font-medium text-stone-500">Jobs: </span>
@@ -382,6 +337,31 @@ function ContextExpandedBody({
   return (
     <div className="space-y-2">
       {item.description && <p className="text-xs text-stone-500">{item.description}</p>}
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-xs">
+        <span>
+          <span className="font-medium text-stone-500">Mount Path: </span>
+          <span className="font-mono text-stone-700 break-all">{item.mountPath || '—'}</span>
+        </span>
+        <span>
+          <span className="font-medium text-stone-500">Origin: </span>
+          <span className="text-stone-700">{originLabel(item.origin)}</span>
+        </span>
+        {item.type === 'ConfigMap' && item.configMap?.name && (
+          <span>
+            <span className="font-medium text-stone-500">ConfigMap: </span>
+            <span className="font-mono text-stone-700 break-all">
+              {item.configMap.name}
+              {item.configMap.key ? `:${item.configMap.key}` : ''}
+            </span>
+          </span>
+        )}
+        {item.git?.sync?.enabled && (
+          <span className="inline-flex items-center gap-1">
+            <span className="font-medium text-stone-500">Sync: </span>
+            <SyncBadge item={item} />
+          </span>
+        )}
+      </div>
       {body}
     </div>
   );
@@ -462,39 +442,10 @@ export default function ContextList({
       label: 'Type',
       mobileRole: 'state',
       render: (row) => (
-        <span className="text-[11px] px-2 py-0.5 rounded-md bg-red-50 text-red-600 border border-red-200 font-medium">
+        <span className="whitespace-nowrap rounded-md bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600">
           {row.item.type}
         </span>
       ),
-    },
-    {
-      key: 'source',
-      label: 'Source',
-      mobileRole: 'meta',
-      mobileLabel: 'Source',
-      render: (row) => <SourceCell item={row.item} />,
-    },
-    {
-      key: 'mount',
-      label: 'Mount Path',
-      mobileRole: 'meta',
-      mobileLabel: 'Mount',
-      render: (row) => (
-        <span className="font-mono text-xs text-stone-500 break-all">{row.item.mountPath || '—'}</span>
-      ),
-    },
-    {
-      key: 'origin',
-      label: 'Origin',
-      mobileRole: 'meta',
-      mobileLabel: 'Origin',
-      render: (row) => <span className="text-xs text-stone-500">{originLabel(row.item.origin)}</span>,
-    },
-    {
-      key: 'sync',
-      label: 'Sync',
-      mobileRole: 'hidden',
-      render: (row) => <SyncBadge item={row.item} />,
     },
   ];
 
@@ -511,7 +462,6 @@ export default function ContextList({
         getRowKey={(row) => row.key}
         emptyState={<p className="text-sm text-stone-400">No contexts.</p>}
         ariaLabel={`${title} list`}
-        isExpandable={(row) => !row.synthetic || !!row.worker}
         renderExpanded={(row) => (
           <ContextExpandedBody row={row} content={content[row.key]} onExpand={ensureLoaded} />
         )}

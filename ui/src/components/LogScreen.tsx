@@ -92,7 +92,8 @@ function renderDaySeparator(day: string): string {
   return `${DIM}${'─'.repeat(8)} ${day} ${'─'.repeat(8)}${RESET}`;
 }
 
-function renderWithDayBreaks(prevDay: string | null, lines: LogLine[]): string[] {
+function renderWithDayBreaks(prevDay: string | null, lines: LogLine[], plain: boolean): string[] {
+  if (plain) return lines.map((l) => plainLogText(l.text));
   return buildDayBreakLines(prevDay, lines, renderLine, renderDaySeparator);
 }
 function buildDayBreakLines(
@@ -166,6 +167,8 @@ export interface LogScreenProps {
   stopped?: boolean;
   /** The filtered lines to show, oldest first. */
   lines: LogLine[];
+  /** Show the text only: the lines carry no time, level or source. */
+  plain?: boolean;
   /** Follow the end of the log. While it is off the lines do not change. */
   follow: boolean;
   /** Lines that arrived since the pause. */
@@ -180,6 +183,7 @@ export interface LogScreenProps {
 
 export const LogScreen: React.FC<LogScreenProps> = ({
   lines,
+  plain = false,
   follow,
   stopped = false,
   emptyMessage,
@@ -331,7 +335,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
 
     if (appendFrom === -1) {
       term.reset();
-      if (lines.length) term.write(renderWithDayBreaks(null, lines).join('\r\n'));
+      if (lines.length) term.write(renderWithDayBreaks(null, lines, plain).join('\r\n'));
       renderedIdsRef.current = lines.map((l) => l.id);
     } else if (lines.length > appendFrom) {
       const fresh = lines.slice(appendFrom);
@@ -343,7 +347,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
           if (!Number.isNaN(d.getTime())) prevDay = localDayKey(d);
         }
       }
-      term.write((renderedIdsRef.current.length ? '\r\n' : '') + renderWithDayBreaks(prevDay, fresh).join('\r\n'));
+      term.write((renderedIdsRef.current.length ? '\r\n' : '') + renderWithDayBreaks(prevDay, fresh, plain).join('\r\n'));
       renderedIdsRef.current = lines.map((l) => l.id);
     }
 
@@ -355,7 +359,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
     } else {
       setAtEnd(isAtBottom());
     }
-  }, [lines, isAtBottom]);
+  }, [lines, plain, isAtBottom]);
 
   // Keep the view pinned to the end while following.
   useEffect(() => {
@@ -386,9 +390,10 @@ export const LogScreen: React.FC<LogScreenProps> = ({
   );
 
   const plainText = useMemo(() => {
+    if (plain) return lines.map((l) => l.text).join('\n');
     const pad = '─'.repeat(8);
     return buildDayBreakLines(null, lines, lineToText, (day) => `${pad} ${day} ${pad}`).join('\n');
-  }, [lines]);
+  }, [lines, plain]);
 
   const copy = useCallback(() => {
     if (!navigator.clipboard?.writeText) {

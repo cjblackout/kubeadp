@@ -21,6 +21,7 @@ import { resourceToYaml } from '../lib/yaml';
 import { useToast } from '../contexts/ToastContext';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { DeleteIconButton } from '../components/ActionIconButtons';
+import { ResourceTable, type ResourceColumn } from '../components/ResourceTable';
 
 function specFromProject(project: Project): ProjectSpec {
   if (project.spec) {
@@ -43,6 +44,54 @@ function specFromProject(project: Project): ProjectSpec {
 type CredentialEntry =
   | { kind: 'secret'; credential: ProjectCredentialSpec }
   | { kind: 'external'; externalSecret: ProjectExternalSecretSpec };
+
+const credentialName = (entry: CredentialEntry): string =>
+  entry.kind === 'external' ? entry.externalSecret.name : entry.credential.name;
+
+const CREDENTIAL_COLUMNS: ResourceColumn<CredentialEntry>[] = [
+  {
+    key: 'name',
+    label: 'Name',
+    mobileRole: 'name',
+    render: (entry) => <span className="font-medium text-stone-800">{credentialName(entry)}</span>,
+  },
+  {
+    key: 'source',
+    label: 'Source',
+    mobileLabel: 'Source',
+    mobileLine: true,
+    render: (entry) => (
+      <span className="font-mono text-xs text-stone-600 break-all">
+        {entry.kind === 'external'
+          ? `${entry.externalSecret.storeRef.kind || 'ClusterSecretStore'}/${entry.externalSecret.storeRef.name}`
+          : entry.credential.secretRef.name}
+      </span>
+    ),
+  },
+  {
+    key: 'target',
+    label: 'Target',
+    mobileLabel: 'Target',
+    mobileLine: true,
+    render: (entry) => (
+      <span className="font-mono text-xs text-stone-500 break-all">
+        {entry.kind === 'external'
+          ? `${(entry.externalSecret.data?.length || 0) + (entry.externalSecret.dataFrom?.length || 0)} mapping(s)`
+          : entry.credential.env || entry.credential.mountPath || 'All keys as variables'}
+      </span>
+    ),
+  },
+  {
+    key: 'type',
+    label: 'Type',
+    mobileRole: 'state',
+    render: (entry) => (
+      <span className="whitespace-nowrap rounded-md bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600">
+        {entry.kind === 'external' ? 'External Secret' : entry.credential.mountPath ? 'File' : 'Variable'}
+      </span>
+    ),
+  },
+];
 
 /** Everything jobs and sessions get to work on or to read, in the shape of the context list. */
 const projectContexts = (spec: ProjectSpec): ProjectContextSpec[] => [
@@ -201,6 +250,51 @@ export const ProjectDetailPage: React.FC = () => {
   const attachedAgentNames = project.agents || [];
   const availableAgentsToAdd = allAgents.filter((a) => !attachedAgentNames.includes(a.name));
 
+  const agentColumns: ResourceColumn<string>[] = [
+    {
+      key: 'name',
+      label: 'Name',
+      mobileRole: 'name',
+      render: (agentName) => (
+        <Link to={`/agents/${namespace}/${agentName}`} className="font-medium text-primary-600 hover:text-primary-700 hover:underline">
+          {agentName}
+        </Link>
+      ),
+    },
+    {
+      key: 'hosts',
+      label: 'Hosts',
+      mobileLabel: 'Hosts',
+      render: (agentName) => {
+        const agent = agentsByName.get(agentName);
+        return <span className="text-stone-600">{agent ? formatHosts(agent.hosts) : '—'}</span>;
+      },
+    },
+    {
+      key: 'engine',
+      label: 'Engine',
+      render: (agentName) => {
+        const agent = agentsByName.get(agentName);
+        if (!agent) return '—';
+        return (
+          <span className="font-mono text-xs text-stone-600">
+            <EngineLabel engine={agent.engine || 'opencode'} />
+            {agent.engineSource === 'default' && <span className="text-stone-400 ml-1">(default)</span>}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      mobileRole: 'state',
+      render: (agentName) => {
+        const agent = agentsByName.get(agentName);
+        return agent ? <AgentStatusBadge suspended={agent.serverStatus?.suspended} ready={agent.serverStatus?.ready} /> : '—';
+      },
+    },
+  ];
+
   return (
     <div className="animate-fade-in">
       <Breadcrumbs
@@ -226,7 +320,6 @@ export const ProjectDetailPage: React.FC = () => {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
               <RawButton
                 queryKey={['project', namespace, name]}
                 loadYaml={() =>
@@ -248,6 +341,7 @@ export const ProjectDetailPage: React.FC = () => {
                 subtitle={`${namespace}/${name}`}
               />
               <EditIconButton to={`/projects/${namespace}/${name}/edit`} />
+              <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
             </div>
           </div>
         </div>
@@ -317,46 +411,13 @@ export const ProjectDetailPage: React.FC = () => {
                 {credentials.length === 0 ? (
                   <p className="text-sm text-stone-500">No credentials configured.</p>
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
-                    <table className="min-w-full divide-y divide-stone-200 text-sm">
-                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500">
-                        <tr>
-                          <th className="px-4 py-2.5">Name</th>
-                          <th className="px-4 py-2.5">Type</th>
-                          <th className="px-4 py-2.5">Source</th>
-                          <th className="px-4 py-2.5">Target</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-stone-100">
-                        {credentials.map((entry, i) => (
-                          <tr key={i}>
-                            <td className="px-4 py-2.5 font-medium text-stone-800">
-                              {entry.kind === 'external' ? entry.externalSecret.name : entry.credential.name}
-                            </td>
-                            <td className="px-4 py-2.5">
-                              <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 text-xs font-medium">
-                                {entry.kind === 'external'
-                                  ? 'External Secret'
-                                  : entry.credential.mountPath
-                                    ? 'File'
-                                    : 'Variable'}
-                              </span>
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-xs text-stone-600">
-                              {entry.kind === 'external'
-                                ? `${entry.externalSecret.storeRef.kind || 'ClusterSecretStore'}/${entry.externalSecret.storeRef.name}`
-                                : entry.credential.secretRef.name}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-xs text-stone-500">
-                              {entry.kind === 'external'
-                                ? `${(entry.externalSecret.data?.length || 0) + (entry.externalSecret.dataFrom?.length || 0)} mapping(s)`
-                                : entry.credential.env || entry.credential.mountPath || 'All keys as variables'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ResourceTable<CredentialEntry>
+                    rows={credentials}
+                    columns={CREDENTIAL_COLUMNS}
+                    getRowKey={(entry) => `${entry.kind}/${credentialName(entry)}`}
+                    emptyState={null}
+                    ariaLabel="Credentials"
+                  />
                 )}
               </div>
 
@@ -454,62 +515,16 @@ export const ProjectDetailPage: React.FC = () => {
                 {attachedAgentNames.length === 0 ? (
                   <p className="text-sm text-stone-500">No agents attached.</p>
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
-                    <table className="min-w-full divide-y divide-stone-200 text-sm">
-                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500">
-                        <tr>
-                          <th className="px-4 py-2.5">Name</th>
-                          <th className="px-4 py-2.5">Hosts</th>
-                          <th className="px-4 py-2.5">Engine</th>
-                          <th className="px-4 py-2.5">Status</th>
-                          <th className="px-4 py-2.5 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-stone-100">
-                        {attachedAgentNames.map((agentName) => {
-                          const agent = agentsByName.get(agentName);
-                          return (
-                            <tr key={agentName}>
-                              <td className="px-4 py-2.5 font-medium">
-                                <Link
-                                  to={`/agents/${namespace}/${agentName}`}
-                                  className="text-primary-600 hover:text-primary-700 hover:underline"
-                                >
-                                  {agentName}
-                                </Link>
-                              </td>
-                              <td className="px-4 py-2.5 text-stone-600">
-                                {agent ? formatHosts(agent.hosts) : '—'}
-                              </td>
-                              <td className="px-4 py-2.5 font-mono text-xs text-stone-600">
-                                {agent ? (
-                                  <>
-                                    <EngineLabel engine={agent.engine || 'opencode'} />
-                                    {agent.engineSource === 'default' && (
-                                      <span className="text-stone-400 ml-1">(default)</span>
-                                    )}
-                                  </>
-                                ) : '—'}
-                              </td>
-                              <td className="px-4 py-2.5">
-                                {agent ? (
-                                  <AgentStatusBadge
-                                    suspended={agent.serverStatus?.suspended}
-                                    ready={agent.serverStatus?.ready}
-                                  />
-                                ) : (
-                                  '—'
-                                )}
-                              </td>
-                              <td className="px-4 py-2.5 text-right">
-                                <DeleteIconButton label="Remove" disabled={detachAgentMutation.isPending} onClick={() => setAgentToRemove(agentName)} />
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ResourceTable<string>
+                    rows={attachedAgentNames}
+                    columns={agentColumns}
+                    getRowKey={(agentName) => agentName}
+                    emptyState={null}
+                    ariaLabel="Agents"
+                    rowActions={(agentName) => (
+                      <DeleteIconButton label="Remove" disabled={detachAgentMutation.isPending} onClick={() => setAgentToRemove(agentName)} />
+                    )}
+                  />
                 )}
               </div>
 

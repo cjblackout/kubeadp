@@ -41,7 +41,7 @@ export interface PodSpecEditorProps {
 function SummaryBadge({ text }: { text: string }) {
   if (!text) return null;
   return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 text-stone-600 truncate max-w-[260px]">
+    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-stone-100 text-stone-600 truncate max-w-[260px]">
       {text}
     </span>
   );

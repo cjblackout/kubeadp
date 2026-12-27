@@ -520,7 +520,6 @@ function AgentDetailPage() {
                   onSuccess={() => refetch()}
                 />
               )}
-              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} />
               <RawButton
                 queryKey={['agent', namespace!, name!]}
                 loadYaml={() => api.getAgentYaml(namespace!, name!)}
@@ -528,6 +527,7 @@ function AgentDetailPage() {
                 subtitle={`${namespace}/${name}`}
               />
               <EditIconButton to={`/agents/${agent.namespace}/${agent.name}/edit`} />
+              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} />
             </div>
           </div>
         </div>

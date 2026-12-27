@@ -14,6 +14,7 @@ import AccessTab from './AccessTab';
 import HindsightMemoryRows, { HindsightMemoryInfo } from './HindsightMemoryRows';
 import { EditIconButton } from './EditIconButton';
 import FilesViewer from './FilesViewer';
+import SessionLog from './SessionLog';
 import { ActionIconButton, DeleteIconButton, LinkIcon, PlayIcon, RestartIcon, StopIcon } from './ActionIconButtons';
 import { RemoteControlBadge, RemoteControlLink, sessionRemoteControlVisible } from './SessionPanel';
 import { DisplayName } from './DisplayName';
@@ -296,13 +297,6 @@ export default function SessionDrawer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [createSignal]);
 
-  const logQuery = useQuery({
-    queryKey: ['agentsession-log', namespace, openSession],
-    queryFn: () => api.getAgentSessionLog(namespace, openSession!, 200),
-    enabled: !!openSession && view === 'log',
-    refetchInterval: view === 'log' && openSession ? 3000 : false,
-  });
-
   const startMutation = useMutation({
     mutationFn: (name: string) => api.startAgentSession(namespace, name),
     onSuccess: () => { addToast('Session started', 'success'); },
@@ -320,7 +314,7 @@ export default function SessionDrawer({
   });
   const messageMutation = useMutation({
     mutationFn: (text: string) => api.messageAgentSession(namespace, openSession!, text),
-    onSuccess: () => { addToast('Message delivered to session', 'success'); setMessageText(''); logQuery.refetch(); },
+    onSuccess: () => { addToast('Message delivered to session', 'success'); setMessageText(''); },
     onError: (err: Error) => addToast(`Message rejected: ${err.message}`, 'error'),
   });
   const deleteMutation = useMutation({
@@ -485,25 +479,7 @@ export default function SessionDrawer({
                     <DeleteIconButton label={`Delete session ${s.name}`} onClick={() => setDeleteTarget(s)} /> </div> </div> {isOpen && ( <div id={bodyId} className="px-3 sm:px-4 py-4 bg-white space-y-3"> <div className="flex gap-1 overflow-x-auto border-b border-stone-100 -mx-3 sm:-mx-4 px-3 sm:px-4"> {VIEWS.map((v) => ( <button key={v.id} type="button" onClick={() => setView(v.id)} className={`px-3 py-2 text-xs font-medium border-b-2 whitespace-nowrap transition-colors ${ view === v.id ? 'border-primary-600 text-primary-700' : 'border-transparent text-stone-500 hover:text-stone-800' }`} > {v.label} </button> ))} </div> {view === 'terminal' && ( <SessionTerminal namespace={s.namespace} sessionName={s.name} exists phase={s.phase} controlled={s.controlled} onViewLog={() => setView('log')} />
                     )}
 
-                    {view === 'log' && (
-                      <div>
-                        <div className="flex items-center justify-between gap-3 mb-2">
-                          <h4 className="text-xs font-display font-semibold text-stone-500">
-                            Session Output
-                          </h4>
-                          <button
-                            type="button"
-                            onClick={() => logQuery.refetch()}
-                            className="text-xs text-stone-500 hover:text-stone-800 underline"
-                          >
-                            Refresh
-                          </button>
-                        </div>
-                        <pre className="always-dark bg-stone-900 text-stone-200 p-4 rounded-lg font-mono text-xs overflow-x-auto max-h-96 whitespace-pre-wrap leading-relaxed">
-                          {logQuery.isLoading ? 'Loading…' : logQuery.data || 'No output available.'}
-                        </pre>
-                      </div>
-                    )}
+                    {view === 'log' && <SessionLog namespace={s.namespace || namespace} name={s.name} />}
 
                     {view === 'message' && (
                       <div>

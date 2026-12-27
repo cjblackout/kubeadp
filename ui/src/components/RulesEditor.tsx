@@ -142,7 +142,7 @@ function ChipMultiSelect({
       {selected.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {selected.map((val) => (
-            <span key={val === '' ? '__core__' : val} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-primary-50 text-primary-700 border border-primary-200">
+            <span key={val === '' ? '__core__' : val} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-primary-50 text-primary-700 border border-primary-200">
               <span>{formatOption(val)}</span>
               <button type="button" onClick={() => removeValue(val)} aria-label={`Remove ${formatOption(val)}`} className="min-w-[20px] min-h-[20px] inline-flex items-center justify-center rounded-full hover:bg-primary-100 focus:outline-none focus:ring-2 focus:ring-primary-500">×</button>
             </span>

@@ -87,6 +87,9 @@ describe('ContextList', () => {
       },
     ];
     render(<ContextList contexts={contexts} />);
+    // Closed, a row shows the name and the type only.
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Name', 'Type']);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
     expand('repo');
     const links = screen.getAllByRole('link', { name: 'https://github.com/org/repo.git' });
     expect(links.length).toBeGreaterThan(0);
@@ -98,7 +101,7 @@ describe('ContextList', () => {
       { name: 'repo', source: 'https://github.com/x/y.git', path: '/workspace/projects/repo' },
     ];
     render(<ContextList contexts={[]} workerProjects={workerProjects} />);
-    expect(screen.getByText('repo')).toBeInTheDocument();
+    expand('repo');
     expect(screen.getByText('Workspace')).toBeInTheDocument();
   });
 });

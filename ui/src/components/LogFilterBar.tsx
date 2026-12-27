@@ -302,7 +302,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
                 key={chip.key}
                 type="button"
                 onClick={() => onApply(removeChip(filters, chip.key), maxLines)}
-                className="flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs text-stone-600 hover:bg-stone-200"
+                className="flex items-center gap-1 rounded-md bg-stone-100 px-2.5 py-1 text-xs text-stone-600 hover:bg-stone-200"
                 data-testid="log-filter-chip"
                 aria-label={`Remove Filter ${chip.label}`}
               >

@@ -82,7 +82,7 @@ export default function SystemContainersSection({
             title={label}
             badge={
               summary ? (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 text-stone-600">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-stone-100 text-stone-600">
                   {summary}
                 </span>
               ) : undefined

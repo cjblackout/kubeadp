@@ -8,6 +8,26 @@ import { useQuery } from '@tanstack/react-query';
 import { a2aApi } from '../../api/client';
 import { ActionChips, EffectBadge, SelectorChips } from './chips';
 import { rulesForSubject, type CardRow } from './model';
+import { ResourceTable, type ResourceColumn } from '../ResourceTable';
+
+const COLUMNS: ResourceColumn<CardRow>[] = [
+  { key: 'peer', label: 'Peer', mobileRole: 'name', render: (r) => <SelectorChips selector={r.peer} /> },
+  {
+    key: 'direction',
+    label: 'Direction',
+    mobileLabel: 'Direction',
+    mobileLine: true,
+    render: (r) => <span className="text-[13px] text-stone-700">{r.direction}</span>,
+  },
+  {
+    key: 'actions',
+    label: 'Actions',
+    mobileLabel: 'Actions',
+    mobileLine: true,
+    render: (r) => <ActionChips actions={r.rule.actions} />,
+  },
+  { key: 'effect', label: 'Effect', mobileRole: 'state', render: (r) => <EffectBadge effect={r.rule.effect} /> },
+];
 
 /** The messaging rules that name one agent or its team, on the page of that agent or team. */
 export default function MessagingCard({
@@ -41,27 +61,14 @@ export default function MessagingCard({
       ) : error ? (
         <p className="mt-2 text-sm text-red-600">{(error as Error).message}</p>
       ) : rows.length ? (
-        <div className="mt-3 overflow-x-auto">
-          <table className="min-w-full divide-y divide-stone-100 text-sm" aria-label="Messaging rules">
-            <thead className="bg-stone-50">
-              <tr>
-                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500">Direction</th>
-                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500">Peer</th>
-                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500">Actions</th>
-                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500">Effect</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-stone-100 bg-white">
-              {rows.map((r, i) => (
-                <tr key={`${r.policy.name}/${r.rule.name}-${i}`}>
-                  <td className="px-3 py-1.5 text-[13px] text-stone-700">{r.direction}</td>
-                  <td className="px-3 py-1.5"><SelectorChips selector={r.peer} /></td>
-                  <td className="px-3 py-1.5"><ActionChips actions={r.rule.actions} /></td>
-                  <td className="px-3 py-1.5"><EffectBadge effect={r.rule.effect} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="mt-3 rounded-xl border border-stone-200">
+          <ResourceTable<CardRow>
+            rows={rows}
+            columns={COLUMNS}
+            getRowKey={(r) => `${r.policy.name}/${r.rule.name}/${r.direction}`}
+            emptyState={null}
+            ariaLabel="Messaging rules"
+          />
         </div>
       ) : (
         <p className="mt-2 text-sm text-stone-500">No matching rules. Default: deny.</p>

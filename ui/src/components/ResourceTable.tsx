@@ -315,7 +315,7 @@ export function ResourceTable<T>({
                                       toggle(item);
                                     }
                                   }}
-                                  className="inline-flex items-center justify-center w-5 h-5 rounded text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500"
+                                  className="inline-flex items-center justify-center w-5 h-5 rounded text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                                 >
                                   <svg
                                     className={`w-3.5 h-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`}
@@ -370,7 +370,16 @@ export function ResourceTable<T>({
                   key={key}
                   className={`px-4 py-3 ${selected ? 'bg-primary-50/40' : ''} ${rowClassName ? rowClassName(item) : ''}`}
                 >
-                  <div className="flex items-center justify-between gap-2 min-w-0">
+                  <div
+                    className="flex items-center justify-between gap-2 min-w-0"
+                    onClick={
+                      expandableRow
+                        ? (e) => {
+                            if (!(e.target as HTMLElement).closest('a, button, input')) toggle(item);
+                          }
+                        : undefined
+                    }
+                  >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       {selectable && (
                         <Checkbox
@@ -385,7 +394,7 @@ export function ResourceTable<T>({
                           aria-expanded={expanded}
                           aria-label={expanded ? 'Collapse row' : 'Expand row'}
                           onClick={() => toggle(item)}
-                          className="inline-flex items-center justify-center w-5 h-5 rounded text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 shrink-0"
+                          className="inline-flex items-center justify-center w-5 h-5 rounded text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 shrink-0"
                         >
                           <svg
                             className={`w-3.5 h-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`}

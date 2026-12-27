@@ -307,7 +307,6 @@ function JobDetailPage() {
               >
                 <RestartIcon />
               </ActionIconButton>
-              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} disabled={deleteMutation.isPending} />
               <RawButton
                 queryKey={['job', namespace!, name!]}
                 loadYaml={() => api.getJobYaml(namespace!, name!)}
@@ -323,6 +322,7 @@ function JobDetailPage() {
                   label="Edit Display Name"
                 />
               )}
+              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} disabled={deleteMutation.isPending} />
             </div>
           </div>
         </div>

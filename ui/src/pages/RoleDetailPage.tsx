@@ -75,7 +75,7 @@ function RoleDetailPage() {
       {users.map((u) => (
         <li key={`${u.kind}-${u.namespace}-${u.name}`} className="px-5 py-3">
           <div className="flex items-center gap-2 text-sm">
-            <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-stone-100 text-stone-700">
+            <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-stone-100 text-stone-700">
               {u.kind}
             </span>
             <Link
@@ -109,11 +109,11 @@ function RoleDetailPage() {
                 <h2 className="font-display text-xl font-bold text-stone-900 break-words">
                   {item.name}
                 </h2>
-                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-stone-100 text-stone-700">
+                <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-stone-100 text-stone-700">
                   {item.scope === 'cluster' ? 'Cluster Role' : 'Role'}
                 </span>
                 {item.system && (
-                  <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
+                  <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-amber-100 text-amber-800">
                     System
                   </span>
                 )}
@@ -128,9 +128,6 @@ function RoleDetailPage() {
               <ActionIconButton label="Refresh" onClick={() => refetch()}>
                 <RestartIcon />
               </ActionIconButton>
-              {!item.system && (
-                <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
-              )}
               <RawButton
                 queryKey={['role', isCluster ? 'cluster' : namespace, name]}
                 loadYaml={() =>
@@ -145,6 +142,9 @@ function RoleDetailPage() {
                 subtitle={`${item.kind === 'ClusterRole' ? 'Cluster' : item.namespace}/${item.name}`}
               />
               {!item.system && <EditIconButton to={`/roles/${isCluster ? 'cluster' : item.namespace}/${item.name}/edit`} />}
+              {!item.system && (
+                <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
+              )}
             </div>
           </div>
         </div>
@@ -157,7 +157,7 @@ function RoleDetailPage() {
                 Available for Access
               </h3>
               <span
-                className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                className={`px-2.5 py-0.5 rounded-md text-xs font-medium ${
                   item.availableForAccess === true
                     ? 'bg-emerald-100 text-emerald-700'
                     : item.availableForAccess === false

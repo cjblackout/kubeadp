@@ -6,6 +6,7 @@ import { DisplayName } from './DisplayName';
 import { formatDateTime } from '../utils/time';
 import { runStatusLabel } from '../utils/jobStatus';
 import StatusBadge from './StatusBadge';
+import { ResourceTable, type ResourceColumn } from './ResourceTable';
 
 export interface AgentJobRow {
   key: string;
@@ -49,95 +50,88 @@ export default function AgentJobsTable({
     return <p className="text-xs text-stone-400 font-mono">{emptyMessage}</p>;
   }
 
-  return (
-    <div className="border border-stone-200 rounded-lg overflow-x-auto bg-white dark:bg-transparent">
-      <table className="min-w-full divide-y divide-stone-200 text-xs">
-        <thead className="bg-stone-50">
-          <tr>
-            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
-              Job
-            </th>
-            {showAgentColumn && (
-              <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
-                Agent
-              </th>
+  const columns: ResourceColumn<AgentJobRow>[] = [
+    {
+      key: 'job',
+      label: 'Job',
+      mobileRole: 'name',
+      render: (row) =>
+        row.crName ? (
+          <span className="inline-flex max-w-full items-center gap-2">
+            <Link
+              to={`/jobs/${namespace}/${row.crName}`}
+              className="truncate font-medium text-primary-600 hover:text-primary-700 hover:underline dark:text-primary-400"
+            >
+              <DisplayName name={row.crName} displayName={row.displayName} />
+            </Link>
+            {row.startedBy && (
+              <Link
+                to={`/agents/${namespace}/${row.startedBy.agent}?session=${row.startedBy.name}`}
+                title="Started by this session"
+                className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-stone-100 text-stone-600 hover:text-primary-600"
+              >
+                {row.startedBy.name}
+              </Link>
             )}
-            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
-              Local Job ID
-            </th>
-            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
-              Status
-            </th>
-            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
-              Model / Engine
-            </th>
-            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
-              Started
-            </th>
-            <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">
-              Duration
-            </th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-stone-100">
-          {rows.map((row) => (
-            <tr key={row.key} className="hover:bg-stone-50/60">
-              <td className="px-3 py-2.5 whitespace-nowrap">
-                {row.crName ? (
-                  <div className="flex items-center gap-2">
-                    <Link
-                      to={`/jobs/${namespace}/${row.crName}`}
-                      className="font-medium text-primary-600 hover:text-primary-700 hover:underline dark:text-primary-400"
-                    >
-                      <DisplayName name={row.crName} displayName={row.displayName} />
-                    </Link>
-                    {row.startedBy && (
-                      <Link
-                        to={`/agents/${namespace}/${row.startedBy.agent}?session=${row.startedBy.name}`}
-                        title="Started by this session"
-                        className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 hover:text-primary-600"
-                      >
-                        {row.startedBy.name}
-                      </Link>
-                    )}
-                  </div>
-                ) : (
-                  <span className="text-stone-400">Direct</span>
-                )}
-              </td>
-              {showAgentColumn && (
-                <td className="px-3 py-2.5 whitespace-nowrap">
-                  {row.agentName ? (
-                    <Link
-                      to={`/agents/${namespace}/${row.agentName}`}
-                      className="font-medium text-stone-700 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
-                    >
-                      {row.agentName}
-                    </Link>
-                  ) : (
-                    <span className="text-stone-400">-</span>
-                  )}
-                </td>
-              )}
-              <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-800">
-                {row.localJobId || '-'}
-              </td>
-              <td className="px-3 py-2.5 whitespace-nowrap">
-                <StatusBadge phase={runStatusLabel(row.status)} />
-              </td>
-              <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-600">
-                {row.engine ? <EngineLabel engine={row.engine} /> : '-'}
-              </td>
-              <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
-                {row.startedAt ? formatDateTime(row.startedAt) : '-'}
-              </td>
-              <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
-                {formatDuration(row.status, row.startedAt, row.completedAt, row.duration)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+          </span>
+        ) : (
+          <span className="text-stone-400">Direct</span>
+        ),
+    },
+    {
+      key: 'id',
+      label: 'Local Job ID',
+      mobileLabel: 'Local Job ID',
+      render: (row) => <span className="font-mono text-xs text-stone-800">{row.localJobId || '-'}</span>,
+    },
+    ...(showAgentColumn
+      ? [
+          {
+            key: 'agent',
+            label: 'Agent',
+            mobileLabel: 'Agent',
+            render: (row: AgentJobRow) =>
+              row.agentName ? (
+                <Link
+                  to={`/agents/${namespace}/${row.agentName}`}
+                  className="text-stone-700 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
+                >
+                  {row.agentName}
+                </Link>
+              ) : (
+                '-'
+              ),
+          },
+        ]
+      : []),
+    { key: 'status', label: 'Status', mobileRole: 'state', render: (row) => <StatusBadge phase={runStatusLabel(row.status)} /> },
+    {
+      key: 'engine',
+      label: 'Model / Engine',
+      mobileRole: 'hidden',
+      render: (row) => <span className="font-mono text-xs text-stone-600">{row.engine ? <EngineLabel engine={row.engine} /> : '-'}</span>,
+    },
+    {
+      key: 'started',
+      label: 'Started',
+      mobileLabel: 'Started',
+      render: (row) => <span className="font-mono text-xs text-stone-500">{row.startedAt ? formatDateTime(row.startedAt) : '-'}</span>,
+    },
+    {
+      key: 'duration',
+      label: 'Duration',
+      mobileLabel: 'Duration',
+      render: (row) => (
+        <span className="font-mono text-xs text-stone-500">
+          {formatDuration(row.status, row.startedAt, row.completedAt, row.duration)}
+        </span>
+      ),
+    },
+  ];
+
+  return (
+    <div className="rounded-xl border border-stone-200">
+      <ResourceTable<AgentJobRow> rows={rows} columns={columns} getRowKey={(row) => row.key} emptyState={null} ariaLabel="Jobs" />
     </div>
   );
 }

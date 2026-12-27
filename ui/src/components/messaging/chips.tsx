@@ -29,7 +29,7 @@ const EFFECT_CLASSES: Record<string, string> = {
 
 export function EffectBadge({ effect }: { effect: string }) {
   const cls = EFFECT_CLASSES[effect] ?? 'bg-stone-50 text-stone-600 ring-1 ring-stone-200';
-  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${cls}`}>{effect}</span>;
+  return <span className={`inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ${cls}`}>{effect}</span>;
 }
 
 const STATE_CLASSES: Record<string, string> = {
@@ -45,7 +45,7 @@ const STATE_CLASSES: Record<string, string> = {
 export function StateBadge({ state }: { state?: string }) {
   if (!state) return <span className="text-stone-400">—</span>;
   const cls = STATE_CLASSES[state] ?? 'bg-stone-100 text-stone-600 ring-1 ring-stone-200';
-  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${cls}`}>{STATE_LABEL[state] ?? state}</span>;
+  return <span className={`inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ${cls}`}>{STATE_LABEL[state] ?? state}</span>;
 }
 
 const STATUS_CLASSES: Record<RuleStatusState, string> = {
@@ -86,7 +86,7 @@ export function StatusCell({ policy, rule }: { policy: A2APolicyItem; rule: A2AP
 }
 
 export function AnyChip() {
-  return <span className="inline-flex items-center rounded-full bg-stone-100 px-2 py-0.5 font-mono text-[11px] text-stone-500">Any</span>;
+  return <span className="inline-block rounded-md bg-stone-100 px-2 py-0.5 font-mono text-[11px] text-stone-500">Any</span>;
 }
 
 export function SelectorChips({ selector, max = Infinity }: { selector?: A2APrincipalSelector | null; max?: number }) {
@@ -95,7 +95,7 @@ export function SelectorChips({ selector, max = Infinity }: { selector?: A2APrin
   const shown = attrs.slice(0, max);
   const rest = attrs.length - shown.length;
   return (
-    <span className="inline-flex flex-wrap items-center gap-1" data-testid="selector-chips">
+    <span className="inline-flex max-w-full flex-wrap items-center gap-1" data-testid="selector-chips">
       {shown.map((a, i) => (
         <Chip key={`${a.kind}-${a.value}-${i}`} text={chipText(a)} />
       ))}
@@ -106,7 +106,7 @@ export function SelectorChips({ selector, max = Infinity }: { selector?: A2APrin
 
 export function Chip({ text, title }: { text: string; title?: string }) {
   return (
-    <span title={title} className="inline-flex items-center rounded-full bg-stone-100 px-2 py-0.5 font-mono text-[11px] text-stone-700">
+    <span title={title ?? text} className="inline-block max-w-full truncate rounded-md bg-stone-100 px-2 py-0.5 font-mono text-[11px] text-stone-700">
       {text}
     </span>
   );
@@ -121,7 +121,7 @@ export function ActionChips({ actions }: { actions?: string[] | null }) {
   const shown = list.slice(0, 2);
   const rest = list.length - shown.length;
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
+    <span className="inline-flex max-w-full flex-wrap items-center gap-1">
       {shown.map((a) => (
         <Chip key={a} text={a} />
       ))}
