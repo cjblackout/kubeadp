@@ -12,7 +12,7 @@ agentsession_controller.go + internal/server/handlers/agentsession_handler.go):
 a session exists only on an Agent whose spec.hosts includes sessions (create returns
 422 for a worker Agent and creates no CRD); create stores the CRD and the
 controller converges status (phase Pending, engine = the agent's engine,
-sessionId = deterministic UUIDv5 of the name, remoteName = <agent>-<name>);
+sessionId = UUIDv5 of status.id, remoteName = <agent>-<name>);
 start/stop/restart transition the phase (Running / Stopped / Running+restart);
 message appends to the session log; delete removes the CRD.
 
@@ -27,6 +27,7 @@ path and stay deferred to KA-106.
 from __future__ import annotations
 
 import hashlib
+import re
 import pathlib
 import sys
 
@@ -103,9 +104,9 @@ def _create(ctx, agent: str, **extra):
 
 
 def _session_uuid5(name: str) -> str:
-    """The deterministic UUIDv5 of a session name (internal/controller/
+    """The UUIDv5 of the id of a session (internal/controller/
     orchestrator.go SessionID: UUIDv5 in the DNS namespace, computed from the
-    raw name). Independent of the fake's implementation."""
+    random id). Independent of the fake's implementation."""
     h = hashlib.sha1()
     h.update(bytes([0x6b, 0xa7, 0xb8, 0x10, 0x9d, 0xad, 0x11, 0xd1,
                     0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8]))
@@ -161,7 +162,7 @@ def run_deny_non_orchestrator(ctx, engine):
 
 # ---------------------------------------------------------------------------
 # J7-03 read back: the response name/agent/namespace match, and the CRD status
-# carries the deterministic sessionId (UUIDv5 of the name) the product derives.
+# carries the random id of the session and the conversation id (its UUIDv5).
 # ---------------------------------------------------------------------------
 def run_read_back_ids(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
@@ -173,7 +174,9 @@ def run_read_back_ids(ctx, engine):
     ctx.assert_eq("resp.agentName", (resp or {}).get("agentName"), AGENT)
     ctx.assert_eq("resp.namespace", (resp or {}).get("namespace"), ctx.env.namespace)
     st = _wait_status(ctx, NAME, "sessionId")
-    ctx.assert_eq("crd.status.sessionId", st.get("sessionId"), _session_uuid5(NAME))
+    ctx.assert_true("crd.status.id", re.fullmatch("[0-9a-f]{12}", st.get("id") or "") is not None,
+                    "id=%r" % st.get("id"))
+    ctx.assert_eq("crd.status.sessionId", st.get("sessionId"), _session_uuid5(st.get("id") or ""))
 
 
 def _wait_running_ready(ctx, name: str, engine: str, timeout_s: float = None) -> None:
@@ -385,7 +388,7 @@ CASES = [
              description="POST create on a worker (non-orchestrator) agent -> 422 and no CRD",
              run=run_deny_non_orchestrator),
     CaseSpec(case_id="J7-03", title="read back + deterministic ids", journey="J7",
-             description="GET the session; the CRD status carries the deterministic UUIDv5 sessionId and the <agent>-<name> remoteName",
+             description="GET the session; the CRD status carries its random id, the UUIDv5 of that id as sessionId and the <agent>-<name> remoteName",
              run=run_read_back_ids),
     CaseSpec(case_id="J7-04", title="message accepted, empty message rejected", journey="J7",
              description="a non-empty message is 202 and the log stays readable; an empty message is 400 with reason",

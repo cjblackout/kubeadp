@@ -147,15 +147,16 @@ pub fn map_session_status(status: SessionStatus, paused: bool) -> TaskState {
 
 impl TaskBackend for SupervisorTaskBackend {
     fn get_task(&self, task_id: &str) -> Result<A2aTask, A2AError> {
-        let st = self
+        // A copy: the inbox is read from disk, not under the lock of all sessions.
+        let sess = self
             .supervisor_state
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let sess = st
+            .unwrap_or_else(|e| e.into_inner())
             .sessions
             .get(task_id)
+            .cloned()
             .ok_or_else(|| A2AError::task_not_found(task_id))?;
-        Ok(self.session_to_a2a_task(sess))
+        Ok(self.session_to_a2a_task(&sess))
     }
 
     fn list_tasks(
@@ -163,12 +164,16 @@ impl TaskBackend for SupervisorTaskBackend {
         context_id: Option<&str>,
         state: Option<&TaskState>,
     ) -> Result<Vec<A2aTask>, A2AError> {
-        let st = self
+        let sessions: Vec<SessionState> = self
             .supervisor_state
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let mut tasks = Vec::with_capacity(st.sessions.len());
-        for sess in st.sessions.values() {
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .values()
+            .cloned()
+            .collect();
+        let mut tasks = Vec::with_capacity(sessions.len());
+        for sess in &sessions {
             let task = self.session_to_a2a_task(sess);
             if let Some(expected_ctx) = context_id {
                 if task.context_id.as_deref() != Some(expected_ctx) {
@@ -210,8 +215,10 @@ impl TaskBackend for SupervisorTaskBackend {
         if sess.status != SessionStatus::Failed {
             sess.status = SessionStatus::Stopped;
         }
+        let sess = sess.clone();
+        drop(st);
 
-        Ok(self.session_to_a2a_task(sess))
+        Ok(self.session_to_a2a_task(&sess))
     }
 }
 

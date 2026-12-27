@@ -19,11 +19,12 @@ so the journey can read the CRD as an independent source of truth.
 from __future__ import annotations
 
 import hashlib
+import secrets
 from typing import Any, Dict, Optional, Tuple
 
 
 def session_uuid5(name: str) -> str:
-    """The deterministic UUIDv5 of a session name (internal/controller/
+    """The UUIDv5 of the id of a session (internal/controller/
     orchestrator.go SessionID, UUIDv5 in the DNS namespace)."""
     h = hashlib.sha1()
     h.update(bytes([0x6b, 0xa7, 0xb8, 0x10, 0x9d, 0xad, 0x11, 0xd1,
@@ -93,10 +94,12 @@ class FakeSessionBackend:
         + the owning Agent (internal/controller/agentsession_controller.go)."""
         agent = self._agent((crd["spec"]["agentRef"] or {}).get("name", "")) or {}
         engine = (agent.get("spec") or {}).get("engine", "") or "antigravity"
+        session_id = crd["status"].get("id") or secrets.token_hex(6)
         crd["status"].update({
             "phase": "Pending",
             "engine": engine,
-            "sessionId": session_uuid5(name),
+            "id": session_id,
+            "sessionId": session_uuid5(session_id),
             "restartCount": 0,
             "configHash": "cfg-" + name,
             "paused": False,
