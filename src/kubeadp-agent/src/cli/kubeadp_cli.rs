@@ -1897,6 +1897,13 @@ fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The credential of a login: the token itself and the file it came from.
+#[derive(Default)]
+struct LoginToken<'a> {
+    value: Option<String>,
+    file: Option<&'a Path>,
+}
+
 fn login_and_save_context(
     path: &Path,
     server: &str,
@@ -1904,8 +1911,7 @@ fn login_and_save_context(
     namespace: &str,
     ca_bundle: Option<&str>,
     auth_method: &str,
-    token: Option<String>,
-    token_file: Option<&Path>,
+    token: LoginToken<'_>,
 ) -> anyhow::Result<(String, String, String)> {
     use anyhow::Context;
     let server = server.trim();
@@ -1937,11 +1943,12 @@ fn login_and_save_context(
             }
         });
     // The context keeps the path, never the token.
-    let token_file = token_file
+    let token_file = token
+        .file
         .map(std::path::absolute)
         .transpose()
         .context("failed to resolve the path of the token file")?;
-    let client = ClusterClient::new(server, token, effective_ca.as_deref())?;
+    let client = ClusterClient::new(server, token.value, effective_ca.as_deref())?;
     let info = client.get_json("/api/v1/info")?;
     let user = info
         .get("auth")
@@ -2050,8 +2057,10 @@ fn run_auth_command(
                 &namespace,
                 ca_bundle.as_deref(),
                 &auth_method,
-                token,
-                token_file.as_deref(),
+                LoginToken {
+                    value: token,
+                    file: token_file.as_deref(),
+                },
             )?;
             println!(
                 "Logged in to {} as {} (auth mode: {}, context \"{}\", namespace \"{}\").",
@@ -2863,8 +2872,7 @@ mod tests {
             "agents",
             None,
             "oidc",
-            None,
-            None,
+            LoginToken::default(),
         )
         .unwrap_err();
         assert!(oidc_err.to_string().contains("OIDC"));
@@ -2878,8 +2886,10 @@ mod tests {
             "agents",
             None,
             "token",
-            Some("bad-tok".into()),
-            None,
+            LoginToken {
+                value: Some("bad-tok".into()),
+                file: None,
+            },
         )
         .unwrap_err();
         h_401.join().unwrap();
@@ -2898,8 +2908,10 @@ mod tests {
             "agents",
             None,
             "token",
-            Some(secret_tok.into()),
-            Some(Path::new("/tmp/kubeadp-token")),
+            LoginToken {
+                value: Some(secret_tok.into()),
+                file: Some(Path::new("/tmp/kubeadp-token")),
+            },
         )
         .expect("login succeeds on 200");
         h_ok.join().unwrap();
