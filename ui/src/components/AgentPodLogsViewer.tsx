@@ -42,7 +42,7 @@ export default function AgentPodLogsViewer({ namespace, agentName }: AgentPodLog
   const jobs = useMemo<Job[]>(() => jobsQ.data?.jobs ?? [], [jobsQ.data]);
 
   return (
-    <div data-testid="agent-pod-logs-viewer" className="h-[calc(100dvh-330px)] min-h-[420px]">
+    <div data-testid="agent-pod-logs-viewer" className="sm:h-[calc(100dvh-330px)] sm:min-h-[420px]">
       <LogScreenView
         namespace={namespace}
         sources={sources}

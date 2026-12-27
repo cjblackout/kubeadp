@@ -21,6 +21,7 @@ type FilterOptions struct {
 	LabelSelector labels.Selector
 	Limit         int
 	Offset        int
+	SortBy        string
 	SortOrder     string
 }
 
@@ -69,6 +70,7 @@ func ParseFilterOptions(r *http.Request) (*FilterOptions, error) {
 		}
 	}
 
+	opts.SortBy = r.URL.Query().Get("sortBy")
 	if so := r.URL.Query().Get("sortOrder"); so == "asc" || so == "desc" {
 		opts.SortOrder = so
 	}

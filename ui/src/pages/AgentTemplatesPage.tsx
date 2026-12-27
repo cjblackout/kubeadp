@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import api, { AgentTemplate, engineDisplayName } from '../api/client';
@@ -21,20 +21,13 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import CreateButton from '../components/CreateButton';
 
-const PAGE_SIZE = 20;
-
 function AgentTemplatesPage() {
   const { namespace, isAllNamespaces } = useNamespace();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const [currentPage, setCurrentPage] = useState(1);
   const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
   const [deleteTarget, setDeleteTarget] = useState<AgentTemplate | null>(null);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [namespace, filters.name, filters.labelSelector, sort.key, sort.order]);
 
   const { data: templates, isLoading, error, refetch } = useListAll<AgentTemplate>(
     ['agent-templates', namespace, filters.name, filters.labelSelector],
@@ -130,9 +123,6 @@ function AgentTemplatesPage() {
   };
 
   const rows = templates || [];
-  const totalCount = rows.length;
-  const start = (currentPage - 1) * PAGE_SIZE;
-  const pageRows = rows.slice(start, start + PAGE_SIZE);
 
   return (
     <div className="animate-fade-in">
@@ -153,7 +143,7 @@ function AgentTemplatesPage() {
       </div>
 
       <ResourceTable
-        rows={pageRows}
+        rows={rows}
         columns={columns}
         getRowKey={(t) => `${t.namespace}/${t.name}`}
         isLoading={isLoading}
@@ -185,13 +175,7 @@ function AgentTemplatesPage() {
             </RowActionButton>
           </>
         )}
-        pagination={{
-          page: currentPage,
-          pageSize: PAGE_SIZE,
-          totalCount,
-          hasMore: start + PAGE_SIZE < totalCount,
-          onPageChange: setCurrentPage,
-        }}
+        paged
       />
 
       <ConfirmDialog

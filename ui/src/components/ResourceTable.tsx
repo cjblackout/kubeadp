@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import Checkbox from './Checkbox';
 import Select from './Select';
 import { TableSkeleton } from './Skeleton';
@@ -25,6 +25,9 @@ export interface ResourceColumn<T> {
   /** Takes a line of its own in the mobile layout, so its place does not depend on the other values. */
   mobileLine?: boolean;
 }
+
+export const DEFAULT_PAGE_SIZE = 20;
+export const PAGE_SIZE_OPTIONS = [10, 20, 50];
 
 export interface ResourceTablePagination {
   page: number;
@@ -60,7 +63,10 @@ export interface ResourceTableProps<T> {
   selectAllLabel?: string;
   getSelectLabel?: (item: T) => string;
   batchBar?: React.ReactNode;
+  /** Paging by the server: `rows` is one page. Without it the table sorts and pages all rows itself. */
   pagination?: ResourceTablePagination;
+  /** Shows the count and the page size also when all rows fit on one page. */
+  paged?: boolean;
   /** Optional accessible label for the table. */
   ariaLabel?: string;
   /** Extra classes on each row. */
@@ -151,7 +157,8 @@ export function ResourceTable<T>({
   selectAllLabel = 'Select all rows',
   getSelectLabel,
   batchBar,
-  pagination,
+  pagination: serverPagination,
+  paged = false,
   ariaLabel,
   rowClassName,
   renderExpanded,
@@ -169,10 +176,38 @@ export function ResourceTable<T>({
     setExpandedKey((prev) => (prev === key ? null : key));
   };
 
-  const displayRows = useMemo(() => {
+  const sortedRows = useMemo(() => {
     if (serverSort || !sortKey) return rows;
     return sortRows(rows, columns, sortKey, sortOrder);
   }, [rows, columns, sortKey, sortOrder, serverSort]);
+
+  // All rows are here: page them after sorting. Another filter, sorting or
+  // list starts at the first page; a page that no longer exists is the last one.
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const { search } = useLocation();
+  useEffect(() => setPage(1), [search, sortKey, sortOrder, isLoading]);
+  const pages = Math.max(1, Math.ceil(sortedRows.length / pageSize));
+  const current = Math.min(page, pages);
+  const pagination: ResourceTablePagination | undefined =
+    serverPagination ??
+    (paged || sortedRows.length > DEFAULT_PAGE_SIZE
+      ? {
+          page: current,
+          pageSize,
+          totalCount: sortedRows.length,
+          hasMore: current < pages,
+          onPageChange: setPage,
+          onPageSizeChange: (size) => {
+            setPageSize(size);
+            setPage(1);
+          },
+          pageSizeOptions: PAGE_SIZE_OPTIONS,
+        }
+      : undefined);
+  const displayRows = serverPagination
+    ? sortedRows
+    : sortedRows.slice((current - 1) * pageSize, current * pageSize);
 
   const allSelected = selectable && rows.length > 0 && rows.every((r) => selectedKeys!.has(getRowKey(r)));
 

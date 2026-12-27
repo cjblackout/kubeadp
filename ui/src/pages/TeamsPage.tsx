@@ -234,6 +234,7 @@ function TeamsPage() {
       </div>
 
       <ResourceTable
+        paged
         rows={filtered}
         columns={columns}
         getRowKey={(r) => `${r.namespace}/${r.team.group}`}

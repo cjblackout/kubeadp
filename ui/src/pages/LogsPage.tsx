@@ -124,7 +124,7 @@ function LogsPage() {
         <h2 className="font-display text-xl font-bold text-stone-900">Logs</h2>
         <p className="text-xs text-stone-400 mt-0.5">Controller, Server, Tracker and Agents</p>
       </div>
-      <div className="h-[calc(100dvh-210px)] min-h-[440px]">
+      <div className="sm:h-[calc(100dvh-210px)] sm:min-h-[440px]">
         <LogScreenView
           namespace={namespace}
           sources={sourceOptions}

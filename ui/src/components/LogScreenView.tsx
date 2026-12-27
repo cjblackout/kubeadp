@@ -149,7 +149,8 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
           ))}
         </div>
       )}
-      <div className="min-h-0 flex-1">
+      {/* On a phone the open filters fill the screen: the log keeps its height and the page scrolls. */}
+      <div className="min-h-0 flex-1 max-sm:h-[60dvh] max-sm:flex-none">
         <LogScreen
           lines={matching}
           emptyMessage={

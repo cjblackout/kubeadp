@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -137,13 +136,10 @@ func (h *JobHandler) listJobs(w http.ResponseWriter, r *http.Request, namespace 
 		filteredItems = append(filteredItems, job)
 	}
 
-	// Sort by CreationTimestamp
-	sort.Slice(filteredItems, func(i, j int) bool {
-		if filterOpts.SortOrder == "asc" {
-			return filteredItems[i].CreationTimestamp.Before(&filteredItems[j].CreationTimestamp)
-		}
-		return filteredItems[j].CreationTimestamp.Before(&filteredItems[i].CreationTimestamp)
-	})
+	if err := sortJobs(filteredItems, filterOpts.SortBy, filterOpts.SortOrder); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid filter parameters", err.Error())
+		return
+	}
 
 	totalCount := len(filteredItems)
 

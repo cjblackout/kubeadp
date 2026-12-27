@@ -189,6 +189,7 @@ export interface FilterParams {
 export interface ListJobsParams extends FilterParams {
   /** Pending, Queued, Running, Completed, Failed or Killed; comma separated. */
   state?: string;
+  sortBy?: 'name' | 'namespace' | 'state' | 'project' | 'agent' | 'cost' | 'created';
 }
 
 /** A seed patch source; exactly one of text or configMapKeyRef is set. */
@@ -1669,6 +1670,7 @@ export const api = {
     if (params?.state) searchParams.set('state', params.state);
     if (params?.limit) searchParams.set('limit', params.limit.toString());
     if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
+    if (params?.sortBy) searchParams.set('sortBy', params.sortBy);
     if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
     const queryString = searchParams.toString();
     return request<JobListResponse>(`/jobs${queryString ? `?${queryString}` : ''}`);
@@ -1681,6 +1683,7 @@ export const api = {
     if (params?.state) searchParams.set('state', params.state);
     if (params?.limit) searchParams.set('limit', params.limit.toString());
     if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
+    if (params?.sortBy) searchParams.set('sortBy', params.sortBy);
     if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
     const queryString = searchParams.toString();
     return request<JobListResponse>(`/namespaces/${namespace}/jobs${queryString ? `?${queryString}` : ''}`);

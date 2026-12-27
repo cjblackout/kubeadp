@@ -107,19 +107,10 @@ export default function RolesPage() {
     return rows
       .filter((it) => (name ? it.name.toLowerCase().includes(name) : true))
       .filter((it) => (scopeFilter.length === 0 ? true : scopeFilter.includes(it.scope)))
-      .filter((it) => (showSystem ? true : !it.system))
-      .sort((a, b) => {
-        const dir = sort.order === 'asc' ? 1 : -1;
-        if (sort.key === 'scope') return a.scope.localeCompare(b.scope) * dir;
-        if (sort.key === 'rules') return ((a.rules?.length ?? 0) - (b.rules?.length ?? 0)) * dir;
-        if (sort.key === 'available')
-          return (boolVal(a.availableForAccess) - boolVal(b.availableForAccess)) * dir;
-        if (sort.key === 'usedBy') return ((a.usedBy?.length ?? 0) - (b.usedBy?.length ?? 0)) * dir;
-        return a.name.localeCompare(b.name) * dir;
-      });
+      .filter((it) => (showSystem ? true : !it.system));
   }, [
     isAllNamespaces, perNsQueries, singleQuery.data, clusterQuery.data,
-    filters.name, scopeFilter.join(','), showSystem, sort.key, sort.order,
+    filters.name, scopeFilter.join(','), showSystem,
   ]);
 
   const columns = useMemo<ResourceColumn<RoleItem>[]>(
@@ -127,7 +118,7 @@ export default function RolesPage() {
       {
         key: 'name',
         label: 'Name',
-        sortable: true,
+        sortValue: (item) => item.name,
         mobileRole: 'name',
         render: (item) => (
           <div className="min-w-0">
@@ -136,7 +127,7 @@ export default function RolesPage() {
                 {item.name}
               </Link>
               {item.system && (
-                <span className="text-xs text-amber-700 shrstone-0" title="System role, read only">
+                <span className="text-xs text-amber-700 shrink-0" title="System role, read only">
                   System
                 </span>
               )}
@@ -147,7 +138,7 @@ export default function RolesPage() {
       {
         key: 'scope',
         label: 'Scope',
-        sortable: true,
+        sortValue: (item) => (item.scope === 'cluster' ? 'Cluster' : item.namespace),
         mobileRole: 'state',
         render: (item) =>
           item.scope === 'cluster' ? (
@@ -159,7 +150,7 @@ export default function RolesPage() {
       {
         key: 'rules',
         label: 'Rules',
-        sortable: true,
+        sortValue: (item) => item.rules?.length ?? 0,
         align: 'right',
         mobileRole: 'meta',
         mobileLabel: 'Rules',
@@ -170,7 +161,7 @@ export default function RolesPage() {
       {
         key: 'available',
         label: 'Available for Access',
-        sortable: true,
+        sortValue: (item) => (item.availableForAccess == null ? null : Number(item.availableForAccess)),
         mobileRole: 'meta',
         mobileLabel: 'Available',
         render: (item) => (
@@ -191,7 +182,7 @@ export default function RolesPage() {
       {
         key: 'usedBy',
         label: 'Used By',
-        sortable: true,
+        sortValue: (item) => item.usedBy?.length ?? 0,
         align: 'right',
         mobileRole: 'hidden',
         render: (item) => (
@@ -218,6 +209,7 @@ export default function RolesPage() {
       {
         key: 'age',
         label: 'Age',
+        sortValue: (item) => (item.creationTimestamp ? new Date(item.creationTimestamp).getTime() : null),
         mobileRole: 'hidden',
         render: (item) => (
           <TimeAgo date={item.creationTimestamp} />
@@ -283,6 +275,7 @@ export default function RolesPage() {
       )}
 
       <ResourceTable
+        paged
         rows={items}
         columns={columns}
         getRowKey={(it) => `${it.kind}:${it.namespace ?? ''}:${it.name}`}
@@ -353,10 +346,6 @@ function usedByText(item: RoleItem): string {
 
 function ShieldIcon() {
   return <svg className="w-7 h-7 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z" /></svg>;
-}
-
-function boolVal(v: boolean | null | undefined): number {
-  return v === true ? 1 : v === false ? 0 : -1;
 }
 
 function errText(e: unknown): string {

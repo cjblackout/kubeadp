@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import api, { CronJob } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import TimeAgo from '../components/TimeAgo';
@@ -15,12 +15,10 @@ import ResourceTable, {
   DeleteActionIcon,
 } from '../components/ResourceTable';
 import { useFilterState, useSortState, useListParam } from '../hooks/useFilterState';
-import { fetchAllPages, LIST_PAGE_SIZE } from '../hooks/useListAll';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import CreateButton from '../components/CreateButton';
-
-const PAGE_SIZE_OPTIONS = [10, 20, 50];
 
 const STATUS_OPTIONS = [
   { value: 'enabled', label: 'Enabled' },
@@ -31,73 +29,35 @@ function CronJobsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
   const [sort, toggleSort] = useSortState('age', 'desc');
   const [statusFilter] = useListParam('status');
   const [filters] = useFilterState();
   const [deleteTarget, setDeleteTarget] = useState<CronJob | null>(null);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [namespace, filters.name, filters.labelSelector, statusFilter.join(','), sort.key, sort.order]);
-
-  const hasStatusFilter = statusFilter.length > 0;
-  const serverSort = sort.key === 'age';
-
-  const { data: rawData, isLoading, error, refetch } = useQuery({
-    queryKey: ['cronjobs', namespace, currentPage, pageSize, sort.order, filters.name, filters.labelSelector, statusFilter.join(',')],
-    queryFn: async () => {
+  const { data, isLoading, error, refetch } = useListAll<CronJob>(
+    ['cronjobs', namespace, filters.name, filters.labelSelector],
+    (offset) => {
       const params = {
-        limit: hasStatusFilter ? LIST_PAGE_SIZE : pageSize,
-        offset: hasStatusFilter ? 0 : (currentPage - 1) * pageSize,
-        sortOrder: sort.order,
         name: filters.name || undefined,
         labelSelector: filters.labelSelector || undefined,
+        limit: LIST_PAGE_SIZE,
+        offset,
+        sortOrder: 'desc' as const,
       };
-      if (!hasStatusFilter) {
-        return isAllNamespaces
-          ? api.listAllCronJobs(params)
-          : api.listCronJobs(namespace, params);
-      }
-      // The status filter is applied client-side, so page through the whole
-      // list instead of filtering the first page only.
-      const all = await fetchAllPages((offset) =>
-        (isAllNamespaces
-          ? api.listAllCronJobs({ ...params, limit: LIST_PAGE_SIZE, offset })
-          : api.listCronJobs(namespace, { ...params, limit: LIST_PAGE_SIZE, offset })
-        ).then((res) => ({ items: res.cronJobs, total: res.total })),
+      return (isAllNamespaces ? api.listAllCronJobs(params) : api.listCronJobs(namespace, params)).then(
+        (res) => ({ items: res.cronJobs, total: res.total }),
       );
-      return {
-        cronJobs: all,
-        total: all.length,
-        pagination: { limit: all.length, offset: 0, totalCount: all.length, hasMore: false },
-      };
     },
-    refetchInterval: 30000,
-  });
+    { refetchInterval: 30000 },
+  );
 
-  const data = useMemo(() => {
-    if (!rawData) return rawData;
-    if (!hasStatusFilter) return rawData;
-    const filtered = rawData.cronJobs.filter((ct) => {
-      const status = ct.suspend ? 'suspended' : 'enabled';
-      return statusFilter.includes(status);
-    });
-    const totalCount = filtered.length;
-    const start = (currentPage - 1) * pageSize;
-    const end = Math.min(start + pageSize, totalCount);
-    return {
-      ...rawData,
-      cronJobs: filtered.slice(start, end),
-      pagination: {
-        ...rawData.pagination,
-        offset: start,
-        totalCount,
-        hasMore: end < totalCount,
-      },
-    };
-  }, [rawData, statusFilter, hasStatusFilter, currentPage, pageSize]);
+  const rows = useMemo(
+    () =>
+      (data ?? []).filter(
+        (ct) => statusFilter.length === 0 || statusFilter.includes(ct.suspend ? 'suspended' : 'enabled'),
+      ),
+    [data, statusFilter.join(',')],
+  );
 
   const columns = useMemo<ResourceColumn<CronJob>[]>(() => {
     const cols: ResourceColumn<CronJob>[] = [
@@ -251,7 +211,7 @@ function CronJobsPage() {
       </div>
 
       <ResourceTable
-        rows={data?.cronJobs || []}
+        rows={rows}
         columns={columns}
         getRowKey={(ct) => `${ct.namespace}/${ct.name}`}
         isLoading={isLoading}
@@ -264,7 +224,6 @@ function CronJobsPage() {
           toggleSort(key);
           setCurrentPage(1);
         }}
-        serverSort={serverSort}
         ariaLabel="Cron Jobs"
         emptyState={
           <EmptyState
@@ -287,22 +246,7 @@ function CronJobsPage() {
             </RowActionButton>
           </>
         )}
-        pagination={
-          data?.pagination
-            ? {
-                page: currentPage,
-                pageSize,
-                totalCount: data.pagination.totalCount,
-                hasMore: data.pagination.hasMore,
-                onPageChange: setCurrentPage,
-                onPageSizeChange: (size) => {
-                  setPageSize(size);
-                  setCurrentPage(1);
-                },
-                pageSizeOptions: PAGE_SIZE_OPTIONS,
-              }
-            : undefined
-        }
+        paged
       />
 
       <ConfirmDialog

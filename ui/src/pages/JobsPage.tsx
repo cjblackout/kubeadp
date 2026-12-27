@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { Job } from '../api/client';
+import api, { Job, type ListJobsParams } from '../api/client';
 import { EngineLabel } from '../components/EngineLabel';
 import StatusBadge from '../components/StatusBadge';
 import { jobStateLabel } from '../utils/jobStatus';
@@ -17,6 +17,8 @@ import ResourceTable, {
   ResourceColumn,
   RowActionButton,
   DeleteActionIcon,
+  DEFAULT_PAGE_SIZE,
+  PAGE_SIZE_OPTIONS,
 } from '../components/ResourceTable';
 import {
   useFilterState,
@@ -28,7 +30,16 @@ import { useToast } from '../contexts/ToastContext';
 import { LABEL_AGENT, LABEL_CRONJOB, appendLabelSelector } from '../utils/labels';
 import CreateButton from '../components/CreateButton';
 
-const PAGE_SIZE_OPTIONS = [10, 20, 50];
+/** The server sorts all jobs before it cuts the page: column to its sort key. */
+const JOB_SORT_KEYS: Record<string, ListJobsParams['sortBy']> = {
+  name: 'name',
+  namespace: 'namespace',
+  state: 'state',
+  project: 'project',
+  source: 'agent',
+  cost: 'cost',
+  created: 'created',
+};
 const STATE_OPTIONS = [
   { value: 'Pending', label: 'Pending' },
   { value: 'Queued', label: 'Queued' },
@@ -47,7 +58,7 @@ function JobsPage() {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [stateFilter] = useListParam('state');
   const [agentFilter] = useListParam('agent');
   const [cronJobFilter] = useListParam('cronjob');
@@ -91,10 +102,8 @@ function JobsPage() {
     return names.map((name) => ({ value: name, label: name }));
   }, [cronJobsData]);
 
-  const serverSort = sort.key === 'created';
-
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['jobs', namespace, currentPage, pageSize, stateFilter.join(','), agentFilter.join(','), cronJobFilter.join(','), sort.order, filters.name, filters.labelSelector],
+    queryKey: ['jobs', namespace, currentPage, pageSize, stateFilter.join(','), agentFilter.join(','), cronJobFilter.join(','), sort.key, sort.order, filters.name, filters.labelSelector],
     queryFn: () => {
       let labelSelector = filters.labelSelector || '';
       if (agentFilter.length === 1) {
@@ -110,6 +119,7 @@ function JobsPage() {
       const params = {
         limit: pageSize,
         offset: (currentPage - 1) * pageSize,
+        sortBy: JOB_SORT_KEYS[sort.key],
         sortOrder: sort.order,
         name: filters.name || undefined,
         labelSelector: labelSelector || undefined,
@@ -397,7 +407,7 @@ function JobsPage() {
           toggleSort(key);
           setCurrentPage(1);
         }}
-        serverSort={serverSort}
+        serverSort
         ariaLabel="Jobs"
         selectedKeys={selectedJobs}
         onToggleRow={toggleJob}

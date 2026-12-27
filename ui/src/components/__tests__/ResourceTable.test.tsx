@@ -149,4 +149,25 @@ describe('ResourceTable', () => {
     fireEvent.mouseEnter(cell);
     expect(cell).toHaveAttribute('title', 'beta');
   });
+
+  it('sorts all rows before it cuts them into pages', () => {
+    const rows = Array.from({ length: 45 }, (_, i) => ({ id: String(i), name: `n-${44 - i}`, state: 'Ready', count: i }));
+    renderTable({ rows, sortKey: 'name', sortOrder: 'asc', onSort: vi.fn() });
+    const names = () => Array.from(screen.getByRole('table').querySelectorAll('tbody tr')).map((r) => r.querySelector('td')?.textContent);
+    expect(names()).toHaveLength(20);
+    expect(names()[0]).toBe('n-0');
+    const next = screen.getAllByRole('button', { name: 'Next' });
+    fireEvent.click(next[next.length - 1]);
+    fireEvent.click(next[next.length - 1]);
+    expect(names()).toEqual(['n-40', 'n-41', 'n-42', 'n-43', 'n-44']);
+    expect(next[next.length - 1]).toBeDisabled();
+  });
+
+  it('shows no page controls for a short list unless asked', () => {
+    const { unmount } = renderTable();
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
+    unmount();
+    renderTable({ paged: true });
+    expect(screen.getAllByRole('button', { name: 'Next' }).length).toBeGreaterThan(0);
+  });
 });

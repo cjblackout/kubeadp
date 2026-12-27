@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, agentHostsJobs, agentHostsSessions, engineDisplayName } from '../api/client';
@@ -22,8 +22,6 @@ import { useToast } from '../contexts/ToastContext';
 import { LABEL_AGENT_TEMPLATE, appendLabelSelector } from '../utils/labels';
 import CreateButton from '../components/CreateButton';
 
-const PAGE_SIZE = 20;
-
 const STATUS_OPTIONS = [
   { value: 'live', label: 'Live' },
   { value: 'starting', label: 'Starting' },
@@ -40,16 +38,11 @@ function AgentsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const [currentPage, setCurrentPage] = useState(1);
   const [templateFilter] = useListParam('template');
   const [statusFilter] = useListParam('status');
   const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
   const [deleteTarget, setDeleteTarget] = useState<Agent | null>(null);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [namespace, templateFilter.join(','), statusFilter.join(','), filters.name, filters.labelSelector, sort.key, sort.order]);
 
   const { data: templatesData } = useQuery({
     queryKey: ['templates-for-filter', namespace],
@@ -241,9 +234,6 @@ function AgentsPage() {
     }
   };
 
-  const totalCount = filteredAgents.length;
-  const start = (currentPage - 1) * PAGE_SIZE;
-  const pageRows = filteredAgents.slice(start, start + PAGE_SIZE);
 
   return (
     <div className="animate-fade-in">
@@ -268,7 +258,7 @@ function AgentsPage() {
       </div>
 
       <ResourceTable
-        rows={pageRows}
+        rows={filteredAgents}
         columns={columns}
         getRowKey={(a) => `${a.namespace}/${a.name}`}
         isLoading={isLoading}
@@ -301,13 +291,7 @@ function AgentsPage() {
             </RowActionButton>
           </>
         )}
-        pagination={{
-          page: currentPage,
-          pageSize: PAGE_SIZE,
-          totalCount,
-          hasMore: start + PAGE_SIZE < totalCount,
-          onPageChange: setCurrentPage,
-        }}
+        paged
       />
 
       <ConfirmDialog

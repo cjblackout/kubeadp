@@ -217,6 +217,7 @@ export const ProjectsPage: React.FC = () => {
       </div>
 
       <ResourceTable
+        paged
         rows={filtered}
         columns={columns}
         getRowKey={(r) => `${r.namespace}/${r.project.name}`}

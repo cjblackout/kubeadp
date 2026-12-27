@@ -201,6 +201,7 @@ export default function SessionsPage() {
       </div>
 
       <ResourceTable
+        paged
         rows={rows}
         columns={columns}
         getRowKey={(s) => `${s.namespace}/${s.name}`}
