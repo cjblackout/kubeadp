@@ -386,3 +386,19 @@ dialog::backdrop {
   --log-exit: #c4b5fd;
   --log-raw: #d4d4d8;
 }
+
+/* A list cell: one long value must not push the other columns off the screen.
+   The small margin keeps the focus ring of a link visible. */
+.cell-clip {
+  max-width: 24rem;
+  margin: -2px -4px;
+  padding: 2px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cell-clip :where(div, a) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

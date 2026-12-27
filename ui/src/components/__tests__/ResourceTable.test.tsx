@@ -138,4 +138,15 @@ describe('ResourceTable', () => {
     });
     expect(screen.getAllByRole('button', { name: 'Expand row' }).length).toBe(1);
   });
+
+  it('gives a cell its full text as a tooltip only while the text is cut off', () => {
+    renderTable();
+    const cell = screen.getByText('beta').closest('.cell-clip') as HTMLElement;
+    fireEvent.mouseEnter(cell);
+    expect(cell).not.toHaveAttribute('title');
+    Object.defineProperty(cell, 'clientWidth', { value: 100, configurable: true });
+    Object.defineProperty(cell, 'scrollWidth', { value: 900, configurable: true });
+    fireEvent.mouseEnter(cell);
+    expect(cell).toHaveAttribute('title', 'beta');
+  });
 });
