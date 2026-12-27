@@ -398,6 +398,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
   sandbox: false
   grants:
     roPaths:
@@ -414,6 +415,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
   grants:
     roPaths:
       - /proc/self
@@ -434,6 +436,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
 EOF
   crd_expect_reject "AgentSession immutable spec.agentRef" "$ns_args" "" "
 apiVersion: kubeadp.io/v1alpha1
@@ -509,6 +512,7 @@ spec:
   agentRef:
     name: stress-worker
   project: stress-worker
+  model: mock/mock-model
   description: "transition test"
 EOF
 

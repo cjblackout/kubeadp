@@ -384,6 +384,13 @@ func (r *JobReconciler) submitJobToWorker(
 		return ctrl.Result{RequeueAfter: runCredsRetryBackoff}, nil
 	}
 	req.Credentials = runCreds
+	held, err := r.holdForWorkerJob(ctx, job)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if !held {
+		return ctrl.Result{Requeue: true}, nil
+	}
 	submitCtx, cancel := context.WithTimeout(ctx, directSubmitTimeout)
 	defer cancel()
 

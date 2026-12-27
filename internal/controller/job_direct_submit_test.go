@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -692,5 +693,47 @@ func TestApplyJobDefaults(t *testing.T) {
 	applyJobDefaults(&req, job, agent, defaults)
 	if req.Effort != "" || req.Sandbox || req.Proxy != "http://own:3128" || req.Hindsight != "" {
 		t.Fatalf("defaults replaced own settings: %+v", req)
+	}
+}
+
+// A Job deleted while the worker starts it must stay until its worker job is
+// stopped; without the finalizer the object would be gone and the job run on.
+func TestSubmitJobToWorker_DeletedDuringTheStartIsKeptForItsCleanup(t *testing.T) {
+	var r *JobReconciler
+	var job *kubeadpv1alpha1.Job
+	r, job, _, _ = newDirectSubmitTestEnv(t, func(w http.ResponseWriter, _ *http.Request) {
+		if err := r.Delete(context.Background(), job.DeepCopy()); err != nil {
+			t.Errorf("delete during the start: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"job_id": "w-1"}})
+	})
+	if _, err := r.submitJobToWorker(context.Background(), job, agentConfig{workspaceDir: "/workspace"}); err != nil {
+		t.Fatal(err)
+	}
+	got := &kubeadpv1alpha1.Job{}
+	if err := r.Get(context.Background(), types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, got); err != nil {
+		t.Fatalf("the Job must stay until its worker job is cleaned up: %v", err)
+	}
+	if got.DeletionTimestamp.IsZero() || !controllerutil.ContainsFinalizer(got, kubeadpv1alpha1.WorkerJobFinalizer) {
+		t.Fatalf("want a deleted Job held by the worker-job finalizer, got %+v", got.ObjectMeta)
+	}
+}
+
+// A Job deleted before its start, still known to the caller, starts nothing.
+func TestSubmitJobToWorker_DeletedBeforeTheStartStartsNothing(t *testing.T) {
+	var calls atomic.Int32
+	r, job, _, _ := newDirectSubmitTestEnv(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	if err := r.Delete(context.Background(), job.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.submitJobToWorker(context.Background(), job, agentConfig{workspaceDir: "/workspace"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("a deleted Job was sent to the agent %d times", n)
 	}
 }

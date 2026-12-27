@@ -12,6 +12,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -21,7 +22,7 @@ import (
 )
 
 // A Job and the worker job it is bound to share one lifecycle: the Job holds a
-// finalizer from the moment it knows the worker job id, and deleting the Job
+// finalizer from the moment before it asks the worker to start, and deleting the Job
 // kills (when running) and cleans the worker job, unless the annotation
 // kubeadp.io/retain-worker-job is "true".
 
@@ -35,6 +36,31 @@ func (r *JobReconciler) ensureWorkerFinalizer(ctx context.Context, job *kubeadpv
 	}
 	controllerutil.AddFinalizer(job, kubeadpv1alpha1.WorkerJobFinalizer)
 	return r.Update(ctx, job)
+}
+
+// holdForWorkerJob adds the worker-job finalizer before the worker is asked to
+// start the job. A Job deleted while the start is under way is then kept until
+// its worker job is found and stopped. It reports false when the Job was changed
+// or deleted meanwhile; nothing may be started then. The unsaved status of the
+// Job is left as it is.
+func (r *JobReconciler) holdForWorkerJob(ctx context.Context, job *kubeadpv1alpha1.Job) (bool, error) {
+	if !job.DeletionTimestamp.IsZero() {
+		return false, nil
+	}
+	if controllerutil.ContainsFinalizer(job, kubeadpv1alpha1.WorkerJobFinalizer) {
+		return true, nil
+	}
+	held := job.DeepCopy()
+	controllerutil.AddFinalizer(held, kubeadpv1alpha1.WorkerJobFinalizer)
+	if err := r.Patch(ctx, held, client.MergeFromWithOptions(job, client.MergeFromWithOptimisticLock{})); err != nil {
+		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	job.Finalizers = held.Finalizers
+	job.ResourceVersion = held.ResourceVersion
+	return true, nil
 }
 
 // reconcileJobAccess reconciles the Job's own access bindings, prunes revoked
