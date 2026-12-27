@@ -190,7 +190,8 @@ async function sweepPhone(page, h, ctx, theme, orchName) {
     ]) {
       const box = await btn.boundingBox();
       if (!box) throw new Error(`${label} action button not visible on session row`);
-      if (box.height < 40 || box.width < 40) {
+      // The browser reports fractions such as 39.99994 for 40 pixels.
+      if (Math.round(box.height) < 40 || Math.round(box.width) < 40) {
         throw new Error(`${label} action target ${box.width}x${box.height} < 40px`);
       }
     }

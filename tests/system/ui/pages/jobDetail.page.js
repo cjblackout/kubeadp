@@ -44,14 +44,14 @@ class JobDetailPage {
       const rowText = (await h2.locator('xpath=..').innerText().catch(() => '')) || '';
       fail(`detail header: phase badge shows ${JSON.stringify(badgeText)}, expected ${JSON.stringify(phase)}; row="${rowText.slice(0, 200)}"`);
     }
-    // namespace shown in the mono <p> under the name (exact match)
-    const nsP = p.locator('p.font-mono').filter({ hasText: this.ns });
+    // namespace is the labelled chip under the name (exact match)
+    const nsP = p.locator('[data-testid="fact-namespace"] > span:last-child, p.font-mono').filter({ hasText: this.ns });
     const exact = await nsP
       .filter({ has: p.locator(':scope') })
       .evaluateAll((els) => els.map((e) => e.textContent.trim()))
       .catch(() => []);
     if (!exact.includes(this.ns)) {
-      fail(`detail header: namespace ${this.ns} not shown; mono <p> texts=${JSON.stringify(exact)}`);
+      fail(`detail header: namespace ${this.ns} not shown; texts=${JSON.stringify(exact)}`);
     }
   }
 

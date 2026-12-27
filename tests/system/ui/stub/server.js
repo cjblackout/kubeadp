@@ -693,7 +693,7 @@ const SPA_HTML = `<!doctype html>
     del.addEventListener('click', function () { openDeleteDialog(ns, name); });
     head.appendChild(del);
     root.appendChild(head);
-    root.appendChild(el('p', { class: 'font-mono', text: job.namespace }));
+    root.appendChild(el('span', { 'data-testid': 'fact-namespace' }, [el('span', { text: 'Namespace' }), el('span', { text: job.namespace })]));
     var nav = el('nav', { 'aria-label': 'Tabs' });
     ['Overview', 'Diff', 'Files', 'To-Do List', 'Logs', 'YAML'].forEach(function (t) {
       var b = el('button', { type: 'button', class: 'tab' });
