@@ -343,6 +343,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use std::process::Command;
+    use std::sync::Arc;
 
     /// Spawns a `sleep 300` as the leader of its own process group; returns
     /// the child plus the identity anchor (pid + recorded start time). A
@@ -537,16 +538,25 @@ mod tests {
         seed_running_job(&config.state_root, "mr-slow-2", pid_b, st_b);
         seed_running_job(&config.state_root, "mr-slow-3", pid_c, st_c);
 
-        // Three jobs whose terminates each stall for 1 s. In the old serial
-        // loop the pass took >= 3 s; with one worker thread per job it
-        // takes ~1 s. The bound below fails under the old serial loop.
-        let stall = Duration::from_millis(1000);
-        let start = Instant::now();
+        // Every termination waits until all three have begun: one after the
+        // other they would never meet. No measured time, so a slow machine
+        // does not fail the test.
+        let begun = Arc::new((std::sync::Mutex::new(0), std::sync::Condvar::new()));
+        let met = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let all_met = met.clone();
         let killed = enforce_pass(&config, move |_| {
-            thread::sleep(stall);
+            let (count, changed) = &*begun;
+            let mut count = count.lock().unwrap();
+            *count += 1;
+            changed.notify_all();
+            let (_guard, wait) = changed
+                .wait_timeout_while(count, Duration::from_secs(20), |n| *n < 3)
+                .unwrap();
+            if !wait.timed_out() {
+                met.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
             KillOutcome::Terminated
         });
-        let elapsed = start.elapsed();
         reap(&mut child_a);
         reap(&mut child_b);
         reap(&mut child_c);
@@ -568,9 +578,10 @@ mod tests {
                 "{id} needs its log line"
             );
         }
-        assert!(
-            elapsed < stall * 3 - stall / 2,
-            "the jobs must be terminated in parallel, not serially (pass took {elapsed:?}; three 1s serial terminations would take >= 3s)"
+        assert_eq!(
+            all_met.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "the jobs must be terminated in parallel"
         );
     }
 }

@@ -184,7 +184,7 @@ async function runSection(page, h, ctx) {
     await page.getByRole('button', { name: 'Time Range' }).click();
     await page.getByRole('option', { name: 'Last 5 minutes', exact: true }).click();
     await apply(page);
-    h.assert((await hasChip(page, 'Time: 5m').count()) === 1, 'Expected the Time chip');
+    h.assert((await hasChip(page, 'Time: Last 5 minutes').count()) === 1, 'Expected the Time chip');
     h.assert(page.url().includes('range=5m'), 'Expected the range in the URL');
     await waitForCounter(page, '18 of 18 lines');
 

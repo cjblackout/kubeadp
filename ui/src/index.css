@@ -149,7 +149,7 @@
    so the toggle works regardless of the OS prefers-color-scheme. */
 .dark input::placeholder,
 .dark textarea::placeholder {
-  color: rgb(120 113 108);
+  color: rgb(var(--stone-400));
   opacity: 1;
 }
 /* Focused search inputs use a focus:bg-white variant, which the plain .dark .bg-white

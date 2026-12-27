@@ -112,7 +112,7 @@ test.describe('Messaging', () => {
     await dialog.getByLabel('Destination').fill('builder');
     await dialog.getByRole('option', { hasText: 'default/builder' }).getByRole('button').click();
     // The server decides every action.
-    await expect(dialog.getByRole('table', { name: 'Access decisions' })).toContainText('send');
+    await expect(dialog.getByRole('table', { name: 'Access decisions' })).toContainText('Read Task');
   });
 
   test('lists the principals of the directory', async ({ page }) => {

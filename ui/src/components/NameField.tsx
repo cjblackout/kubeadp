@@ -43,6 +43,8 @@ export default function NameField(props: NameFieldProps) {
     retry: false,
   });
   const derived = wanted && agent ? data?.name : undefined;
+  // A wrong character shows at once, not only after the first try to save.
+  const problem = props.nameError ?? nameError(name);
 
   return (
     <FormField id={id} label="Display Name" required={required} error={props.error}>
@@ -63,10 +65,10 @@ export default function NameField(props: NameFieldProps) {
             onChange={(e) => props.onNameChange(e.target.value)}
             aria-label="Name"
             placeholder="Object name"
-            className={props.nameError ? `${monoInputClass} ${invalidClass}` : monoInputClass}
+            className={problem ? `${monoInputClass} ${invalidClass}` : monoInputClass}
           />
-          {props.nameError ? (
-            <p className={errorClass}>{props.nameError}</p>
+          {problem ? (
+            <p className={errorClass}>{problem}</p>
           ) : (
             <p className={hintClass}>
               Kubernetes object name.{' '}

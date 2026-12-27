@@ -142,6 +142,7 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
     confirmAccess(job.inputs.access, namespace, storedJobSpec.access ?? undefined, () => mutation.mutate());
   };
 
+  const nameProblem = shown.name ?? (isEdit ? undefined : nameError(name));
   const { task, agent: agentSection, optional } = jobSpecSections({
     value: job,
     onChange: setJob,
@@ -151,10 +152,20 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
     promptPlaceholder: 'Review the commits of the last day and list the risky ones.',
     names: (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <FormField id="displayName" label="Job Display Name">
+          <input
+            type="text"
+            id="displayName"
+            value={job.displayName}
+            onChange={(e) => setJob({ ...job, displayName: e.target.value })}
+            placeholder="Nightly review"
+            className={inputClass}
+          />
+        </FormField>
         <FormField
           id="name"
           label="Name"
-          error={shown.name}
+          error={nameProblem}
           hint={isEdit ? 'Immutable after creation.' : 'Name of the cron job. Default: generated.'}
         >
           <input
@@ -164,17 +175,7 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
             disabled={isEdit}
             onChange={(e) => setName(e.target.value)}
             placeholder="nightly-review"
-            className={shown.name ? `${monoInputClass} ${invalidClass}` : monoInputClass}
-          />
-        </FormField>
-        <FormField id="displayName" label="Job Display Name">
-          <input
-            type="text"
-            id="displayName"
-            value={job.displayName}
-            onChange={(e) => setJob({ ...job, displayName: e.target.value })}
-            placeholder="Nightly review"
-            className={inputClass}
+            className={nameProblem ? `${monoInputClass} ${invalidClass}` : monoInputClass}
           />
         </FormField>
       </div>
