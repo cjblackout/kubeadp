@@ -426,7 +426,7 @@ func loadProjectCredentials(ctx context.Context, c client.Reader, namespace, pro
 type runCredsRun struct {
 	// contextText returns the contexts without a path, which a session gets
 	// with its instructions; nil for a job, whose prompt holds them.
-	contextText func(ctx context.Context) (string, error)
+	contextText     func(ctx context.Context) (string, error)
 	obj             client.Object
 	agentName       string
 	project         string
