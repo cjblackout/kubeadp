@@ -492,10 +492,6 @@ function AgentDetailPage() {
                   </button>
                 </div>
               )}
-              <p className="text-xs text-stone-400 mt-0.5 font-mono">{agent.namespace}</p>
-              {agent.profile && (
-                <p className="mt-2 text-sm text-stone-500 leading-relaxed">{agent.profile}</p>
-              )}
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <CreateButton
@@ -692,6 +688,12 @@ function AgentDetailPage() {
                           <span className="text-stone-500">Not Ready</span>
                         )}
                       </dd>
+                    </div>
+                  )}
+                  {agent.profile && (
+                    <div>
+                      <dt className="text-xs text-stone-400">Purpose</dt>
+                      <dd className="mt-1 break-words text-sm text-stone-800">{agent.profile}</dd>
                     </div>
                   )}
                   {agent.workerStatus && (

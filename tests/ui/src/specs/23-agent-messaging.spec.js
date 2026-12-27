@@ -74,7 +74,7 @@ test.describe('Messaging', () => {
     // The fixed default deny row is always present, with the precedence note.
     await expect(page.getByText('Deny rules take precedence over allow rules. Traffic without a matching allow rule is denied.')).toBeVisible();
     await expect(page.getByText('own', { exact: true })).toBeVisible();
-    await expect(page.getByText('default deny')).toBeVisible();
+    await expect(ruleRow(page, 'Default').getByText('Deny', { exact: true })).toBeVisible();
   });
 
   test('expands a rule to its definition list', async ({ page }) => {

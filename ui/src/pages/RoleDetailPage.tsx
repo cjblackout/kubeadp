@@ -84,7 +84,7 @@ function RoleDetailPage() {
             >
               {u.name}
             </Link>
-            <span className="text-xs text-stone-400 font-mono">{u.namespace}</span>
+            <span className="text-xs text-stone-500">Namespace: <span className="font-mono">{u.namespace}</span></span>
           </div>
         </li>
       ))}
