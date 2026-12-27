@@ -58,7 +58,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const createMutation = useMutation({
     mutationFn: () => api.createJob(namespace, { name: name.trim() || undefined, ...jobSpecToRequest(state) }),
     onSuccess: (job) => {
-      addToast(`Job "${job.name}" created successfully`, 'success');
+      addToast(`Job "${job.displayName || job.name}" created successfully`, 'success');
       onSuccess(job);
     },
     onError: (err: Error) => addToast(`Failed to create job: ${err.message}`, 'error'),

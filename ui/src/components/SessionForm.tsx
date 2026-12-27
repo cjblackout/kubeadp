@@ -163,7 +163,7 @@ export default function SessionForm({
       queryClient.invalidateQueries({ queryKey: ['agentsessions'] });
       queryClient.invalidateQueries({ queryKey: ['agentsession'] });
       queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
-      addToast(`Session "${saved.name}" ${isEdit ? 'updated' : 'created'}`, 'success');
+      addToast(`Session "${saved.displayName || saved.name}" ${isEdit ? 'updated' : 'created'}`, 'success');
       onSuccess(saved);
     },
     onError: (err: Error) => addToast(message(err), 'error'),

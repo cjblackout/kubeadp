@@ -22,6 +22,10 @@ const UNHEALTHY_TRUE_TYPES = new Set([
   'QuotaHeld',
   'GitSyncPending',
   'EngineSetupRequired',
+  'QuotaWarning',
+  'QuotaExceeded',
+  'QuotaExhausted',
+  'WaitingForQuota',
 ]);
 
 function isConditionInformational(c: ConditionItem): boolean {
@@ -34,9 +38,7 @@ function isConditionInformational(c: ConditionItem): boolean {
 
 function isConditionUnhealthy(c: ConditionItem): boolean {
   if (isConditionInformational(c)) return false;
-  if (c.status === 'False') return true;
-  if (c.status === 'True' && UNHEALTHY_TRUE_TYPES.has(c.type)) return true;
-  return false;
+  return c.status === (UNHEALTHY_TRUE_TYPES.has(c.type) ? 'True' : 'False');
 }
 
 interface ConditionsSectionProps {

@@ -20,6 +20,8 @@ export interface SessionTerminalError {
 interface SessionTerminalProps {
   namespace: string;
   sessionName: string;
+  /** Display name of the session; default: its object name. */
+  title?: string;
   /** When false the session no longer exists (deleted/404): no dial, no reconnect. */
   exists?: boolean;
   /** Phase from the polled session object (Running/Stopped/Failed/Pending). */
@@ -39,7 +41,7 @@ export function sessionTerminalUrl(namespace: string, sessionName: string, mode:
   return `${protocol}//${location.host}/api/v1/namespaces/${namespace}/agentsessions/${sessionName}/terminal?mode=${mode}${token ? `&access_token=${encodeURIComponent(token)}` : ''}`;
 }
 
-function SessionTerminal({ namespace, sessionName, exists = true, phase, controlled = false, onViewLog, defaultMode = 'ro' }: SessionTerminalProps) {
+function SessionTerminal({ namespace, sessionName, title, exists = true, phase, controlled = false, onViewLog, defaultMode = 'ro' }: SessionTerminalProps) {
   const [mode, setMode] = useState<AttachMode>(defaultMode);
   const [connected, setConnected] = useState(false);
   const [state, setState] = useState<SessionState | null>(null);
@@ -384,7 +386,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
           <div className="flex items-center space-x-2.5 min-w-0">
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-stone-600 animate-pulse'}`} />
             <span className="text-[11px] font-display font-medium text-stone-500">Session Terminal</span>
-            <span className="text-[11px] text-stone-400 font-mono truncate" title={sessionName}>{sessionName}</span>
+            <span className="text-[11px] text-stone-400 font-mono truncate" title={sessionName}>{title || sessionName}</span>
             {mode === 'ro' ? (
               <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-stone-700/60 text-stone-300 border border-stone-600/50">
                 Read-only

@@ -182,8 +182,17 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	cronJob := &kubeadpv1alpha1.CronJob{}
 	cronJob.Namespace = namespace
 
+	// Without an explicit name the object is named like a job with this display
+	// name: from the display name and the Agent.
 	if req.Name != "" {
 		cronJob.Name = req.Name
+	} else if req.DisplayName != "" {
+		name, err := computeResourceName(req.DisplayName, req.AgentRef.Name)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid displayName", err.Error())
+			return
+		}
+		cronJob.Name = name
 	} else {
 		cronJob.GenerateName = "cronjob-"
 	}

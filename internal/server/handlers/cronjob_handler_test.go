@@ -181,6 +181,7 @@ func TestCronJobHandler_Create(t *testing.T) {
 		name       string
 		body       types.CreateCronJobRequest
 		wantStatus int
+		wantName   string
 	}{
 		{
 			name: "creates cronjob with agentRef",
@@ -210,6 +211,21 @@ func TestCronJobHandler_Create(t *testing.T) {
 				},
 			},
 			wantStatus: http.StatusCreated,
+		},
+		{
+			name: "names the cronjob after its display name and agent",
+			body: types.CreateCronJobRequest{
+				DisplayName: "Nightly Review",
+				Schedule:    "*/5 * * * *",
+				Description: "run",
+				AgentRef:    &types.AgentReference{Name: "my-agent"},
+				JobStartOptions: types.JobStartOptions{
+					Project: "web",
+					Model:   "m",
+				},
+			},
+			wantStatus: http.StatusCreated,
+			wantName:   "nightly-review-my-agent",
 		},
 		{
 			name: "validates schedule required",
@@ -344,7 +360,11 @@ func TestCronJobHandler_Create(t *testing.T) {
 					t.Errorf("expected schedule %q, got %q", "*/5 * * * *", resp.Schedule)
 				}
 				var created kubeadpv1alpha1.CronJob
-				key := client.ObjectKey{Namespace: "default", Name: tt.body.Name}
+				wantName := tt.wantName
+				if wantName == "" {
+					wantName = tt.body.Name
+				}
+				key := client.ObjectKey{Namespace: "default", Name: wantName}
 				if err := k8sClient.Get(context.Background(), key, &created); err != nil {
 					t.Fatalf("failed to read the created cron job: %v", err)
 				}

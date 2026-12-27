@@ -8,7 +8,7 @@ import {
 
 describe('conditions formatting', () => {
   it('formats known condition types in Title Case', () => {
-    expect(formatConditionType('WorkerReachable')).toBe('Worker Reachable');
+    expect(formatConditionType('WorkerReachable')).toBe('Agent Reachable');
     expect(formatConditionType('GitSyncPending')).toBe('Git Sync Pending');
     expect(formatConditionType('Queued')).toBe('Queued for Capacity');
   });
