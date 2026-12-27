@@ -11,6 +11,8 @@ import AgentStatusBadge from '../components/AgentStatusBadge';
 import ConditionsSection from '../components/ConditionsSection';
 import CopyButton from '../components/CopyButton';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { DisplayName } from '../components/DisplayName';
+import ResourceTable, { type ResourceColumn } from '../components/ResourceTable';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
@@ -625,7 +627,7 @@ function AgentDetailPage() {
                               )}
                             </p>
                           )}
-                          <p className="text-xs text-stone-500 mt-1 font-mono break-all">
+                          <p className="text-xs text-stone-500 mt-1 font-mono break-words">
                             PVC {vol.pvc}
                             {vol.storageClassName ? ` · storageClass ${vol.storageClassName}` : ' · default storage class'}
                           </p>
@@ -1067,19 +1069,12 @@ export default AgentDetailPage;
 const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const currentProjects =
-    agent.projects && agent.projects.length > 0
-      ? agent.projects.map((p) => p.name)
-      : ['default'];
+  const currentProjects = (agent.projects ?? []).map((p) => p.name);
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<string[]>(currentProjects);
 
   useEffect(() => {
-    setSelected(
-      agent.projects && agent.projects.length > 0
-        ? agent.projects.map((p) => p.name)
-        : ['default'],
-    );
+    setSelected((agent.projects ?? []).map((p) => p.name));
   }, [agent.projects]);
 
   const { data: projectsData } = useQuery({
@@ -1093,7 +1088,6 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
 
   const allProjectNames = Array.from(
     new Set([
-      'default',
       ...currentProjects,
       ...(projectsData?.projects || []).map((p) => p.name),
     ]),
@@ -1115,6 +1109,32 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
     },
   });
 
+  const projectColumns: ResourceColumn<string>[] = [
+    {
+      key: 'name',
+      label: 'Name',
+      mobileRole: 'name',
+      render: (proj) => (
+        <Link
+          to={`/projects/${agent.namespace}/${proj}`}
+          className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
+        >
+          <DisplayName name={proj} displayName={projectByName.get(proj)?.displayName} />
+        </Link>
+      ),
+    },
+    {
+      key: 'contexts',
+      label: 'Contexts',
+      mobileLabel: 'Contexts',
+      render: (proj) => (
+        <span className="font-mono text-xs text-stone-600">
+          {projectByName.get(proj)?.repos?.map((r) => r.name).join(', ') || '—'}
+        </span>
+      ),
+    },
+  ];
+
   return (
     <div data-testid="agent-projects-panel">
       <div className="flex items-center justify-between gap-2 mb-3">
@@ -1130,48 +1150,13 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
         )}
       </div>
       {!editing ? (
-        <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
-          <table className="min-w-full divide-y divide-stone-200 text-sm">
-            <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500">
-              <tr>
-                <th className="px-4 py-2.5">Project</th>
-                <th className="px-4 py-2.5">Display Name</th>
-                <th className="px-4 py-2.5">Contexts</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-stone-100">
-              {currentProjects.map((proj) => {
-                const project = projectByName.get(proj);
-                return (
-                  <tr key={proj}>
-                    <td className="px-4 py-2.5">
-                      <Link
-                        to={`/projects/${agent.namespace}/${proj}`}
-                        className="text-primary-600 hover:underline"
-                      >
-                        <span className="font-mono">{proj}</span>
-                      </Link>
-                    </td>
-                    <td className="px-4 py-2.5 text-stone-700">
-                      {project?.displayName || proj}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs text-stone-600">
-                      {project?.repos && project.repos.length > 0 ? (
-                        <span className="flex flex-wrap gap-1.5">
-                          {project.repos.map((r) => (
-                            <span key={r.name} className="font-mono text-stone-600">{r.name}</span>
-                          ))}
-                        </span>
-                      ) : (
-                        <span className="text-stone-400">—</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <ResourceTable
+          rows={currentProjects}
+          columns={projectColumns}
+          getRowKey={(proj) => proj}
+          ariaLabel="Projects"
+          emptyState={<p className="p-4 text-sm text-stone-500">No projects.</p>}
+        />
       ) : (
         <div className="space-y-2.5 bg-stone-50 p-3.5 rounded-lg border border-stone-200">
           <div className="flex flex-wrap items-center gap-2">

@@ -63,7 +63,12 @@ export default function AgentForm({
   const isEdit = mode === 'edit';
   const stored: AgentSpecInput = initial?.spec ?? {};
 
-  const [namespace, setNamespace] = useState(initial?.namespace ?? initialNamespace ?? formNamespace);
+  const [namespace, setNamespace] = useState(
+    initial?.namespace ??
+      initialNamespace ??
+      // A template is only for agents of its own namespace.
+      (initialTemplate.includes('/') ? initialTemplate.split('/')[0] : formNamespace),
+  );
   const [name, setName] = useState(initial?.name ?? '');
   const [settings, setSettings] = useState(() =>
     agentSettings({

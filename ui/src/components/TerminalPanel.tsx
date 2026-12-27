@@ -197,7 +197,7 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
           <div className="flex items-center space-x-2.5">
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-stone-600 animate-pulse'}`} />
             <span className="text-[11px] font-display font-medium text-stone-500">Terminal</span>
-            <span className="text-[11px] text-stone-600 font-mono">{agentName}</span>
+            <span className="text-[11px] text-stone-400 font-mono truncate" title={agentName}>{agentName}</span>
           </div>
           <div className="flex items-center">
             <button

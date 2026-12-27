@@ -145,6 +145,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   // Deletion confirmations (Remove credentials, Prune Now).
   const [removeCredsTarget, setRemoveCredsTarget] = useState<string | null>(null);
   const [gcOpen, setGcOpen] = useState(false);
+  const [repairOpen, setRepairOpen] = useState(false);
 
   const isPollingOAuthAuto = Boolean(
     tab === 'auth' &&
@@ -714,7 +715,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
               <p className="text-[11px] text-stone-500 leading-tight">Removes stale locks and restores or removes damaged worktrees.</p>
               <div className="pt-1">
                 <button
-                  onClick={() => repairMutation.mutate()}
+                  onClick={() => setRepairOpen(true)}
                   disabled={repairMutation.isPending}
                   className="px-2.5 py-1 text-[11px] font-medium text-stone-700 bg-white border border-stone-200 rounded hover:bg-stone-100"
                 >
@@ -739,6 +740,19 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           </div>
         </div>
 
+        <ConfirmDialog
+          open={repairOpen}
+          title="Repair Jobs"
+          variant="danger"
+          confirmLabel="Repair"
+          busy={repairMutation.isPending}
+          onConfirm={() => {
+            repairMutation.mutate();
+            setRepairOpen(false);
+          }}
+          onCancel={() => setRepairOpen(false)}
+          message={`This removes stale locks on agent "${agent.name}" in "${agent.namespace}" and restores or removes damaged worktrees. Removed worktrees cannot be restored.`}
+        />
         <ConfirmDialog
           open={gcOpen}
           title="Run Garbage Collection"
