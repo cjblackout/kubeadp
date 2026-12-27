@@ -194,7 +194,7 @@ Agent-to-agent messaging is authorized by the kubeadp server, which decides who 
 
 ## From the dashboard
 
-Sessions live on the **Agent page** of an Agent that hosts `sessions`: a **Sessions** tab lists the agent's sessions as collapsible sections, one per session. Each section header shows the session's name, status (phase), engine and the session actions (start/stop, restart, delete). Opening a section expands it and shows a **terminal cockpit** inline; only one section is open at a time, and closing or switching a section disconnects its terminal. The **New Session** action in the agent header opens the inline create form. When creating an Agent or AgentTemplate, `spec.worker` applies when `jobs` is hosted and `spec.sessions` applies when `sessions` is hosted.
+Sessions live on the **Agent page** of an Agent that hosts `sessions`: a **Sessions** tab lists the agent's sessions as collapsible sections, one per session. Each section header shows the session's name, status (phase), engine and the session actions (start/stop, restart, delete). Opening a section expands it and shows the tabs Terminal, Log, Files (the folder of the session), Config and Access; only one section is open at a time, and closing or switching a section disconnects its terminal. The **New Session** action in the agent header opens the inline create form. When creating an Agent or AgentTemplate, `spec.worker` applies when `jobs` is hosted and `spec.sessions` applies when `sessions` is hosted.
 
 ### Engine login on the Agent page
 

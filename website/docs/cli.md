@@ -75,8 +75,13 @@ kubeadp-cli agent quota-refresh worker-a -n agents
 kubeadp-cli agent suspend worker-a -n agents
 kubeadp-cli agent resume worker-a -n agents
 
-# Sessions and A2A
+# Sessions
 kubeadp-cli get sessions -n agents
+kubeadp-cli --agent worker-a -n agents session apply my-session --project my-project --repository app --base-branch main --model opencode/big-pickle
+kubeadp-cli session files my-session src -n agents
+kubeadp-cli session cat my-session src/main.go --lines 10:40 -n agents
+
+# A2A
 kubeadp-cli a2a directory -n agents
 kubeadp-cli a2a policies list -n agents
 ```
