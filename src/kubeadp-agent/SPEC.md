@@ -1315,7 +1315,7 @@ by default):
   client frame (close `1009`), 1 MiB/s client input rate limit, 64 KiB initial
   ring-buffer replay.
 - Server-to-client frames: binary PTY output (secret-redacted), text JSON
-  `{"type":"state","transport":"<pty_remote_control|opencode_attach|pty-interactive|stream-json>","status":"...","pid":...,"restart_count":...,"last_exit_reason":...,"uptime_secs":...}`,
+  `{"type":"state","transport":"<pty_remote_control|opencode_attach|pty-interactive|stream-json>","status":"...","pid":...,"restart_count":...,"last_exit_reason":...,"uptime_secs":...,"writer":...}` (`writer`: some client holds write access),
   and text JSON `{"type":"error","code":"...","message":"..."}`.
 - Client-to-server frames (in `rw` mode): binary stdin bytes and text JSON
   `{"type":"resize","cols":n,"rows":n}` (clamped to `1..=500`).

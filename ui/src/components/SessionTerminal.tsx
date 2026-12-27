@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { createXterm } from '../utils/terminal';
 import { getToken } from '../auth';
+import { formatSeconds } from '../utils/time';
 
 export interface SessionState {
   status: string;
@@ -10,6 +11,8 @@ export interface SessionState {
   restart_count?: number;
   last_exit_reason?: string;
   uptime_secs?: number;
+  /** Some client holds write access. */
+  writer?: boolean;
 }
 
 export interface SessionTerminalError {
@@ -26,8 +29,6 @@ interface SessionTerminalProps {
   exists?: boolean;
   /** Phase from the polled session object (Running/Stopped/Failed/Pending). */
   phase?: string;
-  /** True when another client already holds write control (status.controlled). */
-  controlled?: boolean;
   /** Switch to the Log tab from an error empty state. */
   onViewLog?: () => void;
   defaultMode?: 'ro' | 'rw';
@@ -41,7 +42,7 @@ export function sessionTerminalUrl(namespace: string, sessionName: string, mode:
   return `${protocol}//${location.host}/api/v1/namespaces/${namespace}/agentsessions/${sessionName}/terminal?mode=${mode}${token ? `&access_token=${encodeURIComponent(token)}` : ''}`;
 }
 
-function SessionTerminal({ namespace, sessionName, title, exists = true, phase, controlled = false, onViewLog, defaultMode = 'ro' }: SessionTerminalProps) {
+function SessionTerminal({ namespace, sessionName, title, exists = true, phase, onViewLog, defaultMode = 'ro' }: SessionTerminalProps) {
   const [mode, setMode] = useState<AttachMode>(defaultMode);
   const [connected, setConnected] = useState(false);
   const [state, setState] = useState<SessionState | null>(null);
@@ -57,7 +58,7 @@ function SessionTerminal({ namespace, sessionName, title, exists = true, phase, 
   const modeRef = useRef<AttachMode>(mode);
   const existsRef = useRef(exists);
   const phaseRef = useRef(phase);
-  const controlledRef = useRef(controlled);
+  const writerRef = useRef(false);
   const genRef = useRef(0);
   const attemptsRef = useRef(0);
   const dialKeyRef = useRef('');
@@ -67,7 +68,6 @@ function SessionTerminal({ namespace, sessionName, title, exists = true, phase, 
   modeRef.current = mode;
   existsRef.current = exists;
   phaseRef.current = phase;
-  controlledRef.current = controlled;
 
   const clearReconnectTimer = () => {
     if (reconnectTimerRef.current) {
@@ -93,7 +93,7 @@ function SessionTerminal({ namespace, sessionName, title, exists = true, phase, 
       return;
     }
     if (modeRef.current === 'rw') {
-      setBanner(controlledRef.current
+      setBanner(writerRef.current
         ? 'Another client has write access. The terminal is read-only.'
         : 'Write access could not be acquired. The terminal is read-only.');
       setAttachError(null);
@@ -155,12 +155,14 @@ function SessionTerminal({ namespace, sessionName, title, exists = true, phase, 
         try {
           const msg = JSON.parse(event.data);
           if (msg.type === 'state') {
+            if (modeRef.current === 'ro') writerRef.current = !!msg.writer;
             setState({
               status: msg.status ?? 'unknown',
               pid: msg.pid,
               restart_count: msg.restart_count,
               last_exit_reason: msg.last_exit_reason,
               uptime_secs: msg.uptime_secs,
+              writer: !!msg.writer,
             });
           } else if (msg.type === 'error') {
             if (msg.code === 'writer_busy') {
@@ -300,14 +302,14 @@ function SessionTerminal({ namespace, sessionName, title, exists = true, phase, 
 
   const showEmptyState = !connected && !reconnecting && !!attachError;
 
-  const statusLine = state
+  const statusLine = state && connected
     ? [
         state.status,
         state.status === 'restarting' && state.restart_count != null
           ? `restarting (${state.restart_count})`
           : null,
         state.pid != null ? `pid ${state.pid}` : null,
-        state.uptime_secs != null ? `uptime ${state.uptime_secs}s` : null,
+        state.uptime_secs != null ? `uptime ${formatSeconds(state.uptime_secs)}` : null,
         state.last_exit_reason ? `last exit: ${state.last_exit_reason}` : null,
       ].filter(Boolean).join(' · ')
     : null;
@@ -403,10 +405,10 @@ function SessionTerminal({ namespace, sessionName, title, exists = true, phase, 
               <button
                 onClick={() => setMode('rw')}
                 className="px-2 sm:px-2.5 py-1 text-[11px] font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800"
-                title={controlled ? 'Transfer write access from the other client' : 'Acquire write access to this session terminal'}
+                title={state?.writer ? 'Another client has write access' : 'Acquire write access to this session terminal'}
               >
                 <span className="md:hidden">RW</span>
-                <span className="hidden md:inline">{controlled ? 'Transfer Write Access' : 'Acquire Write Access'}</span>
+                <span className="hidden md:inline">Acquire Write Access</span>
               </button>
             ) : (
               <button

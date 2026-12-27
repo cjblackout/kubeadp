@@ -193,7 +193,7 @@ function JobsPage() {
     if (!deleteTarget) return;
     try {
       await api.deleteJob(deleteTarget.namespace, deleteTarget.name);
-      addToast(`Job ${deleteTarget.name} deleted`, 'success');
+      addToast(`Job "${deleteTarget.displayName || deleteTarget.name}" deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
     } catch (err) {
       addToast(`Failed to delete job: ${(err as Error).message}`, 'error');

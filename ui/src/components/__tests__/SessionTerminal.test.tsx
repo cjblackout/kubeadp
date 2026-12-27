@@ -116,7 +116,7 @@ describe('SessionTerminal', () => {
     act(() => {
       ws.onmessage?.({ data: JSON.stringify({ type: 'state', status: 'running', pid: 4242, uptime_secs: 120 }) });
     });
-    expect(screen.getByText(/running · pid 4242 · uptime 120s/)).toBeInTheDocument();
+    expect(screen.getByText(/running · pid 4242 · uptime 2m 0s/)).toBeInTheDocument();
 
     act(() => {
       ws.onmessage?.({ data: JSON.stringify({ type: 'state', status: 'restarting', restart_count: 2, last_exit_reason: 'exit status 1' }) });
@@ -152,11 +152,15 @@ describe('SessionTerminal', () => {
   });
 
   it('reverts to read-only with a banner when the rw handshake fails', () => {
-    render(<SessionTerminal namespace="default" sessionName="sess-1" controlled />);
+    render(<SessionTerminal namespace="default" sessionName="sess-1" />);
     const wsRo = MockWebSocket.instances[0];
     openSocket(wsRo);
+    act(() => {
+      wsRo.onmessage?.({ data: JSON.stringify({ type: 'state', status: 'running', uptime_secs: 163.3, writer: true }) });
+    });
+    expect(screen.getByText(/uptime 2m 43s/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTitle('Transfer write access from the other client'));
+    fireEvent.click(screen.getByTitle('Another client has write access'));
     const wsRw = MockWebSocket.instances[1];
     expect(wsRw.url).toContain('mode=rw');
 
@@ -173,7 +177,7 @@ describe('SessionTerminal', () => {
     expect(MockWebSocket.instances[2].url).toContain('mode=ro');
 
     // The next take over / release round trips read-only again.
-    fireEvent.click(screen.getByTitle('Transfer write access from the other client'));
+    fireEvent.click(screen.getByTitle('Another client has write access'));
     expect(MockWebSocket.instances.length).toBe(4);
     expect(MockWebSocket.instances[3].url).toContain('mode=rw');
     fireEvent.click(screen.getByTitle('Release write access'));

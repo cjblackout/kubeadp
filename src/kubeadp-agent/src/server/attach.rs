@@ -305,6 +305,8 @@ impl Drop for AttachGuard {
         self.control.attach_count.fetch_sub(1, Ordering::SeqCst);
         if self.mode == AttachMode::Rw {
             self.control.rw_attached.store(false, Ordering::SeqCst);
+            // The other viewers learn that write access is free.
+            self.control.state_notify.notify_waiters();
         }
         let duration_secs = self.started_at.elapsed().as_secs();
         tracing::info!(
@@ -333,6 +335,7 @@ fn state_frame_json(
     state: &Arc<Mutex<crate::orchestrate::state::SupervisorState>>,
     name: &str,
     transport: AttachTransport,
+    writer: bool,
 ) -> String {
     let st = state.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(sess) = st.sessions.get(name) {
@@ -344,6 +347,7 @@ fn state_frame_json(
             "restart_count": sess.restart_count,
             "last_exit_reason": sess.last_exit_reason,
             "uptime_secs": sess.uptime_secs,
+            "writer": writer,
         })
         .to_string()
     } else {
@@ -355,6 +359,7 @@ fn state_frame_json(
             "restart_count": 0,
             "last_exit_reason": null,
             "uptime_secs": 0.0,
+            "writer": writer,
         })
         .to_string()
     }
@@ -536,6 +541,9 @@ pub async fn attach_session(
         control: Arc::clone(&control),
         started_at: Instant::now(),
     };
+    if mode == AttachMode::Rw {
+        guard.control.state_notify.notify_waiters();
+    }
 
     ws.max_frame_size(ATTACH_MAX_CLIENT_FRAME_BYTES)
         .max_message_size(ATTACH_MAX_CLIENT_FRAME_BYTES)
@@ -594,7 +602,12 @@ async fn handle_ws(
     }
 
     // 2. Send initial state frame.
-    let initial_state = state_frame_json(&state.supervisor_state, &name, transport);
+    let initial_state = state_frame_json(
+        &state.supervisor_state,
+        &name,
+        transport,
+        guard.control.rw_attached.load(Ordering::SeqCst),
+    );
     if socket
         .send(Message::Text(initial_state.into()))
         .await
@@ -696,7 +709,7 @@ async fn handle_ws(
                 break;
             }
             _ = guard.control.state_notify.notified() => {
-                let st = state_frame_json(&state.supervisor_state, &name, transport);
+                let st = state_frame_json(&state.supervisor_state, &name, transport, guard.control.rw_attached.load(Ordering::SeqCst));
                 if socket.send(Message::Text(st.into())).await.is_err() {
                     break;
                 }
@@ -946,13 +959,14 @@ mod tests {
         let state = Arc::new(Mutex::new(crate::orchestrate::state::SupervisorState::new(
             0,
         )));
-        let frame_str = state_frame_json(&state, "missing", AttachTransport::PtyInteractive);
+        let frame_str = state_frame_json(&state, "missing", AttachTransport::PtyInteractive, true);
         let frame: serde_json::Value = serde_json::from_str(&frame_str).unwrap();
         assert_eq!(frame["type"], "state");
         assert_eq!(frame["transport"], "pty-interactive");
         assert_eq!(frame["status"], "unknown");
+        assert_eq!(frame["writer"], true);
 
-        let fallback_str = state_frame_json(&state, "missing", AttachTransport::StreamJson);
+        let fallback_str = state_frame_json(&state, "missing", AttachTransport::StreamJson, false);
         let fallback: serde_json::Value = serde_json::from_str(&fallback_str).unwrap();
         assert_eq!(fallback["transport"], "stream-json");
     }
