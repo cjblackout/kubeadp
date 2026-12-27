@@ -334,8 +334,9 @@ def run_log_tail(ctx, engine):
                     "actual=%r expected=200 resp=%r" % (tcode, tail2))
     full_lines = [l for l in (full or "").splitlines() if l.strip()]
     tail_lines = [l for l in (tail2 or "").splitlines() if l.strip()]
-    ctx.assert_true("log.tail.count", 0 < len(tail_lines) <= 2,
-                    "tail=%r" % tail_lines)
+    # The last lines of a terminal can be blank, so the count is of all lines.
+    ctx.assert_true("log.tail.count", 0 < len((tail2 or "").splitlines()) <= 2,
+                    "tail=%r" % tail2)
     ctx.assert_true("log.tail.lines.in.full",
                     all(l in full_lines for l in tail_lines),
                     "tail=%r full=%r" % (tail_lines, full_lines[:10]))

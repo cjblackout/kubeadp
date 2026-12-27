@@ -693,7 +693,8 @@ at start is imported into the state database once and renamed to
 `shutdown_grace_secs` 5.0;
 `default_session_engine` unset (the Agent's engine — always passed by the
 operator; sessions fail closed when it is absent, never a `claude` fallback); `antigravity_path` unset
-(`AGENT_ORCHESTRATE_ANTIGRAVITY_PATH`, the per-session `antigravity_binary`, then `PATH`);
+(`AGENT_ORCHESTRATE_ANTIGRAVITY_PATH`, `AGENT_RUN_ANTIGRAVITY_PATH`, the per-session `antigravity_binary`, then `PATH`);
+`claude_code_path` unset (`AGENT_RUN_CLAUDE_CODE_PATH`, the per-session `claude_code_binary`, then `PATH`);
 `default_sandbox` unset (true) — the `sandbox` setting for GENERATED sessions
 (the legacy default session and the `CLAUDE_WORKSPACES` workspace sessions,
 §4.8), overridden by the `CLAUDE_SANDBOX` environment variable. File-defined
@@ -2896,7 +2897,7 @@ section) and unknown keys are errors.
 | `KUBEADP_A2A_INBOX_TOKEN` | `a2a-hook`, `mcp-a2a` | per-run bearer token for the pod-local inbox API (§7.14); derived host-side, set by the launcher only |
 | `KUBEADP_A2A_INBOX_URL` | `a2a-hook`, `mcp-a2a` | pod-local inbox API base URL, default `http://127.0.0.1:8002` (§7.14); set by the launcher only |
 | `KUBEADP_A2A_ECHO` | `a2a-hook`, `mcp-a2a` | user-visible A2A echo (`1`/`0`, the resolved `a2a_echo`, §7.14.1); set by the launcher only |
-| `AGENT_ORCHESTRATE_ANTIGRAVITY_PATH` | orchestrator | antigravity binary for antigravity sessions |
+| `AGENT_ORCHESTRATE_ANTIGRAVITY_PATH` | orchestrator | antigravity binary for antigravity sessions; when unset, `AGENT_RUN_ANTIGRAVITY_PATH` applies to sessions too, as does `AGENT_RUN_CLAUDE_CODE_PATH` for Claude Code sessions |
 | `KUBEADP_INSTRUCTIONS_SESSIONS_DIR` | both roles | sessions base for the per-session / per-project instruction files (`<name>.md` / `<project>.md`), default `/etc/kubeadp-agent/instructions/sessions`; env-only, no config-file key (§4.10) |
 | `KUBEADP_ANTIGRAVITY_HOME` | worker/sandbox | override for antigravity home directory |
 | `KUBEADP_SANDBOX_HOME` | sandbox | override for default `shared_rw` home (default `/home/agent`, §6.4) |

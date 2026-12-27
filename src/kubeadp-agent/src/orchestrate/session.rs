@@ -4620,7 +4620,7 @@ exit 0\n"
         session.remote_name = None;
 
         let supervisor_config = SupervisorConfig::default();
-        session.use_supervisor_antigravity(&supervisor_config);
+        session.use_supervisor_binaries(&supervisor_config);
         let control = Arc::new(
             crate::orchestrate::session_control::SessionControl::with_source(
                 session.clone(),

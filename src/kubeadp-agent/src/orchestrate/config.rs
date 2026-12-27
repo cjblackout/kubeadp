@@ -546,11 +546,14 @@ pub struct SessionConfig {
 }
 
 impl SessionConfig {
-    /// Applies the supervisor-wide Antigravity binary, which overrides the one
-    /// of the session. Used for sessions of the file and for applied ones.
-    pub fn use_supervisor_antigravity(&mut self, supervisor: &SupervisorConfig) {
+    /// Applies the engine binaries of the supervisor, which override those of
+    /// the session. Used for sessions of the file and for applied ones.
+    pub fn use_supervisor_binaries(&mut self, supervisor: &SupervisorConfig) {
         if let Some(path) = &supervisor.antigravity_path {
             self.antigravity_binary = path.clone();
+        }
+        if let Some(path) = &supervisor.claude_code_path {
+            self.claude_code_binary = path.clone();
         }
     }
 
@@ -631,11 +634,17 @@ pub struct SupervisorConfig {
 
     /// The antigravity binary used for every antigravity session (E5 cross-use),
     /// falling back to each session's `antigravity_binary` then the `PATH` default
-    /// `"antigravity"`. Loaded from the config and the
-    /// `AGENT_ORCHESTRATE_ANTIGRAVITY_PATH` environment variable (mirrors the
-    /// worker-side `[worker] antigravity_path` / `AGENT_RUN_ANTIGRAVITY_PATH`).
+    /// `"antigravity"`. Loaded from the config and the environment variables
+    /// `AGENT_ORCHESTRATE_ANTIGRAVITY_PATH` and `AGENT_RUN_ANTIGRAVITY_PATH`
+    /// (the one that jobs use), in this order of precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub antigravity_path: Option<PathBuf>,
+
+    /// The Claude Code binary used for every Claude Code session, falling back
+    /// to the `claude_code_binary` of the session. Loaded from the config and
+    /// `AGENT_RUN_CLAUDE_CODE_PATH`, so sessions and jobs run the same program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_code_path: Option<PathBuf>,
 
     /// Default `sandbox` setting for generated sessions (the legacy default
     /// session and `CLAUDE_WORKSPACES` workspace sessions) when not overridden
@@ -651,6 +660,28 @@ pub struct SupervisorConfig {
     pub sessions: Vec<SessionConfig>,
 }
 
+impl SupervisorConfig {
+    /// Takes the engine binaries from the environment, which wins over the
+    /// config file. An empty variable counts as not set.
+    pub fn use_binaries_of_env(&mut self, var: impl Fn(&str) -> Option<std::ffi::OsString>) {
+        let path = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|n| var(n).filter(|p| !p.is_empty()))
+                .map(PathBuf::from)
+        };
+        if let Some(p) = path(&[
+            "AGENT_ORCHESTRATE_ANTIGRAVITY_PATH",
+            "AGENT_RUN_ANTIGRAVITY_PATH",
+        ]) {
+            self.antigravity_path = Some(p);
+        }
+        if let Some(p) = path(&["AGENT_RUN_CLAUDE_CODE_PATH"]) {
+            self.claude_code_path = Some(p);
+        }
+    }
+}
+
 impl Default for SupervisorConfig {
     fn default() -> Self {
         Self {
@@ -659,6 +690,7 @@ impl Default for SupervisorConfig {
             stale_heartbeat_secs: default_stale_heartbeat(),
             shutdown_grace_secs: default_shutdown_grace(),
             antigravity_path: None,
+            claude_code_path: None,
             default_sandbox: None,
             engine_terms: None,
             sessions: Vec::new(),
@@ -1192,17 +1224,47 @@ session_id = "id-b"
     // -----------------------------------------------------------------------
 
     #[test]
-    fn supervisor_antigravity_path_overrides_the_session() {
+    fn supervisor_binaries_override_those_of_the_session() {
         let mut session = make_session("a");
-        session.use_supervisor_antigravity(&SupervisorConfig::default());
+        session.use_supervisor_binaries(&SupervisorConfig::default());
         assert_eq!(session.antigravity_binary, PathBuf::from("antigravity"));
+        assert_eq!(session.claude_code_binary, PathBuf::from("claude"));
 
         let supervisor = SupervisorConfig {
             antigravity_path: Some(PathBuf::from("/opt/custom")),
+            claude_code_path: Some(PathBuf::from("/opt/claude")),
             ..Default::default()
         };
-        session.use_supervisor_antigravity(&supervisor);
+        session.use_supervisor_binaries(&supervisor);
         assert_eq!(session.antigravity_binary, PathBuf::from("/opt/custom"));
+        assert_eq!(session.claude_code_binary, PathBuf::from("/opt/claude"));
+    }
+
+    #[test]
+    fn supervisor_binaries_come_from_the_environment_of_the_jobs() {
+        let env = |pairs: &'static [(&str, &str)]| {
+            move |key: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| std::ffi::OsString::from(v))
+            }
+        };
+        let mut cfg = SupervisorConfig::default();
+        cfg.use_binaries_of_env(env(&[
+            ("AGENT_RUN_ANTIGRAVITY_PATH", "/opt/jobs"),
+            ("AGENT_RUN_CLAUDE_CODE_PATH", "/opt/claude"),
+        ]));
+        assert_eq!(cfg.antigravity_path, Some(PathBuf::from("/opt/jobs")));
+        assert_eq!(cfg.claude_code_path, Some(PathBuf::from("/opt/claude")));
+
+        cfg.use_binaries_of_env(env(&[
+            ("AGENT_ORCHESTRATE_ANTIGRAVITY_PATH", "/opt/sessions"),
+            ("AGENT_RUN_ANTIGRAVITY_PATH", "/opt/jobs"),
+            ("AGENT_RUN_CLAUDE_CODE_PATH", ""),
+        ]));
+        assert_eq!(cfg.antigravity_path, Some(PathBuf::from("/opt/sessions")));
+        assert_eq!(cfg.claude_code_path, Some(PathBuf::from("/opt/claude")));
     }
 
     fn make_session(name: &str) -> SessionConfig {

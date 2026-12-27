@@ -335,13 +335,7 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
         log_error("supervisor", "gave-up", &e, "configuration error");
         std::process::exit(1);
     }
-    // The antigravity binary for cross-engine sessions (E5): env wins over the
-    // config file's `antigravity_path`, mirroring `AGENT_RUN_ANTIGRAVITY_PATH` on the worker.
-    if let Some(p) =
-        std::env::var_os("AGENT_ORCHESTRATE_ANTIGRAVITY_PATH").filter(|p| !p.is_empty())
-    {
-        cfg.antigravity_path = Some(PathBuf::from(p));
-    }
+    cfg.use_binaries_of_env(|name| std::env::var_os(name));
     for s in &mut cfg.sessions {
         if let Err(e) = s.validate_durations() {
             log_error("supervisor", "gave-up", &e, "configuration error");
@@ -399,7 +393,7 @@ fn spawn_session_thread(
         .config_slot
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .use_supervisor_antigravity(config);
+        .use_supervisor_binaries(config);
     let cfg_clone = config.clone();
     let state_root_clone = state_root.to_path_buf();
     let state_clone = Arc::clone(state);
@@ -499,7 +493,7 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
         if let Some(ctrl) = self.controls.get(name) {
             if differs_only_in_remote_control(&ctrl.config, &session_cfg) {
                 let mut cfg = session_cfg;
-                cfg.use_supervisor_antigravity(&self.config);
+                cfg.use_supervisor_binaries(&self.config);
                 {
                     let mut slot = ctrl.config_slot.lock().unwrap_or_else(|e| e.into_inner());
                     slot.clone_from(&cfg);

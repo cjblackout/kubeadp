@@ -422,10 +422,9 @@ pub fn resolve_supervisor_config_with_env(
             let transcript = base.resolve_session_file(sess);
             sess.transcript_path = Some(transcript);
         }
-        // E5 cross-use: the supervisor-level antigravity path overrides every
-        // session's antigravity binary (the per-session value only matters when no
-        // supervisor-wide path is configured).
-        sess.use_supervisor_antigravity(&base);
+        // The engine binaries of the supervisor override those of a session,
+        // whose own values only matter when no supervisor-wide path is set.
+        sess.use_supervisor_binaries(&base);
     }
 
     base.sessions = merged;
