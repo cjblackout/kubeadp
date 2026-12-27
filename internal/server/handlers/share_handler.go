@@ -49,6 +49,7 @@ var (
 	errShareDeleted = errors.New("session has been deleted")
 	errSharePaused  = errors.New("session is paused")
 	errShareWaiting = errors.New("the agent is not running")
+	errShareAddress = errors.New("address not allowed")
 )
 
 // ShareHandler handles public share link routes (/s/{token}/...).
@@ -76,8 +77,9 @@ type shareContext struct {
 }
 
 // resolveShareToken validates a share token and returns the associated AgentSession
-// and its orchestrator Agent.
-func (h *ShareHandler) resolveShareToken(ctx context.Context, token string) (*shareContext, error) {
+// and its orchestrator Agent. The address of the caller is checked before
+// anything about the state of the session is answered.
+func (h *ShareHandler) resolveShareToken(ctx context.Context, r *http.Request, token string) (*shareContext, error) {
 	if token == "" {
 		return nil, errShareInvalid
 	}
@@ -124,6 +126,10 @@ func (h *ShareHandler) resolveShareToken(ctx context.Context, token string) (*sh
 			return nil, fmt.Errorf("share link for session %q has expired", sessionName)
 		}
 
+		if err := validateShareIP(r, session.Spec.Share.AllowedIPs); err != nil {
+			return nil, fmt.Errorf("%w: %w", errShareAddress, err)
+		}
+
 		if session.Spec.Suspended || session.Status.Paused || session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseStopped {
 			return nil, fmt.Errorf("%w: session %q is paused", errSharePaused, sessionName)
 		}
@@ -155,6 +161,8 @@ func (h *ShareHandler) resolveShareToken(ctx context.Context, token string) (*sh
 
 func shareErrorStatusAndMessage(err error) (int, string) {
 	switch {
+	case errors.Is(err, errShareAddress):
+		return http.StatusForbidden, "This address is not allowed to open the share link."
 	case errors.Is(err, errShareDeleted):
 		return http.StatusGone, "This session has been deleted."
 	case errors.Is(err, errSharePaused):
@@ -211,17 +219,11 @@ func getClientIP(r *http.Request) string {
 // GET /s/{token}/info
 func (h *ShareHandler) ServeShareInfo(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
-	sc, err := h.resolveShareToken(r.Context(), token)
+	sc, err := h.resolveShareToken(r.Context(), r, token)
 	if err != nil {
 		shareLog.Info("share info: denied", "error", err)
 		status, msg := shareErrorStatusAndMessage(err)
 		writeError(w, status, http.StatusText(status), msg)
-		return
-	}
-
-	if err := validateShareIP(r, sc.session.Spec.Share.AllowedIPs); err != nil {
-		shareLog.Info("share info: IP denied", "error", err, "session", sc.session.Name)
-		writeError(w, http.StatusForbidden, "Forbidden", err.Error())
 		return
 	}
 
@@ -259,13 +261,10 @@ func isAllowedReadOnlyControlFrame(msgType int, data []byte) bool {
 // no longer resolves, the client IP is no longer allowed, or a writable link
 // was narrowed to read-only.
 func (h *ShareHandler) shareRevalidate(ctx context.Context, r *http.Request, token string, openedReadOnly bool) (bool, string) {
-	sc, err := h.resolveShareToken(ctx, token)
+	sc, err := h.resolveShareToken(ctx, r, token)
 	if err != nil {
 		_, msg := shareErrorStatusAndMessage(err)
 		return false, msg
-	}
-	if err := validateShareIP(r, sc.session.Spec.Share.AllowedIPs); err != nil {
-		return false, err.Error()
 	}
 	if !openedReadOnly && sc.readOnly {
 		return false, "Share link was changed to read-only."
@@ -278,17 +277,11 @@ func (h *ShareHandler) shareRevalidate(ctx context.Context, r *http.Request, tok
 // GET /s/{token}/terminal
 func (h *ShareHandler) ServeShareTerminal(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
-	sc, err := h.resolveShareToken(r.Context(), token)
+	sc, err := h.resolveShareToken(r.Context(), r, token)
 	if err != nil {
 		shareLog.Info("share terminal: denied", "error", err)
 		status, msg := shareErrorStatusAndMessage(err)
 		http.Error(w, msg, status)
-		return
-	}
-
-	if err := validateShareIP(r, sc.session.Spec.Share.AllowedIPs); err != nil {
-		shareLog.Info("share terminal: IP denied", "error", err, "session", sc.session.Name)
-		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
 

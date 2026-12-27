@@ -215,7 +215,7 @@ func TestResolveShareToken(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(tt.objects...).Build()
 			h := NewShareHandler(c, nil, nil)
-			sc, err := h.resolveShareToken(context.Background(), tt.token)
+			sc, err := h.resolveShareToken(context.Background(), httptest.NewRequest(http.MethodGet, "/", nil), tt.token)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("expected error, got nil")
