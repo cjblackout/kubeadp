@@ -105,7 +105,7 @@ EOF
     POL="/tmp/session-policy-$5.json"
     is() { [ "$2" = "$3" ] || echo "WRONG:$1: $2, expected $3"; }
     [ -s "$POL" ] || echo "MISSING:$POL"
-    # inside the sandbox of session A
+    # inside the sandbox of session A; its notices on stderr come before the output
     in_a() { /usr/local/bin/kubeadp-agent sandbox-exec --policy "$POL" -- sh -c "cd $A && $1" 2>&1; }
     is "branch of session A" "$(git -C "$A" branch --show-current)" "session/$2"
     is "branch of session B" "$(git -C "$B" branch --show-current)" "session/$3"
@@ -113,7 +113,7 @@ EOF
     is "start of session A" "$(git -C "$A" rev-parse HEAD)" "$(git -C "$C" rev-parse HEAD)"
     is "start of session B" "$(git -C "$B" rev-parse HEAD)" "$(git -C "$A" rev-parse origin/test)"
     is "old path" "$(git -C /workspace/projects/hello rev-parse HEAD)" "$(git -C "$C" rev-parse HEAD)"
-    is "git in the sandbox" "$(in_a "git config user.name t && git config user.email t@localhost && git checkout -q master && echo own > own.txt && git add own.txt && git commit -qm own && git branch -m mine && git worktree add -q sub origin/test && git status --porcelain --untracked-files=no && echo done")" done
+    is "git in the sandbox" "$(in_a "git config user.name t && git config user.email t@localhost && git checkout -q master && echo own > own.txt && git add own.txt && git commit -qm own && git branch -m mine && git worktree add -q sub origin/test && git status --porcelain --untracked-files=no && echo done" | tail -n 1)" done
     git -C "$B" checkout -q master || echo "WRONG:session B cannot have master too"
     [ -e "$B/own.txt" ] && echo "LEAK:a commit of session A is in session B"
     own="$(git -C "$A" rev-parse mine)"
