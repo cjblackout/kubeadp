@@ -57,8 +57,10 @@ Any terminal job can transition back to `running` via `kubeadp-cli job retry`, w
 
 ## Worktree and Branch Model
 
-- **Location**: Worktrees reside at `<workspace_root>/.agent-jobs/<project>/<job_id>`. This keeps job directories completely outside the base project checkout (`<workspace_root>/<project>`).
-- **Branch naming**: Each job operates on a dedicated branch named `agent-run/<job_id>`, branched from the specified `--ref` (defaulting to the project's base branch or `main`).
+- **Location**: Worktrees reside at `<workspace_root>/<project>/jobs/<job_id>`, outside the checkout in `<workspace_root>/<project>/contexts/<context>`.
+- **Branch naming**: Each job works on its own branch `job/<job_id>`, created from the specified `--ref` (default: the branch the repository is synced from).
+- **Storage**: The commits of the jobs of a repository lie in `<workspace_root>/.agent-repos/<project>/<context>.git`, which borrows the history from the repository of repo-sync. See `SPEC.md` 4.8.2 and 4.8.3.
+- **Jobs of 2026.12.1** keep `<workspace_root>/.agent-jobs/<repository>/<job_id>` and the branch `agent-run/<job_id>`.
 - **External worktrees**: When launched with `--from-worktree <PATH>`, `kubeadp-cli job start` skips worktree creation. External worktrees and branches are never deleted during cleanup.
 - **Lifetime**: Created at `start`; preserved across `retry` and `review`; removed on `clean` or `gc`.
 
@@ -135,6 +137,6 @@ An engine failure prior to executing any steps (such as invalid CLI options or m
 
 1. **Client resolution**: `kubeadp-cli job start` resolves local `@prompt` or `--from-patch` paths into payload strings and POSTs to `/api/v1/jobs`.
 2. **Server admission**: Validates project existence, ensures prompt length <= 100,000 bytes (`PROMPT_ARGV_MAX_BYTES`), and checks active jobs against `max_parallel`.
-3. **Worktree preparation**: Creates Git branch `agent-run/<job_id>` and worktree at `<workspace_root>/.agent-jobs/<project>/<job_id>`. Applies patch if present.
+3. **Worktree preparation**: Creates Git branch `job/<job_id>` and worktree at `<workspace_root>/<project>/jobs/<job_id>`. Applies patch if present.
 4. **Memory recall**: If enabled, invokes Hindsight recall and injects context into the prompt.
 5. **Process execution**: Launches the engine in detached process group, saves metadata row to SQLite, starts monitoring thread, and returns `CommandOutput`.

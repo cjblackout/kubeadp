@@ -68,6 +68,7 @@ func TestAgentSessionReconcileRecordsSessionStopError(t *testing.T) {
 			AgentRef:  kubeadpv1alpha1.LocalAgentReference{Name: "orch-1"},
 			Suspended: true,
 		},
+		Status: kubeadpv1alpha1.AgentSessionStatus{WorkDir: "/workspace/sessions/orch-1"},
 	}
 
 	c := fake.NewClientBuilder().

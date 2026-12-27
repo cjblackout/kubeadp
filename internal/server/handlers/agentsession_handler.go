@@ -202,7 +202,7 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
 	}
-	if !resolveRequestedProject(ctx, k8sClient, w, &agent, namespace, spec.Project, "") {
+	if !resolveSessionProject(ctx, k8sClient, w, &agent, namespace, spec, false) {
 		return
 	}
 	if !requireModel(w, spec.Model) {
@@ -297,6 +297,18 @@ func buildSessionSpec(req *types.CreateAgentSessionRequest) (*kubeadpv1alpha1.Ag
 		}
 		spec.Project = req.Project
 	}
+	if req.Repository != "" {
+		if spec.Repository != "" && spec.Repository != req.Repository {
+			return nil, conflict("repository", "repository")
+		}
+		spec.Repository = req.Repository
+	}
+	if req.BaseBranch != "" {
+		if spec.BaseBranch != "" && spec.BaseBranch != req.BaseBranch {
+			return nil, conflict("baseBranch", "baseBranch")
+		}
+		spec.BaseBranch = req.BaseBranch
+	}
 	if req.Model != "" {
 		if spec.Model != "" && spec.Model != req.Model {
 			return nil, conflict("model", "model")
@@ -353,6 +365,16 @@ func buildSessionSpec(req *types.CreateAgentSessionRequest) (*kubeadpv1alpha1.Ag
 		spec.Access = normalizeAccessSpec(spec.Access)
 	}
 	return spec, nil
+}
+
+// resolveSessionProject validates the Project and the repository of a session.
+// A session that has its folder, or clones an address of its own (spec.repo),
+// needs no repository of the Project.
+func resolveSessionProject(ctx context.Context, c client.Client, w http.ResponseWriter, agent *kubeadpv1alpha1.Agent, namespace string, spec *kubeadpv1alpha1.AgentSessionSpec, placed bool) bool {
+	if placed || spec.Repo != nil {
+		return resolveAttachedProject(w, agent, spec.Project)
+	}
+	return resolveRequestedProject(ctx, c, w, agent, namespace, spec.Project, spec.Repository)
 }
 
 // accessSpecsEqual reports whether two access specs are equal after
@@ -608,7 +630,7 @@ func validateAgentSessionProject(w http.ResponseWriter, r *http.Request, c clien
 		writeK8sError(w, "Failed to get agent", err)
 		return false
 	}
-	return resolveRequestedProject(r.Context(), c, w, &agent, session.Namespace, session.Spec.Project, "")
+	return resolveSessionProject(r.Context(), c, w, &agent, session.Namespace, &session.Spec, session.Status.WorkDir != "")
 }
 
 func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.AgentSessionResponse {
@@ -642,6 +664,11 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 	}
 	return types.AgentSessionResponse{
 		Name:              s.Name,
+		ID:                s.Status.ID,
+		Repository:        s.Status.Repository,
+		Branch:            s.Status.Branch,
+		BaseBranch:        s.Status.BaseBranch,
+		WorkDir:           s.Status.WorkDir,
 		DisplayName:       displayName,
 		Namespace:         s.Namespace,
 		AgentName:         s.Spec.AgentRef.Name,
@@ -693,6 +720,8 @@ func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSp
 	resp := &types.AgentSessionSpecResponse{
 		AgentRef:           spec.AgentRef.Name,
 		Project:            spec.Project,
+		Repository:         spec.Repository,
+		BaseBranch:         spec.BaseBranch,
 		Model:              spec.Model,
 		SessionID:          spec.SessionID,
 		RemoteName:         spec.RemoteName,

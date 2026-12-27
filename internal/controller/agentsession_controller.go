@@ -104,12 +104,6 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		}
 	}
 
-	// The session id is derived purely from the spec (spec.sessionId or the
-	// UUIDv5 of the name): set it on EVERY status write, including the early
-	// pending branches below, so a client that reads the CRD right after
-	// create always sees the deterministic id.
-	session.Status.SessionID = SessionID(&session)
-
 	pending := func(cond string, status metav1.ConditionStatus, reason, msg string, requeue time.Duration) (ctrl.Result, error) {
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: cond, Status: status, Reason: reason, Message: msg, ObservedGeneration: session.Generation})
 		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
@@ -202,7 +196,29 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	} else {
 		session.Status.HindsightBank = hindsightResolved.Bank
 	}
-	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, session.Name), SessionConfigHashWithHindsight(&agent, &session, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
+	if !sessionPlaced(&session) && session.Spec.Repo == nil && !AgentHasFeature(&agent, sessionRepositoryFeature) {
+		return pending(SessionConditionSupervised, metav1.ConditionFalse, "AgentStarting",
+			"The agent has not reported yet that it can create the repository of a session; the session starts once its pod is ready", 10*time.Second)
+	}
+	placed, err := placeSession(ctx, r.Client, &agent, &session, workspaceDir)
+	if err != nil {
+		if reason := projectErrorReason(err); reason != "" {
+			return pending(SessionConditionConfigValid, metav1.ConditionFalse, reason, sessionPlaceMessage(err), 0)
+		}
+		return ctrl.Result{}, err
+	}
+	session.Status.SessionID = SessionID(&session)
+	if placed {
+		// Stored before the daemon hears of the session: a second id would give
+		// the session a second folder.
+		if err := r.writeStatus(ctx, &session); err != nil {
+			if isHarmlessWriteError(err) {
+				return ctrl.Result{Requeue: true}, nil
+			}
+			return ctrl.Result{}, err
+		}
+	}
+	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, &session), SessionConfigHashWithHindsight(&agent, &session, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
 
 	workerClient, err := buildWorkerClientForAgent(ctx, r.Client, &agent)
 	if err != nil {

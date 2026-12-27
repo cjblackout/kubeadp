@@ -83,7 +83,7 @@ describe('SessionDrawer', () => {
     });
     expect(screen.getAllByText(/already exists on this agent/i).length).toBeGreaterThan(0);
 
-    expect(document.getElementById('section-repository')).toHaveTextContent('Repository');
+    expect(document.getElementById('section-repository')).toBeNull();
   });
 
   it('shows the effective settings table in the config view', async () => {

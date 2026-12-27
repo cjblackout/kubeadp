@@ -17,7 +17,7 @@ This document covers operational health diagnostics, retention policies, state r
 ## Retention and Cleanup Policies
 
 - **Explicit removal (`kubeadp-cli job clean <id>`)**:
-  - Deletes `<workspace_root>/.agent-jobs/<project>/<id>`, drops branch `agent-run/<id>`, and deletes the SQLite row.
+  - Deletes `<workspace_root>/<project>/jobs/<id>`, drops branch `job/<id>`, and deletes the SQLite row.
   - Refusal: Refuses deletion if the job is `Running` or contains uncommitted modifications/untracked files, unless `--force` is supplied.
   - Kept-worktree rule: If `git worktree remove` fails and non-git files remain, the directory is preserved, a warning is emitted with manual `rm -rf` instructions, and the database record remains intact.
   - Log retention: Retains `<id>.log` unless `--purge-log` is specified.
@@ -27,6 +27,13 @@ This document covers operational health diagnostics, retention policies, state r
   - Preserves logs of non-`Done` jobs unless `--purge-logs` is explicitly passed.
   - Supports `--dry-run` to preview deletions and `--max-jobs <N>` to cap total retained historical jobs (minimum retention floor of 24 hours).
 
+## Folders That Must Not Be Edited
+
+- `/workspace/.roots` is the source of the history of every job and session. Deleting it, or running `git gc --prune=now` in it, breaks their repositories. repo-sync repairs a damaged one in place.
+- `/workspace/.agent-repos` holds the commits of the jobs.
+
+A session whose repository is borrowed from a lost source works again after repo-sync has fetched it; own commits are not affected.
+
 ## Recovery Procedures
 
 - **Server restart during active jobs**:
@@ -34,9 +41,9 @@ This document covers operational health diagnostics, retention policies, state r
 - **Orphaned worktrees and branches**:
   If a job row was removed without worktree cleanup, prune Git bookkeeping:
   ```bash
-  git -C /workspace/<project> worktree prune
-  rm -rf /workspace/.agent-jobs/<project>/<job_id>
-  git -C /workspace/<project> branch -D agent-run/<job_id>
+  rm -rf /workspace/<project>/jobs/<job_id>
+  git -C /workspace/.agent-repos/<project>/<context>.git worktree prune
+  git -C /workspace/.agent-repos/<project>/<context>.git branch -D job/<job_id>
   ```
 - **Hung or self-terminated jobs**:
   1. Terminate unresponsive execution: `kubeadp-cli job kill <job_id>`. Sends SIGTERM, followed by SIGKILL if the process fails to exit within 5 seconds.

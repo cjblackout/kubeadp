@@ -112,15 +112,20 @@ func TestProjectErrorReason(t *testing.T) {
 }
 
 func TestProjectOfWorkerRepo(t *testing.T) {
-	agent := testProjectAgent("web", "data")
+	agent := testProjectAgent("web", "data", "notes")
 	c := fake.NewClientBuilder().WithScheme(kubeadpTestScheme(t)).WithObjects(
-		agent, testProject("web", "api"), testProject("data", "warehouse"),
+		agent, testProject("web", "api"), testProject("data", "warehouse"), testProject("notes"),
 	).Build()
 
 	for repo, want := range map[string][2]string{
 		"api":       {"web", "api"},
 		"warehouse": {"data", "warehouse"},
 		"own":       {"web", ""},
+		// A key names the Project itself.
+		"web/api":      {"web", "api"},
+		"data/api":     {"data", "api"},
+		"notes/notes":  {"notes", ""},
+		"foreign/repo": {"web", ""},
 	} {
 		project, repository, err := projectOfWorkerRepo(context.Background(), c, agent, repo)
 		if err != nil || project != want[0] || repository != want[1] {
@@ -131,52 +136,6 @@ func TestProjectOfWorkerRepo(t *testing.T) {
 	// An Agent stored before spec.projects was required has no Project to give.
 	if project, _, err := projectOfWorkerRepo(context.Background(), c, testProjectAgent(), "api"); err != nil || project != "" {
 		t.Fatalf("agent without projects: got %q, %v", project, err)
-	}
-}
-
-func TestWorkspaceInitScript(t *testing.T) {
-	s := workspaceInitScript("/workspace", "exec /tools/kubeadp-agent worker", []string{"data"})
-	for _, want := range []string{
-		"mkdir -p '/workspace/projects'",
-		"git -C '/workspace/projects/data' init -q -b main",
-		"commit -q --allow-empty",
-		"exec /tools/kubeadp-agent worker",
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("init script lacks %q:\n%s", want, s)
-		}
-	}
-	// The legacy compatibility symlink is still handled.
-	for _, want := range []string{
-		"mv '/workspace/workspace' '/workspace/projects/workspace'",
-		"ln -sfn '/workspace/projects/workspace' '/workspace/workspace'",
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("init script lacks legacy handling %q:\n%s", want, s)
-		}
-	}
-	if !strings.HasSuffix(s, "exec /tools/kubeadp-agent worker") {
-		t.Errorf("the worker command must come last: %s", s)
-	}
-}
-
-// A pre-existing default repository at the legacy direct path must be moved
-// into the projects directory (data preserved) and the legacy path left as a
-// compatibility symlink.
-func TestWorkspaceInitScriptMovesTheLegacyDefaultRepository(t *testing.T) {
-	s := workspaceInitScript("/workspace", "worker", nil)
-	// move only when the legacy repo exists and the projects one does not
-	if !strings.Contains(s, "if [ -d '/workspace/workspace'/.git ] && [ ! -d '/workspace/projects/workspace' ]; then mv '/workspace/workspace' '/workspace/projects/workspace'; fi") {
-		t.Errorf("the legacy default repository must be moved, got:\n%s", s)
-	}
-	// the symlink is only created when the legacy path is absent AND the
-	// target exists (no dangling symlink on a brand new pod)
-	if !strings.Contains(s, "if [ ! -L '/workspace/workspace' ] && [ ! -d '/workspace/workspace' ] && [ -d '/workspace/projects/workspace' ]; then ln -sfn '/workspace/projects/workspace' '/workspace/workspace'; fi") {
-		t.Errorf("the compatibility symlink guard is wrong:\n%s", s)
-	}
-	// no empty project was requested, so none is created
-	if strings.Contains(s, "projects/data'/.git") {
-		t.Errorf("no empty repository should be created without an empty project:\n%s", s)
 	}
 }
 

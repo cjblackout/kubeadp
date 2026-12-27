@@ -6,6 +6,8 @@ This guide covers upgrading kubeadp from `2026.12.1` to `2026.12.2`.
 - Contexts, skills and MCP servers of Agents and templates, and `worker.sandbox` allow-lists, are dropped by the API server when the object is next written. Copy them to the Project first. See [Settings Moved to Projects, Sessions and Jobs](#breaking-change-settings-moved-to-projects-sessions-and-jobs).
 :::
 
+2026.12.1 is the oldest version an upgrade starts from. Upgrade an older installation to 2026.12.1 first.
+
 ## Breaking Change: The Model Is Mandatory
 
 Every new Job, CronJob template and AgentSession names its model in `spec.model`; a create without one is refused (REST: HTTP 400, code `model_required`). Stored objects keep working until their spec is changed.
@@ -89,6 +91,31 @@ spec:
 ```
 
 Whoever writes `spec.credentials` needs the right to `get` the named Secret.
+
+## Breaking Change: Folders of the Workspace
+
+Repositories, jobs and sessions now lie in the folder of their Project. Details: [Folders of a Project](../features/projects.md#folders-of-a-project).
+
+| 2026.12.1 | 2026.12.2 |
+| --- | --- |
+| `/workspace/projects/<repository>` | `/workspace/<project>/contexts/<repository>`; the old path is a link |
+| `/workspace/<repository>` (link) | no longer exists; `/workspace/<name>` is the folder of the Project of that name |
+| `/workspace/.agent-jobs/<repository>/<id>`, branch `agent-run/<id>` | `/workspace/<project>/jobs/<id>`, branch `job/<id>` |
+| `/workspace/sessions/<name>` | `/workspace/<project>/sessions/<id>`, branch `session/<id>` |
+| job id: 8 characters | 12 characters |
+
+**Before the upgrade**
+
+- Search instruction files, prompts and scripts for `/workspace/<repository>` and replace it with `/workspace/<project>/contexts/<repository>`.
+- Rename Projects called `projects` or `sessions`; the names are reserved.
+
+**What stays as it is**
+
+- Existing jobs keep their folder, their branch `agent-run/<id>` and their id, also for a retry.
+- Existing sessions keep their folder `/workspace/sessions/<name>`, their files, uncommitted changes and conversation. They only get an id.
+- When two Projects have a repository of the same name, `/workspace/projects/<name>` is not linked.
+
+**Sessions with `spec.repo`** keep working, as an own clone outside the Project. To use the repository of the Project: push the work of the session, delete the AgentSession and create it again without `spec.repo`; `spec.repository` is needed when the Project has several. The credential of `spec.repo` was only used for the first clone, so nothing changes for a push.
 
 ## Every Run Has Its Own Home
 

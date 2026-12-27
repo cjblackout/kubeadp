@@ -120,7 +120,14 @@ function SessionConfigView({ session, spec, configHash, conditions, hindsightBan
           <SpecRow label="Project" value={session.project} />
           <SpecRow label="Model" value={session.rawSpec?.model} />
           <SpecRow label="Uptime" value={session.uptimeSecs != null ? formatSeconds(session.uptimeSecs) : undefined} />
-          <SpecRow label="Repository" value={spec?.repoURL ? `${spec.repoURL}${spec.repoRef ? ` @ ${spec.repoRef}` : ''}` : undefined} />
+          <SpecRow label="ID" value={session.id} />
+          <SpecRow
+            label="Context"
+            value={session.repository ?? (spec?.repoURL ? `${spec.repoURL}${spec.repoRef ? ` @ ${spec.repoRef}` : ''}` : undefined)}
+          />
+          <SpecRow label="Branch" value={session.branch} />
+          <SpecRow label="Base Branch" value={session.baseBranch} />
+          <SpecRow label="Folder" value={session.workDir} />
           <SpecRow label="Command-Line Arguments" value={claudeArgs || undefined} />
           <SpecRow label="Instructions" value={spec?.instructionsName ? `${spec.instructionsName}${spec.instructionsKey ? `:${spec.instructionsKey}` : ''}` : undefined} />
           <SpecRow label="Sandbox" value={spec?.sandbox !== undefined ? (spec.sandbox ? 'enabled' : 'disabled') : undefined} />
@@ -569,7 +576,7 @@ export default function SessionDrawer({
           <>
             Are you sure you want to delete session{' '}
             <DisplayName name={deleteTarget?.name ?? ''} displayName={deleteTarget?.displayName} />
-            ? This action cannot be undone.
+            ? The folder of the session is deleted; commits that were not pushed are lost.
           </>
         }
         confirmLabel="Delete"

@@ -32,7 +32,7 @@ Parameters are resolved in descending order of precedence:
 | `KUBEADP_SANDBOX_ENV_ALLOW` | List/String | None | Sandbox | Extra env globs appended to `env_allow` (cannot override hard-deny). |
 | `KUBEADP_SANDBOX_HOME` | Path | `/home/agent` | Sandbox | Default `shared_rw` home directory in sandbox policies. |
 | `AGENT_RUN_WORKSPACE_ROOT` | Path | `/workspace` | Server/Core | Directory containing repository project checkouts. |
-| `AGENT_RUN_JOBS_DIR_NAME` | String | `.agent-jobs` | Server/Core | Directory name inside workspace containing job worktrees. |
+| `AGENT_RUN_JOBS_DIR_NAME` | String | `.agent-jobs` | Server/Core | Directory name inside the workspace with the job worktrees of 2026.12.1. |
 | `AGENT_RUN_STATE_ROOT` | Path | `~/.agent-run` | Server/Core | Directory holding `state.sqlite`, `logs/`, and `patches/`. |
 | `AGENT_RUN_ANTIGRAVITY_PATH` | Path | `/usr/local/libexec/agy` | Server/Core | Path to the `agy` executable binary. |
 | `AGENT_RUN_CLAUDE_PATH` | Path | `/usr/local/bin/claude` | Server/Core | Path to the `claude` executable binary. |

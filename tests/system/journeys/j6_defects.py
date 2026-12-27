@@ -224,11 +224,11 @@ def run_default_workspace_not_listed(ctx, engine):
     code, entries = ctx.env.rest.get_json(_agent_worker_path(ctx, PROJ_AGENT, "projects"))
     ctx.assert_eq("projects.code", code, 200)
     names = [e.get("name") for e in entries or []]
-    ctx.assert_eq("projects.listing.own", names, [DEFAULT_PROJECT])
+    ctx.assert_eq("projects.listing.own", names, ["%s/%s" % (DEFAULT_PROJECT, DEFAULT_PROJECT)])
     # A Project without repositories gets a repository of its own name.
     pfs = ctx.env.pod_fs(job)
     ctx.assert_true("podfs.default.repo.git",
-                    pfs.exists("projects/%s/.git/HEAD" % DEFAULT_PROJECT),
+                    pfs.exists("%s/contexts/%s/.git/HEAD" % (DEFAULT_PROJECT, DEFAULT_PROJECT)),
                     "ls: %r" % pfs.list_dir("."))
 
 
@@ -494,7 +494,7 @@ def run_job_without_project_succeeds(ctx, engine):
     pfs = ctx.env.pod_fs(job)
     ctx.assert_true("noproj.work.exists", pfs.exists(PLAN_MD), "ls: %r" % pfs.list_dir("."))
     ctx.assert_true("noproj.default.repo.git",
-                    pfs.exists("projects/%s/.git/HEAD" % DEFAULT_PROJECT),
+                    pfs.exists("%s/contexts/%s/.git/HEAD" % (DEFAULT_PROJECT, DEFAULT_PROJECT)),
                     "ls: %r" % pfs.list_dir("."))
 
 

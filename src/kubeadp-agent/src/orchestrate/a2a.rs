@@ -917,6 +917,7 @@ mod tests {
                 backoff_window_secs: 60.0,
                 resume_fail_quarantine_after: 3,
                 resume_fail_uptime_secs: 60.0,
+                repository: None,
             },
         )));
 
@@ -1548,6 +1549,7 @@ mod tests {
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
         let control = Arc::new(crate::orchestrate::session_control::SessionControl::new(
             sess_cfg,
@@ -1830,6 +1832,7 @@ mod tests {
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
         let control = Arc::new(SessionControl::new(sess_cfg));
         control.pty_input.lock().unwrap().put(3);
@@ -2014,6 +2017,7 @@ mod tests {
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
         let control = Arc::new(SessionControl::new(sess_cfg));
         control.pty_input.lock().unwrap().put(3);

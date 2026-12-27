@@ -137,7 +137,7 @@ const k8s = {
     if (env.selfProof) return 'STUB FILE CONTENT\n';
     const root = worktreeRoot.replace(/\/$/, '');
     const rel = relPath.replace(/^\//, '');
-    const cmd = `cat ${root}/.agent-jobs/*/${jobId}/${rel}`;
+    const cmd = `cat ${root}/*/jobs/${jobId}/${rel}`;
     return runKubectl(['-n', ns, 'exec', podName, '-c', 'kubeadp-agent', '--', 'sh', '-c', cmd]);
   },
 
@@ -145,7 +145,7 @@ const k8s = {
     if (env.selfProof) return false;
     const root = worktreeRoot.replace(/\/$/, '');
     const rel = relPath.replace(/^\//, '');
-    const cmd = `test -f ${root}/.agent-jobs/*/${jobId}/${rel} && echo yes || echo no`;
+    const cmd = `test -f ${root}/*/jobs/${jobId}/${rel} && echo yes || echo no`;
     return runKubectl(['-n', ns, 'exec', podName, '-c', 'kubeadp-agent', '--', 'sh', '-c', cmd]).trim() === 'yes';
   },
 
@@ -154,7 +154,7 @@ const k8s = {
     const root = worktreeRoot.replace(/\/$/, '');
     const rel = relPath.replace(/^\//, '');
     const b64 = Buffer.from(content, 'utf8').toString('base64');
-    const cmd = `f=$(echo ${root}/.agent-jobs/*/${jobId})/${rel}; mkdir -p "$(dirname "$f")" && printf '%s' '${b64}' | base64 -d > "$f"`;
+    const cmd = `f=$(echo ${root}/*/jobs/${jobId})/${rel}; mkdir -p "$(dirname "$f")" && printf '%s' '${b64}' | base64 -d > "$f"`;
     runKubectl(['-n', ns, 'exec', podName, '-c', 'kubeadp-agent', '--', 'sh', '-c', cmd]);
   },
 };

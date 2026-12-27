@@ -459,8 +459,12 @@ fn prepare_worktree(
         Some(FromWorktreeSource::BranchFromJob { .. }) => "HEAD".to_string(),
         _ => worktree.base_ref.clone(),
     };
-    let git_repo =
-        crate::core::repos::ensure_private_repo(config, project, project_dir, &base_for_repo)?;
+    let (git_repo, base) =
+        crate::core::repos::ensure_repo_and_base(config, project, project_dir, &base_for_repo)?;
+    let base = match from_worktree_source {
+        Some(FromWorktreeSource::BranchFromJob { .. }) => worktree.base_ref.clone(),
+        _ => base,
+    };
     // The worktree branch is created from this ref; the resolved, concrete
     // commit SHA (not the literal ref name -- "HEAD" or a bare branch name
     // would compare against the worktree's own HEAD forever) is what the row
@@ -469,7 +473,7 @@ fn prepare_worktree(
         &git_repo,
         &worktree.worktree_path,
         &worktree.branch_name,
-        &worktree.base_ref,
+        &base,
     )?;
     // A fork carries over the source job's uncommitted and untracked changes
     // to the fresh worktree.

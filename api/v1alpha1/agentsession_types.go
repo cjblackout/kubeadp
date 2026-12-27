@@ -111,13 +111,28 @@ type AgentSessionSpec struct {
 	// +kubebuilder:validation:MaxLength=256
 	Model string `json:"model,omitempty"`
 
-	// Repo is cloned (a real clone, not a repo-sync link) to /workspace/sessions/<name>
-	// by an init step of the orchestrator pod and used as the session workdir.
+	// Repository names the repository of the Project the session works on. The
+	// session gets its own copy, on its own branch. When empty, the Project must
+	// have exactly one repository, otherwise the session stays Pending with
+	// reason RepositoryRequired.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	Repository string `json:"repository,omitempty"`
+
+	// BaseBranch is the branch the session starts from. Default: baseBranch of the
+	// repository in the Project. It is read once, when the session is created.
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	BaseBranch string `json:"baseBranch,omitempty"`
+
+	// Repo is the repository setting of 2026.12.1: a clone of this address at
+	// /workspace/sessions/<name>, independent of the Project. Use repository
+	// for new sessions.
 	// +optional
 	Repo *SessionRepo `json:"repo,omitempty"`
 
-	// SessionID is the session UUID (transcript continuity). Defaults to a
-	// deterministic UUIDv5 of the session name.
+	// SessionID is the id of the conversation in the engine, to continue an
+	// existing one. Default: derived from status.id.
 	// +optional
 	// +kubebuilder:validation:Pattern=`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`
 	SessionID string `json:"sessionId,omitempty"`
@@ -302,7 +317,23 @@ type AgentSessionStatus struct {
 	// +optional
 	Source string `json:"source,omitempty"`
 
-	// SessionID is the resolved session UUID.
+	// ID is the id of the session. It names the folder and the branch.
+	// +optional
+	ID string `json:"id,omitempty"`
+
+	// Repository is the repository of the Project the session has a copy of.
+	// +optional
+	Repository string `json:"repository,omitempty"`
+
+	// Branch is the branch the session started on.
+	// +optional
+	Branch string `json:"branch,omitempty"`
+
+	// BaseBranch is the branch the session was created from.
+	// +optional
+	BaseBranch string `json:"baseBranch,omitempty"`
+
+	// SessionID is the id of the conversation in the engine.
 	// +optional
 	SessionID string `json:"sessionId,omitempty"`
 

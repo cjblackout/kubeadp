@@ -1433,7 +1433,13 @@ fn run_session_iteration(
         }
     };
 
-    if let Err(e) = ensure_session_workdir(&session.workdir) {
+    let prepared = match &session.repository {
+        None => Ok(()),
+        Some(_) => crate::core::config::Config::load()
+            .and_then(|cfg| crate::orchestrate::session_repo::prepare(&cfg, session))
+            .map_err(|e| format!("{e:#}")),
+    };
+    if let Err(e) = prepared.and_then(|()| ensure_session_workdir(&session.workdir)) {
         log_error(&session.name, "retry", &e, "the session cannot start");
         handle_spawn_error(
             &ctx,
@@ -1783,6 +1789,12 @@ fn run_session_iteration(
                     None => vec![agent_home.clone()],
                 })
                 .with_extra_ro_paths(&cfg.sandbox_ro_paths)
+                .with_extra_ro_paths(&match &session.repository {
+                    Some(r) => crate::core::source::borrowed_objects(&cfg, &r.key)
+                        .into_iter()
+                        .collect::<Vec<_>>(),
+                    None => Vec::new(),
+                })
                 .with_extra_env_allow(&cfg.sandbox_env_allow)
         } else {
             base_policy
@@ -3388,6 +3400,7 @@ mod tests {
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         }
     }
 
@@ -3574,6 +3587,7 @@ mod tests {
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         }
     }
 
@@ -3793,6 +3807,7 @@ mod tests {
             backoff_window_secs: 60.0,
             resume_fail_quarantine_after: 3,
             resume_fail_uptime_secs: 60.0,
+            repository: None,
         }
     }
 

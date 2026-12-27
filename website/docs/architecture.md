@@ -251,7 +251,9 @@ AgentSession (supervised interactive session on an Agent that hosts sessions)
     ├── displayName
     ├── agentRef: *AgentReference    (immutable)
     ├── project: string              (required, immutable)
-    ├── repo, sessionId, remoteName  (session identity)
+    ├── repository, baseBranch       (repository of the Project and the branch to start from)
+    ├── sessionId, remoteName        (conversation of the engine, name in its app)
+    ├── repo: *SessionRepo           (clone of 2026.12.1, use repository)
     ├── acceptTerms: *bool           (terms of the engine, mandatory, default true)
     ├── remoteControl: *bool         (default true for claude-code and antigravity)
     ├── claudeArgs

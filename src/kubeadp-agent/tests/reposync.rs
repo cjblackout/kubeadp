@@ -910,3 +910,430 @@ fn reposync_loop_aborts_when_a_positive_max_failures_is_reached() {
         "the abort reason must be named: {stderr}"
     );
 }
+
+/// One `--once` run that has to succeed.
+fn sync(cfg: &Path) {
+    let out = run_bin(&["--once"], cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A repository that borrows the objects of `source`, as a session does.
+fn borrow(dir: &Path, source: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    git_ok(dir, &["init", "-q"]);
+    let git_dir = source.join(".git");
+    std::fs::write(
+        dir.join(".git/objects/info/alternates"),
+        format!("{}\n", git_dir.join("objects").display()),
+    )
+    .unwrap();
+    if git_dir.join("shallow").exists() {
+        std::fs::copy(git_dir.join("shallow"), dir.join(".git/shallow")).unwrap();
+    }
+    git_ok(dir, &["config", "user.name", "Test"]);
+    git_ok(dir, &["config", "user.email", "test@test.com"]);
+    pass_on(dir, source);
+    git_ok(
+        dir,
+        &["checkout", "-q", "--no-track", "-b", "mine", "origin/main"],
+    );
+}
+
+fn pass_on(dir: &Path, source: &Path) {
+    git_ok(
+        dir,
+        &[
+            "fetch",
+            "-q",
+            "--update-shallow",
+            source.to_str().unwrap(),
+            "+refs/remotes/origin/*:refs/remotes/origin/*",
+        ],
+    );
+}
+
+fn commit_count(dir: &Path, rev: &str) -> usize {
+    git_in(dir, &["rev-list", "--count", rev]).parse().unwrap()
+}
+
+/// A remote with five commits, its synced repository and the configuration.
+fn source_with_depth(dir: &Path, depth: u32) -> (Remote, PathBuf, PathBuf) {
+    let remote = make_remote(dir, "proj", 5);
+    let cfg = dir.join("cfg.toml");
+    write_depth(dir, &remote, &cfg, depth);
+    sync(&cfg);
+    (remote, dir.join("data/roots/proj"), cfg)
+}
+
+fn write_depth(dir: &Path, remote: &Remote, cfg: &Path, depth: u32) {
+    let url = format!("file://{}", remote.bare.display());
+    write_config(
+        cfg,
+        &one_repo_config(
+            &dir.join("data"),
+            "proj",
+            &url,
+            &dir.join("workspace/proj"),
+            &format!(", depth = {depth}"),
+        ),
+    );
+}
+
+#[test]
+fn reposync_a_borrower_can_merge_the_updates_of_a_shallow_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let (remote, source, cfg) = source_with_depth(dir.path(), 1);
+    assert_eq!(
+        commit_count(&source, "origin/main"),
+        1,
+        "depth of the first fetch"
+    );
+    let session = dir.path().join("session");
+    borrow(&session, &source);
+    std::fs::write(session.join("own.txt"), "own\n").unwrap();
+    git_ok(&session, &["add", "."]);
+    git_ok(&session, &["commit", "-q", "-m", "own"]);
+
+    for content in ["six\n", "seven\n", "eight\n"] {
+        push_new_commit(&remote, content);
+        sync(&cfg);
+    }
+    assert_eq!(
+        commit_count(&source, "origin/main"),
+        4,
+        "history is continued, not cut"
+    );
+    pass_on(&session, &source);
+    git_ok(&session, &["merge", "-q", "-m", "merge", "origin/main"]);
+    assert_eq!(
+        std::fs::read_to_string(session.join("file.txt")).unwrap(),
+        "eight\n"
+    );
+}
+
+#[test]
+fn reposync_keeps_the_history_of_a_rewritten_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (remote, source, cfg) = source_with_depth(dir.path(), 0);
+    let session = dir.path().join("session");
+    borrow(&session, &source);
+    git_ok(&remote.work, &["checkout", "-q", "--orphan", "fresh"]);
+    for content in ["a\n", "b\n", "c\n", "d\n"] {
+        std::fs::write(remote.work.join("file.txt"), content).unwrap();
+        git_ok(&remote.work, &["commit", "-q", "-a", "-m", content.trim()]);
+        git_ok(
+            &remote.work,
+            &[
+                "push",
+                "-q",
+                "-f",
+                remote.bare.to_str().unwrap(),
+                "fresh:main",
+            ],
+        );
+        // Each new checkout prunes an old one and tidies the repository.
+        sync(&cfg);
+    }
+    git_ok(&session, &["fsck", "--connectivity-only"]);
+    assert_eq!(commit_count(&session, "mine"), 5);
+}
+
+#[test]
+fn reposync_repairs_a_damaged_repository_without_losing_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let (remote, source, cfg) = source_with_depth(dir.path(), 1);
+    let session = dir.path().join("session");
+    borrow(&session, &source);
+    for content in ["six\n", "seven\n", "eight\n"] {
+        push_new_commit(&remote, content);
+        sync(&cfg);
+    }
+    pass_on(&session, &source);
+
+    // The lock of a killed git is no damage.
+    std::fs::write(source.join(".git/shallow.lock"), "").unwrap();
+    sync(&cfg);
+    assert_eq!(commit_count(&source, "origin/main"), 4);
+
+    let packs: Vec<PathBuf> = std::fs::read_dir(source.join(".git/objects/pack"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "pack"))
+        .collect();
+    assert!(!packs.is_empty(), "the repository is packed");
+    for pack in packs {
+        std::fs::remove_file(&pack).unwrap();
+        std::fs::write(&pack, "damaged").unwrap();
+    }
+    std::fs::remove_file(source.join(".git/HEAD")).unwrap();
+    sync(&cfg);
+    assert_eq!(
+        commit_count(&source, "origin/main"),
+        4,
+        "as far back as before"
+    );
+    git_ok(&session, &["fsck", "--connectivity-only"]);
+    assert_eq!(commit_count(&session, "origin/main"), 4);
+}
+
+#[test]
+fn reposync_fetches_every_branch_and_follows_a_larger_depth() {
+    let dir = tempfile::tempdir().unwrap();
+    let (remote, source, cfg) = source_with_depth(dir.path(), 1);
+    git_ok(&remote.work, &["branch", "feature", "HEAD~1"]);
+    git_ok(
+        &remote.work,
+        &["push", "-q", remote.bare.to_str().unwrap(), "feature"],
+    );
+    sync(&cfg);
+    assert_eq!(
+        git_in(&source, &["rev-parse", "origin/feature"]),
+        git_in(&remote.work, &["rev-parse", "feature"])
+    );
+    for (depth, commits) in [(3, 3), (2, 3), (0, 5)] {
+        write_depth(dir.path(), &remote, &cfg, depth);
+        sync(&cfg);
+        assert_eq!(
+            commit_count(&source, "origin/main"),
+            commits,
+            "depth {depth}"
+        );
+    }
+}
+
+/// Kills the loop also when an assertion fails.
+struct Loop(std::process::Child);
+
+impl Drop for Loop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The project `shop` with the repository `web`, kept by a running repo-sync
+/// whose next period is an hour away.
+struct ProjectWithSource {
+    dir: tempfile::TempDir,
+    ws: PathBuf,
+    remote: Remote,
+    link: PathBuf,
+    config: kubeadp_agent::core::config::Config,
+    _sync: Loop,
+}
+
+fn project_with_source() -> ProjectWithSource {
+    use kubeadp_agent::core::{config::Config, source};
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("workspace");
+    let remote = make_remote(dir.path(), "web", 3);
+    let link = ws.join("shop/contexts/web");
+    let cfg = dir.path().join("cfg.toml");
+    let url = format!("file://{}", remote.bare.display());
+    write_config(
+        &cfg,
+        &format!(
+            "[repo_sync]\nrepos = [\n  {{ name = \"shop-web\", url = \"{url}\", root = \"{}\", link = \"{}\", depth = 1, period_secs = 3600 }},\n]\n",
+            ws.join(".roots/shop-web").display(),
+            link.display()
+        ),
+    );
+    let log = dir.path().join("loop.log");
+    let _sync = Loop(spawn_loop(&["--loop"], &cfg, &log));
+    let config = Config {
+        workspace_root: ws.clone(),
+        repos_root: ws.join(".agent-repos"),
+        state_root: dir.path().join("state"),
+        ..Default::default()
+    };
+    assert!(
+        poll(30, 50, || source::borrowed_objects(&config, "shop/web")
+            .is_some()),
+        "{}",
+        std::fs::read_to_string(&log).unwrap_or_default()
+    );
+    ProjectWithSource {
+        dir,
+        ws,
+        remote,
+        link,
+        config,
+        _sync,
+    }
+}
+
+#[test]
+fn reposync_jobs_borrow_from_the_source_and_start_from_the_latest_commit() {
+    use kubeadp_agent::core::{git, repos};
+
+    let ProjectWithSource {
+        dir: _dir,
+        ws,
+        remote,
+        link,
+        config,
+        _sync,
+    } = project_with_source();
+
+    // The next period is an hour away: only a request can bring this commit.
+    let second = push_new_commit(&remote, "second\n");
+    let (store, base) = repos::ensure_repo_and_base(&config, "shop/web", &link, "main").unwrap();
+    assert_eq!(base, second);
+    let job = ws.join("shop/jobs/0123456789ab");
+    git::create_worktree(&store, &job, "job/0123456789ab", &base).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(job.join("file.txt")).unwrap(),
+        "second\n"
+    );
+    let own: u64 = ["pack", "00"]
+        .iter()
+        .filter_map(|d| std::fs::read_dir(store.join("objects").join(d)).ok())
+        .flatten()
+        .count() as u64;
+    assert_eq!(own, 0, "the store holds no copy of the history");
+
+    // A job has moved a branch of that name; the next one is not affected.
+    git_ok(&job, &["checkout", "-q", "-B", "main", "origin/main"]);
+    std::fs::write(job.join("file.txt"), "job\n").unwrap();
+    git_ok(
+        &job,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-a",
+            "-m",
+            "job",
+        ],
+    );
+    let third = push_new_commit(&remote, "third\n");
+    for base_ref in ["HEAD", "main", "origin/main", third.as_str()] {
+        let (_, base) = repos::ensure_repo_and_base(&config, "shop/web", &link, base_ref).unwrap();
+        assert_eq!(base, third, "{base_ref}");
+    }
+    assert!(repos::ensure_repo_and_base(&config, "shop/web", &link, "missing").is_err());
+
+    // The first job takes over the update, then git refuses nothing.
+    let identity = ["-c", "user.name=T", "-c", "user.email=t@t"];
+    let git = |args: &[&str]| git_in(&job, &[&identity[..], args].concat());
+    git(&["reset", "-q", "--hard", "HEAD~1"]);
+    std::fs::write(job.join("own.txt"), "own\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "own"]);
+    git(&["rebase", "-q", "origin/main"]);
+    git(&["commit", "-q", "--amend", "-m", "amended"]);
+    assert_eq!(
+        std::fs::read_to_string(job.join("file.txt")).unwrap(),
+        "third\n"
+    );
+}
+
+#[test]
+fn reposync_a_session_has_a_repository_of_its_own() {
+    use kubeadp_agent::core::{git, repos, source};
+    use kubeadp_agent::orchestrate::{config::SessionConfig, session_repo};
+
+    let ProjectWithSource {
+        dir: _dir,
+        ws,
+        remote,
+        link,
+        config,
+        _sync,
+    } = project_with_source();
+    let session = |id: &str, base: Option<&str>| -> SessionConfig {
+        serde_json::from_value(serde_json::json!({
+            "name": format!("s-{id}"),
+            "workdir": ws.join("shop/sessions").join(id),
+            "session_id": id,
+            "repository": {"key": "shop/web", "branch": format!("session/{id}"), "base_branch": base},
+        }))
+        .unwrap()
+    };
+    let latest = push_new_commit(&remote, "latest\n");
+    let (one, two) = (
+        session("aaaaaaaaaaaa", None),
+        session("bbbbbbbbbbbb", Some("main")),
+    );
+    for s in [&one, &two] {
+        session_repo::prepare(&config, s).unwrap();
+        assert_eq!(git_in(&s.workdir, &["rev-parse", "HEAD"]), latest);
+        git_ok(&s.workdir, &["config", "user.name", "Test"]);
+        git_ok(&s.workdir, &["config", "user.email", "test@test.com"]);
+        // Every session can have main, and rename and delete what it likes.
+        git_ok(&s.workdir, &["checkout", "-q", "main"]);
+        git_ok(
+            &s.workdir,
+            &["branch", "-m", &format!("session/{}", s.session_id), "mine"],
+        );
+        git_ok(&s.workdir, &["checkout", "-q", "mine"]);
+        git_ok(&s.workdir, &["branch", "-D", "main"]);
+    }
+    let source = source::git_dir(&ws, &link).unwrap();
+    std::fs::write(one.workdir.join("own.txt"), "own\n").unwrap();
+    git_ok(&one.workdir, &["add", "."]);
+    git_ok(&one.workdir, &["commit", "-q", "-m", "own"]);
+    let own = git_in(&one.workdir, &["rev-parse", "HEAD"]);
+    std::fs::write(one.workdir.join("draft.txt"), "draft\n").unwrap();
+    for other in [&two.workdir, &source] {
+        assert!(!Command::new("git")
+            .args(["-C", other.to_str().unwrap(), "cat-file", "-e", &own])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success());
+    }
+
+    // A restart keeps what the session has.
+    session_repo::prepare(&config, &one).unwrap();
+    assert_eq!(git_in(&one.workdir, &["rev-parse", "HEAD"]), own);
+
+    // New commits arrive as origin/main; files change when the session merges.
+    let update = push_new_commit(&remote, "update\n");
+    assert_eq!(
+        source::request_refresh(&source, source::REFRESH_TIMEOUT).unwrap(),
+        source::Refresh::Done
+    );
+    let args = source::pass_on_args(&source);
+    git_ok(
+        &one.workdir,
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    assert_eq!(git_in(&one.workdir, &["rev-parse", "origin/main"]), update);
+    let file = || std::fs::read_to_string(one.workdir.join("file.txt")).unwrap();
+    assert_eq!(file(), "latest\n");
+    git_ok(&one.workdir, &["rebase", "-q", "origin/main"]);
+    assert_eq!(file(), "update\n");
+    assert!(one.workdir.join("draft.txt").exists());
+    git_ok(
+        &one.workdir,
+        &["push", "-q", "origin", "mine:session-result"],
+    );
+
+    // The session is gone, a job of the same repository is not affected.
+    let (store, base) = repos::ensure_repo_and_base(&config, "shop/web", &link, "HEAD").unwrap();
+    let mut elsewhere = one.clone();
+    elsewhere.workdir = link.clone();
+    assert!(session_repo::remove(&config, &elsewhere).is_err());
+    assert!(link.exists());
+    for _ in 0..2 {
+        session_repo::remove(&config, &one).unwrap();
+        assert!(!one.workdir.exists());
+    }
+    git::create_worktree(&store, &ws.join("shop/jobs/cccccccccccc"), "job/c", &base).unwrap();
+    git_ok(&two.workdir, &["fsck", "--connectivity-only"]);
+
+    // A folder with files and no repository is left alone.
+    let foreign = session("dddddddddddd", None);
+    std::fs::create_dir_all(&foreign.workdir).unwrap();
+    std::fs::write(foreign.workdir.join("notes"), "n").unwrap();
+    assert!(session_repo::prepare(&config, &foreign).is_err());
+    assert_eq!(std::fs::read_dir(&foreign.workdir).unwrap().count(), 1);
+}

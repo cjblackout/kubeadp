@@ -509,7 +509,10 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
         );
         self.stop_and_join(name, timeout);
 
-        crate::orchestrate::session::ensure_session_workdir(&session_cfg.workdir)?;
+        // The start of the session makes the folder of one with a repository.
+        if session_cfg.repository.is_none() {
+            crate::orchestrate::session::ensure_session_workdir(&session_cfg.workdir)?;
+        }
 
         let ctrl = Arc::new(SessionControl::with_source(
             session_cfg.clone(),
@@ -547,9 +550,23 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
                 )
             })
             .unwrap_or(Duration::from_secs(5));
+        let session = self.controls.get(name).map(|c| c.config.clone());
         self.stop_and_join(name, timeout);
         self.controls.remove(name);
         self.state.lock().unwrap().sessions.remove(name);
+        if let Some(session) = session {
+            let removed = crate::core::config::Config::load()
+                .and_then(|config| crate::orchestrate::session_repo::remove(&config, &session));
+            if let Err(e) = removed {
+                tracing::warn!(
+                    component = "session",
+                    session = %name,
+                    error = %format!("{e:#}"),
+                    action = "degraded",
+                    "the folder of the deleted session is left over"
+                );
+            }
+        }
         // The session is gone; its access credentials must not outlive it.
         crate::core::access_token::remove_session(name);
         crate::engine::setup::remove_engine_setup(name);
@@ -889,6 +906,27 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
         if let Some(h) = handle {
             handles.lock().unwrap().insert(name, h);
         }
+    }
+
+    // New commits of the Git server reach the copies of the sessions here.
+    {
+        let controls = controls.clone();
+        let config = core_config.clone();
+        thread::Builder::new()
+            .name("session-pass-on".to_string())
+            .spawn(move || {
+                let mut passed = std::collections::HashMap::new();
+                loop {
+                    thread::sleep(crate::orchestrate::session_repo::PASS_ON_INTERVAL);
+                    if SHUTDOWN.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let sessions: Vec<_> =
+                        controls.all().iter().map(|c| c.config.clone()).collect();
+                    crate::orchestrate::session_repo::pass_on(&config, &sessions, &mut passed);
+                }
+            })
+            .ok();
     }
 
     // Periodic per-session access-credential sweep: the token directory of a

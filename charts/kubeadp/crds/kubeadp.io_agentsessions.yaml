@@ -178,6 +178,12 @@ spec:
                 x-kubernetes-validations:
                 - message: agentRef is immutable
                   rule: self == oldSelf
+              baseBranch:
+                description: |-
+                  BaseBranch is the branch the session starts from. Default: baseBranch of the
+                  repository in the Project. It is read once, when the session is created.
+                maxLength: 256
+                type: string
               claudeArgs:
                 description: |-
                   ClaudeArgs are the engine arguments. Default:
@@ -802,8 +808,9 @@ spec:
                 type: string
               repo:
                 description: |-
-                  Repo is cloned (a real clone, not a repo-sync link) to /workspace/sessions/<name>
-                  by an init step of the orchestrator pod and used as the session workdir.
+                  Repo is the repository setting of 2026.12.1: a clone of this address at
+                  /workspace/sessions/<name>, independent of the Project. Use repository
+                  for new sessions.
                 properties:
                   ref:
                     description: 'Ref is the branch or tag to clone (default: the
@@ -833,14 +840,22 @@ spec:
                 required:
                 - url
                 type: object
+              repository:
+                description: |-
+                  Repository names the repository of the Project the session works on. The
+                  session gets its own copy, on its own branch. When empty, the Project must
+                  have exactly one repository, otherwise the session stays Pending with
+                  reason RepositoryRequired.
+                maxLength: 253
+                type: string
               sandbox:
                 description: Sandbox indicates whether the session runs under sandbox
                   containment. Default true.
                 type: boolean
               sessionId:
                 description: |-
-                  SessionID is the session UUID (transcript continuity). Defaults to a
-                  deterministic UUIDv5 of the session name.
+                  SessionID is the id of the conversation in the engine, to continue an
+                  existing one. Default: derived from status.id.
                 pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
                 type: string
               share:
@@ -1053,6 +1068,12 @@ spec:
                 description: AppliedAt is the timestamp when the session configuration
                   was last applied live to the daemon.
                 format: date-time
+                type: string
+              baseBranch:
+                description: BaseBranch is the branch the session was created from.
+                type: string
+              branch:
+                description: Branch is the branch the session started on.
                 type: string
               conditions:
                 description: Conditions represent the latest available observations
@@ -1346,6 +1367,10 @@ spec:
                       be sent.
                     type: integer
                 type: object
+              id:
+                description: ID is the id of the session. It names the folder and
+                  the branch.
+                type: string
               lastAppliedInstructions:
                 description: |-
                   LastAppliedInstructions records the instructions selector the orchestrator
@@ -1402,12 +1427,16 @@ spec:
                       reports it.
                     type: string
                 type: object
+              repository:
+                description: Repository is the repository of the Project the session
+                  has a copy of.
+                type: string
               restartCount:
                 description: RestartCount is how many times the process has been restarted
                   by the supervisor.
                 type: integer
               sessionId:
-                description: SessionID is the resolved session UUID.
+                description: SessionID is the id of the conversation in the engine.
                 type: string
               share:
                 description: Share contains the status of the share link feature.

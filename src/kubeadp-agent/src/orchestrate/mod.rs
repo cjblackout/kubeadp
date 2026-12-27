@@ -19,6 +19,7 @@ pub mod session;
 pub mod session_control;
 pub mod session_file;
 pub mod session_log;
+pub mod session_repo;
 pub mod sessions_api;
 pub mod state;
 pub mod workspaces;

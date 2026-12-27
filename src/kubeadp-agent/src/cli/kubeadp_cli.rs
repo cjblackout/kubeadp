@@ -356,6 +356,12 @@ pub struct SessionApplyArgs {
     /// Project the session works in; must be attached to the agent
     #[arg(long)]
     pub project: String,
+    /// Repository of the project; required when the project has several
+    #[arg(long)]
+    pub repository: Option<String>,
+    /// Branch the session starts from (default: the branch of the repository in the project)
+    #[arg(long)]
+    pub base_branch: Option<String>,
     /// Model of the session (`agent models` lists the ones the agent knows)
     #[arg(long)]
     pub model: String,
@@ -416,6 +422,9 @@ pub enum AuthSubcommand {
 pub struct JobStartCliArgs {
     #[command(flatten)]
     pub start: StartArgs,
+    /// Repository of the project; required when the project has several
+    #[arg(long)]
+    pub repository: Option<String>,
     /// Wait for the job to reach a terminal state (exit 0: Completed, 2: other terminal, 3: timeout)
     #[arg(long)]
     pub wait: bool,
@@ -882,8 +891,14 @@ fn run_session_command(
                 "project": args.project,
                 "model": args.model,
             });
-            if let Some(n) = &args.name {
-                body["name"] = Value::String(n.clone());
+            for (field, value) in [
+                ("name", &args.name),
+                ("repository", &args.repository),
+                ("baseBranch", &args.base_branch),
+            ] {
+                if let Some(value) = value {
+                    body[field] = Value::String(value.clone());
+                }
             }
             let v = client.post_json(
                 &format!("/api/v1/namespaces/{}/agentsessions/", ns),
@@ -1005,7 +1020,8 @@ fn run_job_command(
             let agent_name = agent
                 .ok_or_else(|| anyhow::anyhow!("--agent <NAME> is required to start a job"))?;
             let cwd = std::env::current_dir()?;
-            let body = operator_start_job_body(agent_name, &args.start, &cwd)?;
+            let body =
+                operator_start_job_body(agent_name, &args.start, args.repository.as_deref(), &cwd)?;
             if args.dry_run {
                 println!("{}", render_item_value(&body, eff_output(args.output))?);
                 return Ok(());
@@ -2118,6 +2134,7 @@ fn init_body(args: &InitArgs) -> Value {
 fn operator_start_job_body(
     agent: &str,
     args: &StartArgs,
+    repository: Option<&str>,
     caller_cwd: &Path,
 ) -> anyhow::Result<Value> {
     use anyhow::Context;
@@ -2133,6 +2150,9 @@ fn operator_start_job_body(
     }
     if args.plan {
         dst.insert("plan".to_string(), json!(true));
+    }
+    if let Some(v) = repository {
+        dst.insert("repository".to_string(), json!(v));
     }
     if let Some(v) = &args.git_ref {
         dst.insert("gitRef".to_string(), json!(v));
@@ -2617,6 +2637,8 @@ mod tests {
             "start",
             "my-proj",
             "do the task",
+            "--repository",
+            "web",
             "--ref",
             "main",
             "--plan",
@@ -2630,9 +2652,16 @@ mod tests {
         let JobCommand::Start(args) = *command else {
             panic!("expected JobCommand::Start");
         };
-        let body = operator_start_job_body("worker-a", &args.start, Path::new(".")).unwrap();
+        let body = operator_start_job_body(
+            "worker-a",
+            &args.start,
+            args.repository.as_deref(),
+            Path::new("."),
+        )
+        .unwrap();
         assert_eq!(body["agentRef"]["name"], "worker-a");
         assert_eq!(body["project"], "my-proj");
+        assert_eq!(body["repository"], "web");
         assert_eq!(body["description"], "do the task");
         assert_eq!(body["gitRef"], "main");
         assert_eq!(body["plan"], true);

@@ -163,7 +163,7 @@ pub(crate) fn own_worktree_entry(repo: &Path, worktree: &Path) -> Option<(PathBu
 pub fn is_under_sessions_root(config: &crate::core::config::Config, dir: &Path) -> bool {
     matches!(
         crate::core::workspace_layout::run_place(config, dir),
-        Some(crate::core::workspace_layout::RunPlace::Session)
+        Some(crate::core::workspace_layout::RunPlace::Session { .. })
     )
 }
 
@@ -223,6 +223,37 @@ pub fn fresh_worktree_git(dir: &Path) -> Result<Command> {
     Ok(cmd)
 }
 
+/// The git that passes the branches of `source` on to the copy of a session. It
+/// runs in a sandbox of its own: the copy is writable by the session, so
+/// nothing it holds may run with the rights of the agent. It can write the git
+/// directory of the copy and read the source, and has no network.
+pub fn pass_on_git(
+    config: &crate::core::config::Config,
+    workdir: &Path,
+    source: &Path,
+) -> Result<Command> {
+    let mut policy = crate::sandbox::SandboxPolicy::for_one_command(config, workdir, None);
+    policy.rw.push(workdir.join(".git"));
+    policy.ro.push(source.to_path_buf());
+    if !private_network_available() {
+        policy.net = "host".to_string();
+    }
+    let path = one_command_policy_path(&config.state_root, &workdir.join(".git"));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create {}", parent.display()))?;
+    }
+    if let Err(e) = crate::sandbox::SandboxPolicy::write_policy_file(&policy, &path) {
+        bail!(
+            "cannot write the sandbox policy for {}: {e}",
+            workdir.display()
+        );
+    }
+    let mut cmd = worktree_git_command_with_config(config, Some(&path), workdir)?;
+    cmd.args(crate::core::source::pass_on_args(source));
+    Ok(cmd)
+}
+
 /// The policy file of the one-command sandbox for `dir`:
 /// `<state_root>/logs/one-command-<key>.policy.json`, with the key the
 /// canonicalised path of `dir` with every `/` replaced by `-`. One file per
@@ -277,13 +308,25 @@ pub(crate) fn one_command_git_with_config(
     }
     // The repository comes from the place, never from a file a run can write.
     // A session workdir carries its repository inside, so it needs no grant.
-    let own = job_for_worktree(config, dir).and_then(|(project, _)| {
-        own_worktree_entry(
-            &crate::core::repos::private_repo_path(config, &project),
-            dir,
-        )
+    let key = job_for_worktree(config, dir).map(|(key, _)| key);
+    let own = key.as_deref().and_then(|key| {
+        own_worktree_entry(&crate::core::repos::private_repo_path(config, key), dir)
     });
     let mut policy = crate::sandbox::SandboxPolicy::for_one_command(config, dir, own.as_ref());
+    if own.is_some() {
+        policy.ro.extend(
+            key.as_deref()
+                .and_then(|key| crate::core::source::borrowed_objects(config, key)),
+        );
+    }
+    if let Some(crate::core::workspace_layout::RunPlace::Session {
+        project: Some(project),
+    }) = crate::core::workspace_layout::run_place(config, dir)
+    {
+        policy
+            .ro
+            .extend(crate::core::source::borrowed_in_project(config, &project));
+    }
     if !private_network_available() {
         // The runs of this pod share its network for the same reason. Refusing
         // here would break fork and start-from-worktree; the command still has

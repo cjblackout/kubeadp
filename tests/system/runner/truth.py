@@ -970,8 +970,8 @@ class PodFS:
         self.namespace = namespace
         self.workdir = workdir
         self.container = container
-        # Project checkouts live at <workspace_root>/projects/<name>, OUTSIDE
-        # the per-job worktree; "projects/..." paths resolve there.
+        # Repositories live at <workspace_root>/<project>/contexts/<name>, OUTSIDE
+        # the per-job worktree; "<project>/contexts/..." paths resolve there.
         self.workspace_root = workspace_root.rstrip("/") if workspace_root else ""
 
     def _exec(self, command: List[str]) -> str:
@@ -991,7 +991,7 @@ class PodFS:
 
     def _path(self, rel: str) -> str:
         rel = rel.lstrip("/")
-        if rel.startswith("projects/") and self.workspace_root:
+        if rel.split("/")[1:2] == ["contexts"] and self.workspace_root:
             return self.workspace_root + "/" + rel
         return self.workdir.rstrip("/") + "/" + rel
 

@@ -81,9 +81,11 @@ pub async fn capabilities_handler(
             "a2a.deliver",
             "session.remote_control",
             "session.model",
+            "session.repository",
+            "workspace.projects",
         ]
     } else {
-        &["a2a.deliver"]
+        &["a2a.deliver", "workspace.projects"]
     };
     let mut payload = capabilities_json_with_features(&registry, features);
     if let (Some(obj), Some(Extension(cfg))) = (payload.as_object_mut(), config) {

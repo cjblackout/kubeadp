@@ -11,7 +11,16 @@
 //! One cycle per repo (under a flock): store credentials, [`init_repo`], read
 //! the linked worktree, [`fetch_ref`], resolve `FETCH_HEAD^{}`, and if changed
 //! publish a new worktree ([`ensure_worktree`]) and flip the link
-//! ([`publish_symlink`]). `--once` runs one cycle per repo (a missing checkout
+//! ([`publish_symlink`]).
+//!
+//! The repository is the source of the sessions and jobs of the workspace:
+//! they borrow its objects (git alternates) instead of copying them. So an
+//! object is never deleted: the depth applies to the first fetch only and later
+//! ones continue from there ([`history_args`]), housekeeping keeps what no ref
+//! names any more ([`cleanup`]), and a damaged repository is repaired in place
+//! ([`repair_repo`]). All branches are kept as `refs/remotes/origin/*`.
+//!
+//! `--once` runs one cycle per repo (a missing checkout
 //! exits, so an initial clone at pod start fails visibly); `--loop` retries a
 //! failing repository with capped exponential backoff (base 30 s, doubling,
 //! never longer than the repository's period) — a broken repository never
@@ -36,6 +45,8 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
+use crate::core::source::{answer_requests, open_requests, DEPTH_FILE};
+
 pub const DEFAULT_ROOT_TEMPLATE: &str = "/workspace/.roots/{name}";
 pub const DEFAULT_REF: &str = "main";
 pub const DEFAULT_PERIOD_SECS: u64 = 300;
@@ -46,6 +57,8 @@ pub const DEFAULT_KEEP_PREV: usize = 2;
 /// Base delay for a failing repository's first retry (then doubles, capped at
 /// the repository's period).
 pub const RETRY_BASE_SECS: u64 = 30;
+/// How often the loop looks for requests ([`crate::core::source`]).
+const REQUEST_POLL: Duration = Duration::from_millis(250);
 /// Config file when the env var is unset (used only if it exists).
 pub const DEFAULT_CONFIG_FILE: &str = "/etc/kubeadp-agent/repo-sync.toml";
 pub const DEFAULT_FETCH_TIMEOUT_SECS: u64 = 300;
@@ -125,7 +138,7 @@ pub struct Repo {
     pub root: PathBuf,
     pub link: PathBuf,
     pub period: Duration,
-    /// 0 = full history (an auto `--unshallow` is issued when a shallowed repo is no longer depth-limited).
+    /// Commits of each branch the first fetch brings; 0 = the full history. See [`history_args`].
     pub depth: u32,
     /// Per-fetch command timeout (env `KUBEADP_REPO_SYNC_FETCH_TIMEOUT_SECS` always wins; default [`DEFAULT_FETCH_TIMEOUT_SECS`]).
     pub fetch_timeout: Duration,
@@ -625,9 +638,10 @@ fn private_gitconfig_path() -> Result<PathBuf> {
 
 /// Writes git-sync's git defaults into the private gitconfig.
 pub fn setup_git_defaults() -> Result<()> {
-    let configs: [(&str, &str); 5] = [
+    let configs: [(&str, &str); 6] = [
         ("gc.autoDetach", "false"),
-        ("gc.pruneExpire", "now"),
+        ("gc.auto", "0"),
+        ("gc.pruneExpire", "never"),
         ("credential.helper", "cache --timeout 3600"),
         ("core.askPass", "true"),
         ("safe.directory", "*"),
@@ -895,10 +909,83 @@ fn sanity_check_repo(repo: &Repo) -> bool {
     }
 }
 
-fn remove_dir_contents(dir: &Path) -> Result<()> {
+/// Clears a repository that failed its checks for a new `git init` and keeps
+/// its history: the sessions and jobs that borrow the objects read them at this
+/// path. The next fetch brings back what is missing; the kept boundary of the
+/// shallow history makes it reach back as far as before. A pack that cannot be
+/// read is removed, because git refuses to fetch over it.
+fn repair_repo(repo: &Repo) -> Result<()> {
+    let git_dir = repo.root.join(".git");
+    let has_history = fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir())
+        && fs::symlink_metadata(git_dir.join("objects")).is_ok_and(|m| m.is_dir());
+    if !has_history {
+        return remove_dir_contents(&repo.root, &[]);
+    }
+    tracing::warn!(
+        component = "repo-sync",
+        root = %repo.root.display(),
+        error = "the repository failed its checks",
+        action = "repair",
+        "repairing the repository, its history is kept"
+    );
+    remove_dir_contents(&repo.root, &[".git"])?;
+    remove_dir_contents(&git_dir, &["objects", "shallow", DEPTH_FILE])?;
+    remove_empty_objects(&git_dir.join("objects"));
+    let packs = git_dir.join("objects").join("pack");
+    for entry in fs::read_dir(&packs).into_iter().flatten().flatten() {
+        let pack = entry.path();
+        if pack.extension().is_none_or(|e| e != "pack") {
+            continue;
+        }
+        let index = pack.with_extension("idx");
+        let readable = run_git(
+            git_base_command()?.arg("verify-pack").arg(&index),
+            "verify-pack",
+        );
+        if readable.is_ok() {
+            continue;
+        }
+        tracing::warn!(
+            component = "repo-sync",
+            pack = %pack.display(),
+            error = "unreadable pack",
+            action = "removed",
+            "removed a damaged pack; its content is fetched again"
+        );
+        for part in ["idx", "rev", "bitmap", "pack"] {
+            let path = pack.with_extension(part);
+            if path.exists() {
+                fs::remove_file(&path)
+                    .with_context(|| format!("failed to remove {}", path.display()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Removes the empty object files a crash of the node can leave; git refuses to
+/// fetch an object whose file exists.
+fn remove_empty_objects(objects: &Path) {
+    for dir in fs::read_dir(objects).into_iter().flatten().flatten() {
+        if dir.file_name().len() != 2 {
+            continue;
+        }
+        for object in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+            if object.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+                let _ = fs::remove_file(object.path());
+            }
+        }
+    }
+}
+
+/// Removes everything in `dir` except the entries named in `keep`.
+fn remove_dir_contents(dir: &Path, keep: &[&str]) -> Result<()> {
     let entries = fs::read_dir(dir).with_context(|| format!("failed to read {}", dir.display()))?;
     let mut first_error: Option<anyhow::Error> = None;
     for entry in entries.flatten() {
+        if keep.iter().any(|k| entry.file_name() == *k) {
+            continue;
+        }
         let path = entry.path();
         let res = if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             remove_dir_all(&path)
@@ -950,7 +1037,12 @@ fn own_git_dir(repo: &Repo) -> Result<bool> {
     if !fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir()) {
         return Ok(false);
     }
-    for name in ["commondir", "config.worktree", "info/attributes"] {
+    for name in [
+        "commondir",
+        "config.worktree",
+        "info/attributes",
+        "objects/info/alternates",
+    ] {
         let path = git_dir.join(name);
         match fs::symlink_metadata(&path) {
             Err(_) => continue,
@@ -1005,15 +1097,14 @@ fn init_repo(repo: &Repo) -> Result<()> {
             );
         }
         Ok(_) => {
-            if own_git_dir(repo)? && sanity_check_repo(repo) {
-                // already a valid repo, nothing to do.
-            } else {
-                tracing::info!(
-                    component = "repo-sync",
-                    root = %repo.root.display(),
-                    "repo directory is empty or failed checks; wiping it"
-                );
-                remove_dir_contents(&repo.root)?;
+            let own = own_git_dir(repo)?;
+            if own {
+                // Left by a git that was killed; the lock of the root is held,
+                // so no other git writes here.
+                cleanup_git_locks(&repo.root.join(".git"));
+            }
+            if !own || !sanity_check_repo(repo) {
+                repair_repo(repo)?;
                 need_git_init = true;
             }
         }
@@ -1085,12 +1176,26 @@ fn strip_write_bits(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// `<workspace>/<name>` was the link to a repository in an earlier release and
+/// is the folder of a project now: the link makes room for the folder.
+fn replace_legacy_link(contexts_dir: &Path) -> Result<()> {
+    let is_contexts = contexts_dir
+        .file_name()
+        .is_some_and(|n| n == crate::core::workspace_layout::CONTEXTS_DIR);
+    match contexts_dir.parent() {
+        Some(project) if is_contexts && project.is_symlink() => fs::remove_file(project)
+            .with_context(|| format!("failed to replace the link {}", project.display())),
+        _ => Ok(()),
+    }
+}
+
 /// Atomically points `link` at the relative `worktree` path (git-sync `publishSymlink`).
 pub fn publish_symlink(repo: &Repo, worktree: &Worktree) -> Result<()> {
     let link_dir = repo
         .link
         .parent()
         .ok_or_else(|| anyhow::anyhow!("link '{}' has no parent", repo.link.display()))?;
+    replace_legacy_link(link_dir)?;
     fs::create_dir_all(link_dir)
         .with_context(|| format!("failed to create symlink dir {}", link_dir.display()))?;
 
@@ -1269,7 +1374,9 @@ fn remove_worktree(repo: &Repo, worktree: &Worktree) -> Result<()> {
     Ok(())
 }
 
-/// Post-success housekeeping: prune worktrees, reflog expire, git gc (git-sync `cleanup`).
+/// Housekeeping after a new checkout: prunes worktrees and packs the objects
+/// into one file. No object is deleted, also none that no ref names any more: a
+/// session or job may still stand on it.
 fn cleanup(repo: &Repo) {
     if remove_stale_worktrees(repo, DEFAULT_KEEP_PREV) == 0 {
         return;
@@ -1277,8 +1384,8 @@ fn cleanup(repo: &Repo) {
     let root = repo.root.to_string_lossy();
     let steps: [&[&str]; 3] = [
         &["worktree", "prune", "--verbose"],
-        &["reflog", "expire", "--expire-unreachable=all", "--all"],
-        &["gc"],
+        &["pack-refs", "--all"],
+        &["repack", "-q", "-a", "-d", "--keep-unreachable"],
     ];
     for step in steps {
         let done = git_base_command()
@@ -1290,7 +1397,53 @@ fn cleanup(repo: &Repo) {
     }
 }
 
-/// Fetches `ref` with depth/unshallow per config (git-sync `fetch`).
+/// How much history a fetch asks for. The depth applies to the first fetch;
+/// afterwards git continues from what is there, because a fetch with a depth
+/// would cut the history off again and leave a session without a common ancestor
+/// with the new commits. A larger depth in the configuration deepens the
+/// history, 0 completes it, a smaller one changes nothing.
+fn history_args(repo: &Repo) -> Result<Vec<String>> {
+    let recorded = fs::read_to_string(repo.root.join(".git").join(DEPTH_FILE))
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok());
+    if repo.depth == 0 {
+        let shallow = is_shallow(repo)?;
+        return Ok(shallow
+            .then(|| "--unshallow".to_string())
+            .into_iter()
+            .collect());
+    }
+    if repo.root.join(".git").join("shallow").is_file() {
+        return Ok(match recorded {
+            Some(had) if had < repo.depth => vec![format!("--deepen={}", repo.depth - had)],
+            Some(_) => Vec::new(),
+            // A checkout of an earlier release (no record, refs of its own):
+            // the first fetch of all branches sets the boundary for each.
+            None if current_linked_sha(repo).is_some() => vec![format!("--depth={}", repo.depth)],
+            // A repair: the kept boundary says how far back to go.
+            None => Vec::new(),
+        });
+    }
+    // No boundary: the history is complete, or a repair lost the record of it
+    // and has to bring back everything.
+    let root = repo.root.to_string_lossy();
+    let has_refs = git_stdout(git_base_command()?.args([
+        "-C",
+        &root,
+        "for-each-ref",
+        "--count=1",
+        "refs/remotes",
+    ]))
+    .is_some_and(|o| !o.is_empty());
+    Ok(if has_refs || recorded.is_some() {
+        Vec::new()
+    } else {
+        vec![format!("--depth={}", repo.depth)]
+    })
+}
+
+/// Fetches the ref of the checkout and all branches. The ref comes first, so
+/// `FETCH_HEAD` names it.
 fn fetch_ref(repo: &Repo) -> Result<()> {
     let mut args: Vec<String> = vec![
         "-C".to_string(),
@@ -1298,18 +1451,13 @@ fn fetch_ref(repo: &Repo) -> Result<()> {
         "fetch".to_string(),
         repo.url.clone(),
         repo.reference.clone(),
+        "+refs/heads/*:refs/remotes/origin/*".to_string(),
         "--verbose".to_string(),
         "--no-progress".to_string(),
         "--prune".to_string(),
         "--no-auto-gc".to_string(),
     ];
-    if repo.depth > 0 {
-        args.push("--depth".to_string());
-        args.push(repo.depth.to_string());
-    } else if is_shallow(repo)? {
-        // The repo is shallow (a previous run used depth) but depth is off now: undo the shallow state.
-        args.push("--unshallow".to_string());
-    }
+    args.extend(history_args(repo)?);
     let out = run_git_with_timeout(git_base_command()?.args(&args), repo.fetch_timeout)
         .with_context(|| {
             format!(
@@ -1329,6 +1477,13 @@ fn fetch_ref(repo: &Repo) -> Result<()> {
         );
     }
     cleanup_git_locks(&repo.root);
+    let record = repo.root.join(".git").join(DEPTH_FILE);
+    let depth = fs::read_to_string(&record)
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .map_or(repo.depth, |had| had.max(repo.depth));
+    fs::write(&record, depth.to_string())
+        .with_context(|| format!("failed to write {}", record.display()))?;
     Ok(())
 }
 
@@ -1639,10 +1794,16 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
         let now = Instant::now();
         for repo in &cfg.repos {
             let st = states.entry(repo.name.clone()).or_default();
-            if !st.is_due(now, repo.period) {
+            // Taken before the fetch: a request that comes in meanwhile may
+            // want a commit this fetch does not see.
+            let requests = open_requests(&repo.root);
+            if requests.is_empty() && !st.is_due(now, repo.period) {
                 continue;
             }
-            match refresh_repo_token(cfg, repo).and_then(|token| sync_one(repo, token.as_ref())) {
+            let synced =
+                refresh_repo_token(cfg, repo).and_then(|token| sync_one(repo, token.as_ref()));
+            answer_requests(&requests, synced.is_ok());
+            match synced {
                 Ok(_) => {
                     crate::logging::succeeded(&format!("repo-sync:{}", repo.name));
                     st.succeed(Instant::now());
@@ -1728,7 +1889,14 @@ fn sleep_until_next_due(cfg: &RepoSyncConfig, states: &HashMap<String, RepoState
     if wait.is_zero() {
         wait = Duration::from_millis(10);
     }
-    std::thread::sleep(wait);
+    // A start of a session or job waits for the answer to its request.
+    let until = now + wait;
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        if cfg.repos.iter().any(|r| !open_requests(&r.root).is_empty()) {
+            return;
+        }
+        std::thread::sleep(left.min(REQUEST_POLL));
+    }
 }
 
 #[cfg(test)]
@@ -2114,7 +2282,7 @@ link = "/workspace/c"
             for needle in [
                 "[gc]",
                 "autoDetach = false",
-                "pruneExpire = now",
+                "pruneExpire = never",
                 "helper = cache --timeout 3600",
                 "askPass = true",
                 "directory = *",

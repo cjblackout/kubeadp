@@ -1193,6 +1193,9 @@ export interface AgentSessionRawSpec {
   model?: string;
   acceptTerms?: boolean;
   displayName?: string;
+  repository?: string;
+  baseBranch?: string;
+  /** Repository setting of 2026.12.1; the form carries it along. */
   repo?: { url?: string; ref?: string; secretRef?: { name?: string } };
   sessionId?: string;
   remoteName?: string;
@@ -1232,6 +1235,12 @@ export interface AgentSession {
   hindsightBank?: string;
   hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   name: string;
+  /** Names the folder and the branch of the session. */
+  id?: string;
+  repository?: string;
+  branch?: string;
+  baseBranch?: string;
+  workDir?: string;
   namespace: string;
   agentName: string;
   displayName?: string;

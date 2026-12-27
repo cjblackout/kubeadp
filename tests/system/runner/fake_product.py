@@ -463,23 +463,24 @@ def extract_todos(engine: str, log: str) -> List[Dict[str, Any]]:
 def seed_project_repos(wt: FakeWorktree, project: Optional[Dict[str, Any]]) -> None:
     """Materialize a project's repo checkouts before the job runs, mirroring the
     repo-sync sidecar + the workspace layout (core/workspace_layout.rs): every
-    repo is checked out at ${WORKSPACE_DIR}/projects/<repo.name> (a real git
+    repo is checked out at ${WORKSPACE_DIR}/<project>/contexts/<repo.name> (a real git
     repo, so the worker's projects listing picks it up), carrying the ref it was
     synced at. A project without repositories gets one of its own name.
-    The job's own writes land at the worktree root, outside projects/."""
+    The job's own writes land at the worktree root, outside contexts/."""
     repos: List[Dict[str, Any]] = []
+    owner = ((project or {}).get("metadata") or {}).get("name") or DEFAULT_PROJECT
     if project:
         repos = ((project.get("spec") or {}).get("repos") or [])
     for repo in repos:
-        _seed_repo(wt, repo.get("name", ""), (repo.get("git") or {}).get("ref", "HEAD"))
+        _seed_repo(wt, owner, repo.get("name", ""), (repo.get("git") or {}).get("ref", "HEAD"))
     if not repos:
-        _seed_repo(wt, project["metadata"]["name"] if project else DEFAULT_PROJECT, "HEAD")
+        _seed_repo(wt, owner, owner, "HEAD")
 
 
-def _seed_repo(wt: FakeWorktree, rname: str, ref: str) -> None:
+def _seed_repo(wt: FakeWorktree, project: str, rname: str, ref: str) -> None:
     if not rname:
         return
-    base = os.path.join(wt.root, "projects", rname)
+    base = os.path.join(wt.root, project, "contexts", rname)
     head = os.path.join(base, ".git", "HEAD")
     os.makedirs(os.path.dirname(head), exist_ok=True)
     if not os.path.exists(head):
@@ -745,7 +746,7 @@ class FakeCluster:
 
     def worker_projects(self, agent: str, namespace: str) -> List[Dict[str, Any]]:
         """The worker's GET /api/v1/projects BARE array (internal/kubeadp
-        ProjectEntry): the real git repos directly under <workspace>/projects/,
+        ProjectEntry): the real git repos at <workspace>/<project>/contexts/,
         with the default `workspace` project, the `projects` dir itself,
         dot-dirs and non-repos all skipped."""
         out: List[Dict[str, Any]] = []
@@ -761,8 +762,8 @@ class FakeCluster:
                 if not git.get("repository"):
                     continue
                 out.append({
-                    "name": name,
-                    "path": "/workspace/projects/%s" % name,
+                    "name": "%s/%s" % (p["metadata"]["name"], name),
+                    "path": "/workspace/%s/contexts/%s" % (p["metadata"]["name"], name),
                     "source": git.get("repository", "created in the workspace"),
                     "branch": "main",
                     "head": "abc1234",

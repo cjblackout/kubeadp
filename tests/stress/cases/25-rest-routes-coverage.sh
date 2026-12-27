@@ -138,7 +138,7 @@ EOF
     return 1
   }
   # A branch of its own in the checkout proves that the list is the one of the worker.
-  kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- git -C "/workspace/projects/${repo}" branch feature-x >/dev/null || return 1
+  kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- git -C "/workspace/${proj}/contexts/${repo}" branch feature-x >/dev/null || return 1
 
   local path="/api/v1/namespaces/${STRESS_NS}/projects/${proj}/repos/${repo}/branches"
 

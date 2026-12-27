@@ -17,7 +17,13 @@ import (
 
 // AgentSessionResponse represents an AgentSession in the API.
 type AgentSessionResponse struct {
-	Name              string                                `json:"name"`
+	Name string `json:"name"`
+	// ID names the folder and the branch of the session.
+	ID                string                                `json:"id,omitempty"`
+	Repository        string                                `json:"repository,omitempty"`
+	Branch            string                                `json:"branch,omitempty"`
+	BaseBranch        string                                `json:"baseBranch,omitempty"`
+	WorkDir           string                                `json:"workDir,omitempty"`
 	DisplayName       string                                `json:"displayName"`
 	Namespace         string                                `json:"namespace"`
 	AgentName         string                                `json:"agentName"`
@@ -58,6 +64,8 @@ type AgentSessionResponse struct {
 type AgentSessionSpecResponse struct {
 	AgentRef           string   `json:"agentRef"`
 	Project            string   `json:"project,omitempty"`
+	Repository         string   `json:"repository,omitempty"`
+	BaseBranch         string   `json:"baseBranch,omitempty"`
 	Model              string   `json:"model,omitempty"`
 	RepoURL            string   `json:"repoURL,omitempty"`
 	RepoRef            string   `json:"repoRef,omitempty"`
@@ -172,6 +180,12 @@ type CreateAgentSessionRequest struct {
 	// to the Agent named in agentName, otherwise the create answers 400 with
 	// code `project_not_attached`.
 	Project string `json:"project,omitempty"`
+	// Repository names the repository of the Project; required when the
+	// Project has several.
+	Repository string `json:"repository,omitempty"`
+	// BaseBranch is the branch the session starts from; default: the one of
+	// the repository in the Project.
+	BaseBranch string `json:"baseBranch,omitempty"`
 	// Model is the model of the session; a create without one answers 400 with
 	// code `model_required`.
 	Model            string                      `json:"model,omitempty"`

@@ -55,6 +55,7 @@ pub mod run_creds;
 pub mod run_home;
 pub mod run_settings;
 pub mod runner;
+pub mod source;
 pub mod spawn;
 pub mod storage_usage;
 pub mod workspace_layout;

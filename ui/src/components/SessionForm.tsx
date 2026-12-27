@@ -21,9 +21,8 @@ import FormShell, { countSet, openFields, type FormSectionConfig } from './FormS
 import ListEditor from './ListEditor';
 import ModelPicker from './ModelPicker';
 import NameField, { nameError } from './NameField';
-import ProjectPicker from './ProjectPicker';
-import ReferencePicker from './ReferencePicker';
-import { INPUT_GROUP, SETTINGS_GROUP, runInputSections, runInputsFromSpec, runInputsToSpec } from './RunInputs';
+import { SETTINGS_GROUP, runInputSections, runInputsFromSpec, runInputsToSpec } from './RunInputs';
+import SourcePicker from './SourcePicker';
 import TriSelect, { boolToTri, triToBool, type TriValue } from './TriSelect';
 
 export interface SessionFormProps {
@@ -58,9 +57,8 @@ function sessionState(spec: AgentSessionRawSpec, initial?: AgentSession) {
     remoteName: spec.remoteName ?? '',
     sessionId: spec.sessionId ?? '',
     engineArgs: spec.claudeArgs ?? [],
-    repoURL: spec.repo?.url ?? '',
-    repoRef: spec.repo?.ref ?? '',
-    repoSecret: spec.repo?.secretRef?.name ?? '',
+    repository: spec.repository ?? '',
+    baseBranch: spec.baseBranch ?? '',
     memory: boolToTri(memory.enabled) as TriValue,
     memoryAutoRetain: boolToTri(memory.autoRetain) as TriValue,
     memoryTurnSync: boolToTri(memory.turnSync) as TriValue,
@@ -128,14 +126,8 @@ export default function SessionForm({
     remoteName: text(state.remoteName),
     sessionId: text(state.sessionId),
     claudeArgs: list(state.engineArgs.map((a) => a.trim()).filter(Boolean)),
-    repo: text(state.repoURL)
-      ? {
-          ...stored.repo,
-          url: state.repoURL.trim(),
-          ref: text(state.repoRef),
-          secretRef: text(state.repoSecret) ? { name: state.repoSecret.trim() } : undefined,
-        }
-      : undefined,
+    repository: text(state.repository),
+    baseBranch: text(state.baseBranch),
     hindsight: filled({
       ...stored.hindsight,
       enabled: triToBool(state.memory),
@@ -299,19 +291,26 @@ export default function SessionForm({
                   onChange={(next) => {
                     setAgentKey(next);
                     // Projects and models belong to the agent.
-                    if (next !== agentKey) set({ project: '', model: '' });
+                    if (next !== agentKey) set({ project: '', repository: '', baseBranch: '', model: '' });
                   }}
                   error={shown.agent}
                 />
               )
             )}
-            <ProjectPicker
-              namespace={namespace}
-              agent={agentName ? agent : undefined}
-              project={state.project}
-              onProjectChange={(project) => set({ project })}
-              projectError={shown.project}
-            />
+            {isEdit ? (
+              <FormField id="project" label="Project" hint="Project, context and branch are immutable after creation.">
+                <input id="project" type="text" value={state.project} disabled readOnly className={monoInputClass} />
+              </FormField>
+            ) : (
+              <SourcePicker
+                branchId="session-branch"
+                namespace={namespace}
+                agent={agentName ? agent : undefined}
+                value={{ project: state.project, repository: state.repository, branch: state.baseBranch }}
+                onChange={({ project, repository, branch }) => set({ project, repository, baseBranch: branch })}
+                projectError={shown.project}
+              />
+            )}
             <ModelPicker
               id="session-model"
               namespace={namespace}
@@ -337,52 +336,6 @@ export default function SessionForm({
             </div>
             {shown.acceptTerms && <p className={errorClass}>{shown.acceptTerms}</p>}
           </div>
-        </div>
-      ),
-    },
-    {
-      id: 'section-repository',
-      group: INPUT_GROUP,
-      title: 'Repository',
-      description: 'Dedicated repository clone of the session.',
-      setCount: countSet(state.repoURL),
-      render: () => (
-        <div className="space-y-4">
-          <FormField id="session-repo-url" label="URL" hint="Default: the workspace of the project.">
-            <input
-              id="session-repo-url"
-              type="text"
-              value={state.repoURL}
-              onChange={(e) => set({ repoURL: e.target.value })}
-              placeholder="https://github.com/example/repo.git"
-              className={monoInputClass}
-            />
-          </FormField>
-          {state.repoURL.trim() && (
-            <div className={gridClass}>
-              <FormField id="session-repo-ref" label="Branch or Tag" hint="Default: the default branch of the repository.">
-                <input
-                  id="session-repo-ref"
-                  type="text"
-                  value={state.repoRef}
-                  onChange={(e) => set({ repoRef: e.target.value })}
-                  placeholder="main"
-                  className={monoInputClass}
-                />
-              </FormField>
-              <FormField id="session-repo-secret" label="Credential" hint="Secret with the key password for private repositories.">
-                <ReferencePicker
-                  id="session-repo-secret"
-                  kind="secret"
-                  namespace={namespace}
-                  value={state.repoSecret}
-                  onChange={(repoSecret) => set({ repoSecret })}
-                  includeEmpty
-                  allowCustom
-                />
-              </FormField>
-            </div>
-          )}
         </div>
       ),
     },

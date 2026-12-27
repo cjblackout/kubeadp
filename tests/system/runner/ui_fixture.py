@@ -332,7 +332,7 @@ def _collect_fixture(
         # the project (and so the directory) depends on the Agent's repositories: find it by job id
         found = cluster.exec_in_pod(
             server_pod, namespace,
-            ["sh", "-c", "ls -d %s/.agent-jobs/*/%s 2>/dev/null | head -1"
+            ["sh", "-c", "ls -d %s/*/jobs/%s 2>/dev/null | head -1"
              % (workdir.rstrip("/"), status.get("jobId") or worker_cr.get("jobId") or "none")],
         ).strip()
         worktree = found or workdir
@@ -341,7 +341,7 @@ def _collect_fixture(
     except truth.ClusterError as exc:
         listing = cluster.exec_in_pod(
             server_pod, namespace,
-            ["sh", "-c", "ls -la %s %s/.agent-jobs/* 2>&1 | head -40" % (worktree, workdir.rstrip("/"))])
+            ["sh", "-c", "ls -la %s %s/*/jobs/* 2>&1 | head -40" % (worktree, workdir.rstrip("/"))])
         raise truth.ClusterError("%s\njobId=%r worker=%r worktree=%r\nstatus=%r\n%s" % (
             exc, status.get("jobId"), worker_cr, worktree, status, listing))
 

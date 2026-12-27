@@ -26,7 +26,8 @@ type agentConfig struct {
 	kubeadpImage         string // kubeadp-agent image (runs worker and orchestrator)
 	workspaceDir         string
 	contexts             []kubeadpv1alpha1.ContextItem
-	emptyProjects        []string          // Projects without repositories: each gets an empty repository at <workspaceDir>/projects/<name>
+	projects             []string          // Projects of the Agent: each has a folder in the workspace
+	emptyProjects        []string          // Projects without repositories: each gets an empty repository in its contexts folder
 	projectBanks         map[string]string // Maps each Project name (and each of its repo names) to its effective Hindsight memory bank
 	skills               []kubeadpv1alpha1.SkillSource
 	plugins              []kubeadpv1alpha1.PluginSpec          // OpenCode plugins to load

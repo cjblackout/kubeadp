@@ -90,8 +90,8 @@ func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 	if !strings.Contains(script, "exec kubeadp-agent run") || strings.Contains(script, "opencode serve") {
 		t.Errorf("server command must run the kubeadp-agent daemon, got: %s", script)
 	}
-	if !strings.Contains(script, "'/workspace/workspace'") || !strings.Contains(script, "commit -q --allow-empty") {
-		t.Errorf("server command must handle the legacy workspace repository once: %s", script)
+	if !strings.Contains(script, "'/workspace/app/contexts/app'") || !strings.Contains(script, "commit -q --allow-empty") {
+		t.Errorf("server command must create the repository of a project without repositories: %s", script)
 	}
 
 	// Probes use the worker health endpoints. Startup and liveness go to the

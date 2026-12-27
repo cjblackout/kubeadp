@@ -352,6 +352,136 @@ pub fn ensure_private_repo(
     project_dir: &Path,
     base_ref: &str,
 ) -> Result<PathBuf> {
+    ensure_repo_and_base(config, project, project_dir, base_ref).map(|(repo, _)| repo)
+}
+
+/// The hooks of a job store. A run cannot change them.
+const JOB_STORE_HOOK: &str = "#!/bin/sh\n\
+# git cannot remove this file itself: that needs a lock in the shared store.\n\
+# While it exists, git refuses to amend and to merge.\n\
+f=\"$(git rev-parse --git-path CHERRY_PICK_HEAD)\" && [ -f \"$f\" ] && rm -f -- \"$f\"\n\
+exit 0\n";
+const JOB_STORE_HOOKS: [&str; 2] = ["post-commit", "post-rewrite"];
+
+/// The job store of a repository with a source: it holds the branches,
+/// worktree entries and commits of the jobs and borrows the history. Returns
+/// the store and the commit `base_ref` names.
+fn ensure_job_store(
+    config: &Config,
+    key: &str,
+    project_dir: &Path,
+    source: &Path,
+    base_ref: &str,
+) -> Result<(PathBuf, String)> {
+    use crate::core::source::{self, Refresh};
+    use std::os::unix::fs::PermissionsExt as _;
+    let store = private_repo_path(config, key);
+    fs::create_dir_all(&store)
+        .with_context(|| format!("failed to create the job store {}", store.display()))?;
+
+    let commit = |rev: &str| {
+        git_stdout(
+            &store,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{rev}^{{commit}}"),
+            ],
+        )
+    };
+    // A commit never changes, everything else has to be the latest state. The
+    // wait is outside of the lock: one fetch answers all starts.
+    let present =
+        is_full_sha(base_ref) && store.join("HEAD").exists() && commit(base_ref).is_some();
+    if !present {
+        let answer = source::request_refresh(source, source::REFRESH_TIMEOUT)?;
+        if answer != Refresh::Done {
+            tracing::warn!(
+                component = "repos",
+                repository = %key,
+                error = ?answer,
+                action = "degraded",
+                "the repository could not be refreshed; starting from its last state"
+            );
+        }
+    }
+
+    let _lock = RepoLock::acquire(&store)?;
+    let origin = repo_source(project_dir);
+    if !store.join("HEAD").exists() {
+        git_run(&store, &["init", "-q", "--bare"], false)
+            .with_context(|| format!("failed to create the job store {}", store.display()))?;
+        git_run(&store, &["remote", "add", "origin", &origin], true)?;
+        // A job cannot write the configuration of the store. Without this
+        // `git checkout main` tries to and stops half-way.
+        git_run(&store, &["config", "branch.autoSetupMerge", "false"], true)?;
+        let hooks = store.join("hooks");
+        fs::create_dir_all(&hooks)?;
+        for name in JOB_STORE_HOOKS {
+            let path = hooks.join(name);
+            fs::write(&path, JOB_STORE_HOOK)
+                .and_then(|()| fs::set_permissions(&path, fs::Permissions::from_mode(0o755)))
+                .with_context(|| format!("failed to write {}", path.display()))?;
+        }
+    }
+    // Every time: the file lies where jobs can write.
+    source::borrow_objects(&store, source)?;
+    let args = source::pass_on_args(source);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    git_run(&store, &args, true).context("failed to take over the branches of the source")?;
+
+    // A branch name means the branch of the Git server, never one a job has
+    // created in the store.
+    let known = if base_ref == "HEAD" {
+        git_stdout(project_dir, &["rev-parse", "HEAD"]).and_then(|sha| commit(&sha))
+    } else if is_full_sha(base_ref) {
+        commit(base_ref)
+    } else {
+        let name = base_ref.strip_prefix("origin/").unwrap_or(base_ref);
+        commit(&format!("refs/remotes/origin/{name}"))
+    };
+    let base = match known {
+        Some(base) => base,
+        // A tag, or a commit no branch reaches.
+        None => {
+            git_fetch(
+                &store,
+                &origin,
+                &["fetch", "-q", "--depth=1", &origin, base_ref],
+            )
+            .with_context(|| format!("'{base_ref}' is not in the repository '{key}'"))?;
+            commit("FETCH_HEAD")
+                .ok_or_else(|| anyhow::anyhow!("'{base_ref}' does not name a commit"))?
+        }
+    };
+    Ok((store, base))
+}
+
+/// The repository the worktree of a job is made in, and the ref it starts from.
+pub fn ensure_repo_and_base(
+    config: &Config,
+    project: &str,
+    project_dir: &Path,
+    base_ref: &str,
+) -> Result<(PathBuf, String)> {
+    if crate::core::workspace_layout::split_key(project).is_some() {
+        if let Some(source) = crate::core::source::git_dir(&config.workspace_root, project_dir) {
+            return ensure_job_store(config, project, project_dir, &source, base_ref);
+        }
+    }
+    let repo = ensure_own_repo(config, project, project_dir, base_ref)?;
+    Ok((repo, base_ref.to_string()))
+}
+
+/// The private repository of a project without a source: a repository created
+/// in the workspace, or one of an earlier release.
+fn ensure_own_repo(
+    config: &Config,
+    project: &str,
+    project_dir: &Path,
+    base_ref: &str,
+) -> Result<PathBuf> {
     let repo = private_repo_path(config, project);
     fs::create_dir_all(&config.repos_root).with_context(|| {
         format!(

@@ -554,7 +554,7 @@ function JobDetailPage() {
             <JobFilesViewer
               namespace={namespace!}
               name={name!}
-              project={job.worker?.worktree?.match(/\.agent-jobs\/([^/]+)\//)?.[1]}
+              project={job.project}
               worktree={job.worker?.worktree}
             />
           </div>

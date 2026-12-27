@@ -87,12 +87,8 @@ func PreviewServiceName(agentName string) string {
 	return agentName + PreviewServiceSuffix
 }
 
-// SessionWorkDir returns the workdir of a session inside the orchestrator pod.
-func SessionWorkDir(workspaceDir, session string) string {
-	return path.Join(workspaceDir, sessionsDirName, session)
-}
-
-// SessionID returns the session UUID: spec.sessionId or the UUIDv5 of the name.
+// SessionID returns the id of the engine conversation: spec.sessionId, or a
+// UUIDv5 of the id of the session (of the name for a session of 2026.12.1).
 func SessionID(s *kubeadpv1alpha1.AgentSession) string {
 	if s.Spec.SessionID != "" {
 		return strings.ToLower(s.Spec.SessionID)
@@ -100,7 +96,11 @@ func SessionID(s *kubeadpv1alpha1.AgentSession) string {
 	// UUIDv5 in the DNS namespace.
 	h := sha1.New() //nolint:gosec // UUIDv5 is defined with SHA-1
 	h.Write([]byte{0x6b, 0xa7, 0xb8, 0x10, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8})
-	h.Write([]byte(s.Name))
+	if sessionHasProjectFolder(s) {
+		h.Write([]byte(s.Status.ID))
+	} else {
+		h.Write([]byte(s.Name))
+	}
 	b := h.Sum(nil)[:16]
 	b[6] = b[6]&0x0f | 0x50
 	b[8] = b[8]&0x3f | 0x80
@@ -214,6 +214,15 @@ type supervisorSession struct {
 	AcceptTerms        *bool             `json:"accept_terms,omitempty"`
 	Model              string            `json:"model,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
+
+	Repository *supervisorRepository `json:"repository,omitempty"`
+}
+
+// supervisorRepository is the repository the daemon creates for a session.
+type supervisorRepository struct {
+	Key        string `json:"key"`
+	Branch     string `json:"branch"`
+	BaseBranch string `json:"base_branch,omitempty"`
 }
 
 type supervisorEngineTerms struct {
@@ -239,7 +248,8 @@ func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.Ag
 func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string, turnSync bool) supervisorSession {
 	args := s.Spec.ClaudeArgs
 	out := supervisorSession{
-		Name: s.Name, Workdir: SessionWorkDir(workspaceDir, s.Name), SessionID: SessionID(s),
+		Name: s.Name, Workdir: SessionWorkDir(workspaceDir, s), SessionID: SessionID(s),
+		Repository:        sessionRepository(s),
 		ReadinessPollSecs: s.Spec.ReadinessPollSecs, HangTimeoutSecs: s.Spec.HangTimeoutSecs,
 		KillGraceSecs: s.Spec.KillGraceSecs, MaxCrashes: s.Spec.MaxCrashes,
 		CrashWindowSecs: s.Spec.CrashWindowSecs, FailedCooldownSecs: s.Spec.FailedCooldownSecs,
@@ -560,7 +570,7 @@ func buildSessionCloneInit(s *kubeadpv1alpha1.AgentSession, image, workspaceDir 
 	repo := s.Spec.Repo
 	env := []corev1.EnvVar{
 		{Name: "HOME", Value: DefaultHomeDir}, {Name: "GIT_TERMINAL_PROMPT", Value: "0"},
-		{Name: "SESSION_DIR", Value: SessionWorkDir(workspaceDir, s.Name)},
+		{Name: "SESSION_DIR", Value: SessionWorkDir(workspaceDir, s)},
 		{Name: "REPO_URL", Value: repo.URL}, {Name: "REPO_REF", Value: repo.Ref},
 	}
 	if repo.SecretRef != nil {
@@ -683,7 +693,7 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 	for _, s := range sortedSessions(sessions) {
 		if s.Spec.Repo == nil {
 			if !liveApply {
-				bare = append(bare, SessionWorkDir(ws, s.Name))
+				bare = append(bare, SessionWorkDir(ws, &s))
 			}
 			continue
 		}

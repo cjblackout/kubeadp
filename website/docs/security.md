@@ -203,6 +203,15 @@ A run with granted access gets its own short-lived Kubernetes API token. The con
 
 The daemon writes the payload into a private per-run directory on a tmpfs (`/run/kubeadp-agent/…`, directory `0700`, files `0600`, never the workspace): `token`, `ca.crt` and a `kubeconfig` whose user entry uses `tokenFile`, so a renewed token is picked up by `kubectl` and every client library without restarting the run. The sandbox hides the access directories of all runs, shows a run only its own one (read-only) and sets `KUBECONFIG`. Runs with `sandbox: false` share the user of the agent and are not separated from each other. A run sees only its own directory — never the Agent's token, another run's token, and the token value never appears in logs, conditions, events, API responses or the state database. Files are replaced by rename inside the directory and removed when the run ends, on delete, on revocation, and for unknown runs at daemon start.
 
+### Files of a run
+
+| | Own folder | `contexts/` of the Projects | Jobs and sessions of others | Repository of repo-sync |
+| --- | --- | --- | --- | --- |
+| Job | read and write | read | no access | objects read-only |
+| Session | read and write, its own Git repository | read | no access | objects read-only |
+
+Commits of a session stay in its folder until it pushes them; those of a job stay in the job store, where other jobs cannot read them as files. New commits are passed on to a session inside its own sandbox, without network and credentials, so a manipulated repository gains nothing. Runs with `sandbox: false` are not separated.
+
 ## Credential Management
 
 - Secrets mounted with restrictive file permissions (default `0600`)

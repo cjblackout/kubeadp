@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
@@ -209,8 +210,8 @@ func (h *ProjectHandler) Branches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	agentName := h.findReadyWorkerAgent(r.Context(), k8sClient, ns, &proj)
-	if agentName == "" {
+	agent := h.findReadyAgent(r.Context(), k8sClient, ns, &proj)
+	if agent == nil {
 		writeError(
 			w,
 			http.StatusConflict,
@@ -220,13 +221,13 @@ func (h *ProjectHandler) Branches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	wc, err := h.resolveWorkerClient(r.Context(), ns, agentName)
+	wc, err := h.resolveWorkerClient(r.Context(), ns, agent.Name)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "worker_unavailable", err.Error())
 		return
 	}
 
-	resp, err := wc.ProjectBranches(r.Context(), repo)
+	resp, err := wc.ProjectBranches(r.Context(), controller.WorkerRepository(agent, name, repo))
 	if err != nil {
 		writeWorkerError(w, err)
 		return
@@ -242,39 +243,38 @@ func (h *ProjectHandler) Branches(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *ProjectHandler) findReadyWorkerAgent(ctx context.Context, k8sClient client.Client, ns string, proj *kubeadpv1alpha1.Project) string {
+func (h *ProjectHandler) findReadyAgent(ctx context.Context, k8sClient client.Client, ns string, proj *kubeadpv1alpha1.Project) *kubeadpv1alpha1.Agent {
 	for _, candidate := range proj.Status.Agents {
 		var agent kubeadpv1alpha1.Agent
 		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: candidate}, &agent); err != nil {
 			continue
 		}
-		if isReadyWorkerAgent(&agent) {
-			return agent.Name
+		if isReadyAgent(&agent) {
+			return &agent
 		}
 	}
 
 	var list kubeadpv1alpha1.AgentList
 	if err := k8sClient.List(ctx, &list, client.InNamespace(ns)); err != nil {
-		return ""
+		return nil
 	}
 	for i := range list.Items {
 		agent := &list.Items[i]
-		if !isReadyWorkerAgent(agent) {
+		if !isReadyAgent(agent) {
 			continue
 		}
 		for _, ref := range agent.Spec.Projects {
 			if ref.Name == proj.Name {
-				return agent.Name
+				return agent
 			}
 		}
 	}
-	return ""
+	return nil
 }
 
-func isReadyWorkerAgent(agent *kubeadpv1alpha1.Agent) bool {
-	if !agent.HostsJobs() {
-		return false
-	}
+// isReadyAgent reports whether the daemon of the Agent answers; it lists the
+// branches also on an Agent that hosts only sessions.
+func isReadyAgent(agent *kubeadpv1alpha1.Agent) bool {
 	return agent.Status.Ready && agent.Status.URL != ""
 }
 

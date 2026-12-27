@@ -46,7 +46,14 @@ func projectBankMap(refs []kubeadpv1alpha1.ProjectReference, loaded map[string]*
 		delete(banks, name)
 	}
 	for _, ref := range refs {
-		banks[ref.Name] = effectiveProjectBank(loaded[ref.Name])
+		p := loaded[ref.Name]
+		bank := effectiveProjectBank(p)
+		banks[ref.Name] = bank
+		// The key says which Project is meant.
+		banks[RepositoryKey(p.Name, p.Name)] = bank
+		for _, repo := range p.Spec.Repos {
+			banks[RepositoryKey(p.Name, repo.Name)] = bank
+		}
 	}
 	return banks
 }

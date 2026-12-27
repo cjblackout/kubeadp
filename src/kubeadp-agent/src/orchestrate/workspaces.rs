@@ -306,6 +306,7 @@ pub fn resolve_supervisor_config_with_env(
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
         generated_candidates.push(default_sess);
     }
@@ -371,6 +372,7 @@ pub fn resolve_supervisor_config_with_env(
                     backoff_window_secs: 600.0,
                     resume_fail_quarantine_after: 5,
                     resume_fail_uptime_secs: 5.0,
+                    repository: None,
                 };
                 generated_candidates.push(ws_sess);
             }
@@ -673,6 +675,7 @@ mod tests {
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
         base.sessions.push(file_sess);
 
@@ -720,6 +723,7 @@ mod tests {
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
         base.sessions.push(file_sess);
 
@@ -766,6 +770,7 @@ mod tests {
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
         let mut s2 = s1.clone();
         s2.session_id = "id-2".to_string(); // Same name, different ID
@@ -820,6 +825,7 @@ mod tests {
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
         let mut s2 = s1.clone();
         s2.name = "file-2".to_string(); // Different name, same ID
@@ -1027,6 +1033,7 @@ mod tests {
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
         base.sessions.push(file_sess);
 

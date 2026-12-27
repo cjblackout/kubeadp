@@ -339,7 +339,7 @@ func (r *JobReconciler) submitJobToWorker(
 		return ctrl.Result{RequeueAfter: directSubmitBaseBackoff}, nil
 	}
 
-	req := buildStartRequest(job, cfg, repository)
+	req := buildStartRequest(job, cfg, WorkerRepository(agent, job.Spec.Project, repository))
 	if job.Spec.Project != "" {
 		_, memory, err := resolveProjectHindsight(ctx, r.Client, job.Namespace, job.Spec.Project)
 		if err != nil {

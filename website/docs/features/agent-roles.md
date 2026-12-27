@@ -68,7 +68,8 @@ spec:
   agentRef: {name: orchestrator}      # immutable
   project: web-app                    # immutable, attached to the Agent
   model: opencode/big-pickle
-  repo: {url: https://github.com/org/repo.git, ref: main}   # a real clone used as the session's workdir
+  repository: web                     # needed when the Project has several
+  baseBranch: main                    # default: baseBranch of the repository
   sandbox: true
   grants:                             # what a sandboxed session may still use
     roPaths: [/workspace]
@@ -76,6 +77,10 @@ spec:
     env: [GH_TOKEN, EXAMPLE_*]
   instructions: {name: orchestrator-instructions, key: session-homepage.md}
 ```
+
+The session works in its own copy of the repository, `/workspace/<project>/sessions/<id>`, on the branch `session/<id>`; see [How Jobs and Sessions Use a Repository](./projects.md#how-jobs-and-sessions-use-a-repository). `spec.sessionId` continues an existing conversation of the engine; it is not the id of the session (`status.id`).
+
+`spec.repo` of 2026.12.1 (a clone of any address at `/workspace/sessions/<name>`) still works, but needs a restart of the Agent pod for every change; use `repository`.
 
 The controller mirrors the session's live state from the supervisor's sessions API (`phase`, `pid`, `uptimeSecs`, `restartCount`, `lastExitReason`, health) into the status. When the orchestrator daemon advertises the `sessions.apply` feature (`Agent.status.worker.features`), the controller applies session configuration live via `PUT /api/v1/sessions/{name}` and deletes it via `DELETE /api/v1/sessions/{name}` without rolling the orchestrator pod (except for changes to `spec.repo` or `spec.instructions`, which require pod resources/mounts). The `Applied` condition reports `Applied`, `AppliedPendingRestart` (during migration from file-defined sessions), `RequiresPodRoll`, or `ApplyFailed`. On older daemons without `sessions.apply`, the controller renders every AgentSession into the orchestrator's supervisor ConfigMap (the pod rolls when it changes). `spec.suspended: true` stops the session without restarting the pod; the supervisor's crash handling (`maxCrashes`, `crashWindowSecs`, `failedCooldownSecs`, `hangTimeoutSecs`) is tunable per session.
 

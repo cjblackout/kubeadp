@@ -555,9 +555,10 @@ EOF
   }
   poll_until 90 2 "${ag}-j1 running with jobId" _hosts_check_26 || return 1
 
-  local job_id sess_id pod
+  local job_id sess_id sess_dir pod
   job_id="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "${ag}-j1" -o jsonpath='{.status.jobId}')"
   sess_id="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "${ag}-s1" -o jsonpath='{.status.sessionId}')"
+  sess_dir="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "${ag}-s1" -o jsonpath='{.status.workDir}')"
   pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=${ag}" -o jsonpath='{.items[0].metadata.name}')"
 
   _hosts_tokens_written() {
@@ -573,7 +574,7 @@ EOF
     JPOL="$SR/logs/${JID}.policy.json"; SPOL="/tmp/session-policy-${SID}.json"
     JLOG="$SR/logs/${JID}.log"; JDATA="$SR/job-data/${JID}"; SDATA="$SR/session-data/${SNAME}"
     JTOK="$AR/jobs/${JID}/token"; STOK="$AR/sessions/${SNAME}/token"
-    JWORK="$(ls -d /workspace/.agent-jobs/*/"${JID}" | head -n1)"; SWORK="/workspace/sessions/${SNAME}"
+    JWORK="$(ls -d /workspace/*/jobs/"${JID}" | head -n1)"; SWORK="$4"
     for d in "$JDATA" "$SDATA" "$JWORK" "$SWORK"; do
       [ -d "$d" ] && echo iso-probe > "$d/.iso-probe" || echo "MISSING:$d"
     done
@@ -591,7 +592,7 @@ EOF
     for f in "$STOK" "$SPOL" "$SDATA/.iso-probe"; do refused job "$JPOL" "$f"; done
     for f in "$JTOK" "$JPOL" "$JLOG" "$JDATA/.iso-probe" "$JWORK/.iso-probe"; do refused session "$SPOL" "$f"; done
     echo CHECKED
-  ' -- "$job_id" "$sess_id" "${ag}-s1" 2>&1 || true)"
+  ' -- "$job_id" "$sess_id" "${ag}-s1" "$sess_dir" 2>&1 || true)"
   assert_eq "CHECKED" "$answer" "a job and a session of one agent cannot read the data of each other" || return 1
   return 0
 }

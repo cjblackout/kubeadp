@@ -1,6 +1,4 @@
-import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../api/client';
+import { useState } from 'react';
 import Checkbox from './Checkbox';
 import DurationInput from './DurationInput';
 import EffortSelect from './EffortSelect';
@@ -8,7 +6,7 @@ import FormField from './FormField';
 import { countSet } from './FormShell';
 import ListEditor from './ListEditor';
 import ModelPicker from './ModelPicker';
-import ProjectPicker from './ProjectPicker';
+import SourcePicker from './SourcePicker';
 import KeyPicker from './KeyPicker';
 import ReferencePicker from './ReferencePicker';
 import WorktreePicker from './WorktreePicker';
@@ -224,71 +222,17 @@ export function JobSourceFields({
   projectError?: string;
   modelError?: string;
 }) {
-  // The default branch is only filled in after the user picks a project or a
-  // repository; opening a stored object must not add fields to the patch.
-  const [sourceTouched, setSourceTouched] = useState(false);
-
-  const { data: projectsData } = useQuery({
-    queryKey: ['projects', namespace],
-    queryFn: () => api.listProjects(namespace),
-    enabled: !!namespace,
-  });
-  const repos = projectsData?.projects?.find((p) => p.name === value.project)?.repos ?? [];
-  const repo = value.repository || (repos.length === 1 ? repos[0].name : '');
-
-  const { data: branches, isLoading: branchesLoading, isError: branchesError } = useQuery({
-    queryKey: ['project-repo-branches', namespace, value.project, repo],
-    queryFn: () => api.listProjectRepoBranches(namespace, value.project, repo),
-    enabled: !!namespace && !!value.project && !!repo,
-  });
-
-  useEffect(() => {
-    if (!sourceTouched || !repo || value.gitRef) return;
-    const branch = branches?.default || repos.find((r) => r.name === repo)?.defaultBranch;
-    if (branch) onChange({ ...value, gitRef: branch });
-  }, [branches, repo, repos, value, onChange, sourceTouched]);
-
-  const branchNames = branches?.branches ?? [];
-  const showBranch = !!repo || !!value.gitRef;
-
   return (
     <>
       <div className={gridClass}>
-        <ProjectPicker
+        <SourcePicker
+          branchId="job-gitRef"
           namespace={namespace}
           agent={agent}
-          project={value.project}
-          onProjectChange={(project) => {
-            setSourceTouched(true);
-            onChange({ ...value, project, repository: '', gitRef: '' });
-          }}
-          repository={value.repository}
-          onRepositoryChange={(repository) => {
-            setSourceTouched(true);
-            onChange({ ...value, repository, gitRef: '' });
-          }}
+          value={{ project: value.project, repository: value.repository, branch: value.gitRef }}
+          onChange={({ project, repository, branch }) => onChange({ ...value, project, repository, gitRef: branch })}
           projectError={projectError}
         />
-        {showBranch && (
-          <FormField
-            id="job-gitRef"
-            label="Branch"
-            error={branchesError ? 'The branches could not be loaded.' : undefined}
-            hint={repos.length === 1 ? `Context: ${repos[0].name}` : undefined}
-          >
-            <Select
-              id="job-gitRef"
-              value={value.gitRef}
-              onChange={(gitRef) => onChange({ ...value, gitRef })}
-              disabled={!repo || branchesLoading}
-              placeholder={branchesLoading ? 'Loading branches' : 'Default branch'}
-              options={(value.gitRef && !branchNames.includes(value.gitRef)
-                ? [value.gitRef, ...branchNames]
-                : branchNames
-              ).map((b) => ({ value: b, label: b }))}
-            />
-          </FormField>
-        )}
       </div>
       <div className={gridClass}>
         <ModelPicker

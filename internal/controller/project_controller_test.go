@@ -50,7 +50,7 @@ func TestProjectReposAreInjectedIntoAttachedAgents(t *testing.T) {
 	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.contexts) != 2 || cfg.contexts[0].Name != "api" || cfg.contexts[1].Name != "ui" {
+	if len(cfg.contexts) != 2 || cfg.contexts[0].Name != "web.api" || cfg.contexts[1].Name != "web.ui" {
 		t.Fatalf("contexts = %+v", cfg.contexts)
 	}
 	r := &AgentReconciler{Client: c, Scheme: scheme}
@@ -59,10 +59,10 @@ func TestProjectReposAreInjectedIntoAttachedAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := planRepoSync("/workspace", gms)
-	if len(plan.repos) != 2 || plan.repos[0].name != "api" || plan.repos[1].name != "ui" {
+	if len(plan.repos) != 2 || plan.repos[0].name != "web.api" || plan.repos[1].name != "web.ui" {
 		t.Fatalf("repo-sync repos = %+v", plan.repos)
 	}
-	if plan.repos[0].link != "/workspace/projects/api" {
+	if plan.repos[0].link != "/workspace/web/contexts/api" {
 		t.Fatalf("link = %q", plan.repos[0].link)
 	}
 }
@@ -82,7 +82,7 @@ func TestAgentWithTwoProjectsOnlyReceivesReposInPod(t *testing.T) {
 	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.contexts) != 2 || cfg.contexts[0].Name != "repo-a" || cfg.contexts[1].Name != "repo-b" {
+	if len(cfg.contexts) != 2 || cfg.contexts[0].Name != "alpha.repo-a" || cfg.contexts[1].Name != "beta.repo-b" {
 		t.Fatalf("pod contexts must contain only repos, got %+v", cfg.contexts)
 	}
 	if len(cfg.skills) != 0 {
@@ -90,8 +90,8 @@ func TestAgentWithTwoProjectsOnlyReceivesReposInPod(t *testing.T) {
 	}
 }
 
-// Two attached Projects with the same repository name would share one directory: refused.
-func TestProjectsWithTheSameRepoNameConflictOnOneAgent(t *testing.T) {
+// Two attached Projects may use the same repository name: each has its own folder and history.
+func TestProjectsWithTheSameRepoNameOnOneAgent(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	agent := testProjectAgent("a", "b")
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, testProject("a", "app"), testProject("b", "app")).Build()
@@ -100,8 +100,13 @@ func TestProjectsWithTheSameRepoNameConflictOnOneAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &AgentReconciler{Client: c, Scheme: scheme}
-	if _, _, _, _, err := r.processAgentContexts(context.Background(), agent, cfg); err == nil {
-		t.Fatal("expected a mount path conflict")
+	_, _, _, gms, err := r.processAgentContexts(context.Background(), agent, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := planRepoSync("/workspace", gms)
+	if len(plan.repos) != 2 || plan.repos[0].link != "/workspace/a/contexts/app" || plan.repos[1].link != "/workspace/b/contexts/app" || plan.repos[0].root == plan.repos[1].root {
+		t.Fatalf("repos = %+v", plan.repos)
 	}
 }
 
@@ -139,20 +144,6 @@ func TestApplyProjectsCollectsEmptyProjects(t *testing.T) {
 	}
 	if len(cfg.emptyProjects) != 1 || cfg.emptyProjects[0] != "web" {
 		t.Fatalf("emptyProjects = %v, want [web]", cfg.emptyProjects)
-	}
-}
-
-// A Project without repositories whose name equals a repository of another
-// Project of the same Agent is a conflict: both would share one directory.
-func TestEmptyProjectNameConflictsWithAnotherProjectsRepository(t *testing.T) {
-	scheme := kubeadpTestScheme(t)
-	agent := testProjectAgent("web", "data")
-	c := fake.NewClientBuilder().WithScheme(scheme).
-		WithObjects(agent, testProject("web"), testProject("data", "web")).Build()
-	cfg := ResolveAgentConfig(agent)
-	err := applyProjects(context.Background(), c, agent, &cfg)
-	if err == nil || !strings.Contains(err.Error(), `project "web"`) || !strings.Contains(err.Error(), `of project "data"`) {
-		t.Fatalf("applyProjects error = %v, want a conflict naming both projects", err)
 	}
 }
 
@@ -380,8 +371,26 @@ func TestApplyProjectsMapsBanksPerProject(t *testing.T) {
 	agent := testProjectAgent("a", "b", "d")
 	loaded := map[string]*kubeadpv1alpha1.Project{"a": a, "b": b, "d": d}
 	got := projectBankMap(agentProjects(agent), loaded)
-	want := map[string]string{"a": "bank-a", "b": "b", "d": "bank-a", "only-a": "bank-a"}
+	want := map[string]string{
+		"a": "bank-a", "b": "b", "d": "bank-a", "only-a": "bank-a",
+		// A key names its Project, so a shared repository has a bank too.
+		"a/a": "bank-a", "a/shared": "bank-a", "a/only-a": "bank-a",
+		"b/b": "b", "b/shared": "b", "b/a": "b",
+		"d/d": "bank-a", "d/only-a": "bank-a",
+	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("banks = %v, want %v", got, want)
+	}
+}
+
+// A Project whose name is a folder of an earlier release in the workspace is refused.
+func TestReservedProjectNames(t *testing.T) {
+	for _, name := range []string{"projects", "sessions"} {
+		if err := validateProject(testProject(name, "api")); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if err := validateProject(testProject("jobs", "api")); err != nil {
+		t.Error(err)
 	}
 }

@@ -156,6 +156,16 @@ spec:
       size: "10Gi"
 ```
 
+### What a Repository Needs on the Volume
+
+| Part | Size |
+| --- | --- |
+| History (`.roots`), once per repository of a Project | the history at the configured depth, all branches |
+| Files in `contexts/` | one checkout |
+| Every session or job | one checkout and its own commits; the history is not stored again |
+
+`git.depth` of the repository limits the history. A session or job can fetch older commits itself.
+
 ### Keeping Volumes Small
 
 A local volume does not enforce its requested size, so a full volume can fill the disk of its node. The worker therefore cleans up by itself, shortly after its start and then every 6 hours:
@@ -170,8 +180,6 @@ The worker measures both volumes every hour. `status.worker.storage` shows the u
 
 ### Limitations
 
-- When workspace persistence is enabled and repo-sync detects an existing repository, it skips cloning.
-  If the Agent's git ref changes, the existing checkout is not automatically updated.
 - Sessions and workspace can be configured independently (one, both, or neither)
 
 ## Suspend/Resume

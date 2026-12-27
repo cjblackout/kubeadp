@@ -1094,14 +1094,14 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 			"sh", "-c",
 			fmt.Sprintf("%s; cat > %s << 'KOCEOF'\n%s\nKOCEOF\n%s",
 				initPrefix, OpenCodeConfigPath, string(agentCfg.config.Raw),
-				workspaceInitScript(agentCfg.workspaceDir, daemonCommand, agentCfg.emptyProjects, homeInitDirs...)),
+				workspaceInitScript(agentCfg.workspaceDir, daemonCommand, agentCfg.projects, agentCfg.emptyProjects, homeInitDirs...)),
 		}
 	} else {
 		// Config is written by context-init, or no config at all
 		command = []string{
 			"sh", "-c",
 			fmt.Sprintf("%s; %s", initPrefix,
-				workspaceInitScript(agentCfg.workspaceDir, daemonCommand, agentCfg.emptyProjects, homeInitDirs...)),
+				workspaceInitScript(agentCfg.workspaceDir, daemonCommand, agentCfg.projects, agentCfg.emptyProjects, homeInitDirs...)),
 		}
 	}
 

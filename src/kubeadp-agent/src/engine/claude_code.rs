@@ -2823,6 +2823,7 @@ mod tests {
             backoff_window_secs: 60.0,
             resume_fail_quarantine_after: 3,
             resume_fail_uptime_secs: 60.0,
+            repository: None,
         }
     }
 
@@ -4047,6 +4048,7 @@ exit 0
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
 
         // Start mode: injects --session-id after --dangerously-skip-permissions
@@ -4142,6 +4144,7 @@ exit 0
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         }
     }
 

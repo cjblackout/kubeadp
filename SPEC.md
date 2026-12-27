@@ -191,7 +191,8 @@ Rules that must always hold:
 
 ### 3.3 Session lifecycle
 
-- Creating an AgentSession makes the orchestrator start the session; `spec.repo` or `spec.instructions` changes roll the session; deletion stops it.
+- Creating an AgentSession assigns `status.id` (12 random hexadecimal characters), resolves the repository of its Project once and records folder, repository, branch and base branch in the status; the agent creates the repository and starts the session. Without an unambiguous repository the session stays `Pending` (`ConfigValid=False`, reason `RepositoryRequired`).
+- A `spec.instructions` change rolls the pod of the session, as does `spec.repo` of 2026.12.1. Deletion stops the session and removes its folder.
 - Terminal cockpit: `GET /api/v1/namespaces/{ns}/agentsessions/{name}/terminal` is a WebSocket bridge to the orchestrator (read-only with `get`, read-write with `update`).
 - Session and job state survive a pod restart only with Agent persistence enabled.
 

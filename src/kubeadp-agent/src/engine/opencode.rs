@@ -2593,6 +2593,7 @@ mod tests {
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
 
         let plan = engine

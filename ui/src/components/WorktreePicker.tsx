@@ -24,5 +24,5 @@ export default function WorktreePicker({ namespace, agent, ...choice }: Worktree
       ? [{ value: job.worker.worktree, label: job.displayName || job.name }]
       : [],
   );
-  return <Choice {...choice} options={options} loading={isLoading} placeholder="Select a job" example="/workspace/.agent-jobs/web/1a2b3c4d" />;
+  return <Choice {...choice} options={options} loading={isLoading} placeholder="Select a job" example="/workspace/web/jobs/4f1c09ab72de" />;
 }

@@ -76,11 +76,11 @@ class Environment:
         status = job.get("status") or {}
         worktree = status.get("worker", {}).get("worktree", "")
         if not worktree:
-            # Fallback: <workspaceDir>/.agent-jobs/<project>/<jobId>
+            # Fallback: <workspaceDir>/<project>/jobs/<jobId>
             agent_cr = self.cluster.get("agent", agent, self.namespace) or {}
             ws = (agent_cr.get("spec") or {}).get("workspaceDir") or "/workspace"
             project = (job.get("spec") or {}).get("project") or DEFAULT_PROJECT
-            worktree = "%s/.agent-jobs/%s/%s" % (ws, project, status.get("jobId") or "")
+            worktree = "%s/%s/jobs/%s" % (ws, project, status.get("jobId") or "")
         pod, container = self.cluster.agent_server_pod(agent, self.namespace)
         return PodFS(self.cluster, pod, self.namespace, worktree,
                      workspace_root=self._agent_workspace_root(agent),

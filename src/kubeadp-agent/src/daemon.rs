@@ -106,28 +106,6 @@ pub fn prepare_jobs(config: &Config) {
         );
     }
 
-    // Migrate a pre-upgrade ("flat") workspace to the projects/ layout: move
-    // repositories still checked out directly under the workspace root into
-    // projects/ (keeping a compat symlink at the old path). Best effort, never
-    // fatal; repo-sync checkouts are re-pointed, data is never deleted.
-    match crate::core::workspace_layout::migrate_workspace_layout(&config.workspace_root) {
-        Ok(0) => {}
-        Ok(n) => tracing::info!(
-            component = "worker",
-            count = n,
-            projects_dir = %crate::core::workspace_layout::projects_dir(&config.workspace_root).display(),
-            "migrated project checkout(s) into projects directory"
-        ),
-        Err(e) => {
-            tracing::warn!(
-                component = "worker",
-                error = %e,
-                action = "degraded",
-                "workspace layout migration failed"
-            )
-        }
-    }
-
     // Only the worker's configured default engine is prepared here. Each
     // engine's home is prepared once at startup so the first job or session
     // does not pay for it; engines this worker does not serve by default are

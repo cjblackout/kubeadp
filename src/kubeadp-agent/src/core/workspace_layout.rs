@@ -2,18 +2,15 @@
 //!
 //! ```text
 //! <workspace>/<project>/contexts/<context>   clean copy of a repository
-//! <workspace>/<project>/sessions/<id>        worktree of a session
+//! <workspace>/<project>/sessions/<id>        repository of a session
 //! <workspace>/<project>/jobs/<id>            worktree of a job
 //! ```
 //!
 //! A repository is named by its key `<project>/<context>`. A name without a
-//! slash is a repository of an earlier release: its checkout lies in
+//! slash is a repository of 2026.12.1: its checkout lies in
 //! `<workspace>/projects/<name>` or `<workspace>/<name>`, the worktrees of its
 //! jobs in `<workspace>/<jobs_dir_name>/<name>/<id>`. Runs of that kind keep
 //! their paths, so an upgrade moves nothing that a run has written.
-//!
-//! [`migrate_workspace_layout`] moves the default repository of a still older
-//! workspace (`<workspace>/workspace`) below `projects/`.
 
 use std::fs;
 use std::io::Read;
@@ -21,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-/// The folder of the checkouts of an earlier release.
+/// The folder of the checkouts of 2026.12.1.
 pub const PROJECTS_DIR_NAME: &str = "projects";
 
 /// The folders of a project.
@@ -30,7 +27,7 @@ pub const SESSIONS_DIR: &str = "sessions";
 pub const JOBS_DIR: &str = "jobs";
 
 /// The project and the context a repository key names, `None` for the bare name
-/// of an earlier release.
+/// of 2026.12.1.
 pub fn split_key(key: &str) -> Option<(&str, &str)> {
     key.split_once('/')
 }
@@ -65,15 +62,15 @@ pub fn job_worktree(config: &crate::core::config::Config, key: &str, id: &str) -
 /// The run a path belongs to, by the place alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunPlace {
-    /// The worktree of a job. `key` is the repository of an earlier release,
+    /// The worktree of a job. `key` is the repository of 2026.12.1,
     /// which is part of the path; the present layout names the project only.
     Job {
         id: String,
         project: Option<String>,
         key: Option<String>,
     },
-    /// The worktree or working directory of a session.
-    Session,
+    /// The folder of a session. 2026.12.1 did not sort them by project.
+    Session { project: Option<String> },
 }
 
 /// The place `path` lies in, `None` when no run can write it. Both sides are
@@ -98,7 +95,7 @@ pub fn run_place(config: &crate::core::config::Config, path: &Path) -> Option<Ru
         .to_path_buf();
     let first = part(&rest, 0)?;
     if first == SESSIONS_DIR {
-        return Some(RunPlace::Session);
+        return Some(RunPlace::Session { project: None });
     }
     if first.starts_with('.') || first == PROJECTS_DIR_NAME {
         return None;
@@ -109,7 +106,9 @@ pub fn run_place(config: &crate::core::config::Config, path: &Path) -> Option<Ru
             project: Some(first),
             key: None,
         }),
-        SESSIONS_DIR => Some(RunPlace::Session),
+        SESSIONS_DIR => Some(RunPlace::Session {
+            project: Some(first),
+        }),
         _ => None,
     }
 }
@@ -131,7 +130,7 @@ pub fn run_dirs(workspace_root: &Path) -> Vec<PathBuf> {
 }
 
 /// The keys of all repositories of the workspace with their checkouts. The name
-/// an earlier release used is left out where it leads to a listed checkout.
+/// 2026.12.1 used is left out where it leads to a listed checkout.
 pub fn repositories(workspace_root: &Path) -> Vec<(String, PathBuf)> {
     let entries = |dir: &Path| -> Vec<(String, PathBuf)> {
         fs::read_dir(dir)
@@ -167,10 +166,6 @@ pub fn repositories(workspace_root: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
-/// Internal name of the legacy default repository, kept only for the one-time
-/// migration of a pre-upgrade (`<workspace>/workspace`) checkout.
-const LEGACY_REPOSITORY_NAME: &str = "workspace";
-
 /// Hard cap for one `git` lookup, mirroring the `projects` command.
 const GIT_TIMEOUT: Duration = Duration::from_secs(4);
 
@@ -191,6 +186,7 @@ pub fn project_checkout(workspace_root: &Path, key: &str) -> PathBuf {
     if checkout.exists() {
         checkout
     } else {
+        // A context with a mount path of its own.
         workspace_root.join(key)
     }
 }
@@ -203,41 +199,6 @@ pub fn project_source(project_dir: &Path) -> String {
         Some(url) => crate::core::repos::strip_url_userinfo(&url),
         None => "created in the workspace".to_string(),
     }
-}
-
-/// Idempotently migrates the legacy default repository to the `projects/`
-/// layout at startup.
-///
-/// A pre-upgrade workspace keeps the default project (a job without a project)
-/// as a real directory at `<workspace>/workspace`. This moves it to
-/// `<workspace>/projects/workspace` (data preserved, never deleted) and leaves
-/// a compatibility symlink at the old path. Git-context checkouts are not
-/// touched here: the operator re-links them through repo-sync (their data stays
-/// in `.roots/`), and stray repositories at the workspace root are
-/// intentionally left alone (they are not projects).
-///
-/// Returns the number of repositories migrated (0 or 1). `Err` is returned
-/// only on an IO failure mid-move; a missing workspace or an already-migrated
-/// layout is `Ok(0)`.
-pub fn migrate_workspace_layout(workspace_root: &Path) -> Result<usize, std::io::Error> {
-    let legacy = workspace_root.join(LEGACY_REPOSITORY_NAME);
-    let target = projects_dir(workspace_root).join(LEGACY_REPOSITORY_NAME);
-
-    // Only a real repository still at the legacy path is migrated; an absent
-    // path or a symlink (already migrated) is a no-op.
-    if legacy.is_symlink() || !(legacy.is_dir() && legacy.join(".git").exists()) {
-        return Ok(0);
-    }
-    if target.symlink_metadata().is_ok() {
-        // A counterpart already exists: never delete data, leave both in place.
-        return Ok(0);
-    }
-    fs::create_dir_all(projects_dir(workspace_root))?;
-    fs::rename(&legacy, &target)?;
-    // Compatibility symlink at the old path (best effort; a failure must not
-    // lose the data that is now safely in projects/).
-    let _ = std::os::unix::fs::symlink(&target, &legacy);
-    Ok(1)
 }
 
 /// Runs `git <args...>` in `dir` and returns the trimmed stdout when the
@@ -389,8 +350,15 @@ mod tests {
             run_place(&cfg, &ws.join(".agent-jobs/web/a1")),
             job("a1", None, Some("web"))
         );
-        for session in ["shop/sessions/b2", "sessions/homelab"] {
-            assert_eq!(run_place(&cfg, &ws.join(session)), Some(RunPlace::Session));
+        for (session, project) in [
+            ("shop/sessions/b2", Some("shop")),
+            ("sessions/homelab", None),
+        ] {
+            let project = project.map(str::to_string);
+            assert_eq!(
+                run_place(&cfg, &ws.join(session)),
+                Some(RunPlace::Session { project })
+            );
         }
         // Repositories may be called like a folder of runs.
         for other in [
@@ -428,54 +396,6 @@ mod tests {
             run_dirs(ws),
             [ws.join("shop/jobs"), ws.join("shop/sessions")]
         );
-    }
-
-    #[test]
-    fn migrate_moves_legacy_default_repo_and_links_back() {
-        let ws = tempfile::tempdir().unwrap();
-        let ws = ws.path();
-        fs::create_dir_all(ws).unwrap();
-        init_repo(&ws.join("workspace"));
-        // A stray git repo at the root: must NOT be moved (it is not a
-        // project, and the default migration only touches the default repo).
-        init_repo(&ws.join("stray"));
-
-        let migrated = migrate_workspace_layout(ws).unwrap();
-        assert_eq!(migrated, 1);
-
-        // The default repo moved into projects/, old path now a symlink.
-        assert!(ws.join("projects").join("workspace").join(".git").exists());
-        assert!(
-            ws.join("projects")
-                .join("workspace")
-                .join("repo.txt")
-                .exists(),
-            "the default repo's data must follow the move"
-        );
-        assert!(
-            ws.join("workspace").is_symlink(),
-            "old default path must be a symlink"
-        );
-        // The stray repo is left exactly where it was.
-        assert!(ws.join("stray").is_dir(), "stray repo must not be moved");
-        assert!(!ws.join("projects").join("stray").exists());
-        // Idempotent: a second run migrates nothing.
-        assert_eq!(migrate_workspace_layout(ws).unwrap(), 0);
-    }
-
-    #[test]
-    fn migrate_is_noop_when_default_absent_or_already_migrated() {
-        let ws = tempfile::tempdir().unwrap();
-        let ws = ws.path();
-        fs::create_dir_all(ws).unwrap();
-        // Absent default: no-op.
-        assert_eq!(migrate_workspace_layout(ws).unwrap(), 0);
-
-        // Already migrated (only a compat symlink at the old path): no-op.
-        fs::create_dir_all(ws.join("projects").join("workspace")).unwrap();
-        std::os::unix::fs::symlink(ws.join("projects").join("workspace"), ws.join("workspace"))
-            .unwrap();
-        assert_eq!(migrate_workspace_layout(ws).unwrap(), 0);
     }
 
     #[test]

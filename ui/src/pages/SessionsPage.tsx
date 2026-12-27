@@ -233,7 +233,7 @@ export default function SessionsPage() {
         message={
           deleteTarget && (
             <>
-              Delete session <DisplayName name={deleteTarget.name} displayName={deleteTarget.displayName} />? This action cannot be undone.
+              Delete session <DisplayName name={deleteTarget.name} displayName={deleteTarget.displayName} />? The folder of the session is deleted; commits that were not pushed are lost.
             </>
           )
         }

@@ -411,6 +411,19 @@ pub fn validate_grant_env_name(name: &str, session_name: &str) -> Result<(), Str
     Ok(())
 }
 
+/// See [`crate::orchestrate::session_repo`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionRepository {
+    /// `<project>/<context>`.
+    pub key: String,
+    /// The branch the copy starts on.
+    pub branch: String,
+    /// The branch of the Git server it starts from. Absent: the one of the
+    /// context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionConfig {
     pub name: String,
@@ -504,6 +517,11 @@ pub struct SessionConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 
+    /// The repository the session works on, in a copy of its own. `None`: the
+    /// folder of the session is used as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<SessionRepository>,
+
     #[serde(default = "default_base_backoff")]
     pub base_backoff_secs: f64,
 
@@ -589,6 +607,16 @@ impl SessionConfig {
         validate_duration_field("failed_cooldown_secs", n, self.failed_cooldown_secs)?;
         validate_duration_field("backoff_window_secs", n, self.backoff_window_secs)?;
         validate_duration_field("resume_fail_uptime_secs", n, self.resume_fail_uptime_secs)?;
+        if let Some(repository) = &self.repository {
+            let valid = crate::core::workspace_layout::is_valid_key(&repository.key)
+                && crate::core::workspace_layout::split_key(&repository.key).is_some();
+            if !valid {
+                return Err(format!(
+                    "Configuration error: field 'repository.key' in session '{n}' must be <project>/<context> (got '{}')",
+                    repository.key
+                ));
+            }
+        }
         if let Some(ref mf) = self.memory_file {
             if !mf.is_absolute() {
                 return Err(format!(
@@ -1203,6 +1231,7 @@ session_id = "id-b"
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
 
         // Explicit transcript_path wins over session_file and derived path
@@ -1298,6 +1327,7 @@ session_id = "id-b"
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         }
     }
 

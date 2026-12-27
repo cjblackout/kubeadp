@@ -847,7 +847,7 @@ arguments — on at start and after every restart in the same conversation. Unkn
 - `PUT /api/v1/sessions/{name}`: declaratively creates or live hot-replaces a
   dynamic session via `DynamicSessionManager` and persists it in
   `SessionStore` (`applied_sessions` table, migration 8; pod roll is only
-  needed for `spec.repo` or `spec.instructions` changes in the operator).
+  needed for `spec.instructions` changes, and for `spec.repo` of 2026.12.1, in the operator).
   Body = per-session JSON object of §4.2 (max 64 KiB);
   name validated as lowercase RFC1123-like 1..=63 chars and not shaped like a run id (8 or 12 hexadecimal characters);
   at most 256 API-applied sessions; rate-limited to 60/min per caller with
@@ -970,27 +970,35 @@ variable overrides; every other per-session option is the built-in generated
 default (§4.2), so a generated session runs the engine binary found on the
 supervisor's `PATH` in the workspace directory.
 
-Project layout: the checkout of every Git context with a relative (single-
-component) mount path, and of a project that has no repositories (one empty
-repository named after the project), lives in the `projects/` directory below
-the workspace root, i.e. `<workspace_root>/projects/<name>`; absolute mount
-paths are never moved.
-The legacy direct path `<workspace_root>/<name>` is kept as a compatibility
-symlink to the `projects/` checkout so existing prompts, jobs, worktrees, and
-session transcripts that reference the old path keep working. The worker
-(`core/workspace_layout`) lists projects from `projects/` only: a stray git
-repository at the workspace root is **not** a listed project. A project that
-has repositories is listed with its repositories, and an empty project is
-listed once with its empty repository, so every project shows its name. Each
-listed project reports its
-`path` and its `source` (the repository `origin` with credentials stripped,
-or `created in the workspace` for a locally created repository).
-Upgrading a persistent workspace is in place: the worker, at startup, moves a
-pre-upgrade default repository at `<workspace_root>/workspace` into
-`<workspace_root>/projects/workspace` (data preserved, never deleted) and
-leaves a compat symlink behind; Git context checkouts are re-linked by
-repo-sync (their data stays in `.roots/<name>`), and stray root repositories
-are left exactly where they are.
+#### 4.8.1 Folders of a project
+
+`core/workspace_layout` is the only place that knows the paths.
+
+| Path | Content | Writer |
+|---|---|---|
+| `<workspace_root>/<project>/contexts/<context>` | link to the checkout of a repository | repo-sync |
+| `<workspace_root>/<project>/jobs/<id>` | worktree of a job, branch `job/<id>` | the job |
+| `<workspace_root>/<project>/sessions/<id>` | repository of a session, branch `session/<id>` | the session |
+
+- A repository is named by its key `<project>/<context>`. A name without a slash is a repository of 2026.12.1 (`<workspace_root>/projects/<name>`, jobs in `<workspace_root>/<jobs_dir_name>/<name>/<id>`, branch `agent-run/<id>`); its runs keep their paths.
+- The id of a job, session or fork is 12 random lowercase hexadecimal characters. Ids of 8 characters of 2026.12.1 stay valid.
+- A repository created in the workspace (a project without repositories) reports the source `created in the workspace`; a synced one reports `origin` without credentials.
+
+#### 4.8.2 The source of a repository
+
+The repository of repo-sync, `<workspace_root>/.roots/<name>/.git`, is the single source of its objects (`core/source`).
+
+- Only repo-sync writes to it. It fetches the configured ref and all branches as `refs/remotes/origin/*`, with the configured depth at the first fetch; later fetches add commits and never shorten the history.
+- No object is ever deleted (`gc.auto=0`, `gc.pruneExpire=never`; repacking keeps unreachable objects), because jobs and sessions borrow them. A damaged repository is repaired in place: unreadable packs are removed and fetched again, everything else stays.
+- A borrower has the object folder of the source in `objects/info/alternates` and a copy of its `shallow` file. It holds its own commits, branches and settings.
+- A run asks for a refresh with a file in the source, which repo-sync answers. Without an answer in 60 s, or with a failed fetch, the run starts from the last state and logs a warning.
+
+#### 4.8.3 Repositories of jobs and sessions
+
+- **Job:** `<workspace_root>/.agent-repos/<project>/<context>.git` borrows from the source and holds the branches, commits and worktree entries of all jobs of the repository. The sandbox opens to a job its worktree, its worktree entry and branch, and the objects read-only. Creating worktrees, changing the configuration and renaming or deleting branches are refused. A hook removes the state of a finished cherry-pick, which the job may not delete itself.
+- **Session:** the session config carries `repository {key, branch, base_branch}` (feature `session.repository`). The copy is built beside its folder and renamed into place before the first start; an existing repository is never touched, a folder with files and without a repository is refused. The session has every right in its folder and none outside it.
+- **New commits:** every 15 s the supervisor compares the branches of the source with those it passed on, and fetches changed ones into `refs/remotes/origin/*` of the session: from the local source, in the sandbox of the session, without network, hooks or credentials. Branches and files of the session never change by this.
+- **Removal:** deleting the session removes its folder; the path must be the one of a session of that project.
 
 ### 4.9 Session message sink
 - A2A Task = session; `task id = context id = session name`; `status_message` =
@@ -1633,7 +1641,7 @@ JSON, snake_case keys, no renames; unknown keys are a hard parse error
 | `rw` | paths | `[]` | read-write dirs |
 | `ro` | paths | `["/usr","/lib","/lib64","/bin","/sbin","/etc","/opt/tools"]` | read-only dirs |
 | `shared_rw` | paths | `["/home/agent"]` (or `KUBEADP_SANDBOX_HOME` / `Config::sandbox_home`) | shared read-write dirs |
-| `hide` | paths | `["/workspace/.agent-jobs"]` (or `<workspace_root>/<jobs_dir_name>`) | paths hidden from the agent |
+| `hide` | paths | `["/workspace/.agent-jobs"]` (or `<workspace_root>/<jobs_dir_name>`); the `jobs` and `sessions` folders of every project are always added | paths hidden from the agent |
 | `tmp` | string | `"auto"` | private tmp: `""` off; `"auto"` → `/tmp/agent-sandbox-<agent_id\|agent>` (a helper: `…-helper-<pid>`); else verbatim |
 | `secret` | object | absent | secret channel `{fd, dest}` |
 | `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |

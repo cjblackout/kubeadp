@@ -147,6 +147,9 @@ func agentHasProject(a *kubeadpv1alpha1.Agent, project string) bool {
 // validateProject reports a configuration that cannot be given to Agents: a repository name used
 // twice (the name is the checkout directory and the worker project name).
 func validateProject(p *kubeadpv1alpha1.Project) error {
+	if slices.Contains(reservedProjectNames, p.Name) {
+		return fmt.Errorf("the name %q is reserved: the workspace has a folder of that name; choose another name", p.Name)
+	}
 	if p.Spec.Hindsight != nil && p.Spec.Hindsight.Bank != "" {
 		if err := kubeadp.ValidateBankName(p.Spec.Hindsight.Bank); err != nil {
 			return err
@@ -191,10 +194,11 @@ func projectReposAsContexts(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.Contex
 		repo := p.Spec.Repos[i]
 		git := repo.Git
 		items = append(items, kubeadpv1alpha1.ContextItem{
-			Name:        repo.Name,
+			// Two Projects of an Agent may use the same name.
+			Name:        p.Name + "." + repo.Name,
 			Description: repo.Description,
 			Type:        kubeadpv1alpha1.ContextTypeGit,
-			MountPath:   repo.Name,
+			MountPath:   contextMountPath(p.Name, repo.Name),
 			Git:         &git,
 		})
 	}
@@ -202,8 +206,7 @@ func projectReposAsContexts(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.Contex
 }
 
 // projectContexts turns a Project into what an Agent receives: every repository as a Git context
-// checked out at ${WORKSPACE_DIR}/<name>, then the Project's own contexts. A repository's
-// directory is its name, which is also the worker project name Jobs use.
+// checked out at ${WORKSPACE_DIR}/<project>/contexts/<name>, then the Project's own contexts.
 func projectContexts(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.ContextItem {
 	items := make([]kubeadpv1alpha1.ContextItem, 0, len(p.Spec.Repos)+len(p.Spec.Contexts))
 	for i := range p.Spec.Repos {
@@ -213,7 +216,7 @@ func projectContexts(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.ContextItem {
 			Name:        repo.Name,
 			Description: repo.Description,
 			Type:        kubeadpv1alpha1.ContextTypeGit,
-			MountPath:   repo.Name,
+			MountPath:   contextMountPath(p.Name, repo.Name),
 			Git:         &git,
 		})
 	}
@@ -248,9 +251,7 @@ func projectSkills(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.SkillSource {
 // applyProjects prepends the configuration of the Agent's Projects to cfg (the Agent's own
 // contexts, skills and plugins keep the last word). A missing Project or an invalid one is an
 // error: the Agent is not rendered half configured. It also records the Projects without
-// repositories (cfg.emptyProjects), which the server Pod renders as empty repositories, and
-// rejects a Project without repositories whose name collides with a repository of another
-// Project of the same Agent.
+// repositories (cfg.emptyProjects), which the server Pod renders as empty repositories.
 func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, cfg *agentConfig) error {
 	var contexts []kubeadpv1alpha1.ContextItem
 	var plugins []kubeadpv1alpha1.PluginSpec
@@ -281,28 +282,15 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.
 	}
 
 	// Projects without repositories run as their own repository; the server Pod
-	// creates one empty repository per such Project. A name collision with a
-	// repository of another Project is a conflict (both would map to the same
-	// checkout directory): report it.
-	var emptyProjects []string
+	// creates one empty repository per such Project.
+	var projects, emptyProjects []string
 	for _, ref := range agentProjects(agent) {
-		p := loaded[ref.Name]
-		if len(p.Spec.Repos) > 0 {
-			continue
-		}
-		emptyProjects = append(emptyProjects, p.Name)
-		for _, other := range agentProjects(agent) {
-			if other.Name == p.Name {
-				continue
-			}
-			for _, repo := range loaded[other.Name].Spec.Repos {
-				if repo.Name == p.Name {
-					return fmt.Errorf("project %q has no repositories, but its name is the repository %q of project %q; give it repositories or rename it",
-						p.Name, repo.Name, other.Name)
-				}
-			}
+		projects = append(projects, ref.Name)
+		if len(loaded[ref.Name].Spec.Repos) == 0 {
+			emptyProjects = append(emptyProjects, ref.Name)
 		}
 	}
+	cfg.projects = projects
 	cfg.emptyProjects = emptyProjects
 	cfg.projectBanks = projectBankMap(agentProjects(agent), loaded)
 

@@ -10,14 +10,19 @@ import (
 	"testing"
 )
 
-// The script is executed for real: a string comparison does not show that the
-// empty project repositories actually exist afterwards.
+// The script is executed for real: a string comparison does not show what the
+// workspace looks like afterwards.
 func TestWorkspaceInitScriptRuns(t *testing.T) {
-	run := func(t *testing.T, ws string, emptyProjects ...string) {
+	run := func(t *testing.T, ws string, projects []string, emptyProjects ...string) {
 		t.Helper()
-		out, err := exec.Command("sh", "-c", workspaceInitScript(ws, "true", emptyProjects)).CombinedOutput()
+		out, err := exec.Command("sh", "-c", workspaceInitScript(ws, "touch "+filepath.Join(ws, "started"), projects, emptyProjects, filepath.Join(ws, "home"))).CombinedOutput()
 		if err != nil || strings.Contains(string(out), "fatal:") {
 			t.Fatalf("init script failed: %v: %s", err, out)
+		}
+		for _, p := range []string{"started", "home"} {
+			if _, err := os.Stat(filepath.Join(ws, p)); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	head := func(t *testing.T, dir string) string {
@@ -28,79 +33,91 @@ func TestWorkspaceInitScriptRuns(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-
-	// A workspace with no empty projects and no legacy checkout: only the
-	// projects directory is made, nothing is committed.
-	t.Run("empty workspace keeps no default repository", func(t *testing.T) {
-		ws := t.TempDir()
-		run(t, ws)
-		if _, err := os.Stat(filepath.Join(ws, "projects")); err != nil {
-			t.Fatalf("projects directory not created: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(ws, "projects", "workspace")); !os.IsNotExist(err) {
-			t.Fatalf("no default repository should be created, got: %v", err)
-		}
-	})
-
-	// Projects without repositories each become an empty repository.
-	t.Run("projects without repositories become empty repositories", func(t *testing.T) {
-		ws := t.TempDir()
-		run(t, ws, "app", "data")
-		firstApp := head(t, filepath.Join(ws, "projects", "app"))
-		firstData := head(t, filepath.Join(ws, "projects", "data"))
-		if firstApp == firstData {
-			t.Fatal("each empty project must have its own initial commit")
-		}
-		// A second start must not touch existing repositories.
-		run(t, ws, "app", "data")
-		if got := head(t, filepath.Join(ws, "projects", "app")); got != firstApp {
-			t.Fatalf("a second start changed the repository: %s, want %s", got, firstApp)
-		}
-	})
-
-	t.Run("dangling link of an earlier start", func(t *testing.T) {
-		ws := t.TempDir()
-		target := filepath.Join(ws, "projects", "workspace")
-		if err := os.Symlink(target, filepath.Join(ws, "workspace")); err != nil {
-			t.Fatal(err)
-		}
-		// An empty project named "workspace" re-creates the missing target.
-		run(t, ws, "workspace")
-		head(t, filepath.Join(ws, "workspace"))
-	})
-
-	// A brand new pod must not end up with a dangling compatibility symlink
-	// <workspace>/workspace -> projects/workspace when the target does not
-	// exist: the symlink is only created once projects/workspace exists.
-	t.Run("new pod has no dangling workspace symlink", func(t *testing.T) {
-		ws := t.TempDir()
-		run(t, ws)
-		link := filepath.Join(ws, "workspace")
-		if fi, err := os.Lstat(link); err == nil {
-			t.Fatalf("expected no compatibility symlink, got %v", fi)
-		} else if !os.IsNotExist(err) {
-			t.Fatalf("lstat workspace: %v", err)
-		}
-	})
-
-	t.Run("flat workspace is moved", func(t *testing.T) {
-		ws := t.TempDir()
-		legacy := filepath.Join(ws, "workspace")
+	commit := func(t *testing.T, dir string) string {
+		t.Helper()
 		for _, args := range [][]string{
-			{"init", "-q", "-b", "main", legacy},
-			{"-C", legacy, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "old"},
+			{"init", "-q", "-b", "main", dir},
+			{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "old"},
 		} {
 			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 				t.Fatalf("git %v: %v: %s", args, err, out)
 			}
 		}
-		old := head(t, legacy)
-		run(t, ws)
-		if got := head(t, filepath.Join(ws, "projects", "workspace")); got != old {
-			t.Fatalf("existing history lost: %s, want %s", got, old)
+		return head(t, dir)
+	}
+
+	t.Run("every project has its folders", func(t *testing.T) {
+		ws := t.TempDir()
+		run(t, ws, []string{"shop", "notes"}, "notes")
+		for _, project := range []string{"shop", "notes"} {
+			for _, dir := range []string{"contexts", "sessions", "jobs"} {
+				if fi, err := os.Stat(filepath.Join(ws, project, dir)); err != nil || !fi.IsDir() {
+					t.Fatalf("%s/%s: %v", project, dir, err)
+				}
+			}
 		}
-		if got := head(t, legacy); got != old {
-			t.Fatalf("legacy path resolves to %s, want %s", got, old)
+		if entries, _ := os.ReadDir(filepath.Join(ws, "shop", "contexts")); len(entries) != 0 {
+			t.Fatalf("a project with repositories gets no empty one: %v", entries)
+		}
+		first := head(t, filepath.Join(ws, "notes", "contexts", "notes"))
+		run(t, ws, []string{"shop", "notes"}, "notes")
+		if got := head(t, filepath.Join(ws, "notes", "contexts", "notes")); got != first {
+			t.Fatalf("a second start changed the repository: %s, want %s", got, first)
 		}
 	})
+
+	t.Run("workspace of an earlier release", func(t *testing.T) {
+		ws := t.TempDir()
+		old := commit(t, filepath.Join(ws, "projects", "notes"))
+		checkout := commit(t, filepath.Join(ws, ".roots", "shop"))
+		for link, target := range map[string]string{
+			"projects/shop": filepath.Join(ws, ".roots", "shop"),
+			"shop":          filepath.Join(ws, "projects", "shop"),
+		} {
+			if err := os.Symlink(target, filepath.Join(ws, link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			run(t, ws, []string{"shop", "notes"}, "notes")
+			if fi, err := os.Lstat(filepath.Join(ws, "shop")); err != nil || !fi.IsDir() {
+				t.Fatalf("the link must have become the folder of the project: %v", err)
+			}
+			if got := head(t, filepath.Join(ws, ".roots", "shop")); got != checkout {
+				t.Fatalf("the checkout behind the link changed: %s", got)
+			}
+			for _, p := range []string{"notes/contexts/notes", "projects/notes"} {
+				if got := head(t, filepath.Join(ws, p)); got != old {
+					t.Fatalf("%s: history lost: %s, want %s", p, got, old)
+				}
+			}
+		}
+	})
+}
+
+func TestLegacyRepositoryLinks(t *testing.T) {
+	ws := t.TempDir()
+	mount := func(p string) gitMount { return gitMount{contextName: p, mountPath: filepath.Join(ws, p)} }
+	gms := []gitMount{
+		mount("shop/contexts/web"), mount("shop/contexts/lib"), mount("data/contexts/lib"),
+		mount("data/contexts/own"), mount("elsewhere"),
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "projects", "own"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := strings.Join(legacyRepositoryLinks(ws, gms), "; ")
+	for range 2 {
+		if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	if got, err := os.Readlink(filepath.Join(ws, "projects", "web")); err != nil || got != filepath.Join(ws, "shop/contexts/web") {
+		t.Fatalf("projects/web -> %q, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(ws, "projects", "lib")); !os.IsNotExist(err) {
+		t.Fatalf("an ambiguous name must have no link: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(ws, "projects", "own")); err != nil || len(entries) != 0 {
+		t.Fatalf("an existing folder must stay as it is: %v, %v", entries, err)
+	}
 }

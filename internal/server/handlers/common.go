@@ -113,6 +113,25 @@ func requireModel(w http.ResponseWriter, model string) bool {
 	return false
 }
 
+// resolveAttachedProject checks that a Project is named and attached to the
+// Agent (codes project_required and project_not_attached).
+func resolveAttachedProject(w http.ResponseWriter, agent *kubeadpv1alpha1.Agent, project string) bool {
+	if project == "" {
+		writeProjectError(w, "project_required", "project is required: the work runs in a Project the Agent is attached to")
+		return false
+	}
+	if agent != nil && agent.Name != "" && !agentHasProjectName(agent, project) {
+		projects := agentProjectNames(agent)
+		if len(projects) == 0 {
+			writeProjectError(w, "project_not_attached", "project "+project+" is not attached to agent "+agent.Name)
+			return false
+		}
+		writeProjectError(w, "project_not_attached", fmt.Sprintf("project %s is not attached to agent %s; attached projects: %s", project, agent.Name, strings.Join(projects, ", ")))
+		return false
+	}
+	return true
+}
+
 // resolveRequestedProject validates the Project (and optional repository) a
 // request names against the Agent it must be attached to. It writes the error
 // response and returns false when the request is invalid, true otherwise. A
@@ -130,17 +149,7 @@ func requireModel(w http.ResponseWriter, model string) bool {
 //     Project, also when it equals the Project name but the Project has
 //     repositories (today that is accepted and the Job fails later).
 func resolveRequestedProject(ctx context.Context, c client.Client, w http.ResponseWriter, agent *kubeadpv1alpha1.Agent, namespace, project, repository string) bool {
-	if project == "" {
-		writeProjectError(w, "project_required", "project is required: the work runs in a Project the Agent is attached to")
-		return false
-	}
-	if agent != nil && agent.Name != "" && !agentHasProjectName(agent, project) {
-		projects := agentProjectNames(agent)
-		if len(projects) == 0 {
-			writeProjectError(w, "project_not_attached", "project "+project+" is not attached to agent "+agent.Name)
-			return false
-		}
-		writeProjectError(w, "project_not_attached", fmt.Sprintf("project %s is not attached to agent %s; attached projects: %s", project, agent.Name, strings.Join(projects, ", ")))
+	if !resolveAttachedProject(w, agent, project) {
 		return false
 	}
 

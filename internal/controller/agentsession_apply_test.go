@@ -168,6 +168,7 @@ func TestAgentSessionReconcileLiveApply(t *testing.T) {
 			AgentRef:   kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
 			MaxCrashes: ptr.To(int32(3)),
 		},
+		Status: kubeadpv1alpha1.AgentSessionStatus{WorkDir: "/workspace/sessions/alpha"},
 	}
 
 	cl := fake.NewClientBuilder().
@@ -493,6 +494,7 @@ func TestSessionInstructionsChangeSurfacesRequiresPodRollUntilDeploymentRolls(t 
 			MaxCrashes:   ptr.To(int32(3)),
 			Instructions: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "instr-cm"}, Key: "prompt.md"},
 		},
+		Status: kubeadpv1alpha1.AgentSessionStatus{WorkDir: "/workspace/sessions/instr-sess"},
 	}
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).

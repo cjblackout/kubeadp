@@ -549,7 +549,7 @@ rows:
     - J3-04
     - J3-05
     - J6-04
-    note: worker project listing of the <workspace>/projects repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed
+    note: worker project listing of the <workspace>/<project>/contexts repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/pods
     capability: Agent.podless-logs
@@ -1715,7 +1715,7 @@ rows:
     - J3-02
     - J3-04
     - J3-05
-    note: Project repos[] each check out to ${WORKSPACE_DIR}/projects/<name> with the given git ref; the default project (projects/workspace) is not listed
+    note: Project repos[] each check out to ${WORKSPACE_DIR}/<project>/contexts/<name> with the given git ref; the default project (projects/workspace) is not listed
   - kind: crd
     surface: Project.spec.skills
     capability: unproven.skills
@@ -1891,7 +1891,7 @@ rows:
     - J3-02
     - J3-04
     - J3-05
-    note: worker project listing of the <workspace>/projects repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed
+    note: worker project listing of the <workspace>/<project>/contexts repos (wire keys: name/source/branch/head/checked_out_at); the default project (projects/workspace) and stray repos are not listed
   - kind: cli
     surface: info
     capability: unproven.info

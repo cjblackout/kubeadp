@@ -84,6 +84,7 @@ type repoSyncRepo struct {
 type repoSyncPlan struct {
 	repos []repoSyncRepo
 	creds []gitCredential // one per Git host; each repo uses the token of its host
+	links []string        // commands that keep the paths of an earlier release
 }
 
 // RepoSyncConfigMapName returns the ConfigMap name of an Agent's repo-sync configuration.
@@ -97,6 +98,7 @@ func planRepoSync(workspaceDir string, gms []gitMount) *repoSyncPlan {
 	plan := &repoSyncPlan{}
 	// An ambiguous host is reported by validateRepoSync; the plan keeps the first Secret of a host.
 	plan.creds, _ = planGitCredentials(gms)
+	plan.links = legacyRepositoryLinks(workspaceDir, gms)
 	seen := map[string]bool{}
 	for i, gm := range gms {
 		name := sanitizeRepoName(gm.contextName)
@@ -204,7 +206,7 @@ func (p *repoSyncPlan) symlinkScript() string {
 			cmds = append(cmds, symlinkCmd(path.Join(src, n), path.Join(r.gm.mountPath, n)))
 		}
 	}
-	return strings.Join(cmds, "; ")
+	return strings.Join(append(cmds, p.links...), "; ")
 }
 
 func symlinkCmd(src, dst string) string {

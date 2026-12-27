@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
@@ -62,37 +61,43 @@ func resolveJobRepository(ctx context.Context, reader client.Reader, job *kubead
 // resolveJobRepositoryWithBaseBranch resolves the repository name and its
 // optional baseBranch from the Project CR attached to the Agent.
 func resolveJobRepositoryWithBaseBranch(ctx context.Context, reader client.Reader, job *kubeadpv1alpha1.Job, agent *kubeadpv1alpha1.Agent) (string, string, error) {
-	if job.Spec.Project == "" {
-		return "", "", fmt.Errorf("%w: a job runs in a Project; name one in spec.project", errProjectNotAttached)
+	return resolveProjectRepository(ctx, reader, agent, job.Namespace, job.Spec.Project, job.Spec.Repository)
+}
+
+// resolveProjectRepository resolves the repository a job or session runs on,
+// with its baseBranch, from the Project it names.
+func resolveProjectRepository(ctx context.Context, reader client.Reader, agent *kubeadpv1alpha1.Agent, namespace, project, repository string) (string, string, error) {
+	if project == "" {
+		return "", "", fmt.Errorf("%w: work runs in a Project; name one in spec.project", errProjectNotAttached)
 	}
 	if agent == nil {
-		return "", "", fmt.Errorf("%w: project %q has no Agent to check against", errProjectNotAttached, job.Spec.Project)
+		return "", "", fmt.Errorf("%w: project %q has no Agent to check against", errProjectNotAttached, project)
 	}
-	if !agentHasProject(agent, job.Spec.Project) {
-		return "", "", fmt.Errorf("%w: project %q is not attached to agent %q", errProjectNotAttached, job.Spec.Project, agent.Name)
+	if !agentHasProject(agent, project) {
+		return "", "", fmt.Errorf("%w: project %q is not attached to agent %q", errProjectNotAttached, project, agent.Name)
 	}
 
 	var p kubeadpv1alpha1.Project
-	if err := reader.Get(ctx, types.NamespacedName{Name: job.Spec.Project, Namespace: job.Namespace}, &p); err != nil {
+	if err := reader.Get(ctx, types.NamespacedName{Name: project, Namespace: namespace}, &p); err != nil {
 		if apierrors.IsNotFound(err) {
-			return "", "", fmt.Errorf("%w: project %q does not exist in namespace %q", errProjectNotFound, job.Spec.Project, job.Namespace)
+			return "", "", fmt.Errorf("%w: project %q does not exist in namespace %q", errProjectNotFound, project, namespace)
 		}
 		return "", "", err
 	}
 
-	if job.Spec.Repository != "" {
+	if repository != "" {
 		for _, repo := range p.Spec.Repos {
-			if repo.Name == job.Spec.Repository {
+			if repo.Name == repository {
 				return repo.Name, repo.BaseBranch, nil
 			}
 		}
 		// A Project without repositories takes its own name as the repository,
 		// so naming it explicitly is accepted too.
-		if len(p.Spec.Repos) == 0 && job.Spec.Repository == p.Name {
+		if len(p.Spec.Repos) == 0 && repository == p.Name {
 			return p.Name, "", nil
 		}
 		return "", "", fmt.Errorf("%w: project %q has repositories %s; %q is not one of them",
-			errRepositoryRequired, p.Name, projectRepoNames(&p), job.Spec.Repository)
+			errRepositoryRequired, p.Name, projectRepoNames(&p), repository)
 	}
 	switch len(p.Spec.Repos) {
 	case 1:
@@ -148,6 +153,22 @@ func projectErrorReason(err error) string {
 // and the repository. A repository of no Project (the Agent's own Git contexts)
 // counts for the main Project of the Agent, with an empty repository.
 func projectOfWorkerRepo(ctx context.Context, reader client.Reader, agent *kubeadpv1alpha1.Agent, repo string) (project, repository string, err error) {
+	if p, r, ok := strings.Cut(repo, "/"); ok {
+		if !agentHasProject(agent, p) {
+			return mainProject(agent), "", nil
+		}
+		// The empty repository of a Project without repositories has its name.
+		if p == r {
+			var proj kubeadpv1alpha1.Project
+			if err := reader.Get(ctx, types.NamespacedName{Name: p, Namespace: agent.Namespace}, &proj); err != nil {
+				return p, "", client.IgnoreNotFound(err)
+			}
+			if len(proj.Spec.Repos) == 0 {
+				return p, "", nil
+			}
+		}
+		return p, r, nil
+	}
 	for _, ref := range agentProjects(agent) {
 		var p kubeadpv1alpha1.Project
 		if err := reader.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: agent.Namespace}, &p); err != nil {
@@ -172,42 +193,4 @@ func mainProject(agent *kubeadpv1alpha1.Agent) string {
 		return refs[0].Name
 	}
 	return ""
-}
-
-// workspaceInitScript returns the shell snippet that prepares the project
-// repositories and runs the worker command. The job API creates a git worktree
-// of a repository, so every repository must have at least one commit. An empty
-// repository is created for each Project without repositories
-// (<workspaceDir>/projects/<project>): this is what a Job naming such a Project
-// checks out. The legacy default repository that a pre-upgrade server kept at
-// the direct path (<workspaceDir>/workspace) is moved into the projects
-// directory (data preserved) and the old path kept as a compatibility symlink;
-// it is never created here any more. When one or more homeDirs are given (e.g.
-// HOME on a persistent session volume), each is created first so the shell and
-// the engine have a writable home.
-func workspaceInitScript(workspaceDir, workerCommand string, emptyProjects []string, homeDirs ...string) string {
-	projectsDir := ProjectsDir(workspaceDir)
-	// The legacy default repository (a job without a project) lived at
-	// <workspaceDir>/workspace. A real pre-upgrade checkout is moved into the
-	// projects directory (data preserved) and the old path left as a
-	// compatibility symlink; it is never created any more.
-	legacy := path.Join(workspaceDir, "workspace")
-	legacyTarget := path.Join(projectsDir, "workspace")
-	init := fmt.Sprintf(
-		`mkdir -p %[1]s; if [ -d %[3]s/.git ] && [ ! -d %[4]s ]; then mv %[3]s %[4]s; fi; `+
-			`if [ ! -L %[3]s ] && [ ! -d %[3]s ] && [ -d %[4]s ]; then ln -sfn %[4]s %[3]s; fi; %[2]s`,
-		shellEscape(projectsDir), workerCommand, shellEscape(legacy), shellEscape(legacyTarget))
-	// One empty repository per Project without repositories, so a Job that
-	// resolves to such a Project has a repository to check out. A pre-existing
-	// directory is never changed.
-	for _, project := range emptyProjects {
-		repo := path.Join(projectsDir, project)
-		init = fmt.Sprintf(
-			`if [ ! -d %[1]s/.git ]; then mkdir -p %[1]s && git -C %[1]s init -q -b main && git -C %[1]s -c user.name=kubeadp -c user.email=kubeadp@localhost commit -q --allow-empty -m "kubeadp: initial commit for project %[3]s"; fi; %[2]s`,
-			shellEscape(repo), init, project)
-	}
-	for _, home := range homeDirs {
-		init = "mkdir -p " + shellEscape(home) + " && " + init
-	}
-	return init
 }

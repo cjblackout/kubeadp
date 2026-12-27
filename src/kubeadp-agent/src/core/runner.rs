@@ -275,6 +275,9 @@ pub fn sandboxed_with_policy_tag(
         let (rw, ro) = project_repo_grants(&repo, &entry);
         base_policy.rw.extend(rw);
         base_policy.ro.extend(ro);
+        base_policy
+            .ro
+            .extend(crate::core::source::borrowed_objects(config, &meta.project));
     }
 
     let use_per_job_data =

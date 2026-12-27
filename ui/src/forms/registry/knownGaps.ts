@@ -10,7 +10,11 @@ export const KNOWN_GAPS: Record<CrdKind, Readonly<Record<string, string>>> = {
     "spec.quota.provider.budgets.costUSD": "Quota provider editor exposes per-window budgets, not the aggregate total",
     "spec.quota.provider.windows.fiveHour.pacing": "Pacing applies to the weekly window only",
   },
-  AgentSession: {},
+  AgentSession: {
+    "spec.repo.ref": "Repository setting of 2026.12.1; a new session uses a repository of its project",
+    "spec.repo.secretRef.name": "Repository setting of 2026.12.1; a new session uses a repository of its project",
+    "spec.repo.url": "Repository setting of 2026.12.1; a new session uses a repository of its project",
+  },
   AgentTemplate: {
     "spec.quota.provider.budgets.costUSD": "Quota provider editor exposes per-window budgets, not the aggregate total",
     "spec.quota.provider.windows.fiveHour.pacing": "Pacing applies to the weekly window only",
