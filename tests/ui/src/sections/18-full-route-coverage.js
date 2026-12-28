@@ -184,7 +184,7 @@ async function runSection(page, h, ctx) {
         `Expected /sessions/:ns/:name to redirect to the owning agent page, got ${pathname}`
       );
       // The session the legacy URL pointed at is opened on the Sessions tab.
-      await page.getByText('session-orch-01').first().waitFor({ state: 'visible', timeout: 10000 });
+      await page.getByRole('button', { name: 'Stop session session-orch-01' }).first().waitFor({ state: 'visible', timeout: 10000 });
       await capturePage(page, h, { name: 'sessions', project });
       await gotoAndWaitReady(page, `${ctx.baseUrl}/`, { timeout: STEP_TIMEOUT });
     });
