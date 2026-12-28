@@ -110,7 +110,7 @@ const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
   },
 ];
 
-const TAB_IDS: readonly JobTabId[] = ['overview', 'transcript', 'logs', 'diff', 'files', 'todo'];
+const TAB_IDS: readonly JobTabId[] = JOB_TABS.map((t) => t.id);
 
 function JobDetailPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
