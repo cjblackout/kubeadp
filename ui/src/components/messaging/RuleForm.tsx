@@ -2,8 +2,9 @@
 // The rule form (create and edit) as a wide dialog on top of FormShell.
 
 import { DeleteIconButton } from '../ActionIconButtons';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { A2APolicyAction, A2APolicyEffect, A2APolicyRule } from '../../api/client';
+import { useModal } from '../../hooks/useModal';
 import ReferencePicker from '../ReferencePicker';
 import Select from '../Select';
 import FormShell, { openFields, type FormSectionConfig } from '../FormShell';
@@ -217,13 +218,7 @@ export default function RuleForm({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const panelRef = useModal<HTMLDivElement>(true, onClose);
 
   const bothAny = from.length === 0 && to.length === 0;
 
@@ -453,6 +448,7 @@ export default function RuleForm({
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:p-8" role="presentation">
       <div className="fixed inset-0 bg-black/50" onClick={onClose} aria-hidden="true" />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="rule-form-title"

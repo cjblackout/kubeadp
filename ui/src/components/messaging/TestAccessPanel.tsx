@@ -1,9 +1,10 @@
 // Copyright Contributors to the kubeadp project
 // The Test Access panel: evaluate all actions between two principals.
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { useModal } from '../../hooks/useModal';
 import { a2aApi, type A2ADirectoryEntry, type A2APolicyAction } from '../../api/client';
 import { inputClass, labelClass } from '../../lib/formStyles';
 import { EffectBadge } from './chips';
@@ -51,6 +52,11 @@ function PrincipalPicker({
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || !open) return;
+          e.preventDefault();
+          setOpen(false);
+        }}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         placeholder="Search principals"
         aria-label={label}
@@ -107,13 +113,7 @@ export default function TestAccessPanel({
   const [from, setFrom] = useState(prefill?.from ?? '');
   const [to, setTo] = useState(prefill?.to ?? '');
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const panelRef = useModal<HTMLDivElement>(true, onClose);
 
   const fromEntry = entries.find((e) => `${e.namespace}/${e.name}` === from);
   const toEntry = entries.find((e) => `${e.namespace}/${e.name}` === to);
@@ -154,6 +154,7 @@ export default function TestAccessPanel({
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:p-8" role="presentation">
       <div className="fixed inset-0 bg-black/50" onClick={onClose} aria-hidden="true" />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="test-access-title"

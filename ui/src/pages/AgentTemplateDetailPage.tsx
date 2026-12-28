@@ -226,7 +226,7 @@ function AgentTemplateDetailPage() {
                         <p className="text-xs text-stone-500 mt-1">Reason: {formatReason(condition.reason)}</p>
                       )}
                       {condition.message && (
-                        <p className="text-xs text-stone-400 mt-1">{formatConditionMessage(condition.message)}</p>
+                        <p className="text-xs text-stone-400 mt-1 whitespace-pre-line break-words">{formatConditionMessage(condition.message)}</p>
                       )}
                     </div>
                   ))}

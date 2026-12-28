@@ -14,6 +14,32 @@ const OPTIONAL_LOOKUPS = /\/api\/v1\/(namespaces|system\/logs)$/;
 const announcedRefusals = new Set<string>();
 export const AUTH_REQUIRED_EVENT = 'kubeadp-auth-required';
 // The identity provider cannot be reached; the session is kept and retried.
+export const CONNECTION_EVENT = 'kubeadp-connection';
+
+// Requests to the server that failed in a row without any answer.
+let unanswered = 0;
+
+/** Whether the server cannot be reached: one failed request may be chance, two are not. */
+export const connectionLost = (): boolean => unanswered > 1 || !navigator.onLine;
+
+function countUnanswered(next: number): void {
+  const before = unanswered > 1;
+  unanswered = next;
+  if (before !== unanswered > 1) window.dispatchEvent(new Event(CONNECTION_EVENT));
+}
+
+async function trackConnection(request: Promise<Response>): Promise<Response> {
+  try {
+    const response = await request;
+    countUnanswered(0);
+    return response;
+  } catch (err) {
+    // A request the page itself gave up says nothing about the server.
+    if ((err as Error).name !== 'AbortError') countUnanswered(unanswered + 1);
+    throw err;
+  }
+}
+
 export const PROVIDER_UNAVAILABLE_EVENT = 'kubeadp-provider-unavailable';
 export const PROVIDER_AVAILABLE_EVENT = 'kubeadp-provider-available';
 
@@ -284,7 +310,8 @@ export function installAuthFetch(): void {
       if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
       nextInit = { ...init, headers };
     }
-    let response = await original(input, nextInit);
+    const answer = original(input, nextInit);
+    let response = await (sameOriginApi ? trackConnection(answer) : answer);
     if (sameOriginApi && response.status === 401) {
       // One retry with a refreshed OIDC token before asking for a login.
       if ((getExp() > 0 || session.signedIn) && (await refreshToken())) {

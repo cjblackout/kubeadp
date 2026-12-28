@@ -111,6 +111,13 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
             ref={menuRef}
             style={dropdownStyle}
             data-portal="true"
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+              e.preventDefault();
+              const stops = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('input, button'));
+              const at = stops.indexOf(document.activeElement as HTMLElement);
+              stops[(at + (e.key === 'ArrowDown' ? 1 : stops.length - 1)) % stops.length]?.focus();
+            }}
             className={`${menuClass} py-1`}
           >
             <div className="px-3 py-1.5 text-[10px] font-display font-medium text-stone-400">

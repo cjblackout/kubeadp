@@ -202,7 +202,7 @@ function SessionConfigView({ session, spec, configHash, conditions, hindsightBan
                 </span>
                 <span className="text-xs font-medium text-stone-800">{formatConditionType(c.type)}</span>
                 {c.reason && <span className="text-[11px] text-stone-500">{formatReason(c.reason)}</span>}
-                {c.message && <span className="text-[11px] text-stone-400 w-full sm:w-auto">{formatConditionMessage(c.message)}</span>}
+                {c.message && <span className="text-[11px] text-stone-400 w-full sm:w-auto whitespace-pre-line break-words">{formatConditionMessage(c.message)}</span>}
               </div>
             ))}
           </div>

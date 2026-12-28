@@ -21,7 +21,7 @@ function ToastContainer() {
             role={toast.type === 'error' ? 'alert' : 'status'}
             className={`always-dark ${styles[toast.type]} text-white px-4 py-3 rounded-xl border shadow-2xl flex items-center space-x-3 min-w-[280px] max-w-md animate-slide-in backdrop-blur-sm`}
           >
-            <span className="text-sm flex-1">{toast.message}</span>
+            <span className="min-w-0 flex-1 break-words text-sm">{toast.message}</span>
             <button
               type="button"
               aria-label="Dismiss"

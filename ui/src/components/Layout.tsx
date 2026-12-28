@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import CreateMenu from './CreateMenu';
 import SearchDialog from './SearchDialog';
@@ -8,6 +8,7 @@ import api, { isForbiddenError, type Agent } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import NamespaceSelector from './NamespaceSelector';
+import ConnectionBanner from './ConnectionBanner';
 import ProviderDownBanner from './ProviderDownBanner';
 import ToastContainer from './ToastContainer';
 import logoImg from '../assets/logo.png';
@@ -275,6 +276,16 @@ function Layout() {
     window.addEventListener(SESSION_EVENT, update);
     return () => window.removeEventListener(SESSION_EVENT, update);
   }, []);
+
+  // Leaving a page removes the control that had the focus (after a deletion for
+  // example): the keyboard goes on in the new page, not at the logo.
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (document.activeElement === document.body) mainRef.current?.focus({ preventScroll: true });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [location.pathname]);
 
   const serverInfo = useServerInfo();
   const serverVersion = serverInfo?.version || '';
@@ -570,6 +581,7 @@ function Layout() {
               : "Authentication is disabled. All users of this dashboard have the permissions of the server."}
           </div>
         )}
+        <ConnectionBanner />
         <ProviderDownBanner />
         {/* Top bar */}
         <header className="h-14 flex items-center justify-between gap-3 px-4 lg:px-6 shadow-[0_1px_0_0_rgba(0,0,0,0.06)] dark:shadow-[0_1px_0_0_rgba(255,255,255,0.08)] bg-white/60 backdrop-blur-sm flex-shrink-0 relative z-20">
@@ -612,7 +624,7 @@ function Layout() {
         </header>
 
         {/* Page content */}
-        <main className="flex-1 overflow-y-auto main-scroll">
+        <main ref={mainRef} tabIndex={-1} className="focus:outline-none flex-1 overflow-y-auto main-scroll">
           <div className="max-w-7xl mx-auto px-4 lg:px-6 py-6 lg:py-8">
             <PageErrorBoundary key={location.pathname}>
               <Outlet />

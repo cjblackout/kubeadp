@@ -139,7 +139,19 @@ function JobsPage() {
   const filtered = Boolean(
     filters.name || filters.labelSelector || stateFilter.length || agentFilter.length || cronJobFilter.length,
   );
-  const currentJobs = data?.jobs || [];
+  const currentJobs = useMemo(() => data?.jobs ?? [], [data]);
+
+  // A job that is gone cannot stay selected: the count would be wrong. With
+  // several pages it may just be on another one.
+  useEffect(() => {
+    if (!data || (data.pagination?.totalCount ?? 0) > currentJobs.length) return;
+    const listed = new Set(currentJobs.map((t) => `${t.namespace}/${t.name}`));
+    setSelectedJobs((prev) => {
+      const next = new Set([...prev].filter((key) => listed.has(key)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [data, currentJobs]);
+
   const allSelected = currentJobs.length > 0 && currentJobs.every((t) => selectedJobs.has(`${t.namespace}/${t.name}`));
 
   const toggleJob = (job: Job) => {

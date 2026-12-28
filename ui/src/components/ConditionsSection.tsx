@@ -120,7 +120,7 @@ export default function ConditionsSection({ conditions, title = 'Conditions' }: 
                       </div>
                     )}
                     {c.message && (
-                      <div>
+                      <div className="whitespace-pre-line break-words">
                         <span className="font-medium text-stone-500">Message:</span> {formatConditionMessage(c.message)}
                       </div>
                     )}

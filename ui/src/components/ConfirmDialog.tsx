@@ -119,7 +119,7 @@ function ConfirmDialog({
       </h3>
       <div
         id={messageId}
-        className="text-sm text-stone-500 mb-6 leading-relaxed"
+        className="text-sm text-stone-500 mb-6 leading-relaxed break-words"
       >
         {message}
       </div>

@@ -205,6 +205,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
   const [atEnd, setAtEnd] = useState(true);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
+  const [noMatch, setNoMatch] = useState(false);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   followRef.current = follow;
@@ -380,11 +381,15 @@ export const LogScreen: React.FC<LogScreenProps> = ({
   }, [onFollowChange]);
 
   const doSearch = useCallback(
-    (direction: 1 | -1) => {
-      if (!searchText || !searchRef.current) return;
+    (direction: 1 | -1, text = searchText) => {
+      if (!text || !searchRef.current) {
+        setNoMatch(false);
+        return;
+      }
       const opts = { caseSensitive: false, regex: false, wrapAround: true };
-      if (direction === 1) searchRef.current.findNext(searchText, opts);
-      else searchRef.current.findPrevious(searchText, opts);
+      const found =
+        direction === 1 ? searchRef.current.findNext(text, opts) : searchRef.current.findPrevious(text, opts);
+      setNoMatch(!found);
     },
     [searchText],
   );
@@ -434,18 +439,20 @@ export const LogScreen: React.FC<LogScreenProps> = ({
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {searchOpen ? (
             <div className="flex items-center gap-1">
+              {noMatch && <span role="status" className="text-xs text-stone-400">No match</span>}
               <input
                 autoFocus
                 value={searchText}
                 onChange={(e) => {
                   setSearchText(e.target.value);
-                  doSearch(1);
+                  doSearch(1, e.target.value);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') doSearch(e.shiftKey ? -1 : 1);
                   if (e.key === 'Escape') {
                     setSearchOpen(false);
                     setSearchText('');
+                    setNoMatch(false);
                     searchRef.current?.clearDecorations();
                   }
                 }}
@@ -464,6 +471,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
                 onClick={() => {
                   setSearchOpen(false);
                   setSearchText('');
+                  setNoMatch(false);
                   searchRef.current?.clearDecorations();
                 }}
                 className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800"

@@ -466,7 +466,7 @@ function AgentDetailPage() {
                       >
                         <span className="font-semibold">{c.type}</span>
                         {c.reason && <span className="font-mono text-[11px] opacity-80">({c.reason})</span>}
-                        {c.message && <span>— {c.message}</span>}
+                        {c.message && <span className="whitespace-pre-line break-words">— {c.message}</span>}
                       </div>
                     ))}
                   </div>

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useId } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useModal } from '../hooks/useModal';
 import RawYamlPanel from './RawYamlPanel';
 import { ErrorState } from './ErrorState';
 import { detailIconButtonClasses } from './EditIconButton';
@@ -56,16 +57,7 @@ function RawButton({
     }
   }, [listenHash]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        handleClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, handleClose]);
+  const panelRef = useModal<HTMLDivElement>(open, handleClose);
 
   const { data: yaml, isLoading, error, refetch } = useQuery({
     queryKey: queryKey ? [...queryKey, 'raw-yaml'] : ['raw-yaml', instanceId],
@@ -115,6 +107,7 @@ function RawButton({
             onClick={handleClose}
           />
           <div
+            ref={panelRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}

@@ -72,6 +72,12 @@
     letter-spacing: -0.01em;
   }
 
+  /* A name or message without a space breaks anywhere instead of leaving its box,
+     also inside a flex row. */
+  .break-words {
+    overflow-wrap: anywhere !important;
+  }
+
 
 }
 
