@@ -105,9 +105,9 @@ export function AccessEditor({
         <ItemEditorTable<AccessRoleRef>
           items={value.roles ?? []}
           columns={[
-            { key: 'name', header: 'Role', render: (role) => <span className="font-mono break-all">{role.name}</span> },
+            { key: 'name', header: 'Role', className: 'min-w-[10rem]', render: (role) => <span className="font-mono break-words">{role.name}</span> },
             { key: 'scope', header: 'Scope', render: (role) => scopeText(role.namespace) },
-            { key: 'allows', header: 'Permissions', render: (role) => formatPolicyRulesSummary(known.get(roleKey(role))?.rules) },
+            { key: 'allows', header: 'Permissions', className: 'min-w-[12rem]', render: (role) => formatPolicyRulesSummary(known.get(roleKey(role))?.rules) },
           ]}
           emptyText={roles.length === 0 ? 'No role is available to grant in this namespace.' : undefined}
           addLabel="Add Role"
