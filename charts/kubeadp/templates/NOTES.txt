@@ -13,7 +13,7 @@ because in-cluster callers may use either form of the cluster-local Service DNS 
 
 Upgrades:
 - Helm does not upgrade CRDs. Apply them before the chart:
-    kubectl apply --server-side -f charts/kubeadp/crds/
+    kubectl apply --server-side --force-conflicts -f charts/kubeadp/crds/
 - Upgrade the operator and the agent image together.
 - What each release needs is in the upgrade guide of its documentation.
 

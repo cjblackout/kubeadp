@@ -11,7 +11,7 @@ Follow these steps in order. The chart's `preflight` hook (`kubeadp preflight`) 
 Helm does not upgrade CRDs automatically. Apply the 2026.12.1 CRDs (including `teams.kubeadp.io`, `a2apolicies.kubeadp.io`, and the updated `agents.kubeadp.io` schema with `spec.teamRef`) before running `helm upgrade`:
 
 ```bash
-kubectl apply --server-side -f charts/kubeadp/crds/
+kubectl apply --server-side --force-conflicts -f charts/kubeadp/crds/
 ```
 
 ### 2. Create `Team` Resources and Set `Agent.spec.teamRef` (`peerGroup` Removed)

@@ -63,7 +63,7 @@ rbac:
 helm upgrade --install kubeadp ./charts/kubeadp \
   --namespace kubeadp-system --create-namespace \
   --skip-crds -f values.yaml
-kubectl apply --server-side -f charts/kubeadp/crds/    # Helm does not upgrade CRDs
+kubectl apply --server-side --force-conflicts -f charts/kubeadp/crds/    # Helm does not upgrade CRDs
 ```
 
 Verify controller and server pods are running:

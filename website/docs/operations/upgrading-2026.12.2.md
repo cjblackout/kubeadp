@@ -448,10 +448,11 @@ kubectl get kubeadpconfig cluster -o json | jq -r 'select(
 
 ### 1. Apply 2026.12.2 CRDs
 
-Helm does not upgrade CRDs automatically. Apply the updated CRDs before running `helm upgrade`:
+Helm does not upgrade CRDs automatically. Apply the updated CRDs before running `helm upgrade`. `--force-conflicts` is needed because the first installation made Helm the owner of the CRDs; without it the command fails and the old CRDs stay:
 
 ```bash
-kubectl apply --server-side -f charts/kubeadp/crds/
+helm show crds oci://ghcr.io/cjblackout/helm-charts/kubeadp --version 2026.12.2 \
+  | kubectl apply --server-side --force-conflicts -f -
 ```
 
 ### 2. Migrate any `Agent` / `AgentTemplate` / Helm values
