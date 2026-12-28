@@ -107,7 +107,7 @@ Repositories, jobs and sessions now lie in the folder of their Project. Details:
 **Before the upgrade**
 
 - Search instruction files, prompts and scripts for `/workspace/<repository>` and replace it with `/workspace/<project>/contexts/<repository>`.
-- `spec.project` of a Job, Cron Job or session names a Project object. 2026.12.1 also accepted the name of a repository: replace it with the Project that has the repository. Jobs already running finish; a new job with such a name is refused.
+- `spec.project` of a Job, Cron Job or session names a Project object. 2026.12.1 also accepted the name of a repository: replace it with the Project that has the repository. Jobs already running finish; a new job with such a name and a retry of a finished one are refused.
 - Rename Projects called `projects` or `sessions`; the names are reserved.
 
 **What stays as it is**
