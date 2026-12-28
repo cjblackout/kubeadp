@@ -18,10 +18,12 @@ import (
 	"github.com/go-logr/logr"
 
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -1132,5 +1134,45 @@ func TestCompactionBeforeRetryIsMirrored(t *testing.T) {
 		if live == nil || !live.Compacting || live.HasBusyChild == nil || !*live.HasBusyChild {
 			t.Errorf("mirrored liveness of %s = %+v", body, live)
 		}
+	}
+}
+
+// A started Job whose Project does not exist (before 2026.12.2 the name could be
+// that of a repository) still follows its worker job to the end.
+func TestStartedJobWithoutProjectFollowsItsWorkerJob(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	_ = rbacv1.AddToScheme(scheme)
+	fw := fakeWorker.New("token-xyz")
+	defer fw.Close()
+	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "done", Engine: "opencode"})
+	fw.SetResult("w-1", &kubeadp.JobResult{JobID: "w-1", Status: "done", Response: "finished"})
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true, Worker: &kubeadpv1alpha1.WorkerStatus{}},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("a"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token-xyz")},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}, Project: "gone"},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-1",
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(agent, secret, job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	for range 6 {
+		if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "j", Namespace: "default"}}); err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+	}
+	if got := getTestJob(t, cl, "j"); got.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
+		t.Fatalf("phase = %s, want Completed; conditions %+v", got.Status.Phase, got.Status.Conditions)
 	}
 }

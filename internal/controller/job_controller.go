@@ -371,38 +371,18 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 		}
 	}
 
-	if err := r.reconcileStartedJobAccess(ctx, job); err != nil {
-		if errors.IsConflict(err) {
-			return ctrl.Result{Requeue: true}, nil
-		}
-		return ctrl.Result{}, err
+	// Access and credentials of the run are delivered on every pass. A failure
+	// (for example a Project that no longer exists) must not keep the Job from
+	// following its worker job: it would stay Running after the run has ended.
+	deliverErr := r.deliverToStartedJob(ctx, job)
+	if errors.IsConflict(deliverErr) {
+		return ctrl.Result{Requeue: true}, nil
 	}
-
-	// Keep the run's own access token delivered and renewed (spec.access).
-	if err := r.reconcileJobAccessToken(ctx, job); err != nil {
-		if errors.IsConflict(err) {
-			return ctrl.Result{Requeue: true}, nil
-		}
-		return ctrl.Result{}, err
+	if job.Status.JobID == "" && deliverErr != nil {
+		return ctrl.Result{}, deliverErr
 	}
-
-	// Keep the run's per-run credentials delivered and renewed.
-	if job.Status.JobID != "" && !isJobFinished(job.Status.Phase) {
-		agent := &kubeadpv1alpha1.Agent{}
-		if err := r.Get(ctx, types.NamespacedName{Name: jobAgentName(job), Namespace: job.Namespace}, agent); err == nil {
-			worker, err := buildWorkerClientForAgent(ctx, r.Client, agent)
-			if err != nil {
-				worker = nil
-			}
-			if err := reconcileRunCreds(ctx, r.Client, jobRunCredsRun(job), agent, worker, func() error {
-				return r.Status().Update(ctx, job)
-			}); err != nil {
-				if errors.IsConflict(err) {
-					return ctrl.Result{Requeue: true}, nil
-				}
-				return ctrl.Result{}, err
-			}
-		}
+	if deliverErr != nil {
+		logReconcileFailure(log, deliverErr, "access or credentials of the running job are not up to date", job)
 	}
 
 	if job.Status.JobID != "" {
@@ -426,6 +406,31 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// deliverToStartedJob keeps the access rights, the access token and the
+// credentials of a started run up to date.
+func (r *JobReconciler) deliverToStartedJob(ctx context.Context, job *kubeadpv1alpha1.Job) error {
+	if err := r.reconcileStartedJobAccess(ctx, job); err != nil {
+		return err
+	}
+	if err := r.reconcileJobAccessToken(ctx, job); err != nil {
+		return err
+	}
+	if job.Status.JobID == "" {
+		return nil
+	}
+	agent := &kubeadpv1alpha1.Agent{}
+	if err := r.Get(ctx, types.NamespacedName{Name: jobAgentName(job), Namespace: job.Namespace}, agent); err != nil {
+		return nil // syncWorkerJob reports a missing Agent
+	}
+	worker, err := buildWorkerClientForAgent(ctx, r.Client, agent)
+	if err != nil {
+		worker = nil
+	}
+	return reconcileRunCreds(ctx, r.Client, jobRunCredsRun(job), agent, worker, func() error {
+		return r.Status().Update(ctx, job)
+	})
 }
 
 // reconcileUpgradeAdoptedJob resolves the one-time upgrade of adopted Job
