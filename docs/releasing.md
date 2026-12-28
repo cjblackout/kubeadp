@@ -26,6 +26,8 @@ skopeo copy --all oci-archive:kubeadp-agent-image-2026.12.1.tar docker://registr
 helm install kubeadp kubeadp-chart-2026.12.1.tgz --namespace kubeadp-system --create-namespace
 ```
 
+The text of the GitHub Release is the table of the artifacts followed by `docs/releases/<version>.md`: write that file (upgrade steps, breaking changes, new features) before the release.
+
 ## Versioning Convention
 
 kubeadp uses calendar versioning (`YYYY.M.N`) computed automatically by CI (`.github/workflows/build.yaml`) on every push to `main` (and `workflow_dispatch`):

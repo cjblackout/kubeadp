@@ -212,51 +212,19 @@ kubectl get serviceaccount -l app.kubernetes.io/managed-by=kubeadp-operator
 
 Restart the Agent deployments after upgrading so pods run under the new account (`kubectl rollout restart deployment/<agent>` or let the operator roll them with the new image). Until a pod is re-rolled it still runs under its old ServiceAccount and its A2A mesh requests are refused.
 
-## Breaking Change: Kubernetes Access Belongs Only to Sessions and Jobs
+## Breaking Change: Sessions No Longer Get the Account of the Agent
 
-In `2026.12.2`, Kubernetes access rights are granted to `AgentSession`, `Job`, and `CronJob` objects only. The following fields and endpoints have been removed:
+`AgentSession.spec.grants.serviceAccount` has been removed. A session no longer gets the ServiceAccount token of the Agent pod; every session and every job has its own ServiceAccount and gets exactly the rights in its `spec.access`. The operator-managed ServiceAccount `kubeadp-agent-<name>` stays for the Agent pod, and kubeadp binds no roles to it.
 
-- `Agent.spec.access` and `Agent.status.access` (and the `PUT /api/v1/namespaces/{ns}/agents/{name}/access` REST endpoint)
-- `AgentSession.spec.grants.serviceAccount` (sessions no longer mount the Agent pod's ServiceAccount token directory; use `AgentSession.spec.access` instead)
-
-The operator-managed ServiceAccount `kubeadp-agent-<name>` stays for the Agent pod and its A2A identity, but kubeadp binds no roles to it.
-
-### Automatic cleanup on upgrade
-
-When an Agent is reconciled after the upgrade, the controller deletes all operator-owned `Role`, `ClusterRole`, `RoleBinding`, and `ClusterRoleBinding` objects left over from a previous `Agent.spec.access` (identified strictly by kubeadp owner labels). Bindings you created yourself without those labels are never touched. The `kubeadp.io/access` finalizer and stale `AccessGranted` condition are removed once nothing is left.
-
-### Find affected Agents and sessions before the upgrade
+Find the sessions before the upgrade:
 
 ```bash
-# Agents with spec.access set
-kubectl get agents -A -o json | jq -r '.items[] | select(.spec.access != null) | [.metadata.namespace, .metadata.name] | @tsv'
-
-# Sessions with spec.grants.serviceAccount enabled
 kubectl get agentsessions -A -o json | jq -r '.items[] | select(.spec.grants.serviceAccount == true) | [.metadata.namespace, .metadata.name] | @tsv'
 ```
 
-### Move `spec.access` from an Agent to its sessions and jobs
-
-Copy the `roles` or `rules` block from the Agent onto each `AgentSession`, `Job`, or `CronJob.spec.jobTemplate` that actually needs those permissions, then remove `spec.access` from your Agent manifest:
-
-{/* example: old */}
-```yaml
-# Before (removed in 2026.12.2)
-apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: my-agent
-spec:
-  workspaceDir: /workspace
-  access:
-    roles:
-      - kind: Role
-        name: configmap-reader
-        namespace: default
-```
+Name the roles the session needs:
 
 ```yaml
-# After: declare access on the Session or Job instead
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
 metadata:
@@ -345,7 +313,14 @@ This deletes all `Registry` objects.
 
 ## New: Run Access (`spec.access`)
 
-Agents, AgentSessions and Jobs can now declare Kubernetes access for their run through a per-run ServiceAccount. This is additive; existing objects are unaffected unless they set `spec.access`.
+AgentSessions and Jobs can declare Kubernetes access for their run through their own ServiceAccount.
+
+- **CRDs**: `agentsessions`, `jobs` (and `cronjobs` via `spec.jobTemplate`) gained `spec.access` and `status.access`. Apply the updated CRDs (step 1) for these fields to be accepted.
+- **Operator**: the controller now creates and corrects the `RoleBinding`/`ClusterRoleBinding` objects and, for own rules, the `Role`/`ClusterRole` objects. Its RBAC gains `roles`/`clusterroles` and `rolebindings`/`clusterrolebindings` and `subjectaccessreviews`. The clusterrole manifests in the chart are updated for you by `helm upgrade`.
+- **New Helm values**: `controller.access.grantAny` (default `false`) and `controller.access.grantableRoles` (default `[]`) control what the operator may grant. `grantAny: true` makes the operator as powerful as a cluster administrator, so leave it `false` unless you need it. On a cluster with its own service account issuer (EKS, GKE and others) set `controller.access.apiAudiences` to the issuer, so runs with access can get their token.
+- **New endpoint**: `GET /api/v1/namespaces/{namespace}/access/roles` lists the roles you may grant to a run. The web user clusterrole is updated to allow it.
+
+See [Run Access (spec.access)](../security.md#run-access-specaccess) for the full reference.
 
 ## Breaking Change: `spec.role` Replaced by `spec.hosts`
 
@@ -376,14 +351,6 @@ No action is needed during the upgrade. To let an upgraded Agent host both workl
 - `AgentTemplate.spec.hosts` is a default for Agents using the template, not a restriction. A single template can serve Agents hosting `jobs`, `sessions`, or both. `RoleMismatch` is removed.
 - If a template changes `spec.hosts` in a way that would remove `jobs` or `sessions` while an Agent inheriting it still has matching workloads, the Agent keeps its current `status.hosts` and sets `HostsChangeBlocked=True`.
 - `Team.status.orchestrators` is replaced by `Team.status.jobAgents` and `Team.status.sessionAgents`, and each team member reports `hosts` instead of `role`.
-
-
-- **CRDs**: `agents`, `agentsessions`, `jobs` (and `cronjobs` via `spec.jobTemplate`) gained `spec.access` and `status.access`. Apply the updated CRDs (step 1) for these fields to be accepted.
-- **Operator**: the controller now creates and corrects the `RoleBinding`/`ClusterRoleBinding` objects and, for own rules, the `Role`/`ClusterRole` objects. Its RBAC gains `roles`/`clusterroles` and `rolebindings`/`clusterrolebindings` and `subjectaccessreviews`. The clusterrole manifests in the chart are updated for you by `helm upgrade`.
-- **New Helm values**: `controller.access.grantAny` (default `false`) and `controller.access.grantableRoles` (default `[]`) control what the operator may grant. `grantAny: true` makes the operator as powerful as a cluster administrator, so leave it `false` unless you need it. On a cluster with its own service account issuer (EKS, GKE and others) set `controller.access.apiAudiences` to the issuer, so runs with access can get their token.
-- **New endpoint**: `GET /api/v1/namespaces/{namespace}/access/roles` lists the roles you may grant to a run. The web user clusterrole is updated to allow it.
-
-See [Run Access (spec.access)](../security.md#run-access-specaccess) for the full reference.
 
 ## Breaking Change: Duplicate and Unused Fields Removed, `baseBranch` and `share` Moved
 
@@ -492,7 +459,7 @@ kubectl apply --server-side -f charts/kubeadp/crds/
 - Remove `spec.executorImage` from `Agent` and `AgentTemplate` manifests.
 - Move credentials out of `https://user:password@…` addresses of Git repositories, URL contexts and skills into `secretRef`; the API server refuses such an address.
 - Move contexts, skills, MCP servers, sandbox allow-lists and run credentials from Agents to Projects, sessions and jobs (see above).
-- Remove `spec.access` from `Agent` manifests and move those permissions to the `AgentSession`, `Job`, or `CronJob` objects that need them; remove `spec.grants.serviceAccount` from `AgentSession` manifests (see above).
+- Replace `spec.grants.serviceAccount` of `AgentSession` manifests with `spec.access` (see above).
 - Remove `spec.serviceAccountName` from `Agent` and `AgentTemplate` manifests, and retarget your RoleBindings to the operator-managed account `kubeadp-agent-<name>` (see above).
 - Give Agents of different engines or roles different templates, and set `spec.engine` on each template (see above).
 - Migrate removed/duplicate fields (`worker.defaultEngine` → `spec.engine` / `agentDefaults.engine`, `worker.maxParallel` → `maxConcurrentJobs`, `worker.defaultBaseBranch` → `Project.spec.repos[].baseBranch`, `Agent.spec.share` → `AgentSession.spec.share`, and remove `agentImage`, `attachImage`, `command`, `webTerminal`, `worker.jobsDirName`, `worker.reposRoot`, `legacySessionPrefix`, `claudeConfigDir`).

@@ -336,6 +336,9 @@ jobs:
           | kubeadp-cli linux/amd64 | - | \`$(sum kubeadp-cli-linux-amd64)\` | \`kubeadp-cli-linux-amd64\` |
           | kubeadp-cli linux/arm64 | - | \`$(sum kubeadp-cli-linux-arm64)\` | \`kubeadp-cli-linux-arm64\` |
           EOF
+          if [ -f "docs/releases/${VERSION}.md" ]; then
+            { echo; cat "docs/releases/${VERSION}.md"; } >> notes.md
+          fi
       - name: Publish the release
         if: github.event_name != 'pull_request'
         run: |
