@@ -678,6 +678,8 @@ export interface ServerStatusInfo {
   ready: boolean;
   port?: number;
   suspended: boolean;
+  /** The Agent is being deleted; its pod has not ended yet. */
+  deleting?: boolean;
   idleSince?: string;
   gitSyncStatuses?: GitSyncStatusInfo[];
 }

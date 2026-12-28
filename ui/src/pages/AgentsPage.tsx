@@ -26,9 +26,11 @@ const STATUS_OPTIONS = [
   { value: 'live', label: 'Live' },
   { value: 'starting', label: 'Starting' },
   { value: 'suspended', label: 'Suspended' },
+  { value: 'deleting', label: 'Deleting' },
 ];
 
 function getAgentStatus(agent: Agent): string {
+  if (agent.serverStatus?.deleting) return 'deleting';
   if (agent.serverStatus?.suspended) return 'suspended';
   if (agent.serverStatus?.ready) return 'live';
   return 'starting';
@@ -82,7 +84,7 @@ function AgentsPage() {
       refetchInterval: (query) => {
         const agents = query.state.data;
         if (agents?.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)) return 5000;
-        return false;
+        return 15000;
       },
     },
   );
@@ -129,6 +131,7 @@ function AgentsPage() {
           <AgentStatusBadge
             suspended={a.serverStatus?.suspended}
             ready={a.serverStatus?.ready}
+            deleting={a.serverStatus?.deleting}
           />
         ),
       },

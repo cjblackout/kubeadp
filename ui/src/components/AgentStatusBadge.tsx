@@ -3,14 +3,24 @@ import React from 'react';
 interface AgentStatusBadgeProps {
   suspended?: boolean;
   ready?: boolean;
+  deleting?: boolean;
 }
 
 /**
- * AgentStatusBadge renders the Live / Starting / Suspended status indicator
+ * AgentStatusBadge renders the Live / Starting / Suspended / Deleting status indicator
  * for an Agent's server status. Replaces duplicated inline rendering across
  * DashboardPage, AgentsPage, AgentDetailPage, and AgentTemplateDetailPage.
  */
-function AgentStatusBadge({ suspended, ready }: AgentStatusBadgeProps) {
+function AgentStatusBadge({ suspended, ready, deleting }: AgentStatusBadgeProps) {
+  if (deleting) {
+    return (
+      <span className="inline-flex items-center whitespace-nowrap text-xs font-medium text-red-700">
+        <span className="mr-1.5 inline-flex rounded-full h-1.5 w-1.5 bg-red-400" />
+        Deleting
+      </span>
+    );
+  }
+
   if (suspended) {
     return (
       <span className="inline-flex items-center whitespace-nowrap text-xs font-medium text-amber-700">

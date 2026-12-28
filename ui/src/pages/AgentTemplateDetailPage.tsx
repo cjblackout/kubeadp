@@ -73,7 +73,7 @@ function AgentTemplateDetailPage() {
       const agents = query.state.data?.agents;
       // Poll every 5s while any referencing agent is in a transitional state
       if (agents?.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)) return 5000;
-      return false;
+      return 15000;
     },
   });
 
@@ -350,6 +350,7 @@ function AgentTemplateDetailPage() {
                       <AgentStatusBadge
                         suspended={agent.serverStatus?.suspended}
                         ready={agent.serverStatus?.ready}
+                        deleting={agent.serverStatus?.deleting}
                       />
                       <svg className="w-4 h-4 text-stone-300 group-hover:text-stone-500 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />

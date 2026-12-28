@@ -631,12 +631,14 @@ type UpdatePolicyInfo struct {
 
 // ServerStatusInfo represents the status of an Agent's deployment
 type ServerStatusInfo struct {
-	DeploymentName  string              `json:"deploymentName,omitempty"`
-	ServiceName     string              `json:"serviceName,omitempty"`
-	URL             string              `json:"url,omitempty"`
-	Ready           bool                `json:"ready"`
-	Port            int32               `json:"port,omitempty"`
-	Suspended       bool                `json:"suspended"`
+	DeploymentName string `json:"deploymentName,omitempty"`
+	ServiceName    string `json:"serviceName,omitempty"`
+	URL            string `json:"url,omitempty"`
+	Ready          bool   `json:"ready"`
+	Port           int32  `json:"port,omitempty"`
+	Suspended      bool   `json:"suspended"`
+	// Deleting is true from the request to delete the Agent until its pod has ended.
+	Deleting        bool                `json:"deleting,omitempty"`
 	IdleSince       *time.Time          `json:"idleSince,omitempty"`
 	GitSyncStatuses []GitSyncStatusInfo `json:"gitSyncStatuses,omitempty"`
 }

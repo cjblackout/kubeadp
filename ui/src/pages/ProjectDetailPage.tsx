@@ -290,7 +290,7 @@ export const ProjectDetailPage: React.FC = () => {
       mobileRole: 'state',
       render: (agentName) => {
         const agent = agentsByName.get(agentName);
-        return agent ? <AgentStatusBadge suspended={agent.serverStatus?.suspended} ready={agent.serverStatus?.ready} /> : '—';
+        return agent ? <AgentStatusBadge suspended={agent.serverStatus?.suspended} ready={agent.serverStatus?.ready} deleting={agent.serverStatus?.deleting} /> : '—';
       },
     },
   ];

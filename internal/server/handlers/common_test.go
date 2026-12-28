@@ -4,8 +4,12 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -155,6 +159,14 @@ func TestWriteWorkerError(t *testing.T) {
 				t.Errorf("writeWorkerError() status = %d, want %d", rec.Code, tt.wantStatus)
 			}
 		})
+	}
+}
+
+func TestWriteWorkerErrorHidesTheAddressOfAnUnreachableAgent(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeWorkerError(rec, fmt.Errorf("executing request: %w", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}))
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "worker_unreachable") || strings.Contains(rec.Body.String(), "refused") {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
 	}
 }
 

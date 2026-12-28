@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -262,6 +263,17 @@ func writeWorkerError(w http.ResponseWriter, err error) {
 		return
 	}
 	logging.LogRequestFailureErr(w, http.StatusBadGateway, "worker call failed", err)
+	var netErr *net.OpError
+	if errors.As(err, &netErr) {
+		// No connection: the pod of the Agent starts, stops or is gone. The
+		// address and the cause are in the server log.
+		writeJSON(w, http.StatusBadGateway, types.ErrorResponse{
+			Error:   "WorkerError",
+			Message: "the agent cannot be reached; its pod is starting, stopping or gone",
+			Code:    "worker_unreachable",
+		})
+		return
+	}
 	writeJSON(w, http.StatusBadGateway, types.ErrorResponse{
 		Error:   "WorkerError",
 		Message: err.Error(),

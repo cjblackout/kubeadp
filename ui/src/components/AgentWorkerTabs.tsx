@@ -5,7 +5,7 @@ import Select from './Select';
 import { EngineLabel, EngineLogo } from './EngineLabel';
 import AgentJobsTable from './AgentJobsTable';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, Job, WorkerJob, QuotaResponse, AuthStatusResponse, AuthStartResponse, engineDisplayName } from '../api/client';
+import api, { Agent, ApiError, Job, WorkerJob, QuotaResponse, AuthStatusResponse, AuthStartResponse, engineDisplayName } from '../api/client';
 import { runStatusLabel } from '../utils/jobStatus';
 import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
@@ -23,15 +23,26 @@ interface WorkerErrorBannerProps {
   onRetry: () => void;
 }
 
+/** No connection to the pod of the agent: it starts, stops or is gone. */
+function isUnreachable(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'worker_unreachable';
+}
+
+const retryUnreachable = (query: { state: { error: unknown } }) => (isUnreachable(query.state.error) ? 5000 : false);
+
 const WorkerErrorBanner: React.FC<WorkerErrorBannerProps> = ({ error, agent, onRetry }) => {
   const message = error instanceof Error ? error.message : String(error);
   const suspended = Boolean(agent.serverStatus?.suspended);
+  const deleting = Boolean(agent.serverStatus?.deleting);
+  const unreachable = isUnreachable(error);
   const notReady = suspended || (agent.serverStatus != null && !agent.serverStatus.ready);
   return (
     <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-700 flex items-start justify-between gap-3">
       <div className="space-y-1">
-        <p className="font-medium">The agent request failed: {message}</p>
-        {notReady && (
+        <p className="font-medium">
+          {deleting ? 'The agent is being deleted.' : unreachable ? 'The agent cannot be reached. Retrying automatically.' : `The agent request failed: ${message}`}
+        </p>
+        {!deleting && notReady && (
           <p className="text-red-600">
             This Agent is currently {suspended ? 'suspended' : 'not ready'}. Resume or wait for it to become ready and retry.
           </p>
@@ -49,6 +60,9 @@ const WorkerErrorBanner: React.FC<WorkerErrorBannerProps> = ({ error, agent, onR
 };
 
 function getAgentNotReadyReason(agent: Agent): string {
+  if (agent.serverStatus?.deleting) {
+    return 'Agent is being deleted';
+  }
   if (agent.serverStatus?.suspended) {
     return 'Agent is suspended';
   }
@@ -90,7 +104,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     enabled: workerReady && tab === 'models',
     refetchInterval: (query) => {
       const err = query.state.error as { status?: number } | null;
-      return err && err.status === 503 ? 5000 : false;
+      return (err && err.status === 503) || isUnreachable(err) ? 5000 : false;
     },
   });
 
@@ -113,6 +127,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       status: jobStatusFilter || undefined,
     }),
     enabled: workerReady && tab === 'jobs',
+    refetchInterval: retryUnreachable,
   });
 
   // Namespace Jobs list to resolve worker job_id -> kubeadp Job CR

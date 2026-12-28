@@ -155,6 +155,20 @@ EOF
 
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/projects/${proj}/repos/nope/branches"
   assert_http_status "404" "project repo branches unknown repository returns 404" || return 1
+
+  # The agent and its repository sync end on the signal, long before the grace
+  # period of 60 seconds; the console shows the agent as deleting meanwhile.
+  local t0=$SECONDS
+  kctl -n "$STRESS_NS" delete agents.kubeadp.io "$agent" --cascade=foreground --wait=false >/dev/null || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/${agent}"
+  if [[ "$REST_STATUS" == "200" ]]; then
+    assert_jq "$REST_BODY" '.serverStatus | .deleting == true and .ready == false' "a deleted agent is shown as deleting" || return 1
+  fi
+  kctl -n "$STRESS_NS" wait --for=delete "pod/${pod}" --timeout=90s >/dev/null || return 1
+  if ((SECONDS - t0 > 35)); then
+    fail_case "the pod of an agent with a repository took $((SECONDS - t0)) s to end"
+    return 1
+  fi
 }
 
 # Worker maintenance and repair endpoints (worker/gc, worker/init, worker/jobs/repair)

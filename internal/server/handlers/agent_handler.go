@@ -309,9 +309,10 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		DeploymentName: agent.Status.DeploymentName,
 		ServiceName:    agent.Status.ServiceName,
 		URL:            agent.Status.URL,
-		Ready:          agent.Status.Ready,
+		Ready:          agent.Status.Ready && agent.DeletionTimestamp.IsZero(),
 		Port:           controller.GetServerPort(agent),
 		Suspended:      agent.Status.Suspended,
+		Deleting:       !agent.DeletionTimestamp.IsZero(),
 	}
 	if agent.Status.IdleSince != nil {
 		t := agent.Status.IdleSince.Time

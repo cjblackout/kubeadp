@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { AgentWorkerTabs } from '../AgentWorkerTabs';
-import api, { type Agent } from '../../api/client';
+import api, { ApiError, type Agent } from '../../api/client';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -65,6 +65,20 @@ describe('AgentWorkerTabs', () => {
     await waitFor(() => {
       expect(screen.getByText('No models reported by this engine')).toBeInTheDocument();
     });
+  });
+
+  it('says that the agent cannot be reached, without the network error, and that it is being deleted', async () => {
+    vi.mocked(api.getAgentWorkerJobs).mockRejectedValue(
+      new ApiError(502, 'the agent cannot be reached; its pod is starting, stopping or gone', 'worker_unreachable'),
+    );
+    vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0 } as never);
+    const { unmount } = renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="jobs" />);
+    expect(await screen.findByText('The agent cannot be reached. Retrying automatically.')).toBeInTheDocument();
+    unmount();
+    renderWithProviders(
+      <AgentWorkerTabs agent={{ ...mockAgent, serverStatus: { ready: true, suspended: false, deleting: true } }} tab="jobs" />,
+    );
+    expect(await screen.findByText('The agent is being deleted.')).toBeInTheDocument();
   });
 
   it('shows "Model List Unavailable" and auto-retries on a 503 from the worker', async () => {

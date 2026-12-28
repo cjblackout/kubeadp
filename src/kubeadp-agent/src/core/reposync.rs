@@ -1781,6 +1781,28 @@ pub fn retry_interval(period: Duration, failures: u32) -> Duration {
     }
 }
 
+static END: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn request_end(_: libc::c_int) {
+    END.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn ended() -> bool {
+    END.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Ends the loop on SIGTERM and SIGINT, after a sync in progress. The process is
+/// PID 1 of its container: without a handler the kernel drops the signal and the
+/// pod stays until the end of its grace period.
+fn end_on_signal() {
+    let handler = request_end as *const () as libc::sighandler_t;
+    // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
+    unsafe {
+        libc::signal(libc::SIGTERM, handler);
+        libc::signal(libc::SIGINT, handler);
+    }
+}
+
 /// Periodic loop (`repo-sync --loop`). Each repository is retried on its own
 /// period; a failing repository backs off with capped exponential backoff
 /// (base 30 s, doubling, never longer than its period), so one broken
@@ -1788,11 +1810,15 @@ pub fn retry_interval(period: Duration, failures: u32) -> Duration {
 /// `max_failures` is positive and one repository reaches it; otherwise it never
 /// gives up.
 pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
+    end_on_signal();
     setup_git_defaults()?;
     let mut states: HashMap<String, RepoState> = HashMap::new();
     loop {
         let now = Instant::now();
         for repo in &cfg.repos {
+            if ended() {
+                return Ok(());
+            }
             let st = states.entry(repo.name.clone()).or_default();
             // Taken before the fetch: a request that comes in meanwhile may
             // want a commit this fetch does not see.
@@ -1860,6 +1886,9 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
             }
         }
         sleep_until_next_due(cfg, &states);
+        if ended() {
+            return Ok(());
+        }
     }
 }
 
@@ -1892,7 +1921,7 @@ fn sleep_until_next_due(cfg: &RepoSyncConfig, states: &HashMap<String, RepoState
     // A start of a session or job waits for the answer to its request.
     let until = now + wait;
     while let Some(left) = until.checked_duration_since(Instant::now()) {
-        if cfg.repos.iter().any(|r| !open_requests(&r.root).is_empty()) {
+        if ended() || cfg.repos.iter().any(|r| !open_requests(&r.root).is_empty()) {
             return;
         }
         std::thread::sleep(left.min(REQUEST_POLL));

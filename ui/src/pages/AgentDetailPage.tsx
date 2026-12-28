@@ -359,7 +359,7 @@ function AgentDetailPage() {
       const a = query.state.data;
       // Poll every 3s while agent is in a transitional state (starting/stopping)
       if (a && !a.serverStatus?.suspended && !a.serverStatus?.ready) return 3000;
-      return false;
+      return 10000;
     },
   });
 
@@ -394,7 +394,9 @@ function AgentDetailPage() {
     return <DetailSkeleton />;
   }
 
-  if (!agent) {
+  // A page left open shows the end of a deleted Agent, not its last state.
+  const gone = (error as { status?: number } | null)?.status === 404;
+  if (!agent || gone) {
     return (
       <ErrorState
         error={error}
@@ -440,6 +442,7 @@ function AgentDetailPage() {
                 <AgentStatusBadge
                   suspended={agent.serverStatus?.suspended}
                   ready={agent.serverStatus?.ready}
+                  deleting={agent.serverStatus?.deleting}
                 />
               </div>
               <div className="mt-1.5">
@@ -676,7 +679,9 @@ function AgentDetailPage() {
                     <div>
                       <dt className="text-xs text-stone-400">Status</dt>
                       <dd className="mt-1 text-sm font-mono">
-                        {agent.serverStatus.suspended ? (
+                        {agent.serverStatus.deleting ? (
+                          <span className="text-red-600">Deleting</span>
+                        ) : agent.serverStatus.suspended ? (
                           <span className="text-amber-600">Suspended</span>
                         ) : agent.serverStatus.ready ? (
                           <span className="text-emerald-600">Ready</span>
