@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+const FOCUSABLE = ':is(a[href], button, input, textarea, [tabindex="0"]):not(:disabled)';
 
 /**
  * Keyboard handling of a panel on top of the page: the focus starts in it,
@@ -16,7 +16,8 @@ export function useModal<T extends HTMLElement>(open: boolean, onClose: () => vo
     const panel = ref.current;
     if (!open || !panel) return;
     const opener = document.activeElement;
-    const stops = () => Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE));
+    const stops = () =>
+      Array.from(panel.querySelectorAll<HTMLElement>('*')).filter((el) => el.matches(FOCUSABLE));
     if (!panel.contains(opener)) (panel.querySelector<HTMLElement>('input:not(:disabled)') ?? stops()[0])?.focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
