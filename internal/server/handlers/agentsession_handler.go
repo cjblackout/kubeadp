@@ -605,7 +605,9 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 		_, actErr = client.SessionRestart(ctx, name)
 	}
 
-	if actErr != nil {
+	// The agent does not know a session that was created a moment ago. Its
+	// state is stored in the spec and takes effect when the session is set up.
+	if actErr != nil && !kubeadp.IsNotFound(actErr) {
 		writeWorkerError(w, fmt.Errorf("failed to %s session: %w", action, actErr))
 		return
 	}
