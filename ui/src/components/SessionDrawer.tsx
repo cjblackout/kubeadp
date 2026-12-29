@@ -418,7 +418,7 @@ export default function SessionDrawer({
                     )}
                   </button>
 
-                  <div className="flex items-center gap-1 min-w-0 sm:shrink-0 max-sm:[&>*]:min-w-0 max-sm:[&>*]:shrink">
+                  <div className="flex items-center sm:gap-1 min-w-0 sm:shrink-0 max-sm:-mx-2.5 max-sm:justify-between max-sm:[&>*]:min-w-0 max-sm:[&>*]:shrink">
                     {s.phase === 'Running' ? (
                       <ActionIconButton
                         label={`Stop session ${s.name}`}
