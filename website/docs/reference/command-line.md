@@ -29,7 +29,7 @@ Get cluster resources (agents, jobs, templates, sessions, projects, teams, cronj
 |---|---|---|
 | `<RESOURCE>` | — | Resource type (agents, jobs, templates, sessions, projects, teams, cronjobs) |
 | `<NAME>` | — | Optional resource name |
-| `-o, --output <OUTPUT>` | Table | Output format one of: table, wide, json, yaml, name |
+| `-o, --output <OUTPUT>` | `Table` | Output format one of: table, wide, json, yaml, name |
 | `-A, --all-namespaces` | — | List across all namespaces |
 | `-w, --watch` | — | Watch for changes (polling) |
 
@@ -41,7 +41,7 @@ Describe a cluster resource
 |---|---|---|
 | `<RESOURCE>` | — | Resource type (agents, jobs, templates, sessions, projects, teams, cronjobs) |
 | `<NAME>` | — | Resource name |
-| `-o, --output <OUTPUT>` | Yaml | Output format one of: table, wide, json, yaml, name |
+| `-o, --output <OUTPUT>` | `Yaml` | Output format one of: table, wide, json, yaml, name |
 
 ## list
 
@@ -50,7 +50,7 @@ List cluster resources
 | Option | Default | Description |
 |---|---|---|
 | `<RESOURCE>` | — | Resource type (agents, jobs, templates, sessions, projects, teams, cronjobs) |
-| `-o, --output <OUTPUT>` | Table | Output format one of: table, wide, json, yaml, name |
+| `-o, --output <OUTPUT>` | `Table` | Output format one of: table, wide, json, yaml, name |
 | `-A, --all-namespaces` | — | List across all namespaces |
 
 ## config
@@ -81,8 +81,8 @@ Add or update a context
 |---|---|---|
 | `<NAME>` | — | — |
 | `--server <SERVER>` | — | — |
-| `--namespace <NAMESPACE>` | default | — |
-| `--auth-method <AUTH-METHOD>` | token | — |
+| `--namespace <NAMESPACE>` | `default` | — |
+| `--auth-method <AUTH-METHOD>` | `token` | — |
 | `--ca-bundle <CA-BUNDLE>` | — | — |
 | `--use-now` | — | — |
 
@@ -110,9 +110,9 @@ Verify credentials against the server and save a context
 |---|---|---|
 | `<SERVER>` | — | kubeadp server URL (e.g. https://kubeadp.example.org) |
 | `--name <NAME>` | — | Context name to save (defaults to the server host) |
-| `--namespace <NAMESPACE>` | default | Default namespace for this context |
+| `--namespace <NAMESPACE>` | `default` | Default namespace for this context |
 | `--ca-bundle <CA-BUNDLE>` | — | Optional path to a PEM CA bundle for TLS verification |
-| `--auth-method <AUTH-METHOD>` | token | Authentication method (token, kubeconfig, oidc, none) |
+| `--auth-method <AUTH-METHOD>` | `token` | Authentication method (token, kubeconfig, oidc, none) |
 | `--token-file <TOKEN-FILE>` | — | Read the bearer token from a file; the context keeps the path, not the token cannot be combined with `--token-stdin` |
 | `--token-stdin` | — | Read the bearer token from stdin (never stored in config.toml) cannot be combined with `--token-file` |
 
@@ -400,7 +400,7 @@ Enable or update a share link for a session (read-only by default)
 | `--expires-in <EXPIRES-IN>` | — | Expiry duration (e.g. 1h, 24h); omit to keep existing expiry, "0" to remove it |
 | `--allowed-ip <ALLOWED-IP>` | — | Allowed IP address or CIDR range (repeatable); omit to keep the existing list |
 | `--allow-typing` | — | Allow everybody with the link to type into the session terminal |
-| `-o, --output <OUTPUT>` | text | Output format (text or json) |
+| `-o, --output <OUTPUT>` | `text` | Output format (text or json) |
 
 ### session unshare
 
@@ -409,7 +409,7 @@ Disable the share link for a session
 | Option | Default | Description |
 |---|---|---|
 | `<NAME>` | — | Session object name |
-| `-o, --output <OUTPUT>` | text | Output format (text or json) |
+| `-o, --output <OUTPUT>` | `text` | Output format (text or json) |
 
 ## team
 
@@ -439,7 +439,7 @@ Get agent templates (list or by name)
 |---|---|---|
 | `<RESOURCE>` | — | Resource type (agents, jobs, templates, sessions, projects, teams, cronjobs) |
 | `<NAME>` | — | Optional resource name |
-| `-o, --output <OUTPUT>` | Table | Output format one of: table, wide, json, yaml, name |
+| `-o, --output <OUTPUT>` | `Table` | Output format one of: table, wide, json, yaml, name |
 | `-A, --all-namespaces` | — | List across all namespaces |
 | `-w, --watch` | — | Watch for changes (polling) |
 
@@ -450,7 +450,7 @@ Describe an agent template
 | Option | Default | Description |
 |---|---|---|
 | `<NAME>` | — | Resource name |
-| `-o, --output <OUTPUT>` | Yaml | Output format one of: table, wide, json, yaml, name |
+| `-o, --output <OUTPUT>` | `Yaml` | Output format one of: table, wide, json, yaml, name |
 
 ## a2a
 
@@ -462,7 +462,7 @@ List A2A mesh directory principals
 
 | Option | Default | Description |
 |---|---|---|
-| `-o, --output <OUTPUT>` | Table | one of: table, wide, json, yaml, name |
+| `-o, --output <OUTPUT>` | `Table` | one of: table, wide, json, yaml, name |
 
 ### a2a policies
 
@@ -474,7 +474,7 @@ List A2APolicies in the namespace
 
 | Option | Default | Description |
 |---|---|---|
-| `-o, --output <OUTPUT>` | Table | one of: table, wide, json, yaml, name |
+| `-o, --output <OUTPUT>` | `Table` | one of: table, wide, json, yaml, name |
 
 #### a2a policies get
 
@@ -483,7 +483,7 @@ Get a single A2APolicy by name
 | Option | Default | Description |
 |---|---|---|
 | `<NAME>` | — | — |
-| `-o, --output <OUTPUT>` | Json | one of: table, wide, json, yaml, name |
+| `-o, --output <OUTPUT>` | `Json` | one of: table, wide, json, yaml, name |
 
 #### a2a policies delete
 
@@ -499,8 +499,8 @@ View A2A audit log
 
 | Option | Default | Description |
 |---|---|---|
-| `--limit <LIMIT>` | 100 | Maximum number of audit rows to return |
-| `-o, --output <OUTPUT>` | Table | one of: table, wide, json, yaml, name |
+| `--limit <LIMIT>` | `100` | Maximum number of audit rows to return |
+| `-o, --output <OUTPUT>` | `Table` | one of: table, wide, json, yaml, name |
 
 ## job
 
@@ -517,15 +517,15 @@ Start a new Job on an agent (creates a Job object via the kubeadp server)
 | `--idempotency-key <IDEMPOTENCY-KEY>` | — | Optional idempotency key for deduplicating repeated start requests. |
 | `--ref <REF>` | — | Branch or ref to create worktree from (default: HEAD) |
 | `--model <MODEL>` | — | Model of the job (`agent models` lists the ones the agent knows) required |
-| `--effort <EFFORT>` | — | Reasoning effort (low|medium|high) one of: low, medium, high |
+| `--effort <EFFORT>` | — | Reasoning effort (low\|medium\|high) one of: low, medium, high |
 | `--sandbox` | — | Run the job in sandbox mode with terminal restrictions |
 | `--add-dir <ADD-DIR>` | — | Additional directories to add to the workspace (repeatable; absolute paths on the server). |
 | `--print-timeout <PRINT-TIMEOUT>` | — | Optional time limit for print mode |
-| `--hindsight <on|off>` | — | Hindsight long-term memory for this job: `on` enables it using the server's configured recall/retain defaults, `off` disables it entirely (no recall, no retain) even when the server config would enable it. Absent: the server's configured defaults apply. one of: on, off |
+| `--hindsight <on\|off>` | — | Hindsight long-term memory for this job: `on` enables it using the server's configured recall/retain defaults, `off` disables it entirely (no recall, no retain) even when the server config would enable it. Absent: the server's configured defaults apply. one of: on, off |
 | `--hindsight-query <HINDSIGHT-QUERY>` | — | Hindsight recall query for this job (replaces the full prompt as the query; at most 2000 characters) |
 | `--hindsight-turn-sync <HINDSIGHT-TURN-SYNC>` | — | — |
 | `--compact-before-retry <COMPACT-BEFORE-RETRY>` | — | Whether the agent should compact the conversation before a retry of this job (stored on the job; unset = agent default). |
-| `--proxy <PROXY>` | — | Override proxy settings for this run (<url> or "none" to disable proxy) |
+| `--proxy <PROXY>` | — | Override proxy settings for this run (&lt;url&gt; or "none" to disable proxy) |
 | `--from-worktree <FROM-WORKTREE>` | — | Launch the agent in an existing git worktree of the same repository (no new worktree is created; absolute path on the server). cannot be combined with `--git-ref` |
 | `--from-patch <FROM-PATCH>` | — | Create the worktree, then apply this git patch file to it before launching (absolute path on the server; the API server materializes `from_patch_content` from the request into a temp file). cannot be combined with `--from-worktree` |
 | `--plan` | — | Run a read-only investigation: the agent must not modify files (plan mode). The job and its log are kept after `kubeadp-cli job result`; remove it explicitly with `kubeadp-cli job clean <name>` or let `kubeadp-cli agent gc <agent>` reclaim it later. |
@@ -535,7 +535,7 @@ Start a new Job on an agent (creates a Job object via the kubeadp server)
 | `--wait` | — | Wait for the job to reach a terminal state (exit 0: Completed, 2: other terminal, 3: timeout) |
 | `--timeout <TIMEOUT>` | — | Timeout used with --wait (e.g. 60s, 30m, 2h) |
 | `--dry-run` | — | Print the request body without creating the Job |
-| `-o, --output <OUTPUT>` | Json | Output format one of: table, wide, json, yaml, name |
+| `-o, --output <OUTPUT>` | `Json` | Output format one of: table, wide, json, yaml, name |
 
 ### job list
 
@@ -546,7 +546,7 @@ List Jobs
 | `--project <PROJECT>` | — | Filter jobs by project name |
 | `--engine <ENGINE>` | — | Only show jobs that run on this engine (`antigravity` is the default for rows recorded before engine selection existed, so `--engine antigravity` matches both explicit antigravity jobs and legacy rows). An unknown engine is an error listing the valid names. |
 | `--status <STATUS>` | — | Only show jobs in this status (repeatable; each value may be comma-separated, e.g. --status running --status done,failed). Valid values: running, done, failed, self-terminated, killed, incomplete, quota-exhausted (an unknown status is an error). |
-| `-o, --output <OUTPUT>` | Table | Output format one of: table, wide, json, yaml, name |
+| `-o, --output <OUTPUT>` | `Table` | Output format one of: table, wide, json, yaml, name |
 | `-A, --all-namespaces` | — | List across all namespaces |
 
 ### job get
@@ -556,7 +556,7 @@ Get a Job by name
 | Option | Default | Description |
 |---|---|---|
 | `<NAME>` | — | Job object name |
-| `-o, --output <OUTPUT>` | Table | Output format one of: table, wide, json, yaml, name |
+| `-o, --output <OUTPUT>` | `Table` | Output format one of: table, wide, json, yaml, name |
 
 ### job logs
 
@@ -567,7 +567,7 @@ Stream or print a Job's logs
 | `<NAME>` | — | Job object name |
 | `-f, --follow` | — | Follow log output live (SSE stream); exit codes: 0 = Completed, 2 = other terminal, 3 = timeout |
 | `--timeout <TIMEOUT>` | — | Stop following after this duration if the job is still running (exit code 3) |
-| `--color <COLOR>` | auto | Colorize output: auto|always|never |
+| `--color <COLOR>` | `auto` | Colorize output: auto\|always\|never |
 
 ### job watch
 
@@ -700,10 +700,10 @@ Retry a Job continuing the previous conversation
 | Option | Default | Description |
 |---|---|---|
 | `<JOB-ID>` | — | Short unique job ID |
-| `--hindsight <on|off>` | — | Hindsight long-term memory for this retry: `on` re-enables it using the server's configured recall/retain defaults, `off` disables it entirely (no recall, no retain), absent: the stored per-job choice (or the server default) applies. one of: on, off |
+| `--hindsight <on\|off>` | — | Hindsight long-term memory for this retry: `on` re-enables it using the server's configured recall/retain defaults, `off` disables it entirely (no recall, no retain), absent: the stored per-job choice (or the server default) applies. one of: on, off |
 | `--hindsight-query <HINDSIGHT-QUERY>` | — | Hindsight recall query for this job (replaces the full prompt as the query; at most 2000 characters) |
 | `--hindsight-turn-sync <HINDSIGHT-TURN-SYNC>` | — | — |
-| `--compact <on|off>` | — | Whether to compact the conversation before this retry (`on`/`off`; unset = the job's compaction.beforeRetry, else the agent default, which is on). one of: on, off |
+| `--compact <on\|off>` | — | Whether to compact the conversation before this retry (`on`/`off`; unset = the job's compaction.beforeRetry, else the agent default, which is on). one of: on, off |
 | `--prompt <PROMPT>` | — | Follow-up prompt for the new turn: continue the job's existing conversation with this prompt instead of re-running the stored one. The CLI shim resolves `@<file>` prompts locally (against the caller's cwd) and sends the file contents as literal text, exactly like `start`. Allowed on `done` jobs as well (a plain retry still refuses them). |
 | `--model <MODEL>` | — | Model for this attempt and the ones after it (default: the model of the job). |
 | `--wait` | — | Wait for the retried run to finish (ignores the previous completion) |
@@ -740,7 +740,7 @@ Pause or resume a Job
 | Option | Default | Description |
 |---|---|---|
 | `<JOB-ID>` | — | Short unique job ID. |
-| `--paused` | true | `true` pauses (messages queue while paused), `false` resumes. |
+| `--paused` | `true` | `true` pauses (messages queue while paused), `false` resumes. |
 | `--prompt <PROMPT>` | — | Prompt for the turn after the resume. |
 
 ### job fork

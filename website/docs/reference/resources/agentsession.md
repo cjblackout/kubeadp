@@ -348,8 +348,8 @@ AgentSessionStatus defines the observed state of an AgentSession.
 | `hindsightBank` | `string` | no | — | — | HindsightBank is the effective Hindsight memory bank for this session (from its Project). |
 | `hindsightMemory` | [status.hindsightMemory](#statushindsightmemory) | no | — | — | HindsightMemory reports Hindsight memory save status for this session. |
 | `id` | `string` | no | — | — | ID is the id of the session. It names the folder and the branch. |
-| `lastAppliedInstructions` | `string` | no | — | — | LastAppliedInstructions records the instructions selector the orchestrator pod last rolled with for this session (encoded as name|key|optional). A spec.instructions change that differs from it requires an orchestrator pod roll. |
-| `lastAppliedRepo` | `string` | no | — | — | LastAppliedRepo records the repository the orchestrator pod last rolled with for this session (encoded as url|ref|secret). A spec.repo change that differs from it requires an orchestrator pod roll. |
+| `lastAppliedInstructions` | `string` | no | — | — | LastAppliedInstructions records the instructions selector the orchestrator pod last rolled with for this session (encoded as name\|key\|optional). A spec.instructions change that differs from it requires an orchestrator pod roll. |
+| `lastAppliedRepo` | `string` | no | — | — | LastAppliedRepo records the repository the orchestrator pod last rolled with for this session (encoded as url\|ref\|secret). A spec.repo change that differs from it requires an orchestrator pod roll. |
 | `lastExitReason` | `string` | no | — | — | LastExitReason describes the exit code or signal from the last termination. |
 | `lastHealthResult` | `string` | no | — | — | LastHealthResult describes the outcome of the latest readiness/health check. |
 | `paused` | `boolean` | no | — | — | Paused indicates if the session is currently paused. |

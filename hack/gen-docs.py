@@ -54,6 +54,11 @@ def mdx_escape(text):
     return "".join(parts)
 
 
+def table_text(text):
+    """A pipe ends the cell, also inside a code span."""
+    return re.sub(r"(?<!\\)\|", r"\\|", text)
+
+
 def clean_description(desc):
     """Shorten a schema description: drop Go identifiers, keep the sentences.
 
@@ -556,7 +561,7 @@ def gen_object_table(out, node, path, kind, report):
             req,
             default or "—",
             "; ".join(allowed + limits) or "—",
-            mdx_escape(desc) or "—",
+            table_text(mdx_escape(desc)) or "—",
         ))
     out.append("")
 
@@ -718,7 +723,7 @@ def gen_helm_values(report):
         out.append("## {}\n".format(top))
         first_comment = group[0][2]
         if first_comment:
-            out.append(" ".join(first_comment))
+            out.append(mdx_escape(" ".join(first_comment)))
             out.append("")
         out.append("| Value | Default | Description |")
         out.append("|---|---|---|")
@@ -732,7 +737,9 @@ def gen_helm_values(report):
             default = value
             if default == "":
                 default = "—"
-            out.append("| `{}` | {} | {} |".format(path_str, default, mdx_escape(desc) or "—"))
+            else:
+                default = "`{}`".format(default)
+            out.append("| `{}` | {} | {} |".format(path_str, table_text(default), table_text(mdx_escape(desc)) or "—"))
     return "\n".join(out) + "\n"
 
 
@@ -1117,7 +1124,11 @@ def render_args_table(specs):
         return ""
     lines = ["| Option | Default | Description |", "|---|---|---|"]
     for s in specs:
-        lines.append("| `{}` | {} | {} |".format(s["name"], s["default"] or "—", s["desc"] or "—"))
+        lines.append("| `{}` | {} | {} |".format(
+            table_text(s["name"]),
+            table_text("`{}`".format(s["default"].strip("`"))) if s["default"] else "—",
+            table_text(mdx_escape(s["desc"])) or "—",
+        ))
     return "\n".join(lines)
 
 
@@ -1144,7 +1155,7 @@ def render_command_tree(top_fields, defs, out, prefix, depth):
         cmd = prefix + [word]
         out.append("#" * (depth + 2) + " {}\n".format(" ".join(cmd)))
         if f.get("doc"):
-            out.append(" ".join(f["doc"]))
+            out.append(mdx_escape(" ".join(f["doc"])))
             out.append("")
         if f["kind"] == "braced" and f["sub"]:
             specs = collect_specs(f["sub"], defs, set())

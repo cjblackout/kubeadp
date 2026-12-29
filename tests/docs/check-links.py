@@ -126,6 +126,12 @@ def check_markdown(path, rel, errors, warnings):
     for lineno, line, in_code in code_free_lines(path):
         if in_code:
             continue
+        # The site compiles the pages as MDX: a bare < or { is code there.
+        cells = re.split(r"(?<!\\)\|", line) if line.lstrip().startswith("|") else [line]
+        for cell in cells:
+            bare = re.sub(r"(`+).+?\1", "", cell)
+            if re.search(r"<(?!/?(br|a|img)\b)|(?<!\\)[{}]", bare):
+                errors.append("{}:{}: < or {{ outside of a code span".format(rel, lineno))
         for m in TODO_RE.finditer(line):
             errors.append("{}:{}: wording \"{}\"".format(rel, lineno, m.group(1)))
         for lm in MD_LINK_RE.finditer(line):

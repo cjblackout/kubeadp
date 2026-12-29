@@ -104,7 +104,7 @@ JobActionRequest represents a declarative action to execute on a Job's worker jo
 | `exclude` | array of `string` | no | — | — | Exclude excludes these file paths from commit. |
 | `files` | array of `string` | no | — | — | Files specifies file paths for discard. |
 | `force` | `boolean` | no | — | — | Force forces a clean even when the worker job is still running. |
-| `hindsight` | `string` | no | — | `on`, `off` | Hindsight toggles hindsight for a retry (on|off). off disables hindsight even if the worker has it enabled. |
+| `hindsight` | `string` | no | — | `on`, `off` | Hindsight toggles hindsight for a retry (on\|off). off disables hindsight even if the worker has it enabled. |
 | `hindsightQuery` | `string` | no | — | max length 2000 | HindsightQuery is a hindsight search query for a retry. |
 | `hindsightTurnSync` | `boolean` | no | — | — | HindsightTurnSync controls whether a retry stores its turns as they end. |
 | `id` | `string` | yes | — | min length 1; max length 128 | ID is a unique identifier for this action request (e.g. UUID or nonce). The controller executes each ID at most once. |
