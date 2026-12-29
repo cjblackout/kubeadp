@@ -61,8 +61,6 @@ The server verifies the provider's ID tokens itself (signature, issuer, audience
 
 ## Common OIDC settings
 
-The table below answers which OIDC values to change to match your identity provider and security policy.
-
 | Value | Default | Situation to change it |
 | --- | --- | --- |
 | `server.auth.oidc.discoveryUrl` | `""` | Fetch discovery over an in-cluster Service while keeping the public `issuer` value unchanged. |
@@ -88,7 +86,7 @@ The redirect URL must use `https://` (`http://` is allowed only for `localhost`)
 
 - `usernamePrefix` and `groupsPrefix` are mandatory and cannot start with `system:` or `kube`.
 - Google does not emit a `groups` claim; use `requiredClaims` (such as `hd`) and bind RBAC to users.
-- Bearer tokens (`Authorization: Bearer <token>`) work alongside OIDC for scripts and `kubeadp-cli`.
+- Bearer tokens (`Authorization: Bearer <token>`) work alongside OIDC for scripts and `kubeadp-cli` (which does not support interactive browser OIDC login).
 
 ## Related pages
 

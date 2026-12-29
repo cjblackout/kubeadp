@@ -8,7 +8,7 @@ To inspect and edit an Agent's workspace from a browser, install `code-server` i
 ## 1. Build a custom image with code-server
 
 ```dockerfile
-FROM ghcr.io/cjblackout/kubeadp-agent:latest
+FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2
 
 USER root
 RUN curl -fsSL https://code-server.dev/install.sh | sh
@@ -33,8 +33,8 @@ USER 1000:0
 WORKDIR /workspace
 ```
 
-:::warning Authentication for exposed editors
-`--auth none` disables password authentication and is only safe behind `kubectl port-forward` or strict network policies. When exposing the Service via Ingress or Gateway, use `--auth password` and inject `PASSWORD` from a Secret via `spec.credentials`.
+:::warning Access and workspace visibility
+`code-server` runs as the Agent user (`1000:0`), so it can read and edit **all** worktrees and repositories inside `/workspace`. With `--auth none`, anyone who can reach port `8080` on the Service or pod gets full access without a password. Keep it behind `kubectl port-forward` or strict `NetworkPolicy`, or use `--auth password` with `PASSWORD` injected from a Secret via `spec.credentials`.
 :::
 
 ## 2. Expose the port on the Agent
@@ -50,7 +50,7 @@ spec:
     name: platform
   projects:
     - name: web-app
-  kubeadpImage: registry.example.org/kubeadp-agent-vscode:latest
+  kubeadpImage: registry.example.org/kubeadp-agent-vscode:2026.12.2
   workspaceDir: /workspace
   port: 4096
   extraPorts:
@@ -58,13 +58,19 @@ spec:
       port: 8080
 ```
 
-## 3. Open the editor
+## 3. Start the editor and open it
+
+Because the script is hooked into `/etc/bash.bashrc`, `code-server` starts the first time you open a shell in the Agent pod:
+
+```bash
+kubeadp-cli agent attach dev-editor -n demo
+```
+
+Then forward the port and open `http://localhost:8080` in your browser:
 
 ```bash
 kubectl port-forward -n demo svc/dev-editor 8080:8080
 ```
-
-Open `http://localhost:8080` in your browser.
 
 ## Related pages
 

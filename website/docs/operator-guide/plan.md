@@ -6,12 +6,12 @@ sidebar_position: 1
 
 # Plan a deployment
 
-Choose your cluster baseline, component sizing, and namespace layout before installing kubeadp. Separating the control plane from workload namespaces keeps RBAC boundaries clear and makes upgrades predictable. If you skip sizing Agent pods and storage upfront, concurrent builds can hit OOM kills or fill disks quickly.
+Choose your cluster baseline, component sizing, and namespace layout before installing kubeadp. Separating the control plane from workload namespaces keeps RBAC boundaries clear and makes upgrades predictable.
 
 ## Requirements
 
 - Kubernetes cluster v1.28+ with `containerd` (cgroups v2).
-- Helm v3.12+ and `kubectl` configured for the cluster.
+- Helm v3.8+ and `kubectl` configured for the cluster.
 - A default `StorageClass` supporting dynamic PVC provisioning if you enable Agent persistence for workspaces or sessions.
 - Outbound HTTPS access to `ghcr.io` (or a private mirror) for images, plus your model providers and Git hosts.
 - No separate database: kubeadp keeps its objects in the Kubernetes API, and each Agent keeps its job and session data on its own volume.
@@ -20,8 +20,6 @@ Choose your cluster baseline, component sizing, and namespace layout before inst
 ## Component sizing
 
 The controller and dashboard server run with small default footprints. Size each Agent pod for its `maxConcurrentJobs`, language toolchains, and repository build size.
-
-The table below answers how much CPU, memory, and disk to budget per component.
 
 | Component | Default requests | Default limits | Sizing guidance |
 | --- | --- | --- | --- |
@@ -37,8 +35,6 @@ Use a dedicated `StorageClass` with fast local or SSD-backed volumes for build A
 
 Place the control plane in `kubeadp-system` and keep user workloads in team namespaces:
 
-The table below answers which resources belong in each namespace.
-
 | Namespace | Contents |
 | --- | --- |
 | `kubeadp-system` | Controller, server, admission webhook Secret, optional tracker bridge, and Secrets referenced by `KubeadpConfig`. |
@@ -47,8 +43,6 @@ The table below answers which resources belong in each namespace.
 `KubeadpConfig` is cluster-scoped and must be named `cluster`.
 
 ## Ports
-
-The table below answers which ports kubeadp uses inside the cluster.
 
 | Port | Component | Purpose |
 | --- | --- | --- |

@@ -34,6 +34,14 @@ spec:
   hosts: [jobs, sessions]
   workspaceDir: /workspace
   maxConcurrentJobs: 4
+  podSpec:
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        cpu: "2"
+        memory: 4Gi
 ```
 
 Run `kubectl get agent my-agent` and wait until `READY` shows `True` and `WorkerReachable=True`. You can also create and edit Agents from the dashboard under **Agents**.
@@ -41,8 +49,6 @@ Run `kubectl get agent my-agent` and wait until `READY` shows `True` and `Worker
 ![New Agent form with name, namespace, projects and team](/img/console/new-agent.jpg)
 
 ## Choose Hosted Workloads
-
-The table below answers which workloads an Agent accepts for each `spec.hosts` value.
 
 | Value | Behavior | Situation to use it |
 | --- | --- | --- |
@@ -57,7 +63,7 @@ The effective value appears in `status.hosts`. Removing `jobs` or `sessions` wai
 Use these controls to save cluster resources and roll out changes without interrupting active work:
 
 - **Manual suspend (`spec.suspend: true`):** scales the Agent Deployment to zero replicas immediately. Running Jobs fail or become `lost` if persistence is disabled, so wait for active work to finish before suspending manually. Set `false` to resume.
-- **Automatic standby (`spec.standby.idleTimeout`):** suspends the Agent only when no Jobs are running or queued for the full timeout (and no active web terminal or CLI attach heartbeat updates `kubeadp.io/last-connection-active`). When a new Job arrives, the controller resumes the Agent automatically.
+- **Automatic standby (`spec.standby.idleTimeout`):** suspends the Agent only when no Jobs are running or queued for the full timeout and no web terminal or CLI session is attached. When a new Job arrives, the controller resumes the Agent automatically.
 - **Rollout updates (`spec.updatePolicy.maxWait`):** when a pod-template change occurs while Jobs are running, the controller holds the rollout and sets `UpdatePending=True`. Running Jobs finish undisturbed, and the update applies immediately afterward (or after `maxWait` expires). Annotate `kubeadp.io/update-now: "true"` to force an immediate rollout.
 
 ```yaml
@@ -76,8 +82,6 @@ spec:
 
 ## Common Agent settings
 
-The table below answers when to change the most common Agent fields.
-
 | Setting | Default | Situation to change it |
 | --- | --- | --- |
 | `spec.engine` | Template or `opencode` | Run `antigravity` or `claude-code` instead of OpenCode. |
@@ -86,9 +90,9 @@ The table below answers when to change the most common Agent fields.
 | `spec.port` | `4096` | Avoid a port conflict in your environment. |
 | `spec.extraPorts` | Empty | Expose additional container ports (for example DinD or a browser editor). |
 | `spec.suspend` | `false` | Pause an Agent manually during maintenance or to free compute. |
-| `spec.standby.idleTimeout` | Unset | Reclaim resources automatically on intermittently used Agents. |
-| `spec.updatePolicy.maxWait` | Default hold | Cap how long urgent updates wait for long-running Jobs. |
-| `spec.engineTerms` | Unset | Change engine usage data-sharing choice (`dataSharing: false` by default). |
+| `spec.standby.idleTimeout` | Unset (auto-suspend disabled) | Reclaim resources automatically on intermittently used Agents. |
+| `spec.updatePolicy.maxWait` | Default hold (waits until Jobs finish) | Cap how long urgent updates wait for long-running Jobs. |
+| `spec.engineTerms` | Unset (data sharing off) | Change engine usage data-sharing choice (`dataSharing: false` by default). |
 
 See [Templates and defaults](./templates-and-defaults.md) for inheritance rules and [Agent resource reference](../reference/resources/agent.md) for every field.
 

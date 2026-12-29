@@ -6,7 +6,7 @@ sidebar_position: 15
 
 # Monitoring
 
-kubeadp exports structured logs, Prometheus metrics on `/metrics`, optional OpenTelemetry traces for OpenCode agent pods, and optional A2A metadata audit events. Connect these signals to your existing monitoring stack; kubeadp does not deploy Prometheus or an OpenTelemetry Collector. If you do not scrape metrics or check conditions, stalled Jobs, exhausted quotas, and unreachable Agents can go unnoticed.
+kubeadp exports structured logs, Prometheus metrics on `/metrics`, optional OpenTelemetry traces for OpenCode agent pods, and optional A2A metadata audit events. Connect these signals to your existing monitoring stack; kubeadp does not deploy Prometheus or an OpenTelemetry Collector.
 
 ## Collect logs
 
@@ -22,7 +22,63 @@ For per-Job transcripts and logs, open the Job page in the dashboard or run `kub
 
 ## Scrape Prometheus metrics
 
-The controller, server, and Agent daemons expose Prometheus metrics on `/metrics`. See [Metrics reference](../reference/metrics.md) for every metric name, type, label, and bounded vocabulary.
+The Helm chart does **not** create a `ServiceMonitor` or a controller metrics `Service`. Scrape each component directly:
+
+| Component | Port | Path | Auth token required? |
+| --- | --- | --- | --- |
+| Controller | `8080` (`metrics`) | `/metrics` | No |
+| Dashboard / REST server | `2746` (`http`, or `https` with `server.tls.secretName`) | `/metrics` | No |
+| Agent daemon | `4096` (`http`, `spec.port`) | `/metrics` | Yes — bearer token from `<agent>-kubeadp` key `api-token` |
+
+Example Prometheus `PodMonitor` manifests for the controller and server, plus a `ServiceMonitor` with bearer token for an Agent:
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: kubeadp-controller
+  namespace: kubeadp-system
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kubeadp
+      app.kubernetes.io/component: controller
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: kubeadp-server
+  namespace: kubeadp-system
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kubeadp
+      app.kubernetes.io/component: server
+  podMetricsEndpoints:
+    - port: http   # use https when server.tls.secretName is set
+      path: /metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: kubeadp-agent-my-agent
+  namespace: platform
+spec:
+  selector:
+    matchLabels:
+      kubeadp.io/agent: my-agent
+  endpoints:
+    - port: http
+      path: /metrics
+      bearerTokenSecret:
+        name: my-agent-kubeadp
+        key: api-token
+```
+
+See [Metrics reference](../reference/metrics.md) for every metric name, type, label, and bounded vocabulary.
 
 ### Example alerts
 
@@ -78,8 +134,6 @@ The controller automatically injects resource attributes `kubeadp.job.name`, `ku
 
 ## Common observability settings
 
-The table below answers when to change the observability and audit settings.
-
 | Setting | Default | Situation to change it |
 | --- | --- | --- |
 | `openTelemetry.enabled` | `false` | Send traces from OpenCode agent pods to your OTel Collector. |
@@ -99,5 +153,5 @@ The table below answers when to change the observability and audit settings.
 
 - [Metrics reference](../reference/metrics.md)
 - [Messaging policies](./messaging-policies.md)
-- [Day-two checklist](./day-two-checklist.md)
+- [Operations checklist](./day-two-checklist.md)
 - [Troubleshooting](./troubleshooting.md)

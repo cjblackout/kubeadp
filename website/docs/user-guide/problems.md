@@ -7,8 +7,6 @@ This page translates common condition reasons, banners, and status messages into
 
 ## Job stays Pending or Queued
 
-This table explains the reasons a Job waits before starting and what you can do about each one.
-
 | What you see | What it means | What to do |
 | --- | --- | --- |
 | `AgentAtCapacity` | The Agent is already running `maxConcurrentJobs` Jobs. | Wait for an active Job to finish, or ask an operator to raise capacity. |
@@ -22,8 +20,6 @@ This table explains the reasons a Job waits before starting and what you can do 
 
 ## Job fails immediately
 
-This table covers errors reported when a Job is rejected before running.
-
 | What you see | What it means | What to do |
 | --- | --- | --- |
 | `ProjectNotAttached` | The Job's `spec.project` is not listed in the Agent's `spec.projects`. | Pick a Project attached to the Agent or ask an operator to attach it. |
@@ -32,24 +28,20 @@ This table covers errors reported when a Job is rejected before running.
 | `AgentNotFound` | The referenced Agent does not exist in the namespace. | Fix `spec.agentRef.name` or create the Agent. |
 | `ProviderQuotaDenied` | Provider quota rejected the start under `Strict` mode. | Wait for the quota window to reset or choose another model/Agent. |
 | `ContextError` | A context source (ConfigMap, URL, Git, or Secret) could not be resolved. | Check the URL, Secret reference, and ConfigMap name on the Job or Project. |
-| `SubmitFailed` | The worker rejected the Job request. | Check the condition message on the **Overview** tab. |
+| `SubmitFailed` | The Agent's runner (worker) rejected the Job request. | Check the condition message on the **Overview** tab. |
 
 ## Running or finished Job issues
-
-This table lists problems you see while a Job runs or after it ends.
 
 | What you see | What it means | What to do |
 | --- | --- | --- |
 | `Completed` with `Stopped` / `Timeout` | The Job reached `spec.timeout` (or `maxRuntime`). | Review partial output in **Diff** and **Transcript**, or **Retry** with a larger timeout if needed. |
-| `Lost` | The worker no longer has a record of the Job (for example, a restart without persistence). | Start a new Job. Ask an operator to enable persistence on the Agent if this repeats. |
-| `JobStalled` | The worker reported the Job alive but idle past the stall threshold and all automatic retries were exhausted. | Inspect **Transcript** and **Logs**, then retry with a clearer prompt or break the work into smaller Jobs. |
+| `Lost` | The Agent no longer has a record of the Job (for example, a restart without persistence). | Start a new Job. Ask an operator to enable persistence on the Agent if this repeats. |
+| `JobStalled` | The Agent reported the Job alive but idle past the stall threshold and all automatic retries were exhausted. | Inspect **Transcript** and **Logs**, then retry with a clearer prompt or break the work into smaller Jobs. |
 | `QuotaExhausted` | The model provider returned a quota error during the run. | Wait for provider quota reset or switch to another model. |
-| `ActionQueued` | A retry is waiting for capacity, quota, or a ready worker. | Wait; queued actions time out after 30 minutes only if the wait cannot progress (for example, a suspended Agent). |
-| Actions menu disabled | The worker job is `lost` or not started yet. | If `lost`, start a new Job; otherwise wait until `status.jobId` appears. |
+| `ActionQueued` | A retry is waiting for capacity, quota, or a ready Agent. | Wait; queued actions time out after 30 minutes only if the wait cannot progress (for example, a suspended Agent). |
+| Actions menu disabled | The run is `lost` or not started yet. | If `lost`, start a new Job; otherwise wait until `status.jobId` appears. |
 
 ## Session, memory, and console issues
-
-This table explains common warnings on Sessions, memory saves, and the web console.
 
 | What you see | What it means | What to do |
 | --- | --- | --- |

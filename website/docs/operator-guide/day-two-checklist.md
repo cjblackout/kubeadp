@@ -1,11 +1,11 @@
 ---
-title: Day-two checklist
+title: Operations checklist
 description: "Verify security, persistence, monitoring, and capacity before production and during weekly reviews."
 ---
 
-# Day-two checklist
+# Operations checklist
 
-Use this checklist before opening a kubeadp installation to users and during weekly operations reviews. Skipping these checks commonly leads to lost job history on pod restarts, stuck queues from unmonitored quotas, or overly broad RBAC rights.
+Use this checklist before opening a kubeadp installation to users and during weekly operations reviews.
 
 ## Before going to production
 
@@ -24,10 +24,6 @@ Work through each item once per installation and re-verify after major upgrades.
 - [ ] **Upgrade process tested:** confirm your installer applies CRDs from the OCI chart before running `helm upgrade`.
 
 ## Weekly operations check
-
-Spend ten minutes each week checking these items to catch drift and capacity pressure early.
-
-The table below answers what to check weekly and what healthy output looks like.
 
 | Check | Command or source | Healthy state |
 | --- | --- | --- |

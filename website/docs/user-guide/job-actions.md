@@ -3,7 +3,7 @@ title: Job actions
 description: Steer, pause, resume, retry, fork, compact, commit, export, or stop a Job, and choose between Interrupt, Pause, Stop, and Kill.
 ---
 
-Once a Job starts on its Agent, you can steer it, continue its worktree, or end it from the **Actions** menu on the Job detail page, through `spec.actionRequests`, or with shortcut annotations. Use these actions whenever a run drifts, pauses on a bad approach, or finishes with follow-up work. If you delete a Job instead of stopping it, you lose its worker job and worktree unless you set `kubeadp.io/retain-worker-job: "true"`.
+Once a Job starts on its Agent, you can steer it, continue its worktree, or end it from the **Actions** menu on the Job detail page, through `spec.actionRequests`, or with shortcut annotations. Use these actions whenever a run drifts, pauses on a bad approach, or finishes with follow-up work. If you delete a Job instead of stopping it, you lose its running task and worktree unless you set `kubeadp.io/retain-worker-job: "true"`.
 
 ## Interrupt, Pause, Stop, and Kill compared
 
@@ -17,8 +17,6 @@ Use **Pause** when you expect to continue later, **Interrupt** when you want to 
 | **Kill** | Yes (terminates immediately) | Yes | Job ends (`Completed` / `Killed`) | Yes | **Retry** with a follow-up prompt. |
 
 ## All actions in the menu
-
-This table lists every action in the Job **Actions** menu and the situation where you use it.
 
 | Console label | Action key | When to use it |
 | --- | --- | --- |
@@ -37,7 +35,7 @@ This table lists every action in the Job **Actions** menu and the situation wher
 | **Clean** | `clean` | Temporary worker state for the Job should be cleaned. |
 | **Kill** | `kill` | A running Job must stop immediately and will not be paused. |
 
-Actions appear only when the Agent's engine supports them; items labeled `emulated` are simulated by the worker rather than provided natively by the engine.
+Actions appear only when the Agent's engine supports them; items labeled `emulated` are simulated by kubeadp when an engine lacks a native command.
 
 ## Use shortcut annotations with kubectl
 
@@ -58,10 +56,10 @@ You see a new entry appear in `status.actions` (or condition `ActionQueued` with
 
 ## Declarative actions with `spec.actionRequests`
 
-`spec.actionRequests` is an append-only list (at most 100 entries). Each request uses a unique `id`, runs once, and records its outcome in `status.actions`.
+`spec.actionRequests` is a history list you only append to (at most 100 entries; earlier requests stay recorded). Each request uses a unique `id`, runs once, and records its outcome in `status.actions`.
 
 :::warning Deleting a Job cleans its worker job
-Deleting a Job triggers the `kubeadp.io/worker-job` finalizer, which kills a running worker job and removes its worktree. Add annotation `kubeadp.io/retain-worker-job: "true"` before deleting if you need to keep the worker job.
+Deleting a Job kills a running worker job and removes its worktree. Add annotation `kubeadp.io/retain-worker-job: "true"` before deleting if you need to keep the worker job.
 :::
 
 ## Related pages

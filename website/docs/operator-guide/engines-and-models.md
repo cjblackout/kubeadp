@@ -63,6 +63,8 @@ Use a Secret when Agents are managed in Git or created often. It works for OpenC
            key: ANTHROPIC_API_KEY
    ```
 
+For **Claude Code**, generate a token with `claude setup-token`, store it in a Secret under key `CLAUDE_CODE_OAUTH_TOKEN`, and reference it the same way with `env: CLAUDE_CODE_OAUTH_TOKEN`.
+
 Never place API keys inline in `spec.config`. For your own OpenAI-compatible server, see [Use your own model server](../recipes/own-model-server.md).
 
 ## When credentials expire

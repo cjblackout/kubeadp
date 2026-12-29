@@ -7,7 +7,7 @@ Because every kubeadp resource is a Kubernetes custom resource, you can manage y
 
 ## 1. Deploy the Helm chart with Argo CD
 
-Remember that Helm does not update CRDs on upgrade. Manage CRDs explicitly or enable server-side apply:
+Unlike `helm upgrade`, Argo CD renders and applies the chart's `crds/` directory automatically when you sync with `ServerSideApply=true`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -20,7 +20,7 @@ spec:
   source:
     repoURL: ghcr.io/cjblackout/helm-charts
     chart: kubeadp
-    targetRevision: 0.0.0
+    targetRevision: 2026.12.2
     helm:
       values: |
         server:
@@ -37,7 +37,11 @@ spec:
       - ServerSideApply=true
 ```
 
-Pin `targetRevision` to the release chart version you deploy.
+Pin `targetRevision` to the release chart version you deploy. For a **breaking release** (such as `2026.12.1` to `2026.12.2`):
+
+1. Pause auto-sync on the kubeadp `Application` so Argo CD does not apply the new CRDs before you migrate objects.
+2. Complete every pre-upgrade step in the release guide (back up objects and move removed fields).
+3. Sync the new CRDs first, update your Git manifests to the new schema, and then re-enable sync for the chart.
 
 ## 2. Organize tenant resources in Git
 

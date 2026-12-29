@@ -3,7 +3,7 @@ title: Architecture
 description: Control plane, data plane, Agent pod layout, and communication paths in kubeadp.
 ---
 
-kubeadp stores all desired and observed state in Kubernetes custom resources (`kubeadp.io/v1alpha1`) with no external database. Read this page when you need to understand which component handles a request, why Agent pods stay running, or where to look when a call fails. Without this mental model, it is easy to expect one pod per Job instead of long-running Agent pods hosting worktrees.
+kubeadp runs AI coding agents on Kubernetes as long-lived Agent pods managed through custom resources (`kubeadp.io/v1alpha1`). Unlike one-pod-per-job runners, each Agent hosts multiple worktrees and shares repositories across runs.
 
 ## System components
 
@@ -38,8 +38,6 @@ flowchart TB
   Daemon --> Engines
   RepoSync -.-> Daemon
 ```
-
-This table describes what each runtime component owns.
 
 | Component | Responsibility |
 | --- | --- |

@@ -44,8 +44,7 @@ spec:
 
 const helmInstallCmd = `kubectl create namespace kubeadp-system
 helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \\
-  --namespace kubeadp-system \\
-  --set server.enabled=true`;
+  --namespace kubeadp-system`;
 
 // Hook to fetch GitHub star count
 function useGitHubStars(): number | null {
@@ -135,60 +134,60 @@ type FeatureItem = {
 
 const features: FeatureItem[] = [
   {
-    title: 'Live Agents',
+    title: 'Agents',
     icon: '\u26A1',
     color: '#f59e0b',
     description:
-      'Agents run as persistent Deployments with zero cold start. Shared context across jobs, session history survives restarts.',
+      'Long-lived Deployments with shared project context across Jobs and persistent session history across restarts.',
   },
   {
-    title: 'Web Terminal',
+    title: 'Sessions',
     icon: '\uD83C\uDF10',
     color: '#3b82f6',
     description:
-      'Access any Agent directly from the browser via the built-in web terminal. Real-time interactive sessions without SSH or port-forwarding.',
+      'Work live with an Agent in the browser terminal or from kubeadp-cli, and share optional read-only or interactive links.',
   },
   {
-    title: 'Standby (Auto Suspend/Resume)',
+    title: 'Suspend and Standby',
     icon: '\uD83D\uDCA4',
     color: '#8b5cf6',
     description:
-      'Agents auto-suspend after idle timeout, auto-resume when new Jobs arrive. Connection-aware \u2014 active sessions prevent suspension.',
+      'Scale idle Agents to zero automatically and resume them when a new Job arrives; active terminal sessions prevent suspension.',
   },
   {
-    title: 'CronJob',
+    title: 'Cron Jobs',
     icon: '\u23F0',
     color: '#ec4899',
     description:
-      'Scheduled and recurring job execution. Concurrency policies (Allow/Forbid/Replace), manual trigger support, and retention control.',
+      'Schedule recurring Jobs with time zones, concurrency policies (Forbid, Allow, Replace), manual Run Now, and retention limits.',
   },
   {
-    title: 'Git Auto-Sync',
+    title: 'Project Repositories',
     icon: '\uD83D\uDD04',
     color: '#10b981',
     description:
-      'HotReload syncs Git contexts in-place without restart. Rollout policy triggers rolling updates with active Job protection.',
+      'Define Git repositories once per Project and keep them current in place with repo-sync without restarting Agents.',
   },
   {
-    title: 'Concurrency & Quota',
+    title: 'Capacity and Quota',
     icon: '\uD83D\uDCCA',
     color: '#f97316',
     description:
-      'Limit concurrent jobs per Agent and rate-limit job starts with sliding time windows. Jobs queue automatically when limits are reached.',
+      'Cap concurrent Jobs, smooth start bursts with rolling windows, and enforce provider quota limits across Agents.',
   },
   {
-    title: 'Skills',
+    title: 'Skills and MCP Servers',
     icon: '\uD83E\uDDE9',
     color: '#6366f1',
     description:
-      'Reusable AI agent capabilities from Git repos. Share skills across Agents and templates, auto-injected as slash commands.',
+      'Share SKILL.md directories from Git and local npm MCP servers across Projects, Jobs, and Sessions.',
   },
   {
-    title: 'Declarative CRDs',
+    title: 'Kubernetes-native API',
     icon: '\u2638\uFE0F',
     color: '#326ce5',
     description:
-      'Fully Kubernetes-native. GitOps-friendly, works with Helm, Kustomize, and ArgoCD. Just kubectl apply.',
+      'Manage every resource through the web console, kubeadp-cli, kubectl, Helm, or GitOps with Argo CD.',
   },
 ];
 
@@ -324,7 +323,7 @@ function ArchitectureSection(): ReactNode {
                 <path d="M20 3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H4V5h16v14zM6 15h2v2H6zm0-4h2v2H6zm0-4h2v2H6zm4 8h8v2h-8zm0-4h8v2h-8zm0-4h8v2h-8z"/>
               </svg>
             </div>
-            <Heading as="h4">Pod (OpenCode)</Heading>
+            <Heading as="h4">Pod (kubeadp-agent)</Heading>
             <p>WHERE it runs</p>
           </div>
         </div>
@@ -338,8 +337,8 @@ function ArchitectureSection(): ReactNode {
             <span>Controller, init containers, and utilities all in one image</span>
           </div>
           <div className={styles.archDetail}>
-            <strong>Two-role pattern</strong>
-            <span>The kubeadp-agent image bundles each engine; the container runs the worker or the orchestrator</span>
+            <strong>Unified daemon</strong>
+            <span>The kubeadp-agent image bundles all three engines and runs jobs, sessions, or both based on spec.hosts</span>
           </div>
         </div>
       </div>
@@ -456,7 +455,7 @@ export default function Home(): ReactNode {
   return (
     <Layout
       title="Kubernetes-native Agent Platform for Teams and Enterprise"
-      description="Run AI agents on Kubernetes. Built on OpenCode, designed for teams and enterprise.">
+      description="Run AI coding agents (OpenCode, Claude Code, Antigravity) on Kubernetes behind one console, CLI, and API.">
       <AlphaBanner />
       <HeroSection />
       <main>

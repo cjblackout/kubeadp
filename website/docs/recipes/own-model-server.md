@@ -22,7 +22,7 @@ Skip this step if your internal server does not require authentication.
 1. Select your namespace in the **header** namespace selector.
 2. Open **Agents**, click the red + button (or edit an existing OpenCode Agent).
 3. Under **Credentials**, add an environment variable `LOCAL_LLM_API_KEY` referencing Secret `local-llm-key` key `api-key`.
-4. Under **Engine Configuration** (`config`), paste the provider JSON shown below.
+4. Under **Engine Configuration**, set **Source** to **Inline** (or **ConfigMap or Secret**) and paste the provider JSON shown below into **Configuration**.
 5. Save the Agent and wait for its pod to become ready.
 
 **kubectl**
@@ -84,8 +84,6 @@ spec:
 3. When the **Transcript** tab returns the repository summary and the Job reaches `Completed`, the endpoint is working.
 
 ## Common errors
-
-This table lists the two errors hit most often when connecting a self-hosted model server.
 
 | Error | Cause | Fix |
 | --- | --- | --- |

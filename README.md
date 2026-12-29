@@ -15,14 +15,14 @@
   <img src="docs/images/overview.png" alt="kubeadp dashboard" width="900">
 </p>
 
-kubeadp runs AI coding agents as Kubernetes workloads. Each agent is a long-running service with its own workspace, engine and identity; it works on jobs or holds interactive sessions. Teams manage agents, jobs and access rules as custom resources, with no external database.
+kubeadp runs AI coding agents as Kubernetes workloads. Each agent is a long-running service with its own workspace, engine and identity; it works on jobs or holds interactive sessions. Teams manage agents, jobs and access rules in a web console, with `kubectl` or from Git.
 
 ## Features
 
 - **Jobs**: Describe the work; an agent does it in its own Git worktree and returns a diff to review.
 - **Engines**: Run OpenCode, Claude Code and Antigravity side by side, with the same jobs, API and dashboard.
 - **Sessions**: Work live with an agent in the browser terminal or from the command line.
-- **Teams**: Group agents under one name with a declared A2A policy; runs start jobs on other agents and message each other within the rules you set.
+- **Teams**: Group agents under one name and toggle agent-to-agent (A2A) messaging; runs start jobs on other agents and message each other within `A2APolicy` rules.
 - **Projects**: Define repositories, context, skills and credentials once, and share them across agents.
 - **Scheduling**: Run recurring jobs on a cron schedule; stalled runs are detected and retried.
 - **Persistence**: Conversations and worktrees survive restarts, and idle agents suspend until the next job arrives.
@@ -36,8 +36,7 @@ Requirements: Kubernetes 1.28+, Helm 3.8+.
 
 ```bash
 helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --namespace kubeadp-system --create-namespace \
-  --set server.enabled=true
+  --namespace kubeadp-system --create-namespace
 ```
 
 Open the dashboard at http://localhost:2746 and sign in with a ServiceAccount token:

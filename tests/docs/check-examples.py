@@ -12,8 +12,25 @@ import sys
 import yaml
 
 FENCE = re.compile(r"^([ \t]*)```ya?ml[^\n]*\n(.*?)^\1```", re.M | re.S)
-# Required by the controller, not by the schema.
-NEEDED = {"Job": [("project",)], "CronJob": [("jobTemplate", "spec", "project")]}
+# Required by the controller or server for a real run, not always by the CRD schema.
+NEEDED = {
+    "Job": [("agentRef",), ("project",), ("model",)],
+    "CronJob": [
+        ("jobTemplate", "spec", "agentRef"),
+        ("jobTemplate", "spec", "project"),
+        ("jobTemplate", "spec", "model"),
+    ],
+    "AgentSession": [("agentRef",), ("project",), ("model",)],
+}
+# kubectl subcommands where bare job/jobs/cronjob/cronjobs match batch/v1 instead of kubeadp.io.
+BARE_KUBECTL = re.compile(
+    r"\bkubectl\s+(?:-[A-Za-z-]+\s+\S+\s+)*"
+    r"(?:get|describe|delete|annotate|edit|patch|watch|logs|wait|label)\s+"
+    r"(?:[a-z0-9._-]+,)*"
+    r"(?<![a-z0-9._-])(jobs?|cronjobs?)(?![a-z0-9._-])"
+)
+CODE_SPAN = re.compile(r"`([^`\n]+)`")
+BASH_FENCE = re.compile(r"^([ \t]*)```(?:bash|sh|shell|console)?[^\n]*\n(.*?)^\1```", re.M | re.S)
 TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "integer": int, "number": (int, float)}
 
 
@@ -92,6 +109,26 @@ def main(root):
                     if not value:
                         bad += 1
                         print(f"{path}:{line}: {doc['kind']}: spec.{'.'.join(keys)}: is needed for a run")
+        # Check kubectl commands in fenced shell blocks and inline code spans for bare job/jobs/cronjob/cronjobs.
+        for match in BASH_FENCE.finditer(text):
+            if text[: match.start()].rstrip().endswith("{/* example: old */}"):
+                continue
+            block_start = text.count("\n", 0, match.start()) + 1
+            for offset, line_text in enumerate(match.group(2).splitlines(), start=1):
+                if line_text.lstrip().startswith("#"):
+                    continue
+                m = BARE_KUBECTL.search(line_text)
+                if m:
+                    bad += 1
+                    print(f"{path}:{block_start + offset}: bare kubectl resource {m.group(1)!r} (use {m.group(1)}.kubeadp.io)")
+        # Strip fenced blocks before checking inline code spans.
+        no_fences = re.sub(r"```.*?```", lambda x: "\n" * x.group(0).count("\n"), text, flags=re.S)
+        for match in CODE_SPAN.finditer(no_fences):
+            m = BARE_KUBECTL.search(match.group(1))
+            if m:
+                line = no_fences.count("\n", 0, match.start()) + 1
+                bad += 1
+                print(f"{path}:{line}: bare kubectl resource {m.group(1)!r} in code span (use {m.group(1)}.kubeadp.io)")
     print(f"{checked} examples checked, {bad} problems")
     return 1 if bad or not checked else 0
 

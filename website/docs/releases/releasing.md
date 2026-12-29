@@ -30,7 +30,7 @@ Releases are built and published from `main` using calendar versioning (`YYYY.MM
 3. Monitor the release build workflow until it completes:
 
    ```bash
-   gh run list --workflow=release.yml --limit 5
+   gh run list --workflow=build.yaml --limit 5
    gh run watch <run-id>
    ```
 

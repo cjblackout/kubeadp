@@ -16,7 +16,8 @@ Follow these steps in order. The chart's `preflight` hook (`kubeadp preflight`) 
 Helm does not upgrade CRDs automatically. Apply the 2026.12.1 CRDs (including `teams.kubeadp.io`, `a2apolicies.kubeadp.io`, and the updated `agents.kubeadp.io` schema with `spec.teamRef`) before running `helm upgrade`:
 
 ```bash
-kubectl apply --server-side --force-conflicts -f charts/kubeadp/crds/
+helm show crds oci://ghcr.io/cjblackout/helm-charts/kubeadp --version 2026.12.1 \
+  | kubectl apply --server-side --force-conflicts -f -
 ```
 
 ### 2. Create `Team` Resources and Set `Agent.spec.teamRef` (`peerGroup` Removed)
@@ -65,5 +66,6 @@ The chart's `pre-delete` hook (`kubeadp pre-delete`) runs before `helm uninstall
 
 ```bash
 helm uninstall kubeadp -n kubeadp-system
-kubectl delete -f charts/kubeadp/crds/
+helm show crds oci://ghcr.io/cjblackout/helm-charts/kubeadp --version 2026.12.1 \
+  | kubectl delete -f -
 ```

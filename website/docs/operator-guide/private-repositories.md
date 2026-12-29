@@ -20,8 +20,6 @@ kubectl create secret generic github-git-credentials \
 
 The command prints `secret/github-git-credentials created`.
 
-The table below answers which `username` key each Git provider expects with HTTPS token authentication.
-
 | Git provider | `username` value | Token type in `password` |
 | --- | --- | --- |
 | GitHub | `x-access-token` | Personal Access Token (fine-grained or classic) |
@@ -59,7 +57,7 @@ When the Agent starts, the `repo-sync` init container clones the repository befo
 
 ## How per-host credentials work
 
-The operator groups Git credentials by host and injects one token environment variable per repository into `repo-sync` and the worker (`KUBEADP_GIT_CREDENTIALS` and `KUBEADP_GIT_TOKEN_<n>`). The worker ignores local `.gitconfig` files by design and never adds Git tokens to the run sandbox environment allow-list.
+The operator groups Git credentials by host and supplies one token per repository to `repo-sync` and the worker. The worker ignores local `.gitconfig` files by design and never adds Git tokens to the run sandbox environment allow-list.
 
 ## Limits
 

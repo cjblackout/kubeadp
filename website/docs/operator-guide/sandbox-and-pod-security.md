@@ -58,18 +58,16 @@ After applying, verify `SandboxReady=True` on the Agent. Extra mounts outside vi
 
 ## Common `podSpec` settings
 
-The table below answers when to change the most used `podSpec` fields.
-
 | Setting | Default | Situation to change it |
 | --- | --- | --- |
-| `podSpec.resources` | Unset | Prevent noisy-neighbor OOM kills or CPU throttling during builds. |
-| `podSpec.runtimeClassName` | Unset | Add stronger isolation (`gvisor`) or support Docker in Docker (`sysbox`). |
-| `podSpec.securityContext` | Unset | Adjust container `runAsUser`, capabilities, or gVisor `seccompProfile`. |
+| `podSpec.resources` | Unset (memory `1Gi` request / `4Gi` limit; no CPU default) | Prevent noisy-neighbor OOM kills or CPU throttling during builds. |
+| `podSpec.runtimeClassName` | Unset (cluster default runtime) | Add stronger isolation (`gvisor`) for Agent pods. |
+| `podSpec.securityContext` | Unset (`allowPrivilegeEscalation: false`, drop `ALL`, `RuntimeDefault` seccomp) | Adjust container `runAsUser`, capabilities, or gVisor `seccompProfile`. |
 | `podSpec.podSecurityContext` | Unset | Set pod-level `fsGroup`, `runAsNonRoot`, or `seccompProfile`. |
-| `podSpec.scheduling` | Unset | Place Agents on dedicated nodes using `nodeSelector`, `tolerations`, or `affinity`. |
-| `podSpec.extraVolumes` / `extraVolumeMounts` | Empty | Mount extra tools or caches (check `MountsVisible`). |
-| `podSpec.extraEnv` | Empty | Pass non-secret configuration variables into the Agent container. |
-| `podSpec.systemContainers` | Unset | Tune `extraEnv` or `extraVolumeMounts` on `contextInit`, `repoSync`, or `pluginInit`. |
+| `podSpec.scheduling` | Unset (default scheduler placement) | Place Agents on dedicated nodes using `nodeSelector`, `tolerations`, or `affinity`. |
+| `podSpec.extraVolumes` / `extraVolumeMounts` | Empty (controller mounts only) | Mount extra tools or caches (check `MountsVisible`). |
+| `podSpec.extraEnv` | Empty (controller env only) | Pass non-secret configuration variables into the Agent container. |
+| `podSpec.systemContainers` | Unset (default init/sidecar config) | Tune `extraEnv` or `extraVolumeMounts` on `contextInit`, `repoSync`, or `pluginInit`. |
 
 ## Limits
 

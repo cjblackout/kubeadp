@@ -3,7 +3,7 @@ title: Sessions
 description: Create and attach to interactive Agent Sessions using the New Session form, browser terminal, or kubeadp-cli.
 ---
 
-A Session (`AgentSession`) is a supervised interactive conversation attached to an Agent that hosts sessions. Use a Session when you want to steer an Agent live, inspect its reasoning turn by turn, or pair in a terminal instead of submitting a one-shot Job. If you do not configure `spec.share`, only users with Kubernetes access to the Session can open the terminal.
+A Session (`AgentSession`) is a supervised interactive conversation attached to an Agent that hosts sessions. Use a Session when you want to steer an Agent live, inspect its reasoning turn by turn, or pair in a terminal instead of submitting a one-shot Job. Before you start, your namespace needs an Agent that hosts `sessions` with at least one attached Project. If you do not configure `spec.share`, only users with Kubernetes access to the Session can open the terminal.
 
 ## Create a Session
 
@@ -13,17 +13,17 @@ Use the **New Session** form in the console unless you manage Sessions declarati
 
 1. Select your namespace in the **header** namespace selector.
 2. Open **Sessions** in the sidebar and click the red + button.
-3. Complete the **Session** section: **Display Name**, **Agent** (must host sessions), **Project**, optional **Repository** (shown when needed), **Model**, and **Accept Terms of Service**.
+3. Complete **Session**: **Display Name** (required), optional **Name** (derived if left empty), **Agent** (required, must host sessions), **Project** (required), **Repository** (shown when the Project has multiple repositories), **Branch** (optional Git ref), **Model** (required), and **Accept Terms of Service** (required; the form blocks creation unless checked).
 4. Expand any **Optional Input** sections you need: **Contexts**, **Instructions**, **Skills**, **MCP Servers**, and **Credentials**.
 5. Expand any **Optional Settings** sections you need:
-   - **Engine** — **Remote Control**, **Remote Control Name**, **Conversation ID**, and **Command-Line Arguments**.
-   - **Sandbox** — **Run in Sandbox** and the allowed read-only/read-write paths.
-   - **Memory** — **Memory**, **Save After Each Turn**, **Automatic Retention**, and **Tag**.
-   - **Lifecycle** — **Create Suspended** (or **Suspended** when editing) and **Crash Limit** (`0`: unlimited).
-   - **Access** — Kubernetes permissions for this Session's own ServiceAccount.
-6. Submit the form.
+   - **Engine** — **Remote Control** (hidden for OpenCode; default `On`), **Remote Control Name** (not supported by Antigravity), **Conversation ID** (existing engine conversation UUID), and **Command-Line Arguments**.
+   - **Sandbox** — **Run in Sandbox** (default on; disabling hides the grant fields and gives access to the full Agent pod), **Read-Only Paths**, **Read-Write Paths**, and **Inherited Environment Variables**.
+   - **Memory** — **Memory** (default inherited from project), **Save After Each Turn** (default inherited from project), **Automatic Retention** (default inherited from project), and **Tag**.
+   - **Lifecycle** — **Create Suspended** (or **Suspended** when editing), **Crash Limit** (default `5`; `0`: unlimited), **Counted Within** (`60s`), **Failure Cooldown** (`300s`), **Output Timeout** (`0s`, disabled), **Termination Grace Period** (`5s`), and **Sign-In Check Interval** (`5s`).
+   - **Access** — Kubernetes permissions for this Session's own ServiceAccount (default: none).
+6. Click **Create** (or **Save Changes** when editing).
 
-When creation succeeds, the Session appears in **Sessions** and opens directly on the Agent's session panel.
+When creation succeeds, the console shows a toast (`Session "<name>" created`) and opens the Session on the Agent's session panel.
 
 **kubectl**
 
@@ -46,21 +46,19 @@ spec:
 kubectl apply -f api-pairing.yaml
 ```
 
-You see `agentsession.kubeadp.io/api-pairing created`. Both `agentRef` and `project` are immutable; changing `model` restarts the Session.
+You see `agentsession.kubeadp.io/api-pairing created`. Both `agentRef` and `project` (plus repository and branch) are immutable; changing the **model**, **context**, or **command-line arguments** restarts the Session.
 
 ## Open the terminal
 
 **Console:** Open **Sessions** (or the **Agent** detail page) and select the Session. `get` on `agentsessions/terminal` opens a read-only view; `update` lets you type.
 
-**CLI:** Run `kubeadp-cli session attach api-pairing -n demo`. An active browser or CLI connection prevents standby auto-suspend via a heartbeat annotation on the Agent.
+**CLI:** Run `kubeadp-cli session attach api-pairing -n demo`. An active browser or CLI connection prevents standby auto-suspend.
 
 ## Session memory
 
 Sessions do not recall Hindsight memory for themselves. When the Project has memory enabled, saving is on by default (`turnSync: false` turns it off): the Session records your prompt at turn start and saves it with the final answer at turn end, capped at one document every 10 minutes (rolling over past 64 KiB).
 
 ## Most-used settings
-
-This table lists the Session settings changed most often and the situation for each.
 
 | Setting | Default | When to change it |
 | --- | --- | --- |

@@ -45,7 +45,7 @@ kubeadp-cli job logs fix-pagination -n demo
 kubeadp-cli job diff fix-pagination -n demo
 kubeadp-cli job stop fix-pagination -n demo
 
-# Peer job files (inside the same jobset)
+# Peer job files (inside the same jobset — related runs started together)
 kubeadp-cli job files <job_id>
 kubeadp-cli job cat <job_id> src/main.go
 
@@ -67,8 +67,6 @@ kubeadp-cli a2a policies list -n demo
 For every command and flag, see the generated [command-line reference](../reference/command-line.md).
 
 ## Exit codes
-
-Use this table in scripts to tell whether a command succeeded, failed, timed out, or ended in a non-`Completed` state.
 
 | Code | Meaning |
 | --- | --- |

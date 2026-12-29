@@ -3,7 +3,7 @@ title: Quick start
 description: Install kubeadp with Helm, open the console, finish your first Job, and clean up afterwards.
 ---
 
-This guide takes you from an empty Kubernetes cluster to a finished Job using the free `opencode/big-pickle` model, so no API key is required. Use it to verify an installation before configuring real repositories, paid models, or team access. If you stop halfway through, delete the `demo` namespace and Helm release as shown at the end so nothing remains running.
+This guide takes you from an empty Kubernetes cluster to a finished Job using the free `opencode/big-pickle` model, so no API key is required. When you are done, remove the `demo` namespace and Helm release as shown at the end.
 
 ## Prerequisites
 
@@ -15,8 +15,7 @@ Install the Helm chart into the `kubeadp-system` namespace with the web console 
 
 ```bash
 helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --namespace kubeadp-system --create-namespace \
-  --set server.enabled=true
+  --namespace kubeadp-system --create-namespace
 ```
 
 Check that both pods are ready:
@@ -25,7 +24,7 @@ Check that both pods are ready:
 kubectl get pods -n kubeadp-system
 ```
 
-Both `kubeadp-controller` and `kubeadp-server` show `1/1 Running` when the installation succeeded.
+The `kubeadp-controller-*` and `kubeadp-server-*` pods show `1/1 Running` when the installation succeeded.
 
 ## 2. Open the console and sign in
 
@@ -122,7 +121,7 @@ kubectl get jobs.kubeadp.io -n demo -w
 kubeadp-cli job logs hello-world -n demo
 ```
 
-The `JOB ID` column shows the 12-character worker job ID once the Agent accepts the Job.
+The `JOB ID` column shows the short unique ID assigned once the Agent accepts the Job.
 
 ## If the Job does not finish
 
@@ -142,7 +141,7 @@ helm uninstall kubeadp -n kubeadp-system
 kubectl delete namespace kubeadp-system
 ```
 
-The namespaces disappear once their pods and finalizers finish cleaning up.
+The namespaces disappear once their pods finish shutting down.
 
 ## Next steps
 

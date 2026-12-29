@@ -71,8 +71,6 @@ spec:
           minRemainingPercent: 5
 ```
 
-The table below answers what each enforcement mode does when quota is exhausted or unreadable.
-
 | Mode | Behavior | Situation to use it |
 | --- | --- | --- |
 | `Off` | No provider quota check; Jobs and sessions are admitted. | Self-hosted or unlimited local model endpoints. |
@@ -84,13 +82,11 @@ If the controller itself is unreachable during admission, the webhook uses `fail
 
 ## Common capacity and quota settings
 
-The table below answers when to change each capacity and quota field.
-
 | Setting | Default | Situation to change it |
 | --- | --- | --- |
 | `spec.maxConcurrentJobs` | Unset (bounds `1`–`64`) | Agent pods OOM or run slowly under concurrent builds. |
-| `spec.quota.maxJobStarts` | Unset | Webhooks or CronJobs launch rapid bursts of short Jobs. |
-| `spec.quota.windowSeconds` | Unset | Pair with `maxJobStarts` to set the rolling window length. |
+| `spec.quota.maxJobStarts` | Unset (no start-rate limit) | Webhooks or CronJobs launch rapid bursts of short Jobs. |
+| `spec.quota.windowSeconds` | Unset (no rolling window) | Pair with `maxJobStarts` to set the rolling window length. |
 | `spec.quota.provider.enforcement` | `Warn` | Switch to `Audit` while tuning thresholds, or `Strict` for hard stops. |
 | `spec.quota.provider.accountKey` | Empty (worker default) | Multiple Agents share one engine across different billing accounts. |
 | `spec.quota.provider.staleAfter` | `6h` | Mark stale snapshots unreliable sooner on fast-moving accounts. |
@@ -109,7 +105,7 @@ You see `status: "True"` when quota is healthy and within configured thresholds.
 
 - `spec.maxConcurrentJobs` must be between `1` and `64`.
 - `spec.quota` merges field by field with the Agent's template (Agent wins).
-- Quota overrides (`kubeadp.io/quota-override`) are enforced by the chart's `quota-override` `ValidatingAdmissionPolicy`.
+- Quota overrides (`kubeadp.io/quota-override`) are enforced by the chart's `quota-override-right` and `quota-cronjob` `ValidatingAdmissionPolicy` objects.
 
 ## Related pages
 

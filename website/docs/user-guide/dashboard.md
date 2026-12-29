@@ -23,7 +23,7 @@ The sidebar groups every page into four sections below **Dashboard**.
 | Organisation | **Teams** | Inspect Teams, **Members**, and **Session Hosts**. |
 | System | **Roles** | View and edit Kubernetes `Role` and `ClusterRole` permissions. |
 | System | **Configuration** | Inspect or change cluster-wide `KubeadpConfig` defaults. |
-| System | **Logs** | View control-plane logs (shown only if your role permits reading system logs). |
+| System | **Logs** | View control-plane and Agent logs (shown only if your role permits reading system logs or Agents). |
 
 At the **bottom of the sidebar**, the console shows the **theme switch** (**system**, **light**, or **dark**, saved in your browser) and the current **version**.
 
@@ -33,14 +33,19 @@ The top **header** holds the global controls that apply across every page:
 
 - **Namespace selector** scopes every list and count card to one namespace or **All Namespaces**.
 - **Search** (`Ctrl+K`) opens a quick search dialog across resources.
-- **Running jobs count** shows how many Jobs are currently `Running` in the selected scope.
-- List pages show the red + button (`Create`) to open the creation form (or a menu when a page offers several resource types).
+- **Running jobs pill** (`<N> running`) appears only while at least one Job is `Running` in the selected scope.
+- List pages (and the **Dashboard** home page) show the red + button (`Create`) to open the creation form—or a menu (**Job**, **Session**, **Agent** on **Dashboard**).
+
+If authentication is disabled or anonymous access is enabled, a warning banner appears above the header.
 
 ## Dashboard overview
 
-The **Dashboard** home page summarizes the namespace selected in the header. It displays total counts for `Running`, `Queued`, `Completed`, and `Failed` Jobs across the whole selection (not just recent entries), along with recent Jobs, Agent readiness and suspension status, and a Teams summary showing total Teams, valid Teams, and running Jobs.
+The **Dashboard** home page summarizes the namespace selected in the header:
 
-The dashboard refreshes every 5 seconds while Jobs are `Running`, `Queued`, or `Pending`, and every 30 seconds when idle.
+- **Stat cards:** **Total**, **Running**, **Queued**, **Completed**, and **Failed** (the four state counts cover the entire selection, not just the newest entries).
+- **Teams** card (shown when at least one Team exists): **teams**, **ready**, and **running jobs**.
+- **Activity cards:** **Success Rate** (`completed`, `running`, `failed`), **Total Cost** (shown only when cost is greater than 0), and **Total Tokens** (`Input`, `Cached`, `Output`).
+- **Recent Jobs** (up to 8 newest Jobs) and **Agents** (readiness and suspension status). Both show a **Create** button when empty.
 
 ## Permissions and empty views
 

@@ -3,7 +3,7 @@ title: Job lifecycle
 description: How a Job moves between phases, how liveness is verified, and how stalls and restarts are handled.
 ---
 
-Each `Job` binds one-to-one to a worker job inside its Agent using the Job UID as the idempotency key. Read this page when you need to understand why a Job waits, how kubeadp detects crashed or stalled runs, or what happens when you delete a Job. If you assume `Completed` always means success, you can miss timed-out, stopped, or failed runs.
+Each `Job` binds one-to-one to a worker job inside its Agent using the Job UID as the idempotency key. Check the `Succeeded` condition and `status.worker.status` when a Job reaches `Completed`, because `Completed` also covers timed-out, stopped, and failed runs.
 
 ## Phase transitions
 
@@ -23,8 +23,6 @@ stateDiagram-v2
 ## Liveness and boot ID checks
 
 The controller records `status.worker.live`, `status.worker.observedAt`, and `status.worker.bootId` on each sync. A healthy `Running` Job is polled every 5 seconds; startup and liveness checks run every 3 seconds; every non-terminal requeue is capped at 30 seconds.
-
-This table lists the built-in timers that govern liveness, stalls, and missing Agents.
 
 | Timer | Default | Purpose |
 | --- | --- | --- |

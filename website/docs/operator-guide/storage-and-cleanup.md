@@ -50,15 +50,13 @@ Check that the PVCs bind with `kubectl get pvc -l kubeadp.io/agent=persistent-ag
 
 ## Common persistence settings
 
-The table below answers when to change each persistence and cleanup setting.
-
 | Setting | Default | Situation to change it |
 | --- | --- | --- |
 | `persistence.sessions.size` | `1Gi` | Long-running sessions, large transcripts, or heavy package caches fill the default claim. |
 | `persistence.workspace.size` | `10Gi` | Large repositories, build caches, or several concurrent worktrees need more disk. |
 | `persistence.<vol>.storageClassName` | Cluster default | Workloads need faster SSD storage or a class that supports snapshots and expansion. |
 | `persistence.<vol>.deletionPolicy` | `Delete` | Set `Retain` for any Agent whose job history or unpushed branches must survive deletion. |
-| `spec.worker.gcMaxAgeDays` | Worker default | Disk usage climbs because finished job artifacts stay on disk too long. |
+| `spec.worker.gcMaxAgeDays` | `14` days (`0` disables automatic cleanup) | Disk usage climbs because finished job artifacts stay on disk too long. |
 
 Per-volume `deletionPolicy` resolves as `agent.<vol> > agent.deletionPolicy > template.<vol> > template.deletionPolicy > Delete`.
 

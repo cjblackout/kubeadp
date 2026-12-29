@@ -3,11 +3,9 @@ title: Roadmap
 description: Planned directions and non-goals for kubeadp.
 ---
 
-This page summarizes what is planned next for kubeadp and what is explicitly outside its scope. Read it before building integrations or planning upgrades so you know which capabilities to expect from the platform and which to handle in surrounding tools. Nothing here is a committed delivery date.
+This page summarizes what is planned next for kubeadp and what is outside its scope. Nothing here is a committed delivery date.
 
 ## Planned
-
-The items below are active directions for upcoming releases.
 
 | Area | Direction |
 | --- | --- |
@@ -18,10 +16,8 @@ The items below are active directions for upcoming releases.
 
 ## Not planned
 
-- **External database dependency:** kubeadp keeps all state in Kubernetes custom resources and Agent persistent volumes rather than requiring PostgreSQL or Redis.
 - **Built-in CI/CD or batch DAG runner:** Use Helm, Kustomize, Argo Events, or Argo CD for event triggers, fan-out, and multi-step pipelines.
-- **Shared team API tokens:** Each Agent keeps its own credential; cross-Agent calls continue to flow through the kubeadp server.
-- **Engine selection per Job or Session:** An engine is configured on the Agent or Template so every run matches the container image, sign-in, and capabilities of its Agent.
+- **Engine selection per Job or Session:** Create one Agent per engine so each run matches the container image, sign-in, and capabilities of its Agent.
 
 ## Related pages
 

@@ -7,8 +7,6 @@ Contexts and instructions give an Agent repositories, background documentation, 
 
 ## Context types
 
-This table lists the context types you can attach and when to pick each one.
-
 | Type | Source | Typical use |
 | --- | --- | --- |
 | `Git` | HTTPS/Git repository (with optional `path`, `ref`, `depth`, `secretRef`) | Project repositories, or extra external specs and libraries mounted into a Job. |
@@ -27,7 +25,16 @@ Use the **New Project** form (select your namespace in the **header**, open **Pr
 - **Optional Input**: **Instructions**, **Skills**, **MCP Servers**, **Credentials**, and **Plugins**.
 - **Optional Settings**: **Sandbox** and **Memory**.
 
-For a single run, expand **Contexts** or **Instructions** inside **New Job**. When saved, the context appears in the resource's detail view and is attached before the Agent starts.
+For a single run, expand **Contexts** or **Instructions** inside **New Job** (or **New Session**). When saved, the context appears in the resource's detail view and is attached before the Agent starts.
+
+## Where it is set and who may do it
+
+| Item | Where it is set | Who may set or edit it |
+| --- | --- | --- |
+| Project repositories and shared contexts | **Project** (`spec.contexts`, `spec.repos`) | Users with `create`/`update` on `projects` |
+| Per-run contexts | **Job** or **Session** (`spec.contexts`) | Users with `create` on `jobs`, or `create`/`update` on `agentsessions` |
+| Global instructions | **Agent** sessions ConfigMap (`global.md`, `session-<name>.md`) | Operators with `update` on `agents` and ConfigMaps |
+| Project, Job, or Session instructions | **Project**, **Job**, or **Session** (`spec.instructions`) | Users with write access to that resource |
 
 ## Add contexts to a Job with YAML
 
@@ -63,7 +70,7 @@ spec:
 
 Instructions give standing guidance to an Agent or run:
 
-- **Global instructions** come from an Agent's sessions ConfigMap (`global.md` and `session-<name>.md` mounted at `/etc/kubeadp-agent/instructions`). The Agent's `InstructionsLoaded` condition reports whether the worker loaded them (`Loaded`, `NotConfigured`, or `Missing`).
+- **Global instructions** are set by an operator on the Agent's sessions ConfigMap (`global.md` and `session-<name>.md`). The Agent's `InstructionsLoaded` condition reports whether the worker loaded them (`Loaded`, `NotConfigured`, or `Missing`).
 - **Project, Agent, and Job instructions** select a ConfigMap key holding markdown instructions. A Job's `spec.instructions` is appended after Agent and Project instructions.
 
 ## Limits and rules

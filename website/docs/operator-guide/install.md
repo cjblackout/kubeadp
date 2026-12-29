@@ -55,14 +55,57 @@ Install kubeadp from the published Helm chart `oci://ghcr.io/cjblackout/helm-cha
 The server listens on Service `<release>-server` port `2746`. Use `port-forward` for a quick test, or configure Ingress or Gateway API for shared access:
 
 - **Local check:** run `kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746` and open `http://localhost:2746`. You see the kubeadp login screen.
-- **Ingress:** set `server.ingress.enabled: true`, `server.ingress.className`, `server.ingress.hosts`, and `server.ingress.tls`. Disable response buffering and raise read timeouts so Server-Sent Events (SSE) streams stay open.
+- **Ingress (complete example with TLS):**
+
+  ```yaml
+  server:
+    ingress:
+      enabled: true
+      className: nginx
+      annotations:
+        nginx.ingress.kubernetes.io/proxy-buffering: "off"
+        nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+      hosts:
+        - host: kubeadp.example.org
+          paths:
+            - path: /
+              pathType: Prefix
+      tls:
+        - secretName: kubeadp-ingress-tls
+          hosts:
+            - kubeadp.example.org
+  ```
+
 - **Gateway API:** set `server.route.main.enabled: true`, `parentRefs`, and `hostnames`, and configure the gateway for long-lived SSE connections.
 
 If traffic arrives through a reverse proxy or gateway, add its CIDR to `server.trustedProxyCIDRs`. Otherwise `X-Forwarded-For` is ignored and every client appears to come from the proxy IP.
 
-## Common install values
+## Sign in the first user
 
-The table below answers which Helm values to change for common deployment setups.
+With default authentication enabled, the starter `<release>-admin` role exists only when you installed with `rbac.examples.enabled: true` (the default is `false`). Either include `--set rbac.examples.enabled=true` in the Helm install above and bind `kubeadp-admin`, or bind an existing cluster admin role temporarily:
+
+```bash
+kubectl create serviceaccount kubeadp-bootstrap -n kubeadp-system
+kubectl create clusterrolebinding kubeadp-bootstrap \
+  --clusterrole=kubeadp-admin --serviceaccount=kubeadp-system:kubeadp-bootstrap
+kubectl create token kubeadp-bootstrap -n kubeadp-system
+```
+
+The generated token is short-lived (default 1 hour). Paste it on the login screen, configure OIDC for regular users, and then remove the bootstrap binding and ServiceAccount:
+
+```bash
+kubectl delete clusterrolebinding kubeadp-bootstrap
+kubectl delete serviceaccount kubeadp-bootstrap -n kubeadp-system
+```
+
+## What to do next
+
+1. [Configure sign-in](./sign-in.md) — connect OIDC so users sign in with their own identity.
+2. [Configure permissions](./permissions.md) — bind viewer, operator, and admin roles to groups or users.
+3. [Projects and teams](./projects-and-teams.md) — create your first `Team` and `Project` with Git repositories.
+4. [Manage Agents](./agents.md) — deploy your first `Agent` attached to that Team and Project.
+
+## Common install values
 
 | Value | Default | Situation to change it |
 | --- | --- | --- |

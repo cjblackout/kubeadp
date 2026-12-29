@@ -104,12 +104,10 @@ Create a `kubernetes.io/dockerconfigjson` Secret in each namespace that pulls pr
 
 ## Common network settings
 
-The table below answers when to change the most common network settings.
-
 | Setting | Default | Situation to change it |
 | --- | --- | --- |
 | `KubeadpConfig.spec.clusterDomain` | `cluster.local` | Your cluster uses a non-default DNS domain. |
-| `KubeadpConfig.spec.proxy` | Unset | Outbound Git, npm, or model calls must traverse a corporate proxy. |
+| `KubeadpConfig.spec.proxy` | Unset (direct outbound connections) | Outbound Git, npm, or model calls must traverse a corporate proxy. |
 | `server.tls.secretName` | `""` | Encrypt controller/Agent-to-server traffic inside the cluster. |
 | `server.tls.caSecretName` | `""` | Mount a separate CA Secret into Agent pods for server TLS. |
 | `server.trustedProxyCIDRs` | `[]` | Trust `X-Forwarded-For` from your Ingress or Gateway CIDR range. |

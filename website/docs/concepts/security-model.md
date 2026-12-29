@@ -3,11 +3,9 @@ title: Security model
 description: Authentication, per-Agent credentials, authorization, Git secrets, and sandbox isolation in kubeadp.
 ---
 
-kubeadp enforces default-deny authorization on its REST API, gives every Agent its own API token, and isolates Jobs and Sessions inside OS sandboxes. Read this page when designing tenant boundaries, reviewing secret flow, or deciding how to expose the console and share links. Without understanding these boundaries, it is easy to put engine keys on the wrong resource or assume a run can talk directly to another Agent.
+kubeadp enforces default-deny authorization on its REST API, gives every Agent its own API token, and isolates Jobs and Sessions inside OS sandboxes. Engine keys belong on the Agent or Template, and runs never talk directly to another Agent pod.
 
 ## Callers and credentials
-
-This table shows which credential each caller presents, which target it reaches, and what that credential allows.
 
 | Caller | Target | Credential | Allowed endpoints |
 | --- | --- | --- | --- |

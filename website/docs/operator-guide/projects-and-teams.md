@@ -50,8 +50,6 @@ Run `kubectl get project web-app` and confirm `Valid` is `True`. A Project witho
 
 ## Common Project and Team settings
 
-The table below answers when to change the most common Project and Team settings.
-
 | Setting | Default | Situation to change it |
 | --- | --- | --- |
 | `Team.spec.a2a.enabled` | `true` | Isolate a Team completely from all messaging regardless of `A2APolicy`. |
@@ -61,8 +59,8 @@ The table below answers when to change the most common Project and Team settings
 | `Project.spec.contexts` | Empty | Provide shared files, URLs, or ConfigMaps to every run of attached Agents. |
 | `Project.spec.credentials` | Empty | Attach namespace Secrets to runs without mounting them into Agent pods. |
 | `Project.spec.externalSecrets` | Empty | Sync secrets from External Secrets Operator (`<project>-<name>`). |
-| `Project.spec.grants` | Unset | Grant default sandbox paths or env vars (`env`, `roPaths`, `rwPaths`) to Project runs. |
-| `Project.spec.hindsight` | Unset | Enable memory, customize the bank name (defaults to Project name), or tune `turnSync`. |
+| `Project.spec.grants` | Unset (default sandbox paths only) | Grant default sandbox paths or env vars (`env`, `roPaths`, `rwPaths`) to Project runs. |
+| `Project.spec.hindsight` | Unset (inherits Agent/cluster memory setting; bank defaults to Project name) | Enable memory, customize the bank name, or tune `turnSync`. |
 
 For private Git repositories, see [Private repositories](./private-repositories.md).
 
@@ -72,7 +70,7 @@ For private Git repositories, see [Private repositories](./private-repositories.
 - Project names `projects` and `sessions` are reserved.
 - A Job targeting a `spec.project` not attached to its Agent fails with `ProjectNotAttached`.
 - `Project.spec.externalSecrets` requires the External Secrets Operator in the cluster.
-- A finalizer blocks deleting a Team while any Agent still references it.
+- You cannot delete a Team while any Agent still references it.
 
 ## Related pages
 

@@ -5,6 +5,16 @@ description: Add reusable skills, MCP servers, and per-run credentials to Projec
 
 Skills, MCP servers, and credentials extend what an Agent can do during a run without baking tools or secrets into the container image. Define them on a **Project** (or **Template**) when every attached Agent should share them, or set them on an individual **Job** or **Session**; a same-named entry on the narrower scope wins. If you configure none, runs have only the engine's built-in tools and the Agent's own credentials.
 
+## Where it is set and who may do it
+
+| Item | Where it is set | Who may set or edit it |
+| --- | --- | --- |
+| Skills (`spec.skills`) | **Project**, **Job**, or **Session** (narrower scope wins by `name`) | Users with `create`/`update` on that resource |
+| Local npm MCP servers (`spec.mcpServers`) | **Project**, **Job**, or **Session** | Users with `create`/`update` on that resource |
+| Remote MCP servers (OpenCode `mcp`) | **Agent** (`spec.config`) | Operators with `create`/`update` on `agents` |
+| Per-run credentials (`spec.credentials`) | **Project**, **Job**, **Session**, or **Cron Job** template | Users with write access to that resource **and** `get` on the referenced Secret |
+| Engine sign-in and provider keys | **Agent** (`spec.credentials`) or **Auth** tab | Operators with `create`/`update` on `agents` |
+
 ## Skills
 
 A skill is a folder containing a `SKILL.md` file (Markdown with YAML frontmatter). Reference a Git repository containing skill folders under `spec.skills`:
@@ -26,8 +36,6 @@ spec:
           - api-review
           - release-check
 ```
-
-This table explains each skill source field and when you need to change it.
 
 | Field | Default | When to change it |
 | --- | --- | --- |
@@ -85,7 +93,7 @@ Named lists in `mcpServers` combine across Template, Project, Agent, and run; a 
 
 ## Per-run credentials
 
-`Project`, `AgentSession`, `Job`, and `CronJob` (`spec.jobTemplate.spec`) accept `credentials`. They are never mounted into the Agent pod: kubeadp delivers each Secret over a private per-run `tmpfs` directory (`0700`/`0600`) and refreshes it when the Secret changes without restarting the pod.
+`Project`, `AgentSession`, `Job`, and `CronJob` (`spec.jobTemplate.spec`) accept `credentials`. They are never mounted into the Agent pod: kubeadp delivers each Secret privately inside the run's sandbox and refreshes it when the Secret changes without restarting the pod.
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -122,7 +130,7 @@ Key rules for per-run credentials:
 - Non-UTF-8 or NUL-containing values are rejected for `env` and must use `mountPath`.
 
 :::warning Keep secrets scoped
-A Job can only reference Secrets that belong to its Agent or namespace policy. Git tokens used by `repo-sync` and the worker are never placed on the sandbox allow-list.
+A Job can only reference Secrets that belong to its Agent or namespace policy. Git tokens used by `repo-sync` and the Agent's runner are never placed on the sandbox allow-list.
 :::
 
 ## Related pages

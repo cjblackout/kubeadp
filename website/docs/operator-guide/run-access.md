@@ -21,6 +21,7 @@ spec:
   agentRef:
     name: dev-agent
   project: web-app
+  model: opencode/big-pickle
   description: List unhealthy deployments in the platform namespace.
   access:
     roles:
@@ -39,8 +40,6 @@ Admission enforces Kubernetes privilege-escalation rules for both `kubectl` and 
 - For `access.rules`, the caller needs the `escalate` verb on `roles` (in that namespace) or `clusterroles` (cluster-wide).
 - On the operator side, `controller.access.grantAny: false` (default) allows binding only roles listed in `controller.access.grantableRoles` and forbids inline `access.rules`.
 
-The table below answers what each Helm value under `controller.access` allows the operator to grant.
-
 | Value | Default | Situation to change it |
 | --- | --- | --- |
 | `controller.access.grantAny` | `false` | Leave `false`. Set `true` only in isolated single-owner clusters where the operator may act like a cluster administrator. |
@@ -52,8 +51,6 @@ The table below answers what each Helm value under `controller.access` allows th
 ## Manage grantable roles in the console
 
 Open **Roles** under *System* in the console to manage native Kubernetes `Role` and `ClusterRole` objects without copying them into kubeadp resources. Toggle **Available for Access** on a role to create a small `kubeadp-grant-<name>` role and binding giving the operator `bind` on that single role.
-
-The table below answers which Kubernetes right each console action requires.
 
 | Console action | Right you need |
 | --- | --- |
@@ -67,7 +64,7 @@ System roles (`system:` prefix or `kubernetes.io/bootstrapping` label) stay read
 
 ## Per-run API tokens and revocation
 
-Once `AccessGranted` is `True`, the controller issues a short-lived projected ServiceAccount token (`3600s` lifetime) and writes `token`, `ca.crt`, and `kubeconfig` into a private tmpfs directory (`0700`/`0600`) inside the run's sandbox, exporting `KUBECONFIG`. Token renewal runs automatically when less than one third of the lifetime remains. Failures appear on the `AccessToken` condition (`TokenRequestFailed`, `DeliveryFailed`, or `Unsupported`).
+Once `AccessGranted` is `True`, the controller issues a short-lived projected ServiceAccount token (`3600s` lifetime) and delivers `token`, `ca.crt`, and `kubeconfig` privately inside the run's sandbox, exporting `KUBECONFIG`. The token is renewed automatically before expiry. Failures appear on the `AccessToken` condition (`TokenRequestFailed`, `DeliveryFailed`, or `Unsupported`).
 
 Bindings are revoked when removed from `spec.access`, when a Job reaches `Completed` or `Failed`, or when the resource is deleted.
 

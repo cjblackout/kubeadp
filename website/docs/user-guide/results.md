@@ -84,6 +84,19 @@ In your Job prompt (or a **Retry** / **Message**), ask explicitly:
 Give Agents a token limited to the target repository and branch permissions needed for pull requests. Never commit tokens into the worktree.
 :::
 
+## Permissions needed
+
+Your Kubernetes role needs these rights on `kubeadp.io` to review and export results:
+
+| Action | Verb | Resource / subresource |
+| --- | --- | --- |
+| View diff (`job diff` / **Diff** tab) | `get` | `jobs/diff` |
+| Download patch or tar archive (**Export**) | `get` | `jobs/export` |
+| Commit changes (**Commit** or **Commit and Export**) | `update` | `jobs/commit` |
+| Delete untracked files | `update` | `jobs/discard` |
+| Create a review Job (**Review**) | `update` | `jobs/review` |
+| Fork into a new Job (**Fork**) | `update` | `jobs/fork` |
+
 ## Related pages
 
 - [Follow a job](follow-a-job.md) — confirm worker status and read the **Diff** and **Files** tabs.

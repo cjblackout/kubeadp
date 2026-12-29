@@ -3,7 +3,7 @@ title: Overview
 description: What kubeadp is, how its parts fit together, and which guide to read first.
 ---
 
-kubeadp lets a team run AI coding agents on its own Kubernetes cluster. You give OpenCode, Claude Code, or Antigravity a task, review the resulting Git changes, or work with the agent live in a browser terminal. Without kubeadp, each developer runs and authenticates agents separately on their own machine with no shared projects, limits, or review trail.
+kubeadp lets a team run AI coding agents on its own Kubernetes cluster. You give OpenCode, Claude Code, or Antigravity a task, review the resulting Git changes, or work with the agent live in a browser terminal. Use a **Job** when you want to hand off one self-contained task and review the diff when it finishes. Use a **Session** when you want to steer the agent live turn by turn in a terminal.
 
 ## How it works
 
@@ -23,8 +23,6 @@ You manage work as Kubernetes resources (`kubeadp.io/v1alpha1`) through the web 
 
 ## What you can do
 
-The table below summarizes the main capabilities kubeadp gives your team.
-
 | Area | What it gives you |
 | --- | --- |
 | Jobs | Run one task in its own Git worktree, review the diff, and steer the run with message, retry, fork, compact, or stop. |
@@ -35,8 +33,6 @@ The table below summarizes the main capabilities kubeadp gives your team.
 | Safety and limits | Run tasks inside isolated sandboxes with per-Agent identities, access rules, concurrency caps, and provider quotas. |
 
 ## Choose a guide
-
-Use this table to jump to the section that matches your role.
 
 | If you want to… | Start here |
 | --- | --- |

@@ -43,8 +43,6 @@ Every kubeadp upgrade applies the target release's CRDs with server-side apply *
 
 ## Release upgrade guides
 
-The table below answers which guide to follow for each starting version.
-
 | Upgrade path | Guide |
 | --- | --- |
 | `0.2.0-fork.x` to `2026.12.1` | [Upgrade to 2026.12.1](./upgrade-2026.12.1.md) |

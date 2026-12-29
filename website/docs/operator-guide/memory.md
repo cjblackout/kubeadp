@@ -6,7 +6,7 @@ sidebar_position: 13
 
 # Memory (Hindsight)
 
-Hindsight is an external semantic memory service that lets Jobs recall past decisions, errors, and repository facts and retain new learnings automatically. You need it when repeated Jobs on the same Project benefit from shared context across runs; if you leave it disabled, every Job starts fresh from its prompt, repository, and Contexts.
+Hindsight is a separate, self-hosted semantic memory service that lets Jobs recall past decisions, errors, and repository facts and retain new learnings automatically. kubeadp does not bundle or deploy Hindsight; deploy it separately in your cluster (or use an existing instance) and point Agents to its HTTP URL. Enabling memory on a `Project` alone is **not** enough: `Project.spec.hindsight` has no server URL or API key field, so you must also configure `url` (and optional `apiKeySecretRef`) on the `Agent`, `AgentTemplate`, or `KubeadpConfig/cluster`.
 
 ## What is stored where
 
@@ -66,21 +66,17 @@ spec:
     turnSync: false
 ```
 
-If two Projects share the same repository name with different banks, the unambiguous `<project>/<repo>` key picks the right bank.
-
 ## Common memory settings
-
-The table below answers when to change each Hindsight setting.
 
 | Setting | Default | Situation to change it |
 | --- | --- | --- |
 | `worker.hindsight.enabled` | Unset (disabled) | Turn memory on for an Agent, template, or the whole cluster. |
-| `worker.hindsight.url` | Empty | Point Agents to your Hindsight server endpoint. |
-| `worker.hindsight.apiKeySecretRef` | Unset | Your Hindsight server requires bearer authentication. |
-| `worker.hindsight.profile` | Empty | Select a specific recall/retain profile on the Hindsight server. |
-| `worker.hindsight.tag` | Empty | Separate memories by subsystem or environment inside one bank. |
-| `worker.hindsight.autoRecall` | Unset | Disable automatic recall for Jobs that should run strictly from prompt and repo. |
-| `worker.hindsight.autoRetain` | Unset | Disable automatic retention for scratch or exploratory runs. |
+| `worker.hindsight.url` | Empty (no server configured) | Point Agents to your Hindsight server endpoint. |
+| `worker.hindsight.apiKeySecretRef` | Unset (no auth header sent) | Your Hindsight server requires bearer authentication. |
+| `worker.hindsight.profile` | Empty (server default profile) | Select a specific recall/retain profile on the Hindsight server. |
+| `worker.hindsight.tag` | Empty (untagged) | Separate memories by subsystem or environment inside one bank. |
+| `worker.hindsight.autoRecall` | Unset (defaults off unless enabled) | Disable automatic recall for Jobs that should run strictly from prompt and repo. |
+| `worker.hindsight.autoRetain` | Unset (defaults off unless enabled) | Disable automatic retention for scratch or exploratory runs. |
 | `worker.hindsight.turnSync` | `false` | Turn on per-turn saving on Jobs when intermediate findings matter (adds latency). |
 | `Project.spec.hindsight.bank` | Normalized Project name | Share one memory bank across multiple Projects or pick a custom name. |
 | `Job.spec.hindsight.enabled` | Project/Agent default | Toggle memory on or off for a single Job run. |
@@ -88,7 +84,6 @@ The table below answers when to change each Hindsight setting.
 ## Limits
 
 - `Project.spec.hindsight.bank` and `tag` are limited to 64 characters.
-- When memory is disabled on a Job, any `hindsight.query` or bank value is cleared before submission.
 - If the referenced Project cannot be read, bank resolution fails rather than falling back to the Project name.
 
 ## Related pages

@@ -3,7 +3,7 @@ title: Plugins
 description: Install npm-based OpenCode plugins on an Agent without adding npm to the agent image.
 ---
 
-kubeadp installs OpenCode plugins with a `plugin-init` init container that runs `npm install` into a shared `/plugins` volume and registers each package in `/tools/opencode.json` as `file:///plugins/node_modules/<package>`. Use this recipe when you want OpenCode backend hooks or terminal UI extensions without adding `npm` to your Agent image. If you leave `spec.plugins` empty, OpenCode runs with its built-in capabilities only.
+Add OpenCode plugins (`spec.plugins`) to extend backend hooks or the terminal UI without building a custom Agent image. Declare them on a **Project** or **Template** to share across Agents, or directly on an **Agent**; leave `spec.plugins` empty to run OpenCode with its built-in capabilities only.
 
 ## Add plugins to an Agent
 

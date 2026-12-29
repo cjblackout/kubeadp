@@ -13,13 +13,13 @@ Use the **New Cron Job** form in the console unless you manage schedules in Git.
 
 1. Select your namespace in the **header** namespace selector.
 2. Open **Cron Jobs** in the sidebar and click the red + button.
-3. Complete **Task** first (same task prompt and options as [New Job](jobs.md)).
-4. Complete **Schedule**: **Time Zone**, **Frequency** (pick one of the presets—**Every 30 min**, **Every hour**, **Every 6 hours**, **Daily, 9:00**, **Weekdays, 9:00**, **Mondays, 10:00**, **First of the month, 10:00**—or enter a 5-field cron expression), check the preview of the next five runs, and set **Suspended** if needed.
-5. Complete **Agent and Project**.
-6. Complete **Concurrency and History**: choose **Concurrency Policy**, optional **Start Deadline**, **Retained Jobs**, and **Skip Rejected Runs**.
-7. Expand any remaining optional sections (the same layout as [New Job](jobs.md)) and submit the form.
+3. Complete **Task**: **Prompt** (required), **Job Display Name** (optional title for generated Jobs), **Name** (optional Cron Job object name, derived if empty and immutable after creation), and **Plan Only**.
+4. Complete **Schedule**: **Time Zone** (defaults to `UTC`; your browser's time zone appears next as `<zone> (this browser)`), **Frequency** (default `0 9 * * 1-5`; presets: **Every 30 min**, **Every hour**, **Every 6 hours**, **Daily, 9:00**, **Weekdays, 9:00**, **Mondays, 10:00**, **First of the month, 10:00**—or enter a 5-field cron expression), check the preview of the next five runs, and set **Suspended** if needed.
+5. Complete **Agent and Project** (same fields as [New Job](jobs.md)).
+6. Complete **Concurrency and History**: **Concurrency Policy** (default **Skip the new run** / `Forbid`), optional **Start Deadline** (minimum `1` second; default unlimited), **Retained Jobs** (minimum `1`; default `10`), and **Skip Rejected Runs**.
+7. Expand any remaining **Optional Input** or **Optional Settings** sections (same layout as [New Job](jobs.md)) and click **Create** (or **Save Changes** when editing).
 
-When creation succeeds, the Cron Job appears in **Cron Jobs** with its next scheduled run time.
+When creation succeeds, the console shows a toast (`Cron job "<name>" created`) and opens the Cron Job in **Cron Jobs**. Edits take effect with the next run.
 
 **kubectl**
 
@@ -53,7 +53,7 @@ You see `cronjob.kubeadp.io/nightly-deps created`.
 
 You can start a Job immediately without waiting for the next scheduled tick:
 
-- **Console:** open **Cron Jobs**, select the Cron Job, and click **Run Now**.
+- **Console:** open **Cron Jobs**, select the Cron Job, and click **Run Now** (disabled when `maxRetainedJobs` is reached).
 - **kubectl:** run:
 
 ```bash
@@ -73,8 +73,6 @@ Use `Forbid` (the default) unless overlapping runs are safe or you want a newer 
 | `Replace` | **Replace the running job** | Stops the running Job and starts a new one. |
 
 ## Most-used settings
-
-This table lists the Cron Job settings changed most often and the situation for each.
 
 | Setting | Default | When to change it |
 | --- | --- | --- |

@@ -15,7 +15,7 @@ This checklist walks through upgrading an existing kubeadp `2026.12.1` cluster t
 2. **Save all kubeadp objects and your Helm values file.** Some settings can only be written to their new place after the CRDs are applied; this file is where you read them from then.
 
    ```bash
-   kubectl get agents,agenttemplates,projects,teams,agentsessions,cronjobs.kubeadp.io,kubeadpconfigs -A -o yaml > kubeadp-2026.12.1.yaml
+   kubectl get agents,agenttemplates,projects,teams,agentsessions,cronjobs.kubeadp.io,a2apolicies,kubeadpconfigs -A -o yaml > kubeadp-2026.12.1.yaml
    ```
 
 3. **Find Agents and templates setting `worker.defaultEngine` without `spec.engine`**, and `KubeadpConfig/cluster` setting `workerDefaults.defaultEngine` without `agentDefaults.engine`. See [Removed and moved fields](./upgrade-2026.12.2-changes.md#removed-and-moved-fields).
@@ -55,6 +55,10 @@ This checklist walks through upgrading an existing kubeadp `2026.12.1` cluster t
 
 9. **Search instruction files, prompts, and scripts for `/workspace/<repository>`** and replace with `/workspace/<project>/contexts/<repository>`. Replace repository names in `spec.project` with the `Project` object name, and rename any `Project` named `projects` or `sessions`. See [Workspace folders](./upgrade-2026.12.2-changes.md#folders-of-the-workspace).
 10. **Delete finished Jobs that still carry `spec.templateRef` and no `spec.agentRef`.** Active template Jobs should be migrated to an Agent. See [Jobs no longer use `templateRef`](./upgrade-2026.12.2-changes.md#jobs-no-longer-use-templateref).
+
+    ```bash
+    kubectl get jobs.kubeadp.io -A -o json | jq -r '.items[] | select(.spec.templateRef != null and (.spec.agentRef == null or .spec.agentRef.name == "")) | [.metadata.namespace, .metadata.name, .status.phase] | @tsv'
+    ```
 11. **Find all objects still using any removed or moved field** (legacy image, command, `webTerminal`, `share`, `jobsDirName`, `reposRoot`, `defaultBaseBranch`, `legacySessionPrefix`, `claudeConfigDir`). See [Find objects using removed fields](./upgrade-2026.12.2-changes.md#find-objects-using-removed-fields).
 
 ## 2. Apply the 2026.12.2 CRDs
@@ -99,7 +103,7 @@ Helm prints `STATUS: deployed` after the preflight hook passes.
 
 ## 5. Afterwards
 
-1. **Restart Agent deployments** if any pods still run under a legacy ServiceAccount (`kubectl rollout restart deployment/<agent>`). Until restarted, their A2A mesh requests are refused.
+1. **Restart Agent deployments** if any pods still run under a legacy ServiceAccount (`kubectl rollout restart deployment/<agent>-server`). Until restarted, their A2A mesh requests are refused.
 2. **Verify deployments and conditions:**
 
    ```bash

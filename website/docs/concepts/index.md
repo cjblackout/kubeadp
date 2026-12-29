@@ -3,7 +3,7 @@ title: Concepts
 description: Short definitions of the eight core kubeadp concepts and how they relate.
 ---
 
-This page defines the eight core concepts you see in the kubeadp console and API, followed by how they connect. Read it before creating your first resources so you know which object holds repositories, which one runs work, and which one controls access. If you skip this page, the required fields on an Agent (`teamRef` and `projects`) and on a Job (`agentRef`, `project`, and `model`) are easy to confuse.
+These eight concepts appear across the kubeadp console and API, and show which resource holds repositories, which one runs work, and which one controls access.
 
 ## Agent
 
@@ -11,7 +11,7 @@ An **Agent** (`Agent`) is a long-running Kubernetes Deployment running `kubeadp-
 
 ## Job
 
-A **Job** (`Job`) is one unit of work assigned to an Agent and bound one-to-one to a worker job inside that Agent. It runs in its own Git worktree on a dedicated branch so you can follow progress, inspect the diff, and apply actions such as message, retry, fork, compact, or stop.
+A **Job** (`Job`) is one unit of work assigned to an Agent. It runs in its own Git worktree (an isolated checkout on a dedicated branch) so you can follow progress, inspect the diff, and apply actions such as message, retry, fork, compact, or stop.
 
 ## Session
 
@@ -23,11 +23,11 @@ A **Cron Job** (`CronJob`) creates Jobs on a recurring cron schedule with option
 
 ## Project
 
-A **Project** (`Project`) is a namespaced bundle of shared configuration: Git repositories, contexts, skills, MCP servers, sandbox grants, instructions, plugins, and credentials. Every Agent attaches at least one Project, and every run of that Agent inherits the Project settings unless the run overrides a same-named entry.
+A **Project** (`Project`) is a namespaced bundle of shared configuration: Git repositories, contexts, skills, [MCP servers](../user-guide/skills-mcp-credentials.md), sandbox grants, instructions, plugins, and credentials. Every Agent attaches at least one Project, and every run of that Agent inherits the Project settings unless the run overrides a same-named entry.
 
 ## Team
 
-A **Team** (`Team`) is a namespaced group of Agents that defines their declared messaging (A2A) policy and lists member Agents and session hosts in status. Every Agent must belong to one Team, and the controller blocks deleting a Team while Agents still reference it.
+A **Team** (`Team`) is a namespaced group of Agents that toggles agent-to-agent (A2A) messaging within the Team (enabled by default) and lists member Agents in status. Every Agent must belong to one Team, and you cannot delete a Team while Agents still reference it.
 
 ## Template
 
@@ -49,8 +49,6 @@ flowchart TB
   CronJob["Cron Job"] --> Job
   Role["Role / ClusterRole"] -.-> User["Users & run identities"]
 ```
-
-The table below shows what each resource depends on and what it creates or governs.
 
 | Resource | Requires | Creates or governs |
 | --- | --- | --- |

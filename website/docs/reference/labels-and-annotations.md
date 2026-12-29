@@ -16,7 +16,7 @@ This page lists every `kubeadp.io/*` label, annotation, and finalizer used by th
 | `kubeadp.io/retry-prompt` | `Job` | Optional follow-up prompt paired with `kubeadp.io/retry`. |
 | `kubeadp.io/retry-compact` | `Job` | Optional compaction override paired with `kubeadp.io/retry`. |
 | `kubeadp.io/retain-worker-job` | `Job` | Set `"true"` to keep the worker job on disk when deleting the Job. |
-| `kubeadp.io/quota-override` | `Job` | Override a `Warn` quota hold (validated by `quota-override` admission policy). |
+| `kubeadp.io/quota-override` | `Job` | Override a `Warn` quota hold (validated by `quota-override-right` and `quota-cronjob` admission policies). |
 | `kubeadp.io/trigger` | `CronJob` | Set `"true"` to trigger a CronJob immediately. |
 | `kubeadp.io/update-now` | `Agent` | Force a held pod-template update to roll out immediately. |
 
@@ -38,6 +38,10 @@ This page lists every `kubeadp.io/*` label, annotation, and finalizer used by th
 | `kubeadp.io/tracker-task` | `Job` | External tracker task ID (tracker bridge). |
 | `kubeadp.io/tracker-url` | `Job` | External tracker URL (tracker bridge). |
 | `kubeadp.io/tracker-reported` | `Job` | Marks that terminal state was reported to the tracker. |
+| `kubeadp.io/origin` | `Job` | Origin of a run started from another run. |
+| `kubeadp.io/origin-session` | `Job` | Source `AgentSession` name for a Job started from a Session. |
+| `kubeadp.io/role-grant` | `Role`, `RoleBinding` | Marks helper RBAC objects created by **Available for Access**. |
+| `kubeadp.io/a2a-lineage` | `Job`, `AgentSession` | Lineage tracking label for A2A-initiated runs. |
 
 ## Controller-managed annotations
 
@@ -74,6 +78,8 @@ This page lists every `kubeadp.io/*` label, annotation, and finalizer used by th
 | `kubeadp.io/session-name` | Share Secret | `AgentSession` name for a share link. |
 | `kubeadp.io/session-namespace` | Share Secret | `AgentSession` namespace for a share link. |
 | `kubeadp.io/share-token` | Share Secret | Cryptographic share-link lookup annotation. |
+| `kubeadp.io/grant-for` | `Role`, `RoleBinding` | Names the target role for a **Available for Access** helper grant. |
+| `kubeadp.io/tracker-action-limit-notified` | `Job` | Marks that the tracker bridge sent an action-limit notification. |
 
 ## Finalizers
 

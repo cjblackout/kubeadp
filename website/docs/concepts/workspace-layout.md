@@ -3,7 +3,7 @@ title: Workspace layout
 description: Directory structure for Projects, repositories, Jobs, and Sessions inside an Agent workspace.
 ---
 
-Every Project attached to an Agent has its own folder under `spec.workspaceDir`. Repositories are cloned once and shared across Jobs and Sessions through Git worktrees and object borrowing so disk usage stays bounded. Read this page when sizing PVCs, debugging missing paths, or inspecting a workspace directly in a shell.
+Every Project attached to an Agent has its own folder under `spec.workspaceDir`. Repositories are cloned once and shared across Jobs and Sessions through Git worktrees and object borrowing so disk usage stays bounded.
 
 ## Directory tree
 
@@ -23,8 +23,6 @@ Every Project attached to an Agent has its own folder under `spec.workspaceDir`.
 ```
 
 ## Key rules
-
-This table maps the important paths and IDs you encounter in an Agent workspace.
 
 | Path or identifier | Behavior |
 | --- | --- |

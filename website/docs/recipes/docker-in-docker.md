@@ -1,70 +1,140 @@
 ---
-title: Docker in Docker
-description: Run Docker builds and integration-test containers inside an Agent pod using a custom image and lazy-init wrapper.
+title: Docker builds from Jobs
+description: Run Docker builds and container commands from Jobs using a dedicated docker:dind service and DOCKER_HOST.
 ---
 
-The default `kubeadp-agent` image does not include Docker tools. Use this recipe when Jobs need to build container images or run integration-test containers against a local daemon. Without a custom image and runtime class, `docker` commands inside a Job fail because neither the CLI nor `dockerd` exists.
+Every Job runs inside kubeadp's sandbox, which blocks mounting filesystems (`mount`, `umount2`, `move_mount`, `fsmount`, `mount_setattr`), creating mount/user namespaces (`CLONE_NEWNS`, `CLONE_NEWUSER`), and drops all Linux capabilities. Because of that, **`dockerd` and rootless container runtimes cannot start inside a Job** — even if the Agent pod uses `sysbox-runc` or `privileged: true`.
 
-## Choose a runtime mode
+Instead, run a separate Docker daemon (`docker:dind`) in its own Deployment and Service, install only the `docker` CLI in your Agent image, and pass `DOCKER_HOST` to Jobs via `Project.spec.grants.env`.
 
-Use **Sysbox** unless your cluster nodes cannot run Sysbox.
+## 1. Deploy a dedicated `docker:dind` service
 
-| Mode | Security | Recommendation |
-| --- | --- | --- |
-| **Sysbox** | Strong (user-namespace isolation, no privileged flag) | Production |
-| **Privileged** | Weak (root capabilities on the node) | Dev/test only |
-| **Rootless Docker** | Moderate (requires `SYS_ADMIN`, `NET_ADMIN`) | Fallback when Sysbox is unavailable |
-
-## 1. Build a custom image with a lazy-init wrapper
-
-Because the controller overrides the container `Command` to start `kubeadp-agent run`, a Dockerfile `ENTRYPOINT` will not run. Wrap `/usr/bin/docker` instead so `dockerd` starts automatically on the first `docker` command:
-
-```dockerfile
-FROM ghcr.io/cjblackout/kubeadp-agent:latest
-
-USER root
-RUN install -m 0755 -d /etc/apt/keyrings \
-    && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
-    && echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
-       > /etc/apt/sources.list.d/docker.list \
-    && apt-get update && apt-get install -y --no-install-recommends \
-       docker-ce docker-ce-cli containerd.io \
-    && rm -rf /var/lib/apt/lists/* \
-    && mv /usr/bin/docker /usr/bin/docker.real
-
-COPY --chmod=755 docker-lazy-init.sh /usr/bin/docker
-USER 0:0
-WORKDIR /workspace
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docker-dind
+  namespace: demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: docker-dind
+  template:
+    metadata:
+      labels:
+        app: docker-dind
+    spec:
+      runtimeClassName: sysbox-runc
+      containers:
+        - name: dind
+          image: docker:27-dind
+          env:
+            - name: DOCKER_TLS_CERTDIR
+              value: ""
+          args:
+            - --host=tcp://0.0.0.0:2375
+          ports:
+            - containerPort: 2375
+              name: docker
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: docker-dind
+  namespace: demo
+spec:
+  selector:
+    app: docker-dind
+  ports:
+    - port: 2375
+      targetPort: 2375
+      name: docker
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-agents-to-dind
+  namespace: demo
+spec:
+  podSelector:
+    matchLabels:
+      app: docker-dind
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              kubeadp.io/agent: docker-agent
+      ports:
+        - port: 2375
+          protocol: TCP
 ```
 
-In `docker-lazy-init.sh`, use `flock` around `/tmp/dockerd.lock`, mount a `tmpfs` at `/var/lib/docker` if nested overlayfs is unavailable, start `dockerd`, wait for `docker.real info`, and then `exec /usr/bin/docker.real "$@"`.
+On an isolated dev cluster without Sysbox, omit `runtimeClassName` and add `securityContext: { privileged: true }` to the `dind` container. Never use privileged mode on shared or production clusters.
 
-## 2. Configure the Agent
+:::warning Unencrypted TCP Docker socket grants root-equivalent access to the daemon
+Anyone who can reach `docker-dind:2375` can mount volumes, start privileged containers, and inspect containers of other Jobs using that daemon. Always keep the `NetworkPolicy` above in place. For TLS instead of plain TCP, set `DOCKER_TLS_CERTDIR=/certs` on `docker:27-dind`, listen on port `2376`, mount the generated client certificate Secret into each run with `spec.credentials`, and allow-list `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH` alongside `DOCKER_HOST=tcp://docker-dind.demo.svc.cluster.local:2376`.
+:::
+
+## 2. Build an Agent image with the `docker` CLI
+
+```dockerfile
+FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2
+
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      docker.io \
+    && rm -rf /var/lib/apt/lists/*
+USER 1000:0
+```
+
+Push the image to your registry (for example `registry.example.org/kubeadp-agent-docker-cli:2026.12.2`).
+
+## 3. Pass `DOCKER_HOST` to Jobs
+
+Add `DOCKER_HOST` to the Agent's container environment (`spec.podSpec.extraEnv`) and allow-list the variable name in the Project (`spec.grants.env`) so it passes into the Job sandbox:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+  namespace: demo
+spec:
+  displayName: Web App
+  grants:
+    env:
+      - DOCKER_HOST
+---
+apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
-  name: dind-agent
+  name: docker-agent
   namespace: demo
 spec:
   teamRef:
     name: platform
   projects:
     - name: web-app
-  kubeadpImage: registry.example.org/kubeadp-agent-dind:latest
+  kubeadpImage: registry.example.org/kubeadp-agent-docker-cli:2026.12.2
   workspaceDir: /workspace
   podSpec:
-    runtimeClassName: sysbox-runc
+    extraEnv:
+      - name: DOCKER_HOST
+        value: tcp://docker-dind.demo.svc.cluster.local:2375
 ```
 
-For privileged mode in a dev/test cluster, omit `runtimeClassName` and set `podSpec.securityContext` (or container security context) with `privileged: true`.
+Inside a Job, `docker build`, `docker run`, and `docker info` talk to `docker-dind` over TCP without requiring mounts or capabilities inside the sandbox.
 
-:::warning Privileged containers grant node-level access
-Only enable `privileged: true` on dedicated dev/test clusters. Prefer Sysbox for shared or production clusters.
-:::
+## Security consequences
+
+- All Jobs that share a `docker-dind` pod share one Docker daemon (images, caches, networks, and running containers).
+- Run one `docker-dind` instance per Team or trust boundary, and enforce a `NetworkPolicy` limiting ingress on port `2375`/`2376` to matching Agent pods only.
+- Bind mounts (`docker run -v /workspace/...`) refer to the `docker-dind` pod's filesystem, not the Job's private worktree; use `docker build` (which sends the build context over the API) or `docker cp` instead.
 
 ## Related pages
 
-- [Sandbox and pod security](../operator-guide/sandbox-and-pod-security.md) — runtime classes, mounts, and sandbox visibility.
+- [Sandbox and pod security](../operator-guide/sandbox-and-pod-security.md) — what the sandbox blocks and why.
+- [Network](../operator-guide/network.md) — restrict traffic to `docker-dind` with `NetworkPolicy`.
 - [Agents](../operator-guide/agents.md) — custom images and pod configuration.

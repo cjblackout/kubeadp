@@ -3,7 +3,9 @@ title: Share links
 description: Share a read-only or interactive browser terminal link for a Session without Kubernetes credentials.
 ---
 
-A share link exposes a standalone browser terminal for an `AgentSession` at `/s/{token}`. Use it when you want a reviewer or teammate without Kubernetes access to watch a Session—or type into it if you allow interaction. If sharing is left disabled, only authenticated users with terminal permissions can open the Session.
+A share link exposes a standalone browser terminal for an `AgentSession` at `/s/{token}` (share links exist only on **Sessions**, not on **Agents** or **Jobs**). Use it when you want a reviewer or teammate without Kubernetes access to watch a Session—or type into it if you allow interaction. If sharing is left disabled, only authenticated users with terminal permissions can open the Session.
+
+To view a share link's status you need `get` on `agentsessions/share`; to create, change, or delete one you need `update` on `agentsessions/share`.
 
 Keep **Link Permission** set to **View** (`readOnly: true`, the default) unless recipients actively need to type commands into the terminal.
 
@@ -50,11 +52,9 @@ spec:
       - 203.0.113.0/24
 ```
 
-When enabled, the controller generates a 32-byte base64url token and stores it in a Secret named `<session-name>-share` with annotations `kubeadp.io/session-name` and `kubeadp.io/session-namespace`.
+When enabled, kubeadp generates a random token and stores it in a Secret named `<session-name>-share`.
 
 ## Settings
-
-This table lists every share-link option and the situation in which to change it.
 
 | Setting | Default | When to change it |
 | --- | --- | --- |

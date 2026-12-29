@@ -64,7 +64,7 @@ After applying a policy, verify `kubectl get a2apolicy <name> -o jsonpath='{.sta
 
 ## Actions and selectors
 
-The table below answers what each `actions` token permits (leaving `actions` empty matches all actions).
+Leaving `actions` empty matches all actions.
 
 | Action | Meaning |
 | --- | --- |
@@ -92,14 +92,12 @@ spec:
 
 ## Common messaging settings
 
-The table below answers when to change each messaging policy field.
-
 | Setting | Default | Situation to change it |
 | --- | --- | --- |
 | `A2APolicy.spec.rules[].effect` | Required (`Allow` or `Deny`) | Add an explicit `Deny` when an exception must override broader `Allow` rules. |
 | `A2APolicy.spec.rules[].actions` | Empty (all actions) | Restrict a rule to least privilege (for example only `send` and `reply`). |
-| `A2APolicy.spec.rules[].when` | Unset | Enforce hop limits, payload size caps, or attribute-based guards. |
-| `A2APolicy.spec.rules[].ttl` | Unset | Grant temporary debugging or incident access that expires automatically. |
+| `A2APolicy.spec.rules[].when` | Unset (matches regardless of request attributes) | Enforce hop limits, payload size caps, or attribute-based guards. |
+| `A2APolicy.spec.rules[].ttl` | Unset (never expires) | Grant temporary debugging or incident access that expires automatically. |
 | `KubeadpConfig.spec.a2a.audit.enabled` | `false` | Log policy decisions and message metadata for security audits. |
 
 ## Limits

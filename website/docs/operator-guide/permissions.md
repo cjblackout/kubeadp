@@ -12,8 +12,6 @@ Every REST route in the kubeadp server is authorized by a default-deny table eva
 
 Enable `rbac.examples.enabled: true` in Helm to install three starter `ClusterRole`s:
 
-The table below answers what each starter role allows a user or group to do.
-
 | ClusterRole | Allowed actions | Situation to assign it |
 | --- | --- | --- |
 | `<release>-viewer` | Read-only access to kubeadp resources, status, transcripts, and logs. | Auditors, observers, and developers who only follow runs. |
@@ -51,7 +49,15 @@ The command prints `yes` or `no`. For the exact resource, verb, and subresource 
 
 ## Admission policies
 
-The Helm chart installs four `ValidatingAdmissionPolicy` objects (`access-policy`, `project-scope`, `quota-override`, `run-creds-policy`) to enforce privilege boundaries for both `kubectl` and the console. To allow a Job or AgentSession to reach the Kubernetes API through its own ServiceAccount, see [Run access](./run-access.md).
+The Helm chart installs six `ValidatingAdmissionPolicy` objects to enforce privilege boundaries for both `kubectl` and the console. They prevent:
+
+- Minting projected A2A mesh tokens for pods or identities that do not belong to a kubeadp Agent.
+- Creating `spec.access` role bindings or inline rules that exceed the caller's own `bind`/`escalate` rights.
+- Writing a `Job` or `AgentSession` targeting a `Project` that is not permitted by policy.
+- Overriding a `Warn`-mode provider quota hold on a `Job` or creating a `CronJob` override without permission.
+- Referencing unauthorized Secrets in per-run `spec.credentials`.
+
+To allow a Job or AgentSession to reach the Kubernetes API through its own ServiceAccount, see [Run access](./run-access.md).
 
 ## Limits
 
