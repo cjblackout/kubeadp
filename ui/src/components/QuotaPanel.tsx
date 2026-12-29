@@ -544,6 +544,7 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
 
   const [retryAfter, setRetryAfter] = React.useState<number | null>(null);
   const [refreshError, setRefreshError] = React.useState<string | null>(null);
+  const [unreachable, setUnreachable] = React.useState(false);
   const autoRefreshedKeyRef = React.useRef<string | null>(null);
 
   const refreshMutation = useMutation({
@@ -553,9 +554,13 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
       setRefreshError(null);
     },
     onSuccess: (fresh) => {
+      setUnreachable(false);
       queryClient.setQueryData(key, fresh);
     },
     onError: (err: unknown) => {
+      const gone = (err as { code?: string })?.code === 'worker_unreachable';
+      setUnreachable(gone);
+      if (gone) return;
       const status = (err as { status?: number })?.status;
       if (status === 429) {
         const ra = (err as { retryAfter?: number })?.retryAfter;
@@ -575,6 +580,14 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
     refreshMutation.mutate();
   }, [agentKey]);
 
+  // The agent starts, stops or is gone: ask again until it answers.
+  const refreshing = refreshMutation.isPending;
+  React.useEffect(() => {
+    if (!unreachable || refreshing) return;
+    const timer = window.setTimeout(() => refreshMutation.mutate(), 5000);
+    return () => window.clearTimeout(timer);
+  }, [unreachable, refreshing]);
+
   React.useEffect(() => {
     if (retryAfter === null || retryAfter <= 0) return;
     const timer = window.setTimeout(() => {
@@ -585,6 +598,14 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
 
   return (
     <div>
+      {unreachable && (
+        <div
+          role="alert"
+          className="mx-4 mt-4 rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 px-3 py-2 text-xs text-red-700 dark:text-red-300"
+        >
+          The agent cannot be reached. Retrying automatically.
+        </div>
+      )}
       {refreshError && (
         <div
           role="alert"
@@ -593,15 +614,17 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
           {refreshError}
         </div>
       )}
-      <QuotaPanel
-        quota={quota ?? null}
-        loading={isLoading || (!quota && refreshMutation.isPending)}
-        error={error}
-        canRefresh
-        refreshing={refreshMutation.isPending}
-        retryAfter={retryAfter}
-        onRefresh={() => refreshMutation.mutate()}
-      />
+      {(quota || !unreachable) && (
+        <QuotaPanel
+          quota={quota ?? null}
+          loading={isLoading || (!quota && refreshMutation.isPending)}
+          error={error}
+          canRefresh
+          refreshing={refreshMutation.isPending}
+          retryAfter={retryAfter}
+          onRefresh={() => refreshMutation.mutate()}
+        />
+      )}
       {quota && !quota.snapshots?.length && !legacyLoading && !!legacyQuota?.buckets?.length && (
         <div className="px-4 pb-5">
           <h4 className="mb-2 text-xs font-semibold text-stone-500">Limits Reported by the Agent</h4>

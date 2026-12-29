@@ -493,25 +493,27 @@ function AgentDetailPage() {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              <CreateButton
-                items={[
-                  ...(agentHostsJobs(agent)
-                    ? [{ label: 'Job', to: `/jobs/create?agent=${agent.namespace}/${agent.name}` }]
-                    : []),
-                  ...(agentHostsSessions(agent)
-                    ? [
-                        {
-                          label: 'Session',
-                          onClick: () => {
-                            setActiveTab('sessions');
-                            setCreateSignal((n) => n + 1);
+              {!agent.serverStatus?.deleting && (
+                <CreateButton
+                  items={[
+                    ...(agentHostsJobs(agent)
+                      ? [{ label: 'Job', to: `/jobs/create?agent=${agent.namespace}/${agent.name}` }]
+                      : []),
+                    ...(agentHostsSessions(agent)
+                      ? [
+                          {
+                            label: 'Session',
+                            onClick: () => {
+                              setActiveTab('sessions');
+                              setCreateSignal((n) => n + 1);
+                            },
                           },
-                        },
-                      ]
-                    : []),
-                ]}
-              />
-              {agent.serverStatus && (
+                        ]
+                      : []),
+                  ]}
+                />
+              )}
+              {agent.serverStatus && !agent.serverStatus.deleting && (
                 <SuspendResumeButton
                   namespace={agent.namespace}
                   name={agent.name}
@@ -736,7 +738,7 @@ function AgentDetailPage() {
                   </div>
                   )}
                   {agent.serverStatus && (
-                    <div>
+                    <div className="col-span-2 sm:col-span-1">
                       <dt className="text-xs text-stone-400">URL</dt>
                       <dd className="mt-1 flex items-center gap-1.5">
                         <span className="text-sm text-stone-700 font-mono break-all">{agent.serverStatus.url}</span>

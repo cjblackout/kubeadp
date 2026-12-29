@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useHashTab } from '../hooks/useHashTab';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { OVERLAP } from '../components/CronJobForm';
 import api, { type Job } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import { DisplayName } from '../components/DisplayName';
@@ -351,7 +352,7 @@ function CronJobDetailPage() {
                 </div>
                 <div>
                   <dt className="text-xs text-stone-400">Concurrency Policy</dt>
-                  <dd className="mt-1 text-sm text-stone-800">{cronJob.concurrencyPolicy}</dd>
+                  <dd className="mt-1 text-sm text-stone-800">{OVERLAP[cronJob.concurrencyPolicy]?.label ?? cronJob.concurrencyPolicy}</dd>
                 </div>
                 {cronJob.startingDeadlineSeconds !== undefined && (
                   <div>

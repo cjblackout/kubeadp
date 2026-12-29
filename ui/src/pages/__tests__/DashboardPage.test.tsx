@@ -29,6 +29,20 @@ describe('DashboardPage', () => {
     expect(screen.getByText('Failed')).toBeInTheDocument();
   });
 
+  it('reports a failed request instead of an empty cluster', async () => {
+    const failed = () => HttpResponse.json({ error: 'internal error' }, { status: 500 });
+    server.use(http.get('/api/v1/jobs', failed), http.get('/api/v1/agents', failed));
+    renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
+
+    expect(await screen.findByText('Error Loading Jobs')).toBeInTheDocument();
+    expect(await screen.findByText('Error Loading Agents')).toBeInTheDocument();
+    expect(screen.queryByText('No Jobs')).not.toBeInTheDocument();
+    expect(screen.queryByText('No Agents')).not.toBeInTheDocument();
+    for (const label of ['Total', 'Running', 'Failed']) {
+      expect(screen.getByText(label).closest('div')!).toHaveTextContent('—');
+    }
+  });
+
   it('shows a teams summary when teams exist', async () => {
     // All-namespaces mode: teams are computed per namespace; the mock data has
     // a "dev-team" in the "test" namespace.

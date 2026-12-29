@@ -164,6 +164,19 @@ async function runSection(page, h, ctx) {
     }
   });
 
+  await h.step('ui_dashboard_reports_failed_requests', async () => {
+    const pattern = /\/api\/v1\/(jobs|agents)(\?.*)?$/;
+    await page.route(pattern, (route) => route.fulfill({ status: 500, json: { error: 'internal error' } }));
+    try {
+      await gotoAndWaitReady(page, `${ctx.baseUrl}/`);
+      await page.getByText('Error Loading Jobs', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+      await page.getByText('Error Loading Agents', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+      h.assert((await page.getByText('No Jobs', { exact: true }).count()) === 0, 'A failed request must not read as an empty list');
+    } finally {
+      await page.unroute(pattern);
+    }
+  });
+
   await h.step('ui_job_form_requires_project_and_model', async () => {
     const posts = [];
     page.on('request', (req) => {

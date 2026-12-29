@@ -5,6 +5,7 @@ import api from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import { DisplayName } from '../components/DisplayName';
+import { ErrorState } from '../components/ErrorState';
 import { DashboardSkeleton } from '../components/Skeleton';
 import TimeAgo from '../components/TimeAgo';
 import { formatCost, formatTokens } from '../components/SessionPanel';
@@ -16,7 +17,7 @@ function DashboardPage() {
   const { namespace, isAllNamespaces } = useNamespace();
 
   // Fetch more jobs for stats (up to 100 recent)
-  const { data: jobsData, isLoading: jobsLoading } = useQuery({
+  const { data: jobsData, isLoading: jobsLoading, error: jobsError, refetch: refetchJobs } = useQuery({
     queryKey: ['dashboard-jobs', namespace],
     queryFn: () => isAllNamespaces
       ? api.listAllJobs({ limit: 100 })
@@ -53,7 +54,7 @@ function DashboardPage() {
     },
   });
 
-  const { data: agentsData, isLoading: agentsLoading } = useQuery({
+  const { data: agentsData, isLoading: agentsLoading, error: agentsError, refetch: refetchAgents } = useQuery({
     queryKey: ['dashboard-agents', namespace],
     queryFn: () => isAllNamespaces
       ? api.listAllAgents({ limit: 100 })
@@ -61,10 +62,12 @@ function DashboardPage() {
     refetchInterval: (query) => {
       const agents = query.state.data?.agents;
       if (agents?.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)) return 5000;
-      return false;
+      return query.state.error ? 30000 : false;
     },
   });
 
+  const jobsFailed = Boolean(jobsError) && !jobsData;
+  const agentsFailed = Boolean(agentsError) && !agentsData;
   const jobs = jobsData?.jobs || [];
   const agents = agentsData?.agents || [];
 
@@ -205,7 +208,7 @@ function DashboardPage() {
           >
             <p className="text-xs font-medium opacity-70">{stat.label}</p>
             <p className={`text-2xl font-display font-bold mt-1 ${stat.accent}`}>
-              {isLoading ? '—' : stat.value}
+              {isLoading || (stat.label === 'Total' ? jobsFailed : !stateCounts) ? '—' : stat.value}
             </p>
           </div>
         ))}
@@ -247,7 +250,7 @@ function DashboardPage() {
       )}
 
       {/* Activity Overview */}
-      {!isLoading && (
+      {!isLoading && !jobsFailed && (
         <div className={`grid grid-cols-1 ${aggregateStats.totalCost > 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
           {/* Success Rate */}
           <div className="bg-white rounded-xl border-0 shadow-card p-4">
@@ -402,6 +405,10 @@ function DashboardPage() {
                 </div>
               ))}
             </div>
+          ) : jobsFailed ? (
+            <div className="p-5">
+              <ErrorState error={jobsError} title="Error Loading Jobs" onRetry={() => refetchJobs()} />
+            </div>
           ) : jobs.length === 0 ? (
             <div className="px-5 py-10 text-center">
               <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-stone-100 mb-3">
@@ -454,6 +461,10 @@ function DashboardPage() {
           </div>
           {agentsLoading ? (
             <div className="px-5 py-8 text-center text-stone-400 text-sm">Loading...</div>
+          ) : agentsFailed ? (
+            <div className="p-5">
+              <ErrorState error={agentsError} title="Error Loading Agents" onRetry={() => refetchAgents()} />
+            </div>
           ) : agents.length === 0 ? (
             <div className="px-5 py-10 text-center">
               <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-stone-100 mb-3">

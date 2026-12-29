@@ -31,7 +31,23 @@ const WORDS: Record<string, string> = {
 /** Parents that only hold the settings of their section. */
 const SILENT = new Set(['systemImage', 'proxy', 'openTelemetry', 'observability', 'agentDefaults', 'workerDefaults', 'jobDefaults', 'cleanup']);
 
+/** Labels of the settings form where the field name says something else. */
+const LABELS: Record<string, string> = {
+  'cleanup.ttlSecondsAfterFinished': 'Finished Job Retention',
+  'cleanup.maxRetainedJobs': 'Retained Finished Jobs',
+};
+
+/** Seconds in the largest unit that divides them. */
+function seconds(value: string): string {
+  const n = Number(value);
+  const [unit, size] = ([['days', 86400], ['hours', 3600], ['minutes', 60]] as const).find(([, s]) => n >= s && n % s === 0) ?? ['seconds', 1];
+  const count = n / size;
+  return `${count} ${count === 1 ? unit.slice(0, -1) : unit}`;
+}
+
 export function settingLabel(path: string[]): string {
+  const own = LABELS[path.join('.')];
+  if (own) return own;
   return path
     .filter((part, i) => i === path.length - 1 || !SILENT.has(part))
     .map((part) =>
@@ -87,7 +103,7 @@ export default function ConfigOverview({ spec }: { spec: Spec }) {
                 {settings.map(([path, value]) => (
                   <div key={path.join('.')} className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-0.5 px-4 py-2">
                     <dt className="text-xs text-stone-500">{settingLabel(path)}</dt>
-                    <dd className="sm:col-span-2 text-xs text-stone-700 font-mono break-all">{value}</dd>
+                    <dd className="sm:col-span-2 text-xs text-stone-700 font-mono break-all">{/Seconds/.test(path[path.length - 1]) ? seconds(value) : value}</dd>
                   </div>
                 ))}
               </dl>

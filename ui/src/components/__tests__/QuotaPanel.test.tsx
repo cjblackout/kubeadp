@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import { AgentQuotaPanel, QuotaPanel } from '../QuotaPanel';
-import api, { type Agent } from '../../api/client';
+import api, { ApiError, type Agent } from '../../api/client';
 
 const baseAgent: Agent = {
   name: 'test-agent',
@@ -71,6 +71,25 @@ describe('AgentQuotaPanel', () => {
     expect(refreshSpy).toHaveBeenCalledTimes(1);
     expect(getSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('asks again until an unreachable agent answers', async () => {
+    const gone = new ApiError(502, 'The agent cannot be reached.', 'worker_unreachable');
+    const quota = {
+      enforcement: 'Off' as const,
+      snapshots: [],
+      decision: { mode: 'Off' as const, allowed: true, would_deny: false, reasons: [], can_use_percent: 100, stale: false, refreshed: true },
+      status: { canUsePercent: 100 },
+    };
+    vi.spyOn(api, 'getAgentQuota').mockRejectedValue(gone);
+    const refreshSpy = vi.spyOn(api, 'refreshAgentQuota').mockRejectedValueOnce(gone).mockResolvedValue(quota);
+
+    renderWithProviders(<AgentQuotaPanel agent={baseAgent} />);
+    expect(await screen.findByText('The agent cannot be reached. Retrying automatically.')).toBeInTheDocument();
+    expect(screen.queryByText('Loading provider quota...')).not.toBeInTheDocument();
+    await waitFor(() => expect(refreshSpy).toHaveBeenCalledTimes(2), { timeout: 7000 });
+    await waitFor(() => expect(screen.queryByText(/cannot be reached/)).not.toBeInTheDocument());
+    expect(screen.getByText('Provider Quota')).toBeInTheDocument();
+  }, 10000);
 
   it('refreshes again when the Refresh button is clicked', async () => {
     vi.spyOn(api, 'getAgentQuota').mockResolvedValue({

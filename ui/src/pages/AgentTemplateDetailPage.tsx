@@ -179,7 +179,7 @@ function AgentTemplateDetailPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-stone-400">Role</dt>
+                  <dt className="text-xs text-stone-400">Hosted Workloads</dt>
                   <dd className="mt-1 text-sm text-stone-700">
                     {formatHosts(tmpl.hosts)}
                   </dd>

@@ -32,7 +32,7 @@ export interface CronJobFormProps {
   onCancel: () => void;
 }
 
-const OVERLAP: Record<string, { label: string; hint: string }> = {
+export const OVERLAP: Record<string, { label: string; hint: string }> = {
   Forbid: { label: 'Skip the new run', hint: 'The running job continues. The new run is skipped.' },
   Allow: { label: 'Allow concurrent runs', hint: 'Multiple jobs can run concurrently.' },
   Replace: { label: 'Replace the running job', hint: 'The running job is stopped and replaced by the new run.' },

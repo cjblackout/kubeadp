@@ -46,7 +46,7 @@ describe('ConfigPage', () => {
     renderWithProviders(<ConfigPage />, { initialEntries: ['/config'] });
 
     const row = async (label: string) => (await screen.findByText(label)).closest('div')!;
-    expect(await row('TTL Seconds After Finished')).toHaveTextContent('3600');
+    expect(await row('Finished Job Retention')).toHaveTextContent('1 hour');
     expect(await row('Enabled')).toHaveTextContent('On');
     expect(await row('Headers / Authorization')).toHaveTextContent('Set');
     expect(screen.queryByText('secret-token')).not.toBeInTheDocument();

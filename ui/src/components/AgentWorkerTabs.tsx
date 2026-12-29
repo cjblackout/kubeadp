@@ -173,13 +173,15 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     queryKey: ['agent-auth', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerAuthStatus(agent.namespace, agent.name),
     enabled: workerReady && tab === 'auth',
-    refetchInterval: (query) => (isPollingOAuthAuto && !query.state.data?.authenticated ? 3000 : false),
+    refetchInterval: (query) =>
+      isPollingOAuthAuto && !query.state.data?.authenticated ? 3000 : retryUnreachable(query),
   });
 
   const { data: authMethodsData, isLoading: loadingAuthMethods, error: authMethodsError, refetch: refetchAuthMethods } = useQuery({
     queryKey: ['agent-auth-methods', agent.namespace, agent.name],
     queryFn: () => api.getAgentWorkerAuthMethods(agent.namespace, agent.name),
     enabled: workerReady && tab === 'auth',
+    refetchInterval: retryUnreachable,
   });
 
   const authProviders = authMethodsData?.providers ?? [];
