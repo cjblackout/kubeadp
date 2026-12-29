@@ -371,3 +371,62 @@ func TestAuth_NotAllowedUserGets403(t *testing.T) {
 		t.Fatalf("status %d, want 403", w.Code)
 	}
 }
+
+func TestAuth_SessionCookieOnlyAcceptsConfiguredOIDCIssuer(t *testing.T) {
+	// Tracks TokenReview calls: the fake wraps PrependReactor, so set the counter
+	// in the reactor by wrapping.
+	fakeCS := fake.NewSimpleClientset()
+	counter := 0
+	fakeCS.PrependReactor("create", "tokenreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
+		review := action.(kubetesting.CreateAction).GetObject().(*authv1.TokenReview)
+		counter++
+		review.Status = authv1.TokenReviewStatus{Authenticated: true, User: authv1.UserInfo{Username: "system:admin"}}
+		return true, review, nil
+	})
+	h := Auth(fakeCS, AuthConfig{Enabled: true, OIDC: stubOIDC{issuerToken: "cookie-token"}})(successHandler)
+
+	// A session cookie carrying a token not issued by the configured OIDC issuer
+	// must be refused with 401 and must never reach TokenReview, even though the
+	// TokenReview would accept it.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: "kubeadp_session", Value: "kubernetes-sa-token"})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401 for cookie with non-OIDC token", w.Code)
+	}
+	if counter != 0 {
+		t.Fatalf("TokenReview was called %d times, want 0 (non-OIDC cookie token must never be sent)", counter)
+	}
+
+	// A cookie carrying the configured issuer's token still works.
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: "kubeadp_session", Value: "cookie-token"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200 for cookie with configured OIDC token", w.Code)
+	}
+}
+
+func TestAuth_CookieRequiresOIDCConfigured(t *testing.T) {
+	// No OIDC configured: a session cookie (which could only have been set by an
+	// OIDC login) must be refused, not sent to TokenReview.
+	fakeCS := fake.NewSimpleClientset()
+	counter := 0
+	fakeCS.PrependReactor("create", "tokenreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
+		counter++
+		return true, nil, nil
+	})
+	h := Auth(fakeCS, AuthConfig{Enabled: true})(successHandler)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: "kubeadp_session", Value: "some-token"})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401 when no OIDC is configured but a session cookie is present", w.Code)
+	}
+	if counter != 0 {
+		t.Fatalf("TokenReview was called %d times, want 0", counter)
+	}
+}

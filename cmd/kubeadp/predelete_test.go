@@ -27,7 +27,7 @@ func TestRunPreDeleteRemovesFinalizersOfAllKinds(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(predeleteScheme).WithObjects(job, sess, team).Build()
 
 	var out bytes.Buffer
-	if err := runPreDelete(context.Background(), c, &out); err != nil {
+	if err := runPreDelete(context.Background(), c, testInitLogger(&out, "pre-delete")); err != nil {
 		t.Fatalf("runPreDelete: %v", err)
 	}
 

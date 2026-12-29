@@ -32,7 +32,7 @@ export function resolveLogViewState(
   if (phase === 'Pending') {
     return {
       shouldConnect: false,
-      statusMessage: 'Waiting for the job pod to be scheduled',
+      statusMessage: 'Waiting for the job to start',
     };
   }
 
@@ -40,14 +40,14 @@ export function resolveLogViewState(
     const queued = job.conditions?.find((c) => c.type === 'Queued' && c.status === 'True');
     return {
       shouldConnect: false,
-      statusMessage: queued?.message || queued?.reason || 'Waiting for a free slot',
+      statusMessage: queued?.message || queued?.reason || 'Waiting for available capacity',
     };
   }
 
   if ((phase === 'Submitting' || phase === 'Running') && !job.jobId) {
     return {
       shouldConnect: false,
-      statusMessage: 'Submitting the job to the worker',
+      statusMessage: 'Submitting the job',
     };
   }
 

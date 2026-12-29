@@ -45,7 +45,7 @@ var (
 	// the correct :dev-tagged image is used in Kind.
 	kubeadpImage string
 
-	// opencodeImage is the executor image used by the real-OpenCode e2e tests.
+	// opencodeImage is the agent image used by the real-OpenCode e2e tests.
 	opencodeImage string
 )
 
@@ -186,7 +186,7 @@ var _ = BeforeSuite(func() {
 	}, timeout, interval).Should(BeTrue(), "Controller should be running")
 
 	// Setup OpenCode test configuration
-	// opencodeImage is the executor image used by the real-OpenCode e2e tests
+	// opencodeImage is the agent image used by the real-OpenCode e2e tests
 	// (it carries the deps opencode serve needs, and is pulled off the worker
 	// state root / PATH in the same way).
 	opencodeImage = os.Getenv("E2E_OPENCODE_IMAGE")
@@ -229,14 +229,6 @@ var _ = AfterSuite(func() {
 	if err := k8sClient.List(ctx, templates, client.InNamespace(testNS)); err == nil {
 		for _, t := range templates.Items {
 			_ = k8sClient.Delete(ctx, &t)
-		}
-	}
-
-	// Delete all Registries in test namespace
-	registries := &kubeadpv1alpha1.RegistryList{}
-	if err := k8sClient.List(ctx, registries, client.InNamespace(testNS)); err == nil {
-		for _, r := range registries.Items {
-			_ = k8sClient.Delete(ctx, &r)
 		}
 	}
 

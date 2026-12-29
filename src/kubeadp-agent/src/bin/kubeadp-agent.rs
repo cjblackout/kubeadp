@@ -1,9 +1,11 @@
-//! kubeadp-agent: role dispatcher and subcommand router.
+//! kubeadp-agent: the daemon of an agent and its helper commands.
 //!
-//! Selects the long-lived role from the `KUBEADP_ROLE` environment variable
-//! or a subcommand (`orchestrator` / `worker`):
-//! - `orchestrator` -> the agent orchestrator process supervisor
-//! - `worker`       -> the agent-run API daemon (remote job execution)
+//! `run` starts the daemon. `KUBEADP_HOSTS` (`jobs`, `sessions` or both, the
+//! default) says what the agent hosts, see [`kubeadp_agent::daemon`].
+//!
+//! `worker` and `orchestrator` (also through `KUBEADP_ROLE`) start one part
+//! alone: the job API, or the session supervisor without the background work
+//! for jobs.
 //!
 //! The `mcp-a2a` subcommand (first argument) runs the A2A **sending** side as
 //! a stdio MCP server (feature `a2a`) and does not require `KUBEADP_ROLE`.
@@ -15,6 +17,11 @@
 //! queued messages injected and prints the hook JSON that puts them into the
 //! model's context (the opencode `transform` event prints the joined framed
 //! text instead).
+//!
+//! The `a2a-wait` subcommand (first argument, feature `a2a`) is the async-wake
+//! waiter of a Claude Code session in a terminal: it long-polls the run's
+//! durable A2A inbox and, on a message, prints the joined framed text to
+//! stderr and exits 2 (the `asyncRewake` wake event).
 //!
 //! The `repo-sync` subcommand (first argument) runs the internal git-sync
 //! replacement ([`kubeadp_agent::core::reposync`]) for all configured
@@ -29,7 +36,8 @@
 //! clear message. Each role runs exactly the code that the corresponding old
 //! crate's `main()` ran, honouring the same env vars and CLI.
 
-use kubeadp_agent::config_file::{apply_to_env, config_file_map};
+use kubeadp_agent::config_file::{apply_to_env_for_role, config_file_map};
+use kubeadp_agent::daemon::Hosts;
 use std::process::exit;
 
 /// Minimum number of tokio worker threads for the worker role's runtime.
@@ -46,23 +54,55 @@ use std::process::exit;
 const WORKER_MIN_WORKER_THREADS: usize = 4;
 
 /// Applies the TOML configuration file for the given role: `[common]` plus
-/// the role's own section. The environment always wins; an absent file is
+/// the role's own section (and for `orchestrator`, only `hindsight_*` keys
+/// from `[worker]`). The environment always wins; an absent file is
 /// environment-only configuration. Any configuration error is fatal.
 fn apply_config_for(role: &str) {
-    let sections: &[&str] = match role {
-        "orchestrator" => &["common", "orchestrator", "quota"],
-        "worker" => &["common", "worker", "quota"],
-        _ => &["common"],
-    };
-    if let Err(e) = config_file_map().map(|map| apply_to_env(&map, sections)) {
-        eprintln!("kubeadp-agent: configuration error: {e}");
+    if let Err(e) = config_file_map().map(|map| apply_to_env_for_role(&map, role)) {
+        kubeadp_agent::logging::init("config");
+        tracing::error!(
+            component = "config",
+            error = %e,
+            action = "gave-up",
+            "configuration error"
+        );
         exit(1);
     }
 }
 
-fn run_orchestrator(args: &[String]) -> ! {
-    apply_config_for("orchestrator");
-    kubeadp_agent::orchestrate::entry::run_with_args(args);
+/// `kubeadp-agent run`: the daemon of an agent; `KUBEADP_HOSTS` says what it
+/// hosts.
+fn run_agent(args: &[String]) -> ! {
+    match Hosts::from_env() {
+        Ok(Hosts {
+            sessions: false, ..
+        }) => {
+            if let Some(arg) = args.first() {
+                eprintln!("kubeadp-agent run: unexpected argument '{arg}' (no sessions hosted)");
+                exit(2);
+            }
+            run_worker()
+        }
+        Ok(hosts) => run_orchestrator(args, hosts),
+        Err(e) => {
+            eprintln!("kubeadp-agent: {e}");
+            exit(2);
+        }
+    }
+}
+
+fn run_orchestrator(args: &[String], hosts: Hosts) -> ! {
+    apply_config_for(if hosts.jobs { "agent" } else { "orchestrator" });
+    let is_cli_subcommand = matches!(
+        args.first().map(String::as_str),
+        Some("print-config" | "status" | "--help" | "-h")
+    );
+    if is_cli_subcommand {
+        kubeadp_agent::logging::init_plain();
+    } else {
+        kubeadp_agent::logging::init("orchestrator");
+    }
+    kubeadp_agent::orchestrate::entry::run_with_args(args, hosts);
     exit(0);
 }
 
@@ -89,9 +129,15 @@ fn build_worker_runtime() -> tokio::runtime::Runtime {
 
 fn run_worker() -> ! {
     apply_config_for("worker");
+    kubeadp_agent::logging::init("worker");
     let rt = build_worker_runtime();
     if let Err(e) = rt.block_on(kubeadp_agent::worker::entry::run()) {
-        eprintln!("kubeadp-agent (worker): {e:#}");
+        tracing::error!(
+            component = "worker",
+            error = %kubeadp_agent::logging::error_value(&format!("{e:#}")),
+            action = "gave-up",
+            "worker exited with error"
+        );
         exit(1);
     }
     exit(0);
@@ -102,9 +148,17 @@ fn main() {
     // entries that need no KUBEADP_ROLE.
     let first_arg = std::env::args().nth(1);
     match first_arg.as_deref() {
+        Some("--version") | Some("-V") | Some("version") => {
+            println!("kubeadp-agent {}", kubeadp_agent::build_version());
+            return;
+        }
+        Some("run") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            run_agent(&args);
+        }
         Some("orchestrator") => {
             let args: Vec<String> = std::env::args().skip(2).collect();
-            run_orchestrator(&args);
+            run_orchestrator(&args, Hosts::SESSIONS);
         }
         Some("worker") => {
             run_worker();
@@ -139,20 +193,33 @@ fn main() {
             let code = kubeadp_agent::core::a2a::inject::run_a2a_hook(&args);
             exit(code);
         }
-        Some("repo-sync") => match run_repo_sync() {
-            Ok(code) => exit(code),
-            Err(e) => {
-                eprintln!("kubeadp-agent (repo-sync): {e:#}");
-                exit(1);
+        #[cfg(feature = "a2a")]
+        Some("a2a-wait") => {
+            let code = kubeadp_agent::core::a2a::inject::run_a2a_wait();
+            exit(code);
+        }
+        Some("repo-sync") => {
+            kubeadp_agent::logging::init("repo-sync");
+            match run_repo_sync() {
+                Ok(code) => exit(code),
+                Err(e) => {
+                    tracing::error!(
+                        component = "repo-sync",
+                        error = %kubeadp_agent::logging::error_value(&format!("{e:#}")),
+                        action = "gave-up",
+                        "repo-sync exited with error"
+                    );
+                    exit(1);
+                }
             }
-        },
+        }
         _ => {}
     }
 
     match std::env::var("KUBEADP_ROLE").as_deref() {
         Ok("orchestrator") => {
             let args: Vec<String> = std::env::args().skip(1).collect();
-            run_orchestrator(&args);
+            run_orchestrator(&args, Hosts::SESSIONS);
         }
         Ok("worker") => {
             run_worker();

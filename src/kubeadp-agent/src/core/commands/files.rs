@@ -11,7 +11,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{json, Value};
 
@@ -40,23 +40,38 @@ fn rfc3339(ts: SystemTime) -> String {
     dt.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
+/// A request that asks for something `files` and `cat` do not serve: the
+/// caller's mistake, answered with HTTP 400 and `code`.
+fn refuse(code: &'static str, message: String) -> anyhow::Error {
+    crate::core::error::AgentRunError::invalid(code, message).into()
+}
+
 /// Rejects unsafe paths lexically, before any filesystem access: absolute
 /// paths, `..` components and `.git` components.
 fn reject_unsafe_path(path: &str) -> Result<()> {
     let p = Path::new(path);
     if p.is_absolute() {
-        bail!(
-            "path must be relative to the worktree, got absolute path '{}'",
-            path
-        );
+        return Err(refuse(
+            "path_escape",
+            format!(
+                "path must be relative to the worktree, got absolute path '{}'",
+                path
+            ),
+        ));
     }
     for comp in p.components() {
         match comp {
             Component::ParentDir => {
-                bail!("path must not contain '..' components, got '{}'", path)
+                return Err(refuse(
+                    "path_escape",
+                    format!("path must not contain '..' components, got '{}'", path),
+                ))
             }
             Component::Normal(c) if c.to_str() == Some(".git") => {
-                bail!("path must not include a '.git' component, got '{}'", path)
+                return Err(refuse(
+                    "invalid_path",
+                    format!("path must not include a '.git' component, got '{}'", path),
+                ))
             }
             _ => {}
         }
@@ -134,7 +149,7 @@ fn bail_missing_worktree(job_id: &str, worktree: &Path) -> Result<()> {
     Err(crate::core::error::AgentRunError::invalid(
         "worktree_not_found",
         format!(
-            "Worktree directory for job '{}' does not exist at {} (it may have been deleted outside agent-run or cleaned)",
+            "Worktree directory for job '{}' does not exist at {} (it may have been deleted outside kubeadp-agent or cleaned)",
             job_id,
             worktree.display()
         ),
@@ -253,11 +268,16 @@ pub fn files(config: &Config, args: &FilesArgs) -> Result<CommandOutput> {
     // A git-sync repo re-init can orphan the worktree: re-attach it so
     // follow-up git operations (diff/commit) work; no-op when healthy.
     crate::core::repos::auto_repair_worktree(config, &meta);
-    let path_str = match args.path.as_deref().map(str::trim) {
+    files_in(worktree, args.path.as_deref(), args.depth)
+}
+
+/// [`files`] for the folder of any run.
+pub fn files_in(worktree: &Path, path: Option<&str>, depth: Option<u32>) -> Result<CommandOutput> {
+    let path_str = match path.map(str::trim) {
         Some(p) if !p.is_empty() => p.to_string(),
         _ => ".".to_string(),
     };
-    let depth = args.depth.unwrap_or(1).clamp(1, MAX_LIST_DEPTH);
+    let depth = depth.unwrap_or(1).clamp(1, MAX_LIST_DEPTH);
 
     let rt = resolve_target(worktree, &path_str)?;
     if rt.is_link {
@@ -266,15 +286,24 @@ pub fn files(config: &Config, args: &FilesArgs) -> Result<CommandOutput> {
         // it points into the worktree's `.git` directory, which must not be
         // revealed at all.
         if rt.dotgit {
-            bail!("`.git` is not accessible: '{}'", path_str);
+            return Err(refuse(
+                "invalid_path",
+                format!("`.git` is not accessible: '{}'", path_str),
+            ));
         }
         return single_entry(&path_str, &path_str, 'l', &rt.link_meta);
     }
     if rt.dotgit {
-        bail!("`.git` is not accessible: '{}'", path_str);
+        return Err(refuse(
+            "invalid_path",
+            format!("`.git` is not accessible: '{}'", path_str),
+        ));
     }
     if rt.escaped {
-        bail!("path escapes the worktree: '{}'", path_str);
+        return Err(refuse(
+            "path_escape",
+            format!("path escapes the worktree: '{}'", path_str),
+        ));
     }
     let canon = rt.canon.expect("non-escaped target must be resolved");
     let fmeta = fs::metadata(&canon)?;
@@ -384,29 +413,50 @@ pub fn cat(config: &Config, args: &CatArgs) -> Result<CommandOutput> {
     // A git-sync repo re-init can orphan the worktree: re-attach it so
     // follow-up git operations (diff/commit) work; no-op when healthy.
     crate::core::repos::auto_repair_worktree(config, &meta);
-    let path_str = args.path.trim();
+    cat_in(worktree, &args.path, args.lines.as_deref(), args.max_bytes)
+}
+
+/// [`cat`] for the folder of any run.
+pub fn cat_in(
+    worktree: &Path,
+    path: &str,
+    lines: Option<&str>,
+    max_bytes: Option<u64>,
+) -> Result<CommandOutput> {
+    let path_str = path.trim();
     if path_str.is_empty() {
-        bail!("path is empty");
+        return Err(refuse("invalid_path", "path is empty".to_string()));
     }
 
     let rt = resolve_target(worktree, path_str)?;
     if rt.dotgit {
-        bail!("`.git` is not accessible: '{}'", path_str);
+        return Err(refuse(
+            "invalid_path",
+            format!("`.git` is not accessible: '{}'", path_str),
+        ));
     }
     if rt.escaped {
-        bail!("path escapes the worktree: '{}'", path_str);
+        return Err(refuse(
+            "path_escape",
+            format!("path escapes the worktree: '{}'", path_str),
+        ));
     }
     let canon = rt.canon.expect("non-escaped target must be resolved");
     let fmeta = fs::metadata(&canon)?;
     if fmeta.is_dir() {
-        bail!("'{}' is a directory; use `files` to list it", path_str);
+        return Err(refuse(
+            "invalid_path",
+            format!("'{}' is a directory; use `files` to list it", path_str),
+        ));
     }
     if !fmeta.file_type().is_file() {
-        bail!("'{}' is not a regular file and cannot be read", path_str);
+        return Err(refuse(
+            "invalid_path",
+            format!("'{}' is not a regular file and cannot be read", path_str),
+        ));
     }
     let size = fmeta.len();
-    let max_bytes = args
-        .max_bytes
+    let max_bytes = max_bytes
         .unwrap_or(DEFAULT_MAX_BYTES)
         .min(HARD_CAP_MAX_BYTES);
 
@@ -444,8 +494,9 @@ pub fn cat(config: &Config, args: &CatArgs) -> Result<CommandOutput> {
     let file_truncated = size > take;
     let text = String::from_utf8_lossy(&buf).into_owned();
 
-    let content = if let Some(spec) = args.lines.as_deref() {
-        let (start, end) = parse_lines_spec(spec)?;
+    let content = if let Some(spec) = lines {
+        let (start, end) =
+            parse_lines_spec(spec).map_err(|e| refuse("invalid_lines", e.to_string()))?;
         apply_lines(&text, start, end)
     } else {
         text
@@ -519,7 +570,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: worktree.clone(),
-            branch: "agent-run/x".to_string(),
+            branch: "job/x".to_string(),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,
@@ -539,11 +590,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         let config = Config {
             state_root: temp.path().join("state"),
@@ -683,6 +736,13 @@ mod tests {
             err.to_string().contains("path escapes the worktree"),
             "got: {err}"
         );
+        for path in ["../../etc/passwd", "/etc/passwd"] {
+            let err = cat(&fix.config, &cat_args(&fix.job_id, path)).unwrap_err();
+            let typed = err
+                .downcast_ref::<crate::core::error::AgentRunError>()
+                .expect("a refused path is a typed error");
+            assert_eq!((typed.kind.status_code(), typed.code), (400, "path_escape"));
+        }
     }
 
     #[test]

@@ -33,7 +33,6 @@ Spec fields the suite reads from the CR (independent of the API):
 | `status.jobId` | non-empty, echoed by the API as `jobId` |
 | `status.worker.status` | `done` |
 | `status.worker.engine` / `.model` | values listed in the fixture manifest |
-| `status.podName` | the agent worker pod name |
 | `status.duration` | non-empty, shown by the dashboard |
 | `status.result` (or `status.worker.result`) | the scripted result text, verbatim |
 

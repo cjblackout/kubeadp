@@ -52,6 +52,9 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     } else {
         (extract_final_response(&log), final_error_text(&log), None)
     };
+    let error_text = crate::core::job::not_started_reason(&log)
+        .map(str::to_string)
+        .or(error_text);
 
     // The `data` payload is exactly the object the client pretty-prints for
     // `--json` (the server always runs result in human mode; the remote
@@ -59,7 +62,7 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     let mut data = json!({
         "job_id": meta.job_id,
         "status": status.as_str(),
-        "live": crate::core::job::compute_live_info_with_home(&meta, status, &config.state_root, Some(&config.sandbox_home)),
+        "live": crate::core::job::compute_live_info(&meta, status, &config.state_root),
         "response": response,
         "error": error_text,
     });
@@ -357,11 +360,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
         // The log carries a complete structured terminal line, so the job is

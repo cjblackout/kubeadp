@@ -44,14 +44,14 @@ class JobDetailPage {
       const rowText = (await h2.locator('xpath=..').innerText().catch(() => '')) || '';
       fail(`detail header: phase badge shows ${JSON.stringify(badgeText)}, expected ${JSON.stringify(phase)}; row="${rowText.slice(0, 200)}"`);
     }
-    // namespace shown in the mono <p> under the name (exact match)
-    const nsP = p.locator('p.font-mono').filter({ hasText: this.ns });
+    // namespace is the labelled chip under the name (exact match)
+    const nsP = p.locator('[data-testid="fact-namespace"] > span:last-child, p.font-mono').filter({ hasText: this.ns });
     const exact = await nsP
       .filter({ has: p.locator(':scope') })
       .evaluateAll((els) => els.map((e) => e.textContent.trim()))
       .catch(() => []);
     if (!exact.includes(this.ns)) {
-      fail(`detail header: namespace ${this.ns} not shown; mono <p> texts=${JSON.stringify(exact)}`);
+      fail(`detail header: namespace ${this.ns} not shown; texts=${JSON.stringify(exact)}`);
     }
   }
 
@@ -185,7 +185,7 @@ class JobDetailPage {
   async diffStatOnly() {
     await this.switchTab('Diff');
     await this.page.locator('h4', { hasText: 'Worktree Changes (Diff)' }).first().waitFor({ state: 'visible', timeout: 15000 });
-    const label = this.page.locator('label', { hasText: 'Stat summary only' }).first();
+    const label = this.page.locator('label', { hasText: 'Summary only' }).first();
     const checkbox = label.locator('input[type=checkbox]');
     if (!(await checkbox.isChecked())) {
       await label.click({ timeout: 15000 });
@@ -201,7 +201,7 @@ class JobDetailPage {
   async fileEntries() {
     await this.switchTab('Files');
     const p = this.page;
-    await p.locator('h4', { hasText: 'Worktree Files' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    await p.locator('h4', { hasText: 'Files' }).first().waitFor({ state: 'visible', timeout: 15000 });
     await this.r.waitFor(async () => {
       if (await p.locator('ul li button[title]').count()) return true;
       if (await p.locator('text=/^No files found/').count()) return true;
@@ -248,7 +248,7 @@ class JobDetailPage {
 
   // ---------- todo tab ----------
   async todos() {
-    await this.switchTab('Todo');
+    await this.switchTab('To-Do List');
     const p = this.page;
     await p.locator('h4', { hasText: 'Agent Job Checklist' }).first().waitFor({ state: 'visible', timeout: 15000 });
     await this.r.waitFor(async () => {

@@ -5,7 +5,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,10 +14,14 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -136,84 +140,67 @@ func TestReconcileJobActions_AllTypesAndIdempotence(t *testing.T) {
 	}
 }
 
-func TestBuildJobSubmitCommand_AllFieldsPassed(t *testing.T) {
-	sandbox := true
-	plan := true
-	hsEnabled := true
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "t1", Namespace: "default"},
-		Spec: kubeadpv1alpha1.JobSpec{
-			Project:      "my-proj",
-			GitRef:       "feature/x",
-			Model:        "anthropic/claude-3-7",
-			Effort:       "high",
-			Sandbox:      &sandbox,
-			AddDirs:      []string{"/extra1", "/extra2"},
-			Plan:         &plan,
-			PrintTimeout: &metav1.Duration{Duration: 30 * time.Second},
-			Proxy:        "http://proxy:8080",
-			FromWorktree: "/wt/abc",
-			FromPatch:    &kubeadpv1alpha1.FromPatchSource{Text: "diff --git a/x b/x"},
-			MaxRuntime:   &metav1.Duration{Duration: 45 * time.Minute},
-			Hindsight: &kubeadpv1alpha1.JobHindsight{
-				Enabled: &hsEnabled,
-				Bank:    "bank-1",
-				Query:   "find context",
-			},
-		},
-	}
-
-	cmd := buildJobSubmitCommand(job, agentConfig{workspaceDir: "/workspace"}, "http://worker:4096", "my-proj")
-	joined := strings.Join(cmd, " ")
-
-	expectedFlags := []string{
-		"--project my-proj",
-		"--git-ref feature/x",
-		"--model anthropic/claude-3-7",
-		"--effort high",
-		"--sandbox=true",
-		"--add-dir /extra1",
-		"--add-dir /extra2",
-		"--plan=true",
-		"--print-timeout 30s",
-		"--proxy http://proxy:8080",
-		"--from-worktree /wt/abc",
-		"--from-patch-content diff --git a/x b/x",
-		"--timeout 2700s",
-		"--hindsight=on",
-		"--hindsight-bank bank-1",
-		"--hindsight-query find context",
-	}
-	for _, f := range expectedFlags {
-		if !strings.Contains(joined, f) {
-			t.Errorf("expected command %q to contain %q", joined, f)
-		}
-	}
-}
-
-func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
+// A pending action on a Job whose referenced Agent no longer exists must be refused with
+// reason AgentNotFound and an error recorded, instead of hanging forever.
+func TestReconcileJobActions_RefusesWhenAgentMissing(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
 	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if strings.HasSuffix(r.URL.Path, "/fork") {
-			_, _ = w.Write([]byte(`{"run_id":"child-fork-12345"}`))
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer srv.Close()
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-job",
+			Namespace: "default",
+		},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "gone"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
+				{ID: "act-1", Type: "kill", Prompt: "stop", By: "alice"},
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			JobID: "job-123",
+		},
+	}
 
-	agent := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(job).
+		WithStatusSubresource(job).
+		Build()
+
+	reconciler := &JobReconciler{Client: cl, Scheme: scheme}
+
+	changed, err := reconciler.reconcileJobActions(context.Background(), job)
+	if err != nil {
+		t.Fatalf("reconcileJobActions failed: %v", err)
 	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-default-test-agent", Namespace: "default"},
-		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
+	if !changed {
+		t.Fatalf("expected changed=true")
 	}
+	if len(job.Status.Actions) != 1 {
+		t.Fatalf("expected 1 recorded action, got %d", len(job.Status.Actions))
+	}
+	a := job.Status.Actions[0]
+	if a.ID != "act-1" || a.Type != "kill" {
+		t.Fatalf("unexpected recorded action: %+v", a)
+	}
+	if a.Error == "" {
+		t.Fatalf("expected an error on the refused action, got %+v", a)
+	}
+	c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Reason != kubeadpv1alpha1.ReasonAgentNotFound {
+		t.Fatalf("ready condition = %+v, want ReasonAgentNotFound", c)
+	}
+}
+
+func TestForkActionCreatesChildJob(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
 	job := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "parent-job", Namespace: "default"},
 		Spec: kubeadpv1alpha1.JobSpec{
@@ -221,6 +208,10 @@ func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
 			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
 				{ID: "fork-1", Type: "fork"},
 			},
+			Description: ptr.To("add tests"),
+			DisplayName: "Tests",
+			Effort:      "high",
+			GitRef:      "main",
 		},
 		Status: kubeadpv1alpha1.JobExecutionStatus{
 			Phase: kubeadpv1alpha1.JobPhaseRunning,
@@ -230,7 +221,7 @@ func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
 
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(agent, secret, job).
+		WithObjects(agent, job).
 		WithStatusSubresource(job).
 		Build()
 
@@ -243,80 +234,8 @@ func TestForkOfEngineSessionCreatesNoJob(t *testing.T) {
 		t.Fatalf("expected changed=true")
 	}
 
-	// The worker's fork returned a run id without a job record: no child Job, and the result says why.
-	childList := &kubeadpv1alpha1.JobList{}
-	if err := cl.List(context.Background(), childList); err != nil {
-		t.Fatalf("List jobs failed: %v", err)
-	}
-	for _, j := range childList.Items {
-		if j.Labels[kubeadpv1alpha1.LabelForkedFrom] != "" {
-			t.Fatalf("a Job was created for a fork that is no worker job: %s", j.Name)
-		}
-	}
-	if got := job.Status.Actions[len(job.Status.Actions)-1].Result; !strings.Contains(got, "child-fork-12345") || !strings.Contains(got, "no Job created") {
-		t.Fatalf("fork result = %q", got)
-	}
-}
-
-// A fork that produces a real worker job record (readable via GET /jobs/<id>)
-// must create the bound child Job CR, labelled kubeadp.io/forked-from with the
-// fork's job id attached.
-func TestForkOfWorkerJobCreatesChildJob(t *testing.T) {
-	const forkID = "childfork12345"
-	scheme := runtime.NewScheme()
-	_ = corev1.AddToScheme(scheme)
-	_ = kubeadpv1alpha1.AddToScheme(scheme)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/fork"):
-			_, _ = w.Write([]byte(fmt.Sprintf(`{"data":{"job_id":"parent-w-job","run_id":"%s","forked_from":"parent-w-job"}}`, forkID)))
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/jobs/"+forkID):
-			_, _ = w.Write([]byte(fmt.Sprintf(`{"job":{"job_id":"%s","status":"done"}}`, forkID)))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	agent := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
-		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
-	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-default-test-agent", Namespace: "default"},
-		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
-	}
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "parent-job", Namespace: "default"},
-		Spec: kubeadpv1alpha1.JobSpec{
-			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
-			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
-				{ID: "fork-1", Type: "fork"},
-			},
-		},
-		Status: kubeadpv1alpha1.JobExecutionStatus{
-			Phase: kubeadpv1alpha1.JobPhaseRunning,
-			JobID: "parent-w-job",
-		},
-	}
-
-	cl := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithObjects(agent, secret, job).
-		WithStatusSubresource(job).
-		Build()
-
-	reconciler := &JobReconciler{Client: cl, Scheme: scheme}
-	changed, err := reconciler.reconcileJobActions(context.Background(), job)
-	if err != nil {
-		t.Fatalf("reconcileJobActions failed: %v", err)
-	}
-	if !changed {
-		t.Fatalf("expected changed=true")
-	}
-
+	// A fork always creates the child Job object FIRST; its own reconcile later
+	// submits it to the worker with the object UID as the idempotency key.
 	var child *kubeadpv1alpha1.Job
 	childList := &kubeadpv1alpha1.JobList{}
 	if err := cl.List(context.Background(), childList); err != nil {
@@ -333,11 +252,56 @@ func TestForkOfWorkerJobCreatesChildJob(t *testing.T) {
 	if child.Labels[kubeadpv1alpha1.LabelForkedFrom] != "parent-job" {
 		t.Fatalf("child Job missing forked-from label: %v", child.Labels)
 	}
-	if child.Spec.Attach == nil || child.Spec.Attach.JobID != forkID {
-		t.Fatalf("child Job must attach the forked worker job %s, got %+v", forkID, child.Spec.Attach)
+	if child.Spec.FromWorktree != "parent-w-job" {
+		t.Fatalf("child Job must fork from the parent's worker job %q, got %q", "parent-w-job", child.Spec.FromWorktree)
 	}
-	if got := job.Status.Actions[len(job.Status.Actions)-1].Result; !strings.Contains(got, "forked: "+forkID) || strings.Contains(got, "no Job created") {
+	if child.Spec.Description == nil || *child.Spec.Description != "add tests" {
+		t.Fatalf("a fork without a prompt must repeat the prompt of its parent, got %v", child.Spec.Description)
+	}
+	if child.Spec.Effort != "high" || child.Spec.DisplayName != "Tests (Fork)" {
+		t.Fatalf("a fork must keep the settings of its parent: %+v", child.Spec)
+	}
+	if child.Spec.GitRef != "" || len(child.Spec.ActionRequests) != 0 {
+		t.Fatalf("a fork starts from the worktree and repeats no action: %+v", child.Spec)
+	}
+	if got := job.Status.Actions[len(job.Status.Actions)-1].Result; !strings.Contains(got, "forked: ") {
 		t.Fatalf("fork result = %q", got)
+	}
+}
+
+// A finished Job is where people fork and review: neither needs the worker.
+func TestForkAndReviewOfAFinishedJob(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	for _, action := range []string{"fork", "review"} {
+		t.Run(action, func(t *testing.T) {
+			agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
+			job := &kubeadpv1alpha1.Job{
+				ObjectMeta: metav1.ObjectMeta{Name: "parent-job", Namespace: "default"},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:       &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+					Description:    ptr.To("add tests"),
+					ActionRequests: []kubeadpv1alpha1.JobActionRequest{{ID: "a-1", Type: action}},
+				},
+				Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted, JobID: "parent-w-job"},
+			}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, job).WithStatusSubresource(job).Build()
+			reconciler := &JobReconciler{Client: cl, Scheme: scheme}
+			if _, err := reconciler.reconcileJobActions(context.Background(), job); err != nil {
+				t.Fatalf("reconcileJobActions failed: %v", err)
+			}
+			if len(job.Status.Actions) != 1 || job.Status.Actions[0].Error != "" {
+				t.Fatalf("actions = %+v, want one without an error", job.Status.Actions)
+			}
+			jobs := &kubeadpv1alpha1.JobList{}
+			if err := cl.List(context.Background(), jobs); err != nil {
+				t.Fatal(err)
+			}
+			if len(jobs.Items) != 2 {
+				t.Fatalf("jobs = %d, want the parent and its child", len(jobs.Items))
+			}
+		})
 	}
 }
 
@@ -358,7 +322,7 @@ func TestActionErrorHasEmptyResult(t *testing.T) {
 		Status:     kubeadpv1alpha1.AgentStatus{URL: srv.URL},
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-default-test-agent", Namespace: "default"},
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent-kubeadp", Namespace: "default"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token")},
 	}
 	job := &kubeadpv1alpha1.Job{
@@ -412,9 +376,9 @@ func TestExecuteWorkerActionEmitsNewFields(t *testing.T) {
 	}{
 		{
 			name:         "retry hindsight",
-			req:          kubeadpv1alpha1.JobActionRequest{Type: "retry", Prompt: "p", Hindsight: "on", HindsightQuery: "q"},
+			req:          kubeadpv1alpha1.JobActionRequest{Type: "retry", Prompt: "p", Model: "m", Hindsight: "on", HindsightQuery: "q", HindsightTurnSync: ptr.To(true)},
 			wantMethod:   http.MethodPost,
-			bodyContains: []string{`"hindsight":"on"`, `"hindsight_query":"q"`, `"prompt":"p"`},
+			bodyContains: []string{`"hindsight":"on"`, `"hindsight_query":"q"`, `"hindsight_turn_sync":true`, `"model":"m"`, `"prompt":"p"`},
 		},
 		{
 			name:         "clean force purge",
@@ -445,7 +409,7 @@ func TestExecuteWorkerActionEmitsNewFields(t *testing.T) {
 			if err != nil {
 				t.Fatalf("kubeadp.New failed: %v", err)
 			}
-			_, err = executeWorkerAction(context.Background(), client, "job-1", tc.req)
+			_, err = executeWorkerAction(context.Background(), client, "job-1", tc.req, nil)
 			if err != nil {
 				t.Fatalf("executeWorkerAction failed: %v", err)
 			}
@@ -642,5 +606,258 @@ func TestFinishedActionWithGoneWorkerKeepsStatus(t *testing.T) {
 	}
 	if recorded.Result != "committed" {
 		t.Errorf("commit result = %q, want committed", recorded.Result)
+	}
+}
+
+// TestResetForRetryClearsStaleFields ensures a retry resets every field of the previous run,
+// including the ones that were previously left stale: ElapsedSeconds, Live and Reason.
+func TestResetForRetryClearsStaleFields(t *testing.T) {
+	oldFinished := metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	oldStarted := metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:          kubeadpv1alpha1.JobPhaseFailed,
+			CompletionTime: &oldFinished,
+			StartTime:      &oldStarted,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status:         "failed",
+				Result:         "old result",
+				ElapsedSeconds: 371,
+				FinishedAt:     &oldFinished,
+				StartedAt:      &oldStarted,
+				Live:           &kubeadpv1alpha1.WorkerJobLiveness{PIDAlive: toBoolPtr(true)},
+				Reason:         "old run interrupted",
+			},
+			Conditions: []metav1.Condition{
+				{Type: kubeadpv1alpha1.ConditionTypeSucceeded, Status: metav1.ConditionFalse, Reason: kubeadpv1alpha1.ReasonJobFailed},
+			},
+		},
+	}
+
+	resetForRetry(job)
+
+	w := job.Status.Worker
+	if w.Status != "running" {
+		t.Errorf("status = %q, want running", w.Status)
+	}
+	if w.ElapsedSeconds != 0 {
+		t.Errorf("ElapsedSeconds = %d, want 0", w.ElapsedSeconds)
+	}
+	if w.Live != nil {
+		t.Errorf("Live = %+v, want nil", w.Live)
+	}
+	if w.Reason != "" {
+		t.Errorf("Reason = %q, want empty", w.Reason)
+	}
+	if w.FinishedAt != nil {
+		t.Errorf("FinishedAt = %v, want nil", w.FinishedAt)
+	}
+	if w.Result != "" {
+		t.Errorf("Result = %q, want empty", w.Result)
+	}
+	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Errorf("phase = %q, want running", job.Status.Phase)
+	}
+	if job.Status.CompletionTime != nil {
+		t.Errorf("CompletionTime = %v, want nil", job.Status.CompletionTime)
+	}
+	for _, ct := range []string{kubeadpv1alpha1.ConditionTypeSucceeded, kubeadpv1alpha1.ConditionTypeStopped, kubeadpv1alpha1.ConditionTypeJobLost} {
+		if meta.FindStatusCondition(job.Status.Conditions, ct) != nil {
+			t.Errorf("condition %s not removed", ct)
+		}
+	}
+}
+
+// TestActionRefreshReflectsWorkerReason ensures a finished-job action refresh mirrors the worker's
+// reason and reflects finished/elapsed truth, and that a running (retried) job clears them.
+func TestActionRefreshReflectsWorkerReason(t *testing.T) {
+	fw := fakekubeadp.New("tok")
+	defer fw.Close()
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+
+	const jobID = "job-refresh-reason"
+	fw.AddJob(&kubeadp.Job{
+		JobID:      jobID,
+		Status:     "failed",
+		Engine:     "antigravity",
+		FinishedAt: "2026-01-02T03:04:05Z",
+		Reason:     "interrupted by worker restart",
+	})
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef:       &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{{ID: "act-1", Type: "commit", By: "alice"}},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseCompleted,
+			JobID: jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "done",
+				Reason: "old reason",
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, secret, job).
+		WithStatusSubresource(job).
+		Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+		t.Fatalf("reconcileJobActions: %v", err)
+	}
+
+	var got kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "test-job", Namespace: "default"}, &got); err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	w := got.Status.Worker
+	if w == nil {
+		t.Fatal("worker status is nil")
+	}
+	if w.Status != "failed" {
+		t.Errorf("status = %q, want failed", w.Status)
+	}
+	if w.Reason != "interrupted by worker restart" {
+		t.Errorf("Reason = %q, want interrupted by worker restart", w.Reason)
+	}
+	if w.FinishedAt == nil || !w.FinishedAt.Time.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) {
+		t.Errorf("FinishedAt not reflected: %v", w.FinishedAt)
+	}
+}
+
+func TestForkTakesPromptAndModelOfTheRequest(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	r := &JobReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).Build(), Scheme: scheme}
+	parent := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "parent", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}, Project: "web", Model: "m-1",
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{JobID: "parent-w"},
+	}
+	if _, err := r.createForkedJob(context.Background(), parent, "one", "", ""); err == nil {
+		t.Fatal("a fork without any prompt must be refused")
+	}
+	name, err := r.createForkedJob(context.Background(), parent, "two", "m-2", " try it another way ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := &kubeadpv1alpha1.Job{}
+	if err := r.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: name}, child); err != nil {
+		t.Fatal(err)
+	}
+	if child.Spec.Model != "m-2" || child.Spec.Description == nil || *child.Spec.Description != "try it another way" {
+		t.Fatalf("model %q, prompt %v", child.Spec.Model, child.Spec.Description)
+	}
+}
+
+func TestForksOfOneJobGetDifferentJobs(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	cl := fake.NewClientBuilder().WithScheme(scheme).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	parent := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "parent", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}, Project: "web"},
+		Status:     kubeadpv1alpha1.JobExecutionStatus{JobID: "parent-w"},
+	}
+	for _, id := range []string{"111111111111-abc", "222222222222-abc"} {
+		if _, err := r.createForkedJob(context.Background(), parent, id, "", "go on"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs := &kubeadpv1alpha1.JobList{}
+	if err := cl.List(context.Background(), jobs); err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs.Items) != 2 {
+		t.Fatalf("got %d Jobs for two forks, want 2", len(jobs.Items))
+	}
+}
+
+func TestWorkerClientForJobSecretReadError(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL: "http://127.0.0.1:4096",
+		},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, job).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*corev1.Secret); ok {
+					return errors.New("simulated secret read failure")
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).
+		Build()
+
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	_, err := r.workerClientForJob(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), "simulated secret read failure") {
+		t.Fatalf("expected the secret read error to be returned, got: %v", err)
+	}
+}
+
+func TestWorkerClientForJobSecretNotFound(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL: "http://127.0.0.1:4096",
+		},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, job).
+		Build()
+
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	_, err := r.workerClientForJob(context.Background(), job)
+	if err == nil {
+		t.Fatalf("expected an error for a missing secret, got nil")
 	}
 }

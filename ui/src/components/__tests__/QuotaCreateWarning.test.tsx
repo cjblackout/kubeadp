@@ -40,7 +40,7 @@ describe('QuotaCreateWarning', () => {
     );
     const status = screen.getByRole('status');
     expect(status).toHaveTextContent('prod-agent');
-    expect(status).toHaveTextContent(/will be denied/);
+    expect(status).toHaveTextContent(/are rejected/);
   });
 
   it('shows the warn held warning', () => {
@@ -50,7 +50,7 @@ describe('QuotaCreateWarning', () => {
         agentLabel="opencode-agent"
       />
     );
-    expect(screen.getByRole('status')).toHaveTextContent(/will be held/);
+    expect(screen.getByRole('status')).toHaveTextContent(/are held until/);
   });
 
   it('shows the audit recorded warning', () => {

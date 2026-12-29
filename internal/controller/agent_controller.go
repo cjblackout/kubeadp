@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -33,12 +34,21 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
-	"github.com/cjblackout/kubeadp/internal/a2a"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
 	// AgentConditionServerReady indicates whether the OpenCode server is ready.
 	AgentConditionServerReady = "ServerReady"
+
+	// AgentConditionCompactionPartlySupported is True (reason naming the
+	// fields) while the Agent's engine does not support every compaction field
+	// the Agent sets; it is removed once the engine supports them all.
+	AgentConditionCompactionPartlySupported = "CompactionPartlySupported"
+
+	// AgentConditionEngineValid is False (reason EngineChanged) while an Agent
+	// without spec.engine would change to another engine; its pod stays as it is.
+	AgentConditionEngineValid = "EngineValid"
 
 	// AgentConditionServerHealthy indicates whether the Agent is responding to health checks.
 	// Based on Deployment readiness rather than HTTP health checks.
@@ -49,6 +59,20 @@ const (
 
 	// AgentConditionStandbyConfigWarning indicates a warning about standby configuration.
 	AgentConditionStandbyConfigWarning = "StandbyConfigWarning"
+
+	// AgentConditionUpdatePending reports a pod-template update the controller
+	// is holding back while jobs run on the Agent (True) or that none is
+	// pending (False).
+	AgentConditionUpdatePending = "UpdatePending"
+
+	// UpdateNowAnnotationKey forces the next reconcile to apply a pending
+	// pod-template update even while jobs are running. Any value counts; the
+	// controller removes the annotation after applying the update.
+	UpdateNowAnnotationKey = "kubeadp.io/update-now"
+
+	// DefaultUpdateMaxWait is how long the controller holds a pending
+	// pod-template update while jobs run when spec.updatePolicy.maxWait is unset.
+	DefaultUpdateMaxWait = 60 * time.Minute
 
 	// AnnotationLastConnectionActive tracks the last time an active user connection
 	// (web terminal or CLI attach) was observed. Value is an RFC3339 timestamp.
@@ -64,6 +88,17 @@ const (
 
 	// DefaultServerReconcileInterval is how often to reconcile Agents.
 	DefaultServerReconcileInterval = 30 * time.Second
+
+	// AgentFinalizer orders Agent teardown: the server pod (and with it the
+	// worker) is ended first so running Jobs see their worker disappear and
+	// converge, and only then is the finalizer released so the remaining owned
+	// ConfigMaps, Secrets and ServiceAccounts are garbage collected.
+	AgentFinalizer = "kubeadp.io/agent"
+
+	// agentDeletionTimeout is how long a deletion waits for the server pod: its
+	// termination grace period (30 s) plus a minute. After it a dead node no
+	// longer blocks the deletion.
+	agentDeletionTimeout = 90 * time.Second
 )
 
 // CountActiveJobsFunc is the function signature for counting active jobs.
@@ -87,8 +122,7 @@ type AgentReconciler struct {
 	// APIReader reads directly from the API server, bypassing the informer
 	// cache. Defaults to nil (cache-only reads); SetupWithManager wires it.
 	// Used to confirm a Project is really absent before reporting
-	// InvalidProjects — the cache can lag behind an ensureDefaultProject
-	// create by a moment.
+	// InvalidProjects — the cache can lag behind a Project create.
 	APIReader client.Reader
 
 	// Clock provides current time (defaults to clock.RealClock{}).
@@ -109,8 +143,9 @@ func (r *AgentReconciler) now() time.Time {
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;delete
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;delete
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 // Reconcile handles Agent reconciliation.
@@ -133,58 +168,53 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 			// Agent was deleted, nothing to do (Deployment/Service will be garbage collected)
 			return ctrl.Result{}, nil
 		}
-		logger.Error(err, "Failed to get Agent")
+		logReconcileFailure(logger, err, "get the Agent", &agent)
 		return ctrl.Result{}, err
+	}
+
+	if !agent.DeletionTimestamp.IsZero() {
+		return r.finalizeAgent(ctx, &agent)
+	}
+	if controllerutil.AddFinalizer(&agent, AgentFinalizer) {
+		if err := r.Update(ctx, &agent); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	// Manage agent-template label
 	if err := r.reconcileTemplateLabel(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile template label")
+		logReconcileFailure(logger, err, "Failed to reconcile template label", &agent)
 		return ctrl.Result{}, err
+	}
+
+	// An Agent that may not use its template keeps running as it is.
+	if ok, err := r.reconcileTemplate(ctx, &agent); err != nil || !ok {
+		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, err
 	}
 
 	// Resolve agent configuration (merge with template if referenced).
 	agentCfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, &agent)
 	if err != nil {
-		logger.Error(err, "Failed to resolve agent config")
+		logReconcileFailure(logger, err, "resolve the agent config", &agent)
 		return ctrl.Result{}, err
-	}
-
-	// A workspaceDir is required to build the server Deployment (it is the
-	// volume mount path). Without it the Deployment is rejected with
-	// "volumeMounts[]: mountPath: Required value" forever. Guard here so the
-	// Agent shows a clear ConfigValid=False reason instead of looping.
-	if agentCfg.workspaceDir == "" {
-		logger.Info("Agent has no workspaceDir", "agent", agent.Name, "namespace", agent.Namespace)
-		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
-			Status:  metav1.ConditionFalse,
-			Reason:  "InvalidWorkspaceDir",
-			Message: "spec.workspaceDir is required (it must resolve to a non-empty path, either on the Agent or its AgentTemplate)",
-		})
-		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidWorkspaceDir", "ConfigValidation", "spec.workspaceDir is required")
-		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
-			if apierrors.IsConflict(updateErr) {
-				return ctrl.Result{Requeue: true}, nil
-			}
-			logger.Error(updateErr, "Failed to update Agent status after workspaceDir validation failure")
-			return ctrl.Result{}, updateErr
-		}
-		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
 	}
 
 	logger.Info("Reconciling Agent", "agent", agent.Name)
 	sysCfg := r.getSystemConfig(ctx)
+	// A CA that cannot be read ends the reconcile, so that no agent loses its
+	// CA or is rolled without one.
+	serverCA, err := serverCAFromSource(ctx, r.Client)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	sysCfg.serverCA = serverCA
 
 	// Apply cluster-level defaults where Agent doesn't specify its own
 	agentCfg.applySystemDefaults(sysCfg)
 
 	// Attach the configuration of the Agent's Projects (repositories, contexts, skills, plugins).
-	if err := ensureDefaultProject(ctx, r.Client, &agent); err != nil {
-		return ctrl.Result{}, err
-	}
 	if err := applyProjects(ctx, confirmMissingReader{Client: r.Client, APIReader: r.APIReader}, &agent, &agentCfg); err != nil {
-		logger.Error(err, "Failed to apply Agent projects")
+		logReconcileFailure(logger, err, "apply the projects of the agent", &agent, logging.Action("retry"), logging.NextRetry(DefaultServerReconcileInterval))
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
 			Status:  metav1.ConditionFalse,
@@ -193,7 +223,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		})
 		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidProjects", "ConfigValidation", "%s", err.Error())
 		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
-			logger.Error(updateErr, "Failed to update Agent status after a project error")
+			logReconcileFailure(logger, updateErr, "update the Agent status", &agent, logging.Action("degraded"), logging.Hint("the project failure may be missing from the agent status"))
 		}
 		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
 	}
@@ -203,7 +233,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	if agent.Spec.TemplateRef != nil {
 		tmpl = &kubeadpv1alpha1.AgentTemplate{}
 		if err := r.Get(ctx, types.NamespacedName{Name: agent.Spec.TemplateRef.Name, Namespace: agent.Namespace}, tmpl); err != nil {
-			logger.Error(err, "Failed to get AgentTemplate for worker config", "template", agent.Spec.TemplateRef.Name)
+			logReconcileFailure(logger, err, "get the AgentTemplate for the worker config", &agent, logging.Str("template", agent.Spec.TemplateRef.Name), logging.Action("degraded"), logging.Hint("the worker config is rendered without the template"))
 		}
 	}
 
@@ -215,7 +245,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 			errMsgs = append(errMsgs, e.Error())
 		}
 		errMsg := strings.Join(errMsgs, "; ")
-		logger.Error(fmt.Errorf("%s", errMsg), "Worker config validation failed")
+		logReconcileFailure(logger, fmt.Errorf("%s", errMsg), "validate the worker config", &agent, logging.Action("retry"), logging.NextRetry(DefaultServerReconcileInterval), logging.Hint("fix the configuration of the agent or its template"))
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
 			Status:  metav1.ConditionFalse,
@@ -224,7 +254,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		})
 		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidWorkerConfig", "ConfigValidation", "%s", errMsg)
 		if err := r.Status().Update(ctx, &agent); err != nil {
-			logger.Error(err, "Failed to update Agent status after config validation failure")
+			logReconcileFailure(logger, err, "update the Agent status", &agent, logging.Action("degraded"), logging.Hint("the validation failure may be missing from the agent status"))
 		}
 		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
 	}
@@ -233,19 +263,36 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
 		Status:  metav1.ConditionTrue,
 		Reason:  "ValidWorkerConfig",
-		Message: "Worker configuration rendered successfully",
+		Message: "Agent settings rendered",
 	})
 
 	// Reconcile worker config ConfigMap (<agent>-worker-config)
 	if err := r.reconcileWorkerConfigMap(ctx, &agent, renderedWorker.ConfigTOML); err != nil {
-		logger.Error(err, "Failed to reconcile worker config ConfigMap")
+		logReconcileFailure(logger, err, "Failed to reconcile worker config ConfigMap", &agent)
+		return ctrl.Result{}, err
+	}
+
+	// Reconcile the hot-reloaded compaction ConfigMap (<agent>-compaction).
+	// Deliberately not hashed into the Pod template (compaction never lands in
+	// config.toml either) so a compaction change does not restart the Pod: the
+	// agent program reads compaction.toml fresh at each use. Applies to both a
+	// worker and an orchestrator Agent.
+	if err := r.reconcileCompactionConfigMap(ctx, &agent, renderedWorker.CompactionTOML); err != nil {
+		logReconcileFailure(logger, err, "Failed to reconcile compaction ConfigMap", &agent)
+		return ctrl.Result{}, err
+	}
+
+	// Reconcile hot-reloaded project-to-bank ConfigMap (<agent>-project-banks).
+	// Deliberately not hashed into the Pod template so bank changes do not restart the Pod.
+	if err := r.reconcileProjectBanksConfigMap(ctx, &agent, agentCfg.projectBanks); err != nil {
+		logReconcileFailure(logger, err, "Failed to reconcile project banks ConfigMap", &agent)
 		return ctrl.Result{}, err
 	}
 
 	// Process Agent contexts (Text, ConfigMap, Git, Runtime)
 	contextConfigMap, fileMounts, dirMounts, gitMounts, err := r.processAgentContexts(ctx, &agent, agentCfg)
 	if err != nil {
-		logger.Error(err, "Failed to process Agent contexts")
+		logReconcileFailure(logger, err, "process the contexts of the agent", &agent, logging.Action("retry"), logging.NextRetry(DefaultServerReconcileInterval))
 		// Show the reason on the Agent: the controller log is not where a user looks, and a rejected
 		// configuration (for example two Secrets for one Git host) does not get better by retrying fast.
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
@@ -256,7 +303,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		})
 		r.Recorder.Eventf(&agent, nil, corev1.EventTypeWarning, "InvalidContexts", "ConfigValidation", "%s", err.Error())
 		if updateErr := r.Status().Update(ctx, &agent); updateErr != nil {
-			logger.Error(updateErr, "Failed to update Agent status after a context error")
+			logReconcileFailure(logger, updateErr, "update the Agent status", &agent, logging.Action("degraded"), logging.Hint("the context failure may be missing from the agent status"))
 		}
 		return ctrl.Result{RequeueAfter: DefaultServerReconcileInterval}, nil
 	}
@@ -287,15 +334,38 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
+	// Upgrade safety guard: refuse to roll/start an Agent whose spec.engine is
+	// unset when the engine it now resolves to differs from the engine previously
+	// recorded in status.engine (e.g. after worker.defaultEngine was dropped).
+	if changed, msg := engineChangedGuard(&agent, tmpl, sysCfg.clusterConfig); changed {
+		logger.Info("Refusing to change Agent engine implicitly", "agent", agent.Name, "message", msg)
+		setAgentCondition(&agent, AgentConditionEngineValid, metav1.ConditionFalse, "EngineChanged", msg)
+		if err := r.Status().Update(ctx, &agent); err != nil {
+			if apierrors.IsConflict(err) {
+				return ctrl.Result{Requeue: true}, nil
+			}
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
+	meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionEngineValid)
+
 	// Reconcile kubeadp auth Secret (<agent>-kubeadp)
 	if err := r.reconcileKubeadpSecret(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile kubeadp secret")
+		logReconcileFailure(logger, err, "Failed to reconcile kubeadp secret", &agent)
 		return ctrl.Result{}, err
 	}
 
 	// Reconcile context ConfigMap if there are any contexts to store
 	if err := r.reconcileContextConfigMap(ctx, &agent, contextConfigMap); err != nil {
-		logger.Error(err, "Failed to reconcile context ConfigMap")
+		logReconcileFailure(logger, err, "Failed to reconcile context ConfigMap", &agent)
+		return ctrl.Result{}, err
+	}
+
+	// Reconcile the per-Agent operator server CA ConfigMap (created when the
+	// operator serves HTTPS, removed when it does not).
+	if err := r.reconcileServerCAConfigMap(ctx, &agent, sysCfg.serverCA); err != nil {
+		logReconcileFailure(logger, err, "Failed to reconcile server CA ConfigMap", &agent)
 		return ctrl.Result{}, err
 	}
 
@@ -303,40 +373,102 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// If spec.suspend was patched, return early — the patch triggers a new reconcile.
 	patched, err := r.reconcileStandby(ctx, &agent)
 	if err != nil {
-		logger.Error(err, "Failed to reconcile standby")
+		logReconcileFailure(logger, err, "Failed to reconcile standby", &agent)
 		return ctrl.Result{}, err
 	}
 	if patched {
 		return ctrl.Result{}, nil
 	}
 
-	// Ensure per-Agent ServiceAccount when serviceAccountName is not explicitly set.
-	if !agentCfg.explicitServiceAccount {
-		agentCfg.serviceAccountName = a2a.AgentSAName(agent.Name)
-		if err := reconcileOwnedServiceAccount(ctx, r.Client, r.Scheme, &agent, agentCfg.serviceAccountName); err != nil {
-			logger.Error(err, "Failed to reconcile Agent ServiceAccount")
-			return ctrl.Result{}, err
-		}
-	}
-
-	// Orchestrator settings of the template are defaults for the Agent's own blocks.
-	if tmpl != nil && IsOrchestrator(&agent) {
-		agent.Spec.Orchestrator = MergeOrchestrator(agent.Spec.Orchestrator, tmpl.Spec.Orchestrator)
-	}
-
-	// Reconcile persistence PVCs if configured
-	if err := r.reconcilePVC(ctx, &agent, BuildServerSessionPVC, "session"); err != nil {
-		logger.Error(err, "Failed to reconcile session PVC")
+	// Ensure the operator-managed per-Agent ServiceAccount.
+	if err := reconcileOwnedServiceAccount(ctx, r.Client, r.Scheme, &agent, agentCfg.serviceAccountName); err != nil {
+		logReconcileFailure(logger, err, "Failed to reconcile Agent ServiceAccount", &agent)
 		return ctrl.Result{}, err
 	}
-	if err := r.reconcilePVC(ctx, &agent, BuildServerWorkspacePVC, "workspace"); err != nil {
-		logger.Error(err, "Failed to reconcile workspace PVC")
+
+	// Upgrade cleanup: remove any RBAC bindings/roles left over from a prior
+	// release's Agent spec.access (identified strictly by owner labels) and
+	// drop the access finalizer once nothing is left.
+	if err := r.reconcileAgentAccessCleanup(ctx, &agent); err != nil {
+		logReconcileFailure(logger, err, "Failed to clean up legacy Agent access", &agent)
+		return ctrl.Result{}, err
+	}
+
+	// Upgrade migration: if an existing Agent lost its removed spec.role and has
+	// no spec.hosts, template hosts, or status.hosts yet, preserve the role from
+	// its running Deployment's KUBEADP_ROLE env var once.
+	if migratedHosts, legacyRole, migErr := r.migrateHostsFromDeployment(ctx, &agent, tmpl); migErr != nil {
+		logReconcileFailure(logger, migErr, "read the Deployment to take over the hosts", &agent)
+		return ctrl.Result{}, migErr
+	} else if len(migratedHosts) > 0 {
+		patch := client.MergeFrom(agent.DeepCopy())
+		agent.Spec.Hosts = migratedHosts
+		if err := r.Patch(ctx, &agent, patch); err != nil {
+			logReconcileFailure(logger, err, "store the hosts taken over from the Deployment", &agent)
+			return ctrl.Result{}, err
+		}
+		r.Recorder.Eventf(&agent, nil, corev1.EventTypeNormal, "HostsMigrated", "Upgrade",
+			"Migrated removed spec.role=%s from existing Deployment to spec.hosts=%v", legacyRole, migratedHosts)
+		// The patch replaced the object in memory, and with it the merged
+		// defaults: start again so that no pod is built from half a spec.
+		return ctrl.Result{RequeueAfter: time.Second}, nil
+	}
+
+	// Resolve effective hosts (Agent wins over template; empty defaults to both
+	// jobs and sessions so upgraded objects keep all workloads). Guard against
+	// removing a host kind while matching workloads still exist.
+	desiredHosts := resolveAgentHosts(&agent, tmpl)
+	currentHosts := agent.Status.Hosts
+	if len(currentHosts) == 0 {
+		currentHosts = desiredHosts
+	}
+	if activeJobs, existingSessions, wlErr := activeWorkloadsForAgent(ctx, r.Client, &agent); wlErr != nil {
+		logReconcileFailure(logger, wlErr, "list the jobs and sessions of the agent", &agent)
+		return ctrl.Result{}, wlErr
+	} else {
+		effectiveHosts, blockedMsg := guardHostsChange(currentHosts, desiredHosts, activeJobs, existingSessions)
+		agent.Status.Hosts = effectiveHosts
+		if blockedMsg != "" {
+			setAgentCondition(&agent, AgentConditionHostsChangeBlocked, metav1.ConditionTrue, "WorkloadsActive", blockedMsg)
+		} else {
+			meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionHostsChangeBlocked)
+		}
+	}
+	if agent.Spec.Orchestrator != nil || (tmpl != nil && tmpl.Spec.Orchestrator != nil && agent.Spec.Sessions == nil) {
+		setAgentCondition(&agent, AgentConditionDeprecatedOrchestrator, metav1.ConditionTrue, "DeprecatedField",
+			"spec.orchestrator is deprecated; use spec.sessions instead")
+	} else {
+		meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionDeprecatedOrchestrator)
+	}
+
+	// Session hosting settings of the template are defaults for the Agent's own blocks.
+	if tmpl != nil && HostsSessions(&agent) {
+		agent.Spec.Sessions = MergeOrchestrator(agent.Spec.SessionsConfig(), tmpl.Spec.SessionsConfig())
+	}
+
+	// Reconcile persistence PVCs. The merged persistence (Agent over template,
+	// field by field) from the resolved agentCfg carries the deletion policy and
+	// the sizes/storage classes. An Agent that is suspended only skips the
+	// *creation* of claims; the owner reference and policy of claims that already
+	// exist are still corrected.
+	persistence := agentCfg.persistence
+	create := !agent.Spec.Suspend
+	if err := r.reconcilePVC(ctx, &agent, persistence, "session", create); err != nil {
+		logReconcileFailure(logger, err, "Failed to reconcile session PVC", &agent)
+		return ctrl.Result{}, err
+	}
+	if err := r.reconcilePVC(ctx, &agent, persistence, "workspace", create); err != nil {
+		logReconcileFailure(logger, err, "Failed to reconcile workspace PVC", &agent)
 		return ctrl.Result{}, err
 	}
 
 	annotations := map[string]string{}
-	workerConfigHash := sha256.Sum256(renderedWorker.ConfigTOML)
-	annotations[WorkerConfigHashAnnotationKey] = fmt.Sprintf("%x", workerConfigHash)
+	// The compaction values are excluded from the hash on purpose: they live
+	// in their own hot-reloaded ConfigMap (never in the subPath-mounted
+	// config.toml, which the agent program reads once at start), so compaction
+	// changes are taken over live and must not roll the Pod (see
+	// workerConfigHashForPod).
+	annotations[WorkerConfigHashAnnotationKey] = workerConfigHashForPod(renderedWorker.ConfigTOML)
 
 	// The kubeadp Secret (api-token, jobset root key) is mounted into the pod, but a
 	// Deployment does not roll on Secret content alone. Carrying its content hash in the
@@ -344,7 +476,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// a token replacement), so the new credentials are picked up without a manual rollout.
 	secretHash, err := r.kubeadpSecretHash(ctx, &agent)
 	if err != nil {
-		logger.Error(err, "Failed to hash kubeadp Secret")
+		logReconcileFailure(logger, err, "hash the kubeadp Secret", &agent, logging.Action("retry"))
 		return ctrl.Result{}, err
 	}
 	if secretHash != "" {
@@ -355,11 +487,17 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// because the sidecar reads its configuration at start.
 	repoSyncHash, err := r.reconcileRepoSync(ctx, &agent, agentCfg, gitMounts)
 	if err != nil {
-		logger.Error(err, "Failed to reconcile repo-sync")
+		logReconcileFailure(logger, err, "Failed to reconcile repo-sync", &agent)
 		return ctrl.Result{}, err
 	}
 	if repoSyncHash != "" {
 		annotations[RepoSyncHashAnnotationKey] = repoSyncHash
+	}
+
+	// The set of Projects without repositories rolls the Pod: the server Pod
+	// creates one empty repository per such Project on start.
+	if len(agentCfg.emptyProjects) > 0 {
+		annotations[EmptyProjectsHashAnnotationKey] = hashStringList(agentCfg.emptyProjects)
 	}
 
 	// Orchestrator components (supervisor config, instructions, preview Service)
@@ -367,13 +505,13 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	var mutate func(*appsv1.Deployment)
 	if IsOrchestrator(&agent) {
 		if mutate, err = r.reconcileOrchestrator(ctx, &agent, agentCfg); err != nil {
-			logger.Error(err, "Failed to reconcile orchestrator")
+			logReconcileFailure(logger, err, "Failed to reconcile orchestrator", &agent)
 			return ctrl.Result{}, err
 		}
 	} else if agent.Spec.Instructions != nil && agent.Spec.Instructions.Global != nil {
 		insHash, err := r.workerInstructionsHash(ctx, &agent)
 		if err != nil {
-			logger.Error(err, "Failed to hash worker instructions")
+			logReconcileFailure(logger, err, "hash the worker instructions", &agent, logging.Action("retry"))
 			return ctrl.Result{}, err
 		}
 		annotations[InstructionsHashAnnotationKey] = insHash
@@ -389,8 +527,9 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	}
 
 	// Reconcile the Deployment (with context support)
-	if err := r.reconcileDeployment(ctx, &agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations, mutate); err != nil {
-		logger.Error(err, "Failed to reconcile Deployment")
+	hold, err := r.reconcileDeployment(ctx, &agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations, mutate)
+	if err != nil {
+		logReconcileFailure(logger, err, "Failed to reconcile Deployment", &agent)
 		orig := agent.DeepCopy()
 		setStatusConditionSanitized(&agent.Status.Conditions, metav1.Condition{
 			Type:               "DeploymentReady",
@@ -410,14 +549,58 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		Message:            "Deployment reconciled",
 	})
 
+	// Reflect the pod-template update hold in the UpdatePending condition.
+	// The message stays free of timestamps so the condition's LastTransitionTime
+	// marks when the wait started; job counts change it only when a job starts
+	// or finishes (which re-evaluates the hold anyway).
+	if hold.Pending {
+		message := fmt.Sprintf("An update waits for running jobs (%d) to finish, at most %s", hold.RunningJobs, hold.MaxWait)
+		prev := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionUpdatePending)
+		if prev == nil || prev.Status != metav1.ConditionTrue {
+			r.Recorder.Eventf(&agent, nil, corev1.EventTypeNormal, "UpdateHeld", "Update", "%s", message)
+		}
+		setStatusConditionSanitized(&agent.Status.Conditions, metav1.Condition{
+			Type:               AgentConditionUpdatePending,
+			Status:             metav1.ConditionTrue,
+			ObservedGeneration: agent.Generation,
+			Reason:             "JobsRunning",
+			Message:            message,
+		})
+	} else {
+		prev := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionUpdatePending)
+		if prev != nil && prev.Status == metav1.ConditionTrue {
+			setStatusConditionSanitized(&agent.Status.Conditions, metav1.Condition{
+				Type:               AgentConditionUpdatePending,
+				Status:             metav1.ConditionFalse,
+				ObservedGeneration: agent.Generation,
+				Reason:             "UpdateApplied",
+				Message:            "The waiting update was applied",
+			})
+			r.Recorder.Eventf(&agent, nil, corev1.EventTypeNormal, "UpdateApplied", "Update",
+				"Applied the waiting update")
+		}
+		// A force request only lives until the update it asked for is applied.
+		if _, forced := agent.Annotations[UpdateNowAnnotationKey]; forced {
+			// Patch a copy: the answer carries the stored status and would
+			// overwrite the conditions set above.
+			patched := agent.DeepCopy()
+			delete(patched.Annotations, UpdateNowAnnotationKey)
+			if err := r.Patch(ctx, patched, client.MergeFrom(&agent)); err != nil {
+				return ctrl.Result{}, fmt.Errorf("remove the %s annotation: %w", UpdateNowAnnotationKey, err)
+			}
+			agent.Annotations = patched.Annotations
+			agent.ResourceVersion = patched.ResourceVersion
+		}
+	}
+
 	// Reconcile the Service
 	if err := r.reconcileService(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile Service")
+		logReconcileFailure(logger, err, "Failed to reconcile Service", &agent)
 		return ctrl.Result{}, err
 	}
 
 	if err := r.reconcilePreviewService(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile preview Service")
+		logReconcileFailure(logger, err, "Failed to reconcile preview Service", &agent)
 		return ctrl.Result{}, err
 	}
 
@@ -426,17 +609,17 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		if errors.Is(err, errStatusConflict) {
 			return ctrl.Result{Requeue: true}, nil
 		}
-		logger.Error(err, "Failed to update Agent status")
+		logReconcileFailure(logger, err, "update the Agent status", &agent)
 		return ctrl.Result{}, err
 	}
 
 	var workerSyncInterval time.Duration
 	if !agent.Spec.Suspend {
-		// Worker sync: sync info, capabilities, models, quota, projects, auth status, remote-control status
+		// Worker sync: sync info, capabilities, models, quota, projects, auth status
 		var syncErr error
 		workerSyncInterval, syncErr = r.syncAgentWorker(ctx, &agent)
 		if syncErr != nil {
-			logger.Error(syncErr, "Worker sync failed")
+			logReconcileFailure(logger, syncErr, "Worker sync failed", &agent)
 		}
 
 		// If worker sync updated conditions or ready state, update Agent status again
@@ -444,37 +627,17 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 			if errors.Is(err, errStatusConflict) {
 				return ctrl.Result{Requeue: true}, nil
 			}
-			logger.Error(err, "Failed to update Agent status after worker sync")
+			logReconcileFailure(logger, err, "update the Agent status after the worker sync", &agent)
 			return ctrl.Result{}, err
 		}
 	}
 
-	// Reconcile share token Secret (after status update to check Ready).
-	// Capture previous share status to detect changes and avoid redundant updates.
-	prevShareStatus := agent.Status.Share
-	shareRequeueAfter, err := r.reconcileShare(ctx, &agent)
-	if err != nil {
-		logger.Error(err, "Failed to reconcile share")
-		return ctrl.Result{}, err
-	}
-
-	// Re-update status only if share reconciliation actually changed it
-	shareChanged := (prevShareStatus == nil) != (agent.Status.Share == nil) ||
-		(prevShareStatus != nil && agent.Status.Share != nil &&
-			(prevShareStatus.Active != agent.Status.Share.Active ||
-				prevShareStatus.SecretName != agent.Status.Share.SecretName))
-	if shareChanged {
-		if err := r.Status().Update(ctx, &agent); err != nil {
-			if apierrors.IsConflict(err) {
-				return ctrl.Result{Requeue: true}, nil
-			}
-			logger.Error(err, "Failed to update Agent status after share reconciliation")
-			return ctrl.Result{}, err
-		}
+	if err := cleanupLegacyAgentShareSecret(ctx, r.Client, &agent); err != nil {
+		logReconcileFailure(logger, err, "Failed to clean up legacy Agent share Secret", &agent)
 	}
 
 	// Calculate optimal requeue interval.
-	// Use the shortest of: default interval, standby idle timeout, share expiry, worker sync interval.
+	// Use the shortest of: default interval, standby idle timeout, worker sync interval.
 	requeueAfter := DefaultServerReconcileInterval
 	if workerSyncInterval > 0 && workerSyncInterval < requeueAfter {
 		requeueAfter = workerSyncInterval
@@ -485,14 +648,40 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 			requeueAfter = remaining
 		}
 	}
-	if shareRequeueAfter > 0 && shareRequeueAfter < requeueAfter {
-		requeueAfter = shareRequeueAfter
-	}
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
 
+// engineChangedGuard reports whether an Agent without spec.engine would
+// silently switch from status.engine to a different engine (for example when
+// worker.defaultEngine was dropped during an upgrade).
+func engineChangedGuard(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTemplate, clusterCfg *kubeadpv1alpha1.KubeadpConfig) (bool, string) {
+	if agent == nil || (agent.Spec.Engine != nil && *agent.Spec.Engine != "") || agent.Status.Engine == "" {
+		return false, ""
+	}
+	resolved := ResolveEffectiveEngine(agent, tmpl, clusterCfg)
+	if resolved == agent.Status.Engine {
+		return false, ""
+	}
+	return true, fmt.Sprintf(
+		"status.engine is %q but spec.engine is unset and now resolves to %q; set spec.engine: %s to keep the existing engine (or explicitly set spec.engine: %s to switch)",
+		agent.Status.Engine, resolved, agent.Status.Engine, resolved,
+	)
+}
+
+// deploymentUpdateHold describes a pod-template update the controller is
+// holding back while jobs run on the Agent.
+type deploymentUpdateHold struct {
+	// Pending is true when an update is being held back.
+	Pending bool
+	// RunningJobs is the number of running jobs the update waits for.
+	RunningJobs int
+	// MaxWait is the effective maximum wait for the held update.
+	MaxWait time.Duration
+}
+
 // reconcileDeployment ensures the Deployment exists and is up-to-date.
-func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, sysCfg systemConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, annotations map[string]string, mutate func(*appsv1.Deployment)) error {
+// It returns the pending update hold (zero value when nothing is held back).
+func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, sysCfg systemConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, annotations map[string]string, mutate func(*appsv1.Deployment)) (deploymentUpdateHold, error) {
 	logger := log.FromContext(ctx)
 
 	desired := BuildServerDeployment(agent, agentCfg, sysCfg, contextConfigMap, fileMounts, dirMounts, gitMounts, annotations)
@@ -508,7 +697,7 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 
 	// Set owner reference for garbage collection
 	if err := controllerutil.SetControllerReference(agent, desired, r.Scheme); err != nil {
-		return fmt.Errorf("failed to set owner reference: %w", err)
+		return deploymentUpdateHold{}, fmt.Errorf("failed to set owner reference: %w", err)
 	}
 
 	specHash := deploymentSpecHash(desired)
@@ -516,6 +705,7 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 		desired.Annotations = make(map[string]string, 1)
 	}
 	desired.Annotations[DeploymentSpecHashAnnotationKey] = specHash
+	desired.Annotations[PodTemplateHashAnnotationKey] = podTemplateHash(&desired.Spec.Template)
 
 	// Check if Deployment exists
 	var existing appsv1.Deployment
@@ -526,12 +716,12 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 			logger.Info("Creating Deployment for Agent", "deployment", desired.Name)
 			if err := r.Create(ctx, desired); err != nil {
 				r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "DeploymentCreationFailed", "CreateDeployment", "Failed to create deployment: %v", err)
-				return fmt.Errorf("failed to create Deployment: %w", err)
+				return deploymentUpdateHold{}, fmt.Errorf("failed to create Deployment: %w", err)
 			}
 			r.Recorder.Eventf(agent, nil, corev1.EventTypeNormal, "DeploymentCreated", "CreateDeployment", "Created deployment %s", desired.Name)
-			return nil
+			return deploymentUpdateHold{}, nil
 		}
-		return fmt.Errorf("failed to get Deployment: %w", err)
+		return deploymentUpdateHold{}, fmt.Errorf("failed to get Deployment: %w", err)
 	}
 
 	// Skip the update when the controller's desired spec and replicas already
@@ -540,7 +730,19 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 	// unnecessary reconcile churn.
 	if existing.Annotations[DeploymentSpecHashAnnotationKey] == specHash &&
 		replicasEqual(existing.Spec.Replicas, desired.Spec.Replicas) {
-		return nil
+		return deploymentUpdateHold{}, nil
+	}
+
+	// Hold a pod-template update while jobs run on the Agent so the rolling
+	// update does not interrupt them (see evaluateUpdateHold).
+	hold, err := r.evaluateUpdateHold(ctx, agent, agentCfg, desired, &existing)
+	if err != nil {
+		return deploymentUpdateHold{}, err
+	}
+	if hold.Pending {
+		logger.Info("Holding pod-template update while jobs run",
+			"deployment", desired.Name, "runningJobs", hold.RunningJobs, "maxWait", hold.MaxWait)
+		return hold, nil
 	}
 
 	key := client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}
@@ -566,12 +768,109 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 			current.Annotations = make(map[string]string, 1)
 		}
 		current.Annotations[DeploymentSpecHashAnnotationKey] = specHash
+		current.Annotations[PodTemplateHashAnnotationKey] = desired.Annotations[PodTemplateHashAnnotationKey]
 		return r.Update(ctx, &current)
 	}); err != nil {
-		return fmt.Errorf("failed to update Deployment: %w", err)
+		return deploymentUpdateHold{}, fmt.Errorf("failed to update Deployment: %w", err)
 	}
 
-	return nil
+	return deploymentUpdateHold{}, nil
+}
+
+// evaluateUpdateHold decides whether a changed pod template should be applied
+// now or held back while jobs run on the Agent. The hold applies to worker
+// Agents only: orchestrator sessions survive pod restarts. Updates are applied
+// anyway when the pods are not running (ReadyReplicas 0), when replicas change
+// (suspend/resume/standby transitions), when the kubeadp.io/update-now
+// annotation forces them, when maxWait is 0 or already elapsed, when the agent
+// refuses the token of its Secret, and when no jobs are running.
+func (r *AgentReconciler) evaluateUpdateHold(ctx context.Context, agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, desired *appsv1.Deployment, existing *appsv1.Deployment) (deploymentUpdateHold, error) {
+	hold := deploymentUpdateHold{MaxWait: effectiveUpdateMaxWait(agentCfg.updatePolicy)}
+
+	if desired.Annotations[PodTemplateHashAnnotationKey] == existing.Annotations[PodTemplateHashAnnotationKey] {
+		return hold, nil
+	}
+	if hold.MaxWait == 0 || agent.Spec.Suspend ||
+		!replicasEqual(existing.Spec.Replicas, desired.Spec.Replicas) ||
+		existing.Status.ReadyReplicas == 0 {
+		// Nothing to protect: apply the update immediately.
+		return hold, nil
+	}
+	if _, forced := agent.Annotations[UpdateNowAnnotationKey]; forced {
+		return hold, nil
+	}
+
+	// An agent that refuses the token cannot be read or controlled before it
+	// restarts: its jobs would never be seen to finish.
+	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil &&
+		cond.Status == metav1.ConditionFalse && cond.Reason == workerTokenRefusedReason {
+		return hold, nil
+	}
+
+	runningJobs, err := r.runningJobsCount(ctx, agent)
+	if err != nil {
+		return deploymentUpdateHold{}, err
+	}
+	if runningJobs == 0 {
+		return hold, nil
+	}
+
+	// The wait started when the UpdatePending condition first turned True;
+	// its LastTransitionTime survives as long as the condition message is stable.
+	if cond := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionUpdatePending); cond != nil &&
+		cond.Status == metav1.ConditionTrue {
+		if waited := time.Since(cond.LastTransitionTime.Time); waited >= hold.MaxWait {
+			return hold, nil
+		}
+	}
+
+	hold.Pending = true
+	hold.RunningJobs = runningJobs
+	return hold, nil
+}
+
+// effectiveUpdateMaxWait resolves the update hold duration for an Agent:
+// spec.updatePolicy.maxWait when set, otherwise DefaultUpdateMaxWait.
+// Zero means updates are never held.
+func effectiveUpdateMaxWait(policy *kubeadpv1alpha1.UpdatePolicy) time.Duration {
+	if policy == nil || policy.MaxWait == nil {
+		return DefaultUpdateMaxWait
+	}
+	return policy.MaxWait.Duration
+}
+
+// runningJobsCount returns the number of jobs currently running on the Agent:
+// the larger of the Running-phase Jobs in the namespace and the worker's own
+// running count.
+func (r *AgentReconciler) runningJobsCount(ctx context.Context, agent *kubeadpv1alpha1.Agent) (int, error) {
+	jobList := &kubeadpv1alpha1.JobList{}
+	if err := r.List(ctx, jobList,
+		client.InNamespace(agent.Namespace),
+		client.MatchingLabels{AgentLabelKey: agent.Name},
+	); err != nil {
+		return 0, fmt.Errorf("failed to list jobs for agent %q: %w", agent.Name, err)
+	}
+	count := 0
+	for i := range jobList.Items {
+		if jobList.Items[i].Status.Phase == kubeadpv1alpha1.JobPhaseRunning {
+			count++
+		}
+	}
+	if agent.Status.Worker != nil && agent.Status.Worker.Capacity != nil &&
+		int(agent.Status.Worker.Capacity.Running) > count {
+		count = int(agent.Status.Worker.Capacity.Running)
+	}
+	return count, nil
+}
+
+// PodTemplateHashAnnotationKey records the hash of the pod template the
+// controller last applied. The stored template itself cannot be compared: the
+// API server fills in defaults.
+const PodTemplateHashAnnotationKey = "kubeadp.io/pod-template-hash"
+
+func podTemplateHash(t *corev1.PodTemplateSpec) string {
+	b, _ := json.Marshal(t)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
 // DeploymentSpecHashAnnotationKey records the hash of the controller's desired
@@ -682,7 +981,6 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 	agent.Status.DeploymentName = deploymentName
 	agent.Status.ServiceName = ServerServiceName(agent.Name)
 	agent.Status.URL = ServerURL(agent.Name, agent.Namespace, GetServerPort(agent), sysCfg.clusterDomain)
-	agent.Status.Role = agentRole(agent)
 	var tmpl *kubeadpv1alpha1.AgentTemplate
 	if agent.Spec.TemplateRef != nil {
 		t := &kubeadpv1alpha1.AgentTemplate{}
@@ -690,12 +988,38 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 			tmpl = t
 		}
 	}
+	if len(agent.Status.Hosts) == 0 {
+		agent.Status.Hosts = resolveAgentHosts(agent, tmpl)
+	}
 	agent.Status.Engine = ResolveEffectiveEngine(agent, tmpl, sysCfg.clusterConfig)
-	agent.Status.HindsightBank, agent.Status.HindsightBankSource = ResolveAgentHindsightBank(ctx, r.Client, agent)
+
+	// Report compaction fields the Agent's engine does not support. The merged
+	// compaction mirrors the engine's actual surface; when every set field is
+	// supported the condition is removed, so a stale warning never lingers.
+	{
+		merged := mergeCompaction(agent.Spec.Compaction, func() *kubeadpv1alpha1.CompactionConfig {
+			if tmpl != nil {
+				return tmpl.Spec.Compaction
+			}
+			return nil
+		}(), func() *kubeadpv1alpha1.CompactionConfig {
+			if sysCfg.clusterConfig != nil && sysCfg.clusterConfig.Spec.AgentDefaults != nil {
+				return sysCfg.clusterConfig.Spec.AgentDefaults.Compaction
+			}
+			return nil
+		}())
+		if unsupported := compactionUnsupportedFields(string(agent.Status.Engine), merged); len(unsupported) > 0 {
+			setAgentCondition(agent, AgentConditionCompactionPartlySupported, metav1.ConditionTrue,
+				"CompactionPartlySupported",
+				fmt.Sprintf("The %s engine does not support the compaction fields: %s", agent.Status.Engine, strings.Join(unsupported, ", ")))
+		} else {
+			meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionCompactionPartlySupported)
+		}
+	}
 
 	// Refresh the peer-group team status (informational only, never blocks).
 	if _, err := r.reconcileTeamStatus(ctx, agent); err != nil {
-		log.FromContext(ctx).Error(err, "Failed to reconcile team status", "agent", agent.Name)
+		logReconcileFailure(log.FromContext(ctx), err, "Failed to reconcile team status", agent)
 	}
 
 	// Capture previous state for event emission
@@ -720,6 +1044,10 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 		}
 		setAgentCondition(agent, AgentConditionSuspended, metav1.ConditionTrue, reason, message)
 		setAgentCondition(agent, AgentConditionServerReady, metav1.ConditionFalse, "Suspended", message)
+		// Without a pod nothing answers: the last reading says nothing now.
+		for _, condition := range []string{AgentConditionServerHealthy, kubeadpv1alpha1.ConditionTypeWorkerReachable} {
+			setAgentCondition(agent, condition, metav1.ConditionUnknown, "Suspended", message)
+		}
 	} else {
 		agent.Status.Suspended = false
 		setAgentCondition(agent, AgentConditionSuspended, metav1.ConditionFalse, "Active", "Agent is active")
@@ -748,8 +1076,24 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 				r.reconcileOrchestratorComponentStatus(ctx, agent, deploymentReady)
 			}
 
+			// Observe the server pod for out-of-memory kills of the main
+			// container: each distinct kill is recorded on the Agent status
+			// (count, last time) and warned once.
+			oom := r.observeServerOOM(ctx, agent)
+
+			// A failed init container (context-init, url-fetch, plugin-init,
+			// repo-sync clone) reports its termination message on the Agent
+			// so the administrator sees the cause without reading the pod.
+			initFail := r.observeServerInitFailure(ctx, agent)
+			reportInitFailure(ctx, agent, initFail)
+
 			if deploymentReady {
-				setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionTrue, "DeploymentHealthy", "Agent deployment is ready")
+				if oom.Active {
+					setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionFalse, "OOMKilled",
+						"The server container was killed by the kernel out-of-memory killer and restarts automatically")
+				} else {
+					setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionTrue, "DeploymentHealthy", "Agent deployment is ready")
+				}
 			} else {
 				setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionFalse, "DeploymentNotReady", "Agent deployment is not ready (starting or rolling out)")
 			}
@@ -921,6 +1265,77 @@ func (r *AgentReconciler) reconcileWorkerConfigMap(ctx context.Context, agent *k
 	return nil
 }
 
+// reconcileProjectBanksConfigMap ensures the hot-reloaded project-to-bank
+// ConfigMap (<agent>-project-banks) exists and matches the Agent's Projects.
+// Updating this ConfigMap does not trigger a Pod restart.
+func (r *AgentReconciler) reconcileProjectBanksConfigMap(ctx context.Context, agent *kubeadpv1alpha1.Agent, banks map[string]string) error {
+	logger := log.FromContext(ctx)
+	desired := BuildServerProjectBanksConfigMap(agent, banks)
+
+	if err := controllerutil.SetControllerReference(agent, desired, r.Scheme); err != nil {
+		return fmt.Errorf("failed to set owner reference on project banks ConfigMap: %w", err)
+	}
+
+	var existing corev1.ConfigMap
+	err := r.Get(ctx, client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}, &existing)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			logger.Info("Creating project banks ConfigMap for Agent", "configmap", desired.Name)
+			if err := r.Create(ctx, desired); err != nil {
+				return fmt.Errorf("failed to create project banks ConfigMap: %w", err)
+			}
+			return nil
+		}
+		return fmt.Errorf("failed to get project banks ConfigMap: %w", err)
+	}
+
+	if existing.Data[ProjectBanksFileName] == desired.Data[ProjectBanksFileName] {
+		return nil
+	}
+	existing.Data = desired.Data
+	existing.Labels = desired.Labels
+	if err := r.Update(ctx, &existing); err != nil {
+		return fmt.Errorf("failed to update project banks ConfigMap: %w", err)
+	}
+	return nil
+}
+
+// reconcileCompactionConfigMap ensures the hot-reloaded compaction ConfigMap
+// (<agent>-compaction) exists and matches the Agent, its template and
+// cluster-agent-defaults. Updating this ConfigMap does not trigger a Pod
+// restart: the agent program reads compaction.toml fresh at each use.
+func (r *AgentReconciler) reconcileCompactionConfigMap(ctx context.Context, agent *kubeadpv1alpha1.Agent, compactionTOML []byte) error {
+	logger := log.FromContext(ctx)
+	desired := BuildServerCompactionConfigMap(agent, compactionTOML)
+
+	if err := controllerutil.SetControllerReference(agent, desired, r.Scheme); err != nil {
+		return fmt.Errorf("failed to set owner reference on compaction ConfigMap: %w", err)
+	}
+
+	var existing corev1.ConfigMap
+	err := r.Get(ctx, client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}, &existing)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			logger.Info("Creating compaction ConfigMap for Agent", "configmap", desired.Name)
+			if err := r.Create(ctx, desired); err != nil {
+				return fmt.Errorf("failed to create compaction ConfigMap: %w", err)
+			}
+			return nil
+		}
+		return fmt.Errorf("failed to get compaction ConfigMap: %w", err)
+	}
+
+	if existing.Data[CompactionFileName] == desired.Data[CompactionFileName] {
+		return nil
+	}
+	existing.Data = desired.Data
+	existing.Labels = desired.Labels
+	if err := r.Update(ctx, &existing); err != nil {
+		return fmt.Errorf("failed to update compaction ConfigMap: %w", err)
+	}
+	return nil
+}
+
 // reconcileContextConfigMap ensures the context ConfigMap exists and is up-to-date.
 func (r *AgentReconciler) reconcileContextConfigMap(ctx context.Context, agent *kubeadpv1alpha1.Agent, desired *corev1.ConfigMap) error {
 	logger := log.FromContext(ctx)
@@ -967,43 +1382,322 @@ func (r *AgentReconciler) reconcileContextConfigMap(ctx context.Context, agent *
 	return nil
 }
 
-// reconcilePVC ensures a PVC exists when the build function returns a desired PVC.
-// PVCs are immutable after creation, so we only create — never update.
-func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeadpv1alpha1.Agent, buildFn func(*kubeadpv1alpha1.Agent) (*corev1.PersistentVolumeClaim, error), label string) error {
+// reconcileServerCAConfigMap ensures the per-Agent operator server CA ConfigMap
+// matches the operator's current server CA. When the operator serves HTTPS the
+// ConfigMap holds the certificate (never a private key); when it does not the
+// ConfigMap is removed.
+func (r *AgentReconciler) reconcileServerCAConfigMap(ctx context.Context, agent *kubeadpv1alpha1.Agent, caPEM []byte) error {
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerCAConfigMapName(agent.Name),
+			Namespace: agent.Namespace,
+		},
+	}
+	if len(caPEM) == 0 {
+		// TLS not configured: remove any leftover CA ConfigMap so disabling TLS
+		// cleans up after itself. It is owned by the Agent, so it disappears with
+		// the Agent anyway; deleting here also covers TLS being turned off.
+		if err := r.deleteIfExists(ctx, cm); err != nil {
+			return fmt.Errorf("failed to delete server CA ConfigMap: %w", err)
+		}
+		return nil
+	}
+	return r.upsertConfigMap(ctx, agent, BuildServerCAConfigMap(agent, caPEM))
+}
+
+// finalizeAgent tears an Agent down in order: its access bindings go first, then
+// the server pod, so that running Jobs see their worker disappear, and only when
+// no pod is left is the Agent released and the rest garbage collected.
+func (r *AgentReconciler) finalizeAgent(ctx context.Context, agent *kubeadpv1alpha1.Agent) (ctrl.Result, error) {
+	if err := r.reconcileAgentAccessCleanup(ctx, agent); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !controllerutil.ContainsFinalizer(agent, AgentFinalizer) {
+		return ctrl.Result{}, nil
+	}
+	if err := r.endServerPod(ctx, agent); err != nil {
+		return ctrl.Result{}, fmt.Errorf("end the server pod: %w", err)
+	}
+
+	persistence, err := r.mergedPersistence(ctx, agent)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	retained, err := r.retainExistingClaims(ctx, agent, persistence)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	// Terminating pods count: the worker runs until its pod is gone.
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(agent.Namespace), client.MatchingLabels(getServerLabels(agent.Name))); err != nil {
+		return ctrl.Result{}, err
+	}
+	if len(pods.Items) > 0 {
+		if r.now().Before(agent.DeletionTimestamp.Add(agentDeletionTimeout)) {
+			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+		}
+		r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "AgentDeletionDeadline", "Deletion",
+			"The pod %s did not end in time; the agent is deleted anyway", pods.Items[0].Name)
+	}
+	controllerutil.RemoveFinalizer(agent, AgentFinalizer)
+	if err := r.Update(ctx, agent); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if len(retained) > 0 {
+		r.Recorder.Eventf(agent, nil, corev1.EventTypeNormal, "VolumesRetained", "Persistence",
+			"The volumes %s are kept after the deletion", strings.Join(retained, ", "))
+	}
+	return ctrl.Result{}, nil
+}
+
+// mergedPersistence returns the persistence configuration for an Agent that is
+// being deleted, merged over its template. When its template is already gone (both
+// deleted together, or the whole namespace) the claims stay as the last reconcile
+// left them, which has applied the policy: the Agent must not wait for a template
+// that never returns.
+func (r *AgentReconciler) mergedPersistence(ctx context.Context, agent *kubeadpv1alpha1.Agent) (*kubeadpv1alpha1.PersistenceConfig, error) {
+	persistence := agent.Spec.Persistence
+	if agent.Spec.TemplateRef != nil {
+		var tmpl kubeadpv1alpha1.AgentTemplate
+		err := r.Get(ctx, types.NamespacedName{Name: agent.Spec.TemplateRef.Name, Namespace: agent.Namespace}, &tmpl)
+		if client.IgnoreNotFound(err) != nil {
+			return nil, fmt.Errorf("resolve AgentTemplate %q: %w", agent.Spec.TemplateRef.Name, err)
+		}
+		if err == nil {
+			persistence = mergePersistence(persistence, tmpl.Spec.Persistence)
+		}
+	}
+	return persistence, nil
+}
+
+// endServerPod ends the Agent's server Deployment during deletion, which stops the
+// worker pod. Ending the pod first ensures running Jobs observe their worker disappear
+// (and converge through the Job state machine) before the remaining owned resources are
+// garbage collected after the finalizer is released. A missing Deployment is not an
+// error; there may be nothing to stop (e.g. a suspended or never-started Agent).
+func (r *AgentReconciler) endServerPod(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
+	var dep appsv1.Deployment
+	err := r.Get(ctx, types.NamespacedName{Name: ServerDeploymentName(agent.Name), Namespace: agent.Namespace}, &dep)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if !metav1.IsControlledBy(&dep, agent) {
+		// Not our Deployment; leave it alone.
+		return nil
+	}
+	if err := r.Delete(ctx, &dep); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+// DeletionPolicyOf returns the effective deletion policy of a (merged) persistence
+// config, defaulting to Delete when the config is nil or does not set one. The default
+// is applied here, in code, and never by a CRD default, so a Retain set on an
+// AgentTemplate is never masked by an API-server-injected Delete.
+func DeletionPolicyOf(p *kubeadpv1alpha1.PersistenceConfig) kubeadpv1alpha1.DeletionPolicy {
+	if p != nil && p.DeletionPolicy != "" {
+		return p.DeletionPolicy
+	}
+	return kubeadpv1alpha1.DeletionPolicyDelete
+}
+
+// VolumeDeletionPolicyOf returns the effective deletion policy for one volume
+// ("session" or "workspace") of a (merged) persistence config: the volume's own
+// policy, falling back to the deprecated top-level DeletionPolicy, then Delete.
+func VolumeDeletionPolicyOf(p *kubeadpv1alpha1.PersistenceConfig, label string) kubeadpv1alpha1.DeletionPolicy {
+	if vol := persistenceVol(p, label); vol.DeletionPolicy != "" {
+		return vol.DeletionPolicy
+	}
+	return DeletionPolicyOf(p)
+}
+
+// retainExistingClaims applies the per-volume Retain policy to the Agent's existing
+// claims during deletion: for each volume whose effective policy is Retain, it
+// removes the Agent as controller owner from the claim that still carries it, so the
+// claim survives the deletion with its data. It returns the names of all claims that
+// stay. Only claims carrying this Agent's labels are touched.
+func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubeadpv1alpha1.Agent, persistence *kubeadpv1alpha1.PersistenceConfig) ([]string, error) {
+	var retained []string
+	vols := []struct {
+		label string
+		name  string
+	}{
+		{"session", ServerSessionPVCName(agent.Name)},
+		{"workspace", ServerWorkspacePVCName(agent.Name)},
+	}
+	for _, v := range vols {
+		if VolumeDeletionPolicyOf(persistence, v.label) != kubeadpv1alpha1.DeletionPolicyRetain {
+			continue
+		}
+		var existing corev1.PersistentVolumeClaim
+		err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: v.name}, &existing)
+		if err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return retained, fmt.Errorf("failed to get PVC %s during deletion: %w", v.name, err)
+		}
+		if !labelsMatchAgent(&existing, agent.Name) {
+			continue
+		}
+		changed := false
+		for i := range existing.OwnerReferences {
+			if existing.OwnerReferences[i].UID == agent.UID {
+				existing.OwnerReferences = append(existing.OwnerReferences[:i], existing.OwnerReferences[i+1:]...)
+				changed = true
+				break
+			}
+		}
+		if changed {
+			if err := r.Update(ctx, &existing); err != nil {
+				return retained, fmt.Errorf("failed to remove owner from PVC %s during deletion: %w", v.name, err)
+			}
+		}
+		retained = append(retained, v.name)
+	}
+	return retained, nil
+}
+
+// reconcilePVC ensures a PVC exists when persistence is configured for the given
+// volume type. PVCs are immutable after creation, so we only create — never update.
+//
+// It takes the *merged* persistence config (Agent over AgentTemplate, field by field)
+// so that sizes, storage classes and the deletion policy come from one resolved value.
+// The deletion policy decides the owner of the claims:
+//   - Delete (default): the desired PVC carries the Agent as its controller owner
+//     (for garbage collection on Agent deletion), and any matching existing claim of
+//     this Agent that is missing that owner reference is repaired to carry it.
+//   - Retain: the claims carry no owner reference; an existing matching claim of this
+//     Agent that was owner-managed has its owner reference removed so it survives the
+//     Agent with the data intact.
+//
+// Only claims carrying this Agent's labels are ever touched. When create is false
+// (a suspended Agent) the owner reference and policy of claims that already exist are
+// still corrected, but no new claim is created. A missing template or an error
+// resolving the policy never changes an owner reference (the caller resolves it first).
+func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeadpv1alpha1.Agent, persistence *kubeadpv1alpha1.PersistenceConfig, label string, create bool) error {
 	logger := log.FromContext(ctx)
 
-	desired, err := buildFn(agent)
+	policy := VolumeDeletionPolicyOf(persistence, label)
+
+	var desired *corev1.PersistentVolumeClaim
+	var err error
+	switch label {
+	case "session":
+		desired, err = buildServerPVCFrom(agent, persistenceVol(persistence, "session"), ServerSessionPVCName(agent.Name), DefaultSessionPVCSize, "session")
+	case "workspace":
+		desired, err = buildServerPVCFrom(agent, persistenceVol(persistence, "workspace"), ServerWorkspacePVCName(agent.Name), DefaultWorkspacePVCSize, "workspace")
+	default:
+		return fmt.Errorf("unknown PVC label %q", label)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to build %s PVC: %w", label, err)
 	}
-	if desired == nil {
-		// Persistence not configured for this volume type.
-		// Stale PVCs are cleaned up by cleanupServerResources (on mode switch)
-		// and by OwnerReference GC (on Agent deletion).
-		return nil
-	}
 
-	// Set owner reference for garbage collection
-	if err := controllerutil.SetControllerReference(agent, desired, r.Scheme); err != nil {
-		return fmt.Errorf("failed to set owner reference on %s PVC: %w", label, err)
-	}
-
-	// Check if PVC already exists
 	var existing corev1.PersistentVolumeClaim
 	err = r.Get(ctx, client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}, &existing)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			logger.Info("Creating PVC for Agent", "pvc", desired.Name, "type", label)
-			if err := r.Create(ctx, desired); err != nil {
-				return fmt.Errorf("failed to create %s PVC: %w", label, err)
+			if !create {
+				// Suspended Agent: do not create new claims.
+				return nil
+			}
+			switch policy {
+			case kubeadpv1alpha1.DeletionPolicyRetain:
+				logger.Info("Creating PVC for Agent without owner reference (retain policy)", "pvc", desired.Name, "type", label)
+				if err := r.Create(ctx, desired); err != nil {
+					return fmt.Errorf("failed to create %s PVC: %w", label, err)
+				}
+			default:
+				// Set owner reference for garbage collection
+				if err := controllerutil.SetControllerReference(agent, desired, r.Scheme); err != nil {
+					return fmt.Errorf("failed to set owner reference on %s PVC: %w", label, err)
+				}
+				logger.Info("Creating PVC for Agent", "pvc", desired.Name, "type", label)
+				if err := r.Create(ctx, desired); err != nil {
+					return fmt.Errorf("failed to create %s PVC: %w", label, err)
+				}
 			}
 			return nil
 		}
 		return fmt.Errorf("failed to get %s PVC: %w", label, err)
 	}
 
-	// PVC already exists — no update needed (PVC spec is immutable)
+	// PVC already exists. Repair the owner reference to match the deletion policy,
+	// but only for claims that carry this Agent's labels.
+	if !labelsMatchAgent(&existing, agent.Name) {
+		return nil
+	}
+
+	if policy == kubeadpv1alpha1.DeletionPolicyRetain {
+		if err := controllerutil.RemoveOwnerReference(agent, &existing, r.Scheme); err == nil {
+			logger.Info("Removing owner reference from retained PVC", "pvc", existing.Name, "type", label)
+			if err := r.Update(ctx, &existing); err != nil {
+				return fmt.Errorf("failed to update %s PVC owner reference: %w", label, err)
+			}
+		}
+		return nil
+	}
+
+	// Delete policy: ensure the Agent is the controller owner.
+	if !controllerutil.HasControllerReference(&existing) {
+		if err := controllerutil.SetControllerReference(agent, &existing, r.Scheme); err != nil {
+			return fmt.Errorf("failed to set owner reference on existing %s PVC: %w", label, err)
+		}
+		logger.Info("Repairing owner reference on existing PVC", "pvc", existing.Name, "type", label)
+		if err := r.Update(ctx, &existing); err != nil {
+			return fmt.Errorf("failed to update %s PVC owner reference: %w", label, err)
+		}
+	}
+
+	// PVC spec is immutable after creation — nothing else to update.
 	return nil
+}
+
+// buildServerPVCFrom builds a PVC from a resolved (merged) VolumePersistence.
+func buildServerPVCFrom(agent *kubeadpv1alpha1.Agent, vol *kubeadpv1alpha1.VolumePersistence, pvcName, defaultSize, label string) (*corev1.PersistentVolumeClaim, error) {
+	size := vol.Size
+	if size == "" {
+		size = defaultSize
+	}
+	qty, err := resource.ParseQuantity(size)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s PVC size %q: %w", label, size, err)
+	}
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      pvcName,
+			Namespace: agent.Namespace,
+			Labels:    getServerLabels(agent.Name),
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{
+				corev1.ReadWriteOnce,
+			},
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceStorage: qty,
+				},
+			},
+		},
+	}
+	if vol.StorageClassName != nil {
+		pvc.Spec.StorageClassName = vol.StorageClassName
+	}
+	return pvc, nil
+}
+
+// labelsMatchAgent reports whether a claim carries the labels of the given Agent.
+func labelsMatchAgent(claim *corev1.PersistentVolumeClaim, agentName string) bool {
+	if claim == nil {
+		return false
+	}
+	return claim.Labels[AgentLabelKey] == agentName
 }
 
 // countActiveJobs counts Jobs targeting this Agent that are in Running, Queued, or Pending phase.
@@ -1112,19 +1806,24 @@ func (r *AgentReconciler) reconcileStandby(ctx context.Context, agent *kubeadpv1
 		return false, err
 	}
 
+	activeSessions, err := activeSessionsCount(ctx, r.Client, agent)
+	if err != nil {
+		return false, err
+	}
+
 	activeConnection := hasActiveConnection(agent, staleness)
 
 	switch {
-	case activeJobs > 0:
-		// Jobs are active — clear idle timer
+	case activeJobs > 0 || activeSessions > 0:
+		// Jobs or non-paused sessions are active — clear idle timer
 		if agent.Status.IdleSince != nil {
-			logger.Info("Jobs active, clearing idle timer", "agent", agent.Name, "activeJobs", activeJobs)
+			logger.Info("Workloads active, clearing idle timer", "agent", agent.Name, "activeJobs", activeJobs, "activeSessions", activeSessions)
 			agent.Status.IdleSince = nil
 		}
 
-		// Auto-resume: if agent is suspended and jobs are waiting, unsuspend
+		// Auto-resume: if agent is suspended and jobs or active sessions are waiting, unsuspend
 		if agent.Spec.Suspend {
-			logger.Info("Standby auto-resume: active jobs detected, unsuspending agent", "agent", agent.Name, "activeJobs", activeJobs)
+			logger.Info("Standby auto-resume: active workloads detected, unsuspending agent", "agent", agent.Name, "activeJobs", activeJobs, "activeSessions", activeSessions)
 			patch := client.MergeFrom(agent.DeepCopy())
 			agent.Spec.Suspend = false
 			if err := r.Patch(ctx, agent, patch); err != nil {
@@ -1197,6 +1896,40 @@ func (r *AgentReconciler) getSystemConfig(ctx context.Context) systemConfig {
 	return resolveSystemConfig(ctx, r.Client)
 }
 
+// reconcileTemplate checks the Agent against its template and records the result: the condition
+// TemplateValid and the values it inherits. An Agent without a role of its own takes the one of
+// the template (immutable from then on). It returns false when the Agent must stay as it is.
+func (r *AgentReconciler) reconcileTemplate(ctx context.Context, agent *kubeadpv1alpha1.Agent) (bool, error) {
+	var tmpl *kubeadpv1alpha1.AgentTemplate
+	defaults, err := agentDefaults(ctx, r.Client)
+	if err != nil {
+		return false, err
+	}
+	if ref := agent.Spec.TemplateRef; ref != nil {
+		tmpl = &kubeadpv1alpha1.AgentTemplate{}
+		var problem *templateProblem
+		if err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: ref.Name}, tmpl); apierrors.IsNotFound(err) {
+			problem = &templateProblem{"TemplateNotFound", fmt.Sprintf("template %q does not exist in the namespace %q", ref.Name, agent.Namespace)}
+		} else if err != nil {
+			return false, err
+		} else {
+			problem = checkTemplate(agent, tmpl, r.getSystemConfig(ctx).clusterConfig)
+		}
+		if problem != nil {
+			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, problem.Reason, "TemplateValidation", "%s", problem.Message)
+			setAgentCondition(agent, AgentConditionTemplateValid, metav1.ConditionFalse, problem.Reason, problem.Message)
+			return false, r.updateAgentStatus(ctx, agent)
+		}
+	}
+	if tmpl != nil {
+		setAgentCondition(agent, AgentConditionTemplateValid, metav1.ConditionTrue, "Valid", fmt.Sprintf("The Agent uses template %q", tmpl.Name))
+	} else {
+		meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionTemplateValid)
+	}
+	agent.Status.Inherited = inheritedValues(agent, tmpl, defaults)
+	return true, nil
+}
+
 // LabelAgentTemplate is the label key used to track which AgentTemplate an Agent references.
 const LabelAgentTemplate = "kubeadp.io/agent-template"
 
@@ -1231,13 +1964,34 @@ func (r *AgentReconciler) reconcileTemplateLabel(ctx context.Context, agent *kub
 	return nil
 }
 
-// findAgentsForTemplate returns reconcile requests for all Agents referencing
-// the given AgentTemplate. Used to re-reconcile Agents when a template changes.
+// findAllAgents enqueues every Agent, for a change of the platform configuration.
+func (r *AgentReconciler) findAllAgents(ctx context.Context, _ client.Object) []reconcile.Request {
+	var agents kubeadpv1alpha1.AgentList
+	if err := r.List(ctx, &agents); err != nil {
+		logReconcileFailureFrom(ctx, err, "list the agents for the platform configuration", nil, logging.Object("Agent", "", ""), logging.Action("degraded"), logging.Hint("agents are not re-enqueued until the next event"))
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(agents.Items))
+	for i := range agents.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&agents.Items[i])})
+	}
+	return requests
+}
+
+// findAgentsForServerCA enqueues every Agent when the Secret with the CA of the
+// kubeadp server changes.
+func (r *AgentReconciler) findAgentsForServerCA(ctx context.Context, obj client.Object) []reconcile.Request {
+	if configuredServerCASource.secretName == "" || client.ObjectKeyFromObject(obj) != configuredServerCASource.secret() {
+		return nil
+	}
+	return r.findAllAgents(ctx, obj)
+}
+
 // findAgentsForProject enqueues the Agents a Project is attached to.
 func (r *AgentReconciler) findAgentsForProject(ctx context.Context, obj client.Object) []reconcile.Request {
 	var agents kubeadpv1alpha1.AgentList
 	if err := r.List(ctx, &agents, client.InNamespace(obj.GetNamespace())); err != nil {
-		log.FromContext(ctx).Error(err, "Failed to list Agents for project", "project", obj.GetName())
+		logReconcileFailureFrom(ctx, err, "list the agents for the project", obj, logging.Action("degraded"), logging.Hint("agents of the project are not re-enqueued until the next event"))
 		return nil
 	}
 	var reqs []reconcile.Request
@@ -1261,7 +2015,7 @@ func (r *AgentReconciler) findAgentsForTemplate(ctx context.Context, obj client.
 		client.InNamespace(tmpl.Namespace),
 		client.MatchingLabels{LabelAgentTemplate: tmpl.Name},
 	); err != nil {
-		logger.Error(err, "Failed to list Agents for template", "template", tmpl.Name)
+		logReconcileFailure(logger, err, "list the agents for the template", tmpl, logging.Action("degraded"), logging.Hint("agents of the template are not re-enqueued until the next event"))
 		return nil
 	}
 
@@ -1316,7 +2070,117 @@ func (r *AgentReconciler) reconcileKubeadpSecret(ctx context.Context, agent *kub
 	if err := r.Create(ctx, secret); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("failed to create kubeadp Secret: %w", err)
 	}
+	// Upgrade: an older release shared one Secret per team, "kubeadp-group-<team>"
+	// (API token and jobset root key). That Secret no longer exists; the token now
+	// lives only in each Agent's own "<agent>-kubeadp" Secret. Delete a leftover
+	// group Secret once no Deployment of this namespace refers to it any more. It
+	// is only ever removed when it carries the marker the old release set on it
+	// (the peer-group label or an owner reference to a kubeadp Agent), so a user
+	// Secret that happens to carry the same name is never touched. Idempotent and
+	// safe if the controller restarts mid-way: a missing Secret is a no-op.
+	if agent.Spec.TeamRef != nil && agent.Spec.TeamRef.Name != "" {
+		groupSecretName := "kubeadp-group-" + agent.Spec.TeamRef.Name
+		if err := r.cleanupLeftoverGroupSecret(ctx, agent, groupSecretName); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// legacyPeerGroupLabel is the label the old peerGroup-based release stamped on the
+// shared team Secret "kubeadp-group-<team>". Together with an owner reference to a
+// kubeadp Agent it is what tells a leftover Secret apart from a user Secret that
+// merely carries the same name.
+const legacyPeerGroupLabel = "kubeopencode.io/peer-group"
+
+// cleanupLeftoverGroupSecret removes the old "kubeadp-group-<team>" Secret once no
+// Deployment of the namespace refers to it any more (volumes, envFrom or env
+// secretKeyRef). It is only deleted when it still carries the marker the old release
+// set on it (the peer-group label or an owner reference to a kubeadp Agent), so a
+// user Secret with the same name is never touched. It returns early while a
+// Deployment still references the Secret, when it is not ours, or when no such
+// Secret exists, so it is safe to call on every reconcile and across a controller
+// restart.
+func (r *AgentReconciler) cleanupLeftoverGroupSecret(ctx context.Context, agent *kubeadpv1alpha1.Agent, groupSecretName string) error {
+	var deployments appsv1.DeploymentList
+	if err := r.List(ctx, &deployments, client.InNamespace(agent.Namespace)); err != nil {
+		return fmt.Errorf("failed to list Deployments to clean leftover group Secret: %w", err)
+	}
+	for i := range deployments.Items {
+		if deploymentReferencesSecret(&deployments.Items[i], groupSecretName) {
+			return nil
+		}
+	}
+
+	var existing corev1.Secret
+	err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: groupSecretName}, &existing)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to get leftover group Secret: %w", err)
+	}
+	if !isLegacyGroupSecret(&existing) {
+		return nil
+	}
+	logger := log.FromContext(ctx)
+	logger.Info("Deleting leftover team group Secret", "secret", groupSecretName)
+	if err := r.Delete(ctx, &existing); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("failed to delete leftover group Secret: %w", err)
+	}
+	return nil
+}
+
+// deploymentReferencesSecret reports whether the Deployment's pod template refers to
+// the named Secret through a volume, an envFrom source or an env valueFrom source.
+func deploymentReferencesSecret(dep *appsv1.Deployment, name string) bool {
+	for _, vol := range dep.Spec.Template.Spec.Volumes {
+		if vol.Secret != nil && vol.Secret.SecretName == name {
+			return true
+		}
+	}
+	for _, c := range dep.Spec.Template.Spec.Containers {
+		if containerReferencesSecret(&c, name) {
+			return true
+		}
+	}
+	for _, c := range dep.Spec.Template.Spec.InitContainers {
+		if containerReferencesSecret(&c, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// containerReferencesSecret reports whether a (init) container refers to the named
+// Secret through an envFrom source or an env valueFrom source.
+func containerReferencesSecret(c *corev1.Container, name string) bool {
+	for _, e := range c.EnvFrom {
+		if e.SecretRef != nil && e.SecretRef.Name == name {
+			return true
+		}
+	}
+	for _, e := range c.Env {
+		if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil && e.ValueFrom.SecretKeyRef.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// isLegacyGroupSecret reports whether a Secret carries the marker the old
+// peerGroup-based release set on the shared team Secret: the peer-group label or an
+// owner reference to a kubeadp Agent.
+func isLegacyGroupSecret(secret *corev1.Secret) bool {
+	if _, ok := secret.Labels[legacyPeerGroupLabel]; ok {
+		return true
+	}
+	for _, ref := range secret.OwnerReferences {
+		if ref.APIVersion == kubeadpv1alpha1.GroupVersion.String() && ref.Kind == "Agent" {
+			return true
+		}
+	}
+	return false
 }
 
 // kubeadpSecretHash returns a fingerprint of the Agent's kubeadp Secret content (the
@@ -1345,9 +2209,8 @@ func (r *AgentReconciler) kubeadpSecretHash(ctx context.Context, agent *kubeadpv
 }
 
 // confirmMissingReader re-checks a NotFound Get against the API server (when an
-// APIReader is available) before reporting it. ensureDefaultProject creates the
-// default Project right before applyProjects reads it; the informer cache can
-// lag behind that create, which would otherwise mark the Agent InvalidProjects
+// APIReader is available) before reporting it. The informer cache can lag behind a
+// Project create by a moment, which would otherwise mark the Agent InvalidProjects
 // for a Project that exists.
 type confirmMissingReader struct {
 	client.Client
@@ -1383,12 +2246,14 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.PersistentVolumeClaim{}).
 		Owns(&corev1.Secret{}).
 		Watches(&kubeadpv1alpha1.AgentTemplate{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForTemplate)).
+		Watches(&kubeadpv1alpha1.KubeadpConfig{}, handler.EnqueueRequestsFromMapFunc(r.findAllAgents)).
 		Watches(&kubeadpv1alpha1.Project{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForProject)).
 		Watches(&kubeadpv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForJob)).
 		Watches(&kubeadpv1alpha1.AgentSession{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
 			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.(*kubeadpv1alpha1.AgentSession).Spec.AgentRef.Name}}}
 		})).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.findOrchestratorsForConfigMap)).
+		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForServerCA)).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
 			labels := obj.GetLabels()
 			if labels == nil || labels["app.kubernetes.io/component"] != "server" {

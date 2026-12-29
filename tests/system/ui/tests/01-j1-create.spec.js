@@ -49,8 +49,8 @@ test.describe('J1 create job via form', () => {
       throw new Error(`create did not navigate (url=${created.url}); toasts=${JSON.stringify(toasts)}`);
     }
     includes(created.url, `/jobs/${ns}/${jobName}`, 'post-create navigation URL');
-    const toast = await runner.toastText(/created successfully/).catch(() => null);
-    if (!toast) throw new Error('no "created successfully" toast after form submit');
+    const toast = await runner.toastText(/created/).catch(() => null);
+    if (!toast) throw new Error('no "created" toast after form submit');
 
     // ---- independent: the CR exists in the cluster with our spec -----------
     const cr = await k8s.jobCR(ns, jobName);

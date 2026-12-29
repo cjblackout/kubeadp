@@ -33,10 +33,11 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -107,10 +108,11 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -170,10 +172,11 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
 					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "webapp", Port: 3000},
 						{Name: "vscode", Port: 8080, Protocol: corev1.ProtocolTCP},
@@ -182,7 +185,7 @@ var _ = Describe("AgentController", func() {
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
-			By("Expecting Deployment with 3 container ports (http + webapp + vscode)")
+			By("Expecting Deployment with 4 container ports (http + webapp + vscode + liveness)")
 			deploymentName := ServerDeploymentName(agentName)
 			Eventually(func() int {
 				var deployment appsv1.Deployment
@@ -196,7 +199,7 @@ var _ = Describe("AgentController", func() {
 					return 0
 				}
 				return len(deployment.Spec.Template.Spec.Containers[0].Ports)
-			}, timeout, interval).Should(Equal(3))
+			}, timeout, interval).Should(Equal(4))
 
 			By("Expecting Service with 3 ports")
 			serviceName := ServerServiceName(agentName)
@@ -226,15 +229,16 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
-			By("Waiting for Deployment to be created with 1 port")
+			By("Waiting for Deployment to be created with 2 ports (http + liveness)")
 			deploymentName := ServerDeploymentName(agentName)
 			Eventually(func() int {
 				var deployment appsv1.Deployment
@@ -248,7 +252,7 @@ var _ = Describe("AgentController", func() {
 					return 0
 				}
 				return len(deployment.Spec.Template.Spec.Containers[0].Ports)
-			}, timeout, interval).Should(Equal(1))
+			}, timeout, interval).Should(Equal(2))
 
 			By("Updating the Agent to add ExtraPorts")
 			var updatedAgent kubeadpv1alpha1.Agent
@@ -261,7 +265,7 @@ var _ = Describe("AgentController", func() {
 			}
 			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
 
-			By("Expecting Deployment to be updated with 2 ports")
+			By("Expecting Deployment to be updated with 3 ports (http + webapp + liveness)")
 			Eventually(func() int {
 				var deployment appsv1.Deployment
 				if err := k8sClient.Get(ctx, types.NamespacedName{
@@ -274,7 +278,7 @@ var _ = Describe("AgentController", func() {
 					return 0
 				}
 				return len(deployment.Spec.Template.Spec.Containers[0].Ports)
-			}, timeout, interval).Should(Equal(2))
+			}, timeout, interval).Should(Equal(3))
 
 			By("Expecting Service to be updated with 2 ports")
 			serviceName := ServerServiceName(agentName)
@@ -297,74 +301,6 @@ var _ = Describe("AgentController", func() {
 	// NOTE: Context hash annotation mechanics (computation, different content types)
 	// are tested in server_builder_test.go and e2e/agent_test.go.
 	// Integration test verifies that updating context triggers a hash change via reconciler.
-	Context("When updating Agent context content", func() {
-		It("Should update the Deployment pod template hash annotation", func() {
-			agentName := "test-context-hash-agent"
-
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{
-							Type: kubeadpv1alpha1.ContextTypeText,
-							Text: "initial system prompt",
-						},
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			deploymentName := ServerDeploymentName(agentName)
-			var initialHash string
-			Eventually(func() string {
-				var deployment appsv1.Deployment
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      deploymentName,
-					Namespace: agentNamespace,
-				}, &deployment); err != nil {
-					return ""
-				}
-				if deployment.Spec.Template.Annotations == nil {
-					return ""
-				}
-				initialHash = deployment.Spec.Template.Annotations[ContextHashAnnotationKey]
-				return initialHash
-			}, timeout, interval).ShouldNot(BeEmpty())
-
-			By("Updating context content should change the hash")
-			var updatedAgent kubeadpv1alpha1.Agent
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
-				Name:      agentName,
-				Namespace: agentNamespace,
-			}, &updatedAgent)).Should(Succeed())
-			updatedAgent.Spec.Contexts[0].Text = "updated system prompt with new instructions"
-			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
-
-			Eventually(func() string {
-				var deployment appsv1.Deployment
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      deploymentName,
-					Namespace: agentNamespace,
-				}, &deployment); err != nil {
-					return initialHash
-				}
-				if deployment.Spec.Template.Annotations == nil {
-					return initialHash
-				}
-				return deployment.Spec.Template.Annotations[ContextHashAnnotationKey]
-			}, timeout, interval).ShouldNot(Equal(initialHash))
-
-			Expect(k8sClient.Delete(ctx, &updatedAgent)).Should(Succeed())
-		})
-	})
-
 	// NOTE: Session persistence PVC properties (access modes, size, volume mounts,
 	// AGENT_RUN_STATE_ROOT env var) are thoroughly tested in server_builder_test.go
 	// (unit tests) and e2e/server_test.go (E2E tests). Integration tests focus on
@@ -379,10 +315,11 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
 					Persistence: &kubeadpv1alpha1.PersistenceConfig{
 						Sessions: &kubeadpv1alpha1.VolumePersistence{
 							Size: "2Gi",
@@ -415,37 +352,6 @@ var _ = Describe("AgentController", func() {
 		})
 	})
 
-	Context("When creating an Agent without session persistence", func() {
-		It("Should NOT create a PVC", func() {
-			agentName := "test-no-persist-agent"
-
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			pvcName := ServerSessionPVCName(agentName)
-			Consistently(func() error {
-				var pvc corev1.PersistentVolumeClaim
-				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      pvcName,
-					Namespace: agentNamespace,
-				}, &pvc)
-			}, timeout/2, interval).ShouldNot(Succeed())
-
-			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
-		})
-	})
-
 	Context("When suspending an Agent", func() {
 		It("Should scale Deployment to 0 replicas and set Suspended status", func() {
 			agentName := "test-suspend-agent"
@@ -457,10 +363,11 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -566,10 +473,11 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
 					Standby: &kubeadpv1alpha1.StandbyConfig{
 						IdleTimeout: metav1.Duration{Duration: 1 * time.Second},
 					},
@@ -621,7 +529,9 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.JobSpec{
+					Model:    "mock/mock-model",
 					AgentRef: &kubeadpv1alpha1.AgentReference{Name: agentName},
+					Project:  testProjectName,
 				},
 			}
 			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
@@ -671,10 +581,11 @@ var _ = Describe("AgentController", func() {
 					},
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
 					Standby: &kubeadpv1alpha1.StandbyConfig{
 						// Use 5 minutes so staleness stays at default (2 minutes),
 						// avoiding the degradation path. The test only runs for a few seconds,
@@ -745,10 +656,11 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
 					Standby: &kubeadpv1alpha1.StandbyConfig{
 						IdleTimeout: metav1.Duration{Duration: 30 * time.Second},
 					},
@@ -791,10 +703,11 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
 					Persistence: &kubeadpv1alpha1.PersistenceConfig{
 						Workspace: &kubeadpv1alpha1.VolumePersistence{
 							Size: "10Gi",
@@ -822,7 +735,8 @@ var _ = Describe("AgentController", func() {
 			By("Agent with configured port")
 			agentWithPort := &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					Port: 9090,
+					Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					Port:  9090,
 				},
 			}
 			Expect(GetServerPort(agentWithPort)).To(Equal(int32(9090)))
@@ -830,7 +744,8 @@ var _ = Describe("AgentController", func() {
 			By("Agent with zero port (should use default)")
 			agentWithZeroPort := &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					Port: 0,
+					Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					Port:  0,
 				},
 			}
 			Expect(GetServerPort(agentWithZeroPort)).To(Equal(DefaultServerPort))
@@ -855,170 +770,6 @@ var _ = Describe("AgentController", func() {
 		})
 	})
 
-	Context("When enabling share link", func() {
-		It("Should create a share Secret with a valid token", func() {
-			agentName := "test-share-agent"
-
-			By("Creating an Agent with share enabled")
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
-					Share: &kubeadpv1alpha1.ShareConfig{
-						Enabled: true,
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			By("Expecting a share Secret to be created")
-			secretName := ShareSecretName(agentName)
-			Eventually(func() error {
-				var secret corev1.Secret
-				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      secretName,
-					Namespace: agentNamespace,
-				}, &secret)
-			}, timeout, interval).Should(Succeed())
-
-			By("Verifying the Secret has correct labels and annotations")
-			var secret corev1.Secret
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
-				Name:      secretName,
-				Namespace: agentNamespace,
-			}, &secret)).Should(Succeed())
-
-			Expect(secret.Labels).To(HaveKeyWithValue(LabelShareToken, "true"))
-			Expect(secret.Annotations).To(HaveKeyWithValue(AnnotationShareAgentName, agentName))
-			Expect(secret.Annotations).To(HaveKeyWithValue(AnnotationShareAgentNamespace, agentNamespace))
-
-			By("Verifying the token is non-empty and has correct length")
-			token, ok := secret.Data[ShareTokenKey]
-			Expect(ok).To(BeTrue())
-			Expect(string(token)).ToNot(BeEmpty())
-			// base64url of 32 bytes = 43 characters
-			Expect(len(token)).To(Equal(43))
-
-			By("Verifying the Agent status has share info")
-			Eventually(func() bool {
-				var updatedAgent kubeadpv1alpha1.Agent
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				}, &updatedAgent); err != nil {
-					return false
-				}
-				return updatedAgent.Status.Share != nil && updatedAgent.Status.Share.SecretName == secretName
-			}, timeout, interval).Should(BeTrue())
-		})
-
-		It("Should delete share Secret when share is disabled", func() {
-			agentName := "test-share-disable-agent"
-
-			By("Creating an Agent with share enabled")
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
-					Share: &kubeadpv1alpha1.ShareConfig{
-						Enabled: true,
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			By("Waiting for the share Secret to be created")
-			secretName := ShareSecretName(agentName)
-			Eventually(func() error {
-				var secret corev1.Secret
-				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      secretName,
-					Namespace: agentNamespace,
-				}, &secret)
-			}, timeout, interval).Should(Succeed())
-
-			By("Disabling share")
-			var updatedAgent kubeadpv1alpha1.Agent
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
-				Name:      agentName,
-				Namespace: agentNamespace,
-			}, &updatedAgent)).Should(Succeed())
-
-			updatedAgent.Spec.Share = nil
-			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
-
-			By("Expecting the share Secret to be deleted")
-			Eventually(func() bool {
-				var secret corev1.Secret
-				err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      secretName,
-					Namespace: agentNamespace,
-				}, &secret)
-				return err != nil // Should be NotFound
-			}, timeout, interval).Should(BeTrue())
-
-			By("Verifying the Agent status has no share info")
-			Eventually(func() bool {
-				var a kubeadpv1alpha1.Agent
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				}, &a); err != nil {
-					return false
-				}
-				return a.Status.Share == nil
-			}, timeout, interval).Should(BeTrue())
-		})
-
-		It("Should mark share as expired when expiresAt is in the past", func() {
-			agentName := "test-share-expired-agent"
-
-			By("Creating an Agent with expired share link")
-			pastTime := metav1.NewTime(time.Now().Add(-1 * time.Hour))
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
-					Share: &kubeadpv1alpha1.ShareConfig{
-						Enabled:   true,
-						ExpiresAt: &pastTime,
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			By("Verifying the share status shows inactive (expired)")
-			Eventually(func() bool {
-				var a kubeadpv1alpha1.Agent
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				}, &a); err != nil {
-					return false
-				}
-				return a.Status.Share != nil && !a.Status.Share.Active
-			}, timeout, interval).Should(BeTrue())
-		})
-	})
-
 	Context("When creating an Agent with plugins", func() {
 		It("Should create a Deployment with plugin-init container", func() {
 			agentName := "test-plugin-agent"
@@ -1030,10 +781,11 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
 					Plugins: []kubeadpv1alpha1.PluginSpec{
 						{Name: "@kubeadp/plugin-test", Target: "server"},
 					},
@@ -1077,62 +829,6 @@ var _ = Describe("AgentController", func() {
 				}
 				return false
 			}, timeout, interval).Should(BeTrue(), "expected plugins volume in Deployment")
-		})
-	})
-
-	Context("When creating an Agent with git sync contexts", func() {
-		It("Should create a Deployment with git-sync sidecar for HotReload policy", func() {
-			agentName := "test-gitsync-agent"
-
-			By("Creating an Agent with git context using sync HotReload")
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					ExecutorImage:      "ghcr.io/cjblackout/kubeadp-devbox:latest",
-					WorkspaceDir:       "/workspace",
-					ServiceAccountName: "test-agent",
-					Port:               4096,
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{
-							Name:      "code-repo",
-							Type:      kubeadpv1alpha1.ContextTypeGit,
-							MountPath: "/workspace/code",
-							Git: &kubeadpv1alpha1.GitContext{
-								Repository: "https://github.com/example/repo.git",
-								Ref:        "main",
-								Sync: &kubeadpv1alpha1.GitSync{
-									Enabled: true,
-									Policy:  kubeadpv1alpha1.GitSyncPolicyHotReload,
-								},
-							},
-						},
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			By("Verifying Deployment has git-sync sidecar container")
-			deploymentName := ServerDeploymentName(agentName)
-			Eventually(func() bool {
-				var deployment appsv1.Deployment
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      deploymentName,
-					Namespace: agentNamespace,
-				}, &deployment); err != nil {
-					return false
-				}
-
-				// git-sync sidecar is a regular container, not an init container
-				for _, c := range deployment.Spec.Template.Spec.Containers {
-					if c.Name == "git-sync-0" {
-						return true
-					}
-				}
-				return false
-			}, timeout, interval).Should(BeTrue(), "expected git-sync sidecar container in Deployment")
 		})
 	})
 })

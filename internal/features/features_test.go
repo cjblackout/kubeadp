@@ -18,7 +18,7 @@ func TestComputeAgentAndTeamFeatures(t *testing.T) {
 	eng := kubeadpv1alpha1.AgentEngine("opencode")
 	agent := &kubeadpv1alpha1.Agent{
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "default"},
 			Engine:  &eng,
 		},

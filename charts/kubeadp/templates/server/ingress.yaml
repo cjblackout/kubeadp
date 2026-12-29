@@ -36,7 +36,7 @@ spec:
               service:
                 name: {{ include "kubeadp.server.serviceName" $ }}
                 port:
-                  name: http
+                  name: {{ if $.Values.server.tls.secretName }}https{{ else }}http{{ end }}
           {{- end }}
     {{- end }}
 {{- end }}

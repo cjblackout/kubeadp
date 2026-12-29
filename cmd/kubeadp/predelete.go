@@ -5,10 +5,9 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
-	"os"
 	"strings"
 
+	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -19,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 var predeleteScheme = runtime.NewScheme()
@@ -37,19 +37,23 @@ var predeleteCmd = &cobra.Command{
 resources before the controller is deleted so that resource deletion does not hang.
 CRDs and custom resources themselves are never deleted.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		logger := initLogger("pre-delete")
 		cfg, err := ctrl.GetConfig()
 		if err != nil {
-			return fmt.Errorf("load kubeconfig: %w", err)
+			initFail(logger, "load the kubeconfig", err)
 		}
 		c, err := client.New(cfg, client.Options{Scheme: predeleteScheme})
 		if err != nil {
-			return fmt.Errorf("create kubernetes client: %w", err)
+			initFail(logger, "create the kubernetes client", err)
 		}
-		return runPreDelete(cmd.Context(), c, os.Stdout)
+		if err := runPreDelete(cmd.Context(), c, logger); err != nil {
+			initFail(logger, "remove the operator finalizers", err)
+		}
+		return nil
 	},
 }
 
-func runPreDelete(ctx context.Context, c client.Client, out io.Writer) error {
+func runPreDelete(ctx context.Context, c client.Client, logger logr.Logger) error {
 	// Every kind whose controller holds a finalizer: Jobs (worker job),
 	// AgentSessions and Teams. Without the controller nothing would ever
 	// remove them and the resources would hang in Terminating.
@@ -66,7 +70,8 @@ func runPreDelete(ctx context.Context, c client.Client, out io.Writer) error {
 	for _, l := range lists {
 		if err := c.List(ctx, l.list); err != nil {
 			if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
-				fmt.Fprintf(out, "pre-delete: %s CRD not found — skipping\n", l.kind)
+				logging.Log(logger, logging.LevelInfo, "the CRD is not installed; skip the kind", nil,
+					logging.Str("kind", l.kind), logging.Action("ignored"))
 				continue
 			}
 			return fmt.Errorf("list %ss: %w", l.kind, err)
@@ -90,7 +95,8 @@ func runPreDelete(ctx context.Context, c client.Client, out io.Writer) error {
 				return fmt.Errorf("remove finalizers from %s %s/%s: %w", l.kind, obj.GetNamespace(), obj.GetName(), err)
 			}
 			cleaned++
-			fmt.Fprintf(out, "pre-delete: removed operator finalizers from %s %s/%s\n", l.kind, obj.GetNamespace(), obj.GetName())
+			logging.Log(logger, logging.LevelInfo, "removed the operator finalizers from the object", nil,
+				logging.Object(l.kind, obj.GetNamespace(), obj.GetName()))
 			return nil
 		})
 		if err != nil {
@@ -99,7 +105,7 @@ func runPreDelete(ctx context.Context, c client.Client, out io.Writer) error {
 	}
 
 	if cleaned == 0 {
-		fmt.Fprintln(out, "pre-delete: no operator finalizers found — nothing to do")
+		logging.Log(logger, logging.LevelInfo, "no operator finalizers found — nothing to do", nil)
 	}
 	return nil
 }

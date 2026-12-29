@@ -23,9 +23,9 @@ describe('ListEditor', () => {
     const input = screen.getByPlaceholderText('Add dir');
     const addBtn = screen.getByRole('button', { name: 'Add' });
 
-    // Empty validation
+    // An empty box adds nothing and is no mistake.
     fireEvent.click(addBtn);
-    expect(screen.getByRole('alert')).toHaveTextContent('Value cannot be empty');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     // Add via Enter
     fireEvent.change(input, { target: { value: '/opt/tools' } });
@@ -40,6 +40,15 @@ describe('ListEditor', () => {
     // Remove entry
     fireEvent.click(screen.getByRole('button', { name: 'Remove /opt/tools' }));
     expect(screen.queryByText('/opt/tools')).not.toBeInTheDocument();
+  });
+
+  it('keeps a typed entry when the user leaves the box', () => {
+    render(<SimpleHarness />);
+    const input = screen.getByPlaceholderText('Add dir');
+    fireEvent.change(input, { target: { value: '/opt/tools' } });
+    fireEvent.blur(input);
+    expect(screen.getByText('/opt/tools')).toBeInTheDocument();
+    expect(input).toHaveValue('');
   });
 
   it('supports keyed variant with kind selector and helper mapping', () => {

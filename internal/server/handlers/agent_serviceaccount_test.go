@@ -3,8 +3,6 @@
 package handlers
 
 import (
-	"bytes"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,10 +14,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
-	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
-func TestAgentCreateInvalidServiceAccountName(t *testing.T) {
+// Agents no longer take a serviceAccountName: the operator always runs an
+// Agent as its own generated ServiceAccount. A manifest that still carries the
+// retired field is refused by name instead of losing it silently.
+func TestAgentCreateRefusesServiceAccountName(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
 	_ = kubeadpv1alpha1.AddToScheme(scheme)
@@ -30,20 +30,12 @@ func TestAgentCreateInvalidServiceAccountName(t *testing.T) {
 	r := chi.NewRouter()
 	r.Post("/api/v1/namespaces/{namespace}/agents", h.Create)
 
-	body, _ := json.Marshal(types.CreateAgentRequest{
-		Name:               "bad-sa-agent",
-		TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "default"},
-		WorkspaceDir:       "/workspace",
-		ServiceAccountName: "/default",
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/agents", bytes.NewReader(body))
+	body := `{"metadata":{"name":"legacy-sa-agent"},"spec":{"teamRef":{"name":"default"},"workspaceDir":"/workspace","serviceAccountName":"default"}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/agents", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422, got %d: %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), "serviceAccountName") {
-		t.Fatalf("expected error message to mention serviceAccountName, got: %s", rec.Body.String())
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "serviceAccountName") {
+		t.Fatalf("expected 400 naming the field, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

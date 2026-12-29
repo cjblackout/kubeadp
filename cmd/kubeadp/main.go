@@ -5,7 +5,6 @@
 //
 // Available commands:
 //   - controller:    Start the Kubernetes controller
-//   - git-init:      Clone Git repositories for Git Context
 //   - context-init:  Copy ConfigMap content to workspace
 //   - url-fetch:     Fetch content from remote URLs for URL Context
 package main
@@ -28,9 +27,10 @@ var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Print version information",
 	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Printf("kubeadp version %s\n", Version)
-		fmt.Printf("  git commit: %s\n", GitCommit)
-		fmt.Printf("  build date: %s\n", BuildDate)
+		out := cmd.OutOrStdout()
+		fmt.Fprintf(out, "kubeadp version %s\n", Version)
+		fmt.Fprintf(out, "  git commit: %s\n", GitCommit)
+		fmt.Fprintf(out, "  build date: %s\n", BuildDate)
 	},
 }
 
@@ -45,7 +45,6 @@ var rootCmd = &cobra.Command{
 
 This unified binary provides:
   controller     Start the Kubernetes controller
-  git-init       Clone Git repositories for Git Context
   context-init   Copy ConfigMap content to workspace
   url-fetch      Fetch content from remote URLs for URL Context
 
@@ -53,16 +52,13 @@ Examples:
   # Start the controller
   kubeadp controller --metrics-bind-address=:8080
 
-  # Clone a Git repository (used in init containers)
-  kubeadp git-init
-
   # Fetch URL content (used in init containers)
   kubeadp url-fetch`,
 }
 
 func main() {
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprintf(rootCmd.ErrOrStderr(), "Error: %v\n", err)
 		os.Exit(1)
 	}
 }

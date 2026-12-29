@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -79,28 +80,48 @@ func (h *FeaturesHandler) Get(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-var knownSchemaKinds = map[string]string{
-	"a2apolicy":     "A2APolicy",
-	"agent":         "Agent",
-	"agentsession":  "AgentSession",
-	"agenttemplate": "AgentTemplate",
-	"cronjob":       "CronJob",
-	"job":           "Job",
-	"kubeadpconfig": "KubeadpConfig",
-	"project":       "Project",
-	"registry":      "Registry",
-	"team":          "Team",
+var knownSchemaKinds = map[string]struct {
+	kind   string
+	plural string
+}{
+	"a2apolicy":     {kind: "A2APolicy", plural: "a2apolicies"},
+	"agent":         {kind: "Agent", plural: "agents"},
+	"agentsession":  {kind: "AgentSession", plural: "agentsessions"},
+	"agenttemplate": {kind: "AgentTemplate", plural: "agenttemplates"},
+	"cronjob":       {kind: "CronJob", plural: "cronjobs"},
+	"job":           {kind: "Job", plural: "jobs"},
+	"kubeadpconfig": {kind: "KubeadpConfig", plural: "kubeadpconfigs"},
+	"project":       {kind: "Project", plural: "projects"},
+	"team":          {kind: "Team", plural: "teams"},
 }
 
 // Schema handles GET /api/v1/schemas/{kind}.
+// It returns the canonical kind name and, when the cluster client can read the
+// CustomResourceDefinition, the OpenAPI v3 schema for the resource spec.
 func (h *FeaturesHandler) Schema(w http.ResponseWriter, r *http.Request) {
 	rawKind := chi.URLParam(r, "kind")
-	canonical, ok := knownSchemaKinds[strings.ToLower(strings.TrimSpace(rawKind))]
+	entry, ok := knownSchemaKinds[strings.ToLower(strings.TrimSpace(rawKind))]
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("unknown schema kind %q", rawKind))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"kind": canonical,
-	})
+	resp := map[string]any{
+		"kind": entry.kind,
+	}
+	if h.defaultClient != nil {
+		var crd apiextensionsv1.CustomResourceDefinition
+		crdName := entry.plural + ".kubeadp.io"
+		if err := h.defaultClient.Get(r.Context(), client.ObjectKey{Name: crdName}, &crd); err == nil {
+			for _, v := range crd.Spec.Versions {
+				if v.Served && v.Schema != nil && v.Schema.OpenAPIV3Schema != nil {
+					if specSchema, found := v.Schema.OpenAPIV3Schema.Properties["spec"]; found {
+						resp["version"] = v.Name
+						resp["schema"] = specSchema
+						break
+					}
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

@@ -33,7 +33,7 @@ To add a unified form for another CRD kind (for example `CronJob`, `AgentTemplat
    - Render `<FormShell kind="mykind" mode={mode} sections={sections} ... />`.
 2. **Reuse Shared Controls**:
    - `Select` / `MultiSelect` for enums and multi-value picks
-   - `ReferencePicker` for references (`agent`, `template`, `project`, `team`, `serviceAccount`, `registry`, `secret`)
+   - `ReferencePicker` for references (`agent`, `template`, `project`, `team`, `serviceAccount`, `secret`)
    - `ListEditor` for string or keyed lists
    - `ItemEditorTable` for structured collections (contexts, credentials, ports, skills, plugins)
    - `Checkbox` for booleans

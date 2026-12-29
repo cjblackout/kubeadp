@@ -3,12 +3,12 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -102,8 +102,7 @@ func TestAgentHandler_Get(t *testing.T) {
 				&kubeadpv1alpha1.Agent{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
 					Spec: kubeadpv1alpha1.AgentSpec{
-						WorkspaceDir:       "/workspace",
-						ServiceAccountName: "sa",
+						WorkspaceDir: "/workspace",
 					},
 				},
 			},
@@ -118,7 +117,7 @@ func TestAgentHandler_Get(t *testing.T) {
 					ObjectMeta: metav1.ObjectMeta{Name: "orch-agent", Namespace: "default"},
 					Spec: kubeadpv1alpha1.AgentSpec{
 						WorkspaceDir: "/workspace",
-						Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
+						Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 					},
 					Status: kubeadpv1alpha1.AgentStatus{
 						Orchestrator: &kubeadpv1alpha1.OrchestratorStatus{
@@ -199,50 +198,37 @@ func TestAgentHandler_Get(t *testing.T) {
 func TestAgentHandler_Create(t *testing.T) {
 	tests := []struct {
 		name       string
-		body       interface{}
+		body       string
 		wantStatus int
 	}{
 		{
-			name: "creates agent",
-			body: types.CreateAgentRequest{
-				Name:               "new-agent",
-				TeamRef:            &kubeadpv1alpha1.TeamReference{Name: "default"},
-				WorkspaceDir:       "/workspace",
-				ServiceAccountName: "sa",
-			},
+			name:       "creates agent",
+			body:       `{"metadata":{"name":"new-agent"},"spec":{"teamRef":{"name":"default"},"workspaceDir":"/workspace","suspend":true,"projects":[{"name":"web"}],"quota":{"maxJobStarts":3,"windowSeconds":60}}}`,
 			wantStatus: http.StatusCreated,
 		},
 		{
-			name: "creates agent with templateRef (no workspaceDir/sa required)",
-			body: types.CreateAgentRequest{
-				Name:        "tmpl-agent",
-				TeamRef:     &kubeadpv1alpha1.TeamReference{Name: "default"},
-				TemplateRef: &types.AgentReference{Name: "my-template"},
-			},
+			name:       "creates agent from YAML",
+			body:       "metadata:\n  name: tmpl-agent\nspec:\n  teamRef:\n    name: default\n  projects:\n    - name: web\n",
 			wantStatus: http.StatusCreated,
 		},
 		{
-			name: "validates name required",
-			body: types.CreateAgentRequest{
-				WorkspaceDir:       "/workspace",
-				ServiceAccountName: "sa",
-			},
+			name:       "requires a name",
+			body:       `{"spec":{"workspaceDir":"/workspace"}}`,
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name: "validates workspaceDir required without template",
-			body: types.CreateAgentRequest{
-				Name:               "no-ws",
-				ServiceAccountName: "sa",
-			},
+			name:       "refuses an unknown field instead of dropping it",
+			body:       `{"metadata":{"name":"x"},"spec":{"workspaceDir":"/workspace","serviceAccountName":"default"}}`,
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name: "validates serviceAccountName required without template",
-			body: types.CreateAgentRequest{
-				Name:         "no-sa",
-				WorkspaceDir: "/workspace",
-			},
+			name:       "refuses a body that is not a manifest",
+			body:       `{"name":"flat","workspaceDir":"/workspace"}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "refuses an agent without projects",
+			body:       `{"metadata":{"name":"no-projects"},"spec":{"teamRef":{"name":"default"},"workspaceDir":"/workspace","suspend":true}}`,
 			wantStatus: http.StatusBadRequest,
 		},
 	}
@@ -255,9 +241,8 @@ func TestAgentHandler_Create(t *testing.T) {
 				Build()
 			handler := NewAgentHandler(k8sClient)
 
-			bodyBytes, _ := json.Marshal(tt.body)
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bodyBytes))
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body))
 			r.URL = &url.URL{Path: "/"}
 
 			rctx := chi.NewRouteContext()

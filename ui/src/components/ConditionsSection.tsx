@@ -11,30 +11,34 @@ export interface ConditionItem {
 }
 
 const UNHEALTHY_TRUE_TYPES = new Set([
-  'PodPending',
   'WorkerSyncStale',
   'Suspended',
   'Queued',
   'JobStalled',
   'JobLost',
+  'Failed',
   'Stopped',
   'QuotaDenied',
   'QuotaHeld',
   'GitSyncPending',
+  'EngineSetupRequired',
+  'QuotaWarning',
+  'QuotaExceeded',
+  'QuotaExhausted',
+  'WaitingForQuota',
 ]);
 
 function isConditionInformational(c: ConditionItem): boolean {
   if (c.status !== 'False') return false;
   if (c.type === 'TeamValid' && c.reason === 'NoTeam') return true;
   if (c.type === 'InstructionsLoaded' && c.reason === 'NotConfigured') return true;
+  if (c.type === 'EngineSetupRequired' && c.reason === 'Ready') return true;
   return false;
 }
 
 function isConditionUnhealthy(c: ConditionItem): boolean {
   if (isConditionInformational(c)) return false;
-  if (c.status === 'False') return true;
-  if (c.status === 'True' && UNHEALTHY_TRUE_TYPES.has(c.type)) return true;
-  return false;
+  return c.status === (UNHEALTHY_TRUE_TYPES.has(c.type) ? 'True' : 'False');
 }
 
 interface ConditionsSectionProps {
@@ -62,7 +66,7 @@ export default function ConditionsSection({ conditions, title = 'Conditions' }: 
         className="w-full px-4 py-3 flex items-center justify-between text-left bg-stone-50 hover:bg-stone-100/80 transition-colors"
       >
         <div className="flex items-center gap-2">
-          <span className="text-xs font-display font-semibold text-stone-700 uppercase tracking-wider">
+          <span className="text-xs font-display font-semibold text-stone-700">
             {title}
           </span>
           <span className="text-xs text-stone-500">({conditions.length})</span>
@@ -99,7 +103,7 @@ export default function ConditionsSection({ conditions, title = 'Conditions' }: 
                         unhealthy ? 'bg-amber-500' : informational ? 'bg-stone-400' : 'bg-emerald-500'
                       }`}
                     />
-                    <span className="text-sm font-medium text-stone-800 truncate">
+                    <span className="text-sm font-medium text-stone-800 break-words sm:truncate">
                       {formatConditionType(c.type)}
                     </span>
                   </div>
@@ -116,7 +120,7 @@ export default function ConditionsSection({ conditions, title = 'Conditions' }: 
                       </div>
                     )}
                     {c.message && (
-                      <div>
+                      <div className="whitespace-pre-line break-words">
                         <span className="font-medium text-stone-500">Message:</span> {formatConditionMessage(c.message)}
                       </div>
                     )}

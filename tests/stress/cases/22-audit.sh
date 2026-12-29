@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Area V: A2A audit stream (KA-75 M5 / KA-203) — the operator audit sink REST:
+# Area V: A2A audit stream — the operator audit sink REST:
 # mesh-token-only ingest (sender derived from the token), RBAC-scoped query,
 # and the exported A2A metrics.
 
-# KA-203 M5: the audit ingest is mesh-token only (the sender identity is derived
+# the audit ingest is mesh-token only (the sender identity is derived
 # from the kubeadp-mesh ServiceAccount token, never from the body); user tokens
 # and anonymous callers are refused.
 case_audit_01_ingest_is_mesh_only() {
@@ -17,7 +17,7 @@ case_audit_01_ingest_is_mesh_only() {
   assert_http_status "401" "admin user-token audit ingest is rejected (mesh only)" || return 1
 }
 
-# KA-203 M5: a kubeadp-mesh audience token that is not bound to an Agent pod is
+# a kubeadp-mesh audience token that is not bound to an Agent pod is
 # refused — the operator derives the sender from the pod the token is bound to
 # (TokenReview extras), so a bare --audience token has no principal.
 case_audit_02_mesh_token_without_agent_pod_rejected() {
@@ -35,7 +35,7 @@ case_audit_02_mesh_token_without_agent_pod_rejected() {
   assert_contains "$status" "403" "mesh token without an agent pod is forbidden" || return 1
 }
 
-# KA-203 M5: the audit query is RBAC-scoped (agents/a2a/audit get); a
+# the audit query is RBAC-scoped (agents/a2a/audit get); a
 # namespace-scoped admin reads the ring shape, unauthenticated and
 # no-permission callers are refused.
 case_audit_03_query_rbac() {

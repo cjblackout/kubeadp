@@ -96,7 +96,7 @@ pub fn prompt_marker(prompt: &str) -> Option<Vec<u8>> {
 /// Builds the per-job, per-turn reference line appended to every prompt the
 /// runner hands antigravity: `[agent-run ref <job_id>#<turn>]`.
 ///
-/// `<job_id>` is the job's own 8-hex id (unique across the state database)
+/// `<job_id>` is the job's own id (unique across the state database)
 /// and `<turn>` is 0 for the start prompt and the attempt number for each
 /// later turn, so EVERY turn of every job yields a different token. The line
 /// is pure ASCII, so its bytes are always a valid marker for the blob scan.

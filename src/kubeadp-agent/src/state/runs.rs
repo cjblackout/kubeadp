@@ -20,8 +20,15 @@ pub struct RunMeta {
     pub run_id: String,
     pub kind: String,
     pub paused: bool,
+    pub paused_at: Option<i64>,
     pub compact_summary: Option<String>,
     pub compacted_at: Option<i64>,
+    /// Why the last compaction ran: `automatic`, `action`, or `retry`.
+    pub compact_cause: Option<String>,
+    /// The context size before/after the last compaction, when the engine
+    /// reports them.
+    pub compact_tokens_before: Option<i64>,
+    pub compact_tokens_after: Option<i64>,
     pub forked_from: Option<String>,
     pub updated_at: i64,
 }
@@ -45,7 +52,8 @@ impl RunMetaStore {
 
     pub(crate) fn get_with_conn(conn: &Connection, run_id: &str) -> Result<Option<RunMeta>> {
         let mut stmt = conn.prepare(
-            "SELECT run_id, kind, paused, compact_summary, compacted_at, forked_from, updated_at \
+            "SELECT run_id, kind, paused, paused_at, compact_summary, compacted_at, \
+                    compact_cause, compact_tokens_before, compact_tokens_after, forked_from, updated_at \
              FROM run_meta WHERE run_id = ?1",
         )?;
         let mut rows = stmt.query(params![run_id])?;
@@ -55,17 +63,51 @@ impl RunMetaStore {
                 run_id: row.get(0)?,
                 kind: row.get(1)?,
                 paused: paused_int != 0,
-                compact_summary: row.get(3)?,
-                compacted_at: row.get(4)?,
-                forked_from: row.get(5)?,
-                updated_at: row.get(6)?,
+                paused_at: row.get(3)?,
+                compact_summary: row.get(4)?,
+                compacted_at: row.get(5)?,
+                compact_cause: row.get(6)?,
+                compact_tokens_before: row.get(7)?,
+                compact_tokens_after: row.get(8)?,
+                forked_from: row.get(9)?,
+                updated_at: row.get(10)?,
             }))
         } else {
             Ok(None)
         }
     }
 
-    /// Sets the paused flag in `run_meta` (inserting or updating).
+    /// Loads all `run_meta` rows in a single query, keyed by `run_id`.
+    pub(crate) fn list_all_with_conn(conn: &Connection) -> Result<HashMap<String, RunMeta>> {
+        let mut stmt = conn.prepare(
+            "SELECT run_id, kind, paused, paused_at, compact_summary, compacted_at, \
+                    compact_cause, compact_tokens_before, compact_tokens_after, forked_from, updated_at \
+             FROM run_meta",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let paused_int: i64 = row.get(2)?;
+            Ok(RunMeta {
+                run_id: row.get(0)?,
+                kind: row.get(1)?,
+                paused: paused_int != 0,
+                paused_at: row.get(3)?,
+                compact_summary: row.get(4)?,
+                compacted_at: row.get(5)?,
+                compact_cause: row.get(6)?,
+                compact_tokens_before: row.get(7)?,
+                compact_tokens_after: row.get(8)?,
+                forked_from: row.get(9)?,
+                updated_at: row.get(10)?,
+            })
+        })?;
+        let mut out = HashMap::new();
+        for meta in rows.flatten() {
+            out.insert(meta.run_id.clone(), meta);
+        }
+        Ok(out)
+    }
+
+    /// Sets the paused flag (and `paused_at` timestamp when pausing) in `run_meta`.
     pub fn set_paused(&self, run_id: &str, kind: RunKind, paused: bool) -> Result<()> {
         let conn = self.db.connection()?;
         let now = chrono::Utc::now().timestamp();
@@ -74,20 +116,32 @@ impl RunMetaStore {
             RunKind::Session => "session",
         };
         let paused_int = if paused { 1 } else { 0 };
+        let paused_at: Option<i64> = if paused { Some(now) } else { None };
 
         conn.execute(
-            "INSERT INTO run_meta (run_id, kind, paused, updated_at) \
-             VALUES (?1, ?2, ?3, ?4) \
+            "INSERT INTO run_meta (run_id, kind, paused, paused_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5) \
              ON CONFLICT(run_id) DO UPDATE SET \
                  paused = excluded.paused, \
+                 paused_at = excluded.paused_at, \
                  updated_at = excluded.updated_at",
-            params![run_id, kind_str, paused_int, now],
+            params![run_id, kind_str, paused_int, paused_at, now],
         )?;
         Ok(())
     }
 
-    /// Records a compaction summary and timestamp in `run_meta`.
-    pub fn record_compact(&self, run_id: &str, kind: RunKind, summary: &str) -> Result<()> {
+    /// Records a compaction summary, status and timestamp in `run_meta`.
+    /// `cause` is one of `automatic`, `action`, or `retry`; the token counts
+    /// are present when the engine reports them.
+    pub fn record_compact(
+        &self,
+        run_id: &str,
+        kind: RunKind,
+        summary: &str,
+        cause: &str,
+        tokens_before: Option<i64>,
+        tokens_after: Option<i64>,
+    ) -> Result<()> {
         let conn = self.db.connection()?;
         let now = chrono::Utc::now().timestamp();
         let kind_str = match kind {
@@ -96,13 +150,26 @@ impl RunMetaStore {
         };
 
         conn.execute(
-            "INSERT INTO run_meta (run_id, kind, compact_summary, compacted_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5) \
+            "INSERT INTO run_meta (run_id, kind, compact_summary, compacted_at, compact_cause, \
+                    compact_tokens_before, compact_tokens_after, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
              ON CONFLICT(run_id) DO UPDATE SET \
                  compact_summary = excluded.compact_summary, \
                  compacted_at = excluded.compacted_at, \
+                 compact_cause = excluded.compact_cause, \
+                 compact_tokens_before = excluded.compact_tokens_before, \
+                 compact_tokens_after = excluded.compact_tokens_after, \
                  updated_at = excluded.updated_at",
-            params![run_id, kind_str, summary, now, now],
+            params![
+                run_id,
+                kind_str,
+                summary,
+                now,
+                cause,
+                tokens_before,
+                tokens_after,
+                now
+            ],
         )?;
         Ok(())
     }
@@ -165,7 +232,9 @@ impl RunRegistry {
 
     /// Looks up a run by id across jobs and sessions, merged with run_meta.
     pub fn get(&self, id: &str) -> Result<Option<Run>> {
-        if let Some(db) = self.db() {
+        let db = self.db();
+        if let Some(ref db) = db {
+            let conn = db.connection().ok();
             // Try resolving as a job first (exact match or prefix match).
             if let Ok(job) = db.jobs().resolve(id) {
                 let engine = match job.engine.as_deref() {
@@ -173,17 +242,17 @@ impl RunRegistry {
                     None => "antigravity".to_string(),
                 };
                 let mut run = Run::from_job(&job, &engine, &self.state_root);
-                // Lazy import from worktree files if present
-                self.lazy_import_worktree_files(&run);
 
-                if let Ok(Some(meta)) = db.runs_meta().get(&job.job_id) {
-                    apply_meta_to_run(&mut run, &meta);
+                if let Some(ref conn) = conn {
+                    if let Ok(Some(meta)) = RunMetaStore::get_with_conn(conn, &job.job_id) {
+                        apply_meta_to_run(&mut run, &meta);
+                    }
                 }
                 return Ok(Some(run));
             }
 
             // Next try resolving as a session.
-            if let Ok(conn) = db.connection() {
+            if let Some(ref conn) = conn {
                 let mut stmt = conn.prepare(
                     "SELECT name, pid, start_time, start_time_epoch, uptime_secs, restart_count, \
                      last_exit_reason, status, last_health_result, engine \
@@ -213,9 +282,7 @@ impl RunRegistry {
                         "status": status_raw,
                     });
 
-                    self.lazy_import_worktree_files(&run);
-
-                    if let Ok(Some(meta)) = db.runs_meta().get(&name) {
+                    if let Ok(Some(meta)) = RunMetaStore::get_with_conn(conn, &name) {
                         apply_meta_to_run(&mut run, &meta);
                     }
                     return Ok(Some(run));
@@ -231,7 +298,7 @@ impl RunRegistry {
             .get(id)
             .cloned()
         {
-            if let Some(db) = self.db() {
+            if let Some(ref db) = db {
                 if let Ok(Some(meta)) = db.runs_meta().get(id) {
                     apply_meta_to_run(&mut run, &meta);
                 }
@@ -240,7 +307,7 @@ impl RunRegistry {
         }
 
         // Check if there is a run_meta row without job/session.
-        if let Some(db) = self.db() {
+        if let Some(ref db) = db {
             if let Ok(Some(meta)) = db.runs_meta().get(id) {
                 let kind = match meta.kind.as_str() {
                     "session" => RunKind::Session,
@@ -263,6 +330,14 @@ impl RunRegistry {
         let include_sessions = kind.is_none_or(|k| k == RunKind::Session);
 
         if let Some(db) = self.db() {
+            // Load all run_meta rows once over a single connection instead of
+            // opening a new SQLite connection per job/session (N+1).
+            let conn = db.connection().ok();
+            let all_meta = conn
+                .as_ref()
+                .and_then(|c| RunMetaStore::list_all_with_conn(c).ok())
+                .unwrap_or_default();
+
             if include_jobs {
                 if let Ok(jobs) = db.jobs().list(None) {
                     for job in jobs {
@@ -271,8 +346,8 @@ impl RunRegistry {
                             None => "antigravity".to_string(),
                         };
                         let mut run = Run::from_job(&job, &engine, &self.state_root);
-                        if let Ok(Some(meta)) = db.runs_meta().get(&job.job_id) {
-                            apply_meta_to_run(&mut run, &meta);
+                        if let Some(meta) = all_meta.get(&job.job_id) {
+                            apply_meta_to_run(&mut run, meta);
                         }
                         runs.push(run);
                     }
@@ -280,7 +355,7 @@ impl RunRegistry {
             }
 
             if include_sessions {
-                if let Ok(conn) = db.connection() {
+                if let Some(ref conn) = conn {
                     if let Ok(mut stmt) = conn.prepare(
                         "SELECT name, pid, start_time, start_time_epoch, uptime_secs, restart_count, \
                          last_exit_reason, status, last_health_result, engine \
@@ -307,8 +382,8 @@ impl RunRegistry {
                                 Run::new(name.clone(), RunKind::Session, db.state_root());
                             run.engine = engine_str;
                             run.status = status;
-                            if let Ok(Some(meta)) = db.runs_meta().get(&name) {
-                                apply_meta_to_run(&mut run, &meta);
+                            if let Some(meta) = all_meta.get(&name) {
+                                apply_meta_to_run(&mut run, meta);
                             }
                             runs.push(run);
                         }
@@ -340,15 +415,23 @@ impl RunRegistry {
         db.runs_meta().set_paused(id, kind, paused)
     }
 
-    /// Records compact summary on a run.
-    pub fn record_compact(&self, id: &str, summary: &str) -> Result<()> {
+    /// Records compact summary and status on a run.
+    pub fn record_compact(
+        &self,
+        id: &str,
+        summary: &str,
+        cause: &str,
+        tokens_before: Option<i64>,
+        tokens_after: Option<i64>,
+    ) -> Result<()> {
         let kind = if let Ok(Some(run)) = self.get(id) {
             run.kind
         } else {
             RunKind::Job
         };
         let db = self.ensure_db()?;
-        db.runs_meta().record_compact(id, kind, summary)
+        db.runs_meta()
+            .record_compact(id, kind, summary, cause, tokens_before, tokens_after)
     }
 
     /// Records fork lineage.
@@ -410,27 +493,6 @@ impl RunRegistry {
         }
         removed
     }
-
-    /// Lazy import from worktree legacy files `.engine-compact.json` and `.engine-message-queue`.
-    fn lazy_import_worktree_files(&self, run: &Run) {
-        let compact_file = run.workdir.join(".engine-compact.json");
-        if compact_file.is_file() {
-            if let Ok(content) = std::fs::read_to_string(&compact_file) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                    let summary = val.get("summary").and_then(|s| s.as_str()).unwrap_or("");
-                    if let Ok(db) = self.ensure_db() {
-                        let _ = db.runs_meta().record_compact(&run.id, run.kind, summary);
-                    }
-                }
-            }
-            let _ = std::fs::remove_file(compact_file);
-        }
-
-        let queue_file = run.workdir.join(".engine-message-queue");
-        if queue_file.is_file() {
-            let _ = std::fs::remove_file(queue_file);
-        }
-    }
 }
 
 fn apply_meta_to_run(run: &mut Run, meta: &RunMeta) {
@@ -445,8 +507,40 @@ fn apply_meta_to_run(run: &mut Run, meta: &RunMeta) {
         if let Some(ts) = meta.compacted_at {
             map.insert("compacted_at".to_string(), serde_json::json!(ts));
         }
+        if let Some(ref cause) = meta.compact_cause {
+            map.insert("compact_cause".to_string(), serde_json::json!(cause));
+        }
+        if let Some(t) = meta.compact_tokens_before {
+            map.insert("compact_tokens_before".to_string(), serde_json::json!(t));
+        }
+        if let Some(t) = meta.compact_tokens_after {
+            map.insert("compact_tokens_after".to_string(), serde_json::json!(t));
+        }
         if let Some(ref f) = meta.forked_from {
             map.insert("forked_from".to_string(), serde_json::json!(f));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_list_all_with_conn_returns_all_run_meta_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StateDb::open(dir.path()).unwrap();
+        db.runs_meta().set_paused("j1", RunKind::Job, true).unwrap();
+        db.runs_meta()
+            .record_compact("j2", RunKind::Job, "sum", "action", Some(100), Some(40))
+            .unwrap();
+        let conn = db.connection().unwrap();
+        let all = RunMetaStore::list_all_with_conn(&conn).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all["j1"].paused);
+        assert_eq!(all["j2"].compact_summary.as_deref(), Some("sum"));
+        assert_eq!(all["j2"].compact_cause.as_deref(), Some("action"));
+        assert_eq!(all["j2"].compact_tokens_before, Some(100));
+        assert_eq!(all["j2"].compact_tokens_after, Some(40));
     }
 }

@@ -134,9 +134,12 @@ fn terminate_with_kill_path(config: &Config, job: &DueJob) -> KillOutcome {
     ) {
         Ok(()) => KillOutcome::Terminated,
         Err(e) => {
-            eprintln!(
-                "agent-run: max-runtime enforce: failed to terminate job '{}': {e}",
-                job.job_id
+            tracing::error!(
+                component = "max-runtime",
+                job = %job.job_id,
+                error = %e,
+                action = "retry",
+                "failed to terminate job"
             );
             KillOutcome::AlreadyGone
         }
@@ -173,9 +176,22 @@ where
 {
     let state_root = &config.state_root;
     let jobs = match crate::core::job::list_jobs(state_root, None) {
-        Ok(jobs) => jobs,
+        Ok(jobs) => {
+            crate::logging::succeeded("max-runtime:list");
+            jobs
+        }
         Err(e) => {
-            eprintln!("agent-run: max-runtime enforce: failed to list jobs: {e}");
+            crate::logging::fail_event(
+                tracing::Level::ERROR,
+                "max-runtime:list",
+                &crate::logging::FailureContext {
+                    component: "max-runtime",
+                    msg: "failed to list jobs",
+                    ..Default::default()
+                },
+                "retry",
+                &e.to_string(),
+            );
             return Vec::new();
         }
     };
@@ -245,9 +261,12 @@ where
                     }
                     Ok(_) => {}
                     Err(e) => {
-                        eprintln!(
-                            "agent-run: max-runtime enforce: failed to re-read job '{}' after termination: {e}",
-                            job.job_id
+                        tracing::warn!(
+                            component = "max-runtime",
+                            job = %job.job_id,
+                            error = %e,
+                            action = "ignored",
+                            "failed to re-read job after termination"
                         );
                     }
                 }
@@ -257,9 +276,12 @@ where
                 match mark_job_killed(&job.state_root, &job.job_id, job.retry_count) {
                     Ok(a) => applied = a,
                     Err(e) => {
-                        eprintln!(
-                            "agent-run: max-runtime enforce: failed to mark job '{}' killed: {e}",
-                            job.job_id
+                        tracing::error!(
+                            component = "max-runtime",
+                            job = %job.job_id,
+                            error = %e,
+                            action = "degraded",
+                            "failed to mark job killed"
                         );
                     }
                 }
@@ -297,9 +319,12 @@ where
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                eprintln!(
-                    "agent-run: max-runtime enforce: pass budget ({ENFORCE_PASS_BUDGET_SECS}s) \
-                     exhausted; unfinished terminations continue in the background"
+                tracing::warn!(
+                    component = "max-runtime",
+                    budget_secs = ENFORCE_PASS_BUDGET_SECS,
+                    error = "pass budget exhausted",
+                    action = "retry",
+                    "pass budget exhausted; unfinished terminations continue in the background"
                 );
                 break;
             }
@@ -318,6 +343,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use std::process::Command;
+    use std::sync::Arc;
 
     /// Spawns a `sleep 300` as the leader of its own process group; returns
     /// the child plus the identity anchor (pid + recorded start time). A
@@ -367,7 +393,7 @@ mod tests {
             print_timeout: None,
             created_at: Utc::now(),
             worktree_path: PathBuf::from("/workspace/wt"),
-            branch: format!("agent-run/{job_id}"),
+            branch: format!("job/{job_id}"),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,
@@ -387,11 +413,13 @@ mod tests {
             started_at: Some(Utc::now() - chrono::Duration::seconds(120)),
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(state_root).unwrap();
     }
@@ -510,16 +538,25 @@ mod tests {
         seed_running_job(&config.state_root, "mr-slow-2", pid_b, st_b);
         seed_running_job(&config.state_root, "mr-slow-3", pid_c, st_c);
 
-        // Three jobs whose terminates each stall for 1 s. In the old serial
-        // loop the pass took >= 3 s; with one worker thread per job it
-        // takes ~1 s. The bound below fails under the old serial loop.
-        let stall = Duration::from_millis(1000);
-        let start = Instant::now();
+        // Every termination waits until all three have begun: one after the
+        // other they would never meet. No measured time, so a slow machine
+        // does not fail the test.
+        let begun = Arc::new((std::sync::Mutex::new(0), std::sync::Condvar::new()));
+        let met = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let all_met = met.clone();
         let killed = enforce_pass(&config, move |_| {
-            thread::sleep(stall);
+            let (count, changed) = &*begun;
+            let mut count = count.lock().unwrap();
+            *count += 1;
+            changed.notify_all();
+            let (_guard, wait) = changed
+                .wait_timeout_while(count, Duration::from_secs(20), |n| *n < 3)
+                .unwrap();
+            if !wait.timed_out() {
+                met.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
             KillOutcome::Terminated
         });
-        let elapsed = start.elapsed();
         reap(&mut child_a);
         reap(&mut child_b);
         reap(&mut child_c);
@@ -541,9 +578,10 @@ mod tests {
                 "{id} needs its log line"
             );
         }
-        assert!(
-            elapsed < stall * 3 - stall / 2,
-            "the jobs must be terminated in parallel, not serially (pass took {elapsed:?}; three 1s serial terminations would take >= 3s)"
+        assert_eq!(
+            all_met.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "the jobs must be terminated in parallel"
         );
     }
 }

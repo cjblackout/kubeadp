@@ -91,9 +91,10 @@ pub fn validate_rel_path(rel: &str) -> Result<PathBuf, String> {
     Ok(clean)
 }
 
-/// Builds an uncompressed ustar tar archive of `paths` (or the whole worktree minus `.git`
-/// when `paths` is empty) under `worktree_root`, enforcing caps, traversal/symlink rejection,
-/// and secret-file masking.
+/// Builds an uncompressed tar archive of `paths` (or the whole worktree when
+/// `paths` is empty) under `worktree_root`, enforcing caps, traversal/symlink
+/// rejection, and secret-file masking. Any `.git` entry at any depth is skipped
+/// while walking directories; passing a `.git` path explicitly is an error.
 pub fn build_worktree_archive(
     worktree_root: &Path,
     paths: &[String],
@@ -132,7 +133,7 @@ pub fn build_worktree_archive(
     targets.sort();
     targets.dedup();
 
-    let mut tar_bytes = Vec::new();
+    let mut archive = tar::Builder::new(Vec::new());
     let mut omitted_masked = Vec::new();
     let mut total_bytes: usize = 0;
     let mut file_count: usize = 0;
@@ -180,11 +181,17 @@ pub fn build_worktree_archive(
                 caps.max_total_bytes
             ));
         }
-        write_tar_entry(&mut tar_bytes, &rel_str, &data)?;
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(data.len() as u64);
+        archive
+            .append_data(&mut header, &rel_str, data.as_slice())
+            .map_err(|e| format!("cannot archive '{rel_str}': {e}"))?;
     }
 
-    // Two 512-byte zero blocks mark EOF.
-    tar_bytes.resize(tar_bytes.len() + 1024, 0);
+    let tar_bytes = archive
+        .into_inner()
+        .map_err(|e| format!("cannot finish the archive: {e}"))?;
 
     Ok(BuiltArchive {
         tar_bytes,
@@ -223,38 +230,7 @@ fn collect_dir(root: &Path, rel_dir: &Path, out: &mut Vec<PathBuf>) -> Result<()
     Ok(())
 }
 
-fn write_tar_entry(out: &mut Vec<u8>, name: &str, data: &[u8]) -> Result<(), String> {
-    let name_bytes = name.as_bytes();
-    if name_bytes.len() > 100 {
-        return Err(format!(
-            "archive path exceeds 100-byte ustar limit: '{name}'"
-        ));
-    }
-    let mut header = [0u8; 512];
-    header[..name_bytes.len()].copy_from_slice(name_bytes);
-    header[100..108].copy_from_slice(b"0000644\0");
-    header[108..116].copy_from_slice(b"0000000\0");
-    header[116..124].copy_from_slice(b"0000000\0");
-    let size_str = format!("{:011o}\0", data.len());
-    header[124..136].copy_from_slice(size_str.as_bytes());
-    header[136..148].copy_from_slice(b"00000000000\0");
-    header[148..156].copy_from_slice(b"        ");
-    header[156] = b'0';
-    header[257..263].copy_from_slice(b"ustar\0");
-    header[263..265].copy_from_slice(b"00");
-    let cksum: u32 = header.iter().map(|&b| b as u32).sum();
-    let cksum_str = format!("{:06o}\0 ", cksum);
-    header[148..156].copy_from_slice(cksum_str.as_bytes());
-    out.extend_from_slice(&header);
-    out.extend_from_slice(data);
-    let rem = data.len() % 512;
-    if rem != 0 {
-        out.resize(out.len() + (512 - rem), 0);
-    }
-    Ok(())
-}
-
-/// Safely extracts a ustar tar archive into `dest_dir`, refusing absolute paths, `..`,
+/// Safely extracts a tar archive into `dest_dir`, refusing absolute paths, `..`,
 /// symlinks, hardlinks, device files, and any write outside `dest_dir`.
 pub fn extract_tar_safely(
     tar_bytes: &[u8],
@@ -264,35 +240,27 @@ pub fn extract_tar_safely(
 ) -> Result<FetchManifest, String> {
     std::fs::create_dir_all(dest_dir)
         .map_err(|e| format!("cannot create staging dir '{}': {e}", dest_dir.display()))?;
-    let mut offset = 0usize;
     let mut total_bytes = 0usize;
     let mut files = Vec::new();
 
-    while offset + 512 <= tar_bytes.len() {
-        let header = &tar_bytes[offset..offset + 512];
-        offset += 512;
-        if header.iter().all(|&b| b == 0) {
-            break;
-        }
-        let typeflag = header[156];
-        if typeflag != b'0' && typeflag != 0 {
+    let mut archive = tar::Archive::new(tar_bytes);
+    let entries = archive
+        .entries()
+        .map_err(|e| format!("invalid tar archive: {e}"))?;
+    for entry in entries {
+        let mut entry = entry.map_err(|e| format!("invalid tar archive: {e}"))?;
+        let kind = entry.header().entry_type();
+        if !kind.is_file() {
             return Err(format!(
                 "unsafe tar entry type '{}' rejected (symlinks/devices forbidden)",
-                typeflag as char
+                kind.as_byte() as char
             ));
         }
-        let raw_name = std::str::from_utf8(&header[..100])
-            .map_err(|_| "invalid utf-8 tar entry name".to_string())?
-            .trim_end_matches('\0');
+        let name = entry.path_bytes().into_owned();
+        let raw_name =
+            std::str::from_utf8(&name).map_err(|_| "invalid utf-8 tar entry name".to_string())?;
         let rel = validate_rel_path(raw_name)?;
-        let size_str = std::str::from_utf8(&header[124..136])
-            .map_err(|_| "invalid tar size".to_string())?
-            .trim_end_matches(['\0', ' ']);
-        let size = usize::from_str_radix(size_str, 8)
-            .map_err(|_| format!("invalid octal tar size '{size_str}'"))?;
-        if offset + size > tar_bytes.len() {
-            return Err("truncated tar archive".to_string());
-        }
+        let size = usize::try_from(entry.size()).map_err(|_| "invalid tar size".to_string())?;
         total_bytes = total_bytes
             .checked_add(size)
             .ok_or_else(|| "extracted size overflow".to_string())?;
@@ -301,18 +269,21 @@ pub fn extract_tar_safely(
                 "extraction cap exceeded: max_extracted_bytes ({max_extracted_bytes}) reached"
             ));
         }
-        let data = &tar_bytes[offset..offset + size];
-        let padded = size.div_ceil(512) * 512;
-        offset = offset.saturating_add(padded);
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut data)
+            .map_err(|e| format!("cannot read '{raw_name}' from the archive: {e}"))?;
+        if data.len() != size {
+            return Err("truncated tar archive".to_string());
+        }
 
         let target = dest_dir.join(&rel);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create parent dir: {e}"))?;
         }
-        std::fs::write(&target, data)
+        std::fs::write(&target, &data)
             .map_err(|e| format!("cannot write '{}': {e}", target.display()))?;
-        let digest = crypto::sha256(data);
+        let digest = crypto::sha256(&data);
         let sha_hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
         files.push(ArchiveEntryMeta {
             path: rel.to_string_lossy().replace('\\', "/"),
@@ -379,6 +350,32 @@ mod tests {
     }
 
     #[test]
+    fn test_archive_keeps_long_paths_and_refuses_links_and_truncation() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = format!("{}/{}/file.txt", "a".repeat(80), "b".repeat(120));
+        let source = dir.path().join("source");
+        std::fs::create_dir_all(source.join(&long).parent().unwrap()).unwrap();
+        std::fs::write(source.join(&long), b"content").unwrap();
+        let built = build_worktree_archive(&source, &[], ArchiveCaps::default()).unwrap();
+        let dest = dir.path().join("dest");
+        let manifest = extract_tar_safely(&built.tar_bytes, &dest, 1024, vec![]).unwrap();
+        assert_eq!(manifest.files[0].path, long);
+        assert_eq!(std::fs::read(dest.join(&long)).unwrap(), b"content");
+
+        let cut = &built.tar_bytes[..built.tar_bytes.len() - 1024 - 510];
+        assert!(extract_tar_safely(cut, &dest, 1024, vec![]).is_err());
+
+        let mut link = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        link.append_link(&mut header, "link", "/etc/passwd")
+            .unwrap();
+        let err = extract_tar_safely(&link.into_inner().unwrap(), &dest, 1024, vec![]).unwrap_err();
+        assert!(err.contains("unsafe tar entry type"), "got: {err}");
+    }
+
+    #[test]
     fn test_archive_enforces_caps() {
         let dir = std::env::temp_dir().join(format!("kubeadp-cap-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -396,5 +393,21 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("max_total_bytes"), "got: {err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_archive_skips_nested_git_and_rejects_explicit_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path();
+        std::fs::create_dir_all(src.join("sub/.git")).unwrap();
+        std::fs::write(src.join("sub/.git/config"), b"[core]").unwrap();
+        std::fs::write(src.join("sub/file.txt"), b"ok").unwrap();
+
+        let built = build_worktree_archive(src, &[], ArchiveCaps::default()).unwrap();
+        assert_eq!(built.file_count, 1);
+
+        let err = build_worktree_archive(src, &["sub/.git".to_string()], ArchiveCaps::default())
+            .unwrap_err();
+        assert!(err.contains(".git"), "got: {err}");
     }
 }

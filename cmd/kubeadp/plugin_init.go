@@ -9,7 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // Environment variable names for plugin-init
@@ -41,10 +44,16 @@ Environment variables:
   PLUGIN_PACKAGES   JSON array of npm package specifiers (required)
                     Example: ["cc-safety-net","@aexol/opencode-tui@^1.0.0"]
   PLUGIN_DIR        Target directory for installation (default: /plugins)`,
-	RunE: runPluginInit,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		logger := initLogger("plugin-init")
+		if err := runPluginInit(cmd, args, logger); err != nil {
+			initFail(logger, "install the plugins", err)
+		}
+		return nil
+	},
 }
 
-func runPluginInit(cmd *cobra.Command, args []string) error {
+func runPluginInit(cmd *cobra.Command, args []string, logger logr.Logger) error {
 	// Get plugin packages from environment
 	packagesJSON := os.Getenv(envPluginPackages)
 	if packagesJSON == "" {
@@ -57,15 +66,14 @@ func runPluginInit(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(packages) == 0 {
-		fmt.Println("plugin-init: No plugins to install")
+		logging.Log(logger, logging.LevelInfo, "no plugins to install", nil)
 		return nil
 	}
 
 	pluginDir := getEnvOrDefault(envPluginDir, defaultPluginDir)
 
-	fmt.Println("plugin-init: Installing OpenCode plugins...")
-	fmt.Printf("  Directory: %s\n", pluginDir)
-	fmt.Printf("  Packages: %v\n", packages)
+	logging.Log(logger, logging.LevelInfo, "install the plugins", nil,
+		logging.Str("directory", pluginDir), logging.Raw("packages", packages))
 
 	// Ensure plugin directory exists
 	if err := os.MkdirAll(pluginDir, 0755); err != nil { //nolint:gosec // Needs group/others access for random UID environments
@@ -101,13 +109,14 @@ func runPluginInit(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to read node_modules: %w", err)
 	}
 
-	fmt.Println("plugin-init: Installation complete!")
-	fmt.Printf("  Installed %d top-level packages\n", len(entries))
+	logging.Log(logger, logging.LevelInfo, "the plugins are installed", nil, logging.Int("packages", len(entries)))
 
 	// Set permissions for the executor container (which may run as a different user)
 	chmodCmd := exec.Command("chmod", "-R", "a+rX", pluginDir) //nolint:gosec // pluginDir from controlled env var
 	if err := chmodCmd.Run(); err != nil {
-		fmt.Printf("plugin-init: Warning: could not set permissions: %v\n", err)
+		logging.Log(logger, logging.LevelWarn, "set the permissions of the plugin directory", err,
+			logging.Object("Directory", "", pluginDir), logging.Action("ignored"),
+			logging.Hint("the executor container may not be able to read the plugins"))
 	}
 
 	return nil

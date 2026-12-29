@@ -36,7 +36,7 @@ type KubeadpConfigSpec struct {
 	// +kubebuilder:validation:MaxLength=253
 	ClusterDomain string `json:"clusterDomain,omitempty"`
 	// SystemImage configures the kubeadp system image used for internal components
-	// such as git-init and context-init containers.
+	// such as the context-init and plugin-init containers.
 	// If not specified, uses the built-in default image with IfNotPresent policy.
 	// +optional
 	SystemImage *SystemImageConfig `json:"systemImage,omitempty"`
@@ -61,6 +61,11 @@ type KubeadpConfigSpec struct {
 	// +optional
 	Observability *ObservabilitySpec `json:"observability,omitempty"`
 
+	// AgentDefaults are the settings of every Agent of the cluster that neither the Agent nor
+	// its template sets, so that a template does not have to repeat them.
+	// +optional
+	AgentDefaults *AgentDefaultsConfig `json:"agentDefaults,omitempty"`
+
 	// WorkerDefaults provides cluster-wide default settings for kubeadp-agent workers.
 	// Merged into Agent/Template worker settings as the base layer.
 	// +optional
@@ -73,6 +78,40 @@ type KubeadpConfigSpec struct {
 	// A2A configures cluster-wide A2A (Agent-to-Agent) settings.
 	// +optional
 	A2A *A2AConfig `json:"a2a,omitempty"`
+}
+
+// AgentDefaultsConfig defines cluster-wide default settings of Agents.
+type AgentDefaultsConfig struct {
+	// Engine is the cluster-wide default execution engine for Agents that set neither
+	// spec.engine nor a template engine (built-in default: opencode).
+	// +optional
+	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
+	Engine *AgentEngine `json:"engine,omitempty"`
+
+	// WorkspaceDir is the working directory of an Agent (built-in default: /workspace).
+	// +optional
+	// +kubebuilder:validation:Pattern=`^/.*`
+	WorkspaceDir string `json:"workspaceDir,omitempty"`
+
+	// PodSpec is combined with the podSpec of the template and the Agent: scheduling,
+	// resources, security context, extra volumes and environment variables.
+	// +optional
+	PodSpec *AgentPodSpec `json:"podSpec,omitempty"`
+
+	// CABundle configures custom CA certificates for TLS verification.
+	// +optional
+	CABundle *CABundleConfig `json:"caBundle,omitempty"`
+
+	// ImagePullSecrets are added to the ones of the template and the Agent. The Secrets must
+	// exist in the namespace of each Agent.
+	// +optional
+	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+
+	// Compaction is the cluster-wide default compaction settings for every Agent that
+	// sets neither spec.compaction nor a template compaction; per-field, the Agent wins
+	// over the template over these defaults.
+	// +optional
+	Compaction *CompactionConfig `json:"compaction,omitempty"`
 }
 
 // A2AConfig defines cluster-wide A2A settings.
@@ -88,15 +127,12 @@ type A2AAuditConfig struct {
 	// Enabled controls whether daemons record and stream A2A audit events and
 	// the operator stores them. Default: false.
 	// +optional
+	// +kubebuilder:default=false
 	Enabled bool `json:"enabled,omitempty"`
 }
 
 // JobDefaultsConfig defines cluster-wide default settings for jobs.
 type JobDefaultsConfig struct {
-	// Model default for jobs.
-	// +optional
-	Model string `json:"model,omitempty"`
-
 	// Effort default for jobs.
 	// +optional
 	Effort string `json:"effort,omitempty"`
@@ -144,7 +180,7 @@ type CleanupConfig struct {
 }
 
 // SystemImageConfig configures the kubeadp system image used for internal components
-// such as git-init and context-init containers.
+// such as the context-init and plugin-init containers.
 type SystemImageConfig struct {
 	// Image specifies the system image to use for internal kubeadp components.
 	// If not specified, defaults to the built-in DefaultOperatorImage.

@@ -42,56 +42,6 @@ func lifecycleFixture(t *testing.T) (*fakeWorker.Worker, *runtime.Scheme, []clie
 	return fw, scheme, []client.Object{agent, secret}
 }
 
-func TestAttachedJobBindsAndFollowsWorkerJob(t *testing.T) {
-	fw, scheme, objs := lifecycleFixture(t)
-	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "running", Engine: "antigravity"})
-
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "attached", Namespace: "default"},
-		Spec: kubeadpv1alpha1.JobSpec{
-			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
-			Attach:   &kubeadpv1alpha1.JobAttach{JobID: "w-1"},
-		},
-	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
-	r := &JobReconciler{Client: cl, Scheme: scheme}
-	key := types.NamespacedName{Name: "attached", Namespace: "default"}
-
-	for i := 0; i < 2; i++ {
-		if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
-			t.Fatalf("reconcile %d: %v", i, err)
-		}
-	}
-	var got kubeadpv1alpha1.Job
-	if err := cl.Get(context.Background(), key, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Status.JobID != "w-1" || got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
-		t.Fatalf("not bound/running: id=%q phase=%q", got.Status.JobID, got.Status.Phase)
-	}
-	if got.Status.PodName != "" {
-		t.Fatalf("an attached Job must not create a submit pod, got %q", got.Status.PodName)
-	}
-	if !containsString(got.Finalizers, kubeadpv1alpha1.WorkerJobFinalizer) {
-		t.Fatalf("worker-job finalizer missing: %v", got.Finalizers)
-	}
-	if got.Status.Worker == nil || got.Status.Worker.Engine != "antigravity" {
-		t.Fatalf("worker state not mirrored: %+v", got.Status.Worker)
-	}
-
-	// The worker job finishes: the Job completes with it.
-	fw.AddJob(&kubeadp.Job{JobID: "w-1", Status: "done", Engine: "antigravity"})
-	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
-		t.Fatal(err)
-	}
-	if err := cl.Get(context.Background(), key, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
-		t.Fatalf("expected Completed, got %q", got.Status.Phase)
-	}
-}
-
 func TestDeletingJobCleansWorkerJob(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -143,20 +93,58 @@ func TestDeletingJobCleansWorkerJob(t *testing.T) {
 	}
 }
 
+// A Job deleted before status.jobId was written still owns the worker job it
+// started: it is found by the Job UID, and other worker jobs are left alone.
+func TestDeletingJobWithoutJobIDCleansItsWorkerJob(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-own", Status: "running", IdempotencyKey: "uid-own"})
+	fw.AddJob(&kubeadp.Job{JobID: "w-other", Status: "running", IdempotencyKey: "uid-other"})
+	now := metav1.Now()
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "gone", Namespace: "default", UID: "uid-own",
+			Finalizers:        []string{kubeadpv1alpha1.WorkerJobFinalizer},
+			DeletionTimestamp: &now,
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "gone", Namespace: "default"}}); err != nil {
+		t.Fatal(err)
+	}
+	killed, cleaned := false, false
+	for _, rec := range fw.Requests() {
+		if strings.Contains(rec.Path, "/jobs/w-other/") {
+			t.Fatalf("the worker job of another Job was touched: %s %s", rec.Method, rec.Path)
+		}
+		killed = killed || strings.Contains(rec.Path, "/jobs/w-own/kill")
+		cleaned = cleaned || strings.Contains(rec.Path, "/jobs/w-own/clean")
+	}
+	if !killed || !cleaned {
+		t.Fatalf("kill=%v clean=%v, want both", killed, cleaned)
+	}
+}
+
 func TestForkCreatesBoundJob(t *testing.T) {
 	_, scheme, objs := lifecycleFixture(t)
 	parent := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "parent", Namespace: "default"},
 		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status:     kubeadpv1alpha1.JobExecutionStatus{JobID: "parent-worker-1"},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(objs, parent)...).Build()
 	r := &JobReconciler{Client: cl, Scheme: scheme}
 
-	if err := r.createForkedJob(context.Background(), parent, "ABCDEF123456789"); err != nil {
+	name, err := r.createForkedJob(context.Background(), parent, "ABCDEF123456789", "", "go on")
+	if err != nil {
 		t.Fatal(err)
 	}
+	if name != "parent-fork-abcdef123456789" {
+		t.Fatalf("unexpected fork name: %q", name)
+	}
 	// idempotent
-	if err := r.createForkedJob(context.Background(), parent, "ABCDEF123456789"); err != nil {
+	if _, err := r.createForkedJob(context.Background(), parent, "ABCDEF123456789", "", "go on"); err != nil {
 		t.Fatalf("second create must be a no-op: %v", err)
 	}
 	var list kubeadpv1alpha1.JobList
@@ -169,9 +157,44 @@ func TestForkCreatesBoundJob(t *testing.T) {
 			fork = &list.Items[i]
 		}
 	}
-	if fork == nil || fork.Spec.Attach == nil || fork.Spec.Attach.JobID != "ABCDEF123456789" ||
+	if fork == nil || fork.Spec.FromWorktree != "parent-worker-1" ||
 		fork.Labels[kubeadpv1alpha1.LabelForkedFrom] != "parent" || fork.Spec.AgentRef.Name != "a" {
 		t.Fatalf("unexpected fork Job: %+v", fork)
+	}
+}
+
+func TestCreateReviewJob_CreatesJobObjectFirst(t *testing.T) {
+	_, scheme, objs := lifecycleFixture(t)
+	parent := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "parent", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status:     kubeadpv1alpha1.JobExecutionStatus{JobID: "parent-worker-1"},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(objs, parent)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	name, err := r.createReviewJob(context.Background(), parent, "REV001", "rev-model", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "parent-review-rev001" {
+		t.Fatalf("unexpected review name: %q", name)
+	}
+	// Idempotent across retries.
+	if _, err := r.createReviewJob(context.Background(), parent, "REV001", "rev-model", ""); err != nil {
+		t.Fatalf("second create must be a no-op: %v", err)
+	}
+	var review kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: name, Namespace: "default"}, &review); err != nil {
+		t.Fatalf("review Job not created: %v", err)
+	}
+	if review.Spec.FromWorktree != "parent-worker-1" ||
+		review.Spec.Model != "rev-model" ||
+		review.Spec.Plan == nil || !*review.Spec.Plan ||
+		review.Labels[kubeadpv1alpha1.LabelReviewedFrom] != "parent" ||
+		review.Spec.AgentRef == nil || review.Spec.AgentRef.Name != "a" ||
+		review.Spec.Description == nil || *review.Spec.Description == "" {
+		t.Fatalf("unexpected review Job: %+v", review)
 	}
 }
 
@@ -182,43 +205,6 @@ func containsString(list []string, s string) bool {
 		}
 	}
 	return false
-}
-
-func TestRunningJobLearnsWorkerJobIDFromSubmitPodLog(t *testing.T) {
-	_, scheme, objs := lifecycleFixture(t)
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-		Status: kubeadpv1alpha1.JobExecutionStatus{
-			Phase: kubeadpv1alpha1.JobPhaseRunning, PodName: "r-pod",
-		},
-	}
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "r-pod", Namespace: "default"},
-		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job, pod)...).Build()
-	r := &JobReconciler{Client: cl, Scheme: scheme}
-	r.PodLogReader = func(_ context.Context, ns, p, c string, _ int64) (string, error) {
-		if ns != "default" || p != "r-pod" || c != jobSubmitContainerName {
-			t.Errorf("unexpected log read %s/%s/%s", ns, p, c)
-		}
-		return "[job-submit] server: x\n[job-submit] job created: 3f9a10bc\n", nil
-	}
-	key := types.NamespacedName{Name: "r", Namespace: "default"}
-	var cur kubeadpv1alpha1.Job
-	_ = cl.Get(context.Background(), key, &cur)
-	if err := r.updateJobStatusFromPod(context.Background(), &cur); err != nil {
-		t.Fatal(err)
-	}
-	var got kubeadpv1alpha1.Job
-	_ = cl.Get(context.Background(), key, &got)
-	if got.Status.JobID != "3f9a10bc" || got.Status.Worker == nil || got.Status.Worker.Status != "running" {
-		t.Fatalf("worker job id not learned while running: %+v", got.Status)
-	}
-	if !containsString(got.Finalizers, kubeadpv1alpha1.WorkerJobFinalizer) {
-		t.Fatalf("finalizer missing: %v", got.Finalizers)
-	}
 }
 
 // The stop annotation must stop a Job whose worker job is still running: the worker sync asks for a
@@ -235,8 +221,7 @@ func TestStopAnnotationStopsRunningJobAndKillsWorkerJob(t *testing.T) {
 		},
 		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
 		Status: kubeadpv1alpha1.JobExecutionStatus{
-			Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-1", PodName: "j-pod",
-			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
+			Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-1", Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
 		},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
@@ -295,7 +280,6 @@ func TestTimeoutWithNoWorkerMirrorRecordsKilled(t *testing.T) {
 			// A fully-running job has a Pod; without one, Reconcile treats a
 			// Running job as incomplete and initializes it instead of reaching
 			// the timeout path.
-			PodName: "j-timeout-nomirror-pod",
 			// No Worker mirror: the worker job id is known but the status was never read.
 		},
 	}
@@ -330,326 +314,166 @@ func TestTimeoutWithNoWorkerMirrorRecordsKilled(t *testing.T) {
 	}
 }
 
-func TestAttachedJobHonorsStopAnnotationAndTimeout(t *testing.T) {
+// TestDeletingLastJobStillCleansWorkerJob verifies that deleting the Job that
+// started a worker job kills and cleans that worker job.
+func TestDeletingLastJobStillCleansWorkerJob(t *testing.T) {
 	fw, scheme, objs := lifecycleFixture(t)
-	fw.AddJob(&kubeadp.Job{JobID: "w-attached", Status: "running", Engine: "opencode"})
+	fw.AddJob(&kubeadp.Job{JobID: "w-10", Status: "running"})
 
-	// 1. Attached job with stop annotation
-	job := &kubeadpv1alpha1.Job{
+	now := metav1.Now()
+	deleting := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "j-attached-stop", Namespace: "default",
-			Annotations: map[string]string{AnnotationStop: "true"},
-			Finalizers:  []string{kubeadpv1alpha1.WorkerJobFinalizer},
-		},
-		Spec: kubeadpv1alpha1.JobSpec{
-			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
-			Attach:   &kubeadpv1alpha1.JobAttach{JobID: "w-attached"},
-		},
-		Status: kubeadpv1alpha1.JobExecutionStatus{
-			Phase:  kubeadpv1alpha1.JobPhaseRunning,
-			JobID:  "w-attached",
-			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
-		},
-	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
-	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
-	key := types.NamespacedName{Name: "j-attached-stop", Namespace: "default"}
-
-	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
-		t.Fatal(err)
-	}
-	var got kubeadpv1alpha1.Job
-	if err := cl.Get(context.Background(), key, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
-		t.Fatalf("expected attached stopped job Phase=Completed, got %s", got.Status.Phase)
-	}
-	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeStopped); c == nil || c.Reason != kubeadpv1alpha1.ReasonUserStopped {
-		t.Fatalf("expected ConditionTypeStopped with ReasonUserStopped, got %+v", got.Status.Conditions)
-	}
-
-	// 2. Attached job with expired timeout
-	past := metav1.NewTime(time.Now().Add(-10 * time.Minute))
-	jobTimeout := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "j-attached-timeout",
-			Namespace:  "default",
-			Finalizers: []string{kubeadpv1alpha1.WorkerJobFinalizer},
-		},
-		Spec: kubeadpv1alpha1.JobSpec{
-			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
-			Attach:   &kubeadpv1alpha1.JobAttach{JobID: "w-attached"},
-			Timeout:  &metav1.Duration{Duration: 5 * time.Minute},
-		},
-		Status: kubeadpv1alpha1.JobExecutionStatus{
-			Phase:     kubeadpv1alpha1.JobPhaseRunning,
-			JobID:     "w-attached",
-			StartTime: &past,
-			Worker:    &kubeadpv1alpha1.WorkerJobStatus{Status: "running", StartedAt: &past},
-		},
-	}
-	cl2 := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, jobTimeout)...).Build()
-	r2 := &JobReconciler{Client: cl2, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
-	key2 := types.NamespacedName{Name: "j-attached-timeout", Namespace: "default"}
-
-	if _, err := r2.Reconcile(context.Background(), ctrl.Request{NamespacedName: key2}); err != nil {
-		t.Fatal(err)
-	}
-	var got2 kubeadpv1alpha1.Job
-	if err := cl2.Get(context.Background(), key2, &got2); err != nil {
-		t.Fatal(err)
-	}
-	if got2.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
-		t.Fatalf("expected attached timed out job Phase=Completed, got %s", got2.Status.Phase)
-	}
-	if c := meta.FindStatusCondition(got2.Status.Conditions, kubeadpv1alpha1.ConditionTypeStopped); c == nil || c.Reason != kubeadpv1alpha1.ReasonTimeout {
-		t.Fatalf("expected ConditionTypeStopped with ReasonTimeout, got %+v", got2.Status.Conditions)
-	}
-}
-
-func TestSubmitPodNotFoundMarksJobFailed(t *testing.T) {
-	_, scheme, objs := lifecycleFixture(t)
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "j-lost-pod", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-		Status: kubeadpv1alpha1.JobExecutionStatus{
-			Phase:   kubeadpv1alpha1.JobPhaseRunning,
-			PodName: "nonexistent-pod",
-		},
-	}
-
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
-	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
-
-	var cur kubeadpv1alpha1.Job
-	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-lost-pod", Namespace: "default"}, &cur)
-	if err := r.updateJobStatusFromPod(context.Background(), &cur); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	var got kubeadpv1alpha1.Job
-	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-lost-pod", Namespace: "default"}, &got)
-	if got.Status.Phase != kubeadpv1alpha1.JobPhaseFailed {
-		t.Fatalf("expected Phase Failed, got %s", got.Status.Phase)
-	}
-	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeSucceeded); c == nil || c.Reason != kubeadpv1alpha1.ReasonPodNotFound {
-		t.Fatalf("expected Succeeded=False with ReasonPodNotFound, got %+v", got.Status.Conditions)
-	}
-}
-
-func TestSubmitPodFailedBeforeJobIDLearned(t *testing.T) {
-	_, scheme, objs := lifecycleFixture(t)
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "j-submit-fail", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-		Status: kubeadpv1alpha1.JobExecutionStatus{
-			Phase:   kubeadpv1alpha1.JobPhaseRunning,
-			PodName: "failed-submit-pod",
-		},
-	}
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "failed-submit-pod", Namespace: "default"},
-		Status: corev1.PodStatus{
-			Phase: corev1.PodFailed,
-			ContainerStatuses: []corev1.ContainerStatus{
-				{
-					Name: jobSubmitContainerName,
-					State: corev1.ContainerState{
-						Terminated: &corev1.ContainerStateTerminated{
-							ExitCode: 1,
-							Reason:   "Error",
-							Message:  "fatal: connection refused",
-						},
-					},
-				},
-			},
-		},
-	}
-
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job, pod)...).Build()
-	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
-
-	var cur kubeadpv1alpha1.Job
-	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-submit-fail", Namespace: "default"}, &cur)
-	if err := r.updateJobStatusFromPod(context.Background(), &cur); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	var got kubeadpv1alpha1.Job
-	_ = cl.Get(context.Background(), types.NamespacedName{Name: "j-submit-fail", Namespace: "default"}, &got)
-	if got.Status.Phase != kubeadpv1alpha1.JobPhaseFailed {
-		t.Fatalf("expected Phase Failed, got %s", got.Status.Phase)
-	}
-	if c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeSucceeded); c == nil || c.Reason != kubeadpv1alpha1.ReasonSubmitFailed {
-		t.Fatalf("expected Succeeded=False with ReasonSubmitFailed, got %+v", got.Status.Conditions)
-	}
-}
-
-func TestTimeoutBeforeJobIDBoundBindsFromPodLogAndKillsWorkerJob(t *testing.T) {
-	fw, scheme, objs := lifecycleFixture(t)
-	fw.AddJob(&kubeadp.Job{JobID: "w-timeout", Status: "running", Engine: "opencode"})
-
-	start := metav1.NewTime(time.Now().Add(-5 * time.Second))
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "j-to", Namespace: "default"},
-		Spec: kubeadpv1alpha1.JobSpec{
-			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
-			Timeout:  &metav1.Duration{Duration: 1 * time.Second},
-		},
-		Status: kubeadpv1alpha1.JobExecutionStatus{
-			Phase:     kubeadpv1alpha1.JobPhaseRunning,
-			PodName:   "j-to-pod",
-			StartTime: &start,
-		},
-	}
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "j-to-pod", Namespace: "default"},
-		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job, pod)...).Build()
-	r := &JobReconciler{
-		Client:   cl,
-		Scheme:   scheme,
-		Recorder: events.NewFakeRecorder(10),
-		PodLogReader: func(_ context.Context, ns, p, c string, _ int64) (string, error) {
-			return "[job-submit] job created: w-timeout\n", nil
-		},
-	}
-	key := types.NamespacedName{Name: "j-to", Namespace: "default"}
-	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
-		t.Fatal(err)
-	}
-
-	var got kubeadpv1alpha1.Job
-	if err := cl.Get(context.Background(), key, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Status.JobID != "w-timeout" {
-		t.Fatalf("expected JobID w-timeout, got %q", got.Status.JobID)
-	}
-	if got.Status.Worker == nil || got.Status.Worker.Status != "killed" {
-		t.Fatalf("expected worker status killed, got %+v", got.Status.Worker)
-	}
-	if got.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
-		t.Fatalf("expected Phase Completed, got %s", got.Status.Phase)
-	}
-	killed := false
-	for _, rec := range fw.Requests() {
-		if rec.Method == "POST" && strings.HasSuffix(rec.Path, "/jobs/w-timeout/kill") {
-			killed = true
-		}
-	}
-	if !killed {
-		t.Fatalf("expected worker job w-timeout to be killed; requests: %+v", fw.Requests())
-	}
-}
-
-func TestStopBeforeJobIDBoundBindsFromTerminationMessageAndKillsWorkerJob(t *testing.T) {
-	fw, scheme, objs := lifecycleFixture(t)
-	fw.AddJob(&kubeadp.Job{JobID: "w-stop", Status: "running", Engine: "opencode"})
-
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        "j-stop",
-			Namespace:   "default",
-			Annotations: map[string]string{AnnotationStop: "true"},
+			Name: "only", Namespace: "default", UID: "uid-only",
+			Finalizers:        []string{kubeadpv1alpha1.WorkerJobFinalizer},
+			DeletionTimestamp: &now,
 		},
 		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
 		Status: kubeadpv1alpha1.JobExecutionStatus{
-			Phase:   kubeadpv1alpha1.JobPhaseRunning,
-			PodName: "j-stop-pod",
-		},
-	}
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "j-stop-pod", Namespace: "default"},
-		Status: corev1.PodStatus{
-			Phase: corev1.PodSucceeded,
-			ContainerStatuses: []corev1.ContainerStatus{
-				{
-					Name: jobSubmitContainerName,
-					State: corev1.ContainerState{
-						Terminated: &corev1.ContainerStateTerminated{
-							Message: `{"jobId":"w-stop"}`,
-						},
-					},
-				},
-			},
+			Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-10",
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
 		},
 	}
 
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job, pod)...).Build()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(append(objs, deleting)...).Build()
 	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
-	key := types.NamespacedName{Name: "j-stop", Namespace: "default"}
+	key := types.NamespacedName{Name: "only", Namespace: "default"}
+
 	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
 		t.Fatal(err)
 	}
 
-	var got kubeadpv1alpha1.Job
-	if err := cl.Get(context.Background(), key, &got); err != nil {
-		t.Fatal(err)
+	var after kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &after); err == nil || !apierrors.IsNotFound(err) {
+		t.Fatalf("Job should be gone once the finalizer is removed, err=%v", err)
 	}
-	if got.Status.JobID != "w-stop" {
-		t.Fatalf("expected JobID w-stop, got %q", got.Status.JobID)
-	}
-	if got.Status.Worker == nil || got.Status.Worker.Status != "killed" {
-		t.Fatalf("expected worker status killed, got %+v", got.Status.Worker)
-	}
-	killed := false
+	killed, cleaned := false, false
 	for _, rec := range fw.Requests() {
-		if rec.Method == "POST" && strings.HasSuffix(rec.Path, "/jobs/w-stop/kill") {
+		if strings.Contains(rec.Path, "/jobs/w-10/kill") {
 			killed = true
 		}
+		if strings.Contains(rec.Path, "/jobs/w-10/clean") {
+			cleaned = true
+		}
 	}
-	if !killed {
-		t.Fatalf("expected worker job w-stop to be killed; requests: %+v", fw.Requests())
+	if !killed || !cleaned {
+		t.Fatalf("last Job deletion should kill and clean the worker job: kill=%v clean=%v", killed, cleaned)
 	}
 }
 
-func TestTimeoutRequeuesBrieflyWhileSubmitPodRunningWithoutJobID(t *testing.T) {
-	_, scheme, objs := lifecycleFixture(t)
-
-	start := metav1.NewTime(time.Now().Add(-2 * time.Second))
-	job := &kubeadpv1alpha1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "j-wait", Namespace: "default"},
-		Spec: kubeadpv1alpha1.JobSpec{
-			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
-			Timeout:  &metav1.Duration{Duration: 1 * time.Second},
+func TestUpgradeRemovesAdoptedJobWhoseWorkerJobBelongsToNormalJob(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-up", Status: "running"})
+	adopted := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "adopted-x", Namespace: "default",
+			Labels:      map[string]string{legacyAdoptedLabel: "true"},
+			Finalizers:  []string{kubeadpv1alpha1.WorkerJobFinalizer},
+			Annotations: map[string]string{"kubeadp.io/adopted-from": "jobset-x"},
 		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
 		Status: kubeadpv1alpha1.JobExecutionStatus{
-			Phase:     kubeadpv1alpha1.JobPhaseRunning,
-			PodName:   "j-wait-pod",
-			StartTime: &start,
+			Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-up",
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
 		},
 	}
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "j-wait-pod", Namespace: "default"},
-		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	owner := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "real", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-up",
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(append(objs, adopted, owner)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+
+	key := types.NamespacedName{Name: "adopted-x", Namespace: "default"}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
 	}
 
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job, pod)...).Build()
-	r := &JobReconciler{
-		Client:   cl,
-		Scheme:   scheme,
-		Recorder: events.NewFakeRecorder(10),
-		PodLogReader: func(_ context.Context, ns, p, c string, _ int64) (string, error) {
-			return "", nil
+	// The adopted object is removed...
+	var after kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &after); err == nil || !apierrors.IsNotFound(err) {
+		t.Fatalf("adopted object should be gone, err=%v", err)
+	}
+	// ...the normal Job and its worker job stay...
+	var ownerAfter kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "real", Namespace: "default"}, &ownerAfter); err != nil {
+		t.Fatalf("normal Job should remain: %v", err)
+	}
+	// ...and the worker job, worktree and log were NOT killed or cleaned.
+	for _, rec := range fw.Requests() {
+		if strings.Contains(rec.Path, "/jobs/w-up/kill") || strings.Contains(rec.Path, "/jobs/w-up/clean") {
+			t.Fatalf("upgrade must not kill or clean the worker job, got request %s", rec.Path)
+		}
+	}
+}
+
+func TestUpgradePromotesAdoptedJobWithNoNormalOwner(t *testing.T) {
+	_, scheme, objs := lifecycleFixture(t)
+	adopted := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "adopted-hist", Namespace: "default",
+			Labels: map[string]string{legacyAdoptedLabel: "true"},
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-hist",
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
 		},
 	}
-	key := types.NamespacedName{Name: "j-wait", Namespace: "default"}
-	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key})
-	if err != nil {
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(append(objs, adopted)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+
+	key := types.NamespacedName{Name: "adopted-hist", Namespace: "default"}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
 		t.Fatal(err)
 	}
-	if res.RequeueAfter <= 0 {
-		t.Fatalf("expected RequeueAfter > 0 while submit pod is still running without jobId, got %+v", res)
+	var after kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &after); err != nil {
+		t.Fatalf("adopted object with no normal owner should remain: %v", err)
 	}
-	var got kubeadpv1alpha1.Job
-	if err := cl.Get(context.Background(), key, &got); err != nil {
+	// The adopted label is removed once, so the object becomes an ordinary Job
+	// whose status is followed and that is cleaned up normally.
+	if _, still := after.Labels[legacyAdoptedLabel]; still {
+		t.Fatalf("adopted label should have been removed")
+	}
+	if after.Status.JobID != "w-hist" || after.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("status should be followed, got phase=%q jobId=%q", after.Status.Phase, after.Status.JobID)
+	}
+}
+
+func TestUpgradePromotesFinishedAdoptedJobWithNoNormalOwner(t *testing.T) {
+	_, scheme, objs := lifecycleFixture(t)
+	adopted := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "adopted-done", Namespace: "default",
+			Labels: map[string]string{legacyAdoptedLabel: "true"},
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseCompleted, JobID: "w-done",
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+		WithObjects(append(objs, adopted)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+
+	key := types.NamespacedName{Name: "adopted-done", Namespace: "default"}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err != nil {
 		t.Fatal(err)
 	}
-	if got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
-		t.Fatalf("expected Job to remain Running while waiting for jobId, got %s", got.Status.Phase)
+	var after kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), key, &after); err != nil {
+		t.Fatalf("adopted object with no normal owner should remain: %v", err)
+	}
+	if _, still := after.Labels[legacyAdoptedLabel]; still {
+		t.Fatalf("adopted label should have been removed")
+	}
+	if after.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted {
+		t.Fatalf("status should be followed, got phase=%q", after.Status.Phase)
 	}
 }

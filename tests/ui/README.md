@@ -36,12 +36,15 @@ BASE_URL=http://localhost:2746 npm run test:screenshots
 
 ## Running via Playwright MCP
 
+For a pod without a browser of its own. `serve-fixtures.js` serves `ui/dist` and the fixtures on an address the browser reaches, `run-mcp.py` runs the generated sections one after the other, each in a browser context of its own.
+
 ```bash
 cd tests/ui
-BASE_URL=https://... TOKEN=... node build-mcp.js
+PORT=18000 node serve-fixtures.js &
+export BASE_URL=http://<address of this pod>:18000 MCP_URL=http://<playwright-mcp>:8931/mcp
+TOKEN=mock-token node build-mcp.js
+python3 run-mcp.py            # all sections, or parts of their names: run-mcp.py 23- login
 ```
-
-Run each generated file in `tests/ui/.generated/*.js` with `browser_run_code_unsafe`.
 
 ## Offline Check
 

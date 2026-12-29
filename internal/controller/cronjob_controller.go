@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"sort"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -28,6 +30,18 @@ const (
 	// before resetting. Prevents infinite loops during clock skew or long suspends.
 	MaxMissedSchedules = 100
 )
+
+// jobAdmissionRefused is returned by createJob when the API server refuses
+// the Job at admission (for example the provider quota refusal by the
+// admission policy). The CronJob records it as a skipped run; the next
+// schedule tries again.
+type jobAdmissionRefused struct {
+	message string
+}
+
+func (e *jobAdmissionRefused) Error() string {
+	return e.message
+}
 
 // CronJobReconciler reconciles a CronJob object
 type CronJobReconciler struct {
@@ -58,10 +72,10 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	// Parse the cron schedule
 	sched, err := r.parseSchedule(cronJob)
 	if err != nil {
-		log.Error(err, "invalid cron schedule", "schedule", cronJob.Spec.Schedule)
+		logReconcileFailure(log, err, "parse the cron schedule", cronJob, logging.Str("schedule", cronJob.Spec.Schedule), logging.Action("gave-up"), logging.Hint("fix the spec.schedule of the CronJob"))
 		r.setCondition(cronJob, ConditionReady, metav1.ConditionFalse, "InvalidSchedule", fmt.Sprintf("Invalid cron schedule: %v", err))
 		if statusErr := r.Status().Update(ctx, cronJob); statusErr != nil {
-			log.Error(statusErr, "failed to update status")
+			logReconcileFailure(log, statusErr, "update the CronJob status", cronJob)
 		}
 		return ctrl.Result{}, nil // Don't requeue, schedule is invalid
 	}
@@ -70,6 +84,17 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	childJobs, err := r.ListChildJobs(ctx, cronJob)
 	if err != nil {
 		return ctrl.Result{}, err
+	}
+
+	// Consume the manual-trigger annotation before mutating status in
+	// memory: the patch response replaces the object and would drop the
+	// unsaved status changes.
+	triggerPending := cronJob.Annotations != nil &&
+		cronJob.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] == "true"
+	if triggerPending {
+		if err := r.consumeTriggerAnnotation(ctx, cronJob); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	// Categorize child Jobs
@@ -103,20 +128,12 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		})
 	}
 
-	triggerPending := cronJob.Annotations != nil &&
-		cronJob.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] == "true"
-
 	// Check if suspended. A trigger annotation set while suspended is
-	// consumed (dropped) here so it cannot leak and fire after a resume.
+	// consumed (dropped) above so it cannot leak and fire after a resume.
 	if cronJob.Spec.Suspend != nil && *cronJob.Spec.Suspend {
 		log.V(1).Info("CronJob is suspended, skipping scheduling")
 		r.setCondition(cronJob, ConditionReady, metav1.ConditionFalse, "Suspended", "CronJob is suspended")
 		cronJob.Status.NextScheduleTime = nil
-		if triggerPending {
-			if err := r.consumeTriggerAnnotation(ctx, cronJob); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
 		if statusErr := r.Status().Update(ctx, cronJob); statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
@@ -127,10 +144,6 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	// scheduled path (retained limit + concurrency policy).
 	if triggerPending {
 		log.Info("manual trigger detected")
-
-		if err := r.consumeTriggerAnnotation(ctx, cronJob); err != nil {
-			return ctrl.Result{}, err
-		}
 
 		reason, message, err := r.decideJobCreation(ctx, cronJob, childJobs)
 		if err != nil {
@@ -146,7 +159,16 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			r.setCondition(cronJob, ConditionReady, status, reason, message)
 			r.Recorder.Eventf(cronJob, nil, eventType, reason, "Trigger", "%s", message)
 		} else if created, err := r.createJob(ctx, cronJob, now, true); err != nil {
-			return ctrl.Result{}, err
+			var refused *jobAdmissionRefused
+			if !stderrors.As(err, &refused) {
+				return ctrl.Result{}, err
+			}
+			// The run was refused at admission (provider quota): record it as
+			// a skipped run. The trigger is already consumed; the next trigger
+			// or schedule tries again.
+			r.setCondition(cronJob, ConditionReady, metav1.ConditionFalse, "RunSkipped", refused.message)
+			r.Recorder.Eventf(cronJob, nil, corev1.EventTypeWarning, "RunSkipped", "Trigger",
+				"Triggered run skipped: %s", refused.message)
 		} else if created {
 			cronJob.Status.LastScheduleTime = &metav1.Time{Time: now}
 			cronJob.Status.TotalExecutions++
@@ -247,16 +269,27 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 	// Create the scheduled Job
 	created, err := r.createJob(ctx, cronJob, *scheduledTime, false)
-	if err != nil {
+	var refused *jobAdmissionRefused
+	switch {
+	case stderrors.As(err, &refused):
+		// The run was refused at admission (provider quota): record it as a
+		// skipped run, mark the schedule as consumed (no retry in the loop)
+		// and try again on the next schedule.
+		log.Info("scheduled run skipped at admission", "reason", refused.message)
+		cronJob.Status.LastScheduleTime = &metav1.Time{Time: *scheduledTime}
+		r.setCondition(cronJob, ConditionReady, metav1.ConditionFalse, "RunSkipped", refused.message)
+		r.Recorder.Eventf(cronJob, nil, corev1.EventTypeWarning, "RunSkipped", "Schedule",
+			"Run at %s skipped: %s", scheduledTime.Format(time.RFC3339), refused.message)
+	case err != nil:
 		return ctrl.Result{}, err
+	default:
+		// Update status only if a new Job was actually created
+		cronJob.Status.LastScheduleTime = &metav1.Time{Time: *scheduledTime}
+		if created {
+			cronJob.Status.TotalExecutions++
+		}
+		r.setCondition(cronJob, ConditionReady, metav1.ConditionTrue, "Scheduled", "Job created successfully")
 	}
-
-	// Update status only if a new Job was actually created
-	cronJob.Status.LastScheduleTime = &metav1.Time{Time: *scheduledTime}
-	if created {
-		cronJob.Status.TotalExecutions++
-	}
-	r.setCondition(cronJob, ConditionReady, metav1.ConditionTrue, "Scheduled", "Job created successfully")
 
 	if statusErr := r.Status().Update(ctx, cronJob); statusErr != nil {
 		return ctrl.Result{}, statusErr
@@ -362,8 +395,9 @@ func effectiveConcurrencyPolicy(cronJob *kubeadpv1alpha1.CronJob) kubeadpv1alpha
 }
 
 // consumeTriggerAnnotation removes the manual-trigger annotation. The spec
-// change is applied with a patch (a no-op once the annotation is gone) so it
-// does not race with the status update.
+// change is applied with a patch (a no-op once the annotation is gone). Call
+// it before mutating status in memory: the patch response replaces the
+// object and would drop unsaved status changes.
 func (r *CronJobReconciler) consumeTriggerAnnotation(ctx context.Context, cronJob *kubeadpv1alpha1.CronJob) error {
 	patch := client.MergeFrom(cronJob.DeepCopy())
 	delete(cronJob.Annotations, kubeadpv1alpha1.CronJobTriggerAnnotation)
@@ -486,6 +520,15 @@ func (r *CronJobReconciler) createJob(ctx context.Context, cronJob *kubeadpv1alp
 				}
 				log.V(1).Info("Job already exists, skipping creation", "job", jobName)
 				return false, nil
+			}
+			// An admission refusal (for example the provider quota denial by
+			// the admission policy) is not transient: it must not be retried
+			// in the reconcile loop. The caller records the skipped run and
+			// the next schedule tries again.
+			var statusErr *errors.StatusError
+			if stderrors.As(err, &statusErr) && statusErr.ErrStatus.Message != "" &&
+				(statusErr.ErrStatus.Reason == metav1.StatusReasonForbidden || statusErr.ErrStatus.Reason == metav1.StatusReasonInvalid) {
+				return false, &jobAdmissionRefused{message: statusErr.ErrStatus.Message}
 			}
 			r.Recorder.Eventf(cronJob, nil, corev1.EventTypeWarning, "JobCreationFailed", "CreateJob",
 				"Failed to create Job %s: %v", jobName, err)

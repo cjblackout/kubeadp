@@ -85,21 +85,33 @@ async function clickTabAndWait(page, tabLocator, opts = {}) {
  */
 async function expandAllSections(page, opts = {}) {
   const timeout = opts.timeout || 5000;
+  // The form's sections mount only once the form data has loaded, so wait for
+  // the first collapsible toggle before reading the page: deciding on an empty
+  // DOM would race the render and leave sections collapsed.
+  await page.locator('form section > button[aria-expanded]').first()
+    .waitFor({ state: 'attached', timeout }).catch(() => {});
   const expandBtn = page.getByRole('button', { name: /^Expand All$/ }).first();
   if (await expandBtn.isVisible().catch(() => false)) {
     await expandBtn.click();
   }
-  // Also expand any nested uncontrolled CollapsibleSection toggles (e.g. inside JobOptionsForm).
-  for (let pass = 0; pass < 5; pass++) {
+  // Also expand any nested uncontrolled CollapsibleSection toggles (e.g. inside
+  // ProjectSpecForm). Re-query the locator after every click: expanding a section
+  // re-renders the DOM, so a snapshot taken beforehand goes stale.
+  for (let i = 0; i < 40; i++) {
     const collapsed = page.locator('form section > button[aria-expanded="false"]');
     const count = await collapsed.count();
     if (count === 0) break;
-    for (let i = 0; i < count; i++) {
-      const btn = collapsed.nth(i);
+    let clicked = false;
+    for (let j = 0; j < count; j++) {
+      const btn = collapsed.nth(j);
       if (await btn.isVisible().catch(() => false)) {
         await btn.click().catch(() => {});
+        clicked = true;
+        break;
       }
     }
+    if (!clicked) break; // every collapsed toggle is hidden (inside a collapsed parent)
+    await page.waitForTimeout(150);
   }
   await page.waitForFunction(
     () => {

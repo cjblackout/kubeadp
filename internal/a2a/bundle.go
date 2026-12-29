@@ -25,12 +25,13 @@ import (
 // epoch (a bundle whose epoch is older than the last seen one is refused) and
 // the maxStale window (a bundle older than maxStale fails new sends closed).
 //
-// Built-in team defaults (SPEC §7.6, architecture v2 item 3): members of the
-// same team may send, reply and read tasks among themselves; only a principal
-// granted the `interrupt` action may send an interrupt (there is no
-// hard-coded operator exception). These defaults appear in the compiled bundle
-// so a daemon that only knows the bundle behaves correctly even without an
-// A2APolicy object.
+// Built-in team rules: a Team whose A2A communication is explicitly disabled
+// ("spec.a2a.enabled: false") is compiled into deny rules that stop its members
+// from sending, replying, reading tasks or listing each other in the directory,
+// regardless of any allow rule. Every other decision is default-deny and is
+// produced by the A2APolicy object rules (SPEC §7.6). These built-in rules
+// appear in the compiled bundle so a daemon that only knows the bundle behaves
+// correctly even without an A2APolicy object.
 
 // PolicyBundle is the wire format of the compiled policy, shared with the Rust
 // daemon (src/kubeadp-agent/src/core/a2a/policy.rs mirrors this shape).
@@ -110,16 +111,13 @@ func CompileBundle(
 
 	for i := range agents {
 		a := agents[i]
-		if a.Spec.ServiceAccountName == "" {
-			continue
-		}
 		p := Principal{
 			Name:           a.Name,
 			Namespace:      a.Namespace,
 			Kind:           PrincipalKindAgent,
 			Agent:          a.Name,
-			Role:           string(a.Spec.Role),
-			ServiceAccount: a.Spec.ServiceAccountName,
+			Hosts:          kubeadpv1alpha1.HostsStrings(a.EffectiveHosts()),
+			ServiceAccount: AgentSAName(a.Name),
 			Labels:         a.Labels,
 		}
 		if a.Spec.TeamRef != nil {
@@ -182,6 +180,29 @@ func CompileBundle(
 		rules = append(rules, r)
 	}
 
+	// Teams with A2A communication explicitly disabled are compiled as deny
+	// rules: members may not send, reply, read tasks or list each other in the
+	// directory. A deny rule wins over any allow rule (including a custom
+	// A2APolicy allow for the same team), so a disabled Team stays dark even
+	// when a broad rule would otherwise allow it. Cross-team communication is
+	// unaffected and remains governed by the A2APolicy rules. The rule name is
+	// reported as the decision rule and shown in the audit log and console.
+	for i := range teams {
+		t := teams[i]
+		if t.Spec.A2A == nil || t.Spec.A2A.Enabled == nil || *t.Spec.A2A.Enabled {
+			continue
+		}
+		addRule(PolicyRule{
+			Name:    fmt.Sprintf("team-disabled/%s/%s", t.Namespace, t.Name),
+			Effect:  EffectDeny,
+			From:    &PrincipalSelector{Team: t.Name},
+			To:      &PrincipalSelector{Team: t.Name},
+			Actions: []PolicyAction{ActionSend, ActionInterrupt, ActionReply, ActionReadTask, ActionList},
+			// Another namespace can have a Team with the same name.
+			When: fmt.Sprintf("sender.namespace == %q && target.namespace == %q", t.Namespace, t.Namespace),
+		})
+	}
+
 	type policyRef struct {
 		ns, name string
 		idx      int
@@ -213,6 +234,8 @@ func CompileBundle(
 			problems = append(problems, fmt.Sprintf("a2apolicy %s/%s rule %q failed to compile or has expired", r.Namespace, r.Name, r.Spec.Rules[pr.idx].Name))
 			continue
 		}
+		// Rule names are unique within one A2APolicy only.
+		cr.Name = r.Namespace + "/" + r.Name + "/" + cr.Name
 		addRule(*cr)
 	}
 
@@ -263,7 +286,7 @@ func principalFor(kind PrincipalKind, name, namespace string, agent kubeadpv1alp
 		Namespace:      namespace,
 		Kind:           kind,
 		Agent:          agent.Name,
-		Role:           string(agent.Spec.Role),
+		Hosts:          kubeadpv1alpha1.HostsStrings(agent.EffectiveHosts()),
 		ServiceAccount: principalSAName(kind, name),
 		Labels:         labels,
 	}
@@ -372,4 +395,23 @@ func BundleBodyHash(bundle *PolicyBundle) (string, error) {
 	}
 	sum := sha256.Sum256(body)
 	return fmt.Sprintf("%x", sum), nil
+}
+
+// EncodeServedBundle returns the exact JSON body the policy endpoint serves for
+// a compiled bundle: the bundle stamped with the sha256 of its own unsigned
+// body, followed by the trailing newline a json.Encoder writes. Computing it
+// once per rebuild lets every request of an unchanged bundle serve the same
+// bytes instead of re-marshalling the whole bundle twice.
+func EncodeServedBundle(bundle *PolicyBundle) ([]byte, error) {
+	hash, err := BundleBodyHash(bundle)
+	if err != nil {
+		return nil, err
+	}
+	stamped := *bundle
+	stamped.SHA256 = hash
+	body, err := json.Marshal(stamped)
+	if err != nil {
+		return nil, err
+	}
+	return append(body, '\n'), nil
 }

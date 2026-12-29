@@ -325,6 +325,8 @@ def validate_surface_map(
     stats: dict[str, dict[str, int]] = {}
     for kind, items in expected_by_kind.items():
         kmap = smap.get(kind) or {}
+        for item in sorted(set(kmap) - set(items)):
+            failures.append(f"STALE ENTRY in surface-map.yaml ({kind}): {item}")
         exercised = 0
         not_ex = 0
         unmapped = 0

@@ -103,7 +103,6 @@ func TestJobReconcile_NonTerminalAlwaysRequeuesBounded(t *testing.T) {
 				Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a2"}},
 				Status: kubeadpv1alpha1.JobExecutionStatus{
 					Phase:     kubeadpv1alpha1.JobPhaseRunning,
-					PodName:   "pod-run",
 					StartTime: &metav1.Time{Time: time.Now()},
 				},
 			},
@@ -115,7 +114,6 @@ func TestJobReconcile_NonTerminalAlwaysRequeuesBounded(t *testing.T) {
 				Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a2"}},
 				Status: kubeadpv1alpha1.JobExecutionStatus{
 					Phase:     kubeadpv1alpha1.JobPhaseRunning,
-					PodName:   "pod-run",
 					JobID:     "wj-1",
 					StartTime: &metav1.Time{Time: time.Now()},
 				},
@@ -128,22 +126,6 @@ func TestJobReconcile_NonTerminalAlwaysRequeuesBounded(t *testing.T) {
 				Spec: kubeadpv1alpha1.JobSpec{
 					AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a2"},
 					Timeout:  &metav1.Duration{Duration: 2 * time.Hour},
-				},
-				Status: kubeadpv1alpha1.JobExecutionStatus{
-					Phase:     kubeadpv1alpha1.JobPhaseRunning,
-					PodName:   "pod-run",
-					JobID:     "wj-1",
-					StartTime: &metav1.Time{Time: time.Now()},
-				},
-			},
-		},
-		{
-			name: "attached running job",
-			job: &kubeadpv1alpha1.Job{
-				ObjectMeta: metav1.ObjectMeta{Name: "j-attach", Namespace: "default", UID: "u6", Finalizers: []string{kubeadpv1alpha1.WorkerJobFinalizer}},
-				Spec: kubeadpv1alpha1.JobSpec{
-					AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a2"},
-					Attach:   &kubeadpv1alpha1.JobAttach{JobID: "wj-1"},
 				},
 				Status: kubeadpv1alpha1.JobExecutionStatus{
 					Phase:     kubeadpv1alpha1.JobPhaseRunning,
@@ -271,7 +253,6 @@ func TestJobReconcile_IdempotentNoChurn(t *testing.T) {
 		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a1"}},
 		Status: kubeadpv1alpha1.JobExecutionStatus{
 			Phase:     kubeadpv1alpha1.JobPhaseRunning,
-			PodName:   "pod-idem",
 			JobID:     "wj-idem",
 			StartTime: &metav1.Time{Time: now.Add(-10 * time.Second)},
 		},
@@ -338,5 +319,52 @@ func TestJobReconcile_IdempotentNoChurn(t *testing.T) {
 	cond := meta.FindStatusCondition(updated.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable)
 	if cond == nil || cond.ObservedGeneration != 3 {
 		t.Fatalf("expected WorkerReachable condition ObservedGeneration=3, got %+v", cond)
+	}
+}
+
+func TestShouldFetchRunningMetaEvictsStaleEntries(t *testing.T) {
+	r := &JobReconciler{}
+	now := time.Now()
+
+	if !r.shouldFetchRunningMeta("gone-uid", now) {
+		t.Fatal("expected the first fetch to be allowed")
+	}
+	if !r.shouldFetchRunningMeta("live-uid", now) {
+		t.Fatal("expected the first fetch to be allowed")
+	}
+
+	// The "gone-uid" Job is deleted and never synced again; after the stale
+	// window its entry must be evicted so the map does not grow forever.
+	sweepAt := now.Add(runningMetaFetchStale + time.Second)
+	r.shouldFetchRunningMeta("live-uid", sweepAt)
+
+	r.metaFetchMu.Lock()
+	_, gone := r.lastMetaFetch["gone-uid"]
+	_, live := r.lastMetaFetch["live-uid"]
+	r.metaFetchMu.Unlock()
+	if gone {
+		t.Errorf("stale entry of a deleted Job was not evicted")
+	}
+	if !live {
+		t.Errorf("recent entry of a running Job was evicted")
+	}
+}
+
+func TestShouldFetchRunningMetaKeepsRecentEntries(t *testing.T) {
+	r := &JobReconciler{}
+	now := time.Now()
+
+	if !r.shouldFetchRunningMeta("live-uid", now) {
+		t.Fatal("expected the first fetch to be allowed")
+	}
+	// A running Job is re-queued at most every 30s and re-enqueued periodically,
+	// so an entry seen minutes ago is still live and must not be evicted.
+	r.shouldFetchRunningMeta("other-uid", now.Add(2*time.Minute))
+
+	r.metaFetchMu.Lock()
+	_, ok := r.lastMetaFetch["live-uid"]
+	r.metaFetchMu.Unlock()
+	if !ok {
+		t.Errorf("recent entry was evicted: %+v", r.lastMetaFetch)
 	}
 }

@@ -5,20 +5,19 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 )
 
 // ResolveAgentConfigFromTemplate fetches the referenced AgentTemplate (if any)
 // and returns the merged agentConfig. This is the shared entry point used by
 // both AgentReconciler and JobReconciler.
-// DefaultServiceAccountName is used when neither the Agent nor its template names a ServiceAccount.
-const DefaultServiceAccountName = "default"
-
 func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, agent *kubeadpv1alpha1.Agent) (agentConfig, error) {
 	var cfg agentConfig
 	if agent.Spec.TemplateRef == nil {
@@ -36,16 +35,17 @@ func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, a
 
 		cfg = MergeAgentWithTemplate(agent, tmpl)
 		cfg.template = tmpl
-		if cfg.workspaceDir == "" {
-			return agentConfig{}, fmt.Errorf("agent %q has empty workspaceDir after template merge", agent.Name)
-		}
 	}
 
-	// Like a Pod, an Agent without a ServiceAccount runs as the namespace's default one.
-	cfg.explicitServiceAccount = cfg.serviceAccountName != ""
-	if cfg.serviceAccountName == "" {
-		cfg.serviceAccountName = DefaultServiceAccountName
+	defaults, err := agentDefaults(ctx, reader)
+	if err != nil {
+		return agentConfig{}, err
 	}
+	cfg.applyAgentDefaults(defaults)
+
+	// Every Agent runs as its own operator-managed ServiceAccount; extra
+	// rights are granted by binding a Role to that account.
+	cfg.serviceAccountName = a2a.AgentSAName(agent.Name)
 
 	// Resolve configRef into inline config if set (configRef → config).
 	// This happens after merge so that template-provided configRef is also resolved.
@@ -59,7 +59,10 @@ func ResolveAgentConfigFromTemplate(ctx context.Context, reader client.Reader, a
 // MergeAgentWithTemplate merges an Agent's spec with its referenced AgentTemplate.
 // Agent-level fields take precedence over template values:
 //   - Scalar/pointer fields: Agent wins if non-zero/non-nil
-//   - List fields (contexts, credentials, imagePullSecrets): Agent replaces template if non-nil
+//   - Lists with named entries (contexts, skills, plugins, mcpServers, credentials,
+//     extraPorts, imagePullSecrets): combined, the Agent's entry wins; spec.templateRef.omit leaves
+//     entries of the template out (see inheritNamed)
+//   - config and configRef: the Agent's own engine configuration replaces the template's
 //   - podSpec: deep-merged field by field (see mergePodSpec). List/map fields are
 //     combined (template values first, Agent values appended and winning on name/key
 //     conflict); scalar pointer fields use Agent if non-nil, else template. This lets
@@ -73,35 +76,42 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 	// podSpec, it is used as-is. See issue #282.
 	mergedPodSpec := mergePodSpec(agent.Spec.PodSpec, tmpl.Spec.PodSpec)
 
+	var omit []string
+	if agent.Spec.TemplateRef != nil {
+		omit = agent.Spec.TemplateRef.Omit
+	}
+	config, configRef := agent.Spec.Config, agent.Spec.ConfigRef
+	if configIsEmpty(config) && configRef == nil {
+		config, configRef = tmpl.Spec.Config, tmpl.Spec.ConfigRef
+	}
+
 	merged := agentConfig{
-		kubeadpImage:  defaultString(agent.Spec.KubeadpImage, defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage())),
-		executorImage: defaultString(agent.Spec.ExecutorImage, defaultString(tmpl.Spec.ExecutorImage, DefaultExecutorImage())),
+		kubeadpImage: defaultString(agent.Spec.KubeadpImage, defaultString(tmpl.Spec.KubeadpImage, DefaultKubeadpImage())),
 
 		// workspaceDir: Agent wins if non-empty; otherwise inherited from template
 		workspaceDir:       defaultString(agent.Spec.WorkspaceDir, tmpl.Spec.WorkspaceDir),
-		serviceAccountName: defaultString(agent.Spec.ServiceAccountName, tmpl.Spec.ServiceAccountName),
+		serviceAccountName: a2a.AgentSAName(agent.Name),
 		kubeadpSecretName:  KubeadpSecretNameFor(agent),
 
 		maxConcurrentJobs: firstNonNilPtr(agent.Spec.MaxConcurrentJobs, tmpl.Spec.MaxConcurrentJobs),
 		quota:             mergeQuota(agent.Spec.Quota, tmpl.Spec.Quota),
 
-		command:          firstNonEmptyStringSlice(agent.Spec.Command, tmpl.Spec.Command),
-		contexts:         firstNonNilSlice(agent.Spec.Contexts, tmpl.Spec.Contexts),
-		skills:           firstNonNilSlice(agent.Spec.Skills, tmpl.Spec.Skills),
-		plugins:          firstNonNilSlice(agent.Spec.Plugins, tmpl.Spec.Plugins),
-		config:           firstNonNilPtr(agent.Spec.Config, tmpl.Spec.Config),
-		configRef:        firstNonNilPtr(agent.Spec.ConfigRef, tmpl.Spec.ConfigRef),
-		credentials:      firstNonNilSlice(agent.Spec.Credentials, tmpl.Spec.Credentials),
+		plugins:          inheritNamed(agent.Spec.Plugins, tmpl.Spec.Plugins, omit, pluginKeys),
+		config:           config,
+		configRef:        configRef,
+		credentials:      inheritNamed(agent.Spec.Credentials, tmpl.Spec.Credentials, omit, credentialKeys),
 		podSpec:          mergedPodSpec,
 		caBundle:         firstNonNilPtr(agent.Spec.CABundle, tmpl.Spec.CABundle),
 		proxy:            firstNonNilPtr(agent.Spec.Proxy, tmpl.Spec.Proxy),
-		imagePullSecrets: firstNonNilSlice(agent.Spec.ImagePullSecrets, tmpl.Spec.ImagePullSecrets),
-		extraPorts:       firstNonNilSlice(agent.Spec.ExtraPorts, tmpl.Spec.ExtraPorts),
+		imagePullSecrets: inheritNamed(agent.Spec.ImagePullSecrets, tmpl.Spec.ImagePullSecrets, omit, pullSecretKeys),
+		extraPorts:       inheritNamed(agent.Spec.ExtraPorts, tmpl.Spec.ExtraPorts, omit, portKeys),
 		port:             agent.Spec.Port,
-		persistence:      agent.Spec.Persistence,
+		persistence:      mergePersistence(agent.Spec.Persistence, tmpl.Spec.Persistence),
 		suspend:          agent.Spec.Suspend,
 		serverReady:      agent.Status.Ready,
 		engine:           firstNonNilPtr(agent.Spec.Engine, tmpl.Spec.Engine),
+		engineTerms:      firstNonNilPtr(agent.Spec.EngineTerms, tmpl.Spec.EngineTerms),
+		updatePolicy:     firstNonNilPtr(agent.Spec.UpdatePolicy, tmpl.Spec.UpdatePolicy),
 		worker: func() *kubeadpv1alpha1.WorkerConfig {
 			m := MergeWorkerConfigs(agent.Spec.Worker, tmpl.Spec.Worker, nil)
 			return &m
@@ -114,17 +124,112 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 		merged.systemContainers = mergedPodSpec.SystemContainers
 	}
 
-	// Track whether executorImage was explicitly set (by the Agent or the
-	// template); only an explicit executorImage triggers the kubeadp-init
-	// container path in server Deployments.
-	if agent.Spec.ExecutorImage != "" || tmpl.Spec.ExecutorImage != "" {
-		merged.executorImageExplicit = true
-	}
-
 	return merged
 }
 
 // Merge helpers: return agent value if non-nil/non-empty, else template value.
+
+// mergePersistence merges the Agent's persistence configuration with its
+// AgentTemplate's defaults field by field. The Agent wins for each individual
+// field it sets; every other field falls back to the template. A nil template
+// persistence (or no template) contributes nothing. The result is never nil when
+// at least one side is set, so downstream code can rely on a concrete struct rather
+// than having to re-fetch and re-resolve the template.
+func mergePersistence(agent, tmpl *kubeadpv1alpha1.PersistenceConfig) *kubeadpv1alpha1.PersistenceConfig {
+	if agent == nil && tmpl == nil {
+		return nil
+	}
+	out := &kubeadpv1alpha1.PersistenceConfig{}
+	if tmpl != nil {
+		out.DeletionPolicy = tmpl.DeletionPolicy
+		if tmpl.Sessions != nil {
+			out.Sessions = &kubeadpv1alpha1.VolumePersistence{}
+			out.Sessions.DeletionPolicy = tmpl.Sessions.DeletionPolicy
+			out.Sessions.StorageClassName = tmpl.Sessions.StorageClassName
+			out.Sessions.Size = tmpl.Sessions.Size
+		}
+		if tmpl.Workspace != nil {
+			out.Workspace = &kubeadpv1alpha1.VolumePersistence{}
+			out.Workspace.DeletionPolicy = tmpl.Workspace.DeletionPolicy
+			out.Workspace.StorageClassName = tmpl.Workspace.StorageClassName
+			out.Workspace.Size = tmpl.Workspace.Size
+		}
+	}
+	if agent != nil {
+		if agent.DeletionPolicy != "" {
+			out.DeletionPolicy = agent.DeletionPolicy
+		}
+		if agent.Sessions != nil {
+			if out.Sessions == nil {
+				out.Sessions = &kubeadpv1alpha1.VolumePersistence{}
+			}
+			if agent.Sessions.DeletionPolicy != "" {
+				out.Sessions.DeletionPolicy = agent.Sessions.DeletionPolicy
+			}
+			if agent.Sessions.StorageClassName != nil {
+				out.Sessions.StorageClassName = agent.Sessions.StorageClassName
+			}
+			if agent.Sessions.Size != "" {
+				out.Sessions.Size = agent.Sessions.Size
+			}
+		}
+		if agent.Workspace != nil {
+			if out.Workspace == nil {
+				out.Workspace = &kubeadpv1alpha1.VolumePersistence{}
+			}
+			if agent.Workspace.DeletionPolicy != "" {
+				out.Workspace.DeletionPolicy = agent.Workspace.DeletionPolicy
+			}
+			if agent.Workspace.StorageClassName != nil {
+				out.Workspace.StorageClassName = agent.Workspace.StorageClassName
+			}
+			if agent.Workspace.Size != "" {
+				out.Workspace.Size = agent.Workspace.Size
+			}
+		}
+	}
+	// Resolve each volume's effective deletionPolicy with agent always winning over
+	// template: agent.<vol> > agent.deletionPolicy > tmpl.<vol> > tmpl.deletionPolicy.
+	if p := firstDeletionPolicy(
+		persistenceVol(agent, "session").DeletionPolicy,
+		topDeletionPolicy(agent),
+		persistenceVol(tmpl, "session").DeletionPolicy,
+		topDeletionPolicy(tmpl),
+	); p != "" {
+		if out.Sessions == nil {
+			out.Sessions = &kubeadpv1alpha1.VolumePersistence{}
+		}
+		out.Sessions.DeletionPolicy = p
+	}
+	if p := firstDeletionPolicy(
+		persistenceVol(agent, "workspace").DeletionPolicy,
+		topDeletionPolicy(agent),
+		persistenceVol(tmpl, "workspace").DeletionPolicy,
+		topDeletionPolicy(tmpl),
+	); p != "" {
+		if out.Workspace == nil {
+			out.Workspace = &kubeadpv1alpha1.VolumePersistence{}
+		}
+		out.Workspace.DeletionPolicy = p
+	}
+	return out
+}
+
+func topDeletionPolicy(p *kubeadpv1alpha1.PersistenceConfig) kubeadpv1alpha1.DeletionPolicy {
+	if p == nil {
+		return ""
+	}
+	return p.DeletionPolicy
+}
+
+func firstDeletionPolicy(vals ...kubeadpv1alpha1.DeletionPolicy) kubeadpv1alpha1.DeletionPolicy {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
 
 func firstNonEmptyStringSlice(a, b []string) []string {
 	if len(a) > 0 {
@@ -133,11 +238,62 @@ func firstNonEmptyStringSlice(a, b []string) []string {
 	return b
 }
 
-func firstNonNilSlice[T any](a, b []T) []T {
-	if a != nil {
-		return a
+// inheritNamed combines a list of the Agent (own) with the one it inherits (base), which comes
+// first. An inherited entry is left out when omit names it or when it shares a key with an own
+// entry: the name, and what may exist only once in a pod (a variable, a path, a port). keys
+// returns the name first.
+func inheritNamed[T any](own, base []T, omit []string, keys func(T) []string) []T {
+	if len(base) == 0 {
+		return own
 	}
-	return b
+	taken := map[string]bool{}
+	for _, item := range own {
+		for _, k := range keys(item) {
+			taken[k] = true
+		}
+	}
+	out := make([]T, 0, len(own)+len(base))
+	for _, item := range base {
+		k := keys(item)
+		if !omitted(omit, k[0]) && !slices.ContainsFunc(k, func(k string) bool { return k != "" && taken[k] }) {
+			out = append(out, item)
+		}
+	}
+	return append(out, own...)
+}
+
+func contextKeys(c kubeadpv1alpha1.ContextItem) []string {
+	return []string{c.Name, prefixed("path:", c.MountPath)}
+}
+
+func skillKeys(s kubeadpv1alpha1.SkillSource) []string { return []string{s.Name} }
+
+func pluginKeys(p kubeadpv1alpha1.PluginSpec) []string { return []string{pluginPackage(p.Name)} }
+
+func mcpServerKeys(m kubeadpv1alpha1.MCPServerSpec) []string { return []string{m.Name} }
+
+func pullSecretKeys(s corev1.LocalObjectReference) []string { return []string{s.Name} }
+
+func portKeys(p kubeadpv1alpha1.ExtraPort) []string {
+	return []string{p.Name, fmt.Sprintf("port:%d", p.Port)}
+}
+
+func credentialKeys(c kubeadpv1alpha1.Credential) []string {
+	keys := []string{c.Name}
+	if c.Env != nil {
+		keys = append(keys, prefixed("env:", *c.Env))
+	}
+	if c.MountPath != nil {
+		keys = append(keys, prefixed("path:", *c.MountPath))
+	}
+	return keys
+}
+
+func prefixed(kind, value string) string {
+	if value == "" {
+		return ""
+	}
+	return kind + value
 }
 
 func firstNonNilPtr[T any](a, b *T) *T {
@@ -184,9 +340,6 @@ func mergeQuotaProvider(a, b *kubeadpv1alpha1.QuotaProvider) *kubeadpv1alpha1.Qu
 	if a.AccountKey == "" {
 		out.AccountKey = b.AccountKey
 	}
-	if a.OnStale == "" {
-		out.OnStale = b.OnStale
-	}
 	if a.StaleAfter.Duration == 0 {
 		out.StaleAfter = b.StaleAfter
 	}
@@ -213,8 +366,9 @@ func mergeQuotaWindows(a, b *kubeadpv1alpha1.QuotaWindows) *kubeadpv1alpha1.Quot
 	}
 }
 
-// mergeQuotaWindow field-merges one window. MinRemainingPercent and
-// ReservePercent (int32) use the agent value when non-zero, else the template's.
+// mergeQuotaWindow field-merges one window. MinRemainingPercent (a pointer) uses the
+// agent value when set — an explicit 0 counts as set and wins — else the template's.
+// ReservePercent (int32) uses the agent value when non-zero, else the template's.
 // Pacing is a plain bool with no "unset" value: when the agent defines the
 // window, its pacing value wins (it can turn off a template's pacing); when the
 // agent omits the window, the template's is used as-is.
@@ -226,7 +380,7 @@ func mergeQuotaWindow(a, b *kubeadpv1alpha1.QuotaWindow) *kubeadpv1alpha1.QuotaW
 		return a
 	}
 	out := *a
-	if a.MinRemainingPercent == 0 {
+	if a.MinRemainingPercent == nil {
 		out.MinRemainingPercent = b.MinRemainingPercent
 	}
 	if a.ReservePercent == 0 {
@@ -378,7 +532,10 @@ func mergeVolumes(a, b []corev1.Volume) []corev1.Volume {
 }
 
 func mergeVolumeMounts(a, b []corev1.VolumeMount) []corev1.VolumeMount {
-	return mergeNamedSlice(a, b, func(vm corev1.VolumeMount) string { return vm.Name })
+	// One volume can be mounted at several paths, so two template mounts of it both stay.
+	return inheritNamed(a, b, nil, func(m corev1.VolumeMount) []string {
+		return []string{m.Name, prefixed("path:", m.MountPath)}
+	})
 }
 
 func mergeEnvVars(a, b []corev1.EnvVar) []corev1.EnvVar {
@@ -427,11 +584,9 @@ func mergeSystemContainers(a, b *kubeadpv1alpha1.SystemContainerOverrides) *kube
 		return a
 	}
 	return &kubeadpv1alpha1.SystemContainerOverrides{
-		OpenCodeInit: mergeInitContainerOverrides(a.OpenCodeInit, b.OpenCodeInit),
-		ContextInit:  mergeInitContainerOverrides(a.ContextInit, b.ContextInit),
-		GitInit:      mergeInitContainerOverrides(a.GitInit, b.GitInit),
-		RepoSync:     mergeInitContainerOverrides(a.RepoSync, b.RepoSync),
-		PluginInit:   mergeInitContainerOverrides(a.PluginInit, b.PluginInit),
+		ContextInit: mergeInitContainerOverrides(a.ContextInit, b.ContextInit),
+		RepoSync:    mergeInitContainerOverrides(a.RepoSync, b.RepoSync),
+		PluginInit:  mergeInitContainerOverrides(a.PluginInit, b.PluginInit),
 	}
 }
 
@@ -460,10 +615,8 @@ func MergeOrchestrator(a, t *kubeadpv1alpha1.OrchestratorConfig) *kubeadpv1alpha
 	}
 	return &kubeadpv1alpha1.OrchestratorConfig{
 		A2A:          firstNonNilPtr(a.A2A, t.A2A),
-		WebTerminal:  firstNonNilPtr(a.WebTerminal, t.WebTerminal),
 		Preview:      firstNonNilPtr(a.Preview, t.Preview),
 		Instructions: firstNonNilPtr(a.Instructions, t.Instructions),
 		Supervisor:   firstNonNilPtr(a.Supervisor, t.Supervisor),
-		Adoption:     firstNonNilPtr(a.Adoption, t.Adoption),
 	}
 }

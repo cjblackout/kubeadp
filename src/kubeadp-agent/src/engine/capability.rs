@@ -72,7 +72,7 @@ impl InjectChannel {
 /// requirement: the antigravity hook channel is a native antigravity plugin `PreInvocation`
 /// hook, verified live; the Claude Code hook channel is the
 /// PostToolUse/UserPromptSubmit/Stop hooks; the opencode hook channel is the
-/// harness's `experimental.chat.messages.transform` plugin, KA-7, which
+/// harness's `experimental.chat.messages.transform` plugin, which
 /// splices the queued framed text into the outgoing model messages). Unknown
 /// engines answer empty (no injection).
 ///
@@ -406,7 +406,7 @@ mod tests {
         // The design parity: every engine supports hook + tool_result +
         // idle_turn (the antigravity hook channel is the verified native antigravity plugin
         // PreInvocation hook; the opencode hook channel is the harness's
-        // messages.transform plugin, KA-7). Interrupt is the last resort,
+        // messages.transform plugin). Interrupt is the last resort,
         // never an advertised channel.
         for engine in ["claude-code", "antigravity", "opencode"] {
             assert_eq!(
@@ -556,6 +556,112 @@ mod tests {
     }
 
     #[test]
+    fn job_command_never_carries_remote_control_for_any_engine() {
+        // Remote control is a per-session concern (session_command adds the
+        // option). A job always runs headless and must never receive the
+        // option, on any engine.
+        use crate::core::config::Config;
+        use crate::core::job::JobMetadata;
+        use crate::engine::antigravity::AntigravityEngine;
+        use crate::engine::claude_code::ClaudeCodeEngine;
+        use crate::engine::opencode::OpenCodeEngine;
+        use crate::engine::{Engine, TurnInput};
+        use std::sync::Arc;
+
+        let job = JobMetadata {
+            job_id: "job-rc".to_string(),
+            project: "project-a".to_string(),
+            prompt: "do the thing".to_string(),
+            resolved_prompt: "do the thing".to_string(),
+            model: Some("some/model".to_string()),
+            effort: None,
+            sandbox: false,
+            mode: "normal".to_string(),
+            add_dirs: Vec::new(),
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: std::path::PathBuf::from("/tmp/job-parity-workdir"),
+            branch: "b".to_string(),
+            base_ref: "HEAD".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            pid_start_time: None,
+            exit_code: None,
+            status: None,
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            sandbox_info: None,
+            engine: Some("claude-code".to_string()),
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+            compact_before_retry: None,
+        };
+        let prompt = "do the thing";
+
+        let claude = ClaudeCodeEngine::new(std::path::PathBuf::from("claude"), None);
+        let antigravity = AntigravityEngine::new(Arc::new(Config::default()));
+        let opencode = OpenCodeEngine::new(Arc::new(Config::default()));
+
+        let plans = [
+            (
+                "claude-code",
+                claude.job_command(
+                    &job,
+                    TurnInput::Start {
+                        prompt,
+                        live: false,
+                    },
+                ),
+            ),
+            (
+                "antigravity",
+                antigravity.job_command(
+                    &job,
+                    TurnInput::Start {
+                        prompt,
+                        live: false,
+                    },
+                ),
+            ),
+            (
+                "opencode",
+                opencode.job_command(
+                    &job,
+                    TurnInput::Start {
+                        prompt,
+                        live: false,
+                    },
+                ),
+            ),
+        ];
+
+        for (name, plan) in plans {
+            let plan = plan.unwrap_or_else(|e| panic!("{name}: job_command failed: {e}"));
+            for arg in &plan.args {
+                // The option is the flag itself (`--remote-control` /
+                // `--remote-control=<name>`) or the `/rc` short form; a worktree
+                // path is not the option, so match the flag prefix, not a substring.
+                assert!(
+                    !arg.starts_with("--remote-control") && arg != "/rc",
+                    "{name}: a job must never carry the remote-control option, but argv has {arg:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn capability_tables_match_spec_3_5_literal() {
         // Assert each engine's CapabilityTable equals a literal copy of SPEC §3.5
         // and that no cell other than permissions is Unsupported.
@@ -590,7 +696,7 @@ mod tests {
             ("interrupt", Capability::Emulated),
             ("pause", Capability::Emulated),
             ("fork", Capability::Emulated),
-            ("compact", Capability::Emulated),
+            ("compact", Capability::Native),
             ("revert", Capability::Emulated),
             ("todo", Capability::Emulated),
             ("permissions", Capability::Unsupported),
@@ -615,7 +721,7 @@ mod tests {
             ("interrupt", Capability::Emulated),
             ("pause", Capability::Emulated),
             ("fork", Capability::Emulated),
-            ("compact", Capability::Emulated),
+            ("compact", Capability::Native),
             ("revert", Capability::Emulated),
             ("todo", Capability::Emulated),
             ("permissions", Capability::Unsupported),
@@ -624,7 +730,7 @@ mod tests {
             ("a2a.inject", Capability::Native),
         ];
 
-        // opencode (KA-4): the antigravity job surface native + `workspace.*`
+        // opencode: the antigravity job surface native + `workspace.*`
         // (engine-independent) + `a2a.inject` (idle_turn-only channel, still a
         // native channel), the E4 control and session surface emulated, exactly
         // like the antigravity fixture (SPEC §3.5).
@@ -644,7 +750,7 @@ mod tests {
             ("interrupt", Capability::Emulated),
             ("pause", Capability::Emulated),
             ("fork", Capability::Emulated),
-            ("compact", Capability::Emulated),
+            ("compact", Capability::Native),
             ("revert", Capability::Emulated),
             ("todo", Capability::Emulated),
             ("permissions", Capability::Unsupported),

@@ -7,8 +7,9 @@
 //! signal and writes its final structured JSON line (conversation id +
 //! status) into the job log -- instead of the pod killing it abruptly and
 //! leaving the job row without a conversation id. The in-process job monitor
-//! thread (see `runner::run_internal_runner`) reaps antigravity and persists the
-//! final status itself; this function only waits for the antigravity processes to
+//! thread (see `runner::run_internal_runner`) reaps antigravity and persists a
+//! success itself, while a job that the signal cut off keeps its `running` row so
+//! that the next worker start continues it (see `worker::recovery`); this function only waits for the antigravity processes to
 //! die (at most `grace`, polling every 250 ms) plus a short tail so the
 //! monitor threads can finish their DB write. SIGKILL is deliberately never
 //! sent here -- the pod's own termination grace period does that if needed.
@@ -18,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use crate::core::commands::kill::{send_signal, ProcessIdentity};
 use crate::core::config::Config;
-use crate::core::job::{compute_status, list_jobs, JobStatus};
+use crate::core::job::{compute_status, list_jobs, mark_interrupted_by_shutdown, JobStatus};
 
 /// Drain-wait polling interval.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -45,7 +46,12 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
     let jobs = match list_jobs(&config.state_root, None) {
         Ok(jobs) => jobs,
         Err(e) => {
-            eprintln!("agent-run: graceful shutdown: failed to list jobs: {e}");
+            tracing::error!(
+                component = "shutdown",
+                error = %e,
+                action = "gave-up",
+                "failed to list jobs during graceful shutdown"
+            );
             return Vec::new();
         }
     };
@@ -71,17 +77,25 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
 
     let mut signaled: Vec<String> = Vec::new();
     for (job_id, identity) in &candidates {
+        mark_interrupted_by_shutdown(job_id);
         match send_signal(identity.pid, "TERM") {
             Ok(()) => {
-                eprintln!(
-                    "agent-run: graceful shutdown: sent SIGTERM to job '{}' (PID {}); waiting up to {:?} for antigravity to finish",
-                    job_id, identity.pid, grace
+                tracing::info!(
+                    component = "shutdown",
+                    job = %job_id,
+                    pid = identity.pid,
+                    grace_secs = grace.as_secs(),
+                    "graceful shutdown: sent SIGTERM to job"
                 );
                 signaled.push(job_id.clone());
             }
-            Err(e) => eprintln!(
-                "agent-run: graceful shutdown: failed to send SIGTERM to job '{}' (PID {}): {e}",
-                job_id, identity.pid
+            Err(e) => tracing::warn!(
+                component = "shutdown",
+                job = %job_id,
+                pid = identity.pid,
+                error = %e,
+                action = "ignored",
+                "graceful shutdown: failed to send SIGTERM to job"
             ),
         }
     }
@@ -107,15 +121,18 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
             break;
         }
         if Instant::now() >= deadline {
-            eprintln!(
-                "agent-run: graceful shutdown: {:?} grace period elapsed with {} job(s) still running; leaving them to the pod's own termination grace period: {}",
-                grace,
-                remaining.len(),
-                remaining
+            tracing::warn!(
+                component = "shutdown",
+                grace_secs = grace.as_secs(),
+                remaining_count = remaining.len(),
+                jobs = %remaining
                     .iter()
                     .map(|(job_id, _)| job_id.as_str())
                     .collect::<Vec<_>>()
-                    .join(", ")
+                    .join(", "),
+                error = "grace period elapsed with jobs still running",
+                action = "degraded",
+                "graceful shutdown: grace period elapsed with job(s) still running"
             );
             break;
         }
@@ -176,11 +193,13 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         }
     }
 
@@ -302,6 +321,45 @@ mod tests {
             log.contains("term-drain-ok"),
             "job log must contain antigravity's final JSON line: {log}"
         );
+    }
+
+    #[test]
+    fn a_job_cut_off_by_the_shutdown_keeps_its_running_row() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        ensure_state_store(root).unwrap();
+        let store = |id: &str| {
+            let mut meta = fresh_meta(id, root.join("wt"));
+            meta.status = Some(JobStatus::Running);
+            meta.save(root).unwrap();
+        };
+        let end = |id: &str, status| {
+            crate::core::job::save_final_status_unless_killed(
+                root,
+                id,
+                status,
+                Some(1),
+                Some("conv-1"),
+                Some(0),
+            )
+            .unwrap()
+        };
+        store("cutoff-failed");
+        store("cutoff-done");
+        store("not-signalled");
+        mark_interrupted_by_shutdown("cutoff-failed");
+        mark_interrupted_by_shutdown("cutoff-done");
+
+        assert!(!end("cutoff-failed", JobStatus::Failed));
+        let row = JobMetadata::load(root, "cutoff-failed").unwrap();
+        assert_eq!(row.status, Some(JobStatus::Running));
+        assert_eq!(row.exit_code, None);
+        assert_eq!(row.conversation_id.as_deref(), Some("conv-1"));
+
+        assert!(end("cutoff-done", JobStatus::Done));
+        assert!(end("not-signalled", JobStatus::Failed));
+        let row = JobMetadata::load(root, "not-signalled").unwrap();
+        assert_eq!(row.status, Some(JobStatus::Failed));
     }
 
     #[test]

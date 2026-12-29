@@ -2,15 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import { AgentQuotaPanel, QuotaPanel } from '../QuotaPanel';
-import api, { type Agent } from '../../api/client';
+import api, { ApiError, type Agent } from '../../api/client';
 
 const baseAgent: Agent = {
   name: 'test-agent',
   namespace: 'default',
   workspaceDir: '/workspace',
-  contextsCount: 0,
   credentialsCount: 0,
-  skillsCount: 0,
   pluginsCount: 0,
   createdAt: '2026-01-01T00:00:00Z',
 };
@@ -73,6 +71,25 @@ describe('AgentQuotaPanel', () => {
     expect(refreshSpy).toHaveBeenCalledTimes(1);
     expect(getSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('asks again until an unreachable agent answers', async () => {
+    const gone = new ApiError(502, 'The agent cannot be reached.', 'worker_unreachable');
+    const quota = {
+      enforcement: 'Off' as const,
+      snapshots: [],
+      decision: { mode: 'Off' as const, allowed: true, would_deny: false, reasons: [], can_use_percent: 100, stale: false, refreshed: true },
+      status: { canUsePercent: 100, auditWouldDenyCount: 0, denyCount: 0, holdCount: 0, fetchedAt: '2026-12-11T17:05:00Z' },
+    };
+    vi.spyOn(api, 'getAgentQuota').mockRejectedValue(gone);
+    const refreshSpy = vi.spyOn(api, 'refreshAgentQuota').mockRejectedValueOnce(gone).mockResolvedValue(quota);
+
+    renderWithProviders(<AgentQuotaPanel agent={baseAgent} />);
+    expect(await screen.findByText('The agent cannot be reached. Retrying automatically.')).toBeInTheDocument();
+    expect(screen.queryByText('Loading provider quota...')).not.toBeInTheDocument();
+    await waitFor(() => expect(refreshSpy).toHaveBeenCalledTimes(2), { timeout: 7000 });
+    await waitFor(() => expect(screen.queryByText(/cannot be reached/)).not.toBeInTheDocument());
+    expect(screen.getByText('Provider Quota')).toBeInTheDocument();
+  }, 10000);
 
   it('refreshes again when the Refresh button is clicked', async () => {
     vi.spyOn(api, 'getAgentQuota').mockResolvedValue({
@@ -360,7 +377,7 @@ describe('QuotaPanel', () => {
     expect(screen.getByText('Native Probe')).toBeTruthy();
     expect(screen.getByText('Gemini Models')).toBeTruthy();
     expect(screen.getByText('Claude and GPT Models')).toBeTruthy();
-    expect(screen.getByText('Within Pace')).toBeTruthy();
+    expect(screen.getByText('Within Pacing')).toBeTruthy();
     expect(screen.getByText('Available')).toBeTruthy();
     expect(screen.getByText('Limit Reached')).toBeTruthy();
     expect(screen.queryByText(/would-deny/i)).toBeNull();
@@ -461,8 +478,112 @@ describe('QuotaPanel', () => {
     );
 
     expect(screen.getByText('Claude and GPT models')).toBeTruthy();
-    expect(screen.getByText('Within Pace')).toBeTruthy();
+    expect(screen.getByText('Within Pacing')).toBeTruthy();
     expect(screen.queryByText('Stale')).toBeNull();
     expect(screen.queryByText('Resets')).toBeNull();
+  });
+
+  it('marks a snapshot stale from the server-provided stale marker', () => {
+    // The worker/operator reports the snapshot as expired (a window reset
+    // passed); the panel trusts that marker even though this display's clock
+    // cannot tell on its own.
+    renderWithProviders(
+      <QuotaPanel
+        now={now}
+        quota={{
+          enforcement: 'Off',
+          decision: {
+            mode: 'Off',
+            allowed: true,
+            would_deny: false,
+            reasons: [],
+            can_use_percent: 90,
+            stale: false,
+            refreshed: false,
+          },
+          status: {
+            canUsePercent: 90,
+            auditWouldDenyCount: 0,
+            denyCount: 0,
+            holdCount: 0,
+            fetchedAt: '2026-12-11T17:05:00Z',
+          },
+          snapshots: [
+            {
+              engine: 'antigravity',
+              account_key: 'default',
+              source: 'native',
+              via: 'probe',
+              fetched_at: '2026-12-11T17:05:00Z',
+              stale: true,
+              windows: [
+                {
+                  name: 'weekly',
+                  group: 'Gemini Models',
+                  used_percent: 73,
+                  remaining_percent: 27,
+                  resets_at: '2026-12-11T17:00:00Z',
+                  provider_status: 'allowed',
+                },
+              ],
+            },
+          ],
+        }}
+      />
+    );
+
+    expect(screen.getAllByText('Stale').length).toBeGreaterThan(0);
+  });
+
+  it('keeps a fresh snapshot current when the server reports it as not stale', () => {
+    // A snapshot freshly fetched but past the panel's local stale threshold
+    // (e.g. clock skew): the server marker wins and no Stale badge is shown.
+    renderWithProviders(
+      <QuotaPanel
+        now={now}
+        quota={{
+          enforcement: 'Off',
+          decision: {
+            mode: 'Off',
+            allowed: true,
+            would_deny: false,
+            reasons: [],
+            can_use_percent: 90,
+            stale: false,
+            refreshed: false,
+          },
+          status: {
+            canUsePercent: 90,
+            auditWouldDenyCount: 0,
+            denyCount: 0,
+            holdCount: 0,
+            fetchedAt: '2026-12-11T17:05:00Z',
+          },
+          snapshots: [
+            {
+              engine: 'antigravity',
+              account_key: 'default',
+              source: 'native',
+              via: 'probe',
+              fetched_at: '2026-12-10T17:00:00Z',
+              stale: false,
+              windows: [
+                {
+                  name: 'five_hour',
+                  group: 'Gemini Models',
+                  used_percent: 10,
+                  remaining_percent: 90,
+                  resets_at: '2026-12-11T22:00:00Z',
+                  provider_status: 'allowed',
+                },
+              ],
+            },
+          ],
+        }}
+      />
+    );
+
+    expect(screen.queryByText('Stale')).toBeNull();
+    expect(screen.getByText('Available')).toBeTruthy();
   });
 });

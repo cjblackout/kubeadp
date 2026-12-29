@@ -6,15 +6,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -203,6 +208,9 @@ func TestProjectHandlerCreateUpdateFullSpec(t *testing.T) {
 		"plugins": [{"name": "example-plugin", "target": "server"}],
 		"credentials": [{"name": "api-token", "secretRef": {"name": "api-secret", "key": "token"}, "env": "API_TOKEN"}],
 		"externalSecrets": [{"name": "ext-creds", "storeRef": {"name": "vault", "kind": "ClusterSecretStore"}, "data": [{"secretKey": "token", "key": "secret/app", "property": "token"}]}],
+		"mcpServers": [{"name": "fs", "package": "server-fs"}],
+		"instructions": {"name": "rules", "key": "rules.md"},
+		"grants": {"roPaths": ["/opt/tools"]},
 		"hindsight": {"bank": "full-bank", "turnSync": true}
 	}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/projects", bytes.NewBufferString(createBody))
@@ -217,6 +225,9 @@ func TestProjectHandlerCreateUpdateFullSpec(t *testing.T) {
 	}
 	if created.Spec == nil || len(created.Spec.Repos) != 1 || len(created.Spec.Contexts) != 1 || len(created.Spec.Skills) != 1 || len(created.Spec.Plugins) != 1 || len(created.Spec.Credentials) != 1 || len(created.Spec.ExternalSecrets) != 1 || created.Spec.Hindsight == nil || created.Spec.Hindsight.Bank != "full-bank" {
 		t.Fatalf("expected full spec in create response, got: %+v", created.Spec)
+	}
+	if s := created.Spec; len(s.MCPServers) != 1 || s.Instructions == nil || s.Grants == nil || len(s.Grants.ROPaths) != 1 {
+		t.Fatalf("MCP servers, instructions or grants were dropped: %+v", s)
 	}
 
 	updateBody := `{
@@ -236,5 +247,64 @@ func TestProjectHandlerCreateUpdateFullSpec(t *testing.T) {
 	}
 	if updated.DisplayName != "Full Project Updated" || updated.Spec == nil || updated.Spec.Hindsight == nil || updated.Spec.Hindsight.Bank != "updated-bank" {
 		t.Fatalf("unexpected updated response: %+v", updated)
+	}
+}
+
+func TestProjectHandlerK8sErrorMapping(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	c := fake.NewClientBuilder().WithScheme(scheme).Build()
+
+	h := NewProjectHandler(c, "cluster.local")
+	r := chi.NewRouter()
+	r.Get("/api/v1/namespaces/{namespace}/projects", h.List)
+	r.Get("/api/v1/namespaces/{namespace}/projects/{name}", h.Get)
+	r.Get("/api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches", h.Branches)
+
+	forbidden := apierrors.NewForbidden(schema.GroupResource{Resource: "projects"}, "demo", errors.New("denied"))
+	cases := []struct {
+		name string
+		path string
+		fn   interceptor.Funcs
+	}{
+		{
+			name: "list forbidden answers 403",
+			path: "/api/v1/namespaces/default/projects",
+			fn: interceptor.Funcs{
+				List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+					return forbidden
+				},
+			},
+		},
+		{
+			name: "get forbidden answers 403",
+			path: "/api/v1/namespaces/default/projects/demo",
+			fn: interceptor.Funcs{
+				Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+					return forbidden
+				},
+			},
+		},
+		{
+			name: "branches forbidden answers 403",
+			path: "/api/v1/namespaces/default/projects/demo/repos/app/branches",
+			fn: interceptor.Funcs{
+				Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+					return forbidden
+				},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			denied := interceptor.NewClient(c, tc.fn)
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req = req.WithContext(context.WithValue(req.Context(), ClientContextKey{}, denied))
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }

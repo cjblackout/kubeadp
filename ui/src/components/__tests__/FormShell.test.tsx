@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import FormShell, { FormSectionConfig } from '../FormShell';
+import FormShell, { FormSectionConfig, countSet } from '../FormShell';
 
 describe('FormShell', () => {
   beforeEach(() => {
@@ -17,12 +17,77 @@ describe('FormShell', () => {
     {
       id: 'sec-two',
       title: 'Section Two',
+      group: 'Optional',
       hasError: secondHasError,
       render: () => <div>Body Two</div>,
     },
+    { id: 'sec-three', title: 'Section Three', group: 'Optional', render: () => <div>Body Three</div> },
   ];
 
-  it('opens the first section by default and keeps others collapsed', () => {
+  const withAdvanced = (setCount: number, hasError = false): FormSectionConfig[] => [
+    makeSections()[0],
+    {
+      id: 'sec-two',
+      title: 'Section Two',
+      group: 'Optional',
+      render: () => <div>Body Two</div>,
+      advanced: { setCount, hasError, render: () => <div>Fine Settings</div> },
+    },
+    makeSections()[2],
+  ];
+  const shell = (sections: FormSectionConfig[], kind = 'test-advanced') => (
+    <FormShell kind={kind} mode="create" title="New Item" sections={sections} onSubmit={vi.fn()} onCancel={vi.fn()} />
+  );
+
+  it('keeps the Advanced part closed, counts its values and remembers its state', () => {
+    const { unmount } = render(shell(withAdvanced(2)));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
+    expect(screen.queryByText('Fine Settings')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Advanced\s*2 Set/ }));
+    expect(screen.getByText('Fine Settings')).toBeVisible();
+    unmount();
+
+    render(shell(withAdvanced(0)));
+    expect(screen.getByText('Fine Settings')).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Advanced$/ })).toBeInTheDocument();
+    expect(screen.queryByText(/ Set$/)).not.toBeInTheDocument();
+  });
+
+  it('opens the section and its Advanced part when a field in it has an error', () => {
+    const { rerender } = render(shell(withAdvanced(1), 'test-advanced-error'));
+    expect(screen.queryByText('Body Two')).not.toBeInTheDocument();
+    rerender(shell(withAdvanced(1, true), 'test-advanced-error'));
+    expect(screen.getByText('Fine Settings')).toBeVisible();
+    expect(screen.getByLabelText('Section has errors')).toBeInTheDocument();
+  });
+
+  it('asks before a changed form is left', () => {
+    const onCancel = vi.fn();
+    const sections: FormSectionConfig[] = [
+      { id: 'sec-one', title: 'Section One', render: () => <input aria-label="Field" defaultValue="" /> },
+    ];
+    render(
+      <FormShell kind="test-discard" mode="create" title="New Item" sections={sections} onSubmit={vi.fn()} onCancel={onCancel} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText('Field'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts only values that are set', () => {
+    expect(countSet('', '  ', undefined, null, [], {}, { a: '' }, false)).toBe(0);
+    expect(countSet('a', 0, ['x'], { a: { b: 1 } }, true, 'false')).toBe(6);
+  });
+
+  it('keeps the main sections open and the optional ones closed', () => {
     render(
       <FormShell
         kind="test-kind"
@@ -38,7 +103,7 @@ describe('FormShell', () => {
     expect(screen.queryByText('Body Two')).not.toBeInTheDocument();
   });
 
-  it('expands and collapses all sections via Expand All / Collapse All', () => {
+  it('expands and collapses the optional sections via Expand All / Collapse All', () => {
     render(
       <FormShell
         kind="test-expand"
@@ -55,8 +120,8 @@ describe('FormShell', () => {
     expect(screen.getByText('Body Two')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse All' }));
-    expect(screen.queryByText('Body One')).not.toBeInTheDocument();
-    expect(screen.queryByText('Body Two')).not.toBeInTheDocument();
+    expect(screen.getByText('Body One')).toBeVisible();
+    expect(screen.getByText('Body Two')).not.toBeVisible();
   });
 
   it('auto-expands sections with validation errors', () => {

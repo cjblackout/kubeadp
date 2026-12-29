@@ -85,13 +85,16 @@ STDIN_LOG_FILE="${KUBEADP_STDIN_LOG:-${FAKE_STDIN_LOG:-}}"
 CONVMAP_LOG_FILE="${KUBEADP_CONVMAP_LOG:-${FAKE_CONVMAP_LOG:-}}"
 
 # --- argv logging for the black-box suite -------------------------------------
-{
-  printf '%s' "$0"
-  for a in "$@"; do printf '\t%s' "$a"; done
-  printf '\n'
-} >>.fake-argv 2>/dev/null || true
-
+# Per-job argv is recorded OUTSIDE the worktree (a sibling of the shared argv
+# log, named by this fake's working directory = the job id), so the suite can
+# read each job's own argv without the file showing up as a worktree change in
+# the job's sandboxed git diff/stat.
 if [ -n "$ARGV_LOG_FILE" ]; then
+  {
+    printf '%s' "$0"
+    for a in "$@"; do printf '\t%s' "$a"; done
+    printf '\n'
+  } >>"${ARGV_LOG_FILE}.job-$(basename "$PWD")" 2>/dev/null || true
   {
     printf '%s' "$0"
     for a in "$@"; do printf '\t%s' "$a"; done
@@ -115,94 +118,11 @@ if [ "${1:-}" = "models" ]; then
   exit 0
 fi
 
-if [ "${1:-}" = "remote-control" ]; then
-  STATE_FILE="${FAKE_HOME:-$HOME}/remote-control.state"
-  ACTION="${2:-}"
-  case "$ACTION" in
-    start)
-      NAME=""
-      shift 2
-      while [ $# -gt 0 ]; do
-        case "$1" in
-          --name)
-            NAME="${2:-}"
-            shift 2
-            ;;
-          --name=*)
-            NAME="${1#*=}"
-            shift 1
-            ;;
-          *)
-            shift 1
-            ;;
-        esac
-      done
-      sleep 3600 </dev/null >/dev/null 2>&1 &
-      SERVE_PID=$!
-      echo "active $SERVE_PID $NAME" > "$STATE_FILE"
-      echo "Instance name set to \"$NAME\"."
-      echo "Starting the daemon as a background process instead; it will not restart if it crashes or start at boot."
-      echo "Daemon logs: /tmp/fake-antigravity-daemon.log"
-      echo "Remote-control daemon started."
-      echo "Open https://antigravity.google.com and look for \"$NAME\"."
-      exit 0
-      ;;
-    stop)
-      if [ -f "$STATE_FILE" ]; then
-        read -r STATUS PID NAME < "$STATE_FILE" || true
-        if [ -n "${PID:-}" ] && [ "$PID" != "0" ] && kill -0 "$PID" 2>/dev/null; then
-          kill "$PID" 2>/dev/null || true
-        fi
-        echo "inactive 0 ${NAME:-}" > "$STATE_FILE"
-      else
-        echo "inactive 0" > "$STATE_FILE"
-      fi
-      echo "Remote-control daemon stopped."
-      exit 0
-      ;;
-    status)
-      if [ -f "$STATE_FILE" ]; then
-        read -r STATUS PID NAME < "$STATE_FILE" || true
-      else
-        STATUS="inactive"
-        PID="0"
-        NAME=""
-      fi
-      if [ "$STATUS" = "active" ]; then
-        IS_ALIVE=0
-        if [ -n "${PID:-}" ] && [ "$PID" != "0" ] && [ -d "/proc/$PID" ]; then
-          STATE=$(grep -m1 '^State:' "/proc/$PID/status" 2>/dev/null | awk '{print $2}')
-          if [ "$STATE" != "Z" ] && [ -n "$STATE" ]; then
-            IS_ALIVE=1
-          fi
-        fi
-        if [ "$IS_ALIVE" -eq 0 ]; then
-          STATUS="inactive"
-        fi
-      fi
-      if [ "$STATUS" = "active" ]; then
-        echo "Daemon status: active (background process, PID $PID)"
-        if [ -n "$NAME" ]; then
-          echo "Instance name: $NAME (find it at https://antigravity.google.com)"
-        else
-          echo "Instance name: not assigned yet; the daemon generates one on its first start."
-        fi
-        echo "Check logs in: /tmp/fake-antigravity-daemon.log"
-      else
-        echo "Daemon status: inactive"
-        if [ -n "$NAME" ]; then
-          echo "Instance name: $NAME (find it at https://antigravity.google.com)"
-        else
-          echo "Instance name: not assigned yet; the daemon generates one on its first start."
-        fi
-      fi
-      exit 0
-      ;;
-    *)
-      echo "unknown remote-control action: $ACTION" >&2
-      exit 1
-      ;;
-  esac
+if [ "${1:-}" = "plugin" ]; then
+  # Worker startup runs `<antigravity> plugin install <dir>` in the background;
+  # return immediately instead of falling through to the default 1s job sleep.
+  echo "plugin ${2:-}: ok"
+  exit 0
 fi
 
 while [ $# -gt 0 ]; do
@@ -364,6 +284,14 @@ fi
 # --- normal sleep or hang (FAKE_SLEEP=<n>, default 1s) -----------------------
 trap on_sigterm TERM INT
 emit_prelude
+
+# A `/compact` turn: the real program reports a checkpoint step and a clean
+# result; the engine takes the checkpoint as the confirmation.
+if [ "$PROMPT" = "/compact" ]; then
+  echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"checkpoint"}}'
+  echo '{"event":"result","result":{"status":"SUCCESS","response":""}}'
+  exit 0
+fi
 
 # --- FAKE_HANG: a long-running job that honours SIGTERM --------------------
 if [[ "$PROMPT" == *FAKE_HANG* ]]; then

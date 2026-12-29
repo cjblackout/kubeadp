@@ -27,6 +27,10 @@ pub struct ContextEntry {
     pub auth_method: AuthMethod,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_bundle: Option<String>,
+    /// File the bearer token is read from at every call. The token itself is
+    /// never part of the configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_file: Option<PathBuf>,
 }
 
 fn default_namespace() -> String {
@@ -137,6 +141,7 @@ mod tests {
                 namespace: "team-a".to_string(),
                 auth_method: AuthMethod::Token,
                 ca_bundle: None,
+                token_file: None,
             },
             true,
         );
@@ -147,6 +152,7 @@ mod tests {
                 namespace: "default".to_string(),
                 auth_method: AuthMethod::Kubeconfig,
                 ca_bundle: Some("/etc/ssl/ca.crt".to_string()),
+                token_file: Some("/home/user/token".into()),
             },
             false,
         );
@@ -155,6 +161,10 @@ mod tests {
         let loaded = CliConfig::load_from(&path).unwrap();
         assert_eq!(loaded.current_context.as_deref(), Some("dev"));
         assert_eq!(loaded.contexts.len(), 2);
+        assert_eq!(
+            loaded.contexts["prod"].token_file.as_deref(),
+            Some(Path::new("/home/user/token"))
+        );
 
         let mut loaded = loaded;
         loaded.use_context("prod").unwrap();

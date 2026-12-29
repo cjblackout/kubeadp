@@ -25,12 +25,13 @@ pub mod emulate;
 pub mod errors;
 pub mod logs;
 pub mod run;
+pub mod setup;
 
 /// The claude engine (E2): stream-json job driver, transcript parser
 /// and the PTY session adapter over the supervisor machinery.
 pub mod claude_code;
 
-/// The opencode engine (KA-4): a job driver over the opencode `run` CLI and a
+/// The opencode engine: a job driver over the opencode `run` CLI and a
 /// PTY session adapter mirroring the antigravity live mode.
 pub mod opencode;
 
@@ -40,8 +41,8 @@ pub use agnostic::EmptyEngineCtx;
 pub use antigravity::AntigravityEngine;
 pub use errors::EngineError;
 pub use run::{
-    ContextId, EngineEvent, EngineId, ExitInfo, JobUsage, PodRole, Run, RunId, RunKind, RunStatus,
-    Transport,
+    Compaction, ContextId, EngineEvent, EngineId, ExitInfo, JobUsage, PodRole, Run, RunId, RunKind,
+    RunStatus, Transport,
 };
 
 use crate::core::job::{JobMetadata, JobStatus};
@@ -49,7 +50,7 @@ use crate::engine::capability::CapabilityTable;
 pub use crate::orchestrate::config::SessionConfig as SessionDef;
 use async_trait::async_trait;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 /// Everything the trait methods need that today is globbed in `Config` /
 /// `SupervisorConfig` (paths, perf limits, kill bounds, sandbox launcher),
@@ -138,6 +139,9 @@ pub enum TurnInput<'a> {
         prompt: &'a str,
         conversation: Option<&'a str>,
         live: bool,
+        /// Whether the resume's prompt is an A2A message that must reach the
+        /// engine as a synthetic (non-user) line rather than a user prompt.
+        synthetic: bool,
     },
 }
 
@@ -187,6 +191,66 @@ pub enum ServerDelivery {
     /// The engine's server is dead or the delivery failed (mapped to a
     /// `409 not_running`, the pre-warm-up behaviour).
     Err(String),
+}
+
+/// The per-session observation of an engine's remote control. The session read
+/// loop feeds it the PTY output and polls it on its timer; each engine reports
+/// remote control the way it exposes it (Antigravity in the terminal, Claude
+/// Code in a state file beside the process). The session asks this trait and
+/// never compares engine names.
+pub trait RemoteControlObserver: Send {
+    /// Feed one raw PTY output chunk. Returns the new status only when the
+    /// detected state, name, URL, or message changed.
+    fn feed(
+        &mut self,
+        chunk: &[u8],
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus>;
+
+    /// Read the engine's own report (a state file beside the process). Returns
+    /// the new status only when it changed. Reads at most once per second
+    /// while `switch_active` (a live remote-control switch is in progress and
+    /// the turn-end decision must not rest on a stale report) or the state is
+    /// still unsettled, otherwise at most every 10 seconds.
+    fn poll(
+        &mut self,
+        switch_active: bool,
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus>;
+
+    /// Read the engine's report immediately, ignoring the poll interval: used
+    /// right before the switch command is sent or the engine process is
+    /// restarted, so the decision is made on the freshest report.
+    fn refresh_now(
+        &mut self,
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        None
+    }
+
+    /// The session terminal changed size (or its size is reported for the
+    /// first time): re-align the screen model to it, so wrapping matches what
+    /// the engine actually renders.
+    fn set_screen_size(&mut self, _rows: u16, _cols: u16) {}
+
+    /// The currently observed status.
+    fn current(&self) -> crate::orchestrate::remote_control::SessionRemoteControlStatus;
+
+    /// The detected link, if any.
+    fn url(&self) -> Option<&str>;
+
+    /// The engine's remote-control toggle command for the requested state,
+    /// sent as terminal input when the engine's turn ends.
+    fn switch_command(&self, target_on: bool) -> Option<String>;
+
+    /// The turn in progress right now, from the engine's own report; `None`
+    /// when the engine does not report it (the session falls back to its turn
+    /// hooks / output silence).
+    fn turn_busy(&self) -> Option<bool> {
+        None
+    }
+
+    /// Redact the observed link from a log line.
+    fn redact(&self, line: &str) -> String {
+        line.to_string()
+    }
 }
 
 /// The engine trait (design 2.2). Object-safe, async where needed,
@@ -300,9 +364,16 @@ pub trait Engine: Send + Sync {
         Err(EngineError::unsupported(self.id(), "fork"))
     }
 
-    /// Compacts a run's context. Default: unsupported.
-    async fn compact(&self, run: &Run) -> Result<(), EngineError> {
-        let _ = run;
+    /// Compacts a run's context for real (the harness's own compaction),
+    /// returning the outcome. `instructions` carries the user's guidance for
+    /// what the summary must keep, when the engine supports it. Default:
+    /// unsupported.
+    async fn compact(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
+        let _ = (run, instructions);
         Err(EngineError::unsupported(self.id(), "compact"))
     }
 
@@ -324,12 +395,13 @@ pub trait Engine: Send + Sync {
     /// The engine's capability report (see [`capability`]).
     fn capabilities(&self) -> CapabilityTable;
 
-    /// Parses a single raw job log line into a typed [`logs::LogEntry`] (KA-92).
+    /// Parses one raw job log line into typed [`logs::LogEntry`] items; one
+    /// engine event can carry several (a text and a tool call).
     ///
     /// Unknown lines become `kind=raw` on the control plane and increment the
     /// unknown-line warning counter.
-    fn parse_log_line(&self, line: &str, job_id: &str) -> logs::LogEntry {
-        logs::parse_plain_control_line(line, job_id)
+    fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<logs::LogEntry> {
+        vec![logs::parse_plain_control_line(line, job_id)]
     }
 
     /// Parses a slice of raw log lines into typed [`logs::LogEntry`] items.
@@ -337,7 +409,7 @@ pub trait Engine: Send + Sync {
         lines
             .iter()
             .filter(|l| !l.trim().is_empty())
-            .map(|l| self.parse_log_line(l, job_id))
+            .flat_map(|l| self.parse_log_line(l, job_id))
             .collect()
     }
 
@@ -348,11 +420,6 @@ pub trait Engine: Send + Sync {
     ) -> Result<Vec<(String, String)>, EngineError> {
         let _ = config;
         Ok(Vec::new())
-    }
-
-    /// Whether this engine supports the `/api/v1/remote-control/*` daemon endpoints.
-    fn supports_remote_control(&self) -> bool {
-        false
     }
 
     /// Whether this engine supports the `/api/v1/auth*` login endpoints.
@@ -437,42 +504,6 @@ pub trait Engine: Send + Sync {
         Err(EngineError::unsupported(self.id(), "auth"))
     }
 
-    /// Enables and starts the engine's native remote-control daemon.
-    fn remote_control_enable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let _ = config;
-        Err(EngineError::Unsupported {
-            engine: self.id(),
-            endpoint: "remote_control_enable",
-        })
-    }
-
-    /// Disables and stops the engine's native remote-control daemon.
-    fn remote_control_disable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let _ = config;
-        Err(EngineError::Unsupported {
-            engine: self.id(),
-            endpoint: "remote_control_disable",
-        })
-    }
-
-    /// Queries the status of the engine's native remote-control daemon.
-    fn remote_control_status(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let _ = config;
-        Err(EngineError::Unsupported {
-            engine: self.id(),
-            endpoint: "remote_control_status",
-        })
-    }
-
     /// Refreshes quota snapshots using the engine's native provider.
     fn refresh_quota(
         &self,
@@ -489,7 +520,7 @@ pub trait Engine: Send + Sync {
             now,
         )
         .map(|s| vec![s])
-        .map_err(|e| EngineError::Internal(e.to_string()))
+        .map_err(|e| EngineError::Internal(format!("{e:#}")))
     }
 
     // ---- engine identity and normalization -------------------------------
@@ -541,6 +572,22 @@ pub trait Engine: Send + Sync {
 
     // ---- session lifecycle and inspection --------------------------------
 
+    /// Prepares the engine's home directory before a session or job starts.
+    ///
+    /// Answers purely technical prompts without overwriting existing user keys.
+    /// Jobs accept the terms of the engine, a session says so itself: without
+    /// `accept_terms` an engine whose `home` has not passed its terms screen
+    /// returns [`setup::EngineSetupOutcome::Required`] with the reason.
+    fn prepare_home(
+        &self,
+        _home: &std::path::Path,
+        _workdir: &std::path::Path,
+        _accept_terms: bool,
+        _terms: Option<&setup::EngineTerms>,
+    ) -> Result<setup::EngineSetupOutcome, String> {
+        Ok(setup::EngineSetupOutcome::Ready)
+    }
+
     /// Performs engine-specific session directory and configuration preparation.
     fn prepare_session(
         &self,
@@ -551,13 +598,15 @@ pub trait Engine: Send + Sync {
         Ok(())
     }
 
-    /// Performs engine-specific readiness checks for a session.
+    /// Performs engine-specific readiness checks for a session. `on_wait` gets
+    /// the reason whenever the session has to wait for a new one.
     fn readiness(
         &self,
         session: &SessionDef,
         poll_interval: std::time::Duration,
         shutdown: &std::sync::atomic::AtomicBool,
         _paused: &std::sync::atomic::AtomicBool,
+        _on_wait: &dyn Fn(&str),
     ) -> (bool, String) {
         crate::orchestrate::readiness::binary_ready(
             &session.antigravity_binary,
@@ -599,6 +648,26 @@ pub trait Engine: Send + Sync {
         None
     }
 
+    /// Delivers a message into a running session as a synthetic message over the
+    /// engine's own channel, instead of as a user message on the session PTY.
+    /// `None` (the default) means the engine has no synthetic channel and the
+    /// caller falls back to a user-message delivery (`deliver_session_message`
+    /// or the PTY). `Some(result)` is the outcome of a server-backed delivery
+    /// (opencode posts to its `serve` process `/api/session/{id}/synthetic` over
+    /// loopback HTTP). The synthetic message is stored by the engine as its own
+    /// message kind with `description`; it is never a user message. The call may
+    /// block for a few seconds while the server comes up.
+    fn deliver_session_synthetic(
+        &self,
+        _session: &SessionDef,
+        _id: &str,
+        _text: &str,
+        _description: &str,
+        _metadata: &serde_json::Value,
+    ) -> Option<ServerDelivery> {
+        None
+    }
+
     /// Called by the supervisor right after the session process is spawned. A
     /// server-backed engine (opencode) uses it to start a background warm-up
     /// that brings the supervised server up and creates the session before any
@@ -623,25 +692,51 @@ pub trait Engine: Send + Sync {
         None
     }
 
-    /// Encodes a user message into the byte sequence expected on the session's PTY input channel.
-    fn frame_pty_message(&self, payload: &[u8]) -> Vec<u8> {
-        let line = crate::core::a2a_live::frame_user_line(&String::from_utf8_lossy(payload));
-        let mut frame = Vec::with_capacity(line.len() + 1);
-        frame.extend_from_slice(line.as_bytes());
-        frame.push(b'\r');
-        frame
+    /// Whether the session's engine is past its start screens, for a process
+    /// started at `since`. `None` when the engine gives no such signal: the
+    /// supervisor then looks for a selection menu in the terminal.
+    fn past_start_screens(
+        &self,
+        _session: &SessionDef,
+        _since: std::time::SystemTime,
+    ) -> Option<bool> {
+        None
+    }
+
+    /// Whether the engine reports the remote control of its sessions at all
+    /// (Claude Code and Antigravity do; OpenCode has no remote control).
+    fn supports_remote_control(&self) -> bool {
+        false
+    }
+
+    /// Creates the per-session remote-control observer for a running session,
+    /// or `None` when the engine does not report its remote control (OpenCode
+    /// has no remote control) or the session was started without it. `pid` is
+    /// the session's child process.
+    fn new_remote_control_observer(
+        &self,
+        _session: &SessionDef,
+        _pid: i32,
+    ) -> Option<Box<dyn RemoteControlObserver>> {
+        None
     }
 
     /// Materialises instruction files into the engine's witness file(s).
     fn materialize_instructions(
         &self,
         home: &std::path::Path,
-        _workdir: &std::path::Path,
+        workdir: &std::path::Path,
         global_text: Option<(PathBuf, String)>,
         per_session_text: Option<(PathBuf, String)>,
         log: &mut Vec<String>,
     ) -> bool {
-        crate::core::instructions::materialize_antigravity(home, global_text, per_session_text, log)
+        crate::core::instructions::materialize_antigravity(
+            home,
+            workdir,
+            global_text,
+            per_session_text,
+            log,
+        )
     }
 }
 
@@ -688,14 +783,27 @@ impl EngineRegistry {
         self.resolve(RunKind::Job, job.engine.as_deref(), None)
     }
 
+    /// The final response of a job, read from its log in the format of the
+    /// engine that ran it.
+    pub fn job_response(
+        config: &crate::core::config::Config,
+        job: &JobMetadata,
+        log: &str,
+    ) -> Option<String> {
+        match Self::with_builtin(config).for_job(job) {
+            Ok(engine) => engine.extract_response(log),
+            Err(_) => crate::core::job::extract_final_response(log),
+        }
+    }
+
     /// Creates an engine registry pre-populated with the builtin engines (antigravity, claude, opencode).
     pub fn with_builtin(config: &crate::core::config::Config) -> Self {
         let mut reg = Self::new();
         reg.register(Arc::new(AntigravityEngine::new(Arc::new(config.clone()))));
-        reg.register(Arc::new(claude_code::ClaudeCodeEngine::new(
-            config.claude_code_path.clone(),
-            None,
-        )));
+        reg.register(Arc::new(
+            claude_code::ClaudeCodeEngine::new(config.claude_code_path.clone(), None)
+                .with_config(std::sync::Arc::new(config.clone())),
+        ));
         reg.register(Arc::new(opencode::OpenCodeEngine::new(Arc::new(
             config.clone(),
         ))));
@@ -703,7 +811,7 @@ impl EngineRegistry {
     }
 
     /// [`with_builtin`] with the antigravity engine sharing the server's injected
-    /// auth-flow manager (KA-113): the API server owns the single
+    /// auth-flow manager: the API server owns the single
     /// [`AuthManager`] extension, and the antigravity engine dispatches `/auth/*`
     /// through it instead of a private copy, so flow lifetime and deadlines
     /// are the server's.
@@ -716,10 +824,10 @@ impl EngineRegistry {
             Arc::new(config.clone()),
             auth,
         )));
-        reg.register(Arc::new(claude_code::ClaudeCodeEngine::new(
-            config.claude_code_path.clone(),
-            None,
-        )));
+        reg.register(Arc::new(
+            claude_code::ClaudeCodeEngine::new(config.claude_code_path.clone(), None)
+                .with_config(std::sync::Arc::new(config.clone())),
+        ));
         reg.register(Arc::new(opencode::OpenCodeEngine::new(Arc::new(
             config.clone(),
         ))));
@@ -857,88 +965,6 @@ impl EngineRegistry {
             return Ok(wrapped);
         }
         Err(EngineError::UnknownEngine { engine: engine_id })
-    }
-}
-
-pub(crate) fn spawn_remote_control_daemon(
-    program: &Path,
-    args: &[&str],
-    pid_path: &Path,
-) -> Result<crate::core::output::CommandOutput, EngineError> {
-    if let Some(pid) = read_alive_pid(pid_path) {
-        let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
-            "enabled": true,
-            "running": true,
-            "pid": pid,
-        }));
-        out.push_out(format!("remote-control daemon already running (pid {pid})"));
-        return Ok(out);
-    }
-    if let Some(parent) = pid_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let child = std::process::Command::new(program)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| {
-            EngineError::Internal(format!("failed to start remote-control daemon: {e}"))
-        })?;
-    let pid = child.id();
-    std::fs::write(pid_path, pid.to_string())
-        .map_err(|e| EngineError::Internal(format!("failed to write pidfile: {e}")))?;
-    let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
-        "enabled": true,
-        "running": true,
-        "pid": pid,
-    }));
-    out.push_out(format!("remote-control daemon started (pid {pid})"));
-    Ok(out)
-}
-
-pub(crate) fn stop_remote_control_daemon(
-    pid_path: &Path,
-) -> Result<crate::core::output::CommandOutput, EngineError> {
-    if let Some(pid) = read_alive_pid(pid_path) {
-        let mut cmd = std::process::Command::new("kill");
-        cmd.args(["-TERM", &pid.to_string()]);
-        let _ = crate::core::reaper::status_tracked(&mut cmd);
-    }
-    let _ = std::fs::remove_file(pid_path);
-    let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
-        "enabled": false,
-        "running": false,
-    }));
-    out.push_out("remote-control daemon stopped".to_string());
-    Ok(out)
-}
-
-pub(crate) fn status_remote_control_daemon(
-    pid_path: &Path,
-) -> Result<crate::core::output::CommandOutput, EngineError> {
-    let pid = read_alive_pid(pid_path);
-    let running = pid.is_some();
-    Ok(crate::core::output::CommandOutput::new(serde_json::json!({
-        "enabled": running,
-        "running": running,
-        "pid": pid,
-    })))
-}
-
-fn read_alive_pid(pid_path: &Path) -> Option<u32> {
-    let raw = std::fs::read_to_string(pid_path).ok()?;
-    let pid: u32 = raw.trim().parse().ok()?;
-    let mut cmd = std::process::Command::new("kill");
-    cmd.args(["-0", &pid.to_string()]);
-    let ok = crate::core::reaper::status_tracked(&mut cmd)
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if ok {
-        Some(pid)
-    } else {
-        None
     }
 }
 
@@ -1171,7 +1197,7 @@ mod tests {
                     .unwrap_err(),
                 "fork",
             ),
-            (engine.compact(&run).await.unwrap_err(), "compact"),
+            (engine.compact(&run, None).await.unwrap_err(), "compact"),
             (engine.revert(&run, "abc").await.unwrap_err(), "revert"),
             (engine.events(&run, 0).await.unwrap_err(), "job.events"),
         ];
@@ -1228,32 +1254,11 @@ mod tests {
         assert!(!antigravity.supports_legacy_memory_file());
         assert!(claude.supports_legacy_memory_file());
 
-        // 5a. Remote control + auth surface (antigravity and claude both support the
-        // native surfaces; claude's `remote-control` daemon and `auth status`
-        // were wired in as part of the engine-native endpoints work; opencode
-        // supports auth natively).
-        assert!(antigravity.supports_remote_control());
-        assert!(claude.supports_remote_control());
+        // 5a. Auth surface (antigravity and claude both support the native
+        // surfaces; opencode supports auth natively).
         assert!(antigravity.supports_auth());
         assert!(claude.supports_auth());
         assert!(opencode.supports_auth());
-
-        // 6. PTY framing
-        let msg = b"hello agent";
-        let antigravity_frame = antigravity.frame_pty_message(msg);
-        let antigravity_expected = format!(
-            "{}\r",
-            crate::core::a2a_live::frame_user_line("hello agent")
-        );
-        assert_eq!(antigravity_frame, antigravity_expected.as_bytes());
-
-        let claude_frame = claude.frame_pty_message(msg);
-        let mut claude_expected = Vec::new();
-        claude_expected.extend_from_slice(crate::server::sessions::PASTE_START);
-        claude_expected.extend_from_slice(msg);
-        claude_expected.extend_from_slice(crate::server::sessions::PASTE_END);
-        claude_expected.push(b'\r');
-        assert_eq!(claude_frame, claude_expected);
     }
 
     struct CustomNoopEngine {

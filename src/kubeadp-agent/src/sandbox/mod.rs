@@ -22,6 +22,21 @@ pub mod exec;
 pub mod init_shim;
 pub mod policy;
 pub mod relay;
+pub mod seccomp;
+
+/// Set for a command that is not the run itself (`--helper`): what it prints on
+/// stderr is shown to the user as the answer of git or of an engine program.
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Prints a note on the setup of the sandbox; it does not stop the command.
+/// Nothing is printed to a terminal: there it would be the first thing a viewer
+/// of the session reads. The supervisor logs missing paths of a session itself.
+fn note(text: &str) {
+    use std::io::IsTerminal;
+    if !QUIET.load(std::sync::atomic::Ordering::Relaxed) && !std::io::stderr().is_terminal() {
+        eprintln!("{text}");
+    }
+}
 
 /// Test-only launch seam. Compiled only under the `test-hooks` feature so the
 /// production build never carries the passthrough switch.
@@ -70,6 +85,14 @@ impl SandboxInfo {
     }
 }
 
+/// Quotes a path as a single POSIX shell word (N12): the hook commands
+/// interpolate the launcher binary path into `sh -c`, and an unquoted path
+/// with spaces or shell metacharacters would run as extra shell code. Single
+/// quotes with the standard `'\''` escape are safe for every byte.
+pub fn shell_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
 /// Locates the `kubeadp-agent` binary executable to run `sandbox-exec`.
 ///
 /// Only `kubeadp-agent` implements `sandbox-exec`; the thin wrappers
@@ -84,14 +107,6 @@ impl SandboxInfo {
 /// runner in `deps/` that does not handle `sandbox-exec`, so the test build
 /// additionally honours `CARGO_BIN_EXE_kubeadp-agent` and scans `deps/` for
 /// the compiled binary (see [`find_launcher_exe_test`]).
-/// Quotes a path as a single POSIX shell word (N12): the hook commands
-/// interpolate the launcher binary path into `sh -c`, and an unquoted path
-/// with spaces or shell metacharacters would run as extra shell code. Single
-/// quotes with the standard `'\''` escape are safe for every byte.
-pub fn shell_quote(word: &str) -> String {
-    format!("'{}'", word.replace('\'', "'\\''"))
-}
-
 pub fn find_launcher_exe() -> std::path::PathBuf {
     #[cfg(not(test))]
     {

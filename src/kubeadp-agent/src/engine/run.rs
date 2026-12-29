@@ -45,6 +45,20 @@ pub struct JobUsage {
 /// conversation id. `None` until the engine has created one.
 pub type ContextId = String;
 
+/// The outcome of a compaction request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Compaction {
+    /// The engine compacted the run's context. Token counts are reported
+    /// when the engine knows them (before/after, as reported by the harness).
+    Done {
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    },
+    /// There was nothing to compact (e.g. an empty conversation). Not a
+    /// failure: the operation succeeds without restarting anything.
+    NothingToCompact,
+}
+
 /// How a claude run talks to the harness. `None` (no transport) for engines
 /// without transports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +151,17 @@ pub enum EngineEvent {
     Done { status: RunStatus },
     /// A harness error.
     Error { message: String },
+    /// A synthetic message the harness inserted on behalf of a sender (an
+    /// A2A delivery): its own message kind, shown with `description`, never
+    /// as a user message.
+    Synthetic { description: String },
+    /// A compaction happened: the engine's own confirmation that the run's
+    /// context was compacted. Carries the token counts the program reported
+    /// (`None` when it did not).
+    Compaction {
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    },
 }
 
 /// The union run view: everything the endpoint layer and the registry need to
@@ -206,6 +231,7 @@ impl Run {
     pub fn from_job(meta: &crate::core::job::JobMetadata, engine: &str, state_root: &Path) -> Self {
         let status = match meta.status {
             Some(crate::core::job::JobStatus::Running) => RunStatus::Running,
+            Some(crate::core::job::JobStatus::Paused) => RunStatus::Paused,
             Some(crate::core::job::JobStatus::Done) => RunStatus::Done,
             Some(crate::core::job::JobStatus::Failed) => RunStatus::Failed,
             Some(crate::core::job::JobStatus::Killed) => RunStatus::Killed,
@@ -229,6 +255,11 @@ impl Run {
             "job_id": job_id,
             "project": meta.project,
             "log_path": log_path,
+            // The daemon's state root, so engine subsystems (the send-message
+            // queue, compact, A2A inbox) can resolve the global state DB
+            // instead of falling back to a worktree-local state.sqlite or the
+            // legacy worktree message-queue file (which would pollute the diff).
+            "state_root": state_root,
         });
         Self {
             id: job_id,

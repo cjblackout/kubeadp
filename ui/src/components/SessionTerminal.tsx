@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { createXterm } from '../utils/terminal';
 import { getToken } from '../auth';
+import { formatSeconds } from '../utils/time';
 
 export interface SessionState {
   status: string;
@@ -10,6 +11,8 @@ export interface SessionState {
   restart_count?: number;
   last_exit_reason?: string;
   uptime_secs?: number;
+  /** Some client holds write access. */
+  writer?: boolean;
 }
 
 export interface SessionTerminalError {
@@ -20,12 +23,12 @@ export interface SessionTerminalError {
 interface SessionTerminalProps {
   namespace: string;
   sessionName: string;
+  /** Display name of the session; default: its object name. */
+  title?: string;
   /** When false the session no longer exists (deleted/404): no dial, no reconnect. */
   exists?: boolean;
   /** Phase from the polled session object (Running/Stopped/Failed/Pending). */
   phase?: string;
-  /** True when another client already holds write control (status.controlled). */
-  controlled?: boolean;
   /** Switch to the Log tab from an error empty state. */
   onViewLog?: () => void;
   defaultMode?: 'ro' | 'rw';
@@ -39,7 +42,7 @@ export function sessionTerminalUrl(namespace: string, sessionName: string, mode:
   return `${protocol}//${location.host}/api/v1/namespaces/${namespace}/agentsessions/${sessionName}/terminal?mode=${mode}${token ? `&access_token=${encodeURIComponent(token)}` : ''}`;
 }
 
-function SessionTerminal({ namespace, sessionName, exists = true, phase, controlled = false, onViewLog, defaultMode = 'ro' }: SessionTerminalProps) {
+function SessionTerminal({ namespace, sessionName, title, exists = true, phase, onViewLog, defaultMode = 'ro' }: SessionTerminalProps) {
   const [mode, setMode] = useState<AttachMode>(defaultMode);
   const [connected, setConnected] = useState(false);
   const [state, setState] = useState<SessionState | null>(null);
@@ -55,7 +58,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
   const modeRef = useRef<AttachMode>(mode);
   const existsRef = useRef(exists);
   const phaseRef = useRef(phase);
-  const controlledRef = useRef(controlled);
+  const writerRef = useRef(false);
   const genRef = useRef(0);
   const attemptsRef = useRef(0);
   const dialKeyRef = useRef('');
@@ -65,7 +68,6 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
   modeRef.current = mode;
   existsRef.current = exists;
   phaseRef.current = phase;
-  controlledRef.current = controlled;
 
   const clearReconnectTimer = () => {
     if (reconnectTimerRef.current) {
@@ -91,9 +93,9 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
       return;
     }
     if (modeRef.current === 'rw') {
-      setBanner(controlledRef.current
-        ? 'Another client already holds write control — viewing read-only.'
-        : 'Could not take write control — continuing read-only.');
+      setBanner(writerRef.current
+        ? 'Another client has write access. The terminal is read-only.'
+        : 'Write access could not be acquired. The terminal is read-only.');
       setAttachError(null);
       setMode('ro');
       return;
@@ -153,16 +155,18 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
         try {
           const msg = JSON.parse(event.data);
           if (msg.type === 'state') {
+            if (modeRef.current === 'ro') writerRef.current = !!msg.writer;
             setState({
               status: msg.status ?? 'unknown',
               pid: msg.pid,
               restart_count: msg.restart_count,
               last_exit_reason: msg.last_exit_reason,
               uptime_secs: msg.uptime_secs,
+              writer: !!msg.writer,
             });
           } else if (msg.type === 'error') {
             if (msg.code === 'writer_busy') {
-              setBanner('Another client took write control — viewing read-only.');
+              setBanner('Write access was transferred to another client. The terminal is read-only.');
               setMode('ro');
               return;
             }
@@ -298,14 +302,14 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
 
   const showEmptyState = !connected && !reconnecting && !!attachError;
 
-  const statusLine = state
+  const statusLine = state && connected
     ? [
         state.status,
         state.status === 'restarting' && state.restart_count != null
           ? `restarting (${state.restart_count})`
           : null,
         state.pid != null ? `pid ${state.pid}` : null,
-        state.uptime_secs != null ? `uptime ${state.uptime_secs}s` : null,
+        state.uptime_secs != null ? `uptime ${formatSeconds(state.uptime_secs)}` : null,
         state.last_exit_reason ? `last exit: ${state.last_exit_reason}` : null,
       ].filter(Boolean).join(' · ')
     : null;
@@ -336,15 +340,15 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
               </p>
               <p className="text-xs text-stone-500 mt-1">
                 {attachError.code === 'not_running'
-                  ? 'Start the session to attach a terminal. The ring log keeps working meanwhile.'
-                  : 'The session was deleted or never existed.'}
+                  ? 'Start the session to attach a terminal. The log remains available.'
+                  : 'The session does not exist.'}
               </p>
             </div>
             <div className="flex items-center justify-center gap-2">
               {attachError.code !== 'session_not_found' && (
                 <button
                   onClick={retry}
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700"
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
                 >
                   Retry
                 </button>
@@ -383,15 +387,15 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
         <div className="px-3 sm:px-4 py-2 bg-stone-900/80 flex items-center justify-between gap-2 flex-shrink-0 border-b border-stone-800/60">
           <div className="flex items-center space-x-2.5 min-w-0">
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-stone-600 animate-pulse'}`} />
-            <span className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Session Terminal</span>
-            <span className="text-[11px] text-stone-600 font-mono truncate">{sessionName}</span>
+            <span className="text-[11px] font-display font-medium text-stone-500">Session Terminal</span>
+            <span className="text-[11px] text-stone-400 font-mono truncate" title={sessionName}>{title || sessionName}</span>
             {mode === 'ro' ? (
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-stone-700/60 text-stone-300 border border-stone-600/50">
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-stone-700/60 text-stone-300 border border-stone-600/50">
                 Read-only
               </span>
             ) : (
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                Writer
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                Write Access
               </span>
             )}
           </div>
@@ -400,17 +404,17 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
             {mode === 'ro' ? (
               <button
                 onClick={() => setMode('rw')}
-                className="px-2 sm:px-2.5 py-1 text-[11px] font-medium text-white bg-emerald-600 rounded-md hover:bg-emerald-700"
-                title={controlled ? 'Another client holds write control — take over' : 'Take write control of this session terminal'}
+                className="px-2 sm:px-2.5 py-1 text-[11px] font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800"
+                title={state?.writer ? 'Another client has write access' : 'Acquire write access to this session terminal'}
               >
                 <span className="md:hidden">RW</span>
-                <span className="hidden md:inline">{controlled ? 'Take over' : 'Take control'}</span>
+                <span className="hidden md:inline">Acquire Write Access</span>
               </button>
             ) : (
               <button
                 onClick={() => setMode('ro')}
                 className="px-2 sm:px-2.5 py-1 text-[11px] font-medium text-stone-300 bg-stone-800 border border-stone-600/50 rounded-md hover:bg-stone-700"
-                title="Release write control back to read-only"
+                title="Release write access"
               >
                 <span className="md:hidden">RO</span>
                 <span className="hidden md:inline">Release</span>

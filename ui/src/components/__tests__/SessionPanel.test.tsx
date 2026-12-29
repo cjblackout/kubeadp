@@ -88,4 +88,49 @@ describe('SessionPanel', () => {
     const { container } = render(<SessionPanel session={{}} />);
     expect(container.firstChild).toBeNull();
   });
+
+  const minimalSummary = { messageCount: 1, tokenUsage: { input: 1, output: 1 } };
+
+  it('shows the remote control state, name and a new-tab link while the connection is up', () => {
+    render(
+      <SessionPanel
+        session={{ summary: minimalSummary }}
+        remoteControl={{ state: 'On', name: 'rc-name', url: 'https://rc.example/sessions/rc' }}
+      />
+    );
+    expect(screen.getByText('rc-name')).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: /Open remote control/i });
+    expect(link).toHaveAttribute('href', 'https://rc.example/sessions/rc');
+    expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('does not render a link for a remote control address that is not https', () => {
+    render(
+      <SessionPanel
+        session={{ summary: minimalSummary }}
+        remoteControl={{ state: 'On', url: 'http://rc.example/sessions/rc' }}
+      />
+    );
+    expect(screen.queryByRole('link', { name: /Open remote control/i })).not.toBeInTheDocument();
+  });
+
+  it('hides the remote control for engines that do not support it', () => {
+    render(
+      <SessionPanel
+        session={{ summary: minimalSummary }}
+        remoteControl={{ state: 'NotSupported' }}
+      />
+    );
+    expect(screen.queryByText('Remote Control')).not.toBeInTheDocument();
+  });
+
+  it('shows the remote control reason as the chip tooltip when unavailable', () => {
+    render(
+      <SessionPanel
+        session={{ summary: minimalSummary }}
+        remoteControl={{ state: 'Unavailable', message: 'no connection' }}
+      />
+    );
+    expect(screen.getByText('Unavailable')).toHaveAttribute('title', 'no connection');
+  });
 });

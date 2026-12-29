@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -32,12 +33,12 @@ func TestSubresourceRoutesUseServerClient(t *testing.T) {
 	}
 	job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
 
-	agent := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "agent-1", Namespace: "default"},
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "session-1", Namespace: "default"},
 	}
 
-	serverClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(job, agent).Build()
-	forbiddingClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(job, agent).
+	serverClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(job, session).Build()
+	forbiddingClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(job, session).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
 				return apierrors.NewForbidden(schema.GroupResource{Group: "kubeadp.io"}, obj.GetName(), nil)
@@ -45,7 +46,7 @@ func TestSubresourceRoutesUseServerClient(t *testing.T) {
 		}).Build()
 
 	t.Run("JobHandler.Stop uses defaultClient", func(t *testing.T) {
-		h := NewJobHandler(serverClient, nil, nil)
+		h := NewJobHandler(serverClient)
 		req := httptest.NewRequest(http.MethodPost, "/namespaces/default/jobs/job-1/stop", nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("namespace", "default")
@@ -61,12 +62,12 @@ func TestSubresourceRoutesUseServerClient(t *testing.T) {
 		}
 	})
 
-	t.Run("AgentHandler.UpdateShare and DeleteShare use defaultClient", func(t *testing.T) {
-		h := NewAgentHandler(serverClient)
-		req := httptest.NewRequest(http.MethodPost, "/namespaces/default/agents/agent-1/share", bytes.NewBufferString(`{"enabled":true}`))
+	t.Run("AgentSessionHandler.UpdateShare and DeleteShare use defaultClient", func(t *testing.T) {
+		h := NewAgentSessionHandler(serverClient, k8sfake.NewSimpleClientset(), "cluster.local")
+		req := httptest.NewRequest(http.MethodPost, "/namespaces/default/agentsessions/session-1/share", bytes.NewBufferString(`{"enabled":true}`))
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("namespace", "default")
-		rctx.URLParams.Add("name", "agent-1")
+		rctx.URLParams.Add("name", "session-1")
 		ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
 		ctx = context.WithValue(ctx, ClientContextKey{}, forbiddingClient)
 		req = req.WithContext(ctx)
@@ -77,7 +78,7 @@ func TestSubresourceRoutesUseServerClient(t *testing.T) {
 			t.Fatalf("UpdateShare: expected 200 OK, got %d: %s", w.Code, w.Body.String())
 		}
 
-		delReq := httptest.NewRequest(http.MethodDelete, "/namespaces/default/agents/agent-1/share", nil)
+		delReq := httptest.NewRequest(http.MethodDelete, "/namespaces/default/agentsessions/session-1/share", nil)
 		delReq = delReq.WithContext(ctx)
 		wDel := httptest.NewRecorder()
 		h.DeleteShare(wDel, delReq)

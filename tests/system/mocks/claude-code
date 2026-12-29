@@ -237,6 +237,15 @@ def cmd_job(flags):
     resume = flags.get("--resume")
     scen_name, sc = common.resolve_scenario(scen_name, resume, scenarios)
     sid = resume or _session_id()
+    if resume and prompt.startswith("/compact"):
+        # The boundary message is what confirms a compaction.
+        common.emit({"type": "system", "subtype": "init", "session_id": sid})
+        common.emit({"type": "system", "subtype": "status", "status": None, "compact_result": "success"})
+        common.emit({"type": "system", "subtype": "compact_boundary",
+                     "compact_metadata": {"trigger": "manual", "pre_tokens": 1200, "post_tokens": 300}})
+        common.emit({"type": "result", "subtype": "success", "is_error": False, "result": ""})
+        common.invocation_log("claude-code", sys.argv[1:], "compact", None, 0)
+        return 0
     common.record_session_scenario(sid, scen_name, sc)
     # echo the session id early so the worker captures the resume key
     common.emit({"type": "system", "subtype": "init", "session_id": sid})
@@ -252,6 +261,10 @@ def cmd_session(flags):
     tdir = _transcript_dir(workdir)
     tpath = os.path.join(tdir, session_id + ".jsonl")
     common.invocation_log("claude-code", sys.argv[1:], "session", None, 0, {"session_id": session_id})
+    if sys.stdout.isatty():
+        # The real program draws its start screen; it is the start of the session log.
+        sys.stdout.write("Claude Code (stand-in)\nready\n")
+        sys.stdout.flush()
     try:
         for line in sys.stdin:
             line = line.strip()

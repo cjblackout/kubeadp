@@ -1,7 +1,11 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, afterAll, beforeAll } from 'vitest';
 import { server } from './src/mocks/server';
+
+// A role query in a large form takes hundreds of milliseconds on a slow machine,
+// so the default limit of one second allows only one or two attempts.
+configure({ asyncUtilTimeout: 5000 });
 
 // Node 22+ exposes a broken global localStorage when --localstorage-file is not set,
 // shadowing jsdom's Storage. Provide a standard in-memory Storage when unavailable.
@@ -32,6 +36,32 @@ if (typeof globalThis.localStorage?.clear !== 'function') {
     configurable: true,
     writable: true,
   });
+}
+
+// jsdom does not implement HTMLDialogElement.showModal/close. Provide a
+// minimal shim so modal dialogs (ConfirmDialog) can be tested: showModal
+// opens the element, close closes it and fires the native close event.
+if (typeof HTMLDialogElement !== 'undefined') {
+  const dialogProto = HTMLDialogElement.prototype as unknown as {
+    showModal?: () => void;
+    close?: () => void;
+  };
+  if (typeof dialogProto.showModal !== 'function') {
+    dialogProto.showModal = function (this: HTMLDialogElement) {
+      if (!this.open) {
+        this.open = true;
+        this.dispatchEvent(new Event('open'));
+      }
+    };
+  }
+  if (typeof dialogProto.close !== 'function') {
+    dialogProto.close = function (this: HTMLDialogElement) {
+      if (this.open) {
+        this.open = false;
+        this.dispatchEvent(new Event('close'));
+      }
+    };
+  }
 }
 
 // Start MSW server before all tests

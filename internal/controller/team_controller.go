@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -26,6 +27,10 @@ import (
 const (
 	// TeamFinalizer blocks deletion of a Team while Agents still reference it.
 	TeamFinalizer = "kubeadp.io/team-members"
+
+	// teamDeletionRequeueAfter is how often a Team being deleted is re-checked
+	// while member Agents still reference it.
+	teamDeletionRequeueAfter = 30 * time.Second
 )
 
 // TeamReconciler reconciles a Team object.
@@ -71,7 +76,7 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 				ObservedGeneration: team.Generation,
 			})
 			_ = r.Status().Update(ctx, &team)
-			return ctrl.Result{}, fmt.Errorf("cannot delete team %q: %d member agent(s) still reference it", team.Name, len(members))
+			return ctrl.Result{RequeueAfter: teamDeletionRequeueAfter}, nil
 		}
 		if controllerutil.ContainsFinalizer(&team, TeamFinalizer) {
 			controllerutil.RemoveFinalizer(&team, TeamFinalizer)
@@ -105,34 +110,45 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	}
 
 	memberStatuses := make([]kubeadpv1alpha1.TeamMemberStatus, 0, len(members))
-	var orchestrators int32
-	readyCount := 0
+	var jobAgents, sessionAgents int32
+	readyCount, suspendedCount := 0, 0
 	for i := range members {
 		ag := &members[i]
-		role := string(ag.Spec.Role)
-		if role == "" {
-			role = "worker"
+		hosts := ag.EffectiveHosts()
+		if kubeadpv1alpha1.HostsContains(hosts, kubeadpv1alpha1.AgentHostJobs) {
+			jobAgents++
 		}
-		if role == "orchestrator" {
-			orchestrators++
+		if kubeadpv1alpha1.HostsContains(hosts, kubeadpv1alpha1.AgentHostSessions) {
+			sessionAgents++
 		}
-		if ag.Status.Ready {
+		// A suspended member is off on purpose: it does not count for readiness.
+		if teams.IsSuspended(ag) {
+			suspendedCount++
+		} else if ag.Status.Ready {
 			readyCount++
 		}
 		memberStatuses = append(memberStatuses, kubeadpv1alpha1.TeamMemberStatus{
 			Agent:      ag.Name,
-			Role:       role,
+			Hosts:      hosts,
 			Ready:      ag.Status.Ready,
-			Suspended:  ag.Spec.Suspend,
+			Suspended:  teams.IsSuspended(ag),
 			ActiveJobs: activeJobsByAgent[ag.Name],
 		})
 	}
 
 	team.Status.Members = memberStatuses
-	team.Status.Orchestrators = orchestrators
+	team.Status.JobAgents = jobAgents
+	team.Status.SessionAgents = sessionAgents
 	team.Status.ObservedGeneration = team.Generation
 
-	membersReady := len(members) > 0 && readyCount == len(members)
+	activeCount := len(members) - suspendedCount
+	membersReady := activeCount > 0 && readyCount == activeCount
+	notReadyReason := "MembersNotReady"
+	notReadyMsg := fmt.Sprintf("%d/%d active member(s) ready, %d suspended", readyCount, activeCount, suspendedCount)
+	if len(members) > 0 && activeCount == 0 {
+		notReadyReason = teams.ReasonAllMembersSuspended
+		notReadyMsg = "All team members are suspended"
+	}
 	if len(members) == 0 {
 		meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
 			Type:               "Valid",
@@ -149,39 +165,27 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 			ObservedGeneration: team.Generation,
 		})
 	} else {
-		workers := len(members) - int(orchestrators)
-		valid, validReason, validMsg := teams.TeamValidity(team.Name, len(members), int(orchestrators), workers)
-		if valid {
-			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
-				Type:               "Valid",
-				Status:             metav1.ConditionTrue,
-				Reason:             TeamReasonValid,
-				Message:            fmt.Sprintf("Team %q has %d orchestrator(s) and %d worker(s)", team.Name, orchestrators, workers),
-				ObservedGeneration: team.Generation,
-			})
-		} else {
-			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
-				Type:               "Valid",
-				Status:             metav1.ConditionFalse,
-				Reason:             validReason,
-				Message:            validMsg,
-				ObservedGeneration: team.Generation,
-			})
-		}
+		meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
+			Type:               "Valid",
+			Status:             metav1.ConditionTrue,
+			Reason:             TeamReasonValid,
+			Message:            fmt.Sprintf("Team %q has %d session host(s) and %d job host(s)", team.Name, sessionAgents, jobAgents),
+			ObservedGeneration: team.Generation,
+		})
 		if membersReady {
 			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
 				Type:               "MembersReady",
 				Status:             metav1.ConditionTrue,
 				Reason:             "AllMembersReady",
-				Message:            fmt.Sprintf("All %d member(s) are ready", len(members)),
+				Message:            fmt.Sprintf("%d/%d active member(s) ready, %d suspended", readyCount, activeCount, suspendedCount),
 				ObservedGeneration: team.Generation,
 			})
 		} else {
 			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
 				Type:               "MembersReady",
 				Status:             metav1.ConditionFalse,
-				Reason:             "MembersNotReady",
-				Message:            fmt.Sprintf("%d/%d member(s) ready", readyCount, len(members)),
+				Reason:             notReadyReason,
+				Message:            notReadyMsg,
 				ObservedGeneration: team.Generation,
 			})
 		}
@@ -206,29 +210,17 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		})
 	}
 
-	meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
-		Type:               "QuotaOK",
-		Status:             metav1.ConditionTrue,
-		Reason:             "WithinQuota",
-		Message:            "Team quota is within limits",
-		ObservedGeneration: team.Generation,
-	})
-
 	readyStatus := metav1.ConditionTrue
 	readyReason := "Ready"
 	readyMsg := "Team is ready"
-	if team.Spec.Suspend {
-		readyStatus = metav1.ConditionFalse
-		readyReason = "Suspended"
-		readyMsg = "Team is suspended"
-	} else if len(members) == 0 {
+	if len(members) == 0 {
 		readyStatus = metav1.ConditionFalse
 		readyReason = TeamReasonNoAgents
 		readyMsg = "No agents reference this team"
 	} else if !membersReady {
 		readyStatus = metav1.ConditionFalse
-		readyReason = "MembersNotReady"
-		readyMsg = fmt.Sprintf("%d/%d member(s) ready", readyCount, len(members))
+		readyReason = notReadyReason
+		readyMsg = notReadyMsg
 	}
 	meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
 		Type:               "Ready",
@@ -254,15 +246,15 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 func (r *TeamReconciler) reconcileTeamA2APolicy(ctx context.Context, team *kubeadpv1alpha1.Team) error {
 	rules := []kubeadpv1alpha1.A2APolicyRule{
 		{
-			Name:   "team-orchestrator-jobs-start",
+			Name:   "team-sessions-jobs-start",
 			Effect: kubeadpv1alpha1.A2APolicyEffectAllow,
 			From: &kubeadpv1alpha1.A2APrincipalSelector{
-				Team: team.Name,
-				Role: string(kubeadpv1alpha1.AgentRoleOrchestrator),
+				Team:          team.Name,
+				PrincipalKind: "session",
 			},
 			To: &kubeadpv1alpha1.A2APrincipalSelector{
 				Team: team.Name,
-				Role: string(kubeadpv1alpha1.AgentRoleWorker),
+				Role: string(kubeadpv1alpha1.AgentHostJobs),
 			},
 			Actions: []kubeadpv1alpha1.A2APolicyAction{
 				"jobs:start",

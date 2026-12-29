@@ -99,11 +99,42 @@ pub fn exec_errno_code(errno: i32) -> i32 {
     }
 }
 
+/// The nice level applied to every sandboxed job process right before `execve`.
+///
+/// Job processes are lowered to this CPU priority so that a busy job cannot
+/// starve the agent program itself (the healthz/readiness endpoints, the
+/// worker's monitoring, and the scheduler). The supervisor and the agent
+/// program run at their natural priority; only the `exec`'d job payload is
+/// lowered. This is a per-process (not per-thread) setting — it is applied by
+/// the sandbox wrapper just before it replaces itself with the job command, so
+/// the daemonised child inherits it from the moment it starts.
+pub const JOB_NICE: i32 = 10;
+
+/// Best-effort lowering of the job's CPU priority. Fails are logged, never
+/// fatal: under an unprivileged sandbox or a gVisor sentry that does not
+/// permit `setpriority` for non-roots, a missing niceness must not abort the
+/// job. Returns the outcome for tests.
+fn lower_job_priority() -> Result<(), String> {
+    let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, JOB_NICE) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error().to_string())
+    }
+}
+
 /// Execs `cmd` with `args` and `env` via `execve`, resolving the executable
 /// against the filtered `env` PATH (never the caller's process environment).
 /// Never returns: on exec failure it maps the errno to the contract exit code
 /// and exits with it.
 pub fn exec_target(cmd: &str, args: &[String], env: &[(String, String)]) -> ! {
+    // Lower the job's CPU priority before it starts. Best effort: under a
+    // sandbox that forbids the syscall the job must still run, just not
+    // preempted down.
+    if let Err(e) = lower_job_priority() {
+        eprintln!("kubeadp-agent: could not lower job priority (nice {JOB_NICE}): {e}");
+    }
+
     let prog = resolve_exec_path(cmd, env).unwrap_or_else(|| PathBuf::from(cmd));
 
     let make_cstring = |label: &str, value: &str| -> CString {
@@ -139,6 +170,10 @@ pub fn exec_target(cmd: &str, args: &[String], env: &[(String, String)]) -> ! {
         }
     };
     let prog_c = make_cstring("executable path", prog_str);
+    if let Err(e) = super::seccomp::restrict_process() {
+        eprintln!("kubeadp-agent: could not restrict the process: {e}");
+        unsafe { libc::_exit(125) };
+    }
     unsafe {
         libc::execve(prog_c.as_ptr(), c_arg_ptrs.as_ptr(), c_env_ptrs.as_ptr());
     }
@@ -217,6 +252,22 @@ mod tests {
         assert_eq!(exec_errno_code(libc::EACCES), 126);
         assert_eq!(exec_errno_code(libc::EIO), 125);
         assert_eq!(exec_errno_code(0), 125);
+    }
+
+    #[test]
+    fn test_lower_job_priority_sets_niceness() {
+        // Our own proxy for the job process: lowering should succeed or return
+        // an Err (sandbox forbids it) — never panic. When it succeeds, the
+        // current process's niceness rises to JOB_NICE.
+        match lower_job_priority() {
+            Ok(()) => {
+                let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+                assert!(nice >= JOB_NICE, "expected nice >= {JOB_NICE}, got {nice}");
+            }
+            Err(_) => {
+                // Denied by the sandbox/kernel: acceptable, must not panic.
+            }
+        }
     }
 
     #[test]

@@ -1,0 +1,70 @@
+---
+title: Job actions
+description: Steer, pause, resume, retry, fork, compact, commit, export, or stop a Job, and choose between Interrupt, Pause, Stop, and Kill.
+---
+
+Once a Job starts on its Agent, you can steer it, continue its worktree, or end it from the **Actions** menu on the Job detail page, through `spec.actionRequests`, or with shortcut annotations. Use these actions whenever a run drifts, pauses on a bad approach, or finishes with follow-up work. If you delete a Job instead of stopping it, you lose its running task and worktree unless you set `kubeadp.io/retain-worker-job: "true"`.
+
+## Interrupt, Pause, Stop, and Kill compared
+
+Use **Pause** when you expect to continue later, **Interrupt** when you want to cut off the current turn and reply right away, **Stop** when you are scripting with `kubectl`, and **Kill** when you want immediate termination.
+
+| Action | Stops the running turn? | Frees Agent slot? | Pauses stall & timeout clocks? | Keeps worktree & conversation? | How to continue |
+| --- | --- | --- | --- | --- | --- |
+| **Interrupt** | Yes | No | No | Yes | Send a **Message** or **Retry** with a new prompt. |
+| **Pause** | Yes | Yes | Yes | Yes (persists across restarts) | Click **Resume** (held messages deliver in order). |
+| **Stop** (`kubeadp.io/stop=true`) | Yes (terminates job) | Yes | Job ends (`Completed` / `UserStopped`) | Yes | **Retry** with a follow-up prompt. |
+| **Kill** | Yes (terminates immediately) | Yes | Job ends (`Completed` / `Killed`) | Yes | **Retry** with a follow-up prompt. |
+
+## All actions in the menu
+
+| Console label | Action key | When to use it |
+| --- | --- | --- |
+| **Message** | `message` | You want to give extra guidance to a running Job without stopping it. |
+| **Retry** | `retry` | You need to continue or re-run a Job in the same worktree (a prompt is required if worker status is `done`). You can toggle **Compact Before Retry** and pick a different model. |
+| **Interrupt** | `interrupt` | The Agent is pursuing a wrong turn and you want to cut it off immediately. |
+| **Pause** | `pause` | You want to free the Agent slot and resume later with held messages intact. |
+| **Resume** | `resume` | A paused Job is ready to continue (with an optional prompt). |
+| **Compact** | `compact` | The conversation history is getting long and needs summarizing before more turns. |
+| **Fork** | `fork` | You want to try an alternative approach in a new Job without touching this Job's worktree. |
+| **Review** | `review` | You want a second Job to review this Job's changes. |
+| **Commit** | `commit` | Uncommitted worktree changes should be saved as a Git commit. |
+| **Unrevert** | `unrevert` | You reverted a commit and want to undo that revert. |
+| **Export** | — | You want to download the Job's changes as `<name>.tar.gz` (prompts **Commit and Export** if uncommitted changes exist). |
+| **Delete Untracked Files** | `discard` | You want to remove specific newly created files from the worktree. |
+| **Clean** | `clean` | Temporary worker state for the Job should be cleaned. |
+| **Kill** | `kill` | A running Job must stop immediately and will not be paused. |
+
+Actions appear only when the Agent's engine supports them; items labeled `emulated` are simulated by kubeadp when an engine lacks a native command.
+
+## Use shortcut annotations with kubectl
+
+For quick scripting without editing `spec.actionRequests`:
+
+```bash
+# Stop a running Job
+kubectl annotate job.kubeadp.io fix-pagination -n demo kubeadp.io/stop=true
+
+# Retry a Job with a follow-up prompt (change the nonce value for each retry)
+kubectl annotate job.kubeadp.io fix-pagination -n demo \
+  kubeadp.io/retry=retry-1 \
+  kubeadp.io/retry-prompt="Fix the remaining edge case and re-run tests" \
+  kubeadp.io/retry-compact="true" --overwrite
+```
+
+You see a new entry appear in `status.actions` (or condition `ActionQueued` with `WaitingForCapacity`, `WaitingForQuota`, `WaitingForAgent`, or `WaitingForWorker` while waiting for a slot). A queued action times out after 30 minutes only when the wait cannot progress, such as a suspended Agent.
+
+## Declarative actions with `spec.actionRequests`
+
+`spec.actionRequests` is a history list you only append to (at most 100 entries; earlier requests stay recorded). Each request uses a unique `id`, runs once, and records its outcome in `status.actions`.
+
+:::warning Deleting a Job cleans its worker job
+Deleting a Job kills a running worker job and removes its worktree. Add annotation `kubeadp.io/retain-worker-job: "true"` before deleting if you need to keep the worker job.
+:::
+
+## Related pages
+
+- [Follow a job](follow-a-job.md) — check phases, worker statuses, and action history.
+- [Results](results.md) — review diffs, commit, export, fork, and push changes.
+- [Job lifecycle](../concepts/job-lifecycle.md) — how actions interact with retries and stall recovery.
+- [Labels and annotations](../reference/labels-and-annotations.md) — all Job annotations and labels.

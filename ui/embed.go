@@ -41,14 +41,16 @@ func Handler(baseURL string) http.Handler {
 	fileServer := http.FileServer(http.FS(distFS))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Strip the base URL if provided
+		// Strip the base URL if provided so the FileServer resolves the
+		// request against the UI root instead of the prefixed path.
 		path := r.URL.Path
-		if baseURL != "" && strings.HasPrefix(path, baseURL) {
+		if baseURL != "" && (path == baseURL || strings.HasPrefix(path, baseURL+"/")) {
 			path = strings.TrimPrefix(path, baseURL)
 			if path == "" {
 				path = "/"
 			}
 		}
+		r.URL.Path = path
 
 		// Try to serve the file
 		// For SPA routing, if the file doesn't exist and it's not an API request,

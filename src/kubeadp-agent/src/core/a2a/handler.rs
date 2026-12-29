@@ -72,13 +72,17 @@ pub fn a2a_rate_limited(msg: impl Into<String>) -> A2AError {
 /// request (design §7.14, phase 2): the receiver-verified hop count
 /// and the `interrupt: true` escalation request. Never derived from the
 /// framed content.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeliveryMeta {
     /// The hop count of the incoming message (0..=MAX_HOP).
     pub hop: u32,
     /// Whether the message requests the explicit `interrupt` escalation
     /// (kill-and-resume) instead of waiting for a boundary.
     pub interrupt: bool,
+    /// Caller's A2A context id, preserved so a reply continues the context.
+    pub context_id: Option<String>,
+    /// Caller's A2A task id, preserved so a reply continues the task.
+    pub task_id: Option<String>,
 }
 
 /// Destination for a `SendMessage` payload.
@@ -147,13 +151,24 @@ fn task_from_backend(backend: &Arc<dyn TaskBackend>, id: &str) -> Result<Task, A
     backend.get_task(id).map(Task::from).map_err(to_sdk_error)
 }
 
+/// A backend call that panicked or was cut off by the shutdown: the caller gets
+/// an error instead of a broken connection.
+fn backend_failed(e: tokio::task::JoinError) -> A2AError {
+    tracing::error!(
+        error = %e,
+        action = "the request was answered with an internal error",
+        "an A2A backend call did not finish"
+    );
+    A2AError::internal("the request could not be completed")
+}
+
 async fn task_from_backend_blocking(
     backend: Arc<dyn TaskBackend>,
     id: String,
 ) -> Result<Task, A2AError> {
     tokio::task::spawn_blocking(move || task_from_backend(&backend, &id))
         .await
-        .expect("spawn_blocking task panicked or runtime shut down")
+        .map_err(backend_failed)?
 }
 
 #[async_trait]
@@ -195,12 +210,15 @@ impl RequestHandler for ServerRequestHandler {
             // jobset-authenticated send the auth layer has already verified
             // the signed hop token and rewritten the metadata, so the hop
             // here is the receiver-verified one, never the sender's claimed
-            // `a2a.hop` integer; the interrupt escalation request is the
-            // operator's only (stripped by the layer for any other sender).
+            // `a2a.hop` integer; the interrupt escalation request reaches
+            // this handler only through the operator-relayed deliver endpoint
+            // (guarded by the operator bearer), never from a direct peer.
             let ingress = process_ingress(&req.message.parts, req.message.metadata.as_ref())?;
             let meta = DeliveryMeta {
                 hop: ingress.hop,
                 interrupt: ingress.interrupt,
+                context_id: req.message.context_id.clone(),
+                task_id: req.message.task_id.clone(),
             };
             (ingress.claimed_sender, ingress.framed_text, meta)
         };
@@ -233,7 +251,7 @@ impl RequestHandler for ServerRequestHandler {
             )
         })
         .await
-        .expect("spawn_blocking task panicked or runtime shut down")?;
+        .map_err(backend_failed)??;
 
         // Non-streaming delivery per A2A §7.4.2: return the (long-lived) task
         // in its current state; the session keeps running. The client then
@@ -284,7 +302,7 @@ impl RequestHandler for ServerRequestHandler {
             backend.list_tasks(context_id.as_deref(), status.as_ref())
         })
         .await
-        .expect("spawn_blocking task panicked or runtime shut down")
+        .map_err(backend_failed)?
         .map_err(to_sdk_error)?;
 
         // Enforce stable ordering by task id
@@ -348,7 +366,7 @@ impl RequestHandler for ServerRequestHandler {
                 .map_err(to_sdk_error)
         })
         .await
-        .expect("spawn_blocking task panicked or runtime shut down")
+        .map_err(backend_failed)?
     }
 
     async fn subscribe_to_task(

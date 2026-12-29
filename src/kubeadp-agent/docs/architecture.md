@@ -57,8 +57,10 @@ Any terminal job can transition back to `running` via `kubeadp-cli job retry`, w
 
 ## Worktree and Branch Model
 
-- **Location**: Worktrees reside at `<workspace_root>/.agent-jobs/<project>/<job_id>`. This keeps job directories completely outside the base project checkout (`<workspace_root>/<project>`).
-- **Branch naming**: Each job operates on a dedicated branch named `agent-run/<job_id>`, branched from the specified `--ref` (defaulting to the project's base branch or `main`).
+- **Location**: Worktrees reside at `<workspace_root>/<project>/jobs/<job_id>`, outside the checkout in `<workspace_root>/<project>/contexts/<context>`.
+- **Branch naming**: Each job works on its own branch `job/<job_id>`, created from the specified `--ref` (default: the branch the repository is synced from).
+- **Storage**: The commits of the jobs of a repository lie in `<workspace_root>/.agent-repos/<project>/<context>.git`, which borrows the history from the repository of repo-sync. See `SPEC.md` 4.8.2 and 4.8.3.
+- **Jobs of 2026.12.1** keep `<workspace_root>/.agent-jobs/<repository>/<job_id>` and the branch `agent-run/<job_id>`.
 - **External worktrees**: When launched with `--from-worktree <PATH>`, `kubeadp-cli job start` skips worktree creation. External worktrees and branches are never deleted during cleanup.
 - **Lifetime**: Created at `start`; preserved across `retry` and `review`; removed on `clean` or `gc`.
 
@@ -78,7 +80,7 @@ State files are located under `state_root` (default `~/.agent-run`):
 
 ### SQLite Schema Essentials
 The `jobs` table maintains job records:
-- `job_id` (TEXT PRIMARY KEY): 8-character hex string.
+- `job_id` (TEXT PRIMARY KEY): 12-character hex string (8 for jobs of earlier releases).
 - `project`, `prompt`, `resolved_prompt`, `mode`, `worktree_path`, `branch`, `base_ref`: Job arguments and Git metadata.
 - `created_at` (INTEGER): Epoch nanoseconds for unambiguous temporal ordering.
 - `started_at` (INTEGER): Epoch seconds of the current attempt, reset by `retry`.
@@ -99,7 +101,6 @@ Database access runs with SQLite WAL mode and a 5-second busy timeout.
 - **Launch handshake**: Coordination between launcher and monitor threads uses an atomic state machine (`LAUNCH_STATE_PENDING` -> `RUNNING` or `CANCELLED`). If PID confirmation exceeds `launch_timeout_secs` (default 20s), the launcher transitions to `CANCELLED`, kills the child process group, and cleans up.
 - **Runtime enforcement**: An enforcer ticker evaluates active jobs every 10 seconds against `--max-runtime` or `AGENT_RUN_MAX_RUNTIME`. Exceeded jobs receive SIGTERM followed by SIGKILL.
 - **Graceful shutdown**: Upon SIGTERM/SIGINT, the server sends SIGTERM to all running jobs and waits up to `shutdown_grace_secs` (default 25s) for jobs to write final state and exit.
-- **Remote-control daemon and supervisor**: The background `agy remote-control serve` process outlives its `start` launcher and is adopted by the server (via subreaper or PID 1 adoption). When `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` is active, an asynchronous supervisor task spawned after HTTP listener binding ensures daemon persistence. The supervisor executes non-blocking health checks and restarts off the async worker pool (`spawn_blocking`), polling at `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` intervals. Crashed daemons are restarted automatically, with failed calls retrying via exponential backoff (capped at 5 minutes). An in-memory suppression flag engaged by `disable` suppresses supervisor restarts until `enable` is called or the server restarts. State transitions (`started`, `found inactive and restarted`, `error`) are logged to stderr. Daemon processes remain exempt from SQLite job tracking and graceful shutdown drains, being reaped as adopted orphans upon exit.
 
 ## Job Log Format
 
@@ -136,6 +137,6 @@ An engine failure prior to executing any steps (such as invalid CLI options or m
 
 1. **Client resolution**: `kubeadp-cli job start` resolves local `@prompt` or `--from-patch` paths into payload strings and POSTs to `/api/v1/jobs`.
 2. **Server admission**: Validates project existence, ensures prompt length <= 100,000 bytes (`PROMPT_ARGV_MAX_BYTES`), and checks active jobs against `max_parallel`.
-3. **Worktree preparation**: Creates Git branch `agent-run/<job_id>` and worktree at `<workspace_root>/.agent-jobs/<project>/<job_id>`. Applies patch if present.
+3. **Worktree preparation**: Creates Git branch `job/<job_id>` and worktree at `<workspace_root>/<project>/jobs/<job_id>`. Applies patch if present.
 4. **Memory recall**: If enabled, invokes Hindsight recall and injects context into the prompt.
 5. **Process execution**: Launches the engine in detached process group, saves metadata row to SQLite, starts monitoring thread, and returns `CommandOutput`.

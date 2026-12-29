@@ -1,7 +1,5 @@
 // Copyright Contributors to the kubeadp project
 
-//go:build !integration
-
 package controller
 
 import (
@@ -551,4 +549,60 @@ func TestReconcilePreservesBlockingConditionAfterSkippedTrigger(t *testing.T) {
 			t.Fatalf("expected Ready=True Scheduled after block cleared, got %+v", cond)
 		}
 	})
+}
+
+func TestReconcileTriggerConsumptionKeepsComputedStatus(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	stale := metav1.NewTime(time.Now().Add(-1 * time.Hour))
+	cj := &kubeadpv1alpha1.CronJob{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "trigger-cj",
+			Namespace:   "default",
+			Annotations: map[string]string{kubeadpv1alpha1.CronJobTriggerAnnotation: "true"},
+		},
+		Spec: kubeadpv1alpha1.CronJobSpec{
+			Schedule: "* * * * *",
+			JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"},
+				},
+			},
+		},
+		Status: kubeadpv1alpha1.CronJobStatus{
+			NextScheduleTime: &stale,
+		},
+	}
+
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cj).
+		WithStatusSubresource(cj).
+		Build()
+	r := &CronJobReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: "trigger-cj", Namespace: "default"}}
+
+	before := time.Now()
+	if _, err := r.Reconcile(context.Background(), req); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+
+	var got kubeadpv1alpha1.CronJob
+	if err := c.Get(context.Background(), req.NamespacedName, &got); err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if _, ok := got.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation]; ok {
+		t.Error("expected the trigger annotation to be consumed")
+	}
+	if got.Status.TotalExecutions != 1 {
+		t.Fatalf("expected the trigger to create one Job (TotalExecutions=1), got %d", got.Status.TotalExecutions)
+	}
+	if got.Status.NextScheduleTime == nil {
+		t.Fatal("expected NextScheduleTime to be set, got nil")
+	}
+	if !got.Status.NextScheduleTime.Time.After(stale.Time) {
+		t.Errorf("expected a freshly computed NextScheduleTime after %v, got %v", stale.Time, got.Status.NextScheduleTime.Time)
+	}
+	if !got.Status.NextScheduleTime.Time.After(before.Add(-time.Second)) {
+		t.Errorf("expected NextScheduleTime near now (%v), got %v", before, got.Status.NextScheduleTime.Time)
+	}
 }

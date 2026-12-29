@@ -168,6 +168,7 @@ pub trait TaskBackend: Send + Sync {
 pub fn map_job_status(status: JobStatus) -> TaskState {
     match status {
         JobStatus::Running => TaskState::Working,
+        JobStatus::Paused => TaskState::InputRequired,
         JobStatus::Done => TaskState::Completed,
         JobStatus::Failed => TaskState::Failed,
         JobStatus::Incomplete => TaskState::Failed,
@@ -185,6 +186,7 @@ mod tests {
     fn job_status_mapping_table() {
         let cases = [
             (JobStatus::Running, TaskState::Working),
+            (JobStatus::Paused, TaskState::InputRequired),
             (JobStatus::Done, TaskState::Completed),
             (JobStatus::Failed, TaskState::Failed),
             (JobStatus::Incomplete, TaskState::Failed),

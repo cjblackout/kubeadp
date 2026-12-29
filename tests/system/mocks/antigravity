@@ -45,6 +45,14 @@ def cmd_job(flags, positional):
     # exactly once.
     prompt = os.environ.get("MOCK_ENGINE_PROMPT") or ""
     conv_resume = flags.get("--conversation")
+    if conv_resume and "/compact" in prompt:
+        # The finished checkpoint step is what confirms a compaction.
+        common.emit({"event": "init", "conversation_id": conv_resume})
+        common.emit({"event": "step_update",
+                     "step_update": {"step_index": 0, "step_type": "checkpoint", "state": "DONE"}})
+        common.emit({"event": "result",
+                     "result": {"conversation_id": conv_resume, "status": "SUCCESS", "response": "", "usage": {}}})
+        return 0
     workdir = common.worktree_from_args(flags, positional, os.getcwd())
     if prompt == "/usage":
         common.invocation_log("antigravity", argv_orig, "quota-usage", None, 0)
@@ -250,6 +258,10 @@ def main():
         and not prompt
     ) or ("--conversation" in flags and "--print" not in flags and not prompt):
         sys.exit(cmd_session(flags, positional, argv_orig))
+    if sys.stdout.isatty() and not prompt:
+        # The real program draws its start screen; it is the start of the session log.
+        sys.stdout.write("Antigravity (stand-in)\nready\n")
+        sys.stdout.flush()
     mode = "resume" if ("--conversation" in flags or "--continue" in flags) else "job"
     if "--print" in flags and not prompt:
         first = common.read_first_stdin_line()

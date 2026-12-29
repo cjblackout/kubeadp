@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -27,6 +26,7 @@ func TestDecideJobState_Table(t *testing.T) {
 		in               JobStateInput
 		wantPhase        kubeadpv1alpha1.JobPhase
 		wantKind         JobDecisionKind
+		wantReason       string
 		wantSyncStale    *bool
 		wantStalled      *bool
 		wantMaxRequeue   time.Duration
@@ -117,8 +117,9 @@ func TestDecideJobState_Table(t *testing.T) {
 				AgentNotFound:        true,
 				AgentMissingDuration: 6 * time.Minute,
 			},
-			wantPhase: kubeadpv1alpha1.JobPhaseFailed,
-			wantKind:  JobDecisionSubmitFailed,
+			wantPhase:  kubeadpv1alpha1.JobPhaseFailed,
+			wantKind:   JobDecisionSubmitFailed,
+			wantReason: kubeadpv1alpha1.ReasonAgentNotFound,
 		},
 		// Worker 404 -> lost.
 		{
@@ -288,15 +289,12 @@ func TestDecideJobState_Table(t *testing.T) {
 							wantPhase = kubeadpv1alpha1.JobPhaseCompleted
 						}
 					case !reach:
-						if age > JobMaxStaleness {
-							wantPhase = kubeadpv1alpha1.JobPhaseFailed
-							wantKind = JobDecisionLost
-						} else {
-							// AgentReady is true in this matrix, so unreachableGrace (!AgentReady) does not fire.
-							wantPhase = kubeadpv1alpha1.JobPhaseRunning
-							wantKind = JobDecisionUnreachable
-							needQueue = true
-						}
+						// An unreachable worker is never lost, no matter how long
+						// it has been down: lost requires a reachable worker that
+						// does not know the job. Keep retrying as Unreachable.
+						wantPhase = kubeadpv1alpha1.JobPhaseRunning
+						wantKind = JobDecisionUnreachable
+						needQueue = true
 					case !supportsLiv:
 						wantPhase = kubeadpv1alpha1.JobPhaseRunning
 						wantKind = JobDecisionRunningVerified
@@ -331,36 +329,6 @@ func TestDecideJobState_Table(t *testing.T) {
 		}
 	}
 
-	// Pre-JobID submit pod combinations.
-	podPhases := []corev1.PodPhase{corev1.PodPending, corev1.PodRunning, corev1.PodSucceeded, corev1.PodFailed}
-	for _, pp := range podPhases {
-		for _, age := range []time.Duration{10 * time.Second, 45 * time.Second} {
-			in := JobStateInput{
-				Now:             now,
-				CurrentPhase:    kubeadpv1alpha1.JobPhaseRunning,
-				SubmitPodExists: true,
-				SubmitPodPhase:  pp,
-				SubmitPodAge:    age,
-			}
-			wantPhase := kubeadpv1alpha1.JobPhaseRunning
-			wantKind := JobDecisionUnverified
-			needQueue := true
-			if pp == corev1.PodFailed || (pp == corev1.PodSucceeded && age > JobLivenessGrace) {
-				wantPhase = kubeadpv1alpha1.JobPhaseFailed
-				wantKind = JobDecisionSubmitFailed
-				needQueue = false
-			}
-			cases = append(cases, testCase{
-				name:             fmt.Sprintf("preJobID/podPhase=%s/age=%s", pp, age),
-				in:               in,
-				wantPhase:        wantPhase,
-				wantKind:         wantKind,
-				wantMaxRequeue:   JobMaxRequeueInterval,
-				wantNonZeroQueue: needQueue,
-			})
-		}
-	}
-
 	if len(cases) < 60 {
 		t.Fatalf("expected at least 60 table cases, got %d", len(cases))
 	}
@@ -373,6 +341,9 @@ func TestDecideJobState_Table(t *testing.T) {
 			}
 			if got.Kind != tc.wantKind {
 				t.Fatalf("Kind = %q, want %q (decision=%+v)", got.Kind, tc.wantKind, got)
+			}
+			if tc.wantReason != "" && got.Reason != tc.wantReason {
+				t.Fatalf("Reason = %q, want %q (decision=%+v)", got.Reason, tc.wantReason, got)
 			}
 			if tc.wantSyncStale != nil && got.SyncStale != *tc.wantSyncStale {
 				t.Fatalf("SyncStale = %v, want %v", got.SyncStale, *tc.wantSyncStale)
@@ -422,13 +393,14 @@ func TestDecideJobState_AlwaysPersistent(t *testing.T) {
 		t.Fatalf("restart must not lose the job: kind=%s phase=%s", dec.Kind, dec.Phase)
 	}
 
-	// Same, but the agent is gone (not ready) beyond the unreachable grace: lost.
+	// Same, but the agent is gone (not ready) for a long time: still never lost —
+	// the job keeps waiting for the worker to report again.
 	gone := base
 	gone.AgentReady = false
 	gone.UnreachableSince = ptrTime(6 * time.Minute)
 	dec = decideJobState(gone)
-	if dec.Kind != JobDecisionLost || dec.Phase != kubeadpv1alpha1.JobPhaseFailed {
-		t.Fatalf("agent gone beyond grace must lose the job: kind=%s phase=%s", dec.Kind, dec.Phase)
+	if dec.Kind != JobDecisionUnreachable || dec.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("agent gone beyond grace must stay unreachable, never lost: kind=%s phase=%s", dec.Kind, dec.Phase)
 	}
 
 	// Within the grace period the agent-gone case still waits.
@@ -439,12 +411,13 @@ func TestDecideJobState_AlwaysPersistent(t *testing.T) {
 		t.Fatalf("agent gone within grace must stay unreachable: kind=%s", dec.Kind)
 	}
 
-	// Absolute staleness always loses the job.
+	// Absolute staleness still never loses the job: only a reachable worker
+	// that reports the job missing (or a failed submit) can mark it lost.
 	stale := base
 	stale.UnreachableSince = ptrTime(JobMaxStaleness + time.Minute)
 	dec = decideJobState(stale)
-	if dec.Kind != JobDecisionLost {
-		t.Fatalf("staleness must lose the job: kind=%s", dec.Kind)
+	if dec.Kind != JobDecisionUnreachable {
+		t.Fatalf("staleness must not lose the job: kind=%s", dec.Kind)
 	}
 }
 
@@ -959,5 +932,124 @@ func TestDecideJobStateStallThreshold(t *testing.T) {
 				t.Fatalf("RequeueAfter = %s, want (0, %s]", dec.RequeueAfter, tc.wantMaxRequeue)
 			}
 		})
+	}
+}
+
+func TestDecideJobStatePaused(t *testing.T) {
+	now := time.Now().UTC()
+	staleActivity := now.Add(-2 * time.Hour)
+	dead := false
+	policy := resolveStallPolicy(nil, nil, nil)
+
+	dec := decideJobState(JobStateInput{
+		Now:                    now,
+		CurrentPhase:           kubeadpv1alpha1.JobPhaseRunning,
+		JobID:                  "job-paused-1",
+		WorkerSupportsLiveness: true,
+		WorkerReachable:        true,
+		WorkerStatus:           "paused",
+		ObservedBootID:         "boot-old",
+		AgentBootID:            "boot-new",
+		StallPolicy:            &policy,
+		Liveness: &WorkerLiveness{
+			PIDAlive:       &dead,
+			LastActivityAt: &staleActivity,
+		},
+	})
+
+	if dec.Kind != JobDecisionPaused {
+		t.Fatalf("Kind = %s, want %s", dec.Kind, JobDecisionPaused)
+	}
+	if dec.IsTerminal() {
+		t.Fatalf("paused decision must not be terminal, got phase %s", dec.Phase)
+	}
+	if dec.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("Phase = %s, want %s", dec.Phase, kubeadpv1alpha1.JobPhaseRunning)
+	}
+	if dec.WorkerStatus != "paused" {
+		t.Fatalf("WorkerStatus = %q, want %q", dec.WorkerStatus, "paused")
+	}
+	if dec.Stalled || dec.StallAct || dec.Unverified || dec.SyncStale {
+		t.Fatalf("paused decision must not flag stalled/unverified/stale: %+v", dec)
+	}
+	if dec.RequeueAfter <= 0 {
+		t.Fatalf("RequeueAfter = %s, want > 0", dec.RequeueAfter)
+	}
+}
+
+func TestConsumesSlotForResumeOnPausedJob(t *testing.T) {
+	pausedJob := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "paused",
+			},
+		},
+	}
+	runningJob := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "running",
+			},
+		},
+	}
+	resumeReq := kubeadpv1alpha1.JobActionRequest{ID: "r1", Type: "resume"}
+	if !consumesSlot(pausedJob, resumeReq) {
+		t.Fatal("resume on a paused job must consume a slot")
+	}
+	if consumesSlot(runningJob, resumeReq) {
+		t.Fatal("resume on a running job must not consume a slot")
+	}
+}
+
+func TestIsJobTimedOutSkipsPausedJob(t *testing.T) {
+	old := metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	job := &kubeadpv1alpha1.Job{
+		Spec: kubeadpv1alpha1.JobSpec{
+			Timeout: &metav1.Duration{Duration: 30 * time.Minute},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:     kubeadpv1alpha1.JobPhaseRunning,
+			StartTime: &old,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "paused",
+			},
+		},
+	}
+	if isJobTimedOut(job) {
+		t.Fatal("paused job must not time out while paused")
+	}
+}
+
+func TestTrackPausedTimeKeepsPauseOutOfTimeout(t *testing.T) {
+	start := metav1.NewTime(time.Now().Add(-10 * time.Minute))
+	pause := metav1.NewTime(start.Add(2 * time.Minute))
+	resume := metav1.NewTime(pause.Add(7 * time.Minute))
+	job := &kubeadpv1alpha1.Job{}
+	job.Spec.Timeout = &metav1.Duration{Duration: 5 * time.Minute}
+	job.Status.StartTime = &start
+	w := ensureWorkerStatus(job)
+
+	w.Status = workerStatusPaused
+	trackPausedTime(job, w, pause)
+	trackPausedTime(job, w, metav1.NewTime(pause.Add(time.Minute)))
+	if w.PausedAt == nil || !w.PausedAt.Equal(&pause) {
+		t.Fatalf("pausedAt = %v, want the first time the pause was seen", w.PausedAt)
+	}
+	if isJobTimedOut(job) {
+		t.Fatal("a paused job must not time out")
+	}
+
+	w.Status = "running"
+	trackPausedTime(job, w, resume)
+	if w.PausedAt != nil {
+		t.Fatal("pausedAt must be cleared when the job runs again")
+	}
+	if got := job.Status.StartTime.Sub(start.Time); got != 7*time.Minute {
+		t.Fatalf("startTime moved by %s, want the length of the pause", got)
+	}
+	if isJobTimedOut(job) {
+		t.Fatal("3 minutes of run time must not exceed a timeout of 5 minutes")
 	}
 }

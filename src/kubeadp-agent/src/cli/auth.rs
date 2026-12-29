@@ -4,8 +4,9 @@
 //! 1. `--token` flag
 //! 2. `KUBEADP_TOKEN` environment variable
 //! 3. `KUBEADP_TOKEN_FILE` environment variable (agent projected token)
-//! 4. Kubeconfig credential (`KUBEADP_KUBECONFIG`, `KUBECONFIG`, `~/.kube/config`)
-//! 5. None (only valid against an auth-disabled operator server)
+//! 4. Token file of the active context (`auth login --token-file`), when the server is the one of the context
+//! 5. Kubeconfig credential (`KUBEADP_KUBECONFIG`, `KUBECONFIG`, `~/.kube/config`)
+//! 6. None (only valid against an auth-disabled operator server)
 
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
@@ -28,8 +29,26 @@ pub struct ResolvedToken {
     pub source: TokenSource,
 }
 
-/// Resolve a bearer token using the documented precedence.
-pub fn resolve_bearer_token(flag_token: Option<&str>) -> Result<Option<ResolvedToken>> {
+fn read_token_file(path: PathBuf, what: &str) -> Result<ResolvedToken> {
+    let raw = fs::read_to_string(&path)
+        .with_context(|| format!("failed to read {what} {}", path.display()))?;
+    let token = raw.trim().to_string();
+    if token.is_empty() {
+        return Err(anyhow!("{what} {} is empty", path.display()));
+    }
+    Ok(ResolvedToken {
+        token,
+        source: TokenSource::TokenFile(path),
+    })
+}
+
+/// Resolve a bearer token using the documented precedence. `flag_server` is the
+/// server named outside the context (`--server`, `KUBEADP_SERVER`): the token
+/// of a context is only sent to the server of that context.
+pub fn resolve_bearer_token(
+    flag_token: Option<&str>,
+    flag_server: Option<&str>,
+) -> Result<Option<ResolvedToken>> {
     if let Some(t) = flag_token.map(str::trim).filter(|s| !s.is_empty()) {
         return Ok(Some(ResolvedToken {
             token: t.to_string(),
@@ -50,17 +69,14 @@ pub fn resolve_bearer_token(flag_token: Option<&str>) -> Result<Option<ResolvedT
     if let Ok(path) = std::env::var("KUBEADP_TOKEN_FILE") {
         let path = path.trim();
         if !path.is_empty() {
-            let p = PathBuf::from(path);
-            let raw = fs::read_to_string(&p)
-                .with_context(|| format!("failed to read KUBEADP_TOKEN_FILE {}", p.display()))?;
-            let t = raw.trim().to_string();
-            if t.is_empty() {
-                return Err(anyhow!("KUBEADP_TOKEN_FILE {} is empty", p.display()));
-            }
-            return Ok(Some(ResolvedToken {
-                token: t,
-                source: TokenSource::TokenFile(p),
-            }));
+            return read_token_file(PathBuf::from(path), "KUBEADP_TOKEN_FILE").map(Some);
+        }
+    }
+
+    if flag_server.is_none() {
+        let cfg = super::config::CliConfig::load_from(&super::config::config_path()?)?;
+        if let Some(path) = cfg.active_context().and_then(|(_, c)| c.token_file.clone()) {
+            return read_token_file(path, "the token file of the context").map(Some);
         }
     }
 
@@ -94,16 +110,13 @@ pub fn read_kubeconfig_credential(path: &Path) -> Result<Option<ResolvedToken>> 
     let raw = fs::read_to_string(path)
         .with_context(|| format!("failed to read kubeconfig {}", path.display()))?;
 
-    if raw.trim_start().starts_with('{') {
-        let val: Value = serde_json::from_str(&raw)
-            .with_context(|| format!("failed to parse JSON kubeconfig {}", path.display()))?;
-        return extract_from_json_kubeconfig(&val, path);
-    }
-
-    extract_from_yaml_kubeconfig(&raw, path)
+    // JSON is YAML too, so one parser reads both forms.
+    let val: Value = serde_yaml_ng::from_str(&raw)
+        .with_context(|| format!("failed to parse kubeconfig {}", path.display()))?;
+    credential_of_current_user(&val, path)
 }
 
-fn extract_from_json_kubeconfig(val: &Value, path: &Path) -> Result<Option<ResolvedToken>> {
+fn credential_of_current_user(val: &Value, path: &Path) -> Result<Option<ResolvedToken>> {
     let current_ctx = val
         .get("current-context")
         .and_then(Value::as_str)
@@ -160,7 +173,16 @@ fn extract_from_json_kubeconfig(val: &Value, path: &Path) -> Result<Option<Resol
                     .collect()
             })
             .unwrap_or_default();
-        let token = run_exec_credential(cmd, &args)?;
+        let env: Vec<(&str, &str)> = exec
+            .get("env")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|e| Some((e.get("name")?.as_str()?, e.get("value")?.as_str()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let token = run_exec_credential(cmd, &args, &env)?;
         return Ok(Some(ResolvedToken {
             token,
             source: TokenSource::KubeconfigExec(path.to_path_buf()),
@@ -170,78 +192,10 @@ fn extract_from_json_kubeconfig(val: &Value, path: &Path) -> Result<Option<Resol
     Ok(None)
 }
 
-fn extract_from_yaml_kubeconfig(raw: &str, path: &Path) -> Result<Option<ResolvedToken>> {
-    // Lightweight extraction for standard YAML kubeconfig `users:` entries.
-    let mut in_users = false;
-    let mut exec_cmd: Option<String> = None;
-    let mut exec_args: Vec<String> = Vec::new();
-    let mut in_exec = false;
-    let mut in_args = false;
-
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if !line.starts_with(' ') && !line.starts_with('-') {
-            in_users = trimmed.starts_with("users:");
-            in_exec = false;
-            in_args = false;
-            continue;
-        }
-        if !in_users {
-            continue;
-        }
-        if let Some(rest) = trimmed.strip_prefix("token:") {
-            let tok = unquote(rest.trim());
-            if !tok.is_empty() {
-                return Ok(Some(ResolvedToken {
-                    token: tok,
-                    source: TokenSource::KubeconfigToken(path.to_path_buf()),
-                }));
-            }
-        } else if trimmed == "exec:" {
-            in_exec = true;
-            in_args = false;
-        } else if in_exec && trimmed.starts_with("command:") {
-            exec_cmd = Some(unquote(trimmed["command:".len()..].trim()));
-            in_args = false;
-        } else if in_exec && trimmed == "args:" {
-            in_args = true;
-        } else if in_exec && in_args {
-            if let Some(arg) = trimmed.strip_prefix('-') {
-                exec_args.push(unquote(arg.trim()));
-            } else {
-                in_args = false;
-            }
-        }
-    }
-
-    if let Some(cmd) = exec_cmd {
-        let token = run_exec_credential(&cmd, &exec_args)?;
-        return Ok(Some(ResolvedToken {
-            token,
-            source: TokenSource::KubeconfigExec(path.to_path_buf()),
-        }));
-    }
-
-    Ok(None)
-}
-
-fn unquote(s: &str) -> String {
-    let s = s.trim();
-    if s.len() >= 2
-        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
-    {
-        s[1..s.len() - 1].to_string()
-    } else {
-        s.to_string()
-    }
-}
-
-fn run_exec_credential(cmd: &str, args: &[String]) -> Result<String> {
+fn run_exec_credential(cmd: &str, args: &[String], env: &[(&str, &str)]) -> Result<String> {
     let out = Command::new(cmd)
         .args(args)
+        .envs(env.iter().copied())
         .output()
         .with_context(|| format!("failed to execute kubeconfig credential plugin '{}'", cmd))?;
     if !out.status.success() {
@@ -272,9 +226,23 @@ mod tests {
 
     #[test]
     fn flag_takes_precedence_over_env() {
-        let resolved = resolve_bearer_token(Some("flag-tok")).unwrap().unwrap();
+        let resolved = resolve_bearer_token(Some("flag-tok"), None)
+            .unwrap()
+            .unwrap();
         assert_eq!(resolved.token, "flag-tok");
         assert_eq!(resolved.source, TokenSource::Flag);
+    }
+
+    #[test]
+    fn a_token_file_is_read_trimmed_and_must_not_be_empty() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("token");
+        fs::write(&path, "tok-1\n").unwrap();
+        let resolved = read_token_file(path.clone(), "the token file").unwrap();
+        assert_eq!(resolved.token, "tok-1");
+        assert_eq!(resolved.source, TokenSource::TokenFile(path.clone()));
+        fs::write(&path, "\n").unwrap();
+        assert!(read_token_file(path, "the token file").is_err());
     }
 
     #[test]
@@ -309,5 +277,53 @@ mod tests {
         let res = read_kubeconfig_credential(&kc_exec).unwrap().unwrap();
         assert_eq!(res.token, "exec-tok-456");
         assert_eq!(res.source, TokenSource::KubeconfigExec(kc_exec));
+    }
+
+    #[test]
+    fn yaml_kubeconfig_uses_the_user_of_the_current_context() {
+        let dir = TempDir::new().unwrap();
+        let kc = dir.path().join("config");
+        let write = |current: &str| {
+            fs::write(
+                &kc,
+                format!(
+                    r#"apiVersion: v1
+current-context: {current}
+contexts:
+- name: a
+  context: {{cluster: c, user: alice}}
+- name: b
+  context:
+    cluster: c
+    user: bob
+- name: c
+  context: {{cluster: c, user: carol}}
+users:
+- name: alice
+  user:
+    token: alice-token
+- name: bob
+  user:
+    token: "bob-token" # quoted
+- name: carol
+  user:
+    exec:
+      command: sh
+      args:
+      - -c
+      - |
+        printf '{{"status":{{"token":"%s"}}}}' "$WHO"
+      env:
+      - name: WHO
+        value: carol-token
+"#
+                ),
+            )
+            .unwrap();
+            read_kubeconfig_credential(&kc).unwrap().unwrap().token
+        };
+        assert_eq!(write("a"), "alice-token");
+        assert_eq!(write("b"), "bob-token");
+        assert_eq!(write("c"), "carol-token");
     }
 }

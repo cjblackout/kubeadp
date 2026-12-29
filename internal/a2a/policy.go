@@ -95,8 +95,8 @@ type Principal struct {
 	Agent string `json:"agent,omitempty"`
 	// Team is the hosting Agent's team (spec.teamRef), empty when unset.
 	Team string `json:"team,omitempty"`
-	// Role is the hosting Agent's role: worker or orchestrator.
-	Role string `json:"role,omitempty"`
+	// Hosts lists the workload kinds hosted by the Agent (jobs, sessions, or both).
+	Hosts []string `json:"hosts,omitempty"`
 	// ServiceAccount is the principal's ServiceAccount name (the SA subject
 	// suffix). The bundle is keyed by the full subject
 	// system:serviceaccount:<namespace>:<serviceAccount>.
@@ -139,7 +139,7 @@ func (s *PrincipalSelector) Matches(p Principal) bool {
 	if s.Agent != "" && s.Agent != p.Agent {
 		return false
 	}
-	if s.Role != "" && s.Role != p.Role {
+	if s.Role != "" && !roleSelectorMatches(s.Role, p) {
 		return false
 	}
 	if s.PrincipalKind != "" && s.PrincipalKind != string(p.Kind) {
@@ -154,6 +154,33 @@ func (s *PrincipalSelector) Matches(p Principal) bool {
 		}
 	}
 	return true
+}
+
+// roleSelectorMatches evaluates a policy selector's role field against a principal.
+// Legacy values "worker" and "orchestrator" map to "jobs" and "sessions" respectively.
+// A session or job principal is matched strictly by its own kind, never by the
+// other workloads hosted on its Agent; only an agent principal is matched by Hosts.
+func roleSelectorMatches(selectorRole string, p Principal) bool {
+	want := selectorRole
+	switch want {
+	case "worker":
+		want = "jobs"
+	case "orchestrator":
+		want = "sessions"
+	}
+	switch p.Kind {
+	case PrincipalKindSession:
+		return want == "sessions"
+	case PrincipalKindJob:
+		return want == "jobs"
+	default:
+		for _, h := range p.Hosts {
+			if h == want {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // spiffeMatch matches a glob SPIFFE pattern: '*' matches any run of characters
@@ -221,11 +248,14 @@ const (
 	// DefaultRateCapacity is the default token bucket capacity.
 	DefaultRateCapacity int64 = 5
 	// DefaultRateRefillSecs is the default refill interval (1 token per this
-	// many seconds per (sender, recipient) pair).
-	DefaultRateRefillSecs int64 = 6
+	// many seconds per (sender, recipient) pair). Together with the capacity it
+	// yields DefaultRatePerMinute()=30 requests per minute, the default A2A
+	// message rate for a run.
+	DefaultRateRefillSecs int64 = 2
 )
 
-// DefaultRatePerMinute converts the default refill to requests per minute.
+// DefaultRatePerMinute converts the default refill to requests per minute
+// (30/min).
 func DefaultRatePerMinute() int64 {
 	return 60 / DefaultRateRefillSecs
 }
@@ -393,16 +423,19 @@ func lexCEL(src string) ([]celToken, error) {
 			case "==", "!=", "<=", ">=", "&&", "||":
 				l.pos += 2
 				l.toks = append(l.toks, celToken{kind: celTokOp, text: two, pos: start})
-			case "=":
-				return nil, fmt.Errorf("a2a: single '=' at offset %d (use '==')", start)
-			case "&", "|":
-				return nil, fmt.Errorf("a2a: single '%s' at offset %d (use '%s%s')", string(c), start, string(c), string(c))
 			default:
-				if c == '!' || c == '<' || c == '>' {
+				switch c {
+				case '=':
+					return nil, fmt.Errorf("a2a: single '=' at offset %d (use '==')", start)
+				case '&':
+					return nil, fmt.Errorf("a2a: single '&' at offset %d (use '&&')", start)
+				case '|':
+					return nil, fmt.Errorf("a2a: single '|' at offset %d (use '||')", start)
+				case '!', '<', '>':
 					l.pos++
 					l.toks = append(l.toks, celToken{kind: celTokOp, text: string(c), pos: start})
-				} else {
-					return nil, fmt.Errorf("a2a: unexpected %q at offset %d", two, start)
+				default:
+					return nil, fmt.Errorf("a2a: unexpected %q at offset %d", string(c), start)
 				}
 			}
 		default:
@@ -629,7 +662,14 @@ func principalField(name string, p Principal) (celValue, bool) {
 	case "team":
 		return celValue{kind: celValStr, str: p.Team}, true
 	case "role":
-		return celValue{kind: celValStr, str: p.Role}, true
+		switch p.Kind {
+		case PrincipalKindSession:
+			return celValue{kind: celValStr, str: "sessions"}, true
+		case PrincipalKindJob:
+			return celValue{kind: celValStr, str: "jobs"}, true
+		default:
+			return celValue{kind: celValStr, str: strings.Join(p.Hosts, ",")}, true
+		}
 	case "principalKind":
 		return celValue{kind: celValStr, str: string(p.Kind)}, true
 	case "namespace":

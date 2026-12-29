@@ -11,12 +11,16 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
-func TestRenderSupervisorSession_TeamGrant(t *testing.T) {
+// TestRenderSupervisorSession_NeverGrantsAgentToken verifies that a session is
+// never granted the Agent's API token file or KUBEADP_API_TOKEN_FILE, no matter
+// what grants it asks for. Starting a job goes through the kubeadp server, so a
+// session never needs the worker token, and the token file must stay hidden from
+// every session and job without exception.
+func TestRenderSupervisorSession_NeverGrantsAgentToken(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 	}
-	team := true
 	s := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSessionSpec{
@@ -24,80 +28,41 @@ func TestRenderSupervisorSession_TeamGrant(t *testing.T) {
 			Grants: &kubeadpv1alpha1.SessionGrants{
 				ROPaths: []string{"/etc/other"},
 				Env:     []string{"GH_TOKEN"},
-				Team:    team,
 			},
 		},
 	}
-
 	got := renderSupervisorSession(orch, s, "/workspace")
-
 	if got.Grants == nil {
 		t.Fatalf("expected grants")
 	}
 	wantPath := KubeadpSecretMountPath + "/" + KubeadpAPITokenKey
-	foundPath := false
 	for _, p := range got.Grants.ROPaths {
 		if p == wantPath {
-			foundPath = true
-		}
-	}
-	if !foundPath {
-		t.Fatalf("expected token file %q in ROPaths, got %v", wantPath, got.Grants.ROPaths)
-	}
-	foundEnv := false
-	for _, e := range got.Grants.Env {
-		if e == "KUBEADP_API_TOKEN_FILE" {
-			foundEnv = true
-		}
-	}
-	if !foundEnv {
-		t.Fatalf("expected KUBEADP_API_TOKEN_FILE in Env, got %v", got.Grants.Env)
-	}
-}
-
-func TestRenderSupervisorSession_TeamGrantIgnoredOutsideTeam(t *testing.T) {
-	orch := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
-	}
-	team := true
-	s := &kubeadpv1alpha1.AgentSession{
-		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "default"},
-		Spec: kubeadpv1alpha1.AgentSessionSpec{
-			AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
-			Grants: &kubeadpv1alpha1.SessionGrants{
-				ROPaths: []string{"/etc/other"},
-				Team:    team,
-			},
-		},
-	}
-	got := renderSupervisorSession(orch, s, "/workspace")
-	for _, p := range got.Grants.ROPaths {
-		if p == KubeadpSecretMountPath+"/"+KubeadpAPITokenKey {
-			t.Fatalf("team grant must be ignored when the agent has no teamRef")
+			t.Fatalf("session must never be granted the Agent API token file %q", wantPath)
 		}
 	}
 	for _, e := range got.Grants.Env {
 		if e == "KUBEADP_API_TOKEN_FILE" {
-			t.Fatalf("team grant env must be ignored when the agent has no teamRef")
+			t.Fatalf("session must never be granted KUBEADP_API_TOKEN_FILE")
 		}
 	}
 }
 
-func TestRenderOrchestratorConfig_TeamGrantSerializes(t *testing.T) {
+// TestRenderOrchestratorConfig_NonTeamGrantSerializes verifies that the other,
+// legitimate session grants survive the orchestrator config render while the Agent
+// API token is never added. Sessions have no way to request the token any more.
+func TestRenderOrchestratorConfig_NonTeamGrantSerializes(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 	}
-	team := true
 	s := kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSessionSpec{
 			AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
 			Sandbox:  boolPtr(true),
 			Grants: &kubeadpv1alpha1.SessionGrants{
-				ServiceAccount: true,
-				Team:           team,
+				ROPaths: []string{"/opt/tools"},
 			},
 		},
 	}
@@ -113,17 +78,18 @@ func TestRenderOrchestratorConfig_TeamGrantSerializes(t *testing.T) {
 	if g == nil {
 		t.Fatalf("expected grants")
 	}
-	if !g.ServiceAccount {
-		t.Fatalf("expected serviceAccount preserved")
+	if len(g.ROPaths) != 1 || g.ROPaths[0] != "/opt/tools" {
+		t.Fatalf("expected roPaths preserved, got %v", g.ROPaths)
 	}
 	wantPath := KubeadpSecretMountPath + "/" + KubeadpAPITokenKey
-	found := false
 	for _, p := range g.ROPaths {
 		if p == wantPath {
-			found = true
+			t.Fatalf("session must never be granted the Agent API token file %q", wantPath)
 		}
 	}
-	if !found {
-		t.Fatalf("expected token file in ROPaths, got %v", g.ROPaths)
+	for _, e := range g.Env {
+		if e == "KUBEADP_API_TOKEN_FILE" {
+			t.Fatalf("session must never be granted KUBEADP_API_TOKEN_FILE")
+		}
 	}
 }

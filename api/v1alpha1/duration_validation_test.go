@@ -37,16 +37,15 @@ var durationFields = []struct {
 	required bool   // true when the field is mandatory (no empty string allowed)
 }{
 	{file: "kubeadp.io_agents.yaml", path: "standby.idleTimeout", required: true},
-	{file: "kubeadp.io_agents.yaml", path: "contexts.items.git.sync.interval"},
 	{file: "kubeadp.io_agents.yaml", path: "quota.provider.staleAfter"},
 	{file: "kubeadp.io_agents.yaml", path: "quota.provider.minRefreshInterval"},
-	{file: "kubeadp.io_agenttemplates.yaml", path: "contexts.items.git.sync.interval"},
+	{file: "kubeadp.io_agentsessions.yaml", path: "contexts.items.git.sync.interval"},
 	{file: "kubeadp.io_jobs.yaml", path: "contexts.items.git.sync.interval"},
 	{file: "kubeadp.io_jobs.yaml", path: "timeout"},
 	{file: "kubeadp.io_jobs.yaml", path: "printTimeout"},
 	{file: "kubeadp.io_jobs.yaml", path: "maxRuntime"},
+	{file: "kubeadp.io_projects.yaml", path: "contexts.items.git.sync.interval"},
 	{file: "kubeadp.io_projects.yaml", path: "externalSecrets.items.refreshInterval"},
-	{file: "kubeadp.io_registries.yaml", path: "checkInterval"},
 	{file: "kubeadp.io_a2apolicies.yaml", path: "rules.items.ttl"},
 }
 

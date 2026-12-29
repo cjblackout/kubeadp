@@ -1,5 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { formatRelativeTime, formatFullTime } from '../time';
+import {
+  formatRelativeTime,
+  formatFullTime,
+  formatDateTime,
+  formatTimeOfDay,
+  formatDateAndTime,
+  sameLocalDay,
+  localDayKey,
+  formatISODate,
+} from '../time';
 
 describe('time utilities', () => {
   beforeEach(() => {
@@ -89,6 +98,46 @@ describe('time utilities', () => {
       const result = formatFullTime('2026-02-13T12:00:00Z');
       expect(typeof result).toBe('string');
       expect(result.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('date formatting', () => {
+    it('formats a local time of day as HH:mm:ss', () => {
+      const d = new Date(2026, 1, 13, 9, 5, 3); // local 09:05:03
+      expect(formatTimeOfDay(d)).toBe('09:05:03');
+    });
+
+    it('pads single digit hours, minutes and seconds', () => {
+      const d = new Date(2026, 1, 13, 1, 2, 6);
+      expect(formatTimeOfDay(d)).toBe('01:02:06');
+    });
+
+    it('formats a local day key as YYYY-MM-DD', () => {
+      const d = new Date(2026, 11, 5); // December 5
+      expect(localDayKey(d)).toBe('2026-12-05');
+    });
+
+    it('combines date and time', () => {
+      const d = new Date(2026, 11, 5, 21, 30, 45);
+      expect(formatDateAndTime(d)).toBe('2026-12-05 21:30:45');
+    });
+
+    it('formats a full date and time string', () => {
+      expect(formatDateTime('2026-12-05T21:30:45Z')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    });
+
+    it('returns an empty string for invalid dates', () => {
+      expect(formatDateTime('not-a-date')).toBe('');
+      expect(formatISODate('not-a-date')).toBe('');
+    });
+
+    it('compares local calendar days', () => {
+      expect(sameLocalDay(new Date(2026, 0, 1, 23, 59), new Date(2026, 0, 1, 0, 1))).toBe(true);
+      expect(sameLocalDay(new Date(2026, 0, 1, 23, 59), new Date(2026, 0, 2, 0, 1))).toBe(false);
+    });
+
+    it('formats a full ISO timestamp', () => {
+      expect(formatISODate('2026-12-05T21:30:45Z')).toBe('2026-12-05T21:30:45.000Z');
     });
   });
 });

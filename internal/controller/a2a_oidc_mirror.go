@@ -18,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/cjblackout/kubeadp/internal/a2a"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const oidcMirrorSyncInterval = 10 * time.Minute
@@ -47,7 +48,8 @@ func (m *A2AOIDCMirror) Start(ctx context.Context) error {
 	}
 
 	if err := m.SyncOnce(ctx, ns); err != nil {
-		logger.Error(err, "initial cluster OIDC/JWKS mirror sync failed")
+		logging.Fail(logger, logging.LevelError, "oidc-mirror-sync:"+ns, "sync the cluster OIDC/JWKS mirror", err,
+			logging.Object("ConfigMap", ns, a2a.ClusterOIDCConfigMapName), logging.Action("retry"), logging.NextRetry(oidcMirrorSyncInterval))
 	}
 
 	ticker := time.NewTicker(oidcMirrorSyncInterval)
@@ -59,7 +61,8 @@ func (m *A2AOIDCMirror) Start(ctx context.Context) error {
 			return nil
 		case <-ticker.C:
 			if err := m.SyncOnce(ctx, ns); err != nil {
-				logger.Error(err, "periodic cluster OIDC/JWKS mirror sync failed")
+				logging.Fail(logger, logging.LevelError, "oidc-mirror-sync:"+ns, "sync the cluster OIDC/JWKS mirror", err,
+					logging.Object("ConfigMap", ns, a2a.ClusterOIDCConfigMapName), logging.Action("retry"), logging.NextRetry(oidcMirrorSyncInterval))
 			}
 		}
 	}

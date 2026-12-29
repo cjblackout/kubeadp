@@ -730,7 +730,26 @@ pub fn execute_kata(
     // no tmpfs mount), the launch goes on without it and /dev/shm stays
     // read-only under the Landlock policy (no rw rule for the shared /dev/shm).
     if let Err(e) = kata_prepare_private_shm(relay) {
-        eprintln!("kubeadp-agent sandbox warning: private /dev/shm not available: {e}");
+        super::note(&format!(
+            "kubeadp-agent sandbox warning: private /dev/shm not available: {e}"
+        ));
+    }
+    if !policy.ro_binds.is_empty() {
+        let applied = if PRIVATE_SHM_MOUNTED.load(std::sync::atomic::Ordering::SeqCst) {
+            let folder = if policy.needs_run_credentials_dir() {
+                kata_private_run_credentials_dir()
+            } else {
+                Ok(())
+            };
+            folder.and_then(|()| kata_apply_ro_binds(&policy.ro_binds))
+        } else {
+            Err("this sandbox does not support mountPath credentials (read-only binds require mount namespaces)".to_string())
+        };
+        // The child must never return: the launcher's code would run twice.
+        if let Err(e) = applied {
+            eprintln!("kubeadp-agent sandbox setup error: {e}");
+            unsafe { libc::_exit(125) };
+        }
     }
 
     // Relay mode: start the inner relay (a subcommand of this binary) before
@@ -873,6 +892,47 @@ fn kata_unshare_user_ns(context: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Runs `step` in a forked child and returns its result, so that what it changes
+/// on the process (namespaces, credentials) does not reach the caller.
+fn in_throwaway_child(step: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let (mut reader, mut writer) =
+        std::io::pipe().map_err(|e| format!("pipe for the trial process failed: {e}"))?;
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(format!("fork of the trial process failed: {err}"));
+    }
+    if pid == 0 {
+        drop(reader);
+        let code = match step() {
+            Ok(()) => 0,
+            Err(e) => {
+                let _ = writer.write_all(e.as_bytes());
+                1
+            }
+        };
+        unsafe { libc::_exit(code) };
+    }
+    drop(writer);
+    let mut reason = String::new();
+    let _ = reader.read_to_string(&mut reason);
+    let mut status: libc::c_int = 0;
+    while unsafe { libc::waitpid(pid, &mut status, 0) } < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::EINTR) {
+            return Err(format!("waitpid on the trial process failed: {err}"));
+        }
+    }
+    if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
+        Ok(())
+    } else if reason.is_empty() {
+        Err(format!("the trial process ended with status {status}"))
+    } else {
+        Err(reason)
+    }
+}
+
 /// Prepares a private per-session `/dev/shm` tmpfs mount inside the Kata child.
 ///
 /// Unshares `CLONE_NEWUSER` (if not already unshared by relay setup) mapped 1:1,
@@ -882,6 +942,11 @@ fn kata_unshare_user_ns(context: &str) -> Result<(), String> {
 /// Fails closed on any error.
 pub fn kata_prepare_private_shm(user_ns_already_unshared: bool) -> Result<(), String> {
     if !user_ns_already_unshared {
+        // Some systems allow the unshare and then refuse the id mapping
+        // (AppArmor's restriction of unprivileged user namespaces). A process in
+        // an unmapped namespace owns none of its files any more and there is no
+        // way back, so a throwaway child tries it first.
+        in_throwaway_child(|| kata_unshare_user_ns("/dev/shm"))?;
         kata_unshare_user_ns("/dev/shm")?;
     }
 
@@ -924,6 +989,133 @@ pub fn kata_prepare_private_shm(user_ns_already_unshared: bool) -> Result<(), St
     }
 
     PRIVATE_SHM_MOUNTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+fn kata_kept_mount_flags(target: &Path) -> libc::c_ulong {
+    let Ok(info) = fs::read_to_string("/proc/self/mountinfo") else {
+        return 0;
+    };
+    let mut best_len = 0usize;
+    let mut best_flags: libc::c_ulong = 0;
+    for line in info.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(_id), Some(_pid), Some(_dev), Some(_root), Some(mp), Some(opts)) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            continue;
+        };
+        let mp_path = Path::new(mp);
+        if target.starts_with(mp_path) && mp.len() >= best_len {
+            best_len = mp.len();
+            let mut flags: libc::c_ulong = 0;
+            for opt in opts.split(',') {
+                match opt {
+                    "nosuid" => flags |= libc::MS_NOSUID,
+                    "nodev" => flags |= libc::MS_NODEV,
+                    "noexec" => flags |= libc::MS_NOEXEC,
+                    _ => {}
+                }
+            }
+            best_flags = flags;
+        }
+    }
+    best_flags
+}
+
+/// Mounts an empty tmpfs over the folder for credentials of a run. The mount
+/// namespace is the one [`kata_prepare_private_shm`] made.
+fn kata_private_run_credentials_dir() -> Result<(), String> {
+    let dir = super::policy::RUN_CREDENTIALS_DIR;
+    fs::create_dir_all(dir)
+        .map_err(|e| format!("the folder {dir} for credentials of a run is missing: {e}"))?;
+    let target = CString::new(dir).map_err(|e| e.to_string())?;
+    let flags = libc::MS_NOSUID | libc::MS_NODEV;
+    let rc = unsafe {
+        libc::mount(
+            c"tmpfs".as_ptr(),
+            target.as_ptr(),
+            c"tmpfs".as_ptr(),
+            flags,
+            c"size=64k,mode=0755".as_ptr() as *const libc::c_void,
+        )
+    };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(format!("mount of a private {dir} failed: {err}"));
+    }
+    Ok(())
+}
+
+fn kata_apply_ro_binds(binds: &[super::policy::RoBind]) -> Result<(), String> {
+    for bind in binds {
+        let meta = fs::metadata(&bind.source)
+            .map_err(|e| format!("ro_bind source {:?}: {e}", bind.source))?;
+        if !bind.dest.exists() {
+            if let Some(parent) = bind.dest.parent() {
+                if !parent.exists() {
+                    // Create missing parent (e.g. /etc/kubeadp-run) via a private tmpfs
+                    // inside CLONE_NEWNS so the host filesystem is never modified.
+                    if let Some(grandparent) = parent.parent() {
+                        if grandparent.exists() && fs::create_dir_all(parent).is_err() {
+                            return Err(format!(
+                                "this sandbox does not support mountPath credentials: cannot prepare {:?}",
+                                bind.dest
+                            ));
+                        }
+                    }
+                }
+            }
+            if meta.is_dir() {
+                fs::create_dir_all(&bind.dest)
+                    .map_err(|e| format!("ro_bind dir {:?}: {e}", bind.dest))?;
+            } else {
+                fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(false)
+                    .open(&bind.dest)
+                    .map_err(|e| format!("ro_bind file {:?}: {e}", bind.dest))?;
+            }
+        }
+        let src_c = CString::new(bind.source.as_os_str().as_encoded_bytes())
+            .map_err(|e| format!("ro_bind source NUL: {e}"))?;
+        let dst_c = CString::new(bind.dest.as_os_str().as_encoded_bytes())
+            .map_err(|e| format!("ro_bind dest NUL: {e}"))?;
+        let kept = kata_kept_mount_flags(&bind.dest);
+        unsafe {
+            if libc::mount(
+                src_c.as_ptr(),
+                dst_c.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REC,
+                std::ptr::null(),
+            ) != 0
+            {
+                let err = std::io::Error::last_os_error();
+                return Err(format!(
+                    "ro_bind mount {:?} -> {:?} failed: {err}",
+                    bind.source, bind.dest
+                ));
+            }
+            if libc::mount(
+                std::ptr::null(),
+                dst_c.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | kept,
+                std::ptr::null(),
+            ) != 0
+            {
+                let err = std::io::Error::last_os_error();
+                return Err(format!("ro_bind remount-ro {:?} failed: {err}", bind.dest));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -985,8 +1177,7 @@ pub fn apply_landlock_domain(
     }
     let ruleset_fd = ruleset_fd as i32;
 
-    let allow_sa = policy.role == crate::sandbox::policy::PolicyRole::Session
-        && policy.grants.as_ref().is_some_and(|g| g.serviceaccount);
+    let allow_sa = false;
 
     // Helper to add a path-beneath rule. Denied paths (the kubernetes
     // ServiceAccount token dir, or a `hide` entry that is a git repository)
@@ -1086,6 +1277,9 @@ pub fn apply_landlock_domain(
     for ro_path in &policy.ro {
         add_ro(ro_path)?;
     }
+    for bind in &policy.ro_binds {
+        add_ro(&bind.dest)?;
+    }
 
     // 4. RW allow-list.
     for rw_path in &policy.rw {
@@ -1137,13 +1331,6 @@ pub fn apply_landlock_domain(
                 None => Ok(()),
             }
         };
-        if g.serviceaccount {
-            grant(
-                "serviceaccount",
-                applicable(Path::new(K8S_SERVICEACCOUNT_TOKEN_DIR))
-                    .and_then(|()| add_ro(Path::new(K8S_SERVICEACCOUNT_TOKEN_DIR))),
-            );
-        }
         for ro_path in &g.ro_paths {
             grant(
                 &format!("ro {}", ro_path.display()),
@@ -1269,7 +1456,10 @@ fn setup_kata_private_tmp(
         // the next launch must recover it (unlink a stale regular file owned by
         // us; refuse anything else -- fail closed).
         remove_stale_secret(&dest_path)?;
-        let dest_c = CString::new(dest_path.to_str().unwrap()).unwrap();
+        let dest_c = dest_path
+            .to_str()
+            .and_then(|s| CString::new(s).ok())
+            .ok_or_else(|| format!("secret destination is not valid UTF-8: {dest_path:?}"))?;
         let fd = unsafe {
             libc::open(
                 dest_c.as_ptr(),
@@ -1350,33 +1540,6 @@ pub(crate) fn create_owned_tmp_dir(path: &Path) -> Result<(), String> {
     // have left it looser). Safe to reuse — no symlink was involved.
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
         .map_err(|e| format!("failed to chmod private tmp {path:?} to 0700: {e}"))
-}
-
-/// The Landlock grant for the per-agent delivery socket (SPEC §6.9): the
-/// agents resolution paths a kata/runc-Landlock sandbox needs so the agent
-/// can connect to its OWN delivery socket. Kata/runc-Landlock use the OUTER
-/// socket path directly (a pathname unix socket is not namespaced by a netns,
-/// so no bind is needed), and pathname connect is not Landlock-restricted
-/// below ABI 9 -- only the directory traversal to reach the socket file needs
-/// a rule.
-///
-/// Returns the socket's parent directory (granted read-only: the agent must
-/// resolve `<dir>/delivery.sock` but must not write a sibling socket).
-/// `None` when the socket path has no parent (defensive: the launcher always
-/// binds under a real directory). The rules are applied by the launcher like
-/// every Landlock rule; the socket dir is a 0700 owner-checked directory the
-/// agent's own process may enter.
-pub fn delivery_socket_landlock_dir(host_sock: &Path) -> Option<PathBuf> {
-    host_sock
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(|p| p.to_path_buf())
-}
-
-/// The read-only Landlock access flags for a delivery-socket directory grant
-/// (a shallow re-export of the shared flag chooser for the launcher/wiring).
-pub fn delivery_socket_access_flags(path: &Path) -> u64 {
-    access_flags_for_path(path, false)
 }
 
 /// Confirms `path` is a real directory (not a symlink) owned by `euid`, after
@@ -1641,37 +1804,6 @@ mod tests {
         );
     }
 
-    // C4b: the per-agent delivery socket (SPEC §6.9). Kata uses the outer
-    // socket path directly (pathname connect is not Landlock-restricted below
-    // ABI 9); the only rule needed is the read-only grant on the socket's
-    // parent directory, so the agent can traverse to `<dir>/delivery.sock`.
-    #[test]
-    fn test_delivery_socket_landlock_grant() {
-        let sock = Path::new("/tmp/kubeadp-a2a-agent-7/delivery.sock");
-        assert_eq!(
-            delivery_socket_landlock_dir(sock),
-            Some(PathBuf::from("/tmp/kubeadp-a2a-agent-7"))
-        );
-        // The grant is the shared READ-ONLY directory access set (no write or
-        // create: the agent must reach its socket, never plant a sibling).
-        let dir = delivery_socket_landlock_dir(sock).unwrap();
-        assert_eq!(
-            delivery_socket_access_flags(&dir),
-            landlock_ro_fs_flags(6),
-            "the delivery-socket dir grant is read-only"
-        );
-        assert_eq!(
-            delivery_socket_access_flags(&dir) & LANDLOCK_ACCESS_FS_MAKE_DIR,
-            0,
-            "the delivery-socket dir grant must not allow creating a sibling"
-        );
-        // A socket path without a parent directory is refused (defensive).
-        assert_eq!(
-            delivery_socket_landlock_dir(Path::new("delivery.sock")),
-            None
-        );
-    }
-
     // H6c: the deny set covers the ServiceAccount token dir and hidden repos.
     #[test]
     fn test_denied_paths() {
@@ -1799,42 +1931,10 @@ mod tests {
         }
         assert!(libc::WIFEXITED(st2) && libc::WEXITSTATUS(st2) == 0);
 
-        // (b) Session with serviceaccount: true grant in ro succeeds (or fails gracefully only if landlock unsupported)
-        let session_granted = SandboxPolicy {
-            role: PolicyRole::Session,
-            grants: Some(GrantsConfig {
-                serviceaccount: true,
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let pid3 = unsafe { libc::fork() };
-        assert!(pid3 >= 0);
-        if pid3 == 0 {
-            let res = apply_landlock_domain(&session_granted, KATA_MIN_LANDLOCK_ABI, None);
-            // Must NOT fail with "refusing to grant access to denied path"
-            if let Err(ref e) = res {
-                if e.contains("refusing to grant access to denied path") {
-                    unsafe {
-                        libc::_exit(1);
-                    }
-                }
-            }
-            unsafe {
-                libc::_exit(0);
-            }
-        }
-        let mut st3 = 0;
-        unsafe {
-            libc::waitpid(pid3, &mut st3, 0);
-        }
-        assert!(libc::WIFEXITED(st3) && libc::WEXITSTATUS(st3) == 0);
-
-        // (b2) A session asking for write access to the SA path has that grant dropped (not fatal)
+        // (b) A session asking for write access to the SA path has that grant dropped (not fatal)
         let session_write_sa = SandboxPolicy {
             role: PolicyRole::Session,
             grants: Some(GrantsConfig {
-                serviceaccount: true,
                 rw_paths: vec![PathBuf::from(K8S_SERVICEACCOUNT_TOKEN_DIR)],
                 ..Default::default()
             }),
@@ -2060,6 +2160,19 @@ mod tests {
             secret,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn test_in_throwaway_child_reports_the_result_and_keeps_the_caller() {
+        let before = fs::read_link("/proc/self/ns/user").unwrap();
+        assert_eq!(in_throwaway_child(|| Ok(())), Ok(()));
+        assert_eq!(
+            in_throwaway_child(|| Err("write uid_map failed".to_string())),
+            Err("write uid_map failed".to_string())
+        );
+        // Whatever this system answers, the caller stays in its namespace.
+        let _ = in_throwaway_child(|| kata_unshare_user_ns("test"));
+        assert_eq!(fs::read_link("/proc/self/ns/user").unwrap(), before);
     }
 
     #[test]

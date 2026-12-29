@@ -1,8 +1,12 @@
+import FactChip from '../components/FactChip';
 import React, { useState } from 'react';
-import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useHashTab } from '../hooks/useHashTab';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api from '../api/client';
+import { OVERLAP } from '../components/CronJobForm';
+import api, { type Job } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
+import { DisplayName } from '../components/DisplayName';
 import { jobStateLabel } from '../utils/jobStatus';
 import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
@@ -11,9 +15,55 @@ import Breadcrumbs from '../components/Breadcrumbs';
 import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
+import { EditIconButton } from '../components/EditIconButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 import { describeCronExpression } from '../utils/cron';
+import { DeleteIconButton, SuspendIconButton } from '../components/ActionIconButtons';
+import { DeleteActionIcon, ResourceTable, RowActionButton, type ResourceColumn } from '../components/ResourceTable';
+
+const HISTORY_COLUMNS: ResourceColumn<Job>[] = [
+  {
+    key: 'name',
+    label: 'Name',
+    mobileRole: 'name',
+    render: (job) => (
+      <Link to={`/jobs/${job.namespace}/${job.name}`} className="font-medium text-stone-800 hover:text-primary-600 transition-colors">
+        <DisplayName name={job.name} displayName={job.displayName} className="break-words" />
+      </Link>
+    ),
+  },
+  {
+    key: 'status',
+    label: 'Status',
+    mobileRole: 'state',
+    render: (job) => {
+      const diff = job.worker?.diff;
+      return (
+        <span className="inline-flex items-center gap-1.5">
+          <StatusBadge phase={jobStateLabel(job)} />
+          {diff && ((diff.files ?? 0) > 0 || (diff.additions ?? 0) > 0 || (diff.deletions ?? 0) > 0) && (
+            <span className="text-[10px] font-mono text-stone-500">
+              <span className="text-emerald-600">+{diff.additions}</span>/<span className="text-rose-600">-{diff.deletions}</span>
+            </span>
+          )}
+        </span>
+      );
+    },
+  },
+  {
+    key: 'duration',
+    label: 'Duration',
+    mobileLabel: 'Duration',
+    render: (job) => <span className="font-mono text-xs text-stone-400">{job.duration || '—'}</span>,
+  },
+  {
+    key: 'created',
+    label: 'Created',
+    mobileLabel: 'Created',
+    render: (job) => <span className="text-xs text-stone-400"><TimeAgo date={job.createdAt} /></span>,
+  },
+];
 
 type CronJobTabId = 'overview' | 'history';
 
@@ -42,23 +92,17 @@ const CRONJOB_TABS: { id: CronJobTabId; label: string; icon: React.ReactNode }[]
   },
 ];
 
+const TAB_IDS: readonly CronJobTabId[] = ['overview', 'history'];
+
 function CronJobDetailPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const navigate = useNavigate();
-  const location = useLocation();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleteJobName, setDeleteJobName] = useState<string | null>(null);
 
-  const hashTab = location.hash.replace('#', '') as CronJobTabId;
-  const initialTab: CronJobTabId = ['overview', 'history'].includes(hashTab) ? hashTab : 'overview';
-  const [activeTab, setActiveTab] = useState<CronJobTabId>(initialTab);
-
-  const handleTabChange = (tab: CronJobTabId) => {
-    setActiveTab(tab);
-    window.history.replaceState(null, '', `${location.pathname}#${tab}`);
-  };
+  const [activeTab, handleTabChange] = useHashTab(TAB_IDS, 'overview');
 
   const { data: cronJob, isLoading, error } = useQuery({
     queryKey: ['cronjob', namespace, name],
@@ -77,7 +121,7 @@ function CronJobDetailPage() {
   const deleteMutation = useMutation({
     mutationFn: () => api.deleteCronJob(namespace!, name!),
     onSuccess: () => {
-      addToast(`CronJob "${name}" deleted successfully`, 'success');
+      addToast(`Cron job "${name}" deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjobs'] });
       navigate('/cronjobs');
     },
@@ -89,14 +133,14 @@ function CronJobDetailPage() {
   const triggerMutation = useMutation({
     mutationFn: () => api.triggerCronJob(namespace!, name!),
     onSuccess: () => {
-      addToast(`CronJob "${name}" triggered successfully`, 'success');
+      addToast(`Cron job "${name}" triggered`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjob', namespace, name] });
       queryClient.invalidateQueries({ queryKey: ['cronjob-history', namespace, name] });
     },
     onError: (err: Error) => {
       const status = (err as Error & { status?: number }).status;
       addToast(status === 409
-        ? `CronJob trigger skipped: ${err.message}`
+        ? `Cron job trigger skipped: ${err.message}`
         : `Failed to trigger CronJob: ${err.message}`, 'error');
     },
   });
@@ -104,7 +148,7 @@ function CronJobDetailPage() {
   const suspendMutation = useMutation({
     mutationFn: () => api.suspendCronJob(namespace!, name!),
     onSuccess: () => {
-      addToast(`CronJob "${name}" suspended`, 'success');
+      addToast(`Cron job "${name}" suspended`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjob', namespace, name] });
     },
     onError: (err: Error) => {
@@ -115,7 +159,7 @@ function CronJobDetailPage() {
   const resumeMutation = useMutation({
     mutationFn: () => api.resumeCronJob(namespace!, name!),
     onSuccess: () => {
-      addToast(`CronJob "${name}" resumed`, 'success');
+      addToast(`Cron job "${name}" resumed`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjob', namespace, name] });
     },
     onError: (err: Error) => {
@@ -126,7 +170,7 @@ function CronJobDetailPage() {
   const deleteJobMutation = useMutation({
     mutationFn: (job: { namespace: string; name: string }) => api.deleteJob(job.namespace, job.name),
     onSuccess: (_data, variables) => {
-      addToast(`Job "${variables.name}" deleted successfully`, 'success');
+      addToast(`Job "${variables.name}" deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjob-history', namespace, name] });
       queryClient.invalidateQueries({ queryKey: ['cronjob', namespace, name] });
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
@@ -148,7 +192,7 @@ function CronJobDetailPage() {
     return (
       <div className="text-center py-16">
         <div className="inline-block animate-spin rounded-full h-6 w-6 border-2 border-stone-200 border-t-stone-600"></div>
-        <p className="mt-3 text-sm text-stone-400">Deleting CronJob...</p>
+        <p className="mt-3 text-sm text-stone-400">Deleting Cron Job...</p>
       </div>
     );
   }
@@ -157,11 +201,11 @@ function CronJobDetailPage() {
     return (
       <ErrorState
         error={error}
-        resource="CronJob"
-        notFoundDetail={`The CronJob "${name}" in namespace "${namespace}" does not exist.`}
-        breadcrumbs={[{ label: 'CronJobs', to: '/cronjobs' }, { label: name || '' }]}
+        resource="Cron Job"
+        notFoundDetail={`The cron job "${name}" in namespace "${namespace}" does not exist.`}
+        breadcrumbs={[{ label: 'Cron Jobs', to: '/cronjobs' }, { label: name || '' }]}
         backTo="/cronjobs"
-        backLabel="CronJobs"
+        backLabel="Cron Jobs"
       />
     );
   }
@@ -171,43 +215,38 @@ function CronJobDetailPage() {
   return (
     <div className="animate-fade-in">
       <Breadcrumbs items={[
-        { label: 'CronJobs', to: '/cronjobs' },
-        { label: namespace!, isNamespace: true },
+        { label: 'Cron Jobs', to: '/cronjobs' },
         { label: name! },
       ]} />
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h2 className="font-display text-xl font-bold text-stone-900">{cronJob.name}</h2>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="font-display text-xl font-bold text-stone-900 break-words">{cronJob.name}</h2>
                 {cronJob.suspend ? (
-                  <span className="inline-flex items-center text-xs font-medium text-stone-500">
+                  <span className="inline-flex items-center whitespace-nowrap text-xs font-medium text-stone-500">
                     <span className="mr-1.5 inline-flex rounded-full h-1.5 w-1.5 bg-stone-400" />
                     Suspended
                   </span>
                 ) : (
-                  <span className="inline-flex items-center text-xs font-medium text-emerald-700">
+                  <span className="inline-flex items-center whitespace-nowrap text-xs font-medium text-emerald-700">
                     <span className="mr-1.5 inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400" />
                     Enabled
                   </span>
                 )}
               </div>
-              <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{cronJob.namespace}</p>
+              <div className="mt-1.5">
+                <FactChip label="Namespace">{cronJob.namespace}</FactChip>
+              </div>
             </div>
-            <div className="flex items-center space-x-2">
-              <Link
-                to={`/cronjobs/${cronJob.namespace}/${cronJob.name}/edit`}
-                className="px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
-              >
-                Edit
-              </Link>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <button
                 onClick={() => triggerMutation.mutate()}
                 disabled={triggerMutation.isPending || !!isAtRetainedLimit}
-                title={isAtRetainedLimit ? `Cannot trigger: max retained jobs (${cronJob.maxRetainedJobs}) reached. Delete old jobs first.` : 'Trigger a new job now'}
+                title={isAtRetainedLimit ? `Cannot be triggered: the limit of ${cronJob.maxRetainedJobs} retained jobs is reached.` : 'Trigger a new job'}
                 className={`px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors ${
                   isAtRetainedLimit
                     ? 'text-stone-400 bg-stone-50 border-stone-200 cursor-not-allowed'
@@ -216,36 +255,19 @@ function CronJobDetailPage() {
               >
                 {triggerMutation.isPending ? 'Triggering...' : 'Run Now'}
               </button>
-              {cronJob.suspend ? (
-                <button
-                  onClick={() => resumeMutation.mutate()}
-                  disabled={resumeMutation.isPending}
-                  className="px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors"
-                >
-                  {resumeMutation.isPending ? 'Resuming...' : 'Resume'}
-                </button>
-              ) : (
-                <button
-                  onClick={() => suspendMutation.mutate()}
-                  disabled={suspendMutation.isPending}
-                  className="px-3 py-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors"
-                >
-                  {suspendMutation.isPending ? 'Suspending...' : 'Suspend'}
-                </button>
-              )}
-              <button
-                onClick={() => setShowDeleteDialog(true)}
-                disabled={deleteMutation.isPending}
-                className="px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors"
-              >
-                Delete
-              </button>
+              <SuspendIconButton
+                suspended={!!cronJob.suspend}
+                onClick={() => (cronJob.suspend ? resumeMutation : suspendMutation).mutate()}
+                disabled={resumeMutation.isPending || suspendMutation.isPending}
+              />
               <RawButton
                 queryKey={['cronjob', namespace!, name!]}
                 loadYaml={() => api.getCronJobYaml(namespace!, name!)}
-                resource="CronJob"
+                resource="Cron Job"
                 subtitle={`${namespace}/${name}`}
               />
+              <EditIconButton to={`/cronjobs/${cronJob.namespace}/${cronJob.name}/edit`} />
+              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} disabled={deleteMutation.isPending} />
             </div>
           </div>
         </div>
@@ -269,7 +291,7 @@ function CronJobDetailPage() {
                   {tab.label}
                   {tab.id === 'history' && history.length > 0 && (
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
-                      isActive ? 'bg-primary-100 text-primary-600' : 'bg-stone-200 text-stone-500'
+                      isActive ? 'bg-primary-100 text-primary-600' : 'bg-stone-200 text-stone-700'
                     }`}>
                       {historyData?.pagination?.totalCount || history.length}
                     </span>
@@ -286,7 +308,7 @@ function CronJobDetailPage() {
             {/* Labels */}
             {cronJob.labels && Object.keys(cronJob.labels).length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Labels</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Labels</h3>
                 <Labels labels={cronJob.labels} />
               </div>
             )}
@@ -294,7 +316,7 @@ function CronJobDetailPage() {
             {/* Agent */}
             {cronJob.jobTemplate.agentRef && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Agent</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Agent</h3>
                 <Link
                   to={`/agents/${cronJob.namespace}/${cronJob.jobTemplate.agentRef.name}`}
                   className="inline-flex items-center gap-2 bg-violet-50 rounded-lg px-4 py-2.5 border border-violet-200 hover:border-violet-300 transition-colors group"
@@ -313,31 +335,9 @@ function CronJobDetailPage() {
               </div>
             )}
 
-            {/* Template */}
-            {cronJob.jobTemplate.templateRef && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Template</h3>
-                <Link
-                  to={`/templates/${cronJob.namespace}/${cronJob.jobTemplate.templateRef.name}`}
-                  className="inline-flex items-center gap-2 bg-teal-50 rounded-lg px-4 py-2.5 border border-teal-200 hover:border-teal-300 transition-colors group"
-                >
-                  <svg className="w-4 h-4 text-teal-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="3" width="7" height="7" rx="1" />
-                    <rect x="14" y="3" width="7" height="7" rx="1" />
-                    <rect x="3" y="14" width="7" height="7" rx="1" />
-                    <rect x="14" y="14" width="7" height="7" rx="1" />
-                  </svg>
-                  <span className="text-sm font-medium text-teal-700 group-hover:text-teal-800">{cronJob.jobTemplate.templateRef.name}</span>
-                  <svg className="w-3.5 h-3.5 text-teal-400 group-hover:text-teal-600 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </Link>
-              </div>
-            )}
-
             {/* Schedule */}
             <div>
-              <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Schedule</h3>
+              <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Schedule</h3>
               <div className="grid grid-cols-2 gap-x-6 gap-y-4">
                 <div>
                   <dt className="text-xs text-stone-400">Cron Expression</dt>
@@ -347,16 +347,16 @@ function CronJobDetailPage() {
                   )}
                 </div>
                 <div>
-                  <dt className="text-xs text-stone-400">Timezone</dt>
+                  <dt className="text-xs text-stone-400">Time Zone</dt>
                   <dd className="mt-1 text-sm text-stone-800 font-mono">{cronJob.timeZone || 'UTC'}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-stone-400">Concurrency Policy</dt>
-                  <dd className="mt-1 text-sm text-stone-800">{cronJob.concurrencyPolicy}</dd>
+                  <dd className="mt-1 text-sm text-stone-800">{OVERLAP[cronJob.concurrencyPolicy]?.label ?? cronJob.concurrencyPolicy}</dd>
                 </div>
                 {cronJob.startingDeadlineSeconds !== undefined && (
                   <div>
-                    <dt className="text-xs text-stone-400">Starting Deadline</dt>
+                    <dt className="text-xs text-stone-400">Start Deadline</dt>
                     <dd className="mt-1 text-sm text-stone-800 font-mono">{cronJob.startingDeadlineSeconds}s</dd>
                   </div>
                 )}
@@ -365,7 +365,7 @@ function CronJobDetailPage() {
 
             {/* Execution */}
             <div>
-              <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Execution</h3>
+              <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Execution</h3>
               <div className="grid grid-cols-2 gap-x-6 gap-y-4">
                 <div>
                   <dt className="text-xs text-stone-400">Total Executions</dt>
@@ -378,13 +378,13 @@ function CronJobDetailPage() {
                 <div>
                   <dt className="text-xs text-stone-400">Last Scheduled</dt>
                   <dd className="mt-1 text-sm text-stone-800">
-                    {cronJob.lastScheduleTime ? <TimeAgo date={cronJob.lastScheduleTime} /> : '-'}
+                    {cronJob.lastScheduleTime ? <TimeAgo date={cronJob.lastScheduleTime} /> : '—'}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs text-stone-400">Next Schedule</dt>
                   <dd className="mt-1 text-sm text-stone-800">
-                    {cronJob.nextScheduleTime ? <TimeAgo date={cronJob.nextScheduleTime} /> : '-'}
+                    {cronJob.nextScheduleTime ? <TimeAgo date={cronJob.nextScheduleTime} /> : '—'}
                   </dd>
                 </div>
                 <div>
@@ -395,13 +395,13 @@ function CronJobDetailPage() {
                 </div>
                 {cronJob.maxRetainedJobs !== undefined && cronJob.maxRetainedJobs > 0 && (
                   <div>
-                    <dt className="text-xs text-stone-400">Max Retained Jobs</dt>
+                    <dt className="text-xs text-stone-400">Retained Jobs</dt>
                     <dd className="mt-1 text-sm text-stone-800 font-mono">
                       {historyData?.total ?? historyData?.pagination?.totalCount ?? 0}/{cronJob.maxRetainedJobs}
                     </dd>
                     {isAtRetainedLimit && (
                       <p className="mt-1 text-xs text-amber-600">
-                        Limit reached — delete old jobs or configure cleanup to free space
+                        Limit reached. Delete finished jobs or configure cleanup.
                       </p>
                     )}
                   </div>
@@ -411,7 +411,7 @@ function CronJobDetailPage() {
 
             {cronJob.jobTemplate.description && (
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Description</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500 mb-2">Description</dt>
                 <dd className="bg-stone-50 rounded-lg p-4 border border-stone-100">
                   <pre className="text-sm text-stone-700 whitespace-pre-wrap font-body leading-relaxed">{cronJob.jobTemplate.description}</pre>
                 </dd>
@@ -420,7 +420,7 @@ function CronJobDetailPage() {
 
             {cronJob.conditions && cronJob.conditions.length > 0 && (
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Conditions</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500 mb-2">Conditions</dt>
                 <dd className="space-y-2">
                   {cronJob.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
@@ -440,7 +440,7 @@ function CronJobDetailPage() {
                         <p className="text-xs text-stone-500 mt-1">Reason: {formatReason(condition.reason)}</p>
                       )}
                       {condition.message && (
-                        <p className="text-xs text-stone-400 mt-1">{formatConditionMessage(condition.message)}</p>
+                        <p className="text-xs text-stone-400 mt-1 whitespace-pre-line break-words">{formatConditionMessage(condition.message)}</p>
                       )}
                     </div>
                   ))}
@@ -462,87 +462,36 @@ function CronJobDetailPage() {
                 </svg>
                 <div>
                   <p className="text-sm font-medium text-amber-800">
-                    Max retained jobs limit reached ({cronJob.maxRetainedJobs})
+                    Limit of retained jobs reached ({cronJob.maxRetainedJobs})
                   </p>
                   <p className="text-xs text-amber-600 mt-0.5">
-                    New jobs cannot be created. Delete old jobs or configure global cleanup (KubeadpConfig) to free space.
+                    New jobs are blocked. Delete finished jobs or configure cleanup under Configuration.
                   </p>
                 </div>
               </div>
             )}
             {history.length === 0 ? (
               <div className="px-6 py-12 text-center text-stone-400 text-sm">
-                No executions yet.
+                No executions.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-stone-100">
-                <thead className="bg-stone-50/60">
-                  <tr>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-                      Name
-                    </th>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-                      Status
-                    </th>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500 uppercase tracking-wider hidden sm:table-cell">
-                      Duration
-                    </th>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-                      Created
-                    </th>
-                    <th className="px-5 py-3 text-right text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="bg-white divide-y divide-stone-100">
-                  {history.map((job) => (
-                    <tr key={`${job.namespace}/${job.name}`} className="hover:bg-stone-50/60 transition-colors">
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <Link
-                          to={`/jobs/${job.namespace}/${job.name}`}
-                          className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
-                        >
-                          {job.name}
-                        </Link>
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <StatusBadge phase={jobStateLabel(job)} />
-                          {job.worker?.diff && ((job.worker.diff.files ?? 0) > 0 || (job.worker.diff.additions ?? 0) > 0 || (job.worker.diff.deletions ?? 0) > 0) && (
-                            <span className="text-[10px] font-mono text-stone-500">
-                              <span className="text-emerald-600">+{job.worker.diff.additions}</span>/<span className="text-rose-600">-{job.worker.diff.deletions}</span>
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap text-sm text-stone-400 hidden sm:table-cell font-mono text-xs">
-                        {job.duration || '-'}
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-400">
-                        <TimeAgo date={job.createdAt} />
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap text-right">
-                        <button
-                          onClick={() => setDeleteJobName(job.name)}
-                          disabled={deleteJobMutation.isPending}
-                          className="text-stone-400 hover:text-red-600 transition-colors p-1 rounded hover:bg-red-50"
-                          title="Delete job"
-                        >
-                          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="3 6 5 6 21 6" />
-                            <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
-                            <line x1="10" y1="11" x2="10" y2="17" />
-                            <line x1="14" y1="11" x2="14" y2="17" />
-                          </svg>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
+              <ResourceTable<Job>
+                rows={history}
+                columns={HISTORY_COLUMNS}
+                getRowKey={(job) => `${job.namespace}/${job.name}`}
+                emptyState={null}
+                ariaLabel="Execution history"
+                rowActions={(job) => (
+                  <RowActionButton
+                    title="Delete job"
+                    variant="danger"
+                    onClick={() => setDeleteJobName(job.name)}
+                    disabled={deleteJobMutation.isPending}
+                  >
+                    <DeleteActionIcon />
+                  </RowActionButton>
+                )}
+              />
             )}
 
             {historyData?.pagination && historyData.pagination.totalCount > 20 && (
@@ -556,8 +505,8 @@ function CronJobDetailPage() {
 
       <ConfirmDialog
         open={showDeleteDialog}
-        title="Delete CronJob"
-        message={`Are you sure you want to delete CronJob "${name}"? This action cannot be undone.`}
+        title="Delete Cron Job"
+        message={`Are you sure you want to delete cron job "${name}"? Its jobs are deleted as well. This action cannot be undone.`}
         confirmLabel="Delete"
         variant="danger"
         onConfirm={() => {
@@ -570,7 +519,16 @@ function CronJobDetailPage() {
       <ConfirmDialog
         open={!!deleteJobName}
         title="Delete Job"
-        message={`Are you sure you want to delete job "${deleteJobName}"? This action cannot be undone.`}
+        message={
+          <>
+            Are you sure you want to delete job{' '}
+            <DisplayName
+              name={deleteJobName ?? ''}
+              displayName={history.find((j) => j.name === deleteJobName)?.displayName}
+            />
+            ? This action cannot be undone.
+          </>
+        }
         confirmLabel="Delete"
         variant="danger"
         onConfirm={() => {

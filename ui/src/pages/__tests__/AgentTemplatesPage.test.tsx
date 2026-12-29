@@ -1,45 +1,43 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import AgentTemplatesPage from '../AgentTemplatesPage';
 
-// Mock TimeAgo to avoid timing issues
-vi.mock('../../components/TimeAgo', () => ({
-  default: ({ date }: { date: string }) => <span>{date}</span>,
-}));
-
 describe('AgentTemplatesPage', () => {
   beforeEach(() => {
-    // Clear cookies
     document.cookie.split(';').forEach((c) => {
       document.cookie = c.trim().split('=')[0] + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
     });
   });
 
-  it('renders page title', async () => {
+  it('renders page title matching sidebar', () => {
     renderWithProviders(<AgentTemplatesPage />, { initialEntries: ['/templates'] });
-
-    expect(screen.getByText('Agent Templates')).toBeInTheDocument();
-    expect(screen.getByText('Reusable base configurations for creating Agents')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Templates' })).toBeInTheDocument();
   });
 
-  it('renders template cards from API', async () => {
+  it('renders template rows in table from API', async () => {
     renderWithProviders(<AgentTemplatesPage />, { initialEntries: ['/templates'] });
 
     await waitFor(() => {
-      expect(screen.getByText('standard-base')).toBeInTheDocument();
+      expect(screen.getByRole('table', { name: 'Templates' })).toBeInTheDocument();
     });
 
-    expect(screen.getByText('local-dev-base')).toBeInTheDocument();
-    expect(screen.getByText('production-base')).toBeInTheDocument();
+    const table = screen.getByRole('table', { name: 'Templates' });
+    for (const col of ['Name', 'Engine', 'Agents', 'Age']) {
+      expect(within(table).getByRole('columnheader', { name: col })).toBeInTheDocument();
+    }
+    expect(within(table).getByRole('link', { name: 'standard-base' })).toHaveAttribute(
+      'href',
+      '/templates/default/standard-base'
+    );
   });
 
   it('shows error state when API fails', async () => {
     server.use(
       http.get('/api/v1/agenttemplates', () => {
-        return HttpResponse.json({ message: 'Server error' }, { status: 500 });
+        return HttpResponse.json({ message: 'Internal error' }, { status: 500 });
       })
     );
 
@@ -48,8 +46,6 @@ describe('AgentTemplatesPage', () => {
     await waitFor(() => {
       expect(screen.getByText(/Error loading templates/)).toBeInTheDocument();
     });
-
-    expect(screen.getByText('Retry')).toBeInTheDocument();
   });
 
   it('shows empty state', async () => {
@@ -58,7 +54,7 @@ describe('AgentTemplatesPage', () => {
         return HttpResponse.json({
           templates: [],
           total: 0,
-          pagination: { limit: 12, offset: 0, totalCount: 0, hasMore: false },
+          pagination: { limit: 20, offset: 0, totalCount: 0, hasMore: false },
         });
       })
     );
@@ -66,7 +62,7 @@ describe('AgentTemplatesPage', () => {
     renderWithProviders(<AgentTemplatesPage />, { initialEntries: ['/templates'] });
 
     await waitFor(() => {
-      expect(screen.getByText(/No templates found/)).toBeInTheDocument();
+      expect(screen.getByText('No Templates Found')).toBeInTheDocument();
     });
   });
 });

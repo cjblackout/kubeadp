@@ -49,6 +49,12 @@ describe('RawButton', () => {
     const trigger = screen.getByRole('button', { name: 'Raw' });
     expect(trigger).toBeInTheDocument();
 
+    // Icon-only trigger: shared detail icon button with accessible name,
+    // tooltip and a stable test id.
+    expect(trigger).toHaveAttribute('title', 'Raw');
+    expect(trigger).toHaveAttribute('data-testid', 'raw-button');
+    expect(trigger.querySelector('svg')).toBeInTheDocument();
+
     await user.click(trigger);
 
     const dialog = await screen.findByRole('dialog', { name: 'Raw' });

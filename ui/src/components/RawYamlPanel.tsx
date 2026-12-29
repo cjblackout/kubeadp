@@ -11,39 +11,39 @@ export interface RawYamlPanelProps {
 
 const darkTheme = EditorView.theme({
   '&': {
-    backgroundColor: '#1c1917',
-    color: '#d6d3d1',
+    backgroundColor: 'rgb(var(--stone-900))',
+    color: 'rgb(var(--stone-300))',
     fontSize: '12px',
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
   },
   '.cm-gutters': {
-    backgroundColor: '#292524',
-    color: '#78716c',
+    backgroundColor: 'rgb(var(--stone-800))',
+    color: 'rgb(var(--stone-500))',
     border: 'none',
-    borderRight: '1px solid #44403c',
+    borderRight: '1px solid rgb(var(--stone-700))',
   },
   '.cm-activeLineGutter': {
-    backgroundColor: '#44403c',
+    backgroundColor: 'rgb(var(--stone-700))',
   },
   '.cm-activeLine': {
-    backgroundColor: '#29252480',
+    backgroundColor: 'rgb(var(--stone-800) / 0.5)',
   },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
-    backgroundColor: '#44403c !important',
+    backgroundColor: 'rgb(var(--stone-700)) !important',
   },
   '.cm-panels': {
-    backgroundColor: '#1c1917',
-    color: '#d6d3d1',
-    borderBottom: '1px solid #292524',
+    backgroundColor: 'rgb(var(--stone-900))',
+    color: 'rgb(var(--stone-300))',
+    borderBottom: '1px solid rgb(var(--stone-800))',
   },
   '.cm-panels input': {
-    backgroundColor: '#0c0a09',
-    color: '#d6d3d1',
-    border: '1px solid #44403c',
+    backgroundColor: 'rgb(var(--stone-950))',
+    color: 'rgb(var(--stone-300))',
+    border: '1px solid rgb(var(--stone-700))',
   },
   '.cm-panels button': {
-    backgroundColor: '#292524',
-    color: '#d6d3d1',
+    backgroundColor: 'rgb(var(--stone-800))',
+    color: 'rgb(var(--stone-300))',
   },
   '.cm-searchMatch': {
     backgroundColor: '#854d0e80',

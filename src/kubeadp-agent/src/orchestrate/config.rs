@@ -110,15 +110,11 @@ fn default_resume_fail_uptime() -> f64 {
 const MAX_DURATION_SECS: f64 = 30.0 * 24.0 * 3600.0;
 
 /// Validates a session name.
-/// Returns `Err` if the name looks like a job id (exactly 8 lowercase hexadecimal characters).
+/// Returns `Err` if the name looks like a run id.
 pub fn validate_session_name(name: &str) -> Result<(), String> {
-    if name.len() == 8
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if crate::core::job::looks_like_run_id(name) {
         return Err(format!(
-            "Configuration error: session name '{}' looks like a job id (8 lowercase hex characters); session names and job ids share the run id namespace and must be distinguishable",
+            "Configuration error: session name '{}' looks like a run id (8 or 12 lowercase hex characters); session names and job ids share the run id namespace and must be distinguishable",
             name
         ));
     }
@@ -126,8 +122,8 @@ pub fn validate_session_name(name: &str) -> Result<(), String> {
 }
 
 /// Validates a session name supplied via the sessions API (lowercase RFC1123-like,
-/// 1..=63 chars, `[a-z0-9-]`, starting and ending with `[a-z0-9]`, and not an
-/// 8-char hex job id).
+/// 1..=63 chars, `[a-z0-9-]`, starting and ending with `[a-z0-9]`, and not
+/// shaped like a run id).
 pub fn validate_api_session_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 63 {
         return Err(format!(
@@ -209,10 +205,6 @@ pub fn validate_supervisor_duration(field_name: &str, val: f64) -> Result<(), St
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionGrants {
-    /// Grants read-only access to the pod's Kubernetes ServiceAccount token directory.
-    #[serde(default)]
-    pub serviceaccount: bool,
-
     /// Absolute paths granted read-only.
     #[serde(default)]
     pub ro_paths: Vec<PathBuf>,
@@ -228,6 +220,16 @@ pub struct SessionGrants {
 }
 
 impl SessionGrants {
+    /// Converts a run-payload grants block into a `SessionGrants` so jobs and
+    /// sessions share the exact same validation and sanitization logic.
+    pub fn from_payload(p: &crate::core::run_creds::RunGrantsPayload) -> Self {
+        Self {
+            ro_paths: p.ro_paths.iter().map(PathBuf::from).collect(),
+            rw_paths: p.rw_paths.iter().map(PathBuf::from).collect(),
+            env: p.env.clone(),
+        }
+    }
+
     /// Drops every grant entry that fails validation and returns one warning per
     /// dropped entry. A forbidden or malformed grant simply is not granted; the
     /// session still starts, with strictly less access (isolation is unchanged).
@@ -325,7 +327,7 @@ impl SessionGrants {
 
 /// Validates that a granted path is absolute, not root or forbidden system dirs,
 /// and has no path traversal components.
-fn validate_grant_path(path: &Path, field: &str, session_name: &str) -> Result<(), String> {
+pub fn validate_grant_path(path: &Path, field: &str, session_name: &str) -> Result<(), String> {
     if path.as_os_str().is_empty() {
         return Err(format!(
             "Configuration error: field 'grants.{}' in session '{}' contains an empty path entry",
@@ -375,7 +377,7 @@ fn validate_grant_path(path: &Path, field: &str, session_name: &str) -> Result<(
 }
 
 /// Validates an environment variable name: valid identifier, trailing '*' allowed only.
-fn validate_grant_env_name(name: &str, session_name: &str) -> Result<(), String> {
+pub fn validate_grant_env_name(name: &str, session_name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err(format!(
             "Configuration error: field 'grants.env' in session '{}' contains empty variable name",
@@ -407,6 +409,19 @@ fn validate_grant_env_name(name: &str, session_name: &str) -> Result<(), String>
         ));
     }
     Ok(())
+}
+
+/// See [`crate::orchestrate::session_repo`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionRepository {
+    /// `<project>/<context>`.
+    pub key: String,
+    /// The branch the copy starts on.
+    pub branch: String,
+    /// The branch of the Git server it starts from. Absent: the one of the
+    /// context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -473,6 +488,40 @@ pub struct SessionConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grants: Option<SessionGrants>,
 
+    /// The session's Agent carries `spec.access`: the operator provisions a
+    /// private access directory for this session (token files + kubeconfig,
+    /// delivered by the apply payload or the access-token route) and the
+    /// spawn grants it read-only with `KUBECONFIG` pointing into it.
+    /// Skipped when false so configs without access hash identically to
+    /// pre-feature configs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub access: bool,
+
+    /// Per-session remote control. `None` (absent) means the engine default
+    /// (on for engines that support it); some daemons predate this field and
+    /// ignore it, so it is skipped when absent to keep the config hash stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_control: Option<bool>,
+
+    /// The wished remote-control name (honoured by Claude Code only;
+    /// Antigravity generates its own). Absent for older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_name: Option<String>,
+
+    /// Whether the session accepts the terms of its engine. `None` (absent)
+    /// means yes; `false` keeps an engine with a terms screen from starting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept_terms: Option<bool>,
+
+    /// The model of the session. `None` (absent) means the default of the engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+
+    /// The repository the session works on, in a copy of its own. `None`: the
+    /// folder of the session is used as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<SessionRepository>,
+
     #[serde(default = "default_base_backoff")]
     pub base_backoff_secs: f64,
 
@@ -511,6 +560,17 @@ pub struct SessionConfig {
 }
 
 impl SessionConfig {
+    /// Applies the engine binaries of the supervisor, which override those of
+    /// the session. Used for sessions of the file and for applied ones.
+    pub fn use_supervisor_binaries(&mut self, supervisor: &SupervisorConfig) {
+        if let Some(path) = &supervisor.antigravity_path {
+            self.antigravity_binary = path.clone();
+        }
+        if let Some(path) = &supervisor.claude_code_path {
+            self.claude_code_binary = path.clone();
+        }
+    }
+
     /// Computes the canonical JSON string (sorted keys) and its SHA-256 hex digest.
     pub fn canonical_json_and_hash(&self) -> Result<(String, String), serde_json::Error> {
         let val = canonical_json_value(serde_json::to_value(self)?);
@@ -547,6 +607,16 @@ impl SessionConfig {
         validate_duration_field("failed_cooldown_secs", n, self.failed_cooldown_secs)?;
         validate_duration_field("backoff_window_secs", n, self.backoff_window_secs)?;
         validate_duration_field("resume_fail_uptime_secs", n, self.resume_fail_uptime_secs)?;
+        if let Some(repository) = &self.repository {
+            let valid = crate::core::workspace_layout::is_valid_key(&repository.key)
+                && crate::core::workspace_layout::split_key(&repository.key).is_some();
+            if !valid {
+                return Err(format!(
+                    "Configuration error: field 'repository.key' in session '{n}' must be <project>/<context> (got '{}')",
+                    repository.key
+                ));
+            }
+        }
         if let Some(ref mf) = self.memory_file {
             if !mf.is_absolute() {
                 return Err(format!(
@@ -586,16 +656,19 @@ pub struct SupervisorConfig {
     #[serde(default = "default_shutdown_grace")]
     pub shutdown_grace_secs: f64,
 
-    #[serde(default)]
-    pub claude_config_dir: Option<PathBuf>,
-
     /// The antigravity binary used for every antigravity session (E5 cross-use),
     /// falling back to each session's `antigravity_binary` then the `PATH` default
-    /// `"antigravity"`. Loaded from the config and the
-    /// `AGENT_ORCHESTRATE_ANTIGRAVITY_PATH` environment variable (mirrors the
-    /// worker-side `[worker] antigravity_path` / `AGENT_RUN_ANTIGRAVITY_PATH`).
+    /// `"antigravity"`. Loaded from the config and the environment variables
+    /// `AGENT_ORCHESTRATE_ANTIGRAVITY_PATH` and `AGENT_RUN_ANTIGRAVITY_PATH`
+    /// (the one that jobs use), in this order of precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub antigravity_path: Option<PathBuf>,
+
+    /// The Claude Code binary used for every Claude Code session, falling back
+    /// to the `claude_code_binary` of the session. Loaded from the config and
+    /// `AGENT_RUN_CLAUDE_CODE_PATH`, so sessions and jobs run the same program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_code_path: Option<PathBuf>,
 
     /// Default `sandbox` setting for generated sessions (the legacy default
     /// session and `CLAUDE_WORKSPACES` workspace sessions) when not overridden
@@ -603,8 +676,34 @@ pub struct SupervisorConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_sandbox: Option<bool>,
 
+    /// Data-sharing choice forwarded in `config.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_terms: Option<crate::core::config::EngineTerms>,
+
     #[serde(default)]
     pub sessions: Vec<SessionConfig>,
+}
+
+impl SupervisorConfig {
+    /// Takes the engine binaries from the environment, which wins over the
+    /// config file. An empty variable counts as not set.
+    pub fn use_binaries_of_env(&mut self, var: impl Fn(&str) -> Option<std::ffi::OsString>) {
+        let path = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|n| var(n).filter(|p| !p.is_empty()))
+                .map(PathBuf::from)
+        };
+        if let Some(p) = path(&[
+            "AGENT_ORCHESTRATE_ANTIGRAVITY_PATH",
+            "AGENT_RUN_ANTIGRAVITY_PATH",
+        ]) {
+            self.antigravity_path = Some(p);
+        }
+        if let Some(p) = path(&["AGENT_RUN_CLAUDE_CODE_PATH"]) {
+            self.claude_code_path = Some(p);
+        }
+    }
 }
 
 impl Default for SupervisorConfig {
@@ -614,9 +713,10 @@ impl Default for SupervisorConfig {
             heartbeat_interval_secs: default_heartbeat_interval(),
             stale_heartbeat_secs: default_stale_heartbeat(),
             shutdown_grace_secs: default_shutdown_grace(),
-            claude_config_dir: None,
             antigravity_path: None,
+            claude_code_path: None,
             default_sandbox: None,
+            engine_terms: None,
             sessions: Vec::new(),
         }
     }
@@ -672,13 +772,15 @@ pub fn warn_if_symlink_workdir(session_name: &str, workdir: &Path) {
             let target = std::fs::read_link(workdir)
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|_| "unknown".to_string());
-            crate::orchestrate::logging::log_event(
-                session_name,
-                &format!(
-                    "WARNING: workdir '{}' is a symlink (target: '{}'). Claude Code keys transcripts by canonical path; if the symlink target changes (e.g. git-sync checkouts), conversation history will be lost on retarget.",
-                    workdir.display(),
-                    target
-                ),
+            tracing::warn!(
+                component = "supervisor",
+                session = %session_name,
+                workdir = %workdir.display(),
+                target = %target,
+                error = "workdir is a symlink",
+                action = "degraded",
+                hint = "point workdir at the canonical path to keep conversation history across retargets",
+                "workdir is a symlink (a symlink target changes could detach the session from its conversation history)"
             );
         }
     }
@@ -701,21 +803,25 @@ impl SupervisorConfig {
     }
 
     pub fn from_json_str(s: &str) -> Result<Self, String> {
-        serde_json::from_str(s).map_err(|e| format!("Failed to parse config JSON: {}", e))
+        let mut document = serde_json::Deserializer::from_str(s);
+        crate::core::config::parse_known("session configuration", &mut document)
+            .and_then(|config| document.end().map(|()| config))
+            .map_err(|e| format!("Failed to parse config JSON: {}", e))
     }
 
     /// Parses a TOML session configuration file. Field names match the JSON
     /// form exactly; `sessions` is an array of tables. Error messages name
     /// the TOML field, never the raw document content.
     pub fn from_toml_str(s: &str) -> Result<Self, String> {
-        toml::from_str(s).map_err(|e| {
-            format!(
-                "Failed to parse config TOML at {}:{}: {}",
-                e.span().map(|sp| sp.start).unwrap_or(0),
-                e.span().map(|sp| sp.end).unwrap_or(0),
-                e.message(),
-            )
-        })
+        crate::core::config::parse_known("session configuration", toml::Deserializer::new(s))
+            .map_err(|e: toml::de::Error| {
+                format!(
+                    "Failed to parse config TOML at {}:{}: {}",
+                    e.span().map(|sp| sp.start).unwrap_or(0),
+                    e.span().map(|sp| sp.end).unwrap_or(0),
+                    e.message(),
+                )
+            })
     }
 
     /// Resolves the session transcript file path for a session.
@@ -732,10 +838,7 @@ impl SupervisorConfig {
             Ok(h) if !h.trim().is_empty() => PathBuf::from(h.trim()),
             _ => PathBuf::from("/home/coder"),
         };
-        let claude_dir = self
-            .claude_config_dir
-            .clone()
-            .unwrap_or_else(|| home.join(".claude"));
+        let claude_dir = home.join(".claude");
         let slug = derive_project_slug(&session.workdir);
         claude_dir
             .join("projects")
@@ -1113,6 +1216,11 @@ session_id = "id-b"
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1123,6 +1231,7 @@ session_id = "id-b"
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         };
 
         // Explicit transcript_path wins over session_file and derived path
@@ -1138,6 +1247,50 @@ session_id = "id-b"
     // -----------------------------------------------------------------------
     // Fix #5: Duration validation tests
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn supervisor_binaries_override_those_of_the_session() {
+        let mut session = make_session("a");
+        session.use_supervisor_binaries(&SupervisorConfig::default());
+        assert_eq!(session.antigravity_binary, PathBuf::from("antigravity"));
+        assert_eq!(session.claude_code_binary, PathBuf::from("claude"));
+
+        let supervisor = SupervisorConfig {
+            antigravity_path: Some(PathBuf::from("/opt/custom")),
+            claude_code_path: Some(PathBuf::from("/opt/claude")),
+            ..Default::default()
+        };
+        session.use_supervisor_binaries(&supervisor);
+        assert_eq!(session.antigravity_binary, PathBuf::from("/opt/custom"));
+        assert_eq!(session.claude_code_binary, PathBuf::from("/opt/claude"));
+    }
+
+    #[test]
+    fn supervisor_binaries_come_from_the_environment_of_the_jobs() {
+        let env = |pairs: &'static [(&str, &str)]| {
+            move |key: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| std::ffi::OsString::from(v))
+            }
+        };
+        let mut cfg = SupervisorConfig::default();
+        cfg.use_binaries_of_env(env(&[
+            ("AGENT_RUN_ANTIGRAVITY_PATH", "/opt/jobs"),
+            ("AGENT_RUN_CLAUDE_CODE_PATH", "/opt/claude"),
+        ]));
+        assert_eq!(cfg.antigravity_path, Some(PathBuf::from("/opt/jobs")));
+        assert_eq!(cfg.claude_code_path, Some(PathBuf::from("/opt/claude")));
+
+        cfg.use_binaries_of_env(env(&[
+            ("AGENT_ORCHESTRATE_ANTIGRAVITY_PATH", "/opt/sessions"),
+            ("AGENT_RUN_ANTIGRAVITY_PATH", "/opt/jobs"),
+            ("AGENT_RUN_CLAUDE_CODE_PATH", ""),
+        ]));
+        assert_eq!(cfg.antigravity_path, Some(PathBuf::from("/opt/sessions")));
+        assert_eq!(cfg.claude_code_path, Some(PathBuf::from("/opt/claude")));
+    }
 
     fn make_session(name: &str) -> SessionConfig {
         SessionConfig {
@@ -1159,6 +1312,11 @@ session_id = "id-b"
             kill_wait_secs: 15.0,
             sandbox: true,
             grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1169,6 +1327,7 @@ session_id = "id-b"
             backoff_window_secs: 600.0,
             resume_fail_quarantine_after: 5,
             resume_fail_uptime_secs: 5.0,
+            repository: None,
         }
     }
 
@@ -1180,7 +1339,7 @@ session_id = "id-b"
 
     #[test]
     fn test_validation_rejects_session_name_looking_like_job_id() {
-        // 8 lowercase hex characters looks like a job id
+        // 8 or 12 lowercase hex characters look like a run id
         assert!(validate_session_name("0c99f41a").is_err());
         assert!(validate_session_name("12345678").is_err());
         assert!(validate_session_name("abcdef01").is_err());
@@ -1194,7 +1353,7 @@ session_id = "id-b"
 
         let s = make_session("0c99f41a");
         let err = s.validate_durations().unwrap_err();
-        assert!(err.contains("looks like a job id"), "err: {err}");
+        assert!(err.contains("looks like a run id"), "err: {err}");
     }
 
     #[test]
@@ -1365,7 +1524,6 @@ mod sandbox_flag_tests {
             "workdir": "/w",
             "session_id": "s",
             "grants": {
-                "serviceaccount": true,
                 "ro_paths": ["/opt/tools", "/opt/ssh-home-cloud"],
                 "rw_paths": ["/workspace", "/home/agent"],
                 "env": ["GH_TOKEN", "EXAMPLE_*", "PATH"]
@@ -1374,7 +1532,6 @@ mod sandbox_flag_tests {
         let s: SessionConfig = serde_json::from_str(valid_json).expect("valid grants must parse");
         assert!(s.validate_durations().is_ok());
         let g = s.grants.unwrap();
-        assert!(g.serviceaccount);
         assert_eq!(g.ro_paths.len(), 2);
         assert_eq!(g.rw_paths.len(), 2);
         assert_eq!(g.env.len(), 3);
@@ -1390,6 +1547,17 @@ mod sandbox_flag_tests {
             }
         }"#;
         assert!(serde_json::from_str::<SessionConfig>(unknown_key).is_err());
+
+        // Removed `serviceaccount` key is rejected (deny_unknown_fields)
+        let removed_sa = r#"{
+            "name": "sess",
+            "workdir": "/w",
+            "session_id": "s",
+            "grants": {
+                "serviceaccount": true
+            }
+        }"#;
+        assert!(serde_json::from_str::<SessionConfig>(removed_sa).is_err());
 
         // Invalid grants are DROPPED with a warning; the session config stays valid
         // (the session still starts) and the valid entries are kept.

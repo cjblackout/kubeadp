@@ -6,7 +6,7 @@
 controller:
   # Set to false for a server-only release (an extra dashboard next to the controller of another release).
   enabled: true
-  # Container image for kubeadp (unified image with controller, git-init)
+  # Container image for kubeadp (unified image with controller and server)
   image:
     repository: ghcr.io/cjblackout/kubeadp
     pullPolicy: IfNotPresent
@@ -15,6 +15,17 @@ controller:
 
   # Number of controller replicas (only 1 active with leader election)
   replicas: 1
+
+  # Leader election times. The controller stops when it cannot renew its lease for
+  # renewDeadline, so an outage of the Kubernetes API shorter than that is survived.
+  # retryPeriod < renewDeadline < leaseDuration.
+  leaderElection:
+    leaseDuration: 60s
+    renewDeadline: 45s
+    retryPeriod: 5s
+
+  # How often the provider quota is read again for held Jobs, per provider account.
+  quotaHeldRefreshInterval: 10m
 
   # Resource limits and requests
   resources:
@@ -30,7 +41,7 @@ controller:
     # Annotations to add to the service account
     annotations: {}
     # The name of the service account to use.
-    # If not set and create is true, a name is generated using the fullname template
+    # If not set, a name is generated using the fullname template
     name: ""
 
   # Security context for controller pods
@@ -56,24 +67,56 @@ controller:
   # Affinity for controller pods
   affinity: {}
 
+  # Access grant policy: what the operator may grant to Agent, AgentSession and
+  # Job ServiceAccounts through spec.access.
+  access:
+    # When true the operator may bind any Role/ClusterRole and own any access
+    # rule. This makes the operator as powerful as a cluster administrator.
+    # When false only the roles named in grantableRoles may be bound and no own
+    # rules may be declared.
+    grantAny: false
+    # Allow-list of roles the operator may bind when grantAny is false.
+    # Plain names match ClusterRoles only; "namespace/name" entries match
+    # Roles in that namespace only.
+    grantableRoles: []
+    # Further audiences of the Kubernetes API server the operator may request
+    # access tokens for. Needed when the cluster uses its own service account
+    # issuer (kubectl get --raw /.well-known/openid-configuration).
+    apiAudiences: []
+
+# Provider-quota admission webhook (Job CREATE).
+# Re-reads the agent's provider quota at submission so the admission decision
+# reflects the current quota: Warn returns an admission warning (the Job is
+# created and held), Strict refuses the Job. An agent that does not answer
+# means the quota is unreadable: Strict refuses, Warn holds the Job at the
+# start gate. The serving certificate and CA are managed by the cert-controller
+# rotator (nothing is hand-written); the Secret is pre-created empty so the pod
+# can mount it before the first rotation. Only a controller that is down lets
+# the creation pass (failurePolicy is Ignore).
+webhook:
+  enabled: true
+  # Port the webhook server listens on inside the controller pod.
+  port: 9443
+  # API-server timeout for the webhook call. The controller bounds its own
+  # agent call well below this so it can fall back to the stored snapshot.
+  timeoutSeconds: 10
+  # Directory (volume-mounted from the webhook Secret) holding the serving
+  # certificate.
+  certDir: /tmp/k8s-webhook-server/serving-certs
+
 # Agent configuration
-# NOTE: Agent ServiceAccount is NOT created by this chart.
-# Users must create their own ServiceAccount and RBAC in each namespace where jobs run,
-# and reference it in Agent.spec.serviceAccountName (required field).
-# Default kubeadp-agent server image and executor image for every Agent.
-# Explicit Agent.spec.kubeadpImage / Agent.spec.executorImage still override
-# these cluster defaults (API compatibility). Releases pin agent.image by
-# digest; set digest to "" to select by tag instead (digest wins when both are set).
+# The operator creates a ServiceAccount for every Agent, session and job; give
+# them extra rights with spec.access (see controller.access above).
+# Default kubeadp-agent image for every Agent.
+# Explicit Agent.spec.kubeadpImage still overrides this cluster default.
+# Releases pin agent.image by digest; set digest to "" to select by tag instead
+# (digest wins when both are set).
 agent:
   image:
     repository: ghcr.io/cjblackout/kubeadp-agent
     digest: sha256:c90d228e44287c5bd9cc4775acb7b95d036597eefaeef5cfd8700be7cc6d3fcb
     tag: ""
     pullPolicy: IfNotPresent
-  executorImage:
-    repository: ghcr.io/cjblackout/kubeadp-devbox
-    digest: ""
-    tag: latest
 
 # Namespace configuration
 namespaceOverride: ""
@@ -119,6 +162,26 @@ server:
     annotations: {}
     # Optional name of the Service (default <release>-server).
     name: ""
+
+  # Optional TLS for the server itself. When enabled the server listens HTTPS on
+  # the same port and every in-cluster caller (controller, agents) is switched to
+  # the https scheme automatically.
+  tls:
+    # Name of a Secret of type kubernetes.io/tls holding tls.crt and tls.key for
+    # the server. The certificate must cover the Service DNS name, both
+    # "<release>-server.<namespace>.svc" and its fully-qualified variant
+    # "<release>-server.<namespace>.svc.cluster.local" (for example managed with
+    # cert-manager). This chart does not create a certificate. Empty disables TLS.
+    secretName: ""
+    # Optional Secret holding only the CA certificate that signed the server cert
+    # (key caKey), mounted into agent pods so they trust it. When empty, the CA is
+    # read from the tls Secret's own caKey (if present), otherwise system roots apply.
+    # A change to the CA cert rolls the agent pods so they pick it up (the controller
+    # annotates the pod template with a checksum of the CA).
+    caSecretName: ""
+    # Key of the CA certificate inside the CA Secret (or the tls Secret when
+    # caSecretName is empty).
+    caKey: "ca.crt"
 
   # Authentication configuration
   # Enable when exposing the server externally (via Ingress or HTTPRoute) for agent proxy access.
@@ -260,7 +323,7 @@ server:
     # Annotations to add to the service account
     annotations: {}
     # The name of the service account to use.
-    # If not set and create is true, a name is generated using the fullname template
+    # If not set, a name is generated using the fullname template
     name: ""
 
   # Security context for server pods
@@ -300,6 +363,78 @@ server:
     #       name: developer@example.com
     subjects: []
 
+# External task-tracker bridge (e.g. Vikunja)
+# Runs as a single replica with strategy Recreate using the controller image.
+tracker:
+  # Enable the tracker-bridge Deployment, Service, ConfigMap, ServiceAccount and namespaced Roles
+  enabled: false
+
+  # HTTP listen port for incoming webhooks
+  containerPort: 8090
+
+  # Timeout for tracker API calls and webhook processing
+  httpTimeout: 15s
+
+  # Secret containing the webhook signing secret and per-agent API tokens
+  secretName: ""
+  # Key in secretName holding the webhook signing secret
+  webhookSecretKey: webhook-secret
+
+  # Service configuration
+  service:
+    type: ClusterIP
+    port: 8090
+    annotations: {}
+
+  # Bridge YAML configuration rendered into a ConfigMap
+  config:
+    tracker:
+      type: vikunja
+      url: ""
+    allowedAuthors: []
+    agents: []
+      # - user: bot-worker
+      #   namespace: default
+      #   agent: worker
+      #   project: platform
+      #   model: opencode/big-pickle
+      #   tokenKey: bot-worker-token
+    labels:
+      inProgress: in-progress
+      review: review
+      failed: failed
+
+  # Resource limits and requests
+  resources:
+    limits:
+      cpu: 200m
+      memory: 128Mi
+    requests:
+      cpu: 50m
+      memory: 64Mi
+
+  # Service account for the tracker bridge
+  serviceAccount:
+    annotations: {}
+    name: ""
+
+  # Security context (same defaults as the server deployment)
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+      - ALL
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
 # KubeadpConfig - system-level configuration
 # This creates a default KubeadpConfig in the release namespace
 kubeadpConfig:
@@ -309,7 +444,7 @@ kubeadpConfig:
   # This is used for constructing in-cluster service URLs.
   # If not specified, "cluster.local" is used as the default.
   clusterDomain: ""
-  # System image configuration for internal components (git-init, context-init)
+  # System image configuration for internal components (context-init, url-fetch, plugin-init)
   systemImage:
     # Image to use (empty = use controller image)
     image: ""
@@ -356,6 +491,18 @@ kubeadpConfig:
       # maxRetries: 2   # stalled attempts before abort (0 = abort on first stall)
       # backoff: 1m     # initial delay before acting; doubles per attempt
       # backoffMax: 10m # cap on the doubled backoff
+  # Values of every Agent that neither the Agent nor its template sets
+  # (workspaceDir, podSpec, caBundle, imagePullSecrets).
+  agentDefaults: {}
+  # Values of every Job that neither the Job nor its Agent sets.
+  jobDefaults: {}
+  # Proxy of every pod (httpProxy, httpsProxy, noProxy).
+  proxy: {}
+  # Removal of finished Jobs (ttlSecondsAfterFinished, maxRetainedJobs).
+  cleanup: {}
+  # Messages between agents, sessions and jobs. audit.enabled records who sent
+  # or read what, and the decision, without message content.
+  a2a: {}
 
 rbac:
   examples:

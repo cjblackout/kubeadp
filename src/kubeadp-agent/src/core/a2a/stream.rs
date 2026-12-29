@@ -38,8 +38,8 @@ use std::time::Duration;
 
 use super::audit::{AuditRow, AuditStore, AuditStreamCursor};
 use super::client::{
-    A2A_CONNECT_TIMEOUT, A2A_OPERATOR_URL_ENV, A2A_REQUEST_TIMEOUT, A2A_SA_TOKEN_FILE_ENV,
-    SA_TOKEN_PATH,
+    server_ca_certs, server_ca_path, A2A_CONNECT_TIMEOUT, A2A_OPERATOR_URL_ENV,
+    A2A_REQUEST_TIMEOUT, A2A_SA_TOKEN_FILE_ENV, SA_TOKEN_PATH,
 };
 
 /// How often the streamer wakes to push a batch (SPEC §7.15: streaming is
@@ -187,13 +187,29 @@ pub fn start_audit_stream_task(state_root: PathBuf) {
     let spawned = std::thread::Builder::new()
         .name("a2a-audit-stream".to_string())
         .spawn(move || loop {
-            if let Err(err) = stream_once(&state_root) {
-                eprintln!("a2a audit stream: {err}");
+            match stream_once(&state_root) {
+                Ok(_) => crate::logging::succeeded("a2a:audit-stream"),
+                Err(err) => crate::logging::fail_event(
+                    tracing::Level::ERROR,
+                    "a2a:audit-stream",
+                    &crate::logging::FailureContext {
+                        component: "a2a",
+                        msg: "a2a audit stream error",
+                        ..Default::default()
+                    },
+                    "retry",
+                    &err.to_string(),
+                ),
             }
             std::thread::sleep(Duration::from_secs(AUDIT_STREAM_INTERVAL_SECS));
         });
     if let Err(err) = spawned {
-        eprintln!("a2a audit stream: failed to spawn the streamer thread: {err}");
+        tracing::error!(
+            component = "a2a",
+            error = %err,
+            action = "degraded",
+            "failed to spawn a2a audit streamer thread"
+        );
     }
 }
 
@@ -264,7 +280,30 @@ fn http_client() -> Option<&'static reqwest::blocking::Client> {
     static CLIENT: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::blocking::Client::builder()
+            let mut builder = reqwest::blocking::Client::builder();
+            if let Some(path) = server_ca_path() {
+                match server_ca_certs(&path) {
+                    Ok(certs) => {
+                        for cert in certs {
+                            builder = builder.add_root_certificate(cert);
+                        }
+                    }
+                    Err(e) => {
+                        // Do not build a client that cannot talk to a TLS operator:
+                        // reading/configuring the CA failed, so it would only fail
+                        // the handshake. Log the reason once (the client is built
+                        // once per process).
+                        tracing::warn!(
+                            component = "a2a",
+                            error = %e,
+                            action = "degraded",
+                            "operator server CA unusable; audit stream disabled"
+                        );
+                        return None;
+                    }
+                }
+            }
+            builder
                 .connect_timeout(A2A_CONNECT_TIMEOUT)
                 .timeout(A2A_REQUEST_TIMEOUT)
                 .build()

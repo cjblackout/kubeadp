@@ -1,7 +1,5 @@
 // Copyright Contributors to the kubeadp project
 
-//go:build !integration
-
 package controller
 
 import (
@@ -12,14 +10,19 @@ import (
 	"testing"
 )
 
-// The script is executed for real: a string comparison does not show that the
-// default project actually exists afterwards.
+// The script is executed for real: a string comparison does not show what the
+// workspace looks like afterwards.
 func TestWorkspaceInitScriptRuns(t *testing.T) {
-	run := func(t *testing.T, ws string) {
+	run := func(t *testing.T, ws string, projects []string, emptyProjects ...string) {
 		t.Helper()
-		out, err := exec.Command("sh", "-c", workspaceInitScript(ws, "true")).CombinedOutput()
+		out, err := exec.Command("sh", "-c", workspaceInitScript(ws, "touch "+filepath.Join(ws, "started"), projects, emptyProjects, filepath.Join(ws, "home"))).CombinedOutput()
 		if err != nil || strings.Contains(string(out), "fatal:") {
 			t.Fatalf("init script failed: %v: %s", err, out)
+		}
+		for _, p := range []string{"started", "home"} {
+			if _, err := os.Stat(filepath.Join(ws, p)); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	head := func(t *testing.T, dir string) string {
@@ -30,48 +33,91 @@ func TestWorkspaceInitScriptRuns(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-
-	t.Run("fresh workspace", func(t *testing.T) {
-		ws := t.TempDir()
-		run(t, ws)
-		first := head(t, filepath.Join(ws, "projects", DefaultJobProject))
-		if got := head(t, filepath.Join(ws, DefaultJobProject)); got != first {
-			t.Fatalf("legacy path resolves to %s, want %s", got, first)
-		}
-		run(t, ws)
-		if got := head(t, filepath.Join(ws, DefaultJobProject)); got != first {
-			t.Fatalf("a second start changed the repository: %s, want %s", got, first)
-		}
-	})
-
-	t.Run("dangling link of an earlier start", func(t *testing.T) {
-		ws := t.TempDir()
-		target := filepath.Join(ws, "projects", DefaultJobProject)
-		if err := os.Symlink(target, filepath.Join(ws, DefaultJobProject)); err != nil {
-			t.Fatal(err)
-		}
-		run(t, ws)
-		head(t, filepath.Join(ws, DefaultJobProject))
-	})
-
-	t.Run("flat workspace is moved", func(t *testing.T) {
-		ws := t.TempDir()
-		legacy := filepath.Join(ws, DefaultJobProject)
+	commit := func(t *testing.T, dir string) string {
+		t.Helper()
 		for _, args := range [][]string{
-			{"init", "-q", "-b", "main", legacy},
-			{"-C", legacy, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "old"},
+			{"init", "-q", "-b", "main", dir},
+			{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "old"},
 		} {
 			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 				t.Fatalf("git %v: %v: %s", args, err, out)
 			}
 		}
-		old := head(t, legacy)
-		run(t, ws)
-		if got := head(t, filepath.Join(ws, "projects", DefaultJobProject)); got != old {
-			t.Fatalf("existing history lost: %s, want %s", got, old)
+		return head(t, dir)
+	}
+
+	t.Run("every project has its folders", func(t *testing.T) {
+		ws := t.TempDir()
+		run(t, ws, []string{"shop", "notes"}, "notes")
+		for _, project := range []string{"shop", "notes"} {
+			for _, dir := range []string{"contexts", "sessions", "jobs"} {
+				if fi, err := os.Stat(filepath.Join(ws, project, dir)); err != nil || !fi.IsDir() {
+					t.Fatalf("%s/%s: %v", project, dir, err)
+				}
+			}
 		}
-		if got := head(t, legacy); got != old {
-			t.Fatalf("legacy path resolves to %s, want %s", got, old)
+		if entries, _ := os.ReadDir(filepath.Join(ws, "shop", "contexts")); len(entries) != 0 {
+			t.Fatalf("a project with repositories gets no empty one: %v", entries)
+		}
+		first := head(t, filepath.Join(ws, "notes", "contexts", "notes"))
+		run(t, ws, []string{"shop", "notes"}, "notes")
+		if got := head(t, filepath.Join(ws, "notes", "contexts", "notes")); got != first {
+			t.Fatalf("a second start changed the repository: %s, want %s", got, first)
 		}
 	})
+
+	t.Run("workspace of an earlier release", func(t *testing.T) {
+		ws := t.TempDir()
+		old := commit(t, filepath.Join(ws, "projects", "notes"))
+		checkout := commit(t, filepath.Join(ws, ".roots", "shop"))
+		for link, target := range map[string]string{
+			"projects/shop": filepath.Join(ws, ".roots", "shop"),
+			"shop":          filepath.Join(ws, "projects", "shop"),
+		} {
+			if err := os.Symlink(target, filepath.Join(ws, link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			run(t, ws, []string{"shop", "notes"}, "notes")
+			if fi, err := os.Lstat(filepath.Join(ws, "shop")); err != nil || !fi.IsDir() {
+				t.Fatalf("the link must have become the folder of the project: %v", err)
+			}
+			if got := head(t, filepath.Join(ws, ".roots", "shop")); got != checkout {
+				t.Fatalf("the checkout behind the link changed: %s", got)
+			}
+			for _, p := range []string{"notes/contexts/notes", "projects/notes"} {
+				if got := head(t, filepath.Join(ws, p)); got != old {
+					t.Fatalf("%s: history lost: %s, want %s", p, got, old)
+				}
+			}
+		}
+	})
+}
+
+func TestLegacyRepositoryLinks(t *testing.T) {
+	ws := t.TempDir()
+	mount := func(p string) gitMount { return gitMount{contextName: p, mountPath: filepath.Join(ws, p)} }
+	gms := []gitMount{
+		mount("shop/contexts/web"), mount("shop/contexts/lib"), mount("data/contexts/lib"),
+		mount("data/contexts/own"), mount("elsewhere"),
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "projects", "own"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := strings.Join(legacyRepositoryLinks(ws, gms), "; ")
+	for range 2 {
+		if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	if got, err := os.Readlink(filepath.Join(ws, "projects", "web")); err != nil || got != filepath.Join(ws, "shop/contexts/web") {
+		t.Fatalf("projects/web -> %q, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(ws, "projects", "lib")); !os.IsNotExist(err) {
+		t.Fatalf("an ambiguous name must have no link: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(ws, "projects", "own")); err != nil || len(entries) != 0 {
+		t.Fatalf("an existing folder must stay as it is: %v, %v", entries, err)
+	}
 }

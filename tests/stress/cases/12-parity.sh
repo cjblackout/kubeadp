@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Area L: Engine parity matrix (KA-84/KA-86: opencode, claude, antigravity against routes.json)
+# Area L: Engine parity matrix (opencode, claude, antigravity against routes.json)
 
-# KA-84/KA-86: Every worker endpoint for opencode returns success or 501 {"code":"unsupported"}, never shelling out to antigravity
+# Every worker endpoint for opencode returns success or 501 {"code":"unsupported"}, never shelling out to antigravity
 case_parity_01_opencode_endpoints() {
   local routes_file="${REPO_ROOT}/src/kubeadp-agent/docs/routes.json"
   if [[ ! -f "$routes_file" ]]; then
-    return 0
+    CASE_FAIL_REASON="SKIPPED-BECAUSE(routes.json not present)"
+    return 42
   fi
-  local endpoints=("models" "remote-control/status")
+  local endpoints=("models")
   local ep
   for ep in "${endpoints[@]}"; do
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/${ep}"

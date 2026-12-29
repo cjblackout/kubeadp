@@ -70,6 +70,33 @@ func TestLookupAuthzRule_A2ADirectory(t *testing.T) {
 	}
 }
 
+// Point 3: the cluster-role routes gate on the "clusterroles" resource (what
+// the chart grants), not on "roles".
+func TestLookupAuthzRule_ClusterRolesUseClusterRolesResource(t *testing.T) {
+	cases := []struct {
+		method, pattern, sub string
+	}{
+		{http.MethodGet, "/api/v1/clusterroles", ""},
+		{http.MethodPost, "/api/v1/clusterroles", ""},
+		{http.MethodGet, "/api/v1/clusterroles/{name}", ""},
+		{http.MethodPut, "/api/v1/clusterroles/{name}", ""},
+		{http.MethodDelete, "/api/v1/clusterroles/{name}", ""},
+		{http.MethodPost, "/api/v1/clusterroles/{name}/available", "available"},
+	}
+	for _, c := range cases {
+		rule, ok := LookupAuthzRule(c.method, c.pattern)
+		if !ok {
+			t.Fatalf("expected RouteAuthzTable entry for %s %s", c.method, c.pattern)
+		}
+		if rule.Resource != "clusterroles" {
+			t.Fatalf("%s %s: got Resource=%q, want %q", c.method, c.pattern, rule.Resource, "clusterroles")
+		}
+		if rule.Subresource != c.sub {
+			t.Fatalf("%s %s: got Subresource=%q, want %q", c.method, c.pattern, rule.Subresource, c.sub)
+		}
+	}
+}
+
 func TestRequireSubjectAccess_AnonymousAllowed(t *testing.T) {
 	clientset := fake.NewSimpleClientset()
 	clientset.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
@@ -155,9 +182,11 @@ func TestHandlerAuthz_DeniedReturns403(t *testing.T) {
 		{http.MethodGet, "/api/v1/namespaces/default/agents/my-agent/worker/jobs", "agents/worker/jobs"},
 		{http.MethodPost, "/api/v1/namespaces/default/agents/my-agent/worker/gc", "agents/worker/maintenance"},
 		{http.MethodGet, "/api/v1/namespaces/default/agents/my-agent/terminal", "agents/terminal"},
-		{http.MethodPost, "/api/v1/namespaces/default/agents/my-agent/share", "agents/share"},
+		{http.MethodPost, "/api/v1/namespaces/default/agentsessions/my-sess/share", "agentsessions/share"},
 		{http.MethodPost, "/api/v1/namespaces/default/agentsessions/my-sess/message", "agentsessions/input"},
 		{http.MethodGet, "/api/v1/namespaces/default/agentsessions/my-sess/log", "agentsessions/logs"},
+		{http.MethodGet, "/api/v1/system/logs", "kubeadpconfigs/logs"},
+		{http.MethodGet, "/api/v1/system/logs/my-release-server-0", "kubeadpconfigs/logs"},
 	}
 
 	for _, tc := range paths {

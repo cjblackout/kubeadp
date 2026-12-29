@@ -6,7 +6,7 @@ charts/kubeadp/crds (types, required, unknown fields, enums, patterns,
 min/max) plus the x-kubernetes-validations (CEL) rules that the suite
 exercises, enforced here explicitly:
 
-  Job:    exactly one of spec.agentRef/spec.templateRef; attach requires
+  Job:    spec.agentRef; attach requires
           agentRef; contexts per-type required fields; fromPatch exactly one
           of configMapKeyRef / non-empty text.
   Agent:  credentials exactly one of configMapRef/secretRef; env items only
@@ -31,7 +31,6 @@ _KIND_FILES = {
     "CronJob": "kubeadp.io_cronjobs.yaml",
     "KubeadpConfig": "kubeadp.io_kubeadpconfigs.yaml",
     "Project": "kubeadp.io_projects.yaml",
-    "Registry": "kubeadp.io_registries.yaml",
 }
 _GROUP = "kubeadp.io"
 
@@ -422,13 +421,8 @@ def _contexts_rules(spec, errors):
 
 def _job_rules(spec, errors):
     has_agent = "agentRef" in spec
-    has_tmpl = "templateRef" in spec
-    if not has_agent and not has_tmpl:
-        errors.append("spec: either agentRef or templateRef must be specified")
-    if has_agent and has_tmpl:
-        errors.append("spec: only one of agentRef or templateRef can be specified")
-    if "attach" in spec and not has_agent:
-        errors.append("spec: attach requires agentRef")
+    if not has_agent:
+        errors.append("spec: agentRef is required: a job runs on an Agent")
     _contexts_rules(spec, errors)
     fp = spec.get("fromPatch")
     if isinstance(fp, dict):

@@ -10,6 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -29,10 +30,15 @@ func NewInfoHandler(c client.Client, authMode string) *InfoHandler {
 
 // GetInfo returns server information
 func (h *InfoHandler) GetInfo(w http.ResponseWriter, r *http.Request) {
+	var user string
+	if u := authmiddleware.GetUserInfo(r.Context()); u != nil {
+		user = u.Username
+	}
 	writeJSON(w, http.StatusOK, types.ServerInfo{
 		Version: Version,
 		Auth: types.ServerAuthInfo{
 			Mode: h.authMode,
+			User: user,
 		},
 	})
 }

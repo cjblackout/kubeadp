@@ -4,15 +4,12 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"sort"
 
 	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
@@ -177,11 +174,12 @@ func (h *AgentTemplateHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	var tmpl kubeadpv1alpha1.AgentTemplate
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &tmpl); err != nil {
-		writeError(w, http.StatusNotFound, "AgentTemplate not found", err.Error())
+		writeK8sError(w, "Failed to get AgentTemplate", err)
 		return
 	}
 
 	resp := templateToResponse(&tmpl)
+	resp.Spec = &tmpl.Spec
 
 	// Count referencing agents
 	var agentList kubeadpv1alpha1.AgentList
@@ -201,41 +199,15 @@ func (h *AgentTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	var req types.CreateAgentTemplateRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
-		return
-	}
-
-	if req.Name == "" {
-		writeError(w, http.StatusBadRequest, "Name is required", "")
-		return
-	}
-
 	tmpl := &kubeadpv1alpha1.AgentTemplate{}
-	tmpl.Name = req.Name
+	if !decodeManifest(w, r, tmpl) {
+		return
+	}
+	if tmpl.Name == "" {
+		writeError(w, http.StatusBadRequest, "metadata.name is required", "")
+		return
+	}
 	tmpl.Namespace = namespace
-	tmpl.Spec.WorkspaceDir = req.WorkspaceDir
-	tmpl.Spec.ServiceAccountName = req.ServiceAccountName
-	tmpl.Spec.AgentImage = req.AgentImage
-	tmpl.Spec.KubeadpImage = req.KubeadpImage
-	tmpl.Spec.ExecutorImage = req.ExecutorImage
-	if len(req.Skills) > 0 {
-		tmpl.Spec.Skills = req.Skills
-	}
-	if len(req.Plugins) > 0 {
-		tmpl.Spec.Plugins = req.Plugins
-	}
-	if req.Engine != nil {
-		tmpl.Spec.Engine = req.Engine
-	}
-	if req.Role != nil {
-		tmpl.Spec.Role = *req.Role
-	}
-	if req.Worker != nil {
-		tmpl.Spec.Worker = req.Worker
-	}
 
 	if err := k8sClient.Create(ctx, tmpl); err != nil {
 		if apierrors.IsAlreadyExists(err) {
@@ -274,23 +246,26 @@ func (h *AgentTemplateHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Update replaces the AgentTemplate spec from a YAML body.
+// Patch changes the fields of the Agent Template spec that the request names.
+func (h *AgentTemplateHandler) Patch(w http.ResponseWriter, r *http.Request) {
+	tmpl, ok := patchSpec[kubeadpv1alpha1.AgentTemplate](w, r, h.getClient(r.Context()), "agent template")
+	if !ok {
+		return
+	}
+	resp := templateToResponse(tmpl)
+	resp.Spec = &tmpl.Spec
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// Update replaces the Agent Template spec from a manifest.
 func (h *AgentTemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "Failed to read request body", err.Error())
-		return
-	}
-
 	var submitted kubeadpv1alpha1.AgentTemplate
-	if err := yaml.Unmarshal(body, &submitted); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
+	if !decodeManifest(w, r, &submitted) {
 		return
 	}
 
@@ -304,8 +279,7 @@ func (h *AgentTemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	existing.Spec = submitted.Spec
-	if err := k8sClient.Update(ctx, &existing); err != nil {
+	if err := updateSpec(ctx, k8sClient, &existing, func() { existing.Spec = submitted.Spec }); err != nil {
 		writeK8sError(w, "Failed to update agent template", err)
 		return
 	}
@@ -316,29 +290,40 @@ func (h *AgentTemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
 // templateToResponse converts an AgentTemplate CRD to an API response
 func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplateResponse {
 	return types.AgentTemplateResponse{
-		Name:               tmpl.Name,
-		Namespace:          tmpl.Namespace,
-		AgentImage:         tmpl.Spec.AgentImage,
-		KubeadpImage:       tmpl.Spec.KubeadpImage,
-		ExecutorImage:      tmpl.Spec.ExecutorImage,
-		WorkspaceDir:       tmpl.Spec.WorkspaceDir,
-		ServiceAccountName: tmpl.Spec.ServiceAccountName,
-		ContextsCount:      len(tmpl.Spec.Contexts),
-		CredentialsCount:   len(tmpl.Spec.Credentials),
-		SkillsCount:        len(tmpl.Spec.Skills),
-		PluginsCount:       len(tmpl.Spec.Plugins),
-		Plugins:            pluginsToInfo(tmpl.Spec.Plugins),
-		Config:             rawExtensionToMap(tmpl.Spec.Config),
-		CreatedAt:          tmpl.CreationTimestamp.Time,
-		Labels:             tmpl.Labels,
-		Conditions:         conditionsToResponse(tmpl.Status.Conditions),
-		Credentials:        credentialsToInfo(tmpl.Spec.Credentials),
-		Contexts:           contextsToItems(tmpl.Spec.Contexts),
-		Skills:             skillsToInfo(tmpl.Spec.Skills),
-		Engine:             tmpl.Spec.Engine,
-		Role:               roleOrNil(tmpl.Spec.Role),
-		Worker:             tmpl.Spec.Worker,
+		Name:             tmpl.Name,
+		Namespace:        tmpl.Namespace,
+		KubeadpImage:     tmpl.Spec.KubeadpImage,
+		WorkspaceDir:     tmpl.Spec.WorkspaceDir,
+		CredentialsCount: len(tmpl.Spec.Credentials),
+		PluginsCount:     len(tmpl.Spec.Plugins),
+		Plugins:          pluginsToInfo(tmpl.Spec.Plugins),
+		Config:           rawExtensionToMap(tmpl.Spec.Config),
+		CreatedAt:        tmpl.CreationTimestamp.Time,
+		Labels:           tmpl.Labels,
+		Conditions:       conditionsToResponse(tmpl.Status.Conditions),
+		Credentials:      credentialsToInfo(tmpl.Spec.Credentials),
+		Engine:           tmpl.Spec.Engine,
+		Hosts:            tmpl.Spec.Hosts,
+		Worker:           tmpl.Spec.Worker,
+		Generation:       tmpl.Generation,
+		TeamRef:          tmpl.Spec.TeamRef,
+		ProjectRef:       tmpl.Spec.ProjectRef,
+		PodSpec:          tmpl.Spec.PodSpec,
+		UpdatePolicy:     updatePolicyToInfo(tmpl.Spec.UpdatePolicy),
 	}
+}
+
+// updatePolicyToInfo converts an UpdatePolicy spec into its API representation
+// (nil when the policy is not configured).
+func updatePolicyToInfo(policy *kubeadpv1alpha1.UpdatePolicy) *types.UpdatePolicyInfo {
+	if policy == nil {
+		return nil
+	}
+	info := &types.UpdatePolicyInfo{}
+	if policy.MaxWait != nil {
+		info.MaxWait = policy.MaxWait.Duration.String()
+	}
+	return info
 }
 
 // countReferencingAgents counts agents referencing each template using a single

@@ -3,12 +3,12 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -106,8 +106,7 @@ func TestAgentTemplateHandler_Get(t *testing.T) {
 				&kubeadpv1alpha1.AgentTemplate{
 					ObjectMeta: metav1.ObjectMeta{Name: "my-tmpl", Namespace: "default"},
 					Spec: kubeadpv1alpha1.AgentTemplateSpec{
-						WorkspaceDir:       "/workspace",
-						ServiceAccountName: "sa",
+						WorkspaceDir: "/workspace",
 					},
 				},
 			},
@@ -168,23 +167,22 @@ func TestAgentTemplateHandler_Get(t *testing.T) {
 func TestAgentTemplateHandler_Create(t *testing.T) {
 	tests := []struct {
 		name       string
-		body       interface{}
+		body       string
 		wantStatus int
 	}{
 		{
-			name: "creates template",
-			body: types.CreateAgentTemplateRequest{
-				Name:               "new-tmpl",
-				WorkspaceDir:       "/workspace",
-				ServiceAccountName: "sa",
-			},
+			name:       "creates template",
+			body:       `{"metadata":{"name":"new-tmpl"},"spec":{"workspaceDir":"/workspace","teamRef":{"name":"default"},"maxConcurrentJobs":2}}`,
 			wantStatus: http.StatusCreated,
 		},
 		{
-			name: "validates name required",
-			body: types.CreateAgentTemplateRequest{
-				WorkspaceDir: "/workspace",
-			},
+			name:       "requires a name",
+			body:       `{"spec":{"workspaceDir":"/workspace"}}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "refuses an unknown field instead of dropping it",
+			body:       `{"metadata":{"name":"x"},"spec":{"port":4096}}`,
 			wantStatus: http.StatusBadRequest,
 		},
 	}
@@ -197,9 +195,8 @@ func TestAgentTemplateHandler_Create(t *testing.T) {
 				Build()
 			handler := NewAgentTemplateHandler(k8sClient)
 
-			bodyBytes, _ := json.Marshal(tt.body)
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bodyBytes))
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body))
 			r.URL = &url.URL{Path: "/"}
 
 			rctx := chi.NewRouteContext()

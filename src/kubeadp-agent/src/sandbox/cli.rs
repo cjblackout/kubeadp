@@ -90,9 +90,13 @@ pub fn run_relay_connect(args: &[String]) {
 /// Dispatches `sandbox-exec` subcommand.
 ///
 /// Syntax:
-/// kubeadp-agent sandbox-exec --policy <file|-> -- <cmd> [args...]
+/// kubeadp-agent sandbox-exec --policy <file|-> [--helper] -- <cmd> [args...]
+///
+/// `--helper` marks a command that is not the run itself (git in a worktree, an
+/// engine program the agent asks something): see [`helper_policy`].
 pub fn run_sandbox_exec(args: &[String]) {
     let mut policy_path: Option<String> = None;
+    let mut helper = false;
     let mut cmd_and_args: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -108,6 +112,9 @@ pub fn run_sandbox_exec(args: &[String]) {
             }
             policy_path = Some(args[i + 1].clone());
             i += 2;
+        } else if arg == HELPER_FLAG {
+            helper = true;
+            i += 1;
         } else if let Some(val) = arg.strip_prefix("--policy=") {
             policy_path = Some(val.to_string());
             i += 1;
@@ -142,7 +149,16 @@ pub fn run_sandbox_exec(args: &[String]) {
             exit(125);
         }
     };
+    if helper {
+        super::QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let policy = finish_policy(policy);
+    let policy = if helper {
+        remove_dirs_of_dead_helpers(std::path::Path::new("/tmp"));
+        helper_policy(policy, std::process::id())
+    } else {
+        policy
+    };
 
     // Runtime is ALWAYS auto-detected inside the pod (Contract v1.3)
     let effective_runtime = detect_runtime();
@@ -193,6 +209,46 @@ pub fn run_sandbox_exec(args: &[String]) {
     }
 }
 
+/// The option of `sandbox-exec` for a command that is not the run itself.
+pub const HELPER_FLAG: &str = "--helper";
+
+/// Separates the id of the run from the process id of a helper.
+const HELPER_MARK: &str = "-helper-";
+
+/// Gives a helper directories of its own in `/tmp`. The private temporary
+/// directory and the relay directory are named after `agent_id` and are removed
+/// by the launcher that ends; a helper with the policy of a live run would
+/// remove those of the run.
+fn helper_policy(mut policy: SandboxPolicy, pid: u32) -> SandboxPolicy {
+    let owner = policy.agent_id.as_deref().unwrap_or("agent");
+    policy.agent_id = Some(format!("{owner}{HELPER_MARK}{pid}"));
+    policy
+}
+
+/// Removes what helpers left in `tmp` that were killed before their cleanup.
+fn remove_dirs_of_dead_helpers(tmp: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(tmp) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.starts_with("agent-sandbox-") && !name.starts_with("kubeadp-relay-") {
+            continue;
+        }
+        let Some((_, pid)) = name.rsplit_once(HELPER_MARK) else {
+            continue;
+        };
+        let dead = pid
+            .parse::<u32>()
+            .is_ok_and(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists());
+        if dead {
+            // Another launcher may do the same at this moment.
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// Returns a refusal reason when a runtime has no isolating backend, so
 /// `sandbox-exec` fails closed instead of running the target unsandboxed.
 /// `gvisor`/`kata`/`runc` have a backend (None); `native` and `auto` do not
@@ -208,16 +264,15 @@ fn refusal_for_runtime(runtime: SandboxRuntime) -> Option<&'static str> {
 
 /// Finalizes a hand-run `sandbox-exec` policy the same way the in-process
 /// launchers (the job runner and the orchestrator session supervisor) do: it
-/// hides the operator token file and the jobset root key file so a hand-run
-/// sandbox cannot read either credential. Both builder methods are no-ops when
-/// the corresponding env path (`KUBEADP_API_TOKEN_FILE` /
-/// `KUBEADP_JOBSET_ROOT_KEY_FILE`) is not configured, so nothing else changes.
-/// Finally, non-existent `ro` paths are skipped with a warning on stderr so that
-/// missing `ro` entries do not cause setup failure.
+/// hides every pod credential the policy knows about (operator token file,
+/// jobset root key file, the mesh token directory) so a hand-run sandbox
+/// cannot read any of them. Each part is a no-op when the corresponding env
+/// path (`KUBEADP_API_TOKEN_FILE`, `KUBEADP_JOBSET_ROOT_KEY_FILE`,
+/// `KUBEADP_A2A_SA_TOKEN_FILE`, `KUBEADP_TOKEN_FILE`) is not configured, so
+/// nothing else changes. Finally, non-existent `ro` paths are skipped with a
+/// warning on stderr so that missing `ro` entries do not cause setup failure.
 fn finish_policy(policy: SandboxPolicy) -> SandboxPolicy {
-    let mut policy = policy
-        .hide_operator_token_file()
-        .hide_jobset_root_key_file();
+    let mut policy = policy.hide_agent_credentials();
     if let Ok(raw) = std::env::var("KUBEADP_SANDBOX_ENV_ALLOW") {
         if let Ok(extra) = super::policy::parse_sandbox_env_allow(&raw) {
             policy = policy.with_extra_env_allow(&extra);
@@ -288,6 +343,51 @@ mod tests {
     use crate::sandbox::detect::MechanismStatus;
 
     #[test]
+    fn a_helper_never_shares_a_directory_with_its_run() {
+        for id in [Some("job1".to_string()), None] {
+            let run = SandboxPolicy {
+                agent_id: id,
+                ..Default::default()
+            };
+            let one = helper_policy(run.clone(), 11);
+            let two = helper_policy(run.clone(), 12);
+            let tmp = [&run, &one, &two].map(|p| p.private_tmp_path().unwrap());
+            assert!(tmp[0] != tmp[1] && tmp[0] != tmp[2] && tmp[1] != tmp[2]);
+            let relay = [&run, &one, &two]
+                .map(|p| crate::sandbox::relay::relay_dir_path(p.agent_id.as_deref()));
+            assert!(relay[0] != relay[1] && relay[0] != relay[2] && relay[1] != relay[2]);
+        }
+    }
+
+    #[test]
+    fn only_directories_of_dead_helpers_are_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = std::process::id();
+        // No process gets an id above the kernel limit of 2^22.
+        let dead = 4_194_305;
+        let gone = [
+            format!("agent-sandbox-job1-helper-{dead}"),
+            format!("kubeadp-relay-one-command-helper-{dead}"),
+        ];
+        let kept = [
+            format!("agent-sandbox-job1-helper-{me}"),
+            "agent-sandbox-job1".to_string(),
+            "agent-sandbox-my-helper-tool".to_string(),
+            format!("other-helper-{dead}"),
+        ];
+        for name in gone.iter().chain(&kept) {
+            std::fs::create_dir(tmp.path().join(name)).unwrap();
+        }
+        remove_dirs_of_dead_helpers(tmp.path());
+        for name in &gone {
+            assert!(!tmp.path().join(name).exists(), "{name}");
+        }
+        for name in &kept {
+            assert!(tmp.path().join(name).exists(), "{name}");
+        }
+    }
+
+    #[test]
     fn test_validate_backend_probe_fails_on_unsupported() {
         let fake_probe = super::super::detect::EnvironmentProbe {
             runtime: SandboxRuntime::Gvisor,
@@ -349,20 +449,26 @@ mod tests {
     }
 
     #[test]
-    fn test_finish_policy_adds_both_hides_when_configured() {
+    fn test_finish_policy_hides_all_credentials_when_configured() {
         // `finish_policy` is the policy-finishing step `sandbox-exec` applies to
-        // a hand-run policy: it hides the operator token file and the jobset
-        // root key file (the same two builder methods the in-process launchers
-        // call), so a hand-run sandbox cannot read either credential.
+        // a hand-run policy: it hides every pod credential the policy knows
+        // about (`hide_agent_credentials`, the same builder the in-process
+        // launchers call) - the operator token file and the jobset root key
+        // file as files, the mesh and server tokens as their containing
+        // directory - so a hand-run sandbox cannot read any of them.
         //
         // We READ the env-resolved paths and never mutate the process env, so
         // this cannot race the CLI token tests or the jobset tests that set
         // these same vars (they use their own, per-module locks). For whatever
         // the host has configured, the finished policy must hide each of the
-        // two paths when present, preserve the existing hide list, and change
-        // nothing else. (The deterministic "adds both" mechanic, independent of
-        // the host env, is proven by the `with_hidden_path` test below.)
-        use crate::sandbox::policy::operator_token_file_path;
+        // credential paths when present, preserve the existing hide list, and
+        // change nothing else. (The deterministic "adds them all" mechanic,
+        // independent of the host env, is proven by the
+        // `hide_agent_credentials` tests in `policy.rs`.)
+        use crate::sandbox::policy::{
+            expand_hidden_path, jobset_root_key_file_path, mesh_token_file_path,
+            operator_token_file_path, server_token_file_path,
+        };
 
         let base = SandboxPolicy::for_job(
             "job-cli",
@@ -371,16 +477,33 @@ mod tests {
             None,
             None,
         );
-        let token = operator_token_file_path();
         let finished = finish_policy(base.clone());
 
-        // The finished policy must contain the configured credential paths and any expanded
-        // symlink / secret volume indirections, non-existent ro paths skipped, and nothing else changed.
+        // The finished policy must contain the configured credential paths
+        // (operator token and jobset root key as files; the mesh and server
+        // tokens as their containing directory), non-existent ro paths
+        // skipped, and nothing else changed.
         let mut expected = base.hide.clone();
-        if let Some(t) = &token {
-            for p in crate::sandbox::policy::expand_hidden_path(t) {
-                if !expected.contains(&p) {
-                    expected.push(p);
+        for p in [
+            operator_token_file_path(),
+            jobset_root_key_file_path(),
+            mesh_token_file_path()
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(std::path::PathBuf::from),
+            server_token_file_path()
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(std::path::PathBuf::from),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for ep in expand_hidden_path(&p) {
+                if !expected.contains(&ep) {
+                    expected.push(ep);
                 }
             }
         }
@@ -405,13 +528,15 @@ mod tests {
     }
 
     #[test]
-    fn test_finish_policy_adds_both_hides_mechanics() {
-        // Deterministic proof of the "adds both hides" mechanic without touching
-        // the (globally shared, race-prone) env. `finish_policy` composes the
-        // two builder methods, each of which calls the pure `with_hidden_path`
-        // on the configured path; `with_hidden_path` adds each distinct path
-        // exactly once. With two distinct configured paths both appear and the
-        // count grows by two; a repeat pass is idempotent.
+    fn test_finish_policy_hides_mechanics() {
+        // Deterministic proof of the "hides all credentials" mechanic without
+        // touching the (globally shared, race-prone) env. `finish_policy` calls
+        // `hide_agent_credentials`, which calls the pure `with_hidden_path` on
+        // each configured path; `with_hidden_path` adds each distinct path
+        // exactly once. With two distinct files and one shared token directory
+        // all three appear and the count grows by three; a repeat pass (what
+        // happens when the mesh and server tokens share one directory) is
+        // idempotent.
         use std::path::Path;
 
         let base = SandboxPolicy::for_job(
@@ -423,30 +548,35 @@ mod tests {
         );
         let token_file = Path::new("/run/secrets/api-token");
         let key_file = Path::new("/run/secrets/jobset-root-key");
+        let mesh_dir = Path::new("/run/secrets/mesh");
 
-        // The exact composition `finish_policy` performs, with the two paths a
-        // configured host would resolve to (two real, distinct files).
+        // The exact composition `finish_policy` performs, with the paths a
+        // configured host would resolve to (two files and one shared
+        // directory).
         let finished = base
             .clone()
             .with_hidden_path(Some(token_file))
-            .with_hidden_path(Some(key_file));
+            .with_hidden_path(Some(key_file))
+            .with_hidden_path(Some(mesh_dir));
         let hide: Vec<&Path> = finished.hide.iter().map(|h| h.as_path()).collect();
         assert!(hide.contains(&token_file), "token file must be hidden");
         assert!(hide.contains(&key_file), "root key file must be hidden");
+        assert!(hide.contains(&mesh_dir), "mesh directory must be hidden");
         assert_eq!(
             finished.hide.len(),
-            base.hide.len() + 2,
-            "both configured paths added once each"
+            base.hide.len() + 3,
+            "all configured paths added once each"
         );
 
-        // Idempotent: re-applying both does not duplicate them.
+        // Idempotent: re-applying all of them does not duplicate them.
         let again = finished
             .clone()
             .with_hidden_path(Some(token_file))
-            .with_hidden_path(Some(key_file));
+            .with_hidden_path(Some(key_file))
+            .with_hidden_path(Some(mesh_dir));
         assert_eq!(
             again.hide.len(),
-            base.hide.len() + 2,
+            base.hide.len() + 3,
             "repeat must not duplicate"
         );
     }

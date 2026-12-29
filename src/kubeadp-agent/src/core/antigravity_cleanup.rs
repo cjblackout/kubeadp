@@ -29,7 +29,7 @@ pub fn default_antigravity_dir() -> Option<PathBuf> {
 /// A conversation ID is used verbatim in path joins and `remove_dir_all`, so
 /// it must be a single, safe path component: only ASCII alphanumerics, `-` and
 /// `_` (UUID-like), and never `.` / `..`. Anything else is refused.
-fn valid_conversation_id(id: &str) -> bool {
+pub(crate) fn valid_conversation_id(id: &str) -> bool {
     id != "."
         && id != ".."
         && id
@@ -49,13 +49,21 @@ pub fn cleanup_conversation(antigravity_root: &Path, conversation_id: &str) {
     // `cleanup_brain_dir`'s `rm -rf` to wipe every conversation's brain data,
     // not just one.
     if conversation_id.trim().is_empty() {
-        eprintln!("Warning: refusing to clean up an empty conversation_id (would match the whole antigravity-cli directory)");
+        tracing::warn!(
+            component = "antigravity-cleanup",
+            error = "empty conversation_id",
+            action = "ignored",
+            "refusing to clean up an empty conversation_id"
+        );
         return;
     }
     if !valid_conversation_id(conversation_id) {
-        eprintln!(
-            "Warning: refusing to clean up conversation_id '{}' (a conversation ID must be a single path component of ASCII alphanumerics, '-' and '_', like a UUID; no slashes, dots or other characters)",
-            conversation_id
+        tracing::warn!(
+            component = "antigravity-cleanup",
+            conversation_id = %conversation_id,
+            error = "invalid conversation_id",
+            action = "ignored",
+            "refusing to clean up invalid conversation_id"
         );
         return;
     }
@@ -80,11 +88,13 @@ fn cleanup_summary_db_row(root: &Path, conversation_id: &str) {
         return;
     }
     if let Err(e) = delete_summary_row(&db_path, conversation_id) {
-        eprintln!(
-            "Warning: failed to clean up conversation_summary row for '{}' in {}: {}",
-            conversation_id,
-            db_path.display(),
-            e
+        tracing::warn!(
+            component = "antigravity-cleanup",
+            conversation_id = %conversation_id,
+            path = %db_path.display(),
+            error = %e,
+            action = "degraded",
+            "failed to clean up conversation_summary row"
         );
     }
 }
@@ -128,9 +138,13 @@ fn delete_summary_row(db_path: &Path, conversation_id: &str) -> Result<SummaryRo
         )
         .map_err(|e| format!("could not read {}: {}", db_path.display(), e))?;
     if referenced > 0 {
-        eprintln!(
-            "Warning: keeping conversation_summary row for '{}' because {} other conversation(s) still reference it; run `agy conversation prune {}` to clean those up",
-            conversation_id, referenced, conversation_id
+        tracing::warn!(
+            component = "antigravity-cleanup",
+            conversation_id = %conversation_id,
+            referenced = referenced,
+            error = "row still referenced by other conversations",
+            action = "ignored",
+            "keeping conversation_summary row referenced by other conversations"
         );
         return Ok(SummaryRowOutcome::Kept);
     }
@@ -159,7 +173,7 @@ fn cleanup_raw_conversation_files(root: &Path, conversation_id: &str) {
             continue;
         }
         if let Err(e) = fs::remove_file(&path) {
-            eprintln!("Warning: failed to remove {}: {}", path.display(), e);
+            tracing::warn!(component = "antigravity-cleanup", path = %path.display(), error = %e, action = "degraded", "failed to remove file");
         }
     }
 }
@@ -171,11 +185,7 @@ fn cleanup_brain_dir(root: &Path, conversation_id: &str) {
         return;
     }
     if let Err(e) = fs::remove_dir_all(&brain_dir) {
-        eprintln!(
-            "Warning: failed to remove brain directory {}: {}",
-            brain_dir.display(),
-            e
-        );
+        tracing::warn!(component = "antigravity-cleanup", path = %brain_dir.display(), error = %e, action = "degraded", "failed to remove brain directory");
     }
 }
 
@@ -189,10 +199,12 @@ fn cleanup_last_conversations_cache(root: &Path, conversation_id: &str) {
     let content = match fs::read_to_string(&cache_path) {
         Ok(content) => content,
         Err(e) => {
-            eprintln!(
-                "Warning: could not read {} ({}); skipping cache update",
-                cache_path.display(),
-                e
+            tracing::warn!(
+                component = "antigravity-cleanup",
+                path = %cache_path.display(),
+                error = %e,
+                action = "ignored",
+                "could not read cache file; skipping cache update"
             );
             return;
         }
@@ -200,10 +212,12 @@ fn cleanup_last_conversations_cache(root: &Path, conversation_id: &str) {
     let mut value: serde_json::Value = match serde_json::from_str(&content) {
         Ok(value) => value,
         Err(e) => {
-            eprintln!(
-                "Warning: could not parse {} ({}); leaving it untouched",
-                cache_path.display(),
-                e
+            tracing::warn!(
+                component = "antigravity-cleanup",
+                path = %cache_path.display(),
+                error = %e,
+                action = "ignored",
+                "could not parse cache file; leaving it untouched"
             );
             return;
         }
@@ -226,15 +240,17 @@ fn cleanup_last_conversations_cache(root: &Path, conversation_id: &str) {
     let new_content = match serde_json::to_string_pretty(&value) {
         Ok(content) => content,
         Err(e) => {
-            eprintln!(
-                "Warning: could not serialize updated last_conversations.json: {}",
-                e
+            tracing::warn!(
+                component = "antigravity-cleanup",
+                error = %e,
+                action = "degraded",
+                "could not serialize updated last_conversations.json"
             );
             return;
         }
     };
     if let Err(e) = fs::write(&cache_path, new_content) {
-        eprintln!("Warning: could not update {}: {}", cache_path.display(), e);
+        tracing::warn!(component = "antigravity-cleanup", path = %cache_path.display(), error = %e, action = "degraded", "could not update cache file");
     }
 }
 

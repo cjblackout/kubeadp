@@ -979,22 +979,20 @@ impl PolicyEnforcer {
     /// first exact (name, namespace) match and falling back to a unique-name
     /// match. `None` when no principal matches.
     pub fn principal_by_name(&self, name: &str, ns: Option<&str>) -> Option<Principal> {
-        let s = self.state.read().ok()?.as_ref()?.bundle.clone();
-        let mut by_name: Vec<Principal> = s
+        let state = self.state.read().ok()?;
+        let by_name: Vec<&Principal> = state
+            .as_ref()?
+            .bundle
             .principals
             .values()
             .filter(|p| p.name == name)
-            .cloned()
             .collect();
-        if let Some(ns) = ns {
-            if let Some(p) = by_name.iter().find(|p| p.namespace == ns) {
-                return Some(p.clone());
-            }
+        let exact = ns.and_then(|ns| by_name.iter().find(|p| p.namespace == ns));
+        match (exact, by_name.as_slice()) {
+            (Some(p), _) => Some((*p).clone()),
+            (None, [only]) => Some((*only).clone()),
+            _ => None,
         }
-        if by_name.len() == 1 {
-            return by_name.pop();
-        }
-        None
     }
 
     /// Evaluates `action` for (sender, target) and returns the decision.
@@ -1007,22 +1005,24 @@ impl PolicyEnforcer {
         action: &str,
         request: &RequestContext,
     ) -> Decision {
-        let (rules, issued_at) = match self.state.read() {
-            Ok(s) => s
-                .as_ref()
-                .map(|s| (s.bundle.rules.clone(), s.issued_unix))
-                .unwrap_or_default(),
-            Err(_) => (Vec::new(), 0),
-        };
-        decide_at(
-            &rules,
-            sender,
-            target,
-            action,
-            request,
-            issued_at,
-            request.time,
-        )
+        self.decide(sender, target, action, request, request.time)
+    }
+
+    /// Decides with the rules in place, without a copy of them.
+    fn decide(
+        &self,
+        sender: &Principal,
+        target: &Principal,
+        action: &str,
+        request: &RequestContext,
+        now_unix: i64,
+    ) -> Decision {
+        let state = self.state.read().ok();
+        let (rules, issued_at) = state
+            .as_ref()
+            .and_then(|s| s.as_ref())
+            .map_or((&[][..], 0), |s| (&s.bundle.rules[..], s.issued_unix));
+        decide_at(rules, sender, target, action, request, issued_at, now_unix)
     }
 
     /// Feesable helper used by the auth layers: is `action` permitted for
@@ -1066,17 +1066,8 @@ impl PolicyEnforcer {
         else {
             return false;
         };
-        let (rules, issued_at) = match self.state.read() {
-            Ok(s) => s
-                .as_ref()
-                .map(|s| (s.bundle.rules.clone(), s.issued_unix))
-                .unwrap_or_default(),
-            Err(_) => (Vec::new(), 0),
-        };
-        decide_at(
-            &rules, &sender, &target, action, request, issued_at, now_unix,
-        )
-        .allow
+        self.decide(&sender, &target, action, request, now_unix)
+            .allow
     }
 }
 
@@ -1125,7 +1116,8 @@ pub async fn fetch_policy_bundle(
         "{}/api/v1/a2a/v1/policy",
         operator_url.trim_end_matches('/')
     );
-    let client = reqwest::Client::builder()
+    let client = super::client::builder_with_server_ca()
+        .map_err(DiscoveryError::Directory)?
         .connect_timeout(super::client::A2A_CONNECT_TIMEOUT)
         .timeout(super::client::A2A_REQUEST_TIMEOUT)
         .build()
@@ -1210,10 +1202,26 @@ pub async fn refresh_policy_once() -> bool {
     };
     let since = global_enforcer().bundle().map(|b| b.revision);
     match fetch_policy_bundle(&ctx.operator_url, ctx.token.as_deref(), since).await {
-        Ok(Some(bundle)) => install_global(bundle),
-        Ok(None) => true, // 304: unchanged, still installed
+        Ok(Some(bundle)) => {
+            crate::logging::succeeded("policy:refresh");
+            install_global(bundle)
+        }
+        Ok(None) => {
+            crate::logging::succeeded("policy:refresh");
+            true // 304: unchanged, still installed
+        }
         Err(err) => {
-            eprintln!("a2a policy: operator policy refresh failed: {err}");
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                "policy:refresh",
+                &crate::logging::FailureContext {
+                    component: "a2a",
+                    msg: "operator policy refresh failed",
+                    ..Default::default()
+                },
+                "retry",
+                &err.to_string(),
+            );
             false
         }
     }
@@ -1273,7 +1281,7 @@ pub async fn register_attested_job(
         "{}/api/v1/a2a/v1/jobs",
         ctx.operator_url.trim_end_matches('/')
     );
-    let client = reqwest::Client::builder()
+    let client = super::client::builder_with_server_ca()?
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| format!("http client: {e}"))?;

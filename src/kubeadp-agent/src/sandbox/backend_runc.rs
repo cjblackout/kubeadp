@@ -102,9 +102,25 @@ pub fn execute_runc(
         runc_relay_gate(probe.user_namespace.ok)?;
     }
 
+    if !policy.ro_binds.is_empty() {
+        runc_ro_binds_gate(mechanism)?;
+    }
+
     match mechanism {
         RuncMechanism::Namespaces => execute_gvisor(policy, cmd, args, env),
         RuncMechanism::Landlock => execute_kata(policy, cmd, args, env),
+    }
+}
+
+/// Pure gate for `ro_binds` (`mountPath` credentials) on the runc backend.
+/// The Landlock-only path has no mount namespace and cannot bind-mount.
+pub fn runc_ro_binds_gate(mechanism: RuncMechanism) -> Result<(), String> {
+    match mechanism {
+        RuncMechanism::Namespaces => Ok(()),
+        RuncMechanism::Landlock => Err(
+            "this sandbox does not support mountPath credentials (runc/Landlock cannot bind-mount)"
+                .to_string(),
+        ),
     }
 }
 
@@ -209,5 +225,12 @@ mod tests {
             runc_mechanism(6, false, false),
             Some(RuncMechanism::Landlock)
         );
+    }
+
+    #[test]
+    fn ro_binds_gate_allows_namespaces_and_refuses_landlock() {
+        assert!(runc_ro_binds_gate(RuncMechanism::Namespaces).is_ok());
+        let err = runc_ro_binds_gate(RuncMechanism::Landlock).unwrap_err();
+        assert!(err.contains("mountPath"), "{err}");
     }
 }

@@ -14,7 +14,6 @@ pub mod log;
 pub mod models;
 pub mod projects;
 pub mod quota;
-pub mod remote_control;
 pub mod repair;
 pub mod result;
 pub mod retry;

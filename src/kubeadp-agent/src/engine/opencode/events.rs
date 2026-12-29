@@ -1,8 +1,12 @@
-//! opencode JSON-event stream parser (KA-4).
+//! opencode JSON-event stream parser.
 //!
 //! `opencode run --format json` emits one NDJSON event per line. This module
 //! parses those lines into the engine-neutral [`crate::engine::run::EngineEvent`]
 //! surface (verified live against opencode 1.19.4 in-cluster).
+//!
+//! A `synthetic` message (an A2A delivery stored as its own `type:"synthetic"`
+//! message, never a user message) is surfaced as its own
+//! [`EngineEvent::Synthetic`] kind carrying its `description`.
 //!
 //! Only the pure parts (line parse) are implemented here and unit tested; the
 //! engine reads the job's log file and maps each line through this parser.
@@ -18,6 +22,8 @@ use crate::engine::run::{EngineEvent, Role, RunStatus};
 ///   `ToolCall`.
 /// - `step_finish`: a completed turn; only `reason:"stop"` finishes the run ->
 ///   `Done`.
+/// - `synthetic`: an A2A synthetic message (its own kind, with its
+///   `description`) -> `Synthetic`. Never a user message.
 /// - `error`: the terminal opencode error -> `Error` then `Done(Failed)`.
 ///
 /// Non-JSON and unknown-typed lines are skipped (the raw log also carries
@@ -60,6 +66,12 @@ pub fn parse_opencode_line(line: &str) -> Vec<EngineEvent> {
                 .unwrap_or(serde_json::Value::Null);
             events.push(EngineEvent::ToolCall { name, input });
         }
+        Some("synthetic") => {
+            // An A2A synthetic message: its own kind, shown with its
+            // description, never as a user message.
+            let description = synthetic_description(&value);
+            events.push(EngineEvent::Synthetic { description });
+        }
         Some("step_finish") => {
             // A completed turn (reason "stop") finishes the run.
             let reason = value
@@ -91,6 +103,31 @@ pub fn parse_opencode_line(line: &str) -> Vec<EngineEvent> {
     events
 }
 
+/// Extracts the description of a `synthetic` event line, tolerating the
+/// description living at the top level, in a `part` object, or in a `payload`
+/// wrapper. Empty when none is present (still surfaced as its own kind).
+fn synthetic_description(value: &serde_json::Value) -> String {
+    // A top-level `description` string.
+    if let Some(s) = value.get("description").and_then(|d| d.as_str()) {
+        if !s.is_empty() {
+            return s.to_string();
+        }
+    }
+    // Or nested under a `part` / `payload` wrapper.
+    for key in ["part", "payload"] {
+        if let Some(s) = value
+            .get(key)
+            .and_then(|v| v.get("description"))
+            .and_then(|d| d.as_str())
+        {
+            if !s.is_empty() {
+                return s.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +140,11 @@ mod tests {
     const STEP_FINISH_STOP: &str = r#"{"type":"step_finish","timestamp":1795701215750,"sessionID":"ses_abc","part":{"id":"prt_4","reason":"stop","snapshot":"ced","messageID":"msg_2","sessionID":"ses_abc","type":"step-finish","tokens":{"total":16259,"input":127,"output":4,"reasoning":0,"cache":{"write":0,"read":16128}},"cost":0}}"#;
     const STEP_FINISH_TOOL_CALLS: &str = r#"{"type":"step_finish","timestamp":1795701214648,"sessionID":"ses_abc","part":{"id":"prt_5","reason":"tool-calls","snapshot":"ced","messageID":"msg_2","sessionID":"ses_abc","type":"step-finish","tokens":{"total":17697,"input":1506,"output":63,"reasoning":0,"cache":{"write":0,"read":16128}},"cost":0}}"#;
     const ERROR: &str = r#"{"type":"error","timestamp":1795699024851,"sessionID":"ses_err","error":{"name":"UnknownError","data":{"message":"Unexpected server error. Check server logs for details.","ref":"err_1"}}}"#;
+    // A synthetic line with a top-level description, and one with the
+    // description nested in a `payload` wrapper (the stored shape carries it
+    // flat; the API response wraps it in `payload`).
+    const SYNTHETIC: &str = r#"{"type":"synthetic","timestamp":1797972229951,"sessionID":"ses_abc","id":"msg_aaa1","description":"A2A from peer-a (hop 1)","text":"IDLE-SYN-TEXT"}"#;
+    const SYNTHETIC_PAYLOAD: &str = r#"{"type":"synthetic","timestamp":1,"sessionID":"ses_abc","payload":{"text":"X","description":"A2A from peer-b (hop 2)"}}"#;
 
     #[test]
     fn parses_full_lifecycle_into_typed_events() {
@@ -155,6 +197,48 @@ mod tests {
             EngineEvent::Done {
                 status: RunStatus::Failed
             }
+        ));
+    }
+
+    #[test]
+    fn synthetic_line_is_its_own_kind_with_description_not_a_user_message() {
+        // A top-level description is carried through.
+        let events = parse_opencode_line(SYNTHETIC);
+        assert_eq!(events.len(), 1);
+        match &events[0] {
+            EngineEvent::Synthetic { description } => {
+                assert_eq!(description, "A2A from peer-a (hop 1)");
+            }
+            other => panic!("expected Synthetic, got {other:?}"),
+        }
+        // It must never be surfaced as a user message.
+        assert!(
+            !events.iter().any(|e| matches!(
+                e,
+                EngineEvent::MessageDelta {
+                    role: Role::User,
+                    ..
+                }
+            )),
+            "a synthetic line must not become a user message: {events:?}"
+        );
+
+        // A payload-wrapped description is carried through too.
+        let events = parse_opencode_line(SYNTHETIC_PAYLOAD);
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            EngineEvent::Synthetic { description } if description == "A2A from peer-b (hop 2)"
+        ));
+
+        // A synthetic line with no description is still its own kind.
+        let events = parse_opencode_line(
+            r#"{"type":"synthetic","timestamp":1,"sessionID":"s","id":"msg_x"}"#,
+        );
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            EngineEvent::Synthetic { description } if description.is_empty()
         ));
     }
 

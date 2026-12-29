@@ -16,6 +16,12 @@ vi.mock('../../components/TerminalPanel', () => ({
   default: () => <div data-testid="terminal-panel">TerminalPanel</div>,
 }));
 
+vi.mock('../../components/LogScreen', () => ({
+  LogScreen: ({ lines }: { lines: Array<{ id: string; text: string }> }) => (
+    <div data-testid="log-screen">{lines.map((l) => <div key={l.id}>{l.text}</div>)}</div>
+  ),
+}));
+
 vi.mock('../../components/SessionTerminal', () => ({
   default: ({ sessionName }: { sessionName: string }) => (
     <div data-testid={`session-terminal-${sessionName}`}>Terminal for {sessionName}</div>
@@ -63,7 +69,7 @@ describe('AgentDetailPage', () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Workspace Directory')).toBeInTheDocument();
+      expect(screen.getAllByText('Workspace Directory')[0]).toBeInTheDocument();
       expect(screen.getByText('/workspace')).toBeInTheDocument();
     });
   });
@@ -80,9 +86,9 @@ describe('AgentDetailPage', () => {
       expect(screen.getAllByText('Team').length).toBeGreaterThan(0);
     });
 
-    // "View team" links to the team detail page
+    // "View Team" links to the team detail page
     expect(
-      screen.getByText('View team').closest('a')
+      screen.getByText('View Team').closest('a')
     ).toHaveAttribute('href', '/teams/test/dev-team');
 
     // The other members are listed and link to their agent pages
@@ -103,14 +109,14 @@ describe('AgentDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'opencode-agent' })).toBeInTheDocument();
     });
 
-    expect(screen.queryByText('View team')).not.toBeInTheDocument();
+    expect(screen.queryByText('View Team')).not.toBeInTheDocument();
   });
 
   it('shows max concurrent jobs', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Max Concurrent Jobs')).toBeInTheDocument();
+      expect(screen.getByText('Maximum Concurrent Jobs')).toBeInTheDocument();
       expect(screen.getByText('5')).toBeInTheDocument();
     });
   });
@@ -135,21 +141,13 @@ describe('AgentDetailPage', () => {
     });
   });
 
-  it('shows contexts section', async () => {
+  it('shows one Runtime section with the server status', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Contexts (3)')).toBeInTheDocument();
-      expect(screen.getByText('coding-standards')).toBeInTheDocument();
-      expect(screen.getByText('source')).toBeInTheDocument();
-    });
-  });
-
-  it('shows server status for all agents', async () => {
-    renderAgentDetailPage('default', 'opencode-agent');
-
-    await waitFor(() => {
-      expect(screen.getByText('Server Status')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Runtime' })).toBeInTheDocument();
+      expect(screen.queryByText('Server Status')).not.toBeInTheDocument();
+      expect(screen.queryByText('Runtime State')).not.toBeInTheDocument();
       expect(screen.getByText('opencode-agent-server')).toBeInTheDocument();
       expect(screen.getByText('http://opencode-agent.default.svc.cluster.local:4096')).toBeInTheDocument();
     });
@@ -183,12 +181,11 @@ describe('AgentDetailPage', () => {
     expect(screen.getByText(/worker\.sandbox\.roPaths/)).toBeInTheDocument();
   });
 
-  it('shows "Create Job" button', async () => {
+  it('shows "New Job" button', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
-      const link = screen.getByText('Create Job');
-      expect(link.closest('a')).toHaveAttribute(
+      expect(screen.getByRole('link', { name: 'New Job' })).toHaveAttribute(
         'href',
         '/jobs/create?agent=default/opencode-agent'
       );
@@ -217,7 +214,8 @@ describe('AgentDetailPage', () => {
     await waitFor(() => {
       const breadcrumb = screen.getByLabelText('Breadcrumb');
       expect(breadcrumb.textContent).toContain('Agents');
-      expect(breadcrumb.textContent).toContain('default');
+      expect(breadcrumb.textContent).not.toContain('default');
+      expect(screen.getByTestId('fact-namespace')).toHaveTextContent('Namespacedefault');
       expect(breadcrumb.textContent).toContain('opencode-agent');
     });
   });
@@ -257,26 +255,24 @@ describe('AgentDetailPage', () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Orchestrator Configuration & Status')).toBeInTheDocument();
+      expect(screen.getByText('Session Hosting')).toBeInTheDocument();
     });
 
     expect(screen.getByText('Deployment Ready: Yes')).toBeInTheDocument();
-    expect(screen.getByText('Repo-Sync Sidecar Ready: Yes')).toBeInTheDocument();
+    expect(screen.getByText('Synchronization Sidecar Ready: Yes')).toBeInTheDocument();
     expect(screen.getByText('Services: orchestrator-agent')).toBeInTheDocument();
-    expect(screen.getByText('PVCs: orchestrator-agent-server-sessions')).toBeInTheDocument();
   });
 
   it('shows unknown values for live component status when orchestrator status is absent', async () => {
     renderAgentDetailPage('test', 'server-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Orchestrator Configuration & Status')).toBeInTheDocument();
+      expect(screen.getByText('Session Hosting')).toBeInTheDocument();
     });
 
     expect(screen.getByText('Deployment Ready: unknown')).toBeInTheDocument();
-    expect(screen.getByText('Repo-Sync Sidecar Ready: unknown')).toBeInTheDocument();
+    expect(screen.getByText('Synchronization Sidecar Ready: unknown')).toBeInTheDocument();
     expect(screen.getByText('Services: unknown')).toBeInTheDocument();
-    expect(screen.getByText('PVCs: unknown')).toBeInTheDocument();
   });
 
   it('shows persistent volumes with sizes for agents with persistence configured', async () => {
@@ -286,13 +282,13 @@ describe('AgentDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Sessions')).toBeInTheDocument();
+    expect(screen.getAllByText('Sessions').length).toBeGreaterThan(0);
     expect(screen.getByText(/PVC server-agent-server-sessions/)).toBeInTheDocument();
     expect(screen.getByText('2Gi')).toBeInTheDocument();
     expect(screen.getByText('Workspace')).toBeInTheDocument();
     expect(screen.getByText(/PVC server-agent-server-workspace/)).toBeInTheDocument();
     expect(screen.getByText('20Gi')).toBeInTheDocument();
-    expect(screen.getByText(/storageClass standard/)).toBeInTheDocument();
+    expect(screen.getByText(/storage class standard/)).toBeInTheDocument();
     expect(screen.queryByText(/Ephemeral storage:/)).not.toBeInTheDocument();
   });
 
@@ -308,22 +304,38 @@ describe('AgentDetailPage', () => {
     expect(screen.getByText(/opencode-agent-server-workspace/)).toBeInTheDocument();
     expect(screen.getByText('10Gi')).toBeInTheDocument();
   });
+
+  it('shows used and requested storage for each volume when the worker reports it', async () => {
+    renderAgentDetailPage('test', 'server-agent');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
+    });
+
+    // Each volume shows a "Used" size and a "Requested" size when the worker reports them.
+    // Sessions volume: 1.0 GiB used of 2.0 GiB requested.
+    expect(screen.getByText(/1\.0 GiB 2\.0 GiB/)).toBeInTheDocument();
+    // Workspace volume: 3.0 GiB used of 20.0 GiB requested.
+    expect(screen.getByText(/3\.0 GiB 20\.0 GiB/)).toBeInTheDocument();
+  });
 });
 
 describe('AgentDetailPage — session sections (orchestrator)', () => {
   const clickSessionsTab = async () => {
     const user = userEvent.setup();
-    const tab = await screen.findByRole('button', { name: /^Orchestrator Sessions$/ });
+    const tab = await screen.findByRole('button', { name: /^Sessions$/ });
     await user.click(tab);
   };
 
   const drawer = () => screen.getByTestId('session-drawer');
 
-  it('lists each session as a collapsed section with name, status and engine', async () => {
+  it('lists each session as a collapsed section with name and state', async () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
     await clickSessionsTab();
 
-    await screen.findByText('sess-1');
+    // A session shows its display name, or its object name without one.
+    await screen.findByText('Release retro');
+    expect(screen.queryByText('(sess-1)')).not.toBeInTheDocument();
     expect(screen.getByText('sess-2')).toBeInTheDocument();
     expect(screen.getByText('Running')).toBeInTheDocument();
     expect(screen.getByText('Stopped')).toBeInTheDocument();
@@ -378,7 +390,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
     await userEvent.click(within(drawer()).getByRole('button', { name: 'Log' }));
 
-    await screen.findByText(/session log line/);
+    expect(await screen.findAllByText(/session log line/)).toHaveLength(3);
   });
 
   it('hides the Message option for an orchestrator session', async () => {
@@ -407,31 +419,39 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Delete session sess-1' }));
 
-    const dialog = screen.getByRole('heading', { name: 'Delete Session' }).closest('.relative') as HTMLElement;
+    const dialog = screen.getByRole('heading', { name: 'Delete Session' }).closest('dialog') as HTMLElement;
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 
-    await screen.findByText(/Session "sess-1" deleted/);
+    await screen.findByText(/Session "Release retro" deleted/);
     // The open section collapsed, disconnecting its terminal.
     expect(screen.queryByTestId('session-terminal-sess-1')).not.toBeInTheDocument();
   });
 
-  it('opens the create form from the header "New session" button', async () => {
+  it('opens the create form from the header "New Session" button', async () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
     await clickSessionsTab();
 
-    await userEvent.click(within(drawer()).getByRole('button', { name: 'New session' }));
+    await userEvent.click(screen.getByRole('button', { name: 'New Session' }));
     await screen.findByRole('heading', { name: 'New Session' });
-    expect(screen.getByLabelText(/Session Name/)).toBeInTheDocument();
+    // The display name is required; the object name stays optional.
+    expect(screen.getByLabelText(/Display Name/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Set Name' })).toBeInTheDocument();
   });
 
   it('creates a session from the inline form', async () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
     await clickSessionsTab();
 
-    await userEvent.click(within(drawer()).getByRole('button', { name: 'New session' }));
-    const nameInput = await screen.findByRole('textbox', { name: /Session Name/ });
+    await userEvent.click(screen.getByRole('button', { name: 'New Session' }));
+    const displayInput = await screen.findByRole('textbox', { name: /Display Name/ });
+    await userEvent.type(displayInput, 'Third session');
+    await userEvent.click(screen.getByRole('button', { name: 'Set Name' }));
+    const nameInput = screen.getByRole('textbox', { name: /^Name/ });
     await userEvent.type(nameInput, 'sess-3');
-    await userEvent.click(screen.getByRole('button', { name: 'Create Session' }));
+    await waitFor(() => expect(document.getElementById('session-model')).toBeEnabled());
+    await userEvent.click(document.getElementById('session-model')!);
+    await userEvent.click(await screen.findByRole('option', { name: /claude-sonnet/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await screen.findByText(/Session "sess-3" created/);
   });
@@ -453,12 +473,91 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     const sess1Header = await screen.findByRole('button', { name: /^Running session sess-1/ });
     await waitFor(() => expect(sess1Header).toHaveAttribute('aria-expanded', 'true'));
     expect(screen.getByTestId('session-terminal-sess-1')).toBeInTheDocument();
+    // A reload of the page keeps the session.
+    expect(window.location.search + window.location.hash).toBe('?session=sess-1#sessions');
   });
 
   it('does not show the sessions tab for non-orchestrator agents', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await screen.findByRole('heading', { name: 'opencode-agent' });
-    expect(screen.queryByRole('button', { name: /Orchestrator Sessions/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Sessions/i })).not.toBeInTheDocument();
+  });
+
+  it('says when the sandbox of the agent cannot start', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/agents/:name', ({ params }) =>
+        HttpResponse.json({
+          name: params.name,
+          namespace: params.namespace,
+          conditions: [
+            { type: 'SandboxReady', status: 'False', reason: 'ProbeFailed', message: 'The sandbox cannot start on this node' },
+          ],
+        }),
+      ),
+    );
+    renderAgentDetailPage('default', 'opencode-agent');
+    expect(await screen.findByTestId('agent-blocking-conditions')).toHaveTextContent('The sandbox cannot start on this node');
+  });
+
+  it('shows recorded out-of-memory kills on the agent', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/agents/:name', ({ params }) =>
+        HttpResponse.json({
+          name: params.name,
+          namespace: params.namespace,
+          hosts: ['jobs'],
+          workerStatus: {
+            oomKillCount: 2,
+            lastOOMKillAt: '2026-12-23T10:00:00Z',
+          },
+        }),
+      ),
+    );
+    renderAgentDetailPage('default', 'opencode-agent');
+
+    expect(await screen.findByRole('heading', { name: 'Memory' })).toBeInTheDocument();
+    expect(screen.getByText(/OOM Kills/)).toBeInTheDocument();
+    expect(screen.getByText(/OOM Kills/).closest('p')).toHaveTextContent('OOM Kills 2');
+  });
+
+  it('shows no memory section when no out-of-memory kill was recorded', async () => {
+    renderAgentDetailPage('test', 'server-agent');
+
+    await screen.findByRole('heading', { name: 'Storage' });
+    expect(screen.queryByRole('heading', { name: 'Memory' })).not.toBeInTheDocument();
+  });
+
+  it('shows a waiting update and applies it only after a confirmation', async () => {
+    let forced = 0;
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/agents/:name', ({ params }) =>
+        HttpResponse.json({
+          name: params.name,
+          namespace: params.namespace,
+          conditions: [
+            {
+              type: 'UpdatePending',
+              status: 'True',
+              reason: 'JobsRunning',
+              message: 'An update waits for running jobs (2) to finish, at most 1h0m0s',
+            },
+          ],
+        }),
+      ),
+      http.post('/api/v1/namespaces/:namespace/agents/:name/update-now', () => {
+        forced += 1;
+        return HttpResponse.json({});
+      }),
+    );
+    renderAgentDetailPage('default', 'opencode-agent');
+
+    const notice = await screen.findByTestId('agent-update-pending');
+    expect(notice).toHaveTextContent('An update waits for running jobs (2)');
+    fireEvent.click(within(notice).getByRole('button', { name: 'Update Now' }));
+    expect(forced).toBe(0);
+    expect(screen.getByText(/Running jobs are interrupted and resumed afterwards/)).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Update Now' }).slice(-1)[0]);
+    await waitFor(() => expect(forced).toBe(1));
   });
 });

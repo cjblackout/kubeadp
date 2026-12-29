@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use crate::core::args::InitArgs;
@@ -42,10 +42,6 @@ pub fn persist_hindsight_config_to(
     if let Some(url) = &args.hindsight_url {
         file_cfg.hindsight_url = Some(url.clone());
         updated_fields.push(format!("hindsight_url = {:?}", url));
-    }
-    if let Some(bank) = &args.hindsight_bank {
-        file_cfg.hindsight_bank = Some(bank.clone());
-        updated_fields.push(format!("hindsight_bank = {:?}", bank));
     }
     if let Some(key) = &args.hindsight_api_key {
         file_cfg.hindsight_api_key = Some(key.clone());
@@ -95,7 +91,6 @@ pub fn run(config: &Config, args: &InitArgs) -> Result<CommandOutput> {
 
     // 1. Handle hindsight configuration flags if any were provided
     let has_hindsight_flags = args.hindsight_url.is_some()
-        || args.hindsight_bank.is_some()
         || args.hindsight_api_key.is_some()
         || args.hindsight_profile.is_some();
 
@@ -139,6 +134,10 @@ pub fn run(config: &Config, args: &InitArgs) -> Result<CommandOutput> {
                 format!("Failed to create destination file at {}", to_path.display())
             })?;
 
+        // The mode above counts only for a new file.
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("Failed to restrict access to {}", to_path.display()))?;
+
         file.write_all(val.as_bytes())
             .with_context(|| format!("Failed to write content to {}", to_path.display()))?;
 
@@ -174,8 +173,6 @@ pub fn run(config: &Config, args: &InitArgs) -> Result<CommandOutput> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use tempfile::tempdir;
 
@@ -194,6 +191,9 @@ mod tests {
         let _env_lock = crate::core::lock_test_env();
         let tmp = tempdir().unwrap();
         let to_path = tmp.path().join("secret.txt");
+        // A file that exists already must not keep its wider mode.
+        fs::write(&to_path, "old").unwrap();
+        fs::set_permissions(&to_path, fs::Permissions::from_mode(0o644)).unwrap();
         std::env::set_var("AGENT_RUN_INIT_TEST_SECRET", "s3cret-value");
         let config = test_config();
         let args = InitArgs {
@@ -287,14 +287,12 @@ mod tests {
         };
         let args = InitArgs {
             hindsight_url: Some("https://api.example".to_string()),
-            hindsight_bank: Some("my-bank".to_string()),
             hindsight_profile: Some("my-profile".to_string()),
             ..Default::default()
         };
         run(&config, &args).unwrap();
         let content = fs::read_to_string(&config_path).unwrap();
         assert!(content.contains(r#"hindsight_url = "https://api.example""#));
-        assert!(content.contains(r#"hindsight_bank = "my-bank""#));
         assert!(content.contains(r#"hindsight_profile = "my-profile""#));
     }
 

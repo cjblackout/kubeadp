@@ -10,7 +10,7 @@ use std::ffi::CString;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -41,28 +41,44 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
     let (config_data, config_lines) = config_section(config);
     let (capacity_data, capacity_lines) = capacity_section(config);
     let (disk_data, disk_lines, disk_warns) = disk_section(config);
+    let (storage_data, storage_lines) = storage_section();
     let (auth_data, auth_lines) = auth_section(config);
     let (tool_data, tool_lines) = toolchains_section();
     let (sandbox_data, sandbox_lines) = sandbox_section(config);
     let (instructions_data, instructions_lines) = instructions_section();
 
-    let mut output = CommandOutput::new(json!({
+    let hindsight_memory = crate::core::hindsight_queue::memory_status(&config.state_root);
+    let engine_setup = crate::engine::setup::current_engine_setup();
+
+    let mut payload = json!({
         "boot_id": config.boot_id,
         "server": server_data,
         "config": config_data,
         "capacity": capacity_data,
         "disk": disk_data,
+        "storage": storage_data,
         "auth": auth_data,
         "toolchains": tool_data,
         "sandbox": sandbox_data,
         "instructions": instructions_data,
-    }));
+        "hindsight_memory": {
+            "bank": hindsight_memory.bank,
+            "waiting": hindsight_memory.waiting,
+            "last_success_at": hindsight_memory.last_success_at.map(|t| t.to_rfc3339()),
+            "last_error": hindsight_memory.last_error,
+        },
+    });
+    if let Some(setup) = engine_setup {
+        payload["engine_setup"] = serde_json::to_value(setup).unwrap_or(Value::Null);
+    }
+    let mut output = CommandOutput::new(payload);
 
     for lines in [
         server_lines,
         config_lines,
         capacity_lines,
         disk_lines,
+        storage_lines,
         auth_lines,
         tool_lines,
         sandbox_lines,
@@ -83,7 +99,7 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
 // ---------------------------------------------------------------------------
 
 fn server_section() -> (Value, Vec<String>) {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = crate::build_version();
     let build_sha = option_env!("AGENT_RUN_BUILD_SHA").unwrap_or("unknown");
     let uptime_secs = process_uptime_secs();
 
@@ -145,6 +161,10 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
             .map(|m| m.permissions().mode() & 0o111 != 0)
             .unwrap_or(false);
 
+    // The live compaction settings, read once so the whole section reflects
+    // one consistent snapshot.
+    let compaction = config.compaction_live();
+
     // The engine new jobs default to (explicit config, else the job role
     // default antigravity) and that engine's binary, probed like the antigravity one.
     let default_engine = config
@@ -203,10 +223,7 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
         } else {
             "disabled"
         },
-        config
-            .hindsight_bank
-            .as_deref()
-            .unwrap_or("<project-name> (fallback unset)")
+        "bank of the project"
     ));
     if let Some(url) = &config.hindsight_url {
         lines.push(format!("  hindsight_url: {}", url));
@@ -263,11 +280,12 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
             "missing"
         }
     ));
+    lines.push(format!(
+        "  compaction: auto={} before_retry={}",
+        compaction.auto, compaction.before_retry
+    ));
 
-    let bank_rule = config
-        .hindsight_bank
-        .clone()
-        .unwrap_or_else(|| "<project-name>".to_string());
+    let bank_rule = "bank of the project".to_string();
 
     (
         json!({
@@ -300,6 +318,14 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
             "default_engine_path": default_engine_path.display().to_string(),
             "default_engine_path_exists": default_engine_exists,
             "default_engine_path_executable": default_engine_executable,
+            "compaction": {
+                "auto": compaction.auto,
+                "before_retry": compaction.before_retry,
+                "threshold_tokens": compaction.threshold_tokens,
+                "keep_tokens": compaction.keep_tokens,
+                "model": compaction.model,
+                "instructions": compaction.instructions,
+            },
         }),
         lines,
     )
@@ -426,6 +452,22 @@ fn disk_section(config: &Config) -> (Value, Vec<String>, Vec<String>) {
     (Value::Object(data_entries), lines, warns)
 }
 
+/// Last measured use of the persistent volumes; null before the first
+/// measurement is complete (see [`crate::core::storage_usage`]).
+fn storage_section() -> (Value, Vec<String>) {
+    let Some(data) = crate::core::storage_usage::latest() else {
+        return (Value::Null, Vec::new());
+    };
+    let mut lines = vec!["storage".to_string()];
+    for section in ["volumes", "engines"] {
+        for (name, value) in data[section].as_object().into_iter().flatten() {
+            let bytes = value["used_bytes"].as_u64().or(value.as_u64()).unwrap_or(0);
+            lines.push(format!("  {name}: {} used", fmt_bytes(bytes)));
+        }
+    }
+    (data, lines)
+}
+
 fn fmt_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut value = bytes as f64;
@@ -523,6 +565,9 @@ fn sandbox_section(config: &Config) -> (Value, Vec<String>) {
     let probe = crate::sandbox::detect::probe_environment(None);
     let runtime = probe.runtime.to_string();
     let backend = probe.chosen_backend.clone();
+    // The same check `sandbox-exec` does before every launch: while it fails,
+    // no job or session can start.
+    let error = crate::sandbox::cli::validate_backend_probe(probe.runtime, &probe).err();
 
     let mut lines = vec!["sandbox".to_string()];
     lines.push(format!(
@@ -534,6 +579,10 @@ fn sandbox_section(config: &Config) -> (Value, Vec<String>) {
             backend.clone()
         }
     ));
+
+    if let Some(error) = &error {
+        lines.push(format!("  error: {error}"));
+    }
 
     let mut jobs_by_runtime: BTreeMap<String, u32> = BTreeMap::new();
     let mut jobs: Vec<Value> = Vec::new();
@@ -562,6 +611,7 @@ fn sandbox_section(config: &Config) -> (Value, Vec<String>) {
         json!({
             "runtime": runtime,
             "backend": backend,
+            "error": error,
             "jobs": jobs,
         }),
         lines,
@@ -638,11 +688,22 @@ fn auth_section(config: &Config) -> (Value, Vec<String>) {
         None => "  last quota-exhausted: none".to_string(),
     });
 
+    let models_probe =
+        crate::core::commands::models::antigravity_models_probe_state(&config.antigravity_path);
+    if let Some(ref probe) = models_probe {
+        if probe.signed_out {
+            lines.push("  models probe: signed out".to_string());
+        } else if let Some(ref err) = probe.last_error {
+            lines.push(format!("  models probe error: {err}"));
+        }
+    }
+
     (
         json!({
             "present": present,
             "credential_mtime_unix": cred_mtime.map(|m| m.timestamp()),
             "last_quota_exhausted": last_quota,
+            "models_probe": models_probe,
         }),
         lines,
     )
@@ -652,7 +713,46 @@ fn auth_section(config: &Config) -> (Value, Vec<String>) {
 // toolchains
 // ---------------------------------------------------------------------------
 
+/// Toolchains rarely change inside a running container; cache the probe result
+/// for 1 hour so `/api/v1/info` does not spawn 7 version commands on every poll.
+const TOOLCHAINS_CACHE_TTL: Duration = Duration::from_secs(3600);
+
+type ToolchainsCacheEntry = (Instant, (Value, Vec<String>));
+
+static TOOLCHAINS_FLIGHT: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+static TOOLCHAINS_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<ToolchainsCacheEntry>>> =
+    std::sync::OnceLock::new();
+
 fn toolchains_section() -> (Value, Vec<String>) {
+    let now = Instant::now();
+    {
+        let cache = TOOLCHAINS_CACHE
+            .get_or_init(|| std::sync::Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((expires_at, ref cached)) = *cache {
+            if expires_at > now {
+                return cached.clone();
+            }
+        }
+    }
+    let _flight = TOOLCHAINS_FLIGHT
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    {
+        let cache = TOOLCHAINS_CACHE
+            .get_or_init(|| std::sync::Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((expires_at, ref cached)) = *cache {
+            if expires_at > now {
+                return cached.clone();
+            }
+        }
+    }
+
     let mut lines = vec!["toolchains".to_string()];
     let mut data_entries = serde_json::Map::new();
     for (program, version_arg) in TOOLCHAINS {
@@ -660,7 +760,13 @@ fn toolchains_section() -> (Value, Vec<String>) {
         lines.push(format!("  {program}: {version}"));
         data_entries.insert((*program).to_string(), json!(version));
     }
-    (Value::Object(data_entries), lines)
+    let result = (Value::Object(data_entries), lines);
+    *TOOLCHAINS_CACHE
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) =
+        Some((Instant::now() + TOOLCHAINS_CACHE_TTL, result.clone()));
+    result
 }
 
 /// Runs `<program> <version_arg>`, returns the first output line, bounded by
@@ -668,12 +774,16 @@ fn toolchains_section() -> (Value, Vec<String>) {
 /// "not installed", no output -> "not installed", exceeded bound -> "timed
 /// out".
 fn probe_tool_with_timeout(program: &str, version_arg: &str, timeout: Duration) -> String {
-    let mut child = match Command::new(program)
-        .arg(version_arg)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    {
+    // PATH may lead into the home, which jobs can write to.
+    let home = crate::core::program::process_home();
+    let started =
+        crate::core::program::engine_program(Path::new(program), &home, &[]).and_then(|mut cmd| {
+            cmd.arg(version_arg)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        });
+    let mut child = match started {
         Ok(child) => child,
         Err(_) => return "not installed".to_string(),
     };
@@ -737,7 +847,10 @@ mod tests {
 
     #[test]
     fn test_probe_installed_tool_or_skip() {
-        let installed = Command::new("git").arg("--version").output().is_ok();
+        let installed = std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_ok();
         let got = probe_tool_with_timeout("git", "--version", TOOL_PROBE_TIMEOUT);
         if installed {
             assert!(got.starts_with("git version"), "unexpected: {got}");
@@ -844,6 +957,8 @@ mod tests {
         assert!(out.data["auth"]["present"].is_boolean());
         assert!(out.data["toolchains"].get("git").is_some());
         assert!(out.data["instructions"]["state"].is_string());
+        assert!(out.data["config"]["compaction"]["auto"].is_boolean());
+        assert!(out.data["config"]["compaction"]["before_retry"].is_boolean());
         assert!(out.exit_code == 0);
 
         let _ = std::fs::remove_dir_all(&tmp);

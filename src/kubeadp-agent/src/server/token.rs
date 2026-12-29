@@ -1,4 +1,4 @@
-//! Operator-token handling for the agent-run API surface.
+//! Operator-token handling for the kubeadp-agent API surface.
 //!
 //! The [`crate::server::auth`] layer compares bearer credentials in
 //! constant time. Instead of comparing raw token strings (whose lengths

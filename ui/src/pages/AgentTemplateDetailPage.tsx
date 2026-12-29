@@ -1,7 +1,11 @@
+import FactChip from '../components/FactChip';
 import React, { useState } from 'react';
-import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useHashTab } from '../hooks/useHashTab';
 import { useQuery } from '@tanstack/react-query';
-import api, { engineDisplayName } from '../api/client';
+import api, { formatHosts } from '../api/client';
+import { EngineLabel } from '../components/EngineLabel';
+import { templateScope } from '../utils/templates';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -10,7 +14,10 @@ import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import RawButton from '../components/RawButton';
+import { EditIconButton } from '../components/EditIconButton';
 import { DetailSkeleton } from '../components/Skeleton';
+import CreateButton from '../components/CreateButton';
+import { DeleteIconButton } from '../components/ActionIconButtons';
 
 type TemplateTabId = 'overview' | 'agents';
 
@@ -41,21 +48,15 @@ const TEMPLATE_TABS: { id: TemplateTabId; label: string; icon: React.ReactNode }
   },
 ];
 
+const TAB_IDS: readonly TemplateTabId[] = ['overview', 'agents'];
+
 function AgentTemplateDetailPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
   const navigate = useNavigate();
-  const location = useLocation();
   const { addToast } = useToast();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
-  const hashTab = location.hash.replace('#', '') as TemplateTabId;
-  const initialTab: TemplateTabId = ['overview', 'agents'].includes(hashTab) ? hashTab : 'overview';
-  const [activeTab, setActiveTab] = useState<TemplateTabId>(initialTab);
-
-  const handleTabChange = (tab: TemplateTabId) => {
-    setActiveTab(tab);
-    window.history.replaceState(null, '', `${location.pathname}#${tab}`);
-  };
+  const [activeTab, handleTabChange] = useHashTab(TAB_IDS, 'overview');
 
   const { data: tmpl, isLoading, error } = useQuery({
     queryKey: ['agent-template', namespace, name],
@@ -72,7 +73,7 @@ function AgentTemplateDetailPage() {
       const agents = query.state.data?.agents;
       // Poll every 5s while any referencing agent is in a transitional state
       if (agents?.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)) return 5000;
-      return false;
+      return 15000;
     },
   });
 
@@ -86,11 +87,11 @@ function AgentTemplateDetailPage() {
     return (
       <ErrorState
         error={error}
-        resource="Agent Template"
+        resource="Template"
         notFoundDetail={`The agent template "${name}" in namespace "${namespace}" does not exist.`}
-        breadcrumbs={[{ label: 'Agent Templates', to: '/templates' }, { label: name || '' }]}
+        breadcrumbs={[{ label: 'Templates', to: '/templates' }, { label: name || '' }]}
         backTo="/templates"
-        backLabel="Agent Templates"
+        backLabel="Templates"
       />
     );
   }
@@ -98,47 +99,30 @@ function AgentTemplateDetailPage() {
   return (
     <div className="animate-fade-in">
       <Breadcrumbs items={[
-        { label: 'Agent Templates', to: '/templates' },
-        { label: namespace!, isNamespace: true },
+        { label: 'Templates', to: '/templates' },
         { label: name! },
       ]} />
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}
         <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-xl font-bold text-stone-900">{tmpl.name}</h2>
-              <p className="text-xs text-stone-400 mt-0.5 font-mono">{tmpl.namespace}</p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-xl font-bold text-stone-900 break-words">{tmpl.name}</h2>
+              <div className="mt-1.5">
+                <FactChip label="Namespace">{tmpl.namespace}</FactChip>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Link
-                to={`/agents/create?template=${tmpl.namespace}/${tmpl.name}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                </svg>
-                Create Agent
-              </Link>
-              <Link
-                to={`/templates/${tmpl.namespace}/${tmpl.name}/edit`}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors"
-              >
-                Edit
-              </Link>
-              <button
-                onClick={() => setShowDeleteDialog(true)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-colors"
-              >
-                Delete
-              </button>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
+              <CreateButton items={[{ label: 'Agent', to: `/agents/create?template=${tmpl.namespace}/${tmpl.name}` }]} />
               <RawButton
                 queryKey={['agent-template', namespace!, name!]}
                 loadYaml={() => api.getAgentTemplateYaml(namespace!, name!)}
                 resource="AgentTemplate"
                 subtitle={`${namespace}/${name}`}
               />
+              <EditIconButton to={`/templates/${tmpl.namespace}/${tmpl.name}/edit`} />
+              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} />
             </div>
           </div>
         </div>
@@ -162,7 +146,7 @@ function AgentTemplateDetailPage() {
                   {tab.label}
                   {tab.id === 'agents' && referencingAgents.length > 0 && (
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
-                      isActive ? 'bg-primary-100 text-primary-600' : 'bg-stone-200 text-stone-500'
+                      isActive ? 'bg-primary-100 text-primary-600' : 'bg-stone-200 text-stone-700'
                     }`}>
                       {referencingAgents.length}
                     </span>
@@ -179,36 +163,40 @@ function AgentTemplateDetailPage() {
             {/* Labels */}
             {tmpl.labels && Object.keys(tmpl.labels).length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Labels</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Labels</h3>
                 <Labels labels={tmpl.labels} />
               </div>
             )}
 
             {/* Configuration */}
             <div>
-              <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Configuration</h3>
+              <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Configuration</h3>
               <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                {tmpl.engine && (
-                  <div>
-                    <dt className="text-xs text-stone-400">Engine</dt>
-                    <dd className="mt-1 text-sm text-stone-700 font-mono">{engineDisplayName(tmpl.engine)}</dd>
-                  </div>
-                )}
+                <div>
+                  <dt className="text-xs text-stone-400">Engine</dt>
+                  <dd className="mt-1 text-sm text-stone-700 font-mono">
+                    {tmpl.engine ? <EngineLabel engine={tmpl.engine} /> : 'Default'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-stone-400">Hosted Workloads</dt>
+                  <dd className="mt-1 text-sm text-stone-700">
+                    {formatHosts(tmpl.hosts)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-stone-400">Available To</dt>
+                  <dd className="mt-1 text-sm text-stone-700">{templateScope(tmpl)}</dd>
+                </div>
                 {tmpl.workspaceDir && (
                   <div>
                     <dt className="text-xs text-stone-400">Workspace Directory</dt>
                     <dd className="mt-1 text-sm text-stone-700 font-mono">{tmpl.workspaceDir}</dd>
                   </div>
                 )}
-                {tmpl.serviceAccountName && (
-                  <div>
-                    <dt className="text-xs text-stone-400">Service Account</dt>
-                    <dd className="mt-1 text-sm text-stone-700 font-mono">{tmpl.serviceAccountName}</dd>
-                  </div>
-                )}
                 {tmpl.worker && Object.keys(tmpl.worker).length > 0 && (
                   <div className="col-span-2">
-                    <dt className="text-xs text-stone-400">Worker Settings</dt>
+                    <dt className="text-xs text-stone-400">Agent Settings</dt>
                     <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
                       {JSON.stringify(tmpl.worker, null, 2)}
                     </dd>
@@ -220,7 +208,7 @@ function AgentTemplateDetailPage() {
             {/* Conditions */}
             {tmpl.conditions && tmpl.conditions.length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Conditions</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Conditions</h3>
                 <div className="space-y-2">
                   {tmpl.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
@@ -238,7 +226,7 @@ function AgentTemplateDetailPage() {
                         <p className="text-xs text-stone-500 mt-1">Reason: {formatReason(condition.reason)}</p>
                       )}
                       {condition.message && (
-                        <p className="text-xs text-stone-400 mt-1">{formatConditionMessage(condition.message)}</p>
+                        <p className="text-xs text-stone-400 mt-1 whitespace-pre-line break-words">{formatConditionMessage(condition.message)}</p>
                       )}
                     </div>
                   ))}
@@ -249,7 +237,7 @@ function AgentTemplateDetailPage() {
             {/* Credentials */}
             {tmpl.credentials && tmpl.credentials.length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
                   Credentials ({tmpl.credentials.length})
                 </h3>
                 <div className="space-y-2">
@@ -274,7 +262,7 @@ function AgentTemplateDetailPage() {
             {/* Plugins */}
             {tmpl.plugins && tmpl.plugins.length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
                   Plugins ({tmpl.plugins.length})
                 </h3>
                 <div className="space-y-2">
@@ -308,7 +296,7 @@ function AgentTemplateDetailPage() {
             {/* OpenCode Config */}
             {tmpl.config && Object.keys(tmpl.config).length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
                   OpenCode Config
                 </h3>
                 <pre className="text-xs text-stone-600 font-mono bg-stone-50 rounded-lg p-4 border border-stone-100 overflow-x-auto">
@@ -317,48 +305,6 @@ function AgentTemplateDetailPage() {
               </div>
             )}
 
-            {/* Contexts */}
-            {tmpl.contexts && tmpl.contexts.length > 0 && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
-                  Contexts ({tmpl.contexts.length})
-                </h3>
-                <div className="space-y-2">
-                  {tmpl.contexts.map((ctx, idx) => (
-                    <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">
-                          {ctx.name || `Context ${idx + 1}`}
-                        </span>
-                        <span className="text-[11px] px-2 py-0.5 rounded-md bg-red-50 text-red-600 border border-red-200 font-medium">
-                          {ctx.type}
-                        </span>
-                      </div>
-                      {ctx.description && (
-                        <p className="mt-1 text-xs text-stone-500">{ctx.description}</p>
-                      )}
-                      {ctx.mountPath && (
-                        <p className="mt-1 text-[11px] text-stone-400 font-mono">
-                          mount: {ctx.mountPath}
-                        </p>
-                      )}
-                      {ctx.sync && ctx.sync.enabled && (
-                        <div className="mt-1.5 flex items-center gap-2">
-                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 border border-emerald-200 font-medium">
-                            sync: {ctx.sync.policy || 'HotReload'}
-                          </span>
-                          {ctx.sync.interval && (
-                            <span className="text-[11px] text-stone-400">
-                              every {ctx.sync.interval}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         )}
 
@@ -367,18 +313,18 @@ function AgentTemplateDetailPage() {
           <div className="px-6 py-5">
             {referencingAgents.length === 0 ? (
               <div className="text-center py-8">
-                <svg className="w-10 h-10 text-stone-300 dark:text-stone-400 mx-auto mb-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <svg className="w-10 h-10 text-stone-300 mx-auto mb-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                   <rect x="5" y="11" width="14" height="10" rx="2" />
                   <circle cx="9" cy="16" r="1" />
                   <circle cx="15" cy="16" r="1" />
                   <path d="M9 7L9 4M15 7L15 4M12 7L12 2" />
                 </svg>
-                <p className="text-sm text-stone-400">No agents are using this template yet.</p>
+                <p className="text-sm text-stone-400">No agents use this template.</p>
                 <Link
                   to={`/agents/create?template=${tmpl.namespace}/${tmpl.name}`}
                   className="inline-flex items-center gap-1.5 mt-3 px-3 py-1.5 text-xs font-medium text-primary-600 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors"
                 >
-                  Create Agent from this Template
+                  New Agent from this Template
                 </Link>
               </div>
             ) : (
@@ -392,11 +338,11 @@ function AgentTemplateDetailPage() {
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="min-w-0">
                         <div>
-                          <span className="text-sm font-medium text-stone-800 group-hover:text-stone-900">{agent.name}</span>
+                          <span className="text-sm font-medium text-stone-800 group-hover:text-stone-900 break-words">{agent.name}</span>
                           <span className="text-xs text-stone-400 ml-2">{agent.namespace}</span>
                         </div>
                         {agent.profile && (
-                          <p className="text-xs text-stone-400 truncate mt-0.5">{agent.profile}</p>
+                          <p className="text-xs text-stone-400 break-words sm:truncate mt-0.5">{agent.profile}</p>
                         )}
                       </div>
                     </div>
@@ -404,8 +350,9 @@ function AgentTemplateDetailPage() {
                       <AgentStatusBadge
                         suspended={agent.serverStatus?.suspended}
                         ready={agent.serverStatus?.ready}
+                        deleting={agent.serverStatus?.deleting}
                       />
-                      <svg className="w-4 h-4 text-stone-300 dark:text-stone-400 group-hover:text-stone-500 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <svg className="w-4 h-4 text-stone-300 group-hover:text-stone-500 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
                       </svg>
                     </div>

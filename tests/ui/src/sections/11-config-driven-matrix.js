@@ -10,13 +10,13 @@ async function runSection(page, h, ctx) {
     ['worker_quota_audit', '/agents'],
     ['worker_quota_warn', '/agents'],
     ['worker_quota_strict', '/agents'],
-    ['worker_share_on', '/agents'],
-    ['worker_share_off', '/agents'],
+    ['session_share_on', '/sessions'],
+    ['session_share_off', '/sessions'],
     ['orchestrator_no_create_job', '/agents'],
     ['worker_no_create_session', '/agents'],
   ];
   const engines = ['opencode', 'claude-code', 'antigravity'];
-  const controls = ['models_tab', 'auth_section', 'remote_control', 'storage_panel', 'quota_tab', 'share_tab', 'create_job_btn', 'create_session_btn'];
+  const controls = ['models_tab', 'auth_section', 'storage_panel', 'quota_tab', 'share_link_btn', 'create_job_btn', 'create_session_btn'];
 
   let lastRoute = '';
   for (const [variant, route] of agentVariants) {

@@ -8,7 +8,6 @@ import { cronJobFieldRegistry } from './cronjob';
 import { jobFieldRegistry } from './job';
 import { kubeadpConfigFieldRegistry } from './kubeadpconfig';
 import { projectFieldRegistry } from './project';
-import { registryFieldRegistry } from './registry';
 import { teamFieldRegistry } from './team';
 
 export { IGNORED_FIELDS } from './ignoredFields';
@@ -23,6 +22,5 @@ export const FORM_REGISTRIES: Record<CrdKind, FormFieldRegistry> = {
   Job: jobFieldRegistry,
   KubeadpConfig: kubeadpConfigFieldRegistry,
   Project: projectFieldRegistry,
-  Registry: registryFieldRegistry,
   Team: teamFieldRegistry,
 };

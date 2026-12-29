@@ -322,7 +322,13 @@ fn authed_inbox(
     let fail = |msg: &'static str| -> Result<Inbox, StatusCode> {
         let n = AUTH_FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
         if n == 1 || n.is_multiple_of(10) {
-            eprintln!("a2a inbox: repeated auth failures: {n} ({msg})");
+            tracing::warn!(
+                component = "a2a",
+                count = n,
+                error = %msg,
+                action = "ignored",
+                "repeated auth failures on a2a inbox"
+            );
         }
         Err(StatusCode::UNAUTHORIZED)
     };
@@ -555,7 +561,7 @@ mod tests {
             print_timeout: None,
             created_at: chrono::Utc::now(),
             worktree_path: root.join(run),
-            branch: format!("agent-run/{run}"),
+            branch: format!("job/{run}"),
             base_ref: "main".to_string(),
             conversation_id: None,
             retry_count: 0,
@@ -575,11 +581,13 @@ mod tests {
             started_at: Some(chrono::Utc::now()),
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
 
             forked_from: None,
+            continuation_count: 0,
         };
         meta.save(root).unwrap();
     }

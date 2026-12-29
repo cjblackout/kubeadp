@@ -152,8 +152,7 @@ SPIRE); migration is a **direct cutover**, not a long-lived Legacy mode.
 
 ### A. Status quo: shared root key + HMAC derivations (rejected for the target)
 
-Kept during development (M0 keeps documenting both: the shipped behaviour in
-§13.3, the target in §7), but not the target. Shortcomings are in Context above
+Kept during development, but not the target. Shortcomings are in Context above
 (shared secret, forgeable creator authority, no policy, no per-principal
 revocation, no authoritative directory). It also makes "team" boundaries real
 only at the peer-group granularity; every member can impersonate the group.
@@ -329,7 +328,7 @@ CiliumNetworkPolicies (§10.5).
   fabricate creator proofs, and read/modify the group's jobsets — it can talk
   as any member and to any member. There is no per-principal boundary.
 - **Full control-plane escalation**: with the group API token it calls
-  `/api/v1` on every member pod (start jobs, kill, GC, remote-control, read the
+  `/api/v1` on every member pod (start jobs, kill, GC, read the
   audit of every job the group can see). A single pod compromise is a group and
   control-plane compromise.
 - **No targeted revocation**: revoking the group means rotating the shared
@@ -365,7 +364,7 @@ CiliumNetworkPolicies (§10.5).
   - A one-time caches-drop of the whole bundle (compromise the operator or its
     per-Agent channel) would let the attacker impersonate up to the delegated
     principals until the next bundle revision / revocation; the audit stream
-    (M5) makes this detectable. The per-Agent channel is locked down (M6) and
+    makes this detectable. The per-Agent channel is locked down and
     the operator is itself a minimised pod.
   - A pod holding a valid bundle can keep *reading* what it may already read
     for up to `maxStale` after revocation; bounded and measurable.

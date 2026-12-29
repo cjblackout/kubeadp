@@ -47,10 +47,12 @@ func (h *TeamHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	crByName := make(map[string]*kubeadpv1alpha1.Team)
 	var teamCRs kubeadpv1alpha1.TeamList
-	if err := k8sClient.List(ctx, &teamCRs, client.InNamespace(namespace)); err == nil {
-		for i := range teamCRs.Items {
-			crByName[teamCRs.Items[i].Name] = &teamCRs.Items[i]
-		}
+	if err := k8sClient.List(ctx, &teamCRs, client.InNamespace(namespace)); err != nil {
+		writeK8sError(w, "Failed to list teams", err)
+		return
+	}
+	for i := range teamCRs.Items {
+		crByName[teamCRs.Items[i].Name] = &teamCRs.Items[i]
 	}
 
 	seen := make(map[string]bool, len(teamList))
@@ -59,6 +61,7 @@ func (h *TeamHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, t := range teamList {
 		tr := toTeamResponse(t)
+		tr.Namespace = namespace
 		if cr, ok := crByName[t.Group]; ok {
 			applyTeamCR(&tr, cr)
 		}
@@ -107,10 +110,14 @@ func (h *TeamHandler) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func applyTeamCR(tr *types.TeamResponse, cr *kubeadpv1alpha1.Team) {
+	tr.Namespace = cr.Namespace
 	tr.DisplayName = cr.Spec.DisplayName
 	tr.Description = cr.Spec.Description
-	tr.Suspend = cr.Spec.Suspend
 	tr.Spec = cr.Spec.DeepCopy()
+	if !cr.CreationTimestamp.IsZero() {
+		t := cr.CreationTimestamp.Time
+		tr.CreatedAt = &t
+	}
 }
 
 func teamCRToResponse(cr *kubeadpv1alpha1.Team) types.TeamResponse {
@@ -128,7 +135,6 @@ func teamCRToResponse(cr *kubeadpv1alpha1.Team) types.TeamResponse {
 	}
 	tr := types.TeamResponse{
 		Group:      cr.Name,
-		SecretName: "kubeadp-group-" + cr.Name,
 		Valid:      true,
 		Members:    []types.TeamMemberResponse{},
 		Conditions: conditions,
@@ -142,7 +148,7 @@ func toTeamResponse(t *teams.Team) types.TeamResponse {
 	for _, m := range t.Members {
 		mr := types.TeamMemberResponse{
 			Name:         m.Name,
-			Role:         m.Role,
+			Hosts:        m.Hosts,
 			Engine:       m.Engine,
 			EngineSource: m.EngineSource,
 			Ready:        m.Ready,
@@ -153,15 +159,16 @@ func toTeamResponse(t *teams.Team) types.TeamResponse {
 			sessions := make([]types.TeamSessionResponse, 0, len(m.Sessions))
 			for _, s := range m.Sessions {
 				sr := types.TeamSessionResponse{
-					Name:     s.Name,
-					Phase:    s.Phase,
-					Engine:   s.Engine,
-					Restarts: s.Restart,
+					Name:        s.Name,
+					DisplayName: s.DisplayName,
+					Phase:       s.Phase,
+					Engine:      s.Engine,
+					Restarts:    s.Restart,
 				}
 				if len(s.Jobs) > 0 {
 					jobs := make([]types.TeamJobResponse, 0, len(s.Jobs))
 					for _, j := range s.Jobs {
-						jobs = append(jobs, types.TeamJobResponse{Name: j.Name, State: j.State})
+						jobs = append(jobs, types.TeamJobResponse{Name: j.Name, DisplayName: j.DisplayName, State: j.State})
 					}
 					sr.Jobs = jobs
 				}
@@ -181,14 +188,12 @@ func toTeamResponse(t *teams.Team) types.TeamResponse {
 		})
 	}
 	return types.TeamResponse{
-		Group:      t.Group,
-		SecretName: t.SecretName,
-		Valid:      t.Valid,
-		Members:    members,
+		Group:   t.Group,
+		Valid:   t.Valid,
+		Members: members,
 		Jobs: types.TeamJobCountsResponse{
 			Running: t.Jobs.Running,
 			Queued:  t.Jobs.Queued,
-			Adopted: t.Jobs.Adopted,
 		},
 		Conditions: conditions,
 	}
@@ -198,12 +203,10 @@ func toTeamResponse(t *teams.Team) types.TeamResponse {
 func (h *TeamHandler) Create(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	var req struct {
-		Name        string                            `json:"name"`
-		DisplayName string                            `json:"displayName,omitempty"`
-		Description string                            `json:"description,omitempty"`
-		A2A         *kubeadpv1alpha1.TeamA2ASpec      `json:"a2a,omitempty"`
-		Defaults    *kubeadpv1alpha1.TeamDefaultsSpec `json:"defaults,omitempty"`
-		Suspend     bool                              `json:"suspend,omitempty"`
+		Name        string                       `json:"name"`
+		DisplayName string                       `json:"displayName,omitempty"`
+		Description string                       `json:"description,omitempty"`
+		A2A         *kubeadpv1alpha1.TeamA2ASpec `json:"a2a,omitempty"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -223,8 +226,6 @@ func (h *TeamHandler) Create(w http.ResponseWriter, r *http.Request) {
 			DisplayName: req.DisplayName,
 			Description: req.Description,
 			A2A:         req.A2A,
-			Defaults:    req.Defaults,
-			Suspend:     req.Suspend,
 		},
 	}
 	k8sClient := h.getClient(r)
@@ -251,8 +252,7 @@ func (h *TeamHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeK8sError(w, "Team not found", err)
 		return
 	}
-	team.Spec = req
-	if err := k8sClient.Update(r.Context(), &team); err != nil {
+	if err := updateSpec(r.Context(), k8sClient, &team, func() { team.Spec = req }); err != nil {
 		writeK8sError(w, "Failed to update team", err)
 		return
 	}
@@ -318,11 +318,12 @@ func (h *TeamHandler) MoveMember(w http.ResponseWriter, r *http.Request) {
 
 	var agent kubeadpv1alpha1.Agent
 	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err != nil {
-		writeK8sError(w, "Agent not found", err)
+		writeK8sError(w, "Failed to get Agent", err)
 		return
 	}
-	agent.Spec.TeamRef = &kubeadpv1alpha1.TeamReference{Name: req.TargetTeam}
-	if err := k8sClient.Update(ctx, &agent); err != nil {
+	if err := updateField(ctx, k8sClient, &agent, func() {
+		agent.Spec.TeamRef = &kubeadpv1alpha1.TeamReference{Name: req.TargetTeam}
+	}); err != nil {
 		writeK8sError(w, "Failed to move agent to target team", err)
 		return
 	}

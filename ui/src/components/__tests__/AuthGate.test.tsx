@@ -32,7 +32,7 @@ describe('AuthGate', () => {
     renderGate(401);
     await waitFor(() => expect(screen.getByText('Sign in with SSO')).toBeTruthy());
     expect(screen.queryByText('application data')).toBeNull();
-    expect(screen.queryByText(/session ended/i)).toBeNull();
+    expect(screen.queryByText(/session has expired/i)).toBeNull();
   });
 
   it('renders the application once the server accepts the caller', async () => {
@@ -47,13 +47,13 @@ describe('AuthGate', () => {
     await waitFor(() => expect(screen.getByText('Sign in with SSO')).toBeTruthy());
     expect(screen.queryByText('application data')).toBeNull();
     expect(qc.getQueryData(['secret'])).toBeUndefined();
-    expect(screen.getByText(/session ended/i)).toBeTruthy();
+    expect(screen.getByText(/session has expired/i)).toBeTruthy();
   });
 
   it('explains a refused login on the login screen', async () => {
     window.history.pushState(null, '', '/?login_error=not_allowed');
     renderGate(401);
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/not allowed/i));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/not permitted/i));
     expect(window.location.search).toBe('');
   });
 

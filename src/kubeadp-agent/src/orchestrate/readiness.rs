@@ -1,10 +1,8 @@
-use crate::orchestrate::logging::log_event;
 use std::collections::HashMap;
 use std::env;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -72,8 +70,8 @@ pub fn binary_ready(
 /// * Takes the `shutdown` flag and aborts promptly if set during the 30s wait loop.
 /// * On EVERY exit path (timeout, try_wait error, shutdown) the child is killed
 ///   and wait()ed so no zombie/orphan `claude auth status` is left.
-/// * Non-zero exit → `status-failed (rc=..)` regardless of stdout content.
-/// * `not-logged-in` only when rc==0 and `loggedIn` is not `true`.
+/// * `"loggedIn": false` → `not-logged-in`, whatever the exit code.
+/// * Any other non-zero exit → `status-failed (rc=..)`.
 ///
 /// Returns `(is_ready, reason)`.
 pub fn claude_readiness(
@@ -87,14 +85,23 @@ pub fn claude_readiness(
         None => return (false, "binary-missing".to_string()),
     };
 
-    let mut cmd = Command::new(&resolved_binary);
+    let home = env_vars
+        .get("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(crate::core::program::process_home);
+    let mut cmd =
+        match crate::core::program::engine_program_with_env(&resolved_binary, &home, &[], env_vars)
+        {
+            Ok(cmd) => cmd,
+            Err(e) => return (false, format!("sandbox-failed ({e})")),
+        };
     cmd.args(["auth", "status", "--json"]);
-    cmd.envs(env_vars);
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
 
     let start = Instant::now();
-    let mut child = match cmd.spawn() {
+    let mut child = match crate::core::spawn::spawn_command_tracked(&mut cmd, "claude auth status")
+    {
         Ok(c) => c,
         Err(e) => return (false, format!("binary-broken ({})", e)),
     };
@@ -144,25 +151,39 @@ pub fn claude_readiness(
         return (false, "binary-broken (timeout)".to_string());
     }
 
-    // Child exited normally; collect output.
-    let output = match child.wait_with_output() {
-        Ok(o) => o,
-        Err(e) => return (false, format!("binary-broken ({})", e)),
-    };
+    // Child already exited (reaped by `try_wait` or recovered via
+    // `TrackedChild::recover_echild`); read the pipes directly instead of
+    // calling `wait_with_output()`, which would fail with ECHILD on a reaper
+    // race.
+    use std::io::Read;
+    let mut stdout = Vec::new();
+    if let Some(mut s) = child.stdout.take() {
+        let _ = s.read_to_end(&mut stdout);
+    }
+    let mut stderr = Vec::new();
+    if let Some(mut s) = child.stderr.take() {
+        let _ = s.read_to_end(&mut stderr);
+    }
 
-    // Fix #6: check rc FIRST.
+    // Without a login the command answers `"loggedIn": false` AND exits with 1:
+    // an explicit answer counts before the exit code.
+    let logged_in = serde_json::from_slice::<serde_json::Value>(&stdout)
+        .ok()
+        .and_then(|v| v.get("loggedIn").and_then(serde_json::Value::as_bool));
+    if logged_in == Some(false) {
+        return (false, "not-logged-in".to_string());
+    }
+
     let rc = exit_status.as_ref().and_then(|s| s.code()).unwrap_or(-1);
 
     if rc != 0 {
         // Non-zero rc → status-failed regardless of stdout.
         let stderr_tail = {
-            let mut start = output.stderr.len().saturating_sub(200);
-            while start < output.stderr.len() && (output.stderr[start] & 0xC0) == 0x80 {
+            let mut start = stderr.len().saturating_sub(200);
+            while start < stderr.len() && (stderr[start] & 0xC0) == 0x80 {
                 start += 1;
             }
-            String::from_utf8_lossy(&output.stderr[start..])
-                .trim()
-                .to_string()
+            String::from_utf8_lossy(&stderr[start..]).trim().to_string()
         };
         return (
             false,
@@ -178,11 +199,8 @@ pub fn claude_readiness(
         );
     }
 
-    // rc == 0: check loggedIn.
-    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&output.stdout) {
-        if val.get("loggedIn") == Some(&serde_json::Value::Bool(true)) {
-            return (true, "ok".to_string());
-        }
+    if logged_in == Some(true) {
+        return (true, "ok".to_string());
     }
 
     (false, "not-logged-in".to_string())
@@ -205,12 +223,13 @@ pub fn wait_until_ready(
         poll_interval,
         shutdown,
         shutdown,
+        &|_| {},
     )
 }
 
 /// Like [`wait_until_ready`], but also aborts promptly when `paused` is set
 /// (e.g. by `POST /api/v1/sessions/{name}/stop` or `/restart`), returning
-/// `(false, "paused")`.
+/// `(false, "paused")`. `on_wait` gets every new reason for waiting.
 pub fn wait_until_ready_with_pause(
     binary: &Path,
     env_vars: &HashMap<String, String>,
@@ -218,6 +237,7 @@ pub fn wait_until_ready_with_pause(
     poll_interval: Duration,
     shutdown: &AtomicBool,
     paused: &AtomicBool,
+    on_wait: &dyn Fn(&str),
 ) -> (bool, String) {
     let mut last_reason: Option<String> = None;
     let timeout = Duration::from_secs(30);
@@ -225,6 +245,7 @@ pub fn wait_until_ready_with_pause(
     while !shutdown.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst) {
         let (ready, reason) = claude_readiness(binary, env_vars, timeout, shutdown);
         if ready {
+            crate::logging::succeeded(&format!("readiness:{session_name}"));
             return (true, reason);
         }
         if reason == "shutdown" {
@@ -235,19 +256,27 @@ pub fn wait_until_ready_with_pause(
         }
 
         if last_reason.as_deref() != Some(&reason) {
+            on_wait(&reason);
             if reason == "not-logged-in" {
-                log_event(
-                    session_name,
-                    "Claude Code is not logged in; run 'claude auth login' in the code-server terminal. Waiting (no restart needed).",
+                tracing::info!(
+                    component = "supervisor",
+                    session = %session_name,
+                    reason = "not-logged-in",
+                    hint = "sign in on the page of the agent or run 'claude auth login' in its terminal",
+                    "Claude Code is not signed in; waiting"
                 );
             } else {
-                log_event(
-                    session_name,
-                    &format!(
-                        "Claude Code unavailable: {}. This is NOT an auth problem; check the image. Retrying every {:.0}s.",
-                        reason,
-                        poll_interval.as_secs_f64()
-                    ),
+                crate::logging::fail_event(
+                    tracing::Level::WARN,
+                    &format!("readiness:{session_name}"),
+                    &crate::logging::FailureContext {
+                        component: "supervisor",
+                        session: Some(session_name),
+                        msg: "Claude Code unavailable",
+                        ..Default::default()
+                    },
+                    "retry",
+                    &reason,
                 );
             }
             last_reason = Some(reason.clone());
@@ -276,7 +305,6 @@ pub fn wait_until_ready_with_pause(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -315,10 +343,7 @@ mod tests {
 
     /// Helper: write a tiny executable shell script.
     fn write_script(path: &Path, content: &str) {
-        std::fs::write(path, content).unwrap();
-        let mut perms = std::fs::metadata(path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(path, perms).unwrap();
+        crate::core::spawn::write_executable_script(path, content).unwrap();
     }
 
     #[test]
@@ -380,6 +405,26 @@ mod tests {
             reason
         );
 
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    /// Without a login `claude auth status --json` exits with 1.
+    #[test]
+    fn test_rc1_with_logged_in_false_is_not_logged_in() {
+        let temp_dir = unique_test_dir("test_readiness_rc1_notlogged");
+        let script = temp_dir.join("fake-claude-rc1-notlogged");
+        write_script(
+            &script,
+            "#!/bin/sh\necho '{\"loggedIn\": false, \"authMethod\": \"none\"}'\nexit 1\n",
+        );
+        let (ready, reason) = claude_readiness(
+            Path::new("fake-claude-rc1-notlogged"),
+            &test_env_with_bin(&temp_dir),
+            Duration::from_secs(2),
+            &make_shutdown(),
+        );
+        assert!(!ready);
+        assert_eq!(reason, "not-logged-in");
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
@@ -532,6 +577,7 @@ mod tests {
             paused_c.store(true, Ordering::SeqCst);
         });
 
+        let waits = std::cell::RefCell::new(Vec::new());
         let before = std::time::Instant::now();
         let (ready, reason) = wait_until_ready_with_pause(
             Path::new("/nonexistent/binary/path/12345"),
@@ -540,12 +586,14 @@ mod tests {
             Duration::from_secs(30),
             &shutdown,
             &paused,
+            &|reason| waits.borrow_mut().push(reason.to_string()),
         );
         let elapsed = before.elapsed();
         let _ = handle.join();
 
         assert!(!ready);
         assert_eq!(reason, "paused");
+        assert_eq!(*waits.borrow(), ["binary-missing"]);
         assert!(
             elapsed < Duration::from_secs(2),
             "paused abort took too long: {:?}",

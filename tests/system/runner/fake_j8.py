@@ -79,8 +79,6 @@ def to_response(crd: Dict[str, Any]) -> Dict[str, Any]:
         resp["conditions"] = st["conditions"]
     if jt.get("agentRef"):
         resp["jobTemplate"]["agentRef"] = {"name": (jt["agentRef"] or {}).get("name", "")}
-    if jt.get("templateRef"):
-        resp["jobTemplate"]["templateRef"] = {"name": (jt["templateRef"] or {}).get("name", "")}
     return resp
 
 
@@ -117,23 +115,15 @@ class FakeCronBackend:
             return self._err("Invalid concurrencyPolicy", 400,
                              "must be one of: Allow, Forbid, Replace")
         agent_ref = body.get("agentRef")
-        template_ref = body.get("templateRef")
-        if agent_ref is None and template_ref is None:
-            return self._err("Invalid request", 400,
-                             "either agentRef or templateRef must be specified in jobTemplate")
-        if agent_ref is not None and template_ref is not None:
-            return self._err("Invalid request", 400,
-                             "only one of agentRef or templateRef can be specified")
+        if not (agent_ref or {}).get("name"):
+            return self._err("Invalid request", 400, "agentRef is required: a job runs on an Agent")
         if self._crd(name) is not None:
             return self._err("CronJob already exists", 409)
 
         jt: Dict[str, Any] = {}
         if body.get("description"):
             jt["description"] = body["description"]
-        if agent_ref is not None:
-            jt["agentRef"] = {"name": (agent_ref or {}).get("name", "")}
-        if template_ref is not None:
-            jt["templateRef"] = {"name": (template_ref or {}).get("name", "")}
+        jt["agentRef"] = {"name": agent_ref["name"]}
         spec: Dict[str, Any] = {"schedule": schedule, "jobTemplate": {"spec": jt}}
         if cp:
             spec["concurrencyPolicy"] = cp

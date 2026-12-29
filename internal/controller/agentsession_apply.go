@@ -4,6 +4,8 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -17,9 +19,12 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -58,6 +63,21 @@ func (r *AgentSessionReconciler) removeSessionFinalizer(ctx context.Context, ses
 }
 
 func (r *AgentSessionReconciler) reconcileSessionDeletion(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (ctrl.Result, error) {
+	// The token and per-run credentials of a deleted run are removed with the access bindings.
+	clearRunAccessToken(ctx, r.Client, sessionAccessTokenRun(session))
+	clearRunCreds(ctx, r.Client, sessionRunCredsRun(session))
+	// Clean up all access bindings and owned roles labeled for this session
+	// before removing the access finalizer.
+	if controllerutil.ContainsFinalizer(session, AccessFinalizer) {
+		if err := reconcileAccessCleanup(ctx, r.Client, session, session.Spec.Access); err != nil {
+			return ctrl.Result{}, err
+		}
+		controllerutil.RemoveFinalizer(session, AccessFinalizer)
+		if err := r.Update(ctx, session); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	if !controllerutil.ContainsFinalizer(session, kubeadpv1alpha1.AgentSessionFinalizer) {
 		return ctrl.Result{}, nil
 	}
@@ -85,6 +105,38 @@ func (r *AgentSessionReconciler) reconcileSessionDeletion(ctx context.Context, s
 	return ctrl.Result{}, r.removeSessionFinalizer(ctx, session)
 }
 
+// reconcileSessionAccess reconciles the session's own access bindings, prunes
+// revoked entries, manages the access finalizer, and reports state in status.access.
+func (r *AgentSessionReconciler) reconcileSessionAccess(ctx context.Context, session *kubeadpv1alpha1.AgentSession) error {
+	hasFinalizer := controllerutil.ContainsFinalizer(session, AccessFinalizer)
+	if !accessEnabled(session.Spec.Access) && !hasFinalizer && !hasExistingAccessStatus(session.Status.Access) {
+		return nil
+	}
+	needsFinalizer := accessSpecNeedsFinalizer(session.Spec.Access, session.Namespace)
+	// Add the finalizer before mutating status, because r.Update refreshes the
+	// object from the API server and would otherwise wipe in-memory status.
+	if needsFinalizer && !hasFinalizer {
+		controllerutil.AddFinalizer(session, AccessFinalizer)
+		if err := r.Update(ctx, session); err != nil {
+			return err
+		}
+		hasFinalizer = true
+	}
+	status, err := reconcileAccess(ctx, r.Client, r.Scheme, r.AccessConfig, session, session.Spec.Access, a2a.SessionSAName(session.Name))
+	if err != nil {
+		return err
+	}
+	if !needsFinalizer && hasFinalizer {
+		controllerutil.RemoveFinalizer(session, AccessFinalizer)
+		if err := r.Update(ctx, session); err != nil {
+			return err
+		}
+	}
+	session.Status.Access = status
+	setStatusConditionSanitized(&session.Status.Conditions, AccessGrantedCondition(status, session.Generation))
+	return nil
+}
+
 func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	ctx context.Context,
 	session *kubeadpv1alpha1.AgentSession,
@@ -96,8 +148,14 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		return nil, ctrl.Result{}, true, err
 	}
 
-	hindsightBank, _ := ResolveSessionHindsightBank(ctx, r.Client, agent, session)
-	desiredHash := SessionConfigHashWithBank(agent, session, workspaceDir, hindsightBank)
+	hindsightResolved, err := ResolveSessionHindsight(ctx, r.Client, agent, session)
+	if err != nil {
+		return nil, ctrl.Result{}, true, err
+	}
+	if session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseRunning && session.Status.HindsightBank != "" {
+		hindsightResolved.Bank = session.Status.HindsightBank
+	}
+	desiredHash := SessionConfigHashWithHindsight(agent, session, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
 
 	// A change to spec.repo or spec.instructions requires the orchestrator pod to
 	// roll (the clone init container / the instructions volume), so it can never be
@@ -124,11 +182,23 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 			Message:            getErr.Error(),
 			ObservedGeneration: session.Generation,
 		})
-		_ = r.Status().Update(ctx, session)
+		if err := r.writeStatus(ctx, session); err != nil {
+			return nil, ctrl.Result{}, true, err
+		}
 		return nil, ctrl.Result{RequeueAfter: sessionMinBackoff}, true, nil
 	}
 
-	needsApply := kubeadp.IsNotFound(getErr) || wSession == nil || wSession.ConfigHash != desiredHash || session.Status.ConfigHash != desiredHash
+	contexts, _, err := r.sessionContexts(ctx, session, agent, workspaceDir)
+	if err != nil {
+		sessionRunCredsRun(session).setCondition(metav1.ConditionFalse, runCredsReasonSettingsInvalid, err.Error())
+		logReconcileFailureFrom(ctx, err, "resolve the contexts of the session", session, logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
+		if err := r.writeStatus(ctx, session); err != nil {
+			return nil, ctrl.Result{}, true, err
+		}
+		return nil, ctrl.Result{RequeueAfter: accessTokenRetryBackoff}, true, nil
+	}
+	applied := appliedSessionRecord(desiredHash, contexts, agentBootID(agent))
+	needsApply := kubeadp.IsNotFound(getErr) || wSession == nil || session.Annotations[appliedSessionAnnotation] != applied+wSession.ConfigHash
 	if !needsApply {
 		if wSession.Source != "" {
 			session.Status.Source = wSession.Source
@@ -141,7 +211,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 			Type:               SessionConditionApplied,
 			Status:             metav1.ConditionTrue,
 			Reason:             SessionReasonApplied,
-			Message:            "Session configuration is up to date on daemon",
+			Message:            "Session configuration is up to date on the agent",
 			ObservedGeneration: session.Generation,
 		})
 		return wSession, ctrl.Result{}, false, nil
@@ -157,15 +227,25 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Type:               SessionConditionApplied,
 				Status:             metav1.ConditionFalse,
 				Reason:             SessionReasonRequiresPodRoll,
-				Message:            "Waiting for orchestrator pod to roll with session-clone init container",
+				Message:            "Waiting for the agent pod to roll with the session-clone init container",
 				ObservedGeneration: session.Generation,
 			})
-			_ = r.Status().Update(ctx, session)
+			if err := r.writeStatus(ctx, session); err != nil {
+				return nil, ctrl.Result{}, true, err
+			}
 			return nil, ctrl.Result{RequeueAfter: sessionMinBackoff}, true, nil
 		}
 	}
 
-	res, applyErr := workerClient.ApplySession(ctx, session.Name, RenderSupervisorSessionWithBank(agent, session, workspaceDir, hindsightBank))
+	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, contexts, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
+	if tokenErr != nil {
+		logReconcileFailureFrom(ctx, tokenErr, "request the access token of the session", session, logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
+		if err := r.writeStatus(ctx, session); err != nil {
+			return nil, ctrl.Result{}, true, err
+		}
+		return nil, ctrl.Result{RequeueAfter: accessTokenRetryBackoff}, true, nil
+	}
+	res, applyErr := workerClient.ApplySession(ctx, session.Name, applyBody)
 	if applyErr != nil {
 		switch {
 		case kubeadp.IsSessionDefinedInFile(applyErr):
@@ -173,10 +253,12 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Type:               SessionConditionApplied,
 				Status:             metav1.ConditionFalse,
 				Reason:             SessionReasonAppliedPendingRestart,
-				Message:            "Waiting for orchestrator pod restart to remove file-defined session before live apply",
+				Message:            "Waiting for the agent pod restart to remove the file-defined session before live apply",
 				ObservedGeneration: session.Generation,
 			})
-			_ = r.Status().Update(ctx, session)
+			if err := r.writeStatus(ctx, session); err != nil {
+				return nil, ctrl.Result{}, true, err
+			}
 			return nil, ctrl.Result{RequeueAfter: 10 * time.Second}, true, nil
 		case kubeadp.IsInvalidConfig(applyErr):
 			meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
@@ -193,7 +275,9 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Message:            applyErr.Error(),
 				ObservedGeneration: session.Generation,
 			})
-			_ = r.Status().Update(ctx, session)
+			if err := r.writeStatus(ctx, session); err != nil {
+				return nil, ctrl.Result{}, true, err
+			}
 			return nil, ctrl.Result{}, true, nil
 		default:
 			meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
@@ -203,24 +287,78 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Message:            fmt.Sprintf("Failed to apply session: %v", applyErr),
 				ObservedGeneration: session.Generation,
 			})
-			_ = r.Status().Update(ctx, session)
+			if err := r.writeStatus(ctx, session); err != nil {
+				return nil, ctrl.Result{}, true, err
+			}
 			return nil, ctrl.Result{RequeueAfter: sessionApplyBackoff(session)}, true, nil
 		}
 	}
 
 	now := metav1.Now()
-	session.Status.ConfigHash = res.ConfigHash
+	if err := r.recordAppliedSession(ctx, session, applied+res.ConfigHash); err != nil {
+		// Without the record the next reconcile applies the same configuration
+		// again, which the agent answers without touching the session.
+		log.FromContext(ctx).V(1).Info("recording the applied session failed", "error", err)
+	}
 	session.Status.AppliedAt = &now
 	session.Status.Source = "api"
 	session.Status.LastAppliedRepo, session.Status.LastAppliedInstructions = encodeSessionRollSpec(session.Spec.Repo, session.Spec.Instructions)
+	// Stored on AgentSession.status.effective only after the daemon confirms apply.
+	if applyBody.effectiveStatus != nil {
+		session.Status.Effective = applyBody.effectiveStatus
+	}
+	if applyBody.AccessToken != nil {
+		// The apply carried a fresh token; without its record the next
+		// reconcile delivers a new one. The caller persists the condition.
+		run := sessionAccessTokenRun(session)
+		run.setIssued()
+		if err := run.record(ctx, r.Client, applyBody.AccessToken, agentBootID(agent)); err != nil {
+			log.FromContext(ctx).V(1).Info("recording the access token annotations failed", "error", err)
+		}
+	}
+	if applyBody.Credentials != nil {
+		run := sessionRunCredsRun(session)
+		run.setCondition(metav1.ConditionTrue, runCredsReasonDelivered, "Per-run credentials were delivered")
+		if err := run.record(ctx, r.Client, applyBody.credsHash, agentBootID(agent)); err != nil {
+			log.FromContext(ctx).V(1).Info("recording the per-run credential annotations failed", "error", err)
+		}
+	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
 		Type:               SessionConditionApplied,
 		Status:             metav1.ConditionTrue,
 		Reason:             SessionReasonApplied,
-		Message:            "Session configuration applied live to daemon",
+		Message:            "Session configuration applied live to the agent",
 		ObservedGeneration: session.Generation,
 	})
 	return &res.Session, ctrl.Result{}, false, nil
+}
+
+// appliedSessionAnnotation records what the agent last accepted: the
+// configuration and the contexts the operator sent, the start of the agent that
+// received them and the hash the agent reports for them. The agent hashes the
+// configuration with its own defaults, so its hash never equals the operator's
+// and only a change of it says something.
+const appliedSessionAnnotation = "kubeadp.io/applied-session"
+
+// appliedSessionRecord is the part of the record known before the apply; the
+// hash of the agent follows it.
+func appliedSessionRecord(configHash string, contexts any, bootID string) string {
+	raw, _ := json.Marshal(contexts)
+	return fmt.Sprintf("%x/%s/", sha256.Sum256(append([]byte(configHash+"\x00"), raw...)), bootID)
+}
+
+func (r *AgentSessionReconciler) recordAppliedSession(ctx context.Context, session *kubeadpv1alpha1.AgentSession, record string) error {
+	if session.Annotations[appliedSessionAnnotation] == record {
+		return nil
+	}
+	updated := session.DeepCopy()
+	metav1.SetMetaDataAnnotation(&updated.ObjectMeta, appliedSessionAnnotation, record)
+	if err := r.Patch(ctx, updated, client.MergeFrom(session)); err != nil {
+		return err
+	}
+	session.Annotations = updated.Annotations
+	session.ResourceVersion = updated.ResourceVersion
+	return nil
 }
 
 func sessionApplyBackoff(session *kubeadpv1alpha1.AgentSession) time.Duration {
@@ -334,7 +472,9 @@ func (r *AgentSessionReconciler) waitForSessionPodRoll(
 			Message:            message,
 			ObservedGeneration: session.Generation,
 		})
-		_ = r.Status().Update(ctx, session)
+		if err := r.writeStatus(ctx, session); err != nil {
+			return false, ctrl.Result{}, err
+		}
 		return false, ctrl.Result{RequeueAfter: sessionMinBackoff}, nil
 	}
 	return true, ctrl.Result{}, nil
@@ -357,7 +497,7 @@ func (r *AgentSessionReconciler) orchestratorPodRepoRolled(ctx context.Context, 
 		return false, err
 	}
 	repo := session.Spec.Repo
-	initName := "session-clone-" + session.Name
+	initName := sessionCloneInitName(session.Name)
 	envMatches := func(env []corev1.EnvVar, name, want string) bool {
 		for _, e := range env {
 			if e.Name == name {

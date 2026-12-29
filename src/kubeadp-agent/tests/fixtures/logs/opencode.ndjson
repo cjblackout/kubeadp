@@ -2,7 +2,7 @@
 {"type":"text","part":{"text":"Hello from opencode"}}
 {"type":"reasoning","part":{"text":"Thinking about the problem"}}
 {"type":"tool_use","part":{"tool":"bash","state":{"input":{"command":"ls -la"}}}}
-{"type":"tool_use","part":{"tool":"bash","state":{"status":"completed","output":"file.txt"}}}
+{"type":"tool_use","timestamp":1797988991664,"part":{"tool":"bash","callID":"c1","state":{"status":"completed","input":{"command":"ls -la"},"output":"file.txt"}}}
 {"type":"step_finish","part":{"reason":"stop"}}
 {"type":"error","error":{"data":{"message":"429 Too Many Requests: quota exceeded"}}}
 [agent-run:ctl] sandbox warning: read-only rootfs

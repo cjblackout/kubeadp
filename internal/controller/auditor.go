@@ -75,7 +75,8 @@ func (r *PeriodicReenqueuer) Start(ctx context.Context) error {
 	}
 }
 
-// ReenqueueAllNonTerminal enqueues non-terminal Jobs and non-terminal AgentSessions
+// ReenqueueAllNonTerminal enqueues non-terminal Jobs, finished Jobs whose worker
+// job may still run (mayRunAgain), and non-terminal AgentSessions
 // from the synced cache, skipping Jobs observed within the last 30s.
 func (r *PeriodicReenqueuer) ReenqueueAllNonTerminal(ctx context.Context) int {
 	if r.Client == nil {
@@ -91,7 +92,7 @@ func (r *PeriodicReenqueuer) ReenqueueAllNonTerminal(ctx context.Context) int {
 	if err := r.Client.List(ctx, &jobs); err == nil {
 		for i := range jobs.Items {
 			j := &jobs.Items[i]
-			if isJobFinished(j.Status.Phase) {
+			if isJobFinished(j.Status.Phase) && !mayRunAgain(j, now) {
 				continue
 			}
 			if j.Status.Worker != nil && j.Status.Worker.ObservedAt != nil && now.Sub(j.Status.Worker.ObservedAt.Time) < reenqueueRecentThreshold {

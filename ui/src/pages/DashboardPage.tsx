@@ -4,17 +4,20 @@ import { useQuery, useQueries } from '@tanstack/react-query';
 import api from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import AgentStatusBadge from '../components/AgentStatusBadge';
+import { DisplayName } from '../components/DisplayName';
+import { ErrorState } from '../components/ErrorState';
 import { DashboardSkeleton } from '../components/Skeleton';
 import TimeAgo from '../components/TimeAgo';
 import { formatCost, formatTokens } from '../components/SessionPanel';
 import { useNamespace } from '../contexts/NamespaceContext';
-import { runningNumberClass, runningStatCardClasses, successRateColors } from '../utils/jobStatus';
+import { jobStateLabel, runningNumberClass, runningStatCardClasses, successRateColors } from '../utils/jobStatus';
+import CreateButton from '../components/CreateButton';
 
 function DashboardPage() {
   const { namespace, isAllNamespaces } = useNamespace();
 
   // Fetch more jobs for stats (up to 100 recent)
-  const { data: jobsData, isLoading: jobsLoading } = useQuery({
+  const { data: jobsData, isLoading: jobsLoading, error: jobsError, refetch: refetchJobs } = useQuery({
     queryKey: ['dashboard-jobs', namespace],
     queryFn: () => isAllNamespaces
       ? api.listAllJobs({ limit: 100 })
@@ -26,7 +29,32 @@ function DashboardPage() {
     },
   });
 
-  const { data: agentsData, isLoading: agentsLoading } = useQuery({
+  // Per-state counts come from the server state filter (limit 1: only the total
+  // is needed), so the cards describe the whole cluster, not the 100 newest jobs.
+  const DASHBOARD_STATES = ['Running', 'Queued', 'Completed', 'Failed'] as const;
+  const { data: stateCounts, isLoading: stateCountsLoading } = useQuery({
+    queryKey: ['dashboard-job-states', isAllNamespaces ? 'all' : namespace],
+    queryFn: async () => {
+      const results = await Promise.all(
+        DASHBOARD_STATES.map((state) =>
+          isAllNamespaces
+            ? api.listAllJobs({ state, limit: 1 })
+            : api.listJobs(namespace, { state, limit: 1 }),
+        ),
+      );
+      return Object.fromEntries(DASHBOARD_STATES.map((state, i) => [state, results[i].total])) as Record<
+        (typeof DASHBOARD_STATES)[number],
+        number
+      >;
+    },
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (data && (data.Running > 0 || data.Queued > 0)) return 5000;
+      return 30000;
+    },
+  });
+
+  const { data: agentsData, isLoading: agentsLoading, error: agentsError, refetch: refetchAgents } = useQuery({
     queryKey: ['dashboard-agents', namespace],
     queryFn: () => isAllNamespaces
       ? api.listAllAgents({ limit: 100 })
@@ -34,10 +62,12 @@ function DashboardPage() {
     refetchInterval: (query) => {
       const agents = query.state.data?.agents;
       if (agents?.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)) return 5000;
-      return false;
+      return query.state.error ? 30000 : false;
     },
   });
 
+  const jobsFailed = Boolean(jobsError) && !jobsData;
+  const agentsFailed = Boolean(agentsError) && !agentsData;
   const jobs = jobsData?.jobs || [];
   const agents = agentsData?.agents || [];
 
@@ -92,10 +122,10 @@ function DashboardPage() {
 
   const jobStats = {
     total: jobsData?.total || 0,
-    running: jobs.filter((t) => t.phase === 'Running').length,
-    queued: jobs.filter((t) => t.phase === 'Queued').length,
-    completed: jobs.filter((t) => t.phase === 'Completed').length,
-    failed: jobs.filter((t) => t.phase === 'Failed').length,
+    running: stateCounts?.Running || 0,
+    queued: stateCounts?.Queued || 0,
+    completed: stateCounts?.Completed || 0,
+    failed: stateCounts?.Failed || 0,
   };
 
   // Compute aggregate stats from session data
@@ -144,31 +174,29 @@ function DashboardPage() {
   }, [jobs, jobStats.completed, jobStats.running, jobStats.failed]);
 
   const statCards = [
-    { label: 'Total', value: jobStats.total, color: 'bg-slate-50 border-slate-200 text-slate-700', accent: 'text-slate-900' },
+    { label: 'Total', value: jobStats.total, color: 'bg-stone-50 border-stone-200 text-stone-600', accent: 'text-stone-900' },
     { label: 'Running', value: jobStats.running, color: runningStatCardClasses.color, accent: runningStatCardClasses.accent },
     { label: 'Queued', value: jobStats.queued, color: 'bg-amber-50/80 border-amber-200 text-amber-700', accent: 'text-amber-900' },
     { label: 'Completed', value: jobStats.completed, color: 'bg-emerald-50/80 border-emerald-200 text-emerald-700', accent: 'text-emerald-900' },
     { label: 'Failed', value: jobStats.failed, color: 'bg-red-50/80 border-red-200 text-red-700', accent: 'text-red-900' },
   ];
 
-  const isLoading = jobsLoading || agentsLoading;
+  const isLoading = jobsLoading || agentsLoading || stateCountsLoading;
 
   return (
     <div className="space-y-8 animate-fade-in">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Dashboard</h1>
-          <p className="text-sm text-stone-500 mt-1">Overview of your AI agent jobs</p>
+          <p className="text-sm text-stone-500 mt-1">Overview of agents, jobs and sessions</p>
         </div>
-        <Link
-          to="/jobs/create"
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
-        >
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-          </svg>
-          New Job
-        </Link>
+        <CreateButton
+          items={[
+            { label: 'Job', to: '/jobs/create' },
+            { label: 'Session', to: '/sessions/create' },
+            { label: 'Agent', to: '/agents/create' },
+          ]}
+        />
       </div>
 
       {/* Stats */}
@@ -178,9 +206,9 @@ function DashboardPage() {
             key={stat.label}
             className={`rounded-xl p-4 border ${stat.color} transition-all hover:shadow-card`}
           >
-            <p className="text-xs font-medium uppercase tracking-wider opacity-70">{stat.label}</p>
+            <p className="text-xs font-medium opacity-70">{stat.label}</p>
             <p className={`text-2xl font-display font-bold mt-1 ${stat.accent}`}>
-              {isLoading ? '-' : stat.value}
+              {isLoading || (stat.label === 'Total' ? jobsFailed : !stateCounts) ? '—' : stat.value}
             </p>
           </div>
         ))}
@@ -196,11 +224,11 @@ function DashboardPage() {
             <div className="flex items-center gap-2">
               <span
                 className={`inline-block w-2.5 h-2.5 rounded-full ${teamsSummary.healthy === teamsSummary.total ? 'bg-emerald-500' : 'bg-amber-500'}`}
-                title={teamsSummary.healthy === teamsSummary.total ? 'All teams ready' : 'Some teams not ready'}
+                title={teamsSummary.healthy === teamsSummary.total ? 'All teams ready' : 'Teams not ready'}
               />
-              <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Teams</p>
+              <p className="text-[11px] font-display font-medium text-stone-400">Teams</p>
             </div>
-            <span className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">View all</span>
+            <span className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">View All</span>
           </div>
           <div className="mt-2 flex items-end gap-x-6 gap-y-1">
             <div>
@@ -222,14 +250,14 @@ function DashboardPage() {
       )}
 
       {/* Activity Overview */}
-      {!isLoading && (
+      {!isLoading && !jobsFailed && (
         <div className={`grid grid-cols-1 ${aggregateStats.totalCost > 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
           {/* Success Rate */}
           <div className="bg-white rounded-xl border-0 shadow-card p-4">
-            <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Success Rate</p>
+            <p className="text-[11px] font-display font-medium text-stone-400">Success Rate</p>
             <div className="mt-2 flex items-end gap-2">
               <span className="text-2xl font-display font-bold text-stone-900">
-                {aggregateStats.finishedJobs > 0 ? `${aggregateStats.successRate}%` : '-'}
+                {aggregateStats.finishedJobs > 0 ? `${aggregateStats.successRate}%` : '—'}
               </span>
               {aggregateStats.finishedJobs > 0 && (
                 <span className="text-xs text-stone-400 mb-0.5">{aggregateStats.finishedJobs} finished</span>
@@ -268,7 +296,7 @@ function DashboardPage() {
           {/* Total Cost - only shown when > 0 */}
           {jobStats.total > 0 && aggregateStats.totalCost > 0 && (
             <div className="bg-white rounded-xl border-0 shadow-card p-4">
-              <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Total Cost</p>
+              <p className="text-[11px] font-display font-medium text-stone-400">Total Cost</p>
               <div className="mt-2">
                 <span className="text-2xl font-display font-bold text-stone-900 font-mono">
                   {formatCost(aggregateStats.totalCost.toString())}
@@ -311,19 +339,19 @@ function DashboardPage() {
               },
             ];
             return (
-              <div className="bg-white dark:bg-stone-800/60 rounded-xl border-0 shadow-card p-4">
+              <div className="bg-white rounded-xl border-0 shadow-card p-4">
                 <div className="flex items-baseline justify-between gap-2">
-                  <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
+                  <p className="text-[11px] font-display font-medium text-stone-400">
                     Total Tokens
                   </p>
-                  <span className="text-lg font-display font-bold text-stone-900 dark:text-stone-100 font-mono">
+                  <span className="text-lg font-display font-bold text-stone-900 font-mono">
                     {totalTok > 0 ? formatTokens(totalTok) : '0'}
                   </span>
                 </div>
                 <div
                   role="img"
                   aria-label={`Total tokens: ${totalTok > 0 ? formatTokens(totalTok) : '0'} (Input ${pct(inputTok)}%, Cached ${pct(cachedTok)}%, Output ${pct(outputTok)}%)`}
-                  className="mt-3 h-2.5 w-full bg-stone-100 dark:bg-stone-700 rounded-full overflow-hidden flex"
+                  className="mt-3 h-2.5 w-full bg-stone-100 rounded-full overflow-hidden flex"
                 >
                   {totalTok > 0 &&
                     segments.map((seg) =>
@@ -341,11 +369,11 @@ function DashboardPage() {
                   {segments.map((seg) => (
                     <span
                       key={seg.key}
-                      className="inline-flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400"
+                      className="inline-flex items-center gap-1.5 text-[11px] text-stone-500"
                     >
                       <span className={`inline-block w-2 h-2 rounded-full ${seg.barClass}`} />
                       <span>{seg.label}</span>
-                      <span className="font-mono text-stone-700 dark:text-stone-200">
+                      <span className="font-mono text-stone-700">
                         {seg.value > 0 ? formatTokens(seg.value) : '0'}
                       </span>
                       <span className="text-stone-400">({seg.percent}%)</span>
@@ -364,7 +392,7 @@ function DashboardPage() {
           <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between gap-3">
             <h2 className="font-display text-sm font-semibold text-stone-900">Recent Jobs</h2>
             <Link to="/jobs" className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">
-              View all
+              View All
             </Link>
           </div>
           {isLoading ? (
@@ -377,6 +405,10 @@ function DashboardPage() {
                 </div>
               ))}
             </div>
+          ) : jobsFailed ? (
+            <div className="p-5">
+              <ErrorState error={jobsError} title="Error Loading Jobs" onRetry={() => refetchJobs()} />
+            </div>
           ) : jobs.length === 0 ? (
             <div className="px-5 py-10 text-center">
               <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-stone-100 mb-3">
@@ -386,14 +418,9 @@ function DashboardPage() {
                   <path d="M9 14l2 2 4-4" />
                 </svg>
               </div>
-              <p className="text-sm font-medium text-stone-700">No jobs yet</p>
-              <p className="text-xs text-stone-400 mt-1 max-w-xs mx-auto">Create a job to start running AI agent workflows in your cluster.</p>
-              <Link to="/jobs/create" className="inline-flex items-center gap-1.5 mt-3 text-sm text-primary-600 hover:text-primary-700 font-medium">
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                </svg>
-                Create your first job
-              </Link>
+              <p className="text-sm font-medium text-stone-700">No Jobs</p>
+              <p className="text-xs text-stone-400 mt-1 max-w-xs mx-auto">Create a job to run a prompt on an agent.</p>
+              <CreateButton items={[{ label: 'Job', to: '/jobs/create' }]} className="mt-3" />
             </div>
           ) : (
             <ul className="divide-y divide-stone-100">
@@ -403,15 +430,15 @@ function DashboardPage() {
                     to={`/jobs/${job.namespace}/${job.name}`}
                     className="block px-5 py-3 hover:bg-stone-50/80 transition-colors"
                   >
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-start sm:items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-stone-800 truncate">
-                          {job.name}
+                        <p className="text-sm font-medium text-stone-800 break-words sm:truncate">
+                          <DisplayName name={job.name} displayName={job.displayName} />
                         </p>
                         <p className="text-xs text-stone-400 mt-0.5">{job.namespace}</p>
                       </div>
-                      <div className="flex items-center space-x-3 ml-4">
-                        <StatusBadge phase={job.phase || 'Pending'} />
+                      <div className="flex items-center gap-3 shrink-0">
+                        <StatusBadge phase={jobStateLabel(job)} />
                         <span className="text-[11px] text-stone-400 whitespace-nowrap">
                           <TimeAgo date={job.createdAt} />
                         </span>
@@ -429,11 +456,15 @@ function DashboardPage() {
           <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between gap-3">
             <h2 className="font-display text-sm font-semibold text-stone-900">Agents</h2>
             <Link to="/agents" className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">
-              View all
+              View All
             </Link>
           </div>
           {agentsLoading ? (
             <div className="px-5 py-8 text-center text-stone-400 text-sm">Loading...</div>
+          ) : agentsFailed ? (
+            <div className="p-5">
+              <ErrorState error={agentsError} title="Error Loading Agents" onRetry={() => refetchAgents()} />
+            </div>
           ) : agents.length === 0 ? (
             <div className="px-5 py-10 text-center">
               <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-stone-100 mb-3">
@@ -444,14 +475,9 @@ function DashboardPage() {
                   <path d="M9 7L9 4M15 7L15 4M12 7L12 2" />
                 </svg>
               </div>
-              <p className="text-sm font-medium text-stone-700">No agents configured</p>
-              <p className="text-xs text-stone-400 mt-1">Agents execute your AI jobs. Set up an agent to get started.</p>
-              <Link to="/agents/create" className="inline-flex items-center gap-1.5 mt-3 text-sm text-primary-600 hover:text-primary-700 font-medium">
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                </svg>
-                Create Agent
-              </Link>
+              <p className="text-sm font-medium text-stone-700">No Agents</p>
+              <p className="text-xs text-stone-400 mt-1">Agents run jobs and host sessions.</p>
+              <CreateButton items={[{ label: 'Agent', to: '/agents/create' }]} className="mt-3" />
             </div>
           ) : (
             <ul className="divide-y divide-stone-100">
@@ -461,17 +487,19 @@ function DashboardPage() {
                     to={`/agents/${agent.namespace}/${agent.name}`}
                     className="block px-5 py-3 hover:bg-stone-50/80 transition-colors"
                   >
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-start sm:items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-stone-800 truncate">
+                        <p className="text-sm font-medium text-stone-800 break-words sm:truncate">
                           {agent.name}
                         </p>
                         <p className="text-xs text-stone-400 mt-0.5">{agent.namespace}</p>
                       </div>
-                      <AgentStatusBadge
-                        suspended={agent.serverStatus?.suspended}
-                        ready={agent.serverStatus?.ready}
-                      />
+                      <div className="shrink-0">
+                        <AgentStatusBadge
+                          suspended={agent.serverStatus?.suspended}
+                          ready={agent.serverStatus?.ready}
+                        />
+                      </div>
                     </div>
                   </Link>
                 </li>

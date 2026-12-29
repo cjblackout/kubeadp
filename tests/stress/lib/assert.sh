@@ -43,7 +43,7 @@ assert_http_status() {
   local expected="$1" msg="${2:-HTTP status check}"
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   if [[ "$REST_STATUS" != "$expected" ]]; then
-    fail_case "HTTP $expected" "HTTP $REST_STATUS (${REST_BODY:0:180})" "$msg"
+    fail_case "HTTP $expected" "HTTP $REST_STATUS (${REST_BODY:0:700})" "$msg"
   fi
 }
 
@@ -54,7 +54,7 @@ assert_http_in() {
   for code in $allowed; do
     [[ "$REST_STATUS" == "$code" ]] && return 0
   done
-  fail_case "HTTP in ($allowed)" "HTTP $REST_STATUS (${REST_BODY:0:180})" "$msg"
+  fail_case "HTTP in ($allowed)" "HTTP $REST_STATUS (${REST_BODY:0:700})" "$msg"
 }
 
 assert_jq() {

@@ -77,11 +77,6 @@ type WorkerHindsightConfig struct {
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// Bank specifies the Hindsight memory bank id.
-	// Maps to [worker] hindsight_bank / AGENT_RUN_HINDSIGHT_BANK.
-	// +optional
-	Bank string `json:"bank,omitempty"`
-
 	// Tag specifies the project tag.
 	// Maps to [worker] hindsight_tag / AGENT_RUN_HINDSIGHT_TAG.
 	// +optional
@@ -119,23 +114,21 @@ type WorkerHindsightConfig struct {
 	APIKeySecretRef *corev1.SecretKeySelector `json:"apiKeySecretRef,omitempty"`
 }
 
-// WorkerRemoteControlConfig defines remote control daemon settings for the worker.
-type WorkerRemoteControlConfig struct {
-	// Enabled enables or disables remote control.
-	// Maps to [worker] remote_control / AGENT_RUN_REMOTE_CONTROL.
+// HindsightMemoryStatus reports the observed state of Hindsight memory saves
+// for an Agent, Job or AgentSession.
+type HindsightMemoryStatus struct {
+	// Bank is the Hindsight memory bank targeted by the most recent save.
 	// +optional
-	Enabled *bool `json:"enabled,omitempty"`
-
-	// Autostart automatically starts the remote control daemon when the worker starts.
-	// Maps to [worker] remote_control_autostart / AGENT_RUN_REMOTE_CONTROL_AUTOSTART.
+	Bank string `json:"bank,omitempty"`
+	// LastSuccessfulSave is the RFC3339 time of the last successful save.
 	// +optional
-	Autostart *bool `json:"autostart,omitempty"`
-
-	// CheckSecs specifies check interval in seconds (minimum 10).
-	// Maps to [worker] remote_control_check_secs / AGENT_RUN_REMOTE_CONTROL_CHECK_SECS.
+	LastSuccessfulSave string `json:"lastSuccessfulSave,omitempty"`
+	// WaitingItems is the number of documents waiting to be sent.
 	// +optional
-	// +kubebuilder:validation:Minimum=10
-	CheckSecs *int32 `json:"checkSecs,omitempty"`
+	WaitingItems int `json:"waitingItems,omitempty"`
+	// LastError is the most recent save error, if any.
+	// +optional
+	LastError string `json:"lastError,omitempty"`
 }
 
 // WorkerA2AConfig defines Agent-to-Agent protocol and messaging configuration for the worker.
@@ -191,36 +184,10 @@ type WorkerA2AConfig struct {
 	InboxTTLDurationSecs *int32 `json:"inboxTtlSecs,omitempty"`
 }
 
-// WorkerSandboxConfig defines sandbox read-only paths and environment allowlist.
-type WorkerSandboxConfig struct {
-	// ROPaths specifies absolute paths appended to the read-only list of every sandbox policy.
-	// Must be absolute paths without '..' directory traversal.
-	// Maps to [common] sandbox_ro_paths / KUBEADP_SANDBOX_RO_PATHS.
-	//
-	// +optional
-	// +listType=atomic
-	// +kubebuilder:validation:MaxItems=100
-	// +kubebuilder:validation:items:MaxLength=4096
-	// +kubebuilder:validation:XValidation:rule="self.all(p, p.startsWith('/') && !p.contains('..'))",message="roPaths entries must be absolute paths without .."
-	ROPaths []string `json:"roPaths,omitempty"`
-
-	// EnvAllow specifies environment variable names allowed into the sandbox.
-	// +optional
-	// +listType=atomic
-	EnvAllow []string `json:"envAllow,omitempty"`
-}
-
 // WorkerConfig defines typed configuration for the kubeadp-agent worker daemon,
 // mirroring SPEC 9.2 [common] and [worker] configuration keys.
 // All fields are optional. Secrets are never stored inline.
 type WorkerConfig struct {
-	// MaxParallel limits concurrent jobs on this worker.
-	// Maps to [worker] max_parallel / AGENT_RUN_MAX_PARALLEL.
-	// +optional
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=64
-	MaxParallel *int32 `json:"maxParallel,omitempty"`
-
 	// GCMaxAgeDays specifies maximum age in days before completed jobs are garbage collected.
 	// Maps to [worker] gc_max_age_days / AGENT_RUN_GC_MAX_AGE_DAYS.
 	// +optional
@@ -255,41 +222,15 @@ type WorkerConfig struct {
 	// +kubebuilder:validation:Minimum=1
 	ShutdownGraceSecs *int32 `json:"shutdownGraceSecs,omitempty"`
 
-	// DefaultModel specifies default model name passed to jobs.
-	// Maps to [worker] default_model / AGENT_RUN_DEFAULT_MODEL.
-	// +optional
-	DefaultModel string `json:"defaultModel,omitempty"`
-
 	// DefaultEffort specifies default reasoning effort.
 	// Maps to [worker] default_effort / AGENT_RUN_DEFAULT_EFFORT.
 	// +optional
 	DefaultEffort string `json:"defaultEffort,omitempty"`
 
-	// DefaultBaseBranch specifies default base branch for git worktrees.
-	// Maps to [worker] default_base_branch / AGENT_RUN_DEFAULT_BASE_BRANCH.
-	// +optional
-	DefaultBaseBranch string `json:"defaultBaseBranch,omitempty"`
-
-	// DefaultEngine specifies default engine.
-	// Maps to [worker] default_engine / AGENT_RUN_DEFAULT_ENGINE.
-	// +optional
-	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
-	DefaultEngine *AgentEngine `json:"defaultEngine,omitempty"`
-
 	// MaxRuntime specifies maximum execution duration string for jobs (e.g. "2h", "30m").
 	// Maps to [worker] max_runtime / AGENT_RUN_MAX_RUNTIME.
 	// +optional
 	MaxRuntime string `json:"maxRuntime,omitempty"`
-
-	// JobsDirName specifies directory name for job worktrees under workspace root.
-	// Maps to [worker] jobs_dir_name / AGENT_RUN_JOBS_DIR_NAME.
-	// +optional
-	JobsDirName string `json:"jobsDirName,omitempty"`
-
-	// ReposRoot specifies path to bare repository cache.
-	// Maps to [worker] repos_root / AGENT_RUN_REPOS_ROOT.
-	// +optional
-	ReposRoot string `json:"reposRoot,omitempty"`
 
 	// Proxy defines HTTP/HTTPS/NO_PROXY settings.
 	// +optional
@@ -299,17 +240,9 @@ type WorkerConfig struct {
 	// +optional
 	Hindsight *WorkerHindsightConfig `json:"hindsight,omitempty"`
 
-	// RemoteControl defines remote control daemon settings.
-	// +optional
-	RemoteControl *WorkerRemoteControlConfig `json:"remoteControl,omitempty"`
-
 	// A2A defines Agent-to-Agent protocol configuration.
 	// +optional
 	A2A *WorkerA2AConfig `json:"a2a,omitempty"`
-
-	// Sandbox defines sandbox read-only paths and allowed environment variables.
-	// +optional
-	Sandbox *WorkerSandboxConfig `json:"sandbox,omitempty"`
 }
 
 // WorkerCapacityStatus reflects worker job capacity.
@@ -334,6 +267,46 @@ type WorkerDiskStatus struct {
 	FreeBytes int64 `json:"freeBytes,omitempty"`
 }
 
+// WorkerVolumeStorage reports the measured use of one persistent volume
+// against the size requested on its claim.
+type WorkerVolumeStorage struct {
+	// UsedBytes is the number of bytes in use on the volume (sum of file
+	// blocks, not following symlinks).
+	// +optional
+	UsedBytes int64 `json:"usedBytes,omitempty"`
+
+	// RequestedBytes is the size requested on the volume's claim.
+	// +optional
+	RequestedBytes int64 `json:"requestedBytes,omitempty"`
+}
+
+// WorkerStorageStatus reflects the measured use of the Agent's persistent
+// volumes (sessions and workspace) and the use per engine.
+// It is mirrored from the worker's GET /api/v1/info `storage` section, which is
+// measured at most once per hour.
+type WorkerStorageStatus struct {
+	// MeasuredAt is when the worker last measured the volumes.
+	// +optional
+	MeasuredAt *metav1.Time `json:"measuredAt,omitempty"`
+
+	// Sessions is the measured use of the sessions volume.
+	// +optional
+	Sessions *WorkerVolumeStorage `json:"sessions,omitempty"`
+
+	// Workspace is the measured use of the workspace volume.
+	// +optional
+	Workspace *WorkerVolumeStorage `json:"workspace,omitempty"`
+
+	// Engines reports measured bytes per engine home (opencode, antigravity,
+	// claude-code) and `base` for space not attributed to an engine.
+	// +optional
+	Engines map[string]int64 `json:"engines,omitempty"`
+
+	// TotalBytes is the total measured use across both volumes.
+	// +optional
+	TotalBytes int64 `json:"totalBytes,omitempty"`
+}
+
 // WorkerEngineAuthState describes authentication state for a specific engine.
 type WorkerEngineAuthState struct {
 	// Engine name (e.g., opencode, antigravity, claude-code).
@@ -348,6 +321,18 @@ type WorkerAuthStatus struct {
 	// State represents overall auth status summary.
 	// +optional
 	State string `json:"state,omitempty"`
+
+	// SignedOut reports whether the engine probe detected a signed-out state.
+	// +optional
+	SignedOut bool `json:"signedOut,omitempty"`
+
+	// LastError records the last probe error message, if any.
+	// +optional
+	LastError string `json:"lastError,omitempty"`
+
+	// NextTryUnix is the Unix timestamp (seconds) when the next probe will run.
+	// +optional
+	NextTryUnix int64 `json:"nextTryUnix,omitempty"`
 
 	// Engines reports auth status per engine.
 	// +optional
@@ -384,6 +369,11 @@ type WorkerQuotaStatus struct {
 	// ResetsAt indicates when the quota window resets.
 	// +optional
 	ResetsAt *metav1.Time `json:"resetsAt,omitempty"`
+
+	// Stale is true when the window's reset time has already passed: the
+	// usage values describe a finished period.
+	// +optional
+	Stale bool `json:"stale,omitempty"`
 }
 
 // WorkerProjectStatus represents a project tracked in the worker.
@@ -408,17 +398,6 @@ type WorkerProjectStatus struct {
 	Jobs int32 `json:"jobs,omitempty"`
 }
 
-// WorkerRemoteControlStatus represents the status of remote control on the worker.
-type WorkerRemoteControlStatus struct {
-	// Enabled indicates whether remote control is enabled.
-	// +optional
-	Enabled bool `json:"enabled,omitempty"`
-
-	// State indicates current remote control daemon state.
-	// +optional
-	State string `json:"state,omitempty"`
-}
-
 // WorkerStatus reflects the live state mirrored from the kubeadp-agent worker daemon.
 type WorkerStatus struct {
 	// Version of kubeadp-agent worker.
@@ -441,6 +420,16 @@ type WorkerStatus struct {
 	// +optional
 	ObservedPodUID string `json:"observedPodUid,omitempty"`
 
+	// OOMKillCount counts the observed out-of-memory kills of the server
+	// container (read from the Pod status, one per distinct kill).
+	// +optional
+	OOMKillCount int32 `json:"oomKillCount,omitempty"`
+
+	// LastOOMKillAt is when the server container was last killed by the
+	// kernel out-of-memory killer.
+	// +optional
+	LastOOMKillAt *metav1.Time `json:"lastOOMKillAt,omitempty"`
+
 	// Capacity holds running and maximum parallel job counts.
 	// +optional
 	Capacity *WorkerCapacityStatus `json:"capacity,omitempty"`
@@ -448,6 +437,13 @@ type WorkerStatus struct {
 	// Disk reports total and free disk bytes on worker storage.
 	// +optional
 	Disk *WorkerDiskStatus `json:"disk,omitempty"`
+
+	// Storage reports the measured use of the persistent volumes (sessions and
+	// workspace) against their requested size, plus the use per
+	// engine. It is mirrored from the worker's GET /api/v1/info `storage`
+	// section.
+	// +optional
+	Storage *WorkerStorageStatus `json:"storage,omitempty"`
 
 	// Toolchains reports installed toolchain versions/paths.
 	// +optional
@@ -486,10 +482,6 @@ type WorkerStatus struct {
 	// Projects tracked in the worker workspace.
 	// +optional
 	Projects []WorkerProjectStatus `json:"projects,omitempty"`
-
-	// RemoteControl reports status of remote control daemon.
-	// +optional
-	RemoteControl *WorkerRemoteControlStatus `json:"remoteControl,omitempty"`
 
 	// Instructions reports the state of the worker's global instructions file
 	// (state: loaded / not_configured / missing / unreadable), its path and,

@@ -8,9 +8,10 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 
 interface ShareInfo {
+  sessionName: string;
   agentName: string;
   namespace: string;
-  profile?: string;
+  readOnly: boolean;
   expiresAt?: string;
 }
 
@@ -74,7 +75,9 @@ function ShareTerminalPage() {
           const data = await res.json().catch(() => ({ message: 'Invalid or expired share link' }));
           throw new Error(data.message || 'Invalid or expired share link');
         }
-        return res.json();
+        return res.json().catch(() => {
+          throw new Error('Invalid or expired share link');
+        });
       })
       .then((info: ShareInfo) => {
         setShareInfo(info);
@@ -94,7 +97,7 @@ function ShareTerminalPage() {
       fontSize: 13,
       fontFamily: 'ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", monospace',
       theme: {
-        background: '#0c0a09',
+        background: '#020617',
         foreground: '#e7e5e4',
         cursor: '#10b981',
         selectionBackground: '#44403c',
@@ -148,9 +151,9 @@ function ShareTerminalPage() {
       term.write('\r\n\x1b[31m[Connection error]\x1b[0m\r\n');
     };
 
-    // Send keystrokes
+    // Send keystrokes only when the share link allows writing
     term.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (!shareInfo.readOnly && ws.readyState === WebSocket.OPEN) {
         const encoder = new TextEncoder();
         ws.send(encoder.encode(data));
       }
@@ -194,7 +197,7 @@ function ShareTerminalPage() {
             </svg>
           </div>
           <h1 className="text-lg font-medium text-stone-200 mb-2">Share Link Unavailable</h1>
-          <p className="text-sm text-stone-500">{errorMessage || 'This share link is invalid or has expired.'}</p>
+          <p className="text-sm text-stone-400">{errorMessage || 'This share link is invalid or has expired.'}</p>
         </div>
       </div>
     );
@@ -206,7 +209,7 @@ function ShareTerminalPage() {
       <div className="always-dark min-h-screen bg-stone-950 flex items-center justify-center">
         <div className="text-center">
           <div className="w-5 h-5 border-2 border-stone-700 border-t-emerald-400 rounded-full animate-spin mx-auto mb-3" />
-          <p className="text-sm text-stone-500">Connecting...</p>
+          <p className="text-sm text-stone-400">Connecting...</p>
         </div>
       </div>
     );
@@ -220,16 +223,20 @@ function ShareTerminalPage() {
   }[connectionState];
 
   return (
-    <div className="always-dark min-h-screen bg-stone-950 flex flex-col">
+    <div className={`always-dark bg-stone-950 flex flex-col ${isMaximized ? 'relative h-screen' : 'min-h-screen'}`}>
       {/* Header */}
+      {!isMaximized && (
       <div className="px-4 py-2.5 bg-stone-900/80 flex items-center justify-between gap-3 flex-shrink-0 border-b border-stone-800/60">
         <div className="flex items-center space-x-3">
           <div className="flex items-center space-x-2">
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${statusDot}`} />
-            <span className="text-[11px] font-medium text-stone-500 uppercase tracking-wider">Terminal</span>
+            <span className="text-[11px] font-medium text-stone-400">Terminal</span>
           </div>
-          <span className="text-sm text-stone-300 font-mono">{shareInfo.agentName}</span>
-          <span className="text-[11px] text-stone-600">{shareInfo.namespace}</span>
+          <span className="text-sm text-stone-300 font-mono">{shareInfo.sessionName}</span>
+          {shareInfo.readOnly && (
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-stone-700 text-stone-200">Read-Only</span>
+          )}
+          <span className="text-[11px] text-stone-400">{shareInfo.namespace}</span>
           {shareInfo.expiresAt && (() => {
             const expiry = formatExpiry(shareInfo.expiresAt);
             return (
@@ -248,7 +255,7 @@ function ShareTerminalPage() {
         <div className="flex items-center space-x-1">
           <button
             onClick={() => setIsMaximized(!isMaximized)}
-            className="p-1.5 rounded-md text-stone-500 hover:text-stone-300 hover:bg-white/5 transition-colors"
+            className="p-1.5 rounded-md text-stone-400 hover:text-stone-200 hover:bg-white/5 transition-colors"
             title={isMaximized ? 'Restore' : 'Maximize'}
           >
             {isMaximized ? (
@@ -269,17 +276,34 @@ function ShareTerminalPage() {
           </button>
         </div>
       </div>
+      )}
 
       {/* Terminal */}
       <div ref={termRef} className="flex-1 min-h-0" />
 
+      {/* Restore control, floating over the terminal while maximized */}
+      {isMaximized && (
+        <button
+          onClick={() => setIsMaximized(false)}
+          className="absolute top-2 right-2 z-10 p-1.5 rounded-md bg-stone-800/80 text-stone-300 hover:text-white transition-colors"
+          title="Restore"
+        >
+          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="4 14 10 14 10 20" />
+            <polyline points="20 10 14 10 14 4" />
+            <line x1="14" y1="10" x2="21" y2="3" />
+            <line x1="3" y1="21" x2="10" y2="14" />
+          </svg>
+        </button>
+      )}
+
       {/* Footer */}
+      {!isMaximized && (
       <div className="px-4 py-1.5 bg-stone-900/50 border-t border-stone-800/40 flex items-center justify-between gap-3 flex-shrink-0">
-        <span className="text-[10px] text-stone-700">Powered by kubeadp</span>
-        {shareInfo.profile && (
-          <span className="text-[10px] text-stone-600 truncate max-w-xs">{shareInfo.profile}</span>
-        )}
+        <span className="text-[10px] text-stone-400">Powered by kubeadp</span>
+        <span className="text-[10px] text-stone-400 truncate max-w-xs">{shareInfo.agentName}</span>
       </div>
+      )}
     </div>
   );
 }

@@ -40,6 +40,19 @@ jobs:
       - name: Run Rust conformance tests
         run: cargo test --manifest-path src/kubeadp-agent/Cargo.toml --test conformance
 
+  # The check stage of the agent image (fmt, clippy, tests) on an ordinary Linux
+  # kernel: the gates before a merge run in gVisor, where sockets and mounts
+  # behave differently.
+  image-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Run the check stage of the image
+        run: docker build --progress=plain --network=host --target check -f docker/kubeadp-agent/Dockerfile .
+
   blackbox-cli:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -59,12 +72,25 @@ jobs:
             ${{ runner.os }}-cargo-blackbox-
       - name: Build release binaries
         run: cargo build --release --manifest-path src/kubeadp-agent/Cargo.toml
+      # The sandbox test applies the real mount plan in a user namespace.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The image has this folder for the credentials of a run.
+      - name: Folder for the credentials of a run
+        run: sudo install -d -m 1777 /etc/kubeadp-run
       - name: Run CLI black-box suite
         env:
           BIN_DIR: ${{ github.workspace }}/src/kubeadp-agent/target/release
           CLI_BIN: kubeadp-cli
+          # GitHub has user namespaces enabled, so the sandbox cases (T196,
+          # T197) run here. In the gate container (root, no user namespaces)
+          # this marker is unset and run-tests.sh falls back to the default
+          # skip list.
+          SUITE_RUN_SANDBOX: "1"
         run: |
           ln -sf fake-claude-code.sh src/kubeadp-agent/tests/cli/fake-claude.sh
+          # One job and the real sandbox first: without them every other test waits for its timeout.
+          ONLY="T02 T196" bash src/kubeadp-agent/tests/cli/run-tests.sh
           bash src/kubeadp-agent/tests/cli/run-tests.sh
 
   blackbox-orchestrate:
@@ -86,12 +112,34 @@ jobs:
             ${{ runner.os }}-cargo-blackbox-
       - name: Build debug binary
         run: cargo build --manifest-path src/kubeadp-agent/Cargo.toml
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run orchestrate black-box suite
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/src/kubeadp-agent/target
         run: |
           ln -sf fake-claude-code.sh src/kubeadp-agent/tests/orchestrate/fake-claude.sh
           bash src/kubeadp-agent/tests/orchestrate/run-tests.sh
+
+  # The released kubeadp-cli is a static musl binary for both architectures.
+  cli-musl:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo check --locked --manifest-path src/kubeadp-agent/Cargo.toml --target ${{ matrix.target }} --features a2a --bin kubeadp-cli
 
   opencode-smoke:
     runs-on: ubuntu-latest

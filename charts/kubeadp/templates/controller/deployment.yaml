@@ -38,33 +38,55 @@ spec:
         - controller
         args:
         - --leader-elect
+        - --leader-elect-lease-duration={{ .Values.controller.leaderElection.leaseDuration }}
+        - --leader-elect-renew-deadline={{ .Values.controller.leaderElection.renewDeadline }}
+        - --leader-elect-retry-period={{ .Values.controller.leaderElection.retryPeriod }}
+        {{- with .Values.controller.quotaHeldRefreshInterval }}
+        - --quota-held-refresh-interval={{ . }}
+        {{- end }}
         - --metrics-bind-address=:8080
         - --health-probe-bind-address=:8081
-        {{- if .Values.server.enabled }}
+        {{- if and .Values.server.enabled .Values.server.tls.secretName }}
+        - --a2a-operator-url=https://{{ include "kubeadp.server.serviceName" . }}.{{ include "kubeadp.namespace" . }}.svc:{{ .Values.server.service.port }}
+        - --server-ca-secret={{ if .Values.server.tls.caSecretName }}{{ .Values.server.tls.caSecretName }}{{ else }}{{ .Values.server.tls.secretName }}{{ end }}
+        - --server-ca-secret-key={{ .Values.server.tls.caKey }}
+        {{- else if .Values.server.enabled }}
         - --a2a-operator-url=http://{{ include "kubeadp.server.serviceName" . }}.{{ include "kubeadp.namespace" . }}.svc:{{ .Values.server.service.port }}
         {{- end }}
         {{- $defaultAgentImage := include "kubeadp.agent.image" . }}
         {{- if $defaultAgentImage }}
         - --default-agent-image={{ $defaultAgentImage }}
         {{- end }}
-        {{- $defaultExecutorImage := include "kubeadp.agent.executorImage" . }}
-        {{- if $defaultExecutorImage }}
-        - --default-executor-image={{ $defaultExecutorImage }}
+        {{- if .Values.webhook.enabled }}
+        - --webhook-enabled
+        - --webhook-port={{ .Values.webhook.port }}
+        - --webhook-cert-dir={{ .Values.webhook.certDir }}
+        - --webhook-secret-name={{ include "kubeadp.fullname" . }}-webhook-server-cert
+        - --webhook-service-name={{ include "kubeadp.fullname" . }}-webhook
+        - --webhook-config-name={{ include "kubeadp.fullname" . }}-quota-webhook
         {{- end }}
         securityContext:
           {{- toYaml .Values.controller.securityContext | nindent 10 }}
+        env:
+        - name: KUBEADP_ACCESS_GRANT_ANY
+          value: {{ .Values.controller.access.grantAny | quote }}
+        - name: KUBEADP_ACCESS_GRANTABLE_ROLES
+          value: {{ join "," .Values.controller.access.grantableRoles | quote }}
         livenessProbe:
           httpGet:
             path: /healthz
             port: 8081
           initialDelaySeconds: 15
           periodSeconds: 20
+          timeoutSeconds: 10
+          failureThreshold: 6
         readinessProbe:
           httpGet:
             path: /readyz
             port: 8081
           initialDelaySeconds: 5
           periodSeconds: 10
+          timeoutSeconds: 5
         resources:
           {{- toYaml .Values.controller.resources | nindent 10 }}
         ports:
@@ -74,6 +96,23 @@ spec:
         - containerPort: 8081
           name: health
           protocol: TCP
+        {{- if .Values.webhook.enabled }}
+        - containerPort: {{ .Values.webhook.port }}
+          name: webhook
+          protocol: TCP
+        {{- end }}
+        {{- if .Values.webhook.enabled }}
+        volumeMounts:
+        - name: webhook-server-cert
+          mountPath: {{ .Values.webhook.certDir }}
+          readOnly: true
+        {{- end }}
+      {{- if .Values.webhook.enabled }}
+      volumes:
+      - name: webhook-server-cert
+        secret:
+          secretName: {{ include "kubeadp.fullname" . }}-webhook-server-cert
+      {{- end }}
       {{- with .Values.controller.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

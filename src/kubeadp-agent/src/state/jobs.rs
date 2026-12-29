@@ -32,8 +32,9 @@ impl JobStore {
                 conversation_id, retry_count, pid, exit_code, status, hindsight,
                 auto_recall, auto_retain, retry_prompt, read_only, external_worktree,
                 pid_start_time, hindsight_bank, proxy, max_runtime, started_at,
-                hindsight_query, sandbox_info, engine, forked_from
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)
+                hindsight_query, sandbox_info, engine, forked_from, continuation_count,
+                compact_before_retry
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)
             ON CONFLICT(job_id) DO UPDATE SET
                 project = excluded.project,
                 prompt = excluded.prompt,
@@ -67,7 +68,9 @@ impl JobStore {
                 hindsight_query = excluded.hindsight_query,
                 sandbox_info = excluded.sandbox_info,
                 engine = excluded.engine,
-                forked_from = excluded.forked_from",
+                forked_from = excluded.forked_from,
+                continuation_count = excluded.continuation_count,
+                compact_before_retry = excluded.compact_before_retry",
             params![
                 job.job_id,
                 job.project,
@@ -105,6 +108,8 @@ impl JobStore {
                     .and_then(|s| serde_json::to_string(s).ok()),
                 job.engine,
                 job.forked_from,
+                job.continuation_count,
+                job.compact_before_retry.map(|b| b as i64),
             ],
         )
         .with_context(|| {
@@ -118,7 +123,13 @@ impl JobStore {
     }
 
     /// Inserts a brand new job, failing if the job id already exists.
-    pub fn insert_new(&self, job: &JobMetadata) -> Result<()> {
+    ///
+    /// When `idempotency_key` is `Some` the key is written in the SAME INSERT,
+    /// so the row and its key are created atomically (a keyed start can never
+    /// leave a key without a row or a row without its key); the partial unique
+    /// index `idx_jobs_idempotency_key` then fails the insert when the key is
+    /// already claimed by another row.
+    pub fn insert_new(&self, job: &JobMetadata, idempotency_key: Option<&str>) -> Result<()> {
         let add_dirs_json =
             serde_json::to_string(&job.add_dirs).context("Failed to serialize add_dirs to JSON")?;
         let conn = self.db.connection()?;
@@ -130,8 +141,9 @@ impl JobStore {
                 conversation_id, retry_count, pid, exit_code, status, hindsight,
                 auto_recall, auto_retain, retry_prompt, read_only, external_worktree,
                 pid_start_time, hindsight_bank, proxy, max_runtime, started_at,
-                hindsight_query, sandbox_info, engine, forked_from
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)",
+                hindsight_query, sandbox_info, engine, forked_from, idempotency_key,
+                continuation_count, compact_before_retry
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)",
             params![
                 job.job_id,
                 job.project,
@@ -169,18 +181,29 @@ impl JobStore {
                     .and_then(|s| serde_json::to_string(s).ok()),
                 job.engine,
                 job.forked_from,
+                idempotency_key,
+                job.continuation_count,
+                job.compact_before_retry.map(|b| b as i64),
             ],
         )
         .map_err(|e| {
             if let rusqlite::Error::SqliteFailure(ref sqlite_err, _) = e {
                 if sqlite_err.code == rusqlite::ErrorCode::ConstraintViolation {
+                    let (what, detail) = match idempotency_key {
+                        Some(key) => (
+                            "the job id or the idempotency key already exists".to_string(),
+                            format!(" (idempotency key '{}')", key),
+                        ),
+                        None => (
+                            format!("job id '{}' already exists", job.job_id),
+                            String::new(),
+                        ),
+                    };
                     return crate::core::error::AgentRunError::conflict(
                         "job_id_already_exists",
                         format!(
-                            "Refusing to insert new job '{}': job id '{}' already exists in {} (a generated id collision must fail, never overwrite the existing job's row)",
-                            job.job_id,
-                            job.job_id,
-                            StateDb::db_path(state_root).display()
+                            "Refusing to insert new job '{}'{}: {} in {} (a generated id collision must fail, never overwrite the existing job's row)",
+                            job.job_id, detail, what, StateDb::db_path(state_root).display()
                         ),
                     )
                     .into();
@@ -203,7 +226,7 @@ impl JobStore {
         let conn = self.db.connection()?;
         let state_root = self.db.state_root();
         let mut stmt = conn
-              .prepare("SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from FROM jobs WHERE job_id = ?1")
+              .prepare("SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from, continuation_count, compact_before_retry FROM jobs WHERE job_id = ?1")
             .with_context(|| format!("Failed to read job metadata for '{}' from {}", job_id, StateDb::db_path(state_root).display()))?;
         let mut rows = stmt
             .query_map(params![job_id], row_to_job)
@@ -328,7 +351,7 @@ impl JobStore {
         let state_root = self.db.state_root();
         let mut stmt = conn
             .prepare(
-                "SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from \
+                "SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from, continuation_count, compact_before_retry \
                   FROM jobs WHERE ?1 IS NULL OR project = ?1 ORDER BY created_at DESC, job_id DESC",
             )
             .with_context(|| format!("Failed to prepare job list query in {}", StateDb::db_path(state_root).display()))?;
@@ -347,6 +370,41 @@ impl JobStore {
             results.push(row?);
         }
         Ok(results)
+    }
+
+    /// Returns the idempotency key persisted for each job that has one, keyed
+    /// by job id. The controller sets this to the UID of the Job CR that
+    /// submitted the job (see `start`), so a worker job can be matched back to
+    /// its Job CR even before `status.jobId` is written. Only rows with a
+    /// non-null key are returned; jobs started without a key are absent.
+    pub fn idempotency_keys(&self) -> Result<std::collections::HashMap<String, String>> {
+        let conn = self.db.connection()?;
+        let state_root = self.db.state_root();
+        let mut stmt = conn
+            .prepare("SELECT job_id, idempotency_key FROM jobs WHERE idempotency_key IS NOT NULL")
+            .with_context(|| {
+                format!(
+                    "Failed to prepare idempotency key query in {}",
+                    StateDb::db_path(state_root).display()
+                )
+            })?;
+        let rows = stmt
+            .query_map(params![], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Failed to query idempotency keys from {}: {}",
+                    StateDb::db_path(state_root).display(),
+                    e
+                )
+            })?;
+        let mut keys = std::collections::HashMap::new();
+        for row in rows {
+            let (job_id, key) = row?;
+            keys.insert(job_id, key);
+        }
+        Ok(keys)
     }
 
     /// Saves the final status for a job unless it was already marked killed.

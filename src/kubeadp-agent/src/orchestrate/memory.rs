@@ -19,14 +19,26 @@ pub enum InjectOutcome {
 /// Runs `git <args>` in `workdir`, returning `Ok(Some(stdout))` on exit 0,
 /// `Ok(None)` when git reports it is not inside a work tree, and `Err` on any
 /// other failure (git missing, workdir unreadable, etc.).
-fn git_in_workdir(workdir: &Path, args: &[&str]) -> Result<Option<String>, String> {
-    let mut cmd = crate::core::git::hardened_git();
-    cmd.arg("-C").arg(workdir);
+fn git_in_workdir(
+    workdir: &Path,
+    policy: Option<&Path>,
+    args: &[&str],
+) -> Result<Option<String>, String> {
+    // Every call here is read-only (`rev-parse`, `ls-files`) and executes no
+    // worktree program, but it still follows the worktree's (run-tamperable)
+    // gitdir: a session workdir passes the session's policy file so the call
+    // runs in the session's sandbox, a worktree no run can write passes `None`.
+    let mut cmd = crate::core::git::worktree_git_command(policy, workdir).map_err(|e| {
+        format!(
+            "failed to build git command in '{}': {}",
+            workdir.display(),
+            e
+        )
+    })?;
     cmd.args(args);
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::null());
-    let output = cmd
-        .output()
+    let output = crate::core::reaper::output_tracked(&mut cmd)
         .map_err(|e| format!("failed to run git in '{}': {}", workdir.display(), e))?;
     if output.status.success() {
         Ok(Some(
@@ -41,8 +53,12 @@ fn git_in_workdir(workdir: &Path, args: &[&str]) -> Result<Option<String>, Strin
 /// The path reported by `git rev-parse --git-path info/exclude` may be
 /// relative (e.g. `.git/info/exclude`), in which case it is resolved relative
 /// to `workdir`.
-fn exclude_file_path(workdir: &Path) -> Result<Option<PathBuf>, String> {
-    let out = git_in_workdir(workdir, &["rev-parse", "--git-path", "info/exclude"])?;
+fn exclude_file_path(workdir: &Path, policy: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    let out = git_in_workdir(
+        workdir,
+        policy,
+        &["rev-parse", "--git-path", "info/exclude"],
+    )?;
     let Some(raw) = out else {
         return Ok(None);
     };
@@ -82,9 +98,13 @@ fn ensure_exclude_entry(exclude: &Path) -> Result<(), String> {
 /// Checks whether `workdir` is a git work tree with `CLAUDE.md` tracked in the
 /// index. Returns `Ok(true)` when tracked, `Ok(false)` when not a work tree or
 /// the file is untracked/ignored, `Err` on unexpected git failures.
-fn is_tracked_in_git(workdir: &Path) -> Result<bool, String> {
-    git_in_workdir(workdir, &["ls-files", "--error-unmatch", "--", "CLAUDE.md"])
-        .map(|o| o.is_some())
+fn is_tracked_in_git(workdir: &Path, policy: Option<&Path>) -> Result<bool, String> {
+    git_in_workdir(
+        workdir,
+        policy,
+        &["ls-files", "--error-unmatch", "--", "CLAUDE.md"],
+    )
+    .map(|o| o.is_some())
 }
 
 /// Injects the per-project CLAUDE.md into `<workdir>/CLAUDE.md` before a
@@ -95,7 +115,11 @@ fn is_tracked_in_git(workdir: &Path) -> Result<bool, String> {
 ///   `CLAUDE.md`, and otherwise ensures `/CLAUDE.md` is in `info/exclude`.
 /// * Writes the target atomically (temp file + rename, mode 0644) only when
 ///   the bytes differ; if identical the existing file (and its mtime) is kept.
-pub fn inject_memory_file(workdir: &Path, src: &Path) -> Result<InjectOutcome, String> {
+pub fn inject_memory_file(
+    workdir: &Path,
+    policy: Option<&Path>,
+    src: &Path,
+) -> Result<InjectOutcome, String> {
     let data = std::fs::read(src)
         .map_err(|e| format!("failed to read memory file '{}': {}", src.display(), e))?;
     if data.iter().all(|b| b.is_ascii_whitespace()) {
@@ -106,16 +130,17 @@ pub fn inject_memory_file(workdir: &Path, src: &Path) -> Result<InjectOutcome, S
     }
 
     let target = workdir.join("CLAUDE.md");
-    let is_work_tree = git_in_workdir(workdir, &["rev-parse", "--is-inside-work-tree"])?.is_some();
+    let is_work_tree =
+        git_in_workdir(workdir, policy, &["rev-parse", "--is-inside-work-tree"])?.is_some();
 
     if is_work_tree {
-        if is_tracked_in_git(workdir)? {
+        if is_tracked_in_git(workdir, policy)? {
             return Err(
                 "CLAUDE.md is tracked in the repository; delete it from the repo before injecting"
                     .to_string(),
             );
         }
-        if let Some(exclude) = exclude_file_path(workdir)? {
+        if let Some(exclude) = exclude_file_path(workdir, policy)? {
             ensure_exclude_entry(&exclude)?;
         }
     }
@@ -221,14 +246,14 @@ mod tests {
         git_init(&workdir);
         let src = write_src(&root, "src.md", "# Project memory\n");
 
-        let outcome = inject_memory_file(&workdir, &src).expect("injection succeeds");
+        let outcome = inject_memory_file(&workdir, None, &src).expect("injection succeeds");
         assert_eq!(outcome, InjectOutcome::Written);
         assert_eq!(
             std::fs::read_to_string(workdir.join("CLAUDE.md")).unwrap(),
             "# Project memory\n"
         );
 
-        let exclude = exclude_file_path(&workdir).unwrap().unwrap();
+        let exclude = exclude_file_path(&workdir, None).unwrap().unwrap();
         let contents = std::fs::read_to_string(&exclude).unwrap();
         assert_eq!(contents.lines().filter(|l| *l == "/CLAUDE.md").count(), 1);
 
@@ -252,7 +277,7 @@ mod tests {
         let src_path = src.clone();
 
         assert_eq!(
-            inject_memory_file(&workdir, &src_path).unwrap(),
+            inject_memory_file(&workdir, None, &src_path).unwrap(),
             InjectOutcome::Written
         );
         let mtime_first = std::fs::metadata(workdir.join("CLAUDE.md"))
@@ -261,7 +286,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            inject_memory_file(&workdir, &src_path).unwrap(),
+            inject_memory_file(&workdir, None, &src_path).unwrap(),
             InjectOutcome::Unchanged
         );
         let mtime_second = std::fs::metadata(workdir.join("CLAUDE.md"))
@@ -270,7 +295,7 @@ mod tests {
             .unwrap();
         assert_eq!(mtime_first, mtime_second);
 
-        let exclude = exclude_file_path(&workdir).unwrap().unwrap();
+        let exclude = exclude_file_path(&workdir, None).unwrap().unwrap();
         let contents = std::fs::read_to_string(&exclude).unwrap();
         assert_eq!(contents.lines().filter(|l| *l == "/CLAUDE.md").count(), 1);
         let _ = std::fs::remove_dir_all(&root);
@@ -298,7 +323,7 @@ mod tests {
             .unwrap();
         let src = write_src(&root, "src.md", "injected content\n");
 
-        let err = inject_memory_file(&workdir, &src).unwrap_err();
+        let err = inject_memory_file(&workdir, None, &src).unwrap_err();
         assert!(
             err.contains("tracked"),
             "expected tracked error, got: {}",
@@ -318,7 +343,7 @@ mod tests {
         std::fs::create_dir_all(&workdir).unwrap();
         let src = write_src(&root, "src.md", "no git here\n");
 
-        let outcome = inject_memory_file(&workdir, &src).expect("writes without git");
+        let outcome = inject_memory_file(&workdir, None, &src).expect("writes without git");
         assert_eq!(outcome, InjectOutcome::Written);
         assert_eq!(
             std::fs::read_to_string(workdir.join("CLAUDE.md")).unwrap(),
@@ -334,7 +359,7 @@ mod tests {
         std::fs::create_dir_all(&workdir).unwrap();
         git_init(&workdir);
         let src = write_src(&root, "src.md", "   \n\t ");
-        assert!(inject_memory_file(&workdir, &src).is_err());
+        assert!(inject_memory_file(&workdir, None, &src).is_err());
         assert!(!workdir.join("CLAUDE.md").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -349,7 +374,7 @@ mod tests {
         let link = root.join("link.md");
         std::os::unix::fs::symlink(&real, &link).unwrap();
 
-        let outcome = inject_memory_file(&workdir, &link).expect("symlink source works");
+        let outcome = inject_memory_file(&workdir, None, &link).expect("symlink source works");
         assert_eq!(outcome, InjectOutcome::Written);
         assert_eq!(
             std::fs::read_to_string(workdir.join("CLAUDE.md")).unwrap(),

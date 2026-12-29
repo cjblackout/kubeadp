@@ -5,13 +5,13 @@
 //! run's inbox ONLY through the pod-local HTTP API ([`crate::core::a2a::http`])
 //! under the per-run token.
 //!
-//! The token is derived on the HOST from the jobset root key and handed to
-//! the sandboxed process in the environment (the sandbox must never see the
-//! root key itself):
+//! The token is derived on the HOST from the run's inbox token key and handed
+//! to the sandboxed process in the environment (the sandbox must never see
+//! the key itself):
 //!
 //! - `KUBEADP_A2A_INBOX_DIR` -- the run's inbox dir (the shared identity).
 //! - `KUBEADP_A2A_INBOX_TOKEN` -- the per-run bearer token (set by the
-//!   launcher, which computes it from the root key; absent = no inbox
+//!   launcher, which computes it from the inbox token key; absent = no inbox
 //!   access).
 //! - `KUBEADP_A2A_INBOX_URL` -- optional base URL of the pod-local inbox API
 //!   (default `http://127.0.0.1:8002`, the same listener the host serves).
@@ -255,6 +255,73 @@ impl ReceiveInbox {
         }
     }
 
+    /// The per-agent delivery socket backing this inbox, when present. Tools
+    /// that can only talk to the socket (send/reply/list/files) use this to
+    /// answer `a2a_unavailable` when no socket is configured.
+    pub fn socket(&self) -> Option<&SocketInbox> {
+        match self {
+            Self::Socket(sock) => Some(sock),
+            _ => None,
+        }
+    }
+
+    /// Sends a text message to a full `namespace/agent/kind/name` address
+    /// through the delivery socket's own outbound sink. Only a [`ReceiveInbox`]
+    /// backed by the per-agent delivery socket can send; a direct or
+    /// pod-local-API inbox fails closed with a clear error. The host resolves
+    /// the destination and the hop.
+    pub fn send(
+        &self,
+        target: &str,
+        context_id: Option<&str>,
+        text: &str,
+    ) -> Result<crate::core::a2a::local_api::SendOutcome, InboxApiError> {
+        match self {
+            Self::Socket(sock) => sock.send(target, context_id, text),
+            _ => Err(InboxApiError {
+                endpoint: "<inbox>".to_string(),
+                source: "this run has no delivery socket through which to send an A2A message"
+                    .to_string(),
+                deadline: SOCKET_TIMEOUT,
+            }),
+        }
+    }
+
+    /// Replies to a claimed sender at a full `namespace/agent/kind/name`
+    /// address. Like [`ReceiveInbox::send`], only a delivery-socket inbox can
+    /// reply.
+    pub fn reply(
+        &self,
+        target: &str,
+        context_id: Option<&str>,
+        text: &str,
+    ) -> Result<crate::core::a2a::local_api::SendOutcome, InboxApiError> {
+        match self {
+            Self::Socket(sock) => sock.reply(target, context_id, text),
+            _ => Err(InboxApiError {
+                endpoint: "<inbox>".to_string(),
+                source: "this run has no delivery socket through which to reply to an A2A message"
+                    .to_string(),
+                deadline: SOCKET_TIMEOUT,
+            }),
+        }
+    }
+
+    /// Lists the reachable session/job addresses as resolved by the host
+    /// against the server directory. Like [`ReceiveInbox::send`], only a
+    /// delivery-socket inbox can list.
+    pub fn list(&self) -> Result<Vec<String>, InboxApiError> {
+        match self {
+            Self::Socket(sock) => sock.list(),
+            _ => Err(InboxApiError {
+                endpoint: "<inbox>".to_string(),
+                source: "this run has no delivery socket through which to list A2A addresses"
+                    .to_string(),
+                deadline: SOCKET_TIMEOUT,
+            }),
+        }
+    }
+
     /// Hands a claim back after the text could NOT reach the channel. Local:
     /// the lease is released so another channel can claim at once. Socket /
     /// remote: a no-op (the claim lease lapses and the message returns to the
@@ -287,6 +354,18 @@ pub const SOCKET_TIMEOUT: Duration = Duration::from_secs(10);
 impl SocketInbox {
     pub fn new(inbox: String, socket: std::path::PathBuf) -> Self {
         Self { inbox, socket }
+    }
+
+    /// Builds a socket client from `KUBEADP_A2A_LOCAL_SOCKET` without requiring
+    /// `KUBEADP_A2A_INBOX_DIR` (used by session memory hooks).
+    pub fn from_socket_env() -> Option<Self> {
+        let socket_path = std::env::var(INBOX_SOCKET_ENV).ok()?;
+        let trimmed = socket_path.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let inbox = std::env::var(crate::core::a2a::inbox::INBOX_ENV).unwrap_or_default();
+        Some(Self::new(inbox, std::path::PathBuf::from(trimmed)))
     }
 
     /// The addressed run id (the sanitized inbox-dir identity), mirroring the
@@ -371,6 +450,215 @@ impl SocketInbox {
         Ok(resp.marked == Some(true))
     }
 
+    /// Sends a text message to a peer at a full `namespace/agent/kind/name`
+    /// address through the delivery socket's own outbound sink. The host
+    /// resolves the hop and generates the message id; the response carries
+    /// the `delivery` (`queued` or `injected`). Fails closed with a clear
+    /// error when the address is malformed, the socket is unreachable or the
+    /// host refuses.
+    pub fn send(
+        &self,
+        target: &str,
+        context_id: Option<&str>,
+        text: &str,
+    ) -> Result<crate::core::a2a::local_api::SendOutcome, InboxApiError> {
+        let mut req =
+            crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_SEND);
+        req.target = Some(address_from_target(target)?);
+        if let Some(c) = context_id {
+            req.context_id = Some(c.to_string());
+        }
+        req.text = Some(text.to_string());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused the send".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(crate::core::a2a::local_api::SendOutcome {
+            delivery: resp.delivery.unwrap_or_else(|| "queued".to_string()),
+        })
+    }
+
+    /// Replies to a claimed sender at a full `namespace/agent/kind/name`
+    /// address (the `reply` method on the delivery socket). Shares the
+    /// semantics of [`Self::send`], resolving the next hop against the
+    /// message being replied to.
+    pub fn reply(
+        &self,
+        target: &str,
+        context_id: Option<&str>,
+        text: &str,
+    ) -> Result<crate::core::a2a::local_api::SendOutcome, InboxApiError> {
+        let mut req =
+            crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_REPLY);
+        req.target = Some(address_from_target(target)?);
+        if let Some(c) = context_id {
+            req.context_id = Some(c.to_string());
+        }
+        req.text = Some(text.to_string());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused the reply".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(crate::core::a2a::local_api::SendOutcome {
+            delivery: resp.delivery.unwrap_or_else(|| "queued".to_string()),
+        })
+    }
+
+    /// Lists the reachable session/job addresses as resolved by the host
+    /// against the server directory. Fails closed with a clear error when
+    /// the socket is unreachable or the host refuses.
+    pub fn list(&self) -> Result<Vec<String>, InboxApiError> {
+        let resp = self.request(&crate::core::a2a::local_api::LocalRequest::new(
+            crate::core::a2a::local_api::METH_LIST,
+        ))?;
+        if !resp.ok {
+            return Err(self.api_error(format!("the host refused the list: {:?}", resp.error)));
+        }
+        Ok(resp.entries.unwrap_or_default())
+    }
+
+    /// Lists the files of a job worktree. The daemon forwards the read to the
+    /// kubeadp server, which authorises it against A2A policy and serves it
+    /// from the target job's worktree. Fails closed with a clear error when
+    /// the socket is unreachable or the host refuses.
+    pub fn files(&self, job: &str, path: Option<&str>) -> Result<serde_json::Value, InboxApiError> {
+        let mut req =
+            crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_FILES);
+        req.job = Some(job.to_string());
+        req.path = path.map(str::to_string);
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused the files".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(resp.content.unwrap_or(serde_json::Value::Null))
+    }
+
+    /// Reads one file of a job worktree, bounded by the same size cap as the
+    /// HTTP route. The daemon forwards the read to the kubeadp server, which
+    /// authorises it against A2A policy. Fails closed with a clear error when
+    /// the socket is unreachable or the host refuses.
+    pub fn cat(&self, job: &str, path: &str) -> Result<serde_json::Value, InboxApiError> {
+        let mut req =
+            crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_CAT);
+        req.job = Some(job.to_string());
+        req.path = Some(path.to_string());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused the cat".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(resp.content.unwrap_or(serde_json::Value::Null))
+    }
+
+    /// Builds a read-only archive of a job worktree (bounded by the same cap
+    /// as the HTTP route). The daemon forwards the read to the kubeadp server,
+    /// which authorises it against A2A policy. The response carries the
+    /// archive content; the caller writes it out. Fails closed with a clear
+    /// error when the socket is unreachable or the host refuses.
+    pub fn fetch(&self, job: &str, paths: &[String]) -> Result<serde_json::Value, InboxApiError> {
+        let mut req =
+            crate::core::a2a::local_api::LocalRequest::new(crate::core::a2a::local_api::METH_FETCH);
+        req.job = Some(job.to_string());
+        req.paths = Some(paths.to_vec());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused the fetch".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(resp.content.unwrap_or(serde_json::Value::Null))
+    }
+
+    /// Sends a `memory_turn_start` request to the host supervisor over the
+    /// delivery socket. It records the user text; sessions never recall.
+    pub fn memory_turn_start(
+        &self,
+        turn_key: Option<&str>,
+        user_text: &str,
+    ) -> Result<(), InboxApiError> {
+        let mut req = crate::core::a2a::local_api::LocalRequest::new(
+            crate::core::a2a::local_api::METH_MEMORY_TURN_START,
+        );
+        req.turn_key = turn_key.map(str::to_string);
+        req.text = Some(user_text.to_string());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused memory_turn_start".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(())
+    }
+
+    /// Sends a `memory_turn_end` request to the host supervisor over the
+    /// delivery socket.
+    pub fn memory_turn_end(
+        &self,
+        turn_key: Option<&str>,
+        assistant_text: &str,
+    ) -> Result<(), InboxApiError> {
+        let mut req = crate::core::a2a::local_api::LocalRequest::new(
+            crate::core::a2a::local_api::METH_MEMORY_TURN_END,
+        );
+        req.turn_key = turn_key.map(str::to_string);
+        req.text = Some(assistant_text.to_string());
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused memory_turn_end".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(())
+    }
+
+    /// Sends a `memory_compact` request to the host supervisor over the
+    /// delivery socket. It tells the host that the session's conversation was
+    /// compacted so it can finalise session memory (close the open segment)
+    /// exactly once.
+    pub fn memory_compact(&self) -> Result<(), InboxApiError> {
+        let req = crate::core::a2a::local_api::LocalRequest::new(
+            crate::core::a2a::local_api::METH_MEMORY_COMPACT,
+        );
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused memory_compact".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(())
+    }
+
     /// Sends one request to the delivery socket and reads one response,
     /// under [`SOCKET_TIMEOUT`]. Runs on a fresh OS thread so a hung
     /// listener cannot stall the async `mcp-a2a` tool handlers (the same
@@ -403,6 +691,9 @@ impl SocketInbox {
                     .map_err(|e| format!("write request: {e}"))?;
                 stream.flush().map_err(|e| format!("flush request: {e}"))?;
                 use std::io::Read;
+                // Cap the response line before buffering so an oversized peer
+                // archive cannot exhaust memory before extract_tar_safely runs.
+                const MAX_LOCAL_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
                 let mut buf: Vec<u8> = Vec::new();
                 let mut byte = [0u8; 1];
                 loop {
@@ -414,6 +705,11 @@ impl SocketInbox {
                     }
                     if byte[0] == b'\n' {
                         break;
+                    }
+                    if buf.len() >= MAX_LOCAL_RESPONSE_BYTES {
+                        return Err(format!(
+                            "delivery socket response exceeds cap ({MAX_LOCAL_RESPONSE_BYTES} bytes)"
+                        ));
                     }
                     buf.push(byte[0]);
                 }
@@ -641,6 +937,29 @@ impl RemoteInbox {
 /// server side.
 pub fn run_id_of(inbox_dir: &Path) -> String {
     crate::core::a2a::http::run_id_of(inbox_dir)
+}
+
+/// Parses a full `namespace/agent/kind/name` target address into the
+/// `{namespace, agent, kind, name}` object the delivery socket expects. The
+/// address must have exactly four `/`-separated parts; anything else is an
+/// error naming the required format.
+fn address_from_target(target: &str) -> Result<serde_json::Value, InboxApiError> {
+    let parts: Vec<&str> = target.split('/').collect();
+    if parts.len() != 4 {
+        return Err(InboxApiError {
+            endpoint: String::new(),
+            source: format!(
+                "a target must be a full address `namespace/agent/kind/name`, got {target:?}"
+            ),
+            deadline: SOCKET_TIMEOUT,
+        });
+    }
+    Ok(serde_json::json!({
+        "namespace": parts[0],
+        "agent": parts[1],
+        "kind": parts[2],
+        "name": parts[3],
+    }))
 }
 
 #[cfg(test)]

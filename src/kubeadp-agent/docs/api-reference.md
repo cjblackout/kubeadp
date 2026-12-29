@@ -4,7 +4,7 @@ This document specifies the HTTP wire protocols, REST endpoints, Server-Sent Eve
 
 ## Contents
 - [Transport and conventions](#transport-and-conventions) · [Error model and taxonomy](#error-model-and-taxonomy) · [Endpoint index](#endpoint-index)
-- [Job lifecycle endpoints](#job-lifecycle-endpoints) · [Worktree endpoints](#worktree-endpoints) · [Server introspection endpoints](#server-introspection-endpoints) · [Remote control endpoints](#remote-control-endpoints) · [Authentication and health endpoints](#authentication-and-health-endpoints) · [Server-sent events](#server-sent-events) · [Concurrency guarantees](#concurrency-guarantees)
+- [Job lifecycle endpoints](#job-lifecycle-endpoints) · [Worktree endpoints](#worktree-endpoints) · [Server introspection endpoints](#server-introspection-endpoints) · [Authentication and health endpoints](#authentication-and-health-endpoints) · [Server-sent events](#server-sent-events) · [Concurrency guarantees](#concurrency-guarantees)
 
 ## Transport and Conventions
 
@@ -86,7 +86,6 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | 403 | `jobset_creator_required` | `jobset_id` supplied without valid jobset creator proof. |
 | 403 | `jobset_route_forbidden` | Jobset-authenticated caller attempted a route outside job control. |
 | 403 | `job_not_controlled` | Jobset-authenticated caller does not control the target job or jobset. |
-| 403 | `remote_control_disabled` | Remote control daemon management is disabled on the server (`AGENT_RUN_REMOTE_CONTROL`). |
 | 404 | `auth_not_in_progress` | No interactive OAuth process is currently parked. |
 | 404 | `job_not_found` | Job ID or prefix does not match any database record. |
 | 404 | `jobset_not_found` | Jobset ID has no registered members in this process. |
@@ -106,7 +105,6 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | 429 | `rate_limited` | Auth failures, quota refresh (`1/5s`), session apply (`60/min`), or message injection (`30/min`) exceeded threshold (with `Retry-After`). |
 | 429 | `too_many_attachments` | Maximum of 4 concurrent WebSocket attachments per session reached. |
 | 500 | `internal` | Unclassified I/O, database, or process failure. |
-| 500 | `remote_control_failed` | Remote control daemon execution failed or timed out. |
 | 501 | `unsupported` | Engine does not support the requested run-control endpoint (includes `"engine"`). |
 | 503 | `not_ready` | `/readyz` reports the server cannot serve (`{"error","code":"not_ready"}`). |
 | 503 | `too_many_streams` | Active SSE connections have reached the 64-stream capacity limit. |
@@ -171,9 +169,6 @@ oversized body, or a malformed query/path parameter -- also answers the same
 | `GET` | `/api/v1/quota` | Read cached quota snapshots and policy decision (no provider calls). |
 | `POST` | `/api/v1/quota/refresh` | Refresh provider quota snapshots (rate-limited 1/5s per account). |
 | `GET` | `/api/v1/quota/decisions` | Return the last 100 quota admission decisions. |
-| `POST` | `/api/v1/remote-control/enable` | Enable and start the engine remote-control daemon. |
-| `POST` | `/api/v1/remote-control/disable` | Stop the engine remote-control daemon. |
-| `GET` | `/api/v1/remote-control/status` | Query status of the engine remote-control daemon. |
 | `POST` | `/api/v1/auth` | Start the engine's native login flow (`{"provider":"<id>","method":"<label>"}` for `opencode`). |
 | `POST` | `/api/v1/auth/code` | Submit a login/verification code to complete the flow. |
 | `POST` | `/api/v1/auth/cancel` | Abort the parked auth process and free the lock. |
@@ -247,8 +242,8 @@ Success: 200 OK with `CommandOutput.data` (`review_job_id`, `target_job_id`, `st
 Errors: 400 `worktree_not_found`, `review_no_diff`.
 
 ### `GET /api/v1/jobs/{job_id}/log`
-Query parameters: `offset` (integer, default 0).
-Success: 200 OK with `text/plain; charset=utf-8` body and `Agent-Run-Log-Offset` header.
+Query parameters: `offset` (integer, default 0), `limit` (bytes; default none, at most 4 MiB; the read is cut at a full line).
+Success: 200 OK with `text/plain; charset=utf-8` body, `Agent-Run-Log-Offset` (offset of the next read) and `Agent-Run-Log-Has-More` (`true`/`false`) headers. `format=json&plane=data` returns a JSON `{entries, offset, has_more, unknown_lines}` object.
 Errors: 404 `log_not_found`, `job_not_found`.
 
 ### `GET /api/v1/jobs/{job_id}/diff`
@@ -278,14 +273,6 @@ Errors: 400 `path_not_found`, `worktree_not_found`.
 - `GET /api/v1/quota/decisions`: Returns `{"decisions":[...]}` with the last 100 quota admission decisions.
 - `GET /api/v1/capabilities`: Returns `{"capabilities":[...],"features":[...]}` (`features` always includes `"quota.v2"`, and `"sessions.apply"`, `"session.attach"` on orchestrators).
 - `POST /api/v1/gc`: Request fields: `older_than`, `project`, `max_jobs`, `dry_run`, `purge_logs`. Deletes expired jobs.
-
----
-
-## Remote Control Endpoints
-
-- `POST /api/v1/remote-control/enable`: Enables and starts the configured engine's remote-control daemon. For `antigravity` this is the `agy remote-control` background daemon registered under a static name matching the server hostname; for `claude`/`opencode` the engine spawns its own daemon (`claude remote-control`, `opencode serve`) tracked by a pid file under the state root. Dispatches through the target engine (`supports_remote_control` must be true, else `501`). Idempotent if already active. Returns 200 with `CommandOutput.data` carrying `active` (true), `pid` (integer), `instance_name` (string), `message` (string). Errors: 403 `remote_control_disabled` (antigravity, when `AGENT_RUN_REMOTE_CONTROL` is unset or false), 501 `unsupported` (engine without the surface), 500 `remote_control_failed`.
-- `POST /api/v1/remote-control/disable`: Stops the configured engine's remote-control daemon. Idempotent if already inactive. Returns 200 with `CommandOutput.data` carrying `active` (false), optional `instance_name` (string), `message` (string). Errors: 500 `remote_control_failed`.
-- `GET /api/v1/remote-control/status`: Queries the status of the configured engine's remote-control daemon. Returns 200 with `CommandOutput.data` carrying `active` (bool), optional `pid` (integer), optional `instance_name` (string, omitted when not assigned yet), `message` (string). Errors: 500 `remote_control_failed`.
 
 ---
 

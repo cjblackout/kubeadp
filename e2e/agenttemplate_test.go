@@ -29,10 +29,8 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
 				},
 			}
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())
@@ -72,25 +70,15 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 			agentName := uniqueName("agent-inherit")
 			jobName := uniqueName("job-inherit")
 
-			By("Creating AgentTemplate with specific executor image and command")
+			By("Creating AgentTemplate with specific agent image and command")
 			tmpl := &kubeadpv1alpha1.AgentTemplate{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      tmplName,
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'TEMPLATE_INHERITED' && cat ${WORKSPACE_DIR}/job.md && echo '=== Job Completed ==='"},
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{
-							Name: "template-context",
-							Type: kubeadpv1alpha1.ContextTypeText,
-							Text: "Context from template",
-						},
-					},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
 				},
 			}
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())
@@ -102,11 +90,9 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
+					TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -173,11 +159,8 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'FROM_TEMPLATE' && echo '=== Job Completed ==='"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
 				},
 			}
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())
@@ -189,12 +172,9 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo 'FROM_AGENT' && cat ${WORKSPACE_DIR}/job.md && echo '=== Job Completed ==='"},
+					TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -257,11 +237,8 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Command:            []string{"sh", "-c", "echo '=== Job Completed ==='"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
 				},
 			}
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())
@@ -274,12 +251,10 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 						Namespace: testNS,
 					},
 					Spec: kubeadpv1alpha1.AgentSpec{
-						TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
-						KubeadpImage:       kubeadpImage,
-						ExecutorImage:      echoImage,
-						ServiceAccountName: testServiceAccount,
-						WorkspaceDir:       "/workspace",
-						Profile:            fmt.Sprintf("Agent %s using template %s", name, tmplName),
+						TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
+						KubeadpImage: kubeadpImage,
+						WorkspaceDir: "/workspace",
+						Profile:      fmt.Sprintf("Agent %s using template %s", name, tmplName),
 					},
 				}
 				Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -328,11 +303,9 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: "nonexistent-template"},
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
+					TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: "nonexistent-template"},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -379,10 +352,8 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
 				},
 			}
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())
@@ -394,11 +365,9 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					TemplateRef:        &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
+					TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())

@@ -19,8 +19,8 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
-// Job origin labels stamped by the operator on jobs it adopts from
-// orchestrator sessions.
+// Job origin labels stamped by the operator on jobs started by an
+// orchestrator session in this team.
 const (
 	OriginLabel        = "kubeadp.io/origin"
 	TeamLabel          = "kubeadp.io/team"
@@ -31,23 +31,25 @@ const (
 
 // JobInfo is one job of a team, listed under the session or worker that owns it.
 type JobInfo struct {
-	Name  string `json:"name"`
-	State string `json:"state"`
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName,omitempty"`
+	State       string `json:"state"`
 }
 
 // SessionInfo is one session of an orchestrator member.
 type SessionInfo struct {
-	Name    string    `json:"name"`
-	Phase   string    `json:"phase"`
-	Engine  string    `json:"engine,omitempty"`
-	Restart int       `json:"restarts,omitempty"`
-	Jobs    []JobInfo `json:"jobs,omitempty"`
+	Name        string    `json:"name"`
+	DisplayName string    `json:"displayName,omitempty"`
+	Phase       string    `json:"phase"`
+	Engine      string    `json:"engine,omitempty"`
+	Restart     int       `json:"restarts,omitempty"`
+	Jobs        []JobInfo `json:"jobs,omitempty"`
 }
 
 // Member is one Agent of the team.
 type Member struct {
 	Name         string        `json:"name"`
-	Role         string        `json:"role"`
+	Hosts        []string      `json:"hosts"`
 	Engine       string        `json:"engine,omitempty"`
 	EngineSource string        `json:"engineSource,omitempty"`
 	Ready        bool          `json:"ready"`
@@ -60,7 +62,6 @@ type Member struct {
 type JobCounts struct {
 	Running int `json:"running"`
 	Queued  int `json:"queued"`
-	Adopted int `json:"adopted"`
 }
 
 // Condition mirrors a status condition of the computed team view.
@@ -74,7 +75,6 @@ type Condition struct {
 // Team is the computed view of one peer group of a namespace.
 type Team struct {
 	Group      string      `json:"group"`
-	SecretName string      `json:"secretName"`
 	Valid      bool        `json:"valid"`
 	Status     string      `json:"status"`
 	Reason     string      `json:"reason,omitempty"`
@@ -180,39 +180,20 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 			sessionsByAgent[s.Spec.AgentRef.Name] = append(sessionsByAgent[s.Spec.AgentRef.Name], s)
 		}
 	}
-	sessionNames := make(map[string]bool)
-	for _, ss := range sessionsByAgent {
-		for _, s := range ss {
-			sessionNames[s.Name] = true
-		}
-	}
-
-	isAdopted := func(j kubeadpv1alpha1.Job) bool {
-		if j.Labels[OriginLabel] != OriginSession && j.Labels[OriginLabel] != OriginExternal {
-			return false
-		}
-		if j.Labels[TeamLabel] == group {
-			return true
-		}
-		return j.Labels[OriginSessionLabel] != "" && sessionNames[j.Labels[OriginSessionLabel]]
-	}
 
 	jobsByAgent := make(map[string][]kubeadpv1alpha1.Job)
-	adopted := 0
 	for _, j := range jobList.Items {
 		if j.Spec.AgentRef == nil || !memberNames[j.Spec.AgentRef.Name] {
 			continue
 		}
 		jobsByAgent[j.Spec.AgentRef.Name] = append(jobsByAgent[j.Spec.AgentRef.Name], j)
-		if isAdopted(j) {
-			adopted++
-		}
 	}
 
 	running := 0
 	queued := 0
 	teamMembers := make([]Member, 0, len(members))
 	teamReady := true
+	suspended := 0
 	for _, a := range members {
 		sort.Sort(byName(sessionsByAgent[a.Name]))
 		sort.Sort(jobsByName(jobsByAgent[a.Name]))
@@ -220,11 +201,11 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		active := 0
 		sessions := make([]SessionInfo, 0, len(sessionsByAgent[a.Name]))
 		for _, s := range sessionsByAgent[a.Name] {
-			// Jobs adopted from this session (label kubeadp.io/origin-session).
+			// Jobs started from this session (label kubeadp.io/origin-session).
 			var sJobs []JobInfo
 			for _, j := range jobList.Items {
-				if isAdopted(j) && j.Labels[OriginSessionLabel] == s.Name {
-					sJobs = append(sJobs, JobInfo{Name: j.Name, State: string(j.Status.Phase)})
+				if j.Labels[OriginSessionLabel] == s.Name {
+					sJobs = append(sJobs, JobInfo{Name: j.Name, DisplayName: j.Spec.DisplayName, State: string(j.Status.Phase)})
 				}
 			}
 			phase := string(s.Status.Phase)
@@ -232,11 +213,12 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 				phase = "Pending"
 			}
 			sessions = append(sessions, SessionInfo{
-				Name:    s.Name,
-				Phase:   phase,
-				Engine:  s.Status.Engine,
-				Restart: s.Status.RestartCount,
-				Jobs:    sJobs,
+				Name:        s.Name,
+				DisplayName: s.Spec.DisplayName,
+				Phase:       phase,
+				Engine:      s.Status.Engine,
+				Restart:     s.Status.RestartCount,
+				Jobs:        sJobs,
 			})
 		}
 		for _, j := range jobsByAgent[a.Name] {
@@ -249,13 +231,13 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 				queued++
 			}
 		}
-		if !a.Status.Ready {
+		// A suspended member is off on purpose: it does not count for readiness.
+		if IsSuspended(&a) {
+			suspended++
+		} else if !a.Status.Ready {
 			teamReady = false
 		}
-		role := a.Spec.Role
-		if role == "" {
-			role = kubeadpv1alpha1.AgentRoleWorker
-		}
+		hosts := kubeadpv1alpha1.HostsStrings(a.EffectiveHosts())
 		var engine, engineSource string
 		if a.Spec.Engine != nil && *a.Spec.Engine != "" {
 			engine = string(*a.Spec.Engine)
@@ -263,49 +245,35 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		} else if a.Status.Engine != "" {
 			engine = string(a.Status.Engine)
 			engineSource = "default"
-		} else if a.Spec.Worker != nil && a.Spec.Worker.DefaultEngine != nil && *a.Spec.Worker.DefaultEngine != "" {
-			engine = string(*a.Spec.Worker.DefaultEngine)
-			engineSource = "default"
 		} else {
 			engine = string(kubeadpv1alpha1.AgentEngineOpenCode)
 			engineSource = "default"
 		}
 		teamMembers = append(teamMembers, Member{
 			Name:         a.Name,
-			Role:         string(role),
+			Hosts:        hosts,
 			Engine:       engine,
 			EngineSource: engineSource,
 			Ready:        a.Status.Ready,
-			Suspended:    a.Status.Suspended,
+			Suspended:    IsSuspended(&a),
 			ActiveJobs:   active,
 			Sessions:     sessions,
 		})
 	}
 	sort.Slice(teamMembers, func(i, j int) bool { return teamMembers[i].Name < teamMembers[j].Name })
 
-	orchestrators, workers := 0, 0
-	for _, m := range teamMembers {
-		if m.Role == string(kubeadpv1alpha1.AgentRoleOrchestrator) {
-			orchestrators++
-		} else {
-			workers++
-		}
-	}
-	valid, reason, message := TeamValidity(group, len(teamMembers), orchestrators, workers)
+	valid, reason, message := TeamValidity(len(teamMembers))
 	status := "Healthy"
 	healthReason := "All team members are ready"
 	if !valid {
 		status = "Incomplete"
-		switch reason {
-		case ReasonNoOrchestrator:
-			healthReason = "Team has no orchestrator: jobs run, sessions need an orchestrator"
-		case ReasonNoWorker:
-			healthReason = "No worker in this team"
-		case ReasonSingleMember:
-			healthReason = "Single member"
-		default:
-			healthReason = message
-		}
+		healthReason = message
+	} else if suspended == len(teamMembers) {
+		status = "Unavailable"
+		healthReason = "All team members are suspended"
+		valid = false
+		reason = ReasonAllMembersSuspended
+		message = healthReason
 	} else if !teamReady {
 		status = "Unavailable"
 		healthReason = "One or more team members are not ready"
@@ -325,19 +293,23 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 	}}
 
 	return &Team{
-		Group:      group,
-		SecretName: GroupSecretName(group),
-		Valid:      valid,
-		Status:     status,
-		Reason:     healthReason,
-		Members:    teamMembers,
+		Group:   group,
+		Valid:   valid,
+		Status:  status,
+		Reason:  healthReason,
+		Members: teamMembers,
 		Jobs: JobCounts{
 			Running: running,
 			Queued:  queued,
-			Adopted: adopted,
 		},
 		Conditions: conditions,
 	}, nil
+}
+
+// IsSuspended reports whether an Agent is suspended, by its spec or as last
+// reported in its status.
+func IsSuspended(a *kubeadpv1alpha1.Agent) bool {
+	return a.Spec.Suspend || a.Status.Suspended
 }
 
 func conditionStatus(valid bool) string {

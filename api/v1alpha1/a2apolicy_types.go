@@ -24,7 +24,7 @@ const (
 // (send, reply, read-task, list), the interrupt escalation (SPEC §7.6:
 // "interrupt is a policy action") and the job actions the operator authorizes
 // for cluster-plane job control (jobs:start, jobs:control).
-// +kubebuilder:validation:Enum=send;reply;read-task;list;interrupt;jobs:start;jobs:control
+// +kubebuilder:validation:Enum={"send","reply","read-task","list","interrupt","jobs:start","jobs:control"}
 type A2APolicyAction string
 
 // A2APrincipalSelector selects a set of principals (an Agent, an AgentSession
@@ -41,7 +41,9 @@ type A2APrincipalSelector struct {
 	// +optional
 	Agent string `json:"agent,omitempty"`
 
-	// Role matches the hosting Agent's role (worker or orchestrator).
+	// Role matches a job or session principal by its kind and an agent principal
+	// by what it hosts: jobs or sessions. The older names worker and orchestrator
+	// are still accepted.
 	// +optional
 	Role string `json:"role,omitempty"`
 
@@ -99,7 +101,7 @@ type A2APolicyRule struct {
 	// TTL bounds how long the rule is active. After the TTL has elapsed the
 	// rule is ignored by the compiler.
 	// +kubebuilder:validation:Type=string
-	// +kubebuilder:validation:Pattern=^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+	// +kubebuilder:validation:Pattern=`^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$`
 	// +optional
 	TTL *metav1.Duration `json:"ttl,omitempty"`
 }
@@ -140,7 +142,6 @@ type A2APolicyCRStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=pol
-// +kubebuilder:printcolumn:name="Rules",type=integer,JSONPath=`.spec.rules.length`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // A2APolicy is the Schema for the a2apolicies API.

@@ -47,13 +47,6 @@ pub enum EngineError {
     /// starting); the HTTP layer answers 503 `{"code":"not_ready"}` so a
     /// client can tell "not ready yet" from "no models".
     NotReady(String),
-    /// A permission/safety-gate refusal from the engine's own native command
-    /// (e.g. antigravity's `remote_control_enable` when `AGENT_RUN_REMOTE_CONTROL` is
-    /// unset). The HTTP layer answers 403 `{"error": <message>, "code": <code>}`
-    /// so the typed status survives the engine boundary instead of collapsing
-    /// to a 500. `code` is the stable snake_case identifier the core assigned
-    /// (e.g. `remote_control_disabled`), `message` the exact user-facing text.
-    Forbidden { code: String, message: String },
     /// Any other engine failure; maps to 500 `{"code":"internal"}`.
     Internal(String),
 }
@@ -72,7 +65,6 @@ impl fmt::Display for EngineError {
             EngineError::Conflict(msg) => write!(f, "{msg}"),
             EngineError::AgentRun(err) => write!(f, "{}", err),
             EngineError::NotReady(msg) => write!(f, "{msg}"),
-            EngineError::Forbidden { message, .. } => write!(f, "{message}"),
             EngineError::Internal(msg) => write!(f, "engine error: {msg}"),
         }
     }
@@ -97,7 +89,6 @@ impl EngineError {
 /// - `UnknownEngine` -> 400 `{"error","code":"unknown_engine","engine"}`,
 /// - `NotFound`    -> 404 `{"error","code":"not_found"}`,
 /// - `Conflict`    -> 409 `{"error","code":"conflict"}`,
-/// - `Forbidden`   -> 403 `{"error": <message>, "code": <code>}`,
 /// - `NotReady`    -> 503 `{"error","code":"not_ready"}`,
 /// - `Internal`    -> 500 `{"error","code":"internal"}`.
 pub fn to_response(err: &EngineError) -> Response {
@@ -142,11 +133,6 @@ pub fn to_response(err: &EngineError) -> Response {
             )
                 .into_response()
         }
-        EngineError::Forbidden { code, message } => (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": message, "code": code })),
-        )
-            .into_response(),
         EngineError::NotReady(msg) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "error": msg, "code": "not_ready" })),
@@ -194,21 +180,6 @@ mod tests {
 
         let res = to_response(&EngineError::Conflict("locked".to_string()));
         assert_eq!(res.status(), StatusCode::CONFLICT);
-
-        // A safety-gate refusal (e.g. AGENT_RUN_REMOTE_CONTROL unset) must map
-        // to 403 with the core's stable code, not a 500.
-        let res = to_response(&EngineError::Forbidden {
-            code: "remote_control_disabled".to_string(),
-            message: "remote control is disabled on the server".to_string(),
-        });
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        let value: serde_json::Value =
-            serde_json::from_str(&body_string(res.into_body()).await).unwrap();
-        assert_eq!(value["code"], "remote_control_disabled");
-        assert!(value["error"]
-            .as_str()
-            .unwrap()
-            .contains("disabled on the server"));
 
         let res = to_response(&EngineError::NotReady("cold".to_string()));
         assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);

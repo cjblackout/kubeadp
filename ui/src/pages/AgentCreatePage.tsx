@@ -11,6 +11,7 @@ export default function AgentCreatePage() {
     <AgentForm
       mode="create"
       initialTemplate={initialTemplate}
+      initialNamespace={searchParams.get('namespace') || undefined}
       breadcrumbs={[
         { label: 'Agents', to: '/agents' },
         { label: 'New Agent' },

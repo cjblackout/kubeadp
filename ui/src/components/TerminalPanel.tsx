@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { createXterm } from '../utils/terminal';
 import { getToken } from '../auth';
+import { httpError } from '../api/client';
 
 interface TerminalPanelProps {
   namespace: string;
@@ -54,10 +55,12 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${location.host}/api/v1/namespaces/${namespace}/agents/${agentName}/terminal${getToken() ? `?access_token=${encodeURIComponent(getToken())}` : ''}`;
     const ws = new WebSocket(wsUrl);
+    let opened = false;
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
 
     ws.onopen = () => {
+      opened = true;
       setConnected(true);
       // Send initial terminal size
       const dims = fitAddon.proposeDimensions();
@@ -85,6 +88,16 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
     ws.onerror = () => {
       setConnected(false);
       term.write('\r\n\x1b[31m[Connection error]\x1b[0m\r\n');
+      if (opened) return;
+      // The browser hides why a terminal was refused; a plain request tells.
+      void fetch(`/api/v1/namespaces/${namespace}/agents/${agentName}/terminal`)
+        .then(async (response) => {
+          if (![401, 403, 404, 409].includes(response.status)) return;
+          const { message } = await httpError(response);
+          if (terminalRef.current !== term) return;
+          term.write(`\x1b[31m${message.replace(/\p{Cc}+/gu, ' ')}\x1b[0m\r\n`);
+        })
+        .catch(() => undefined);
     };
 
     // Send keystrokes to server
@@ -139,7 +152,7 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
   if (mode === 'collapsed') {
     return (
       <div>
-        <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-3">Terminal</h3>
+        <h3 className="text-[11px] font-display font-medium text-stone-400 mb-3">Terminal</h3>
         <div
           className="always-dark group relative overflow-hidden rounded-xl border border-stone-200 bg-gradient-to-br from-stone-900 via-stone-900 to-stone-800 cursor-pointer transition-all duration-200 hover:border-emerald-600/40 hover:shadow-lg hover:shadow-emerald-900/10"
           onClick={() => setMode('expanded')}
@@ -161,9 +174,9 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
               </div>
               <div>
                 <span className="text-sm font-medium text-stone-200 group-hover:text-white transition-colors">
-                  Launch Terminal
+                  Open Terminal
                 </span>
-                <p className="text-[11px] text-stone-500 mt-0.5">Interactive OpenCode TUI session in your browser</p>
+                <p className="text-[11px] text-stone-500 mt-0.5">Interactive terminal session</p>
               </div>
             </div>
             <svg className="w-4 h-4 text-stone-600 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -196,8 +209,8 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
         <div className="px-4 py-2 bg-stone-900/80 flex items-center justify-between gap-3 flex-shrink-0 border-b border-stone-800/60">
           <div className="flex items-center space-x-2.5">
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-stone-600 animate-pulse'}`} />
-            <span className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Terminal</span>
-            <span className="text-[11px] text-stone-600 font-mono">{agentName}</span>
+            <span className="text-[11px] font-display font-medium text-stone-500">Terminal</span>
+            <span className="text-[11px] text-stone-400 font-mono truncate" title={agentName}>{agentName}</span>
           </div>
           <div className="flex items-center">
             <button

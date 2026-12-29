@@ -63,7 +63,6 @@ const REQUIRED_CRD_FIELDS = [
   'spec.agentRef.name',
   'status.phase',
   'status.jobId',
-  'status.podName',
   'status.worker.status',
   'status.worker.commit',
 ];

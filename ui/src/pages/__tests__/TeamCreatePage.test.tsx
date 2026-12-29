@@ -24,8 +24,7 @@ describe('TeamCreatePage', () => {
   it('renders form fields', () => {
     renderWithProviders(<TeamCreatePage />, { initialEntries: ['/teams/create'] });
 
-    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
-    expect(screen.getByText(/^Name\s*\*?$/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Name\s*\*?$/)).toBeInTheDocument();
     expect(screen.getByText('Display Name')).toBeInTheDocument();
     expect(screen.getByText('Description')).toBeInTheDocument();
   });
@@ -52,7 +51,8 @@ describe('TeamCreatePage', () => {
 
     const nameInput = screen.getByLabelText(/^Name\s*\*?$/);
     fireEvent.change(nameInput, { target: { value: 'My New Team!' } });
-    expect(nameInput).toHaveValue('my-new-team');
+    expect(nameInput).toHaveValue('my-new-team!');
+    expect(screen.getByText('Lowercase letters, digits and hyphens only.')).toBeInTheDocument();
   });
 
   it('renders cancel and submit buttons', () => {
@@ -61,7 +61,7 @@ describe('TeamCreatePage', () => {
     const cancelButton = screen.getByRole('button', { name: 'Cancel' });
     expect(cancelButton).toBeInTheDocument();
 
-    const submitButton = screen.getByRole('button', { name: 'Create Team' });
+    const submitButton = screen.getByRole('button', { name: 'Create' });
     expect(submitButton).toBeInTheDocument();
   });
 });

@@ -21,7 +21,6 @@ done
 : "${KUBEADP_API_BASE:?KUBEADP_API_BASE is required}"
 : "${KUBEADP_API_TOKEN:?KUBEADP_API_TOKEN is required}"
 : "${KUBEADP_AGENT_IMAGE:?KUBEADP_AGENT_IMAGE is required}"
-: "${KUBEADP_EXECUTOR_IMAGE:?KUBEADP_EXECUTOR_IMAGE is required}"
 
 export TEST_NAMESPACE="${TEST_NAMESPACE:-kubeadp-ui-test}"
 export FIXTURE_FILE="${FIXTURE_FILE:-/tmp/j1-fixture-${TEST_NAMESPACE}.json}"

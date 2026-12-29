@@ -59,7 +59,7 @@ We maintain information about each engineer — their name, GitHub username, ema
 
 ### 5. Scheduled Workflows
 
-An agent that only works when you talk to it is useful, but an agent that works on a schedule — without being asked — is where things get interesting. We use [kubeadp](https://cjblackout.github.io/kubeadp/), a Kubernetes-native platform for running AI agents, to deploy our agent with [CronJob](/docs/features/cronjob)-based scheduled workflows.
+An agent that only works when you talk to it is useful, but an agent that works on a schedule — without being asked — is where things get interesting. We use [kubeadp](https://cjblackout.github.io/kubeadp/), a Kubernetes-native platform for running AI agents, to deploy our agent with [CronJob](/docs/user-guide/cron-jobs)-based scheduled workflows.
 
 Here are some examples:
 
@@ -82,12 +82,12 @@ This turns the agent from a batch processor into a team member that's always ava
 
 We deploy the agent on Kubernetes using kubeadp. Our agent repo — [kubeadp-agent](https://github.com/example/kubeadp-agent) — is a living example of this pattern. It contains the agent's identity, cross-repo context, team knowledge, skills, and workflow definitions. The deployment includes:
 
-- An [`AgentTemplate`](/docs/features/agent-templates) that defines the agent's base configuration — which AI model to use via the [`config` field](/docs/setting-up-agent#step-1-configure-the-ai-model), and how repos are synced via [Git contexts](/docs/setting-up-agent#context)
-- [`Skills`](/docs/setting-up-agent#skills) imported from Git repositories — reusable AI capabilities defined as `SKILL.md` files
-- [`CronJob`](/docs/features/cronjob) resources that schedule each workflow independently
-- [`Credentials`](/docs/setting-up-agent#providing-api-keys) for GitHub tokens and API keys, managed as Kubernetes Secrets
+- An [`AgentTemplate`](/docs/operator-guide/templates-and-defaults) that defines the agent's base configuration — which AI model to use via the [`config` field](/docs/operator-guide/engines-and-models), and how repos are synced via [Git contexts](/docs/user-guide/contexts-and-instructions)
+- [`Skills`](/docs/user-guide/skills-mcp-credentials) imported from Git repositories — reusable AI capabilities defined as `SKILL.md` files
+- [`CronJob`](/docs/user-guide/cron-jobs) resources that schedule each workflow independently
+- [`Credentials`](/docs/operator-guide/engines-and-models) for GitHub tokens and API keys, managed as Kubernetes Secrets
 
-The entire deployment is defined as Kubernetes manifests, version-controlled alongside the agent code. Infrastructure as code, but for your AI agent. See [Setting Up an Agent](/docs/setting-up-agent) for a step-by-step guide.
+The entire deployment is defined as Kubernetes manifests, version-controlled alongside the agent code. Infrastructure as code, but for your AI agent. See [Setting Up an Agent](/docs/operator-guide/agents) for a step-by-step guide.
 
 ## Known Gaps
 

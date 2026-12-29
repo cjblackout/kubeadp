@@ -11,7 +11,6 @@
 //   - Sessions: interactive session supervision, start/stop/restart, log, message injection
 //   - System: info, models, quota, projects, GC, init, healthz, readyz
 //   - Auth: status, start OAuth flow, submit code, cancel
-//   - Remote Control: enable, disable, status
 //   - Jobsets: operator jobset end with epoch bumping
 //
 // # Usage Example

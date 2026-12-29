@@ -34,7 +34,6 @@ class StubCluster:
                 "status": {
                     "phase": "Completed",
                     "jobId": "",
-                    "podName": STUB_POD,
                     "worker": {"status": "done", "engine": "", "conversationId": "",
                                "log": "", "response": ""},
                     "actions": [],

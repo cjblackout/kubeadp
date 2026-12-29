@@ -30,11 +30,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -107,11 +105,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -161,11 +157,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -203,7 +197,7 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 
 			By("Verifying Pod is created (Agent uses attach pods)")
 			Expect(pod.Spec.Containers).Should(HaveLen(1))
-			// The pod should have the attach image or executor image
+			// The pod should have the attach image or agent image
 			Expect(pod.Spec.Containers[0].Image).ShouldNot(BeEmpty())
 
 			By("Waiting for Job to transition (may complete or fail depending on Agent)")
@@ -236,11 +230,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -318,74 +310,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 		})
 	})
 
-	Context("Agent - Job Pod Provisioning", func() {
-		It("should run job-submit with kubeadp-init provisioning when agentRef is used", func() {
-			agentName := uniqueName("server-kubeadp-init")
-			jobName := uniqueName("job-kubeadp-init")
-			content := "# Kubeadp Init Test"
-
-			By("Creating Agent")
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: testNS,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			By("Waiting for Agent to be ready")
-			agentKey := types.NamespacedName{Name: agentName, Namespace: testNS}
-			Eventually(func() bool {
-				a := &kubeadpv1alpha1.Agent{}
-				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
-					return false
-				}
-				return a.Status.URL != ""
-			}, serverTimeout, interval).Should(BeTrue())
-
-			By("Creating Job")
-			job := &kubeadpv1alpha1.Job{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      jobName,
-					Namespace: testNS,
-				},
-				Spec: kubeadpv1alpha1.JobSpec{
-					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
-					Description: &content,
-				},
-			}
-			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
-
-			By("Waiting for Job Pod to be created")
-			var pod *corev1.Pod
-			Eventually(func() bool {
-				var err error
-				pod, err = getPodForJob(ctx, testNS, jobName)
-				return err == nil && pod != nil
-			}, timeout, interval).Should(BeTrue())
-
-			By("Verifying the kubeadp-init container provisions /tools")
-			Expect(pod.Spec.InitContainers).ShouldNot(BeEmpty())
-			Expect(pod.Spec.InitContainers[0].Name).Should(Equal("kubeadp-init"))
-			Expect(pod.Spec.InitContainers[0].Image).Should(Equal(kubeadpImage))
-
-			By("Verifying the agent container uses job-submit (no attach image)")
-			agentContainer := pod.Spec.Containers[0]
-			Expect(agentContainer.Command).ShouldNot(ContainElement(ContainSubstring("--attach")))
-
-			By("Cleaning up")
-			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
-			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
-		})
-	})
-
 	Context("Agent - Credentials Injection", func() {
 		It("should mount credentials as env vars in Agent Deployment", func() {
 			agentName := uniqueName("server-creds")
@@ -410,11 +334,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Credentials: []kubeadpv1alpha1.Credential{
 						{
 							Name: "api-creds",
@@ -468,11 +390,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -513,18 +433,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{
-							Name: "coding-rules",
-							Type: kubeadpv1alpha1.ContextTypeText,
-							Text: "Always write tests for new code.",
-						},
-					},
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -571,73 +482,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 		})
 	})
 
-	Context("Agent - Job Pod Command Verification", func() {
-		It("should use kubeadp job-submit in Job Pod command", func() {
-			agentName := uniqueName("server-cmd")
-			jobName := uniqueName("job-cmd")
-			content := "# Command Verification Test"
-
-			By("Creating Agent")
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: testNS,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			By("Waiting for Agent to be ready")
-			agentKey := types.NamespacedName{Name: agentName, Namespace: testNS}
-			Eventually(func() bool {
-				a := &kubeadpv1alpha1.Agent{}
-				if err := k8sClient.Get(ctx, agentKey, a); err != nil {
-					return false
-				}
-				return a.Status.URL != ""
-			}, serverTimeout, interval).Should(BeTrue())
-
-			By("Creating Job")
-			job := &kubeadpv1alpha1.Job{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      jobName,
-					Namespace: testNS,
-				},
-				Spec: kubeadpv1alpha1.JobSpec{
-					AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentName},
-					Description: &content,
-				},
-			}
-			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
-
-			By("Waiting for Job Pod to be created")
-			var pod *corev1.Pod
-			Eventually(func() bool {
-				var err error
-				pod, err = getPodForJob(ctx, testNS, jobName)
-				return err == nil && pod != nil
-			}, timeout, interval).Should(BeTrue())
-
-			By("Verifying Pod command uses job-submit")
-			agentContainer := pod.Spec.Containers[0]
-			// Command should be ["/kubeadp", "job-submit", "--url", ...]
-			Expect(agentContainer.Command[0]).Should(Equal("/kubeadp"))
-			Expect(agentContainer.Command[1]).Should(Equal("job-submit"))
-			Expect(agentContainer.Command[2]).Should(Equal("--url"))
-			Expect(agentContainer.Command[3]).Should(ContainSubstring(agentName))
-
-			By("Cleaning up")
-			Expect(k8sClient.Delete(ctx, job)).Should(Succeed())
-			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
-		})
-	})
-
 	Context("Agent - Session Persistence", func() {
 		It("should create a PVC when session persistence is configured", func() {
 			agentName := uniqueName("session-persist")
@@ -649,11 +493,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Persistence: &kubeadpv1alpha1.PersistenceConfig{
 						Sessions: &kubeadpv1alpha1.VolumePersistence{
 							Size: "1Gi",
@@ -729,11 +571,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -768,11 +608,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Persistence: &kubeadpv1alpha1.PersistenceConfig{
 						Workspace: &kubeadpv1alpha1.VolumePersistence{
 							Size: "1Gi",
@@ -836,11 +674,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -922,11 +758,9 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					Namespace: testNS,
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
-					KubeadpImage:       kubeadpImage,
-					ExecutorImage:      echoImage,
-					ServiceAccountName: testServiceAccount,
-					WorkspaceDir:       "/workspace",
-					Port:               4096,
+					KubeadpImage: kubeadpImage,
+					WorkspaceDir: "/workspace",
+					Port:         4096,
 					Standby: &kubeadpv1alpha1.StandbyConfig{
 						IdleTimeout: metav1.Duration{Duration: 5 * time.Second},
 					},

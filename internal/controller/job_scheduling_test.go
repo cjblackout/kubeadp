@@ -64,7 +64,7 @@ func newSchedEnv(t *testing.T, maxJobs *int32, mod func(*kubeadpv1alpha1.Agent))
 	_ = kubeadpv1alpha1.AddToScheme(scheme)
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{MaxConcurrentJobs: maxJobs},
+		Spec:       kubeadpv1alpha1.AgentSpec{MaxConcurrentJobs: maxJobs, Projects: []kubeadpv1alpha1.ProjectReference{{Name: "default"}}},
 		Status:     kubeadpv1alpha1.AgentStatus{URL: e.srv.URL, Ready: true},
 	}
 	if mod != nil {
@@ -74,7 +74,16 @@ func newSchedEnv(t *testing.T, maxJobs *int32, mod func(*kubeadpv1alpha1.Agent))
 		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("ag"), Namespace: "ns"},
 		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
 	}
-	e.cl = fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret).
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "ns"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{{
+				Name: "default",
+				Git:  kubeadpv1alpha1.GitContext{Repository: "https://github.com/o/default.git"},
+			}},
+		},
+	}
+	e.cl = fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, project).
 		WithStatusSubresource(&kubeadpv1alpha1.Job{}, &kubeadpv1alpha1.Agent{}).Build()
 	e.r = &JobReconciler{Client: e.cl, Scheme: scheme, Recorder: events.NewFakeRecorder(100)}
 	return e
@@ -366,51 +375,42 @@ func TestStoppedJobDoesNotStartARetry(t *testing.T) {
 	}
 }
 
-func TestWaitingRetryTimesOut(t *testing.T) {
-	old := actionQueueTimeout
-	actionQueueTimeout = time.Minute
-	defer func() { actionQueueTimeout = old }()
-
-	// A retry waiting because the Agent is busy must NOT time out: it waits without limit, like a
-	// Queued Job, stays visible and cancellable. Only a pointless wait (Agent suspended / server not
-	// ready) is dropped by the timeout.
-	e := newSchedEnv(t, i32(1), nil)
-	e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
-	e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
-	e.waitingSince("done", false, time.Now().Add(-2*time.Minute))
-	j := e.run("done")
-	if a := recorded(j, "r1"); a != nil {
-		t.Fatalf("a busy wait must not be dropped by the timeout: %+v", j.Status.Actions)
-	}
-	if c := condition(j); c == nil || c.Status != metav1.ConditionTrue {
-		t.Fatalf("the wait must still be visible: %+v", c)
-	}
-}
-
+// A retry is given up only for an Agent that has not run for actionQueueTimeout; the time it waited
+// for a slot before does not count, and its place in the queue stays.
 func TestWaitingRetryTimesOutOnlyWhenTheWaitIsPointless(t *testing.T) {
 	old := actionQueueTimeout
 	actionQueueTimeout = time.Minute
 	defer func() { actionQueueTimeout = old }()
 
-	cases := []struct {
-		name       string
-		reason     string
-		expectDrop bool
-	}{
-		{"suspended agent has no point waiting", kubeadpv1alpha1.ReasonActionWaitingForAgent, true},
-		{"busy capacity keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForCapacity, false},
-		{"worker parallel limit keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForWorker, false},
-		{"quota keeps waiting", kubeadpv1alpha1.ReasonActionWaitingForQuota, false},
+	waiting := time.Now().Add(-25 * time.Minute).Truncate(time.Second)
+	down := func(since time.Duration) func(*kubeadpv1alpha1.Agent) {
+		return func(a *kubeadpv1alpha1.Agent) {
+			a.Spec.Suspend = true
+			a.Status.Conditions = []metav1.Condition{{Type: AgentConditionServerReady, Status: metav1.ConditionFalse,
+				Reason: "Suspended", LastTransitionTime: metav1.NewTime(time.Now().Add(-since))}}
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			e := newSchedEnv(t, i32(1), nil)
+	for name, tc := range map[string]struct {
+		agent  func(*kubeadpv1alpha1.Agent)
+		reason string
+		drop   bool
+	}{
+		"busy Agent":                 {nil, kubeadpv1alpha1.ReasonActionWaitingForCapacity, false},
+		"Agent down for a moment":    {down(10 * time.Second), kubeadpv1alpha1.ReasonActionWaitingForAgent, false},
+		"Agent down for a long time": {down(2 * time.Minute), "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newSchedEnv(t, i32(1), tc.agent)
 			e.job("busy", kubeadpv1alpha1.JobPhaseRunning)
 			e.job("done", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
-			e.waitingSinceReason("done", false, tc.reason, time.Now().Add(-2*time.Minute))
+			e.waitingSinceReason("done", false, kubeadpv1alpha1.ReasonActionWaitingForCapacity, waiting)
+			e.run("done")
 			j := e.run("done")
-			if a := recorded(j, "r1"); (a != nil) != tc.expectDrop {
-				t.Fatalf("reason=%q expectDrop=%v got dropped=%v actions=%+v", tc.reason, tc.expectDrop, a != nil, j.Status.Actions)
+			if dropped := recorded(j, "r1") != nil; dropped != tc.drop {
+				t.Fatalf("dropped=%v, want %v: %+v", dropped, tc.drop, j.Status.Actions)
+			}
+			if c := condition(j); !tc.drop && (c == nil || c.Reason != tc.reason || !c.LastTransitionTime.Time.Equal(waiting)) {
+				t.Fatalf("the retry must keep its place and tell the reason %q: %+v", tc.reason, c)
 			}
 		})
 	}

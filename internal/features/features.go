@@ -38,32 +38,24 @@ func Compute(in ScopeInput) map[string]FeatureState {
 			Enabled:    a2aEnabled,
 			ConfigFlow: "team-a2a",
 		}
-		out["team.quota"] = FeatureState{
-			Enabled:    in.Team.Spec.Defaults != nil && in.Team.Spec.Defaults.Quota != nil,
-			ConfigFlow: "enable-quota",
-		}
 	}
 
 	// Agent features
 	if in.Agent != nil {
-		isWorker := in.Agent.Spec.Role != kubeadpv1alpha1.AgentRoleOrchestrator
-		isOrchestrator := in.Agent.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator
+		hostsJobs := in.Agent.HostsJobs()
+		hostsSessions := in.Agent.HostsSessions()
 
 		out["agent.createJob"] = FeatureState{
-			Enabled: isWorker && in.Agent.Status.Ready && !in.Agent.Spec.Suspend && in.Agent.Spec.TeamRef != nil,
-			Reason:  "Requires ready worker Agent in a Team",
+			Enabled: hostsJobs && in.Agent.Status.Ready && !in.Agent.Spec.Suspend && in.Agent.Spec.TeamRef != nil,
+			Reason:  "Requires ready Agent that hosts jobs in a Team",
 		}
 		out["agent.createSession"] = FeatureState{
-			Enabled: isOrchestrator && in.Agent.Status.Ready,
-			Reason:  "Requires ready orchestrator Agent",
+			Enabled: hostsSessions && in.Agent.Status.Ready,
+			Reason:  "Requires ready Agent that hosts sessions",
 		}
 		out["agent.terminal"] = FeatureState{
-			Enabled:    isWorker && in.Agent.Status.Ready,
+			Enabled:    hostsJobs && in.Agent.Status.Ready,
 			ConfigFlow: "enable-terminal",
-		}
-		out["agent.share"] = FeatureState{
-			Enabled:    in.Agent.Spec.Share != nil && in.Agent.Spec.Share.Enabled,
-			ConfigFlow: "enable-share",
 		}
 		out["agent.persistence"] = FeatureState{
 			Enabled:    in.Agent.Spec.Persistence != nil,
@@ -80,15 +72,8 @@ func Compute(in ScopeInput) map[string]FeatureState {
 		out["agent.models"] = FeatureState{
 			Enabled: in.Agent.Status.Worker != nil && len(in.Agent.Status.Worker.Models) > 0,
 		}
-		var engine string
-		if in.Agent.Spec.Engine != nil {
-			engine = string(*in.Agent.Spec.Engine)
-		}
-		out["agent.remoteControl"] = FeatureState{
-			Enabled: engine == "claude-code" || engine == "opencode",
-		}
 		out["agent.auth"] = FeatureState{
-			Enabled: isWorker,
+			Enabled: hostsJobs,
 		}
 	}
 

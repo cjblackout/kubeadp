@@ -17,12 +17,12 @@ const config: Config = {
   organizationName: 'cjblackout',
   projectName: 'kubeadp',
 
-  onBrokenLinks: 'warn',
-  onBrokenAnchors: 'warn',
+  onBrokenLinks: 'throw',
+  onBrokenAnchors: 'throw',
 
   markdown: {
     hooks: {
-      onBrokenMarkdownLinks: 'warn',
+      onBrokenMarkdownLinks: 'throw',
     },
     mermaid: true,
   },
@@ -80,6 +80,8 @@ const config: Config = {
           position: 'left',
           label: 'Docs',
         },
+        {to: '/docs/reference/resources/agent', label: 'Reference', position: 'left'},
+        {to: '/docs/recipes/docker-in-docker', label: 'Recipes', position: 'left'},
         {to: '/blog', label: 'Blog', position: 'left'},
         {
           href: 'https://github.com/cjblackout/kubeadp',
@@ -95,16 +97,24 @@ const config: Config = {
           title: 'Documentation',
           items: [
             {
-              label: 'Getting Started',
-              to: '/docs/getting-started',
+              label: 'Quick start',
+              to: '/docs/quick-start',
+            },
+            {
+              label: 'User guide',
+              to: '/docs/user-guide/dashboard',
+            },
+            {
+              label: 'Operator guide',
+              to: '/docs/operator-guide/plan',
             },
             {
               label: 'Architecture',
-              to: '/docs/architecture',
+              to: '/docs/concepts/architecture',
             },
             {
-              label: 'Features',
-              to: '/docs/features',
+              label: 'Reference',
+              to: '/docs/reference/resources/agent',
             },
           ],
         },

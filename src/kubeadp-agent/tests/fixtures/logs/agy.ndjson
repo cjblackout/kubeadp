@@ -1,8 +1,10 @@
-{"event":"step_update","text":"Working on task"}
-{"event":"step_update","text":"Internal thought","reasoning":true}
-{"event":"tool","name":"edit_file","input":{"path":"main.go"}}
-{"event":"tool","name":"edit_file","output":"updated"}
-{"event":"result","status":"SUCCESS","summary":"Completed"}
-{"event":"result","status":"FAILED","error":"quota exceeded"}
+{"event":"init","conversation_id":"c1","init":{"model":"m"}}
+{"event":"step_update","step_update":{"conversation_id":"c1","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"Inspecting the "}}
+{"event":"step_update","step_update":{"conversation_id":"c1","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"repository."}}
+{"event":"step_update","step_update":{"conversation_id":"c1","step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5}}}
+{"event":"step_update","step_update":{"conversation_id":"c1","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"ls -la"}}}}
+{"event":"step_update","step_update":{"conversation_id":"c1","step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"ls -la"},"output":"README.md"}}}
+{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"Done"}}
+{"event":"result","result":{"conversation_id":"c1","status":"FAILED","error":"quota exceeded"}}
 [agent-run:ctl] worker banner: starting job
 {"event":"unknown_agy_event"}

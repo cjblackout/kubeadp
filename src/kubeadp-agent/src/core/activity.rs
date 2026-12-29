@@ -343,7 +343,7 @@ fn is_mcp_server_process(args: &[String], mcp_cmds: &[Vec<String>]) -> bool {
 /// Context for locating the job's MCP server configuration.
 #[derive(Debug, Clone, Default)]
 pub struct McpLookupContext<'a> {
-    /// The job's `HOME` directory (`config.sandbox_home`), not the worker's `HOME`.
+    /// The job's `HOME` directory (see `run_home::job_home`), not the worker's `HOME`.
     pub job_home: Option<&'a Path>,
     /// The job's worktree directory (for project-local `.mcp.json` / `opencode.json`).
     pub worktree_path: Option<&'a Path>,
@@ -367,28 +367,25 @@ fn push_mcp_servers_from_json(val: &serde_json::Value, cmds: &mut Vec<Vec<String
     }
 }
 
-fn push_mcp_servers_from_file(path: &Path, cmds: &mut Vec<Vec<String>>) {
-    if let Ok(raw) = std::fs::read_to_string(path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-            push_mcp_servers_from_json(&val, cmds);
-        }
-    }
+/// Larger files are no engine configuration.
+const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
+
+/// A configuration file in a place the job can write.
+fn read_json_beneath(root: &Path, rel: &str) -> Option<serde_json::Value> {
+    let content = crate::core::run_home::read_beneath(root, Path::new(rel), MAX_CONFIG_BYTES)?;
+    serde_json::from_slice(&content).ok()
 }
 
-fn push_opencode_mcp_from_file(path: &Path, cmds: &mut Vec<Vec<String>>) {
-    if let Ok(raw) = std::fs::read_to_string(path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-            if let Some(mcp) = val.get("mcp").and_then(|v| v.as_object()) {
-                for srv in mcp.values() {
-                    if let Some(arr) = srv.get("command").and_then(|v| v.as_array()) {
-                        let entry: Vec<String> = arr
-                            .iter()
-                            .filter_map(|v| v.as_str().map(str::to_string))
-                            .collect();
-                        if !entry.is_empty() {
-                            cmds.push(entry);
-                        }
-                    }
+fn push_opencode_mcp(val: &serde_json::Value, cmds: &mut Vec<Vec<String>>) {
+    if let Some(mcp) = val.get("mcp").and_then(|v| v.as_object()) {
+        for srv in mcp.values() {
+            if let Some(arr) = srv.get("command").and_then(|v| v.as_array()) {
+                let entry: Vec<String> = arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect();
+                if !entry.is_empty() {
+                    cmds.push(entry);
                 }
             }
         }
@@ -426,32 +423,44 @@ fn collect_configured_mcp_commands(
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(v) {
                     push_mcp_servers_from_json(&val, &mut cmds);
                 }
-            } else {
-                push_mcp_servers_from_file(Path::new(v), &mut cmds);
+            } else if let Some(val) = Path::new(v)
+                .parent()
+                .zip(Path::new(v).file_name().and_then(|name| name.to_str()))
+                .and_then(|(dir, name)| read_json_beneath(dir, name))
+            {
+                push_mcp_servers_from_json(&val, &mut cmds);
             }
         }
         i += 1;
     }
 
-    if let Some(ref h) = home {
-        // Claude user config: <job_home>/.claude.json
-        push_mcp_servers_from_file(&h.join(".claude.json"), &mut cmds);
-        // Antigravity config: <job_home>/.gemini/config/mcp_config.json
-        push_mcp_servers_from_file(&h.join(".gemini/config/mcp_config.json"), &mut cmds);
+    // The user configuration of Claude Code and Antigravity, and the project
+    // configuration of Claude Code.
+    for (root, rel) in [
+        (home.as_deref(), ".claude.json"),
+        (home.as_deref(), ".gemini/config/mcp_config.json"),
+        (ctx.worktree_path, ".mcp.json"),
+    ] {
+        if let Some(val) = root.and_then(|root| read_json_beneath(root, rel)) {
+            push_mcp_servers_from_json(&val, &mut cmds);
+        }
     }
 
-    if let Some(wt) = ctx.worktree_path {
-        // Claude project config: <worktree>/.mcp.json
-        push_mcp_servers_from_file(&wt.join(".mcp.json"), &mut cmds);
-        // OpenCode project config: <worktree>/opencode.json
-        push_opencode_mcp_from_file(&wt.join("opencode.json"), &mut cmds);
-    }
-
-    let opencode_cfg = std::env::var_os("OPENCODE_CONFIG")
-        .map(std::path::PathBuf::from)
-        .or_else(|| home.map(|h| h.join(".config/opencode/opencode.json")));
-    if let Some(path) = opencode_cfg {
-        push_opencode_mcp_from_file(&path, &mut cmds);
+    // OpenCode: the configuration of the agent or of the user, and the one of
+    // the project.
+    let user = match std::env::var_os("OPENCODE_CONFIG") {
+        Some(path) => std::fs::read(path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok()),
+        None => home
+            .as_deref()
+            .and_then(|h| read_json_beneath(h, ".config/opencode/opencode.json")),
+    };
+    let project = ctx
+        .worktree_path
+        .and_then(|wt| read_json_beneath(wt, "opencode.json"));
+    for val in [user, project].into_iter().flatten() {
+        push_opencode_mcp(&val, &mut cmds);
     }
     cmds
 }
@@ -1227,6 +1236,13 @@ mod tests {
         assert_eq!(cmdline.as_deref(), Some("bash -c sleep 5"));
     }
 
+    fn make_fifo(path: &Path) {
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `path` is a NUL-terminated string that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    }
+
     #[test]
     fn live_children_reads_mcp_from_job_home_worktree_and_claude_flag() {
         let t = tempfile::tempdir().unwrap();
@@ -1313,6 +1329,24 @@ mod tests {
         let (count, cmdline) = live_children_in_with_context(100, &proc_root, &ctx).unwrap();
         assert_eq!(count, 0);
         assert_eq!(cmdline, None);
+
+        // A file the job replaced by a pipe or a link is passed over; the pipe
+        // would block the reader for ever.
+        for rel in [".mcp.json", "opencode.json"] {
+            let path = worktree.join(rel);
+            let _ = std::fs::remove_file(&path);
+            make_fifo(&path);
+        }
+        let (count, _) = live_children_in_with_context(100, &proc_root, &ctx).unwrap();
+        assert_eq!(count, 1);
+        write_fake_proc(
+            &proc_root,
+            103,
+            101,
+            'S',
+            31,
+            b"claude-mcp-bin\x00--stdio\x00",
+        );
 
         // A real tool process under the engine is still counted.
         write_fake_proc(&proc_root, 107, 101, 'R', 40, b"sh\x00-c\x00ls -la\x00");

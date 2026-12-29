@@ -26,14 +26,13 @@ function selfProofJobCR(ns, name) {
       description: 'stub cr description',
       agentRef: { name: 'stub-agent' },
     },
-    // phase/jobId/podName/worker.status mirror the API's (wrong) values so the
+    // phase/jobId/worker.status mirror the API's (wrong) values so the
     // API-vs-CR consistency checks hold and the case reaches the fixture
     // comparisons (and the UI); spec.description + spec.agentRef.name above are
     // the deliberately wrong CR fields.
     status: {
       phase: 'Completed',
       jobId: 'stub-job-id-0000',
-      podName: 'stub-pod-0000',
       worker: { status: 'running', commit: '000000000000' },
     },
   };
@@ -44,16 +43,7 @@ function selfProofAgentCR(ns, name) {
     apiVersion: 'kubeadp.io/v1',
     kind: 'Agent',
     metadata: { name, namespace: ns },
-    spec: { engine: 'stub-engine', role: 'worker' },
-  };
-}
-
-function selfProofJobPod(ns, jobName) {
-  return {
-    apiVersion: 'v1',
-    kind: 'Pod',
-    metadata: { name: 'stub-pod-0000', namespace: ns, labels: { 'kubeadp.io/job': jobName } },
-    status: { phase: 'Running' },
+    spec: { engine: 'stub-engine', hosts: ['jobs'] },
   };
 }
 
@@ -108,22 +98,6 @@ const k8s = {
     return json(['-n', ns, 'get', `agent.kubeadp.io/${name}`, '-o', 'json']);
   },
 
-  // The agent worker pod that runs the job (labeled kubeadp.io/job=<name>).
-  jobPod(ns, jobName) {
-    if (env.selfProof) return selfProofJobPod(ns, jobName);
-    const list = json(['-n', ns, 'get', 'pods', '-l', `kubeadp.io/job=${jobName}`, '-o', 'json']);
-    const items = (list.items || []).filter((p) => p.status && p.status.phase === 'Running');
-    const pods = items.length ? items : list.items || [];
-    if (pods.length !== 1) {
-      throw new Error(`expected exactly one job pod for ${ns}/${jobName}, found ${pods.length}`);
-    }
-    return pods[0];
-  },
-
-  jobPodName(ns, jobName) {
-    return k8s.jobPod(ns, jobName).metadata.name;
-  },
-
   // Read a file from the worktree on the agent pod — filesystem truth.
   podFile(ns, podName, filePath) {
     if (env.selfProof) return 'STUB FILE CONTENT\n';
@@ -163,7 +137,7 @@ const k8s = {
     if (env.selfProof) return 'STUB FILE CONTENT\n';
     const root = worktreeRoot.replace(/\/$/, '');
     const rel = relPath.replace(/^\//, '');
-    const cmd = `cat ${root}/.agent-jobs/*/${jobId}/${rel}`;
+    const cmd = `cat ${root}/*/jobs/${jobId}/${rel}`;
     return runKubectl(['-n', ns, 'exec', podName, '-c', 'kubeadp-agent', '--', 'sh', '-c', cmd]);
   },
 
@@ -171,7 +145,7 @@ const k8s = {
     if (env.selfProof) return false;
     const root = worktreeRoot.replace(/\/$/, '');
     const rel = relPath.replace(/^\//, '');
-    const cmd = `test -f ${root}/.agent-jobs/*/${jobId}/${rel} && echo yes || echo no`;
+    const cmd = `test -f ${root}/*/jobs/${jobId}/${rel} && echo yes || echo no`;
     return runKubectl(['-n', ns, 'exec', podName, '-c', 'kubeadp-agent', '--', 'sh', '-c', cmd]).trim() === 'yes';
   },
 
@@ -180,7 +154,7 @@ const k8s = {
     const root = worktreeRoot.replace(/\/$/, '');
     const rel = relPath.replace(/^\//, '');
     const b64 = Buffer.from(content, 'utf8').toString('base64');
-    const cmd = `f=$(echo ${root}/.agent-jobs/*/${jobId})/${rel}; mkdir -p "$(dirname "$f")" && printf '%s' '${b64}' | base64 -d > "$f"`;
+    const cmd = `f=$(echo ${root}/*/jobs/${jobId})/${rel}; mkdir -p "$(dirname "$f")" && printf '%s' '${b64}' | base64 -d > "$f"`;
     runKubectl(['-n', ns, 'exec', podName, '-c', 'kubeadp-agent', '--', 'sh', '-c', cmd]);
   },
 };

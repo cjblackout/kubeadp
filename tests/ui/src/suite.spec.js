@@ -31,7 +31,7 @@ for (const file of sectionFiles) {
     await runSection(page, h, {
       baseUrl: BASE_URL,
       token: TOKEN,
-      ns: 'default',
+      ns: 'kubeadp-stress',
       fixtures,
       projectName: testInfo.project.name,
       compareScreenshots: COMPARE_SCREENSHOTS,

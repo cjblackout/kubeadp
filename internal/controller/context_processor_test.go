@@ -1,7 +1,5 @@
 // Copyright Contributors to the kubeadp project
 
-//go:build !integration
-
 package controller
 
 import (
@@ -11,6 +9,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -21,6 +20,7 @@ import (
 // fakeReader implements contextReader for testing.
 type fakeReader struct {
 	configMaps map[types.NamespacedName]*corev1.ConfigMap
+	forbidden  map[types.NamespacedName]bool
 }
 
 func (f *fakeReader) Get(ctx context.Context, key types.NamespacedName, obj client.Object, opts ...client.GetOption) error {
@@ -28,16 +28,22 @@ func (f *fakeReader) Get(ctx context.Context, key types.NamespacedName, obj clie
 	if !ok {
 		return fmt.Errorf("unexpected object type: %T", obj)
 	}
+	if f.forbidden[key] {
+		return apierrors.NewForbidden(corev1.Resource("configmaps"), key.Name, fmt.Errorf("forbidden by RBAC"))
+	}
 	stored, found := f.configMaps[key]
 	if !found {
-		return fmt.Errorf("configmap %s/%s not found", key.Namespace, key.Name)
+		return apierrors.NewNotFound(corev1.Resource("configmaps"), key.Name)
 	}
 	*cm = *stored
 	return nil
 }
 
 func newFakeReader(cms ...*corev1.ConfigMap) *fakeReader {
-	r := &fakeReader{configMaps: make(map[types.NamespacedName]*corev1.ConfigMap)}
+	r := &fakeReader{
+		configMaps: make(map[types.NamespacedName]*corev1.ConfigMap),
+		forbidden:  make(map[types.NamespacedName]bool),
+	}
 	for _, cm := range cms {
 		r.configMaps[types.NamespacedName{Name: cm.Name, Namespace: cm.Namespace}] = cm
 	}
@@ -802,6 +808,19 @@ func TestGetConfigMapKeyFromReader(t *testing.T) {
 			t.Errorf("expected empty for optional missing cm, got %q", content)
 		}
 	})
+
+	t.Run("forbidden configMap optional returns error", func(t *testing.T) {
+		forbiddenReader := newFakeReader()
+		forbiddenReader.forbidden[types.NamespacedName{Name: "blocked-cm", Namespace: "ns"}] = true
+		optional := true
+		_, err := getConfigMapKeyFromReader(forbiddenReader, ctx, "ns", "blocked-cm", "key", &optional)
+		if err == nil {
+			t.Fatal("expected error for forbidden configMap, even when optional")
+		}
+		if !apierrors.IsForbidden(err) {
+			t.Errorf("expected Forbidden error, got %v", err)
+		}
+	})
 }
 
 func TestGetConfigMapAllKeysFromReader(t *testing.T) {
@@ -836,6 +855,19 @@ func TestGetConfigMapAllKeysFromReader(t *testing.T) {
 		}
 		if content != "" {
 			t.Errorf("expected empty, got %q", content)
+		}
+	})
+
+	t.Run("forbidden configMap optional returns error", func(t *testing.T) {
+		forbiddenReader := newFakeReader()
+		forbiddenReader.forbidden[types.NamespacedName{Name: "blocked-cm", Namespace: "ns"}] = true
+		optional := true
+		_, err := getConfigMapAllKeysFromReader(forbiddenReader, ctx, "ns", "blocked-cm", &optional)
+		if err == nil {
+			t.Fatal("expected error for forbidden configMap, even when optional")
+		}
+		if !apierrors.IsForbidden(err) {
+			t.Errorf("expected Forbidden error, got %v", err)
 		}
 	})
 }

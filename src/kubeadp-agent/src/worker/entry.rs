@@ -1,147 +1,26 @@
-//! Entry point for the agent-run API worker role (the former
-//! `agent-run-api` crate main). Kept in the library so both the
-//! `kubeadp-agent` role dispatcher and the thin `agent-run-api` binary
-//! wrapper run identical code with identical behaviour.
+//! The job API of an agent that hosts jobs only. What an agent with jobs does
+//! at start, in the background and at shutdown lives in [`crate::daemon`].
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use super::{antigravity_home, antigravity_plugin, opencode_config, server, supervisor};
+use super::server;
 use crate::core::auth::AuthManager;
 use crate::core::config::Config;
-use crate::core::runner::mark_child_subreaper;
 
 const DEFAULT_LISTEN: &str = "0.0.0.0:8002";
 
-/// The former agent-run-api `main`, preserved verbatim as an async
-/// entry function.
 pub async fn run() -> Result<()> {
     // defaults. Loading also ensures the state store (state.sqlite +
     // logs/) exists, so no command needs an explicit `init`.
-    let config = Config::load().context("failed to load agent-run configuration")?;
+    let config = Config::load_skipping_startup_scan()
+        .context("failed to load kubeadp-agent configuration")?;
 
-    crate::core::job_data::check_shared_opencode_db(&config.sandbox_home);
-
-    // The core's `start::run` resolves relative `@prompt` files (and
-    // relative patch paths) against the caller's cwd. For remote requests
-    // the "caller" is this server, so the workspace root is the right cwd.
-    if let Err(e) = std::env::set_current_dir(&config.workspace_root) {
-        eprintln!(
-            "agent-run-api: warning: could not chdir to workspace root {}: {} (relative @prompt/patch paths will resolve against the startup cwd instead)",
-            config.workspace_root.display(),
-            e
-        );
-    }
-
-    // Migrate a pre-upgrade ("flat") workspace to the projects/ layout: move
-    // repositories still checked out directly under the workspace root into
-    // projects/ (keeping a compat symlink at the old path). Best effort, never
-    // fatal; repo-sync checkouts are re-pointed, data is never deleted.
-    match crate::core::workspace_layout::migrate_workspace_layout(&config.workspace_root) {
-        Ok(0) => {}
-        Ok(n) => eprintln!(
-            "agent-run-api: workspace layout: migrated {n} project checkout(s) into {}",
-            crate::core::workspace_layout::projects_dir(&config.workspace_root).display()
-        ),
-        Err(e) => eprintln!("agent-run-api: warning: workspace layout migration: {e} (continuing)"),
-    }
-
-    // antigravity's home (~/.gemini/config) is created here as the server's uid, so a root-owned
-    // directory created by a kubelet subPath mount cannot block antigravity. Never fatal.
-    let home = std::path::PathBuf::from(
-        std::env::var("HOME").unwrap_or_else(|_| "/home/agent".to_string()),
-    );
-    let mcp_source =
-        std::env::var_os("AGENT_RUN_ANTIGRAVITY_MCP_SOURCE").map(std::path::PathBuf::from);
-    if let Err(e) = antigravity_home::prepare_antigravity_home(&home, mcp_source.as_deref()) {
-        eprintln!("agent-run-api: ERROR: antigravity home setup: {e}");
-    }
-
-    // The A2A hook channel (phase 2): install the NATIVE antigravity plugin
-    // (flat PreInvocation/PostInvocation/Stop handler lists) via `antigravity plugin
-    // install`. The content is run-independent (each hook reads the run's
-    // inbox from the environment), so one install covers every run; it never
-    // touches the user's other plugins. Best effort, never fatal.
-    match antigravity_plugin::install(&config.state_root, &config.antigravity_path, &home) {
-        Ok(()) => eprintln!(
-            "agent-run-api: a2a antigravity plugin installed ({}), hook channel armed",
-            antigravity_plugin::plugin_dir_for(&config.state_root).display()
-        ),
-        Err(e) => eprintln!("agent-run-api: warning: a2a antigravity plugin install: {e}"),
-    }
-
-    // The A2A injection channels for opencode (KA-7) and prebaked dependency
-    // seeding run in the background so /healthz binds immediately; opencode
-    // job/session starts and probes call prepare_opencode_home() and wait on
-    // the same flock before launching opencode.
-    {
-        let home = home.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = opencode_config::prepare_opencode_home(&home) {
-                eprintln!("agent-run-api: warning: opencode A2A setup: {e}");
-            } else {
-                eprintln!(
-                    "agent-run-api: opencode A2A plugin+config written ({}), hook/tool_result channels armed",
-                    opencode_config::config_dir_for(&home).display()
-                );
-            }
-        });
-    }
-
-    // Process-wide orphan-reparenting target for antigravity's own `cmd &` children
-    // (the flag lives in the process signal struct, so this one call covers
-    // every runner thread -- see mark_child_subreaper's docs).
-    mark_child_subreaper();
-
-    // This pod has no init (no tini): the server is PID 1, so orphaned
-    // children that antigravity (or the black-box/fake-antigravity test harness) leaves
-    // behind -- e.g. its background `sleep 1 &` -- would linger as
-    // `[sleep] <defunct>` zombies for the pod's lifetime. Start the
-    // in-server reaper (background thread, `waitpid(-1, WNOHANG)`, skips the
-    // pids the job monitors `wait()` on themselves). Only when PID 1: in
-    // local dev/test runs the parent reaps for us and the loop would only
-    // race test-owned children. Never touches the graceful-shutdown path.
-    // (Alternative considered and rejected: a tini ENTRYPOINT -- it would
-    // also change signal delivery, the container image, and still could not
-    // reap children this server already owns; see DOCS.md.)
-    if crate::core::reaper::is_pid1() {
-        crate::core::reaper::start_reaper_thread();
-        eprintln!(
-            "agent-run-api: running as PID 1 without init -- in-server zombie reaper enabled ({} min stall threshold for status/list, AGENT_RUN_STALL_MINUTES)",
-            config.stall_minutes
-        );
-    }
-
-    // Opt-in max-runtime enforcement: no limit is set anywhere by default, so
-    // this never changes the unbounded behavior of ordinary runs -- when a
-    // job carries no limit (per-job or default) each pass is a few cheap
-    // SELECTs every 10 s and does nothing. A job with a limit -- whether that
-    // came from `start --max-runtime` or the server default -- is terminated
-    // the same way `kill` does once its wall time exceeds the limit, and the
-    // persisted start anchor means a restart does not reset the clock.
-    {
-        let enforcer_config: Arc<crate::core::config::Config> = Arc::new(config.clone());
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(10));
-            loop {
-                ticker.tick().await;
-                let cfg = std::sync::Arc::clone(&enforcer_config);
-                if let Ok(killed) = tokio::task::spawn_blocking(move || {
-                    crate::core::max_runtime::enforce_once(&cfg)
-                })
-                .await
-                {
-                    for id in killed {
-                        eprintln!(
-                            "agent-run-api: job '{id}' exceeded its max runtime (terminated, status: killed)"
-                        );
-                    }
-                }
-            }
-        });
-    }
+    crate::daemon::prepare_jobs(&config);
+    crate::daemon::spawn_shared_timers(&config);
+    crate::daemon::spawn_job_timers(&config);
 
     let listen: SocketAddr = std::env::var("AGENT_RUN_API_LISTEN")
         .unwrap_or_else(|_| DEFAULT_LISTEN.to_string())
@@ -150,22 +29,21 @@ pub async fn run() -> Result<()> {
             format!("AGENT_RUN_API_LISTEN must be a host:port address (default {DEFAULT_LISTEN})")
         })?;
 
+    crate::daemon::spawn_liveness(Some(listen));
+
     // Startup config summary: which settings are actually active.
-    eprintln!(
-        "agent-run-api: config -- workspace root: {}, state root: {}, antigravity: {}, max parallel jobs: {}, default model: {}, default effort: {}, default base branch: {}, gc max age: {}d, hindsight: {}{}",
-        config.workspace_root.display(),
-        config.state_root.display(),
-        config.antigravity_path.display(),
-        config.max_parallel,
-        config.default_model.as_deref().unwrap_or("(none)"),
-        config.default_effort.as_deref().unwrap_or("(none)"),
-        config.default_base_branch,
-        config.gc_max_age_days,
-        if config.hindsight_enabled { "enabled" } else { "disabled" },
-        match &config.hindsight_bank {
-            Some(bank) => format!(", bank: {bank}"),
-            None => String::new(),
-        }
+    tracing::info!(
+        component = "worker",
+        workspace_root = %config.workspace_root.display(),
+        state_root = %config.state_root.display(),
+        antigravity = %config.antigravity_path.display(),
+        max_parallel = config.max_parallel,
+        default_model = config.default_model.as_deref().unwrap_or("(none)"),
+        default_effort = config.default_effort.as_deref().unwrap_or("(none)"),
+        default_base_branch = %config.default_base_branch,
+        gc_max_age_days = config.gc_max_age_days,
+        hindsight = config.hindsight_enabled,
+        "worker configuration loaded"
     );
 
     #[cfg(feature = "a2a")]
@@ -174,14 +52,13 @@ pub async fn run() -> Result<()> {
     // One global auth manager (at most one in-progress OAuth flow) for
     // the auth routes.
     let auth = Arc::new(AuthManager::new());
-    let rc_state = server::RemoteControlState::default();
-    // The operator bearer token guards the WHOLE /api/v1 surface (agent-run
+    // The operator bearer token guards the WHOLE /api/v1 surface (kubeadp-agent
     // routes) plus, under `a2a`, the A2A routes. It is resolved once at
     // startup: the raw value exists only long enough to be hashed into the
     // AuthState digest, and is never logged. Without a token the server
     // refuses to start unless api_allow_unauthenticated is set.
     let auth_state = server::auth::resolve_startup_auth()
-        .with_context(|| "agent-run-api: refusing to start".to_string())?;
+        .with_context(|| "kubeadp-agent: refusing to start".to_string())?;
     let ready = {
         let state = Arc::clone(&state);
         Arc::new(move || {
@@ -190,66 +67,18 @@ pub async fn run() -> Result<()> {
     };
     let state_metrics = {
         let state = Arc::clone(&state);
-        Arc::new(move || {
-            let Ok(jobs) = crate::core::job::list_jobs(&state.state_root, None) else {
-                return Vec::new();
-            };
-            let mut counts: std::collections::BTreeMap<&'static str, u64> =
-                std::collections::BTreeMap::new();
-            for job in jobs {
-                let status = crate::core::job::compute_status(&job, &state.state_root).as_str();
-                *counts.entry(status).or_default() += 1;
-            }
-            counts
-                .into_iter()
-                .map(|(k, v)| (k.to_string(), v))
-                .collect()
-        })
+        Arc::new(move || crate::daemon::job_counts(&state.state_root))
     };
     let app = {
         #[cfg(feature = "engine")]
         {
-            // Register the antigravity engine (the per-role default for jobs) and the
-            // claude engine (E5 cross-use: claude drives jobs through
-            // the engine-aware runner and reports its capabilities) so
-            // /api/v1/jobs and /api/v1/capabilities resolve them through the
-            // trait (E3/E5).
-            let mut registry = crate::engine::AntigravityEngine::build_registry_with_auth(
-                Arc::clone(&state),
-                Arc::clone(&auth),
-            );
-            // The claude job engine's capabilities and registry presence come
-            // from the trait; the launcher is the engine-aware runner
-            // (`meta.engine == "claude-code"`), not the trait's in-memory driver.
-            registry.register(std::sync::Arc::new(
-                crate::engine::claude_code::ClaudeCodeEngine::new(
-                    state.claude_code_path.clone(),
-                    None,
-                ),
-            ));
-            // The opencode job engine (KA-4): the same trait surface as the
-            // antigravity/claude job engines, driven by the engine-aware runner
-            // (`meta.engine == "opencode"`); it reports its capabilities and
-            // resolves via request/config through the registry.
-            registry.register(std::sync::Arc::new(
-                crate::engine::opencode::OpenCodeEngine::new(Arc::clone(&state)),
-            ));
-            // The emulation layer drives job-mode control against the real job
-            // rows, so the wrappers get the host config (S2: the
-            // emulated interrupt terminates the job's child process group).
-            registry.attach_config(Arc::clone(&state));
-            // Arm the E4 emulation for every control endpoint each inner
-            // engine lacks: claude interrupt/pause/fork/compact/revert and antigravity
-            // fork/compact/revert become emulated (never unsupported), so no
-            // /api/v1/jobs control route answers 501 because of the engine.
-            registry.enable_all_emulated();
-            let engines = std::sync::Arc::new(registry);
-            // Warm the opencode models cache in the background so the first
-            // client /api/v1/models call does not pay a cold-start probe and
-            // answer 503 not_ready (KA-111).
-            crate::engine::opencode::warm_opencode_models_cache(&state);
+            let engines = crate::daemon::job_engines(&state, &auth, None);
+            // The opencode models cache is warmed at startup only when
+            // opencode is the configured default engine (see
+            // `prepare_default_engine_home`), so a worker that serves another
+            // engine does not pay for a cold-start probe of opencode.
             server::obs::add_observability(
-                server::router_with_engines(state.clone(), auth, rc_state.clone(), engines),
+                server::router_with_engines(state.clone(), auth, engines),
                 auth_state.clone(),
                 ready,
                 state_metrics,
@@ -258,7 +87,7 @@ pub async fn run() -> Result<()> {
         #[cfg(not(feature = "engine"))]
         {
             server::obs::add_observability(
-                server::router_with_rc(state.clone(), auth, rc_state.clone()),
+                server::router_with_rc(state.clone(), auth),
                 auth_state.clone(),
                 ready,
                 state_metrics,
@@ -278,7 +107,7 @@ pub async fn run() -> Result<()> {
             name: crate::core::a2a::pod_name(crate::core::a2a::ROLE_WORKER),
             description: crate::core::a2a::role_description(crate::core::a2a::ROLE_WORKER)
                 .to_string(),
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: crate::build_version().to_string(),
             skills: crate::core::a2a::role_skills(crate::core::a2a::ROLE_WORKER),
             url: advertised,
         };
@@ -299,7 +128,20 @@ pub async fn run() -> Result<()> {
         // audit rows to the operator audit sink in the background. Best
         // effort; idles when no operator URL / mesh token is configured.
         crate::core::a2a::stream::start_audit_stream_task(state_root.clone());
-        let a2a_routes = crate::core::a2a::a2a_router_mesh(a2a_model, a2a_backend, Some(a2a_sink));
+        // Server-routed delivery (`POST /api/v1/a2a/deliver`, feature
+        // `a2a.deliver`): the kubeadp server delivers an inbound
+        // message to THIS agent by POSTing to this endpoint with the agent's
+        // own credential (the bearer layer already guards the whole /api/v1
+        // surface). The server-stamped sender is enqueued into the addressed
+        // job's inbox by the same sink the mesh ingest uses, so server-routed
+        // and mesh messages follow the identical escalation ladder.
+        let a2a_deliver = crate::worker::a2a::deliver_router(std::sync::Arc::clone(&a2a_sink));
+        let a2a_routes = crate::core::a2a::a2a_router(
+            a2a_model,
+            a2a_backend,
+            Some(a2a_sink),
+            crate::server::auth::auth_verifier_from_state(&auth_state),
+        );
         // The sandboxed run's inbox API: reachable pod-locally by the run's
         // own process under a per-run token, NEVER the operator bearer
         // (a sandboxed agent has no operator token). Mounted after the
@@ -307,30 +149,19 @@ pub async fn run() -> Result<()> {
         let state = crate::core::a2a::http::InboxHttpState::resolve(state.state_root.clone())
             .map_err(|e| anyhow::anyhow!("failed to resolve the A2A inbox token key: {e}"))?;
         let a2a_inbox_http = crate::core::a2a::http::inbox_http_router(state);
-        app.merge(a2a_routes).merge(a2a_inbox_http)
+        // The deliver route guards itself with the agent's own operator
+        // bearer credential (the kubeadp server holds each agent's credential
+        // and POSTs with it), mirroring how the shared /api/v1 surface is
+        // protected -- never mounted open.
+        let a2a_deliver = a2a_deliver.layer(server::auth::BearerAuthLayer::new(&auth_state));
+        app.merge(a2a_routes)
+            .merge(a2a_inbox_http)
+            .merge(a2a_deliver)
     };
-    eprintln!("agent-run-api: listening on {listen}");
+    tracing::info!(component = "worker", listen = %listen, "worker listening");
 
-    let listener = tokio::net::TcpListener::bind(listen)
-        .await
+    let listeners = crate::server::bind::bind_listen(&listen.to_string())
         .with_context(|| format!("failed to bind {listen}"))?;
-
-    let (start_supervisor, warning) = supervisor::should_start_supervisor(
-        state.remote_control,
-        state.remote_control_autostart,
-        state.default_engine.as_deref(),
-    );
-    if let Some(msg) = warning {
-        eprintln!("agent-run-api: warning: {msg}");
-    }
-    let supervisor_handle = if start_supervisor {
-        Some(supervisor::start_supervisor(
-            state.clone(),
-            rc_state.suppressed.clone(),
-        ))
-    } else {
-        None
-    };
 
     // Graceful shutdown on SIGTERM/SIGINT: stop accepting new connections,
     // then give running antigravity jobs a clean SIGTERM so each one writes its final
@@ -341,38 +172,33 @@ pub async fn run() -> Result<()> {
     // SIGKILL -- the pod's own termination grace period does that if needed.
     let _tap_port = crate::core::quota::tap::spawn_opencode_tap_if_enabled(&state).await;
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            #[cfg(unix)]
-            {
-                use tokio::signal::unix::{signal, SignalKind};
-                let mut sigterm =
-                    signal(SignalKind::terminate()).expect("failed to register SIGTERM handler");
-                tokio::select! {
-                    _ = sigterm.recv() => {}
-                    _ = tokio::signal::ctrl_c() => {}
-                }
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = tokio::signal::ctrl_c().await;
-            }
-        })
-        .await
-        .context("server error")?;
-
-    if let Some(handle) = supervisor_handle {
-        handle.abort();
+    let mut server_tasks = Vec::new();
+    for listener in listeners {
+        let app = app.clone();
+        server_tasks.push(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    #[cfg(unix)]
+                    {
+                        use tokio::signal::unix::{signal, SignalKind};
+                        let mut sigterm = signal(SignalKind::terminate())
+                            .expect("failed to register SIGTERM handler");
+                        tokio::select! {
+                            _ = sigterm.recv() => {}
+                            _ = tokio::signal::ctrl_c() => {}
+                        }
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        let _ = tokio::signal::ctrl_c().await;
+                    }
+                })
+                .await
+                .context("worker HTTP server error")
+        });
     }
+    crate::server::bind::run_join_set(server_tasks).await?;
 
-    let grace = std::time::Duration::from_secs(state.shutdown_grace_secs);
-    let drained = crate::core::commands::shutdown::terminate_running_jobs_gracefully(&state, grace);
-    if !drained.is_empty() {
-        eprintln!(
-            "agent-run-api: graceful shutdown: sent SIGTERM to {} running job(s): {}",
-            drained.len(),
-            drained.join(", ")
-        );
-    }
+    crate::daemon::drain_jobs(&state);
     Ok(())
 }

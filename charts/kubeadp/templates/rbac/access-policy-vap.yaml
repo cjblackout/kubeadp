@@ -1,0 +1,79 @@
+{{- if .Values.controller.enabled }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-access-policy
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kubeadp.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["agentsessions", "jobs", "cronjobs"]
+  matchConditions:
+    - name: skip-cronjob-controller-jobs
+      expression: >-
+        !(request.operation == "CREATE" &&
+          request.resource.resource == "jobs" &&
+          request.userInfo.username == "system:serviceaccount:{{ include "kubeadp.namespace" . }}:{{ include "kubeadp.controller.serviceAccountName" . }}" &&
+          has(object.metadata.ownerReferences) &&
+          object.metadata.ownerReferences.exists(r, r.kind == "CronJob" && has(r.controller) && r.controller == true))
+  variables:
+    - name: newAccess
+      expression: >-
+        request.resource.resource == "cronjobs"
+          ? (has(object.spec.jobTemplate.spec.access) ? object.spec.jobTemplate.spec.access : null)
+          : (has(object.spec.access) ? object.spec.access : null)
+    - name: oldAccess
+      expression: >-
+        request.operation == "UPDATE"
+          ? (request.resource.resource == "cronjobs"
+              ? (has(oldObject.spec.jobTemplate.spec.access) ? oldObject.spec.jobTemplate.spec.access : null)
+              : (has(oldObject.spec.access) ? oldObject.spec.access : null))
+          : null
+    - name: accessChanged
+      expression: >-
+        request.operation == "CREATE" || variables.newAccess != variables.oldAccess
+    - name: roles
+      expression: >-
+        variables.accessChanged && variables.newAccess != null && has(variables.newAccess.roles)
+          ? variables.newAccess.roles
+          : []
+    - name: rules
+      expression: >-
+        variables.accessChanged && variables.newAccess != null && has(variables.newAccess.rules)
+          ? variables.newAccess.rules
+          : []
+  validations:
+    - expression: >-
+        variables.roles.size() <= 12 && variables.rules.size() <= 12
+      message: "access.roles and access.rules may each contain at most 12 entries"
+    - expression: >-
+        variables.roles.all(r, r.kind != "Role" || (has(r.namespace) && r.namespace != ""))
+      message: "access.roles entries with kind Role must specify a namespace"
+    {{- range $i := until 12 }}
+    - expression: >-
+        variables.roles.size() <= {{ $i }} || (has(variables.roles[{{ $i }}].namespace) ? authorizer.group("rbac.authorization.k8s.io").resource(variables.roles[{{ $i }}].kind == "Role" ? "roles" : "clusterroles").namespace(variables.roles[{{ $i }}].namespace).name(variables.roles[{{ $i }}].name).check("bind").allowed() : authorizer.group("rbac.authorization.k8s.io").resource("clusterroles").name(variables.roles[{{ $i }}].name).check("bind").allowed())
+      reason: Forbidden
+      message: "access.roles[{{ $i }}]: requester must hold the bind verb on this Role or ClusterRole"
+    {{- end }}
+    {{- range $i := until 12 }}
+    - expression: >-
+        variables.rules.size() <= {{ $i }} || (has(variables.rules[{{ $i }}].namespace) ? authorizer.group("rbac.authorization.k8s.io").resource("roles").namespace(variables.rules[{{ $i }}].namespace).check("escalate").allowed() : authorizer.group("rbac.authorization.k8s.io").resource("clusterroles").check("escalate").allowed())
+      reason: Forbidden
+      message: "access.rules[{{ $i }}]: own rules need the verb escalate; without it name an existing role in access.roles"
+    {{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-access-policy
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "kubeadp.fullname" . }}-access-policy
+  validationActions: ["Deny"]
+{{- end }}

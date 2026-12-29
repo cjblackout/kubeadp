@@ -5,7 +5,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -14,11 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	"github.com/cjblackout/kubeadp/internal/a2a"
 )
-
-const unadoptedJobLabel = "kubeadp.io/a2a-unadopted-job"
 
 // reconcileOwnedServiceAccount ensures a ServiceAccount with automountServiceAccountToken=false
 // exists and is owned by owner.
@@ -88,68 +83,6 @@ func reconcilePrincipalSAAndSecret(ctx context.Context, c client.Client, scheme 
 	}
 	if err != nil {
 		return fmt.Errorf("get bound Secret %s: %w", name, err)
-	}
-	return nil
-}
-
-// adoptJobA2AIdentity attaches controller ownerReferences to a pre-created
-// unadopted job ServiceAccount and bound Secret (if they exist) and clears
-// the unadopted label.
-func adoptJobA2AIdentity(ctx context.Context, c client.Client, scheme *runtime.Scheme, owner client.Object, jobID string) error {
-	saName := a2a.JobSAName(jobID)
-	key := types.NamespacedName{Namespace: owner.GetNamespace(), Name: saName}
-
-	var sa corev1.ServiceAccount
-	if err := c.Get(ctx, key, &sa); err == nil {
-		if err := ctrl.SetControllerReference(owner, &sa, scheme); err != nil {
-			return err
-		}
-		delete(sa.Labels, unadoptedJobLabel)
-		if err := c.Update(ctx, &sa); err != nil {
-			return err
-		}
-	} else if !apierrors.IsNotFound(err) {
-		return err
-	}
-
-	var sec corev1.Secret
-	if err := c.Get(ctx, key, &sec); err == nil {
-		if err := ctrl.SetControllerReference(owner, &sec, scheme); err != nil {
-			return err
-		}
-		delete(sec.Labels, unadoptedJobLabel)
-		if err := c.Update(ctx, &sec); err != nil {
-			return err
-		}
-	} else if !apierrors.IsNotFound(err) {
-		return err
-	}
-	return nil
-}
-
-// gcOrphanJobA2AIdentities deletes unadopted job ServiceAccounts and bound
-// Secrets that have no ownerReferences and are older than maxAge.
-func gcOrphanJobA2AIdentities(ctx context.Context, c client.Client, namespace string, maxAge time.Duration, now time.Time) error {
-	var saList corev1.ServiceAccountList
-	if err := c.List(ctx, &saList, client.InNamespace(namespace), client.HasLabels{unadoptedJobLabel}); err != nil {
-		return err
-	}
-	for i := range saList.Items {
-		sa := &saList.Items[i]
-		if len(sa.OwnerReferences) == 0 && now.Sub(sa.CreationTimestamp.Time) > maxAge {
-			_ = client.IgnoreNotFound(c.Delete(ctx, sa))
-		}
-	}
-
-	var secList corev1.SecretList
-	if err := c.List(ctx, &secList, client.InNamespace(namespace), client.HasLabels{unadoptedJobLabel}); err != nil {
-		return err
-	}
-	for i := range secList.Items {
-		sec := &secList.Items[i]
-		if len(sec.OwnerReferences) == 0 && now.Sub(sec.CreationTimestamp.Time) > maxAge {
-			_ = client.IgnoreNotFound(c.Delete(ctx, sec))
-		}
 	}
 	return nil
 }

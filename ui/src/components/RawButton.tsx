@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback, useId } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useModal } from '../hooks/useModal';
 import RawYamlPanel from './RawYamlPanel';
 import { ErrorState } from './ErrorState';
+import { detailIconButtonClasses } from './EditIconButton';
 
 export interface RawButtonProps {
   /** Cache key for react-query; omit to use a unique per-instance key. */
@@ -14,13 +16,14 @@ export interface RawButtonProps {
   subtitle?: string;
   /** Open automatically when the URL hash is #yaml (default: true). */
   listenHash?: boolean;
-  /** Optional extra classes for the trigger button. */
-  className?: string;
 }
 
 /**
  * Shared "Raw" header button and slide-over read-only YAML drawer.
- * Supports legacy #yaml deep links, keyboard Escape, copy, loading, and ErrorState.
+ * The trigger is the shared detail icon button (code brackets, accessible
+ * name "Raw"), identical in size and styling to the Edit icon, with a
+ * 40px touch target on phone widths. Supports legacy #yaml deep links,
+ * keyboard Escape, copy, loading, and ErrorState.
  */
 function RawButton({
   queryKey,
@@ -28,7 +31,6 @@ function RawButton({
   resource = 'Resource',
   subtitle,
   listenHash = true,
-  className,
 }: RawButtonProps) {
   const instanceId = useId();
   const titleId = `raw-drawer-title-${instanceId}`;
@@ -55,16 +57,7 @@ function RawButton({
     }
   }, [listenHash]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        handleClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, handleClose]);
+  const panelRef = useModal<HTMLDivElement>(open, handleClose);
 
   const { data: yaml, isLoading, error, refetch } = useQuery({
     queryKey: queryKey ? [...queryKey, 'raw-yaml'] : ['raw-yaml', instanceId],
@@ -86,12 +79,24 @@ function RawButton({
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className={
-          className ||
-          'inline-flex items-center px-3 py-1.5 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors'
-        }
+        title="Raw"
+        aria-label="Raw"
+        data-testid="raw-button"
+        className={detailIconButtonClasses}
       >
-        Raw
+        <svg
+          className="w-4 h-4"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m16 18 6-6-6-6" />
+          <path d="m8 6-6 6 6 6" />
+        </svg>
       </button>
 
       {open && (
@@ -102,6 +107,7 @@ function RawButton({
             onClick={handleClose}
           />
           <div
+            ref={panelRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}

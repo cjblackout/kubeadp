@@ -112,9 +112,9 @@ fn worker_applies_config_file() {
     let (out, err) =
         run_worker_with_env(&[("KUBEADP_CONFIG_FILE", cfg.to_string_lossy().as_ref())]);
 
-    // The worker prints a startup summary including "max parallel jobs: N".
+    // The worker logs a structured JSON startup summary including "max_parallel":N.
     assert!(
-        err.contains("max parallel jobs: 7"),
+        err.contains("\"max_parallel\":7"),
         "worker startup line should show max_parallel=7 from the file; stdout={out} stderr={err}"
     );
     let _ = std::fs::remove_dir_all(&temp);
@@ -140,7 +140,7 @@ fn environment_wins_over_config_file() {
     ]);
 
     assert!(
-        err.contains("max parallel jobs: 3"),
+        err.contains("\"max_parallel\":3"),
         "environment should override the file; stdout={out} stderr={err}"
     );
     let _ = std::fs::remove_dir_all(&temp);

@@ -16,7 +16,8 @@
 //!
 //! ## Sections and keys
 //!
-//! The file has three sections -- `[common]`, `[orchestrator]`, `[worker]`.
+//! The file has several sections -- `[common]`, `[orchestrator]`, `[worker]`,
+//! `[quota]` and `[compaction]`.
 //! Every key maps 1:1 to an environment variable the code ALREADY reads.
 //! Keys are lower-case; a key in the wrong section, an unknown key, a
 //! duplicate key or a non-scalar value is a hard error naming `section.key`.
@@ -31,7 +32,6 @@
 //!   https_proxy             -> AGENT_RUN_HTTPS_PROXY
 //!   api_token_file          -> KUBEADP_API_TOKEN_FILE
 //!   api_allow_unauthenticated -> KUBEADP_API_ALLOW_UNAUTHENTICATED
-//!   jobset_root_key_file    -> KUBEADP_JOBSET_ROOT_KEY_FILE
 //!   instructions_file       -> KUBEADP_INSTRUCTIONS_FILE
 //!
 //! [orchestrator]
@@ -42,7 +42,6 @@
 //!   workspaces              -> CLAUDE_WORKSPACES
 //!   workspace_root          -> CLAUDE_WORKSPACE_ROOT
 //!   remote_prefix           -> CLAUDE_REMOTE_PREFIX
-//!   legacy_session_prefix   -> CLAUDE_LEGACY_SESSION_PREFIX
 //!   default_session         -> CLAUDE_DEFAULT_SESSION
 //!   default_session_id      -> CLAUDE_DEFAULT_SESSION_ID
 //!   session_args            -> CLAUDE_SESSION_ARGS
@@ -66,16 +65,12 @@
 //!   stall_minutes           -> AGENT_RUN_STALL_MINUTES
 //!   max_runtime             -> AGENT_RUN_MAX_RUNTIME
 //!   hindsight_enabled       -> AGENT_RUN_HINDSIGHT_ENABLED
-//!   hindsight_bank          -> AGENT_RUN_HINDSIGHT_BANK
 //!   hindsight_tag           -> AGENT_RUN_HINDSIGHT_TAG
 //!   hindsight_path          -> AGENT_RUN_HINDSIGHT_PATH
 //!   hindsight_auto_recall   -> AGENT_RUN_HINDSIGHT_AUTO_RECALL
 //!   hindsight_auto_retain   -> AGENT_RUN_HINDSIGHT_AUTO_RETAIN
 //!   hindsight_url           -> AGENT_RUN_HINDSIGHT_URL
 //!   hindsight_profile       -> AGENT_RUN_HINDSIGHT_PROFILE
-//!   remote_control          -> AGENT_RUN_REMOTE_CONTROL
-//!   remote_control_autostart -> AGENT_RUN_REMOTE_CONTROL_AUTOSTART
-//!   remote_control_check_secs -> AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
 //!   default_engine          -> AGENT_RUN_DEFAULT_ENGINE
 //!   api_listen              -> AGENT_RUN_API_LISTEN
 //!   antigravity_mcp_source          -> AGENT_RUN_ANTIGRAVITY_MCP_SOURCE
@@ -85,6 +80,31 @@
 //!   a2a_mcp_enabled         -> AGENT_RUN_A2A_MCP_ENABLED
 //!   a2a_echo                -> AGENT_RUN_A2A_ECHO
 //!   hindsight_api_key       -> (rejected: secret, set AGENT_RUN_HINDSIGHT_API_KEY from a Secret)
+//!
+//! [quota]
+//!   mode                    -> KUBEADP_QUOTA_MODE
+//!   five_hour_min_remaining_percent -> KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT
+//!   weekly_min_remaining_percent -> KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT
+//!   weekly_pacing           -> KUBEADP_QUOTA_WEEKLY_PACING
+//!   five_hour_reserve_percent -> KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT
+//!   weekly_reserve_percent  -> KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT
+//!   five_hour_tokens        -> KUBEADP_QUOTA_FIVE_HOUR_TOKENS
+//!   five_hour_cost_usd      -> KUBEADP_QUOTA_FIVE_HOUR_COST_USD
+//!   weekly_tokens           -> KUBEADP_QUOTA_WEEKLY_TOKENS
+//!   weekly_cost_usd         -> KUBEADP_QUOTA_WEEKLY_COST_USD
+//!   account_key             -> KUBEADP_QUOTA_ACCOUNT_KEY
+//!   min_refresh_interval_secs -> KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS
+//!   stale_after_secs        -> KUBEADP_QUOTA_STALE_AFTER_SECS
+//!   opencode_tap            -> KUBEADP_QUOTA_OPENCODE_TAP
+//!   probe_opencode          -> KUBEADP_QUOTA_PROBE_OPENCODE
+//!
+//! [compaction]
+//!   auto                    -> KUBEADP_COMPACTION_AUTO
+//!   threshold_tokens        -> KUBEADP_COMPACTION_THRESHOLD_TOKENS
+//!   keep_tokens             -> KUBEADP_COMPACTION_KEEP_TOKENS
+//!   model                   -> KUBEADP_COMPACTION_MODEL
+//!   instructions            -> KUBEADP_COMPACTION_INSTRUCTIONS
+//!   before_retry            -> KUBEADP_COMPACTION_BEFORE_RETRY
 //! ```
 //!
 //! ## Engine selection defaults (E1)
@@ -109,16 +129,13 @@
 //! - The shared operator API token (`[common] api_token_file` ->
 //!   `KUBEADP_API_TOKEN_FILE`) likewise accepts only the `_FILE` form; an
 //!   inline `[common] token` is rejected.
-//! - The jobset root key (`[common] jobset_root_key_file` ->
-//!   `KUBEADP_JOBSET_ROOT_KEY_FILE`) likewise accepts only the `_FILE` form;
-//!   an inline `[common] jobset_root_key` is rejected.
 //!
 //! A key that would put one of these secrets inline is rejected with a message
 //! saying how to supply it.
 //!
 //! ## Precedence and application
 //!
-//! The environment always wins. [`apply_to_env`] sets each variable ONLY if
+//! The environment always wins. [`apply_to_env_for_role`] sets each variable ONLY if
 //! it is not already set in the process environment; call it before the role
 //! starts. The role applies `[common]` plus its own section; the other
 //! role's section is parsed and validated but its values are not applied, so
@@ -162,7 +179,7 @@ pub fn config_file_map() -> Result<HashMap<String, String>, String> {
 }
 
 /// Parses the TOML configuration file content into the variable map that
-/// [`apply_to_env`] consumes. `path` is used only for error messages.
+/// [`apply_to_env_for_role`] consumes. `path` is used only for error messages.
 pub fn parse_config_toml(path: &str, content: &str) -> Result<HashMap<String, String>, String> {
     let parsed: toml::Value = toml::from_str(content).map_err(|e| {
         format!(
@@ -208,9 +225,26 @@ pub fn parse_config_toml(path: &str, content: &str) -> Result<HashMap<String, St
                     }
                 ));
             }
-            let resolved = var_for_section_key(section, key).ok_or_else(|| {
-                format!("Invalid configuration file '{path}': unknown key '{section}.{key}'")
-            })?;
+            let resolved = match var_for_section_key(section, key) {
+                Some(r) => r,
+                // The removed key `quota.on_stale` is ignored with one log
+                // line so existing configuration files keep working.
+                None if section == "quota" && key == "on_stale" => {
+                    tracing::warn!(
+                        component = "config",
+                        path,
+                        error = "removed key quota.on_stale",
+                        action = "ignored",
+                        "ignoring removed key 'quota.on_stale': a stale or unreadable provider quota no longer admits starts"
+                    );
+                    continue;
+                }
+                None => {
+                    return Err(format!(
+                        "Invalid configuration file '{path}': unknown key '{section}.{key}'"
+                    ))
+                }
+            };
             if vars.contains_key(&resolved) {
                 return Err(format!(
                     "Invalid configuration file '{path}': duplicate key '{section}.{key}'"
@@ -289,9 +323,6 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         // The legacy session prefix: a workspace that stored transcripts or
         // state under it before the switch to the current derivation keeps
         // its old session id and remote prefix.
-        ("orchestrator", "legacy_session_prefix") => {
-            Some("CLAUDE_LEGACY_SESSION_PREFIX".to_string())
-        }
         ("orchestrator", "default_session") => Some("CLAUDE_DEFAULT_SESSION".to_string()),
         ("orchestrator", "default_session_id") => Some("CLAUDE_DEFAULT_SESSION_ID".to_string()),
         ("orchestrator", "session_args") => Some("CLAUDE_SESSION_ARGS".to_string()),
@@ -300,7 +331,7 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
             Some("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE".to_string())
         }
 
-        // --- [worker]: the agent-run API daemon ---
+        // --- [worker]: the kubeadp-agent API daemon ---
         ("worker", "workspace_root") => Some("AGENT_RUN_WORKSPACE_ROOT".to_string()),
         ("worker", "jobs_dir_name") => Some("AGENT_RUN_JOBS_DIR_NAME".to_string()),
         ("worker", "antigravity_path") => Some("AGENT_RUN_ANTIGRAVITY_PATH".to_string()),
@@ -318,7 +349,6 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("worker", "stall_minutes") => Some("AGENT_RUN_STALL_MINUTES".to_string()),
         ("worker", "max_runtime") => Some("AGENT_RUN_MAX_RUNTIME".to_string()),
         ("worker", "hindsight_enabled") => Some("AGENT_RUN_HINDSIGHT_ENABLED".to_string()),
-        ("worker", "hindsight_bank") => Some("AGENT_RUN_HINDSIGHT_BANK".to_string()),
         ("worker", "hindsight_tag") => Some("AGENT_RUN_HINDSIGHT_TAG".to_string()),
         ("worker", "hindsight_path") => Some("AGENT_RUN_HINDSIGHT_PATH".to_string()),
         ("worker", "hindsight_auto_recall") => Some("AGENT_RUN_HINDSIGHT_AUTO_RECALL".to_string()),
@@ -326,13 +356,6 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("worker", "hindsight_turn_sync") => Some("AGENT_RUN_HINDSIGHT_TURN_SYNC".to_string()),
         ("worker", "hindsight_url") => Some("AGENT_RUN_HINDSIGHT_URL".to_string()),
         ("worker", "hindsight_profile") => Some("AGENT_RUN_HINDSIGHT_PROFILE".to_string()),
-        ("worker", "remote_control") => Some("AGENT_RUN_REMOTE_CONTROL".to_string()),
-        ("worker", "remote_control_autostart") => {
-            Some("AGENT_RUN_REMOTE_CONTROL_AUTOSTART".to_string())
-        }
-        ("worker", "remote_control_check_secs") => {
-            Some("AGENT_RUN_REMOTE_CONTROL_CHECK_SECS".to_string())
-        }
         ("worker", "default_engine") => Some("AGENT_RUN_DEFAULT_ENGINE".to_string()),
         ("worker", "api_listen") => Some("AGENT_RUN_API_LISTEN".to_string()),
         ("worker", "antigravity_mcp_source") => {
@@ -373,28 +396,66 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
             Some("KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS".to_string())
         }
         ("quota", "stale_after_secs") => Some("KUBEADP_QUOTA_STALE_AFTER_SECS".to_string()),
-        ("quota", "on_stale") => Some("KUBEADP_QUOTA_ON_STALE".to_string()),
         ("quota", "opencode_tap") => Some("KUBEADP_QUOTA_OPENCODE_TAP".to_string()),
         ("quota", "probe_opencode") => Some("KUBEADP_QUOTA_PROBE_OPENCODE".to_string()),
+
+        // --- [compaction]: conversation compaction policy (both roles) ---
+        ("compaction", "auto") => Some("KUBEADP_COMPACTION_AUTO".to_string()),
+        ("compaction", "threshold_tokens") => {
+            Some("KUBEADP_COMPACTION_THRESHOLD_TOKENS".to_string())
+        }
+        ("compaction", "keep_tokens") => Some("KUBEADP_COMPACTION_KEEP_TOKENS".to_string()),
+        ("compaction", "model") => Some("KUBEADP_COMPACTION_MODEL".to_string()),
+        ("compaction", "instructions") => Some("KUBEADP_COMPACTION_INSTRUCTIONS".to_string()),
+        ("compaction", "before_retry") => Some("KUBEADP_COMPACTION_BEFORE_RETRY".to_string()),
+
+        // --- [engine_terms]: data-sharing choice (both roles) ---
+        ("engine_terms", "data_sharing") => Some("KUBEADP_ENGINE_TERMS_DATA_SHARING".to_string()),
 
         _ => None,
     }
 }
 
-/// Sets the given variables into the process environment ONLY if they are
-/// not already set there (the environment always wins). Called before the
-/// role starts. `map` is the parsed file map; `sections` selects which TOML
-/// sections to apply (`common` plus the role's own section).
-pub fn apply_to_env(map: &HashMap<String, String>, sections: &[&str]) -> usize {
-    use std::collections::HashSet;
-    let allowed: HashSet<&str> = sections.iter().copied().collect();
+/// Applies the parsed TOML configuration map for the given role.
+///
+/// - `orchestrator`: `[common]`, `[orchestrator]`, `[quota]`, `[compaction]`,
+///   plus only the `hindsight_*` keys of `[worker]`.
+/// - `worker`: `[common]`, `[worker]`, `[quota]`, `[compaction]`.
+/// - `agent` (hosts jobs and sessions): every section.
+/// - any other role: `[common]`.
+///
+/// The environment always wins.
+pub fn apply_to_env_for_role(map: &HashMap<String, String>, role: &str) -> usize {
     let mut applied = 0usize;
-    let resolved = resolve_section_filter(map, &allowed);
-    for (var, value) in resolved {
+    let mut pairs: Vec<(String, String)> = map
+        .iter()
+        .filter(|(var, _)| {
+            let Some((section, key)) = section_and_key_for_var(var) else {
+                return false;
+            };
+            match role {
+                "orchestrator" => {
+                    matches!(
+                        section,
+                        "common" | "orchestrator" | "quota" | "compaction" | "engine_terms"
+                    ) || (section == "worker" && key.starts_with("hindsight_"))
+                }
+                "worker" => matches!(
+                    section,
+                    "common" | "worker" | "quota" | "compaction" | "engine_terms"
+                ),
+                "agent" => true,
+                _ => section == "common",
+            }
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    pairs.sort();
+    for (var, value) in pairs {
         if std::env::var_os(&var).is_none() {
-            // SAFETY: apply_to_env runs once, before any other thread of the
-            // process may exist (it is called from the binary entry points
-            // before the role starts).
+            // SAFETY: apply_to_env_for_role runs once, before any other thread
+            // of the process may exist (it is called from the binary entry
+            // points before the role starts).
             unsafe {
                 std::env::set_var(var, value);
             }
@@ -404,31 +465,17 @@ pub fn apply_to_env(map: &HashMap<String, String>, sections: &[&str]) -> usize {
     applied
 }
 
-/// Partitions a parsed file map by section: variables whose key belongs to
-/// one of `allowed` sections are returned; every other mapped variable is
-/// ignored (the other role's section is validated at parse time but not
-/// applied). Returns the (variable, value) pairs of the allowed sections.
-fn resolve_section_filter(
-    map: &HashMap<String, String>,
-    allowed: &std::collections::HashSet<&str>,
-) -> Vec<(String, String)> {
-    // Section membership is recovered through the invertible key table.
-    let mut out = Vec::new();
-    for (var, value) in map {
-        if let Some((section, _)) = section_and_key_for_var(var) {
-            if allowed.contains(section) {
-                out.push((var.clone(), value.clone()));
-            }
-        }
-    }
-    out.sort();
-    out
-}
-
 /// The canonical TOML `section` for a mapped variable (the inverse of
 /// [`var_for_section_key`]). Returns `None` for variables without a TOML key.
 fn section_and_key_for_var(var: &str) -> Option<(&'static str, String)> {
-    const SECTIONS: &[&str] = &["common", "orchestrator", "worker", "quota"];
+    const SECTIONS: &[&str] = &[
+        "common",
+        "orchestrator",
+        "worker",
+        "quota",
+        "compaction",
+        "engine_terms",
+    ];
     for &section in SECTIONS {
         for key in section_keys(section) {
             if var_for_section_key(section, key) == Some(var.to_string()) {
@@ -460,7 +507,6 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "workspaces",
             "workspace_root",
             "remote_prefix",
-            "legacy_session_prefix",
             "default_session",
             "default_session_id",
             "session_args",
@@ -485,7 +531,6 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "stall_minutes",
             "max_runtime",
             "hindsight_enabled",
-            "hindsight_bank",
             "hindsight_tag",
             "hindsight_path",
             "hindsight_auto_recall",
@@ -493,9 +538,6 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "hindsight_turn_sync",
             "hindsight_url",
             "hindsight_profile",
-            "remote_control",
-            "remote_control_autostart",
-            "remote_control_check_secs",
             "api_listen",
             "antigravity_mcp_source",
             "default_engine",
@@ -522,10 +564,18 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "account_key",
             "min_refresh_interval_secs",
             "stale_after_secs",
-            "on_stale",
             "opencode_tap",
             "probe_opencode",
         ],
+        "compaction" => vec![
+            "auto",
+            "threshold_tokens",
+            "keep_tokens",
+            "model",
+            "instructions",
+            "before_retry",
+        ],
+        "engine_terms" => vec!["data_sharing"],
         _ => Vec::new(),
     }
 }
@@ -686,7 +736,6 @@ claude_max_crashes = 7
 [worker]
 max_parallel = 3
 hindsight_enabled = true
-remote_control = false
 gc_max_age_days = 14
 "#;
         let vars = parse(toml);
@@ -697,10 +746,6 @@ gc_max_age_days = 14
         assert_eq!(
             vars.get("AGENT_RUN_HINDSIGHT_ENABLED").map(|s| s.as_str()),
             Some("true")
-        );
-        assert_eq!(
-            vars.get("AGENT_RUN_REMOTE_CONTROL").map(|s| s.as_str()),
-            Some("false")
         );
         assert_eq!(
             vars.get("AGENT_RUN_GC_MAX_AGE_DAYS").map(|s| s.as_str()),
@@ -789,6 +834,23 @@ a2a_echo = false
         assert!(err.contains("unknown key 'worker.bogus_key'"), "{err}");
         let err2 = parse_config_toml("test.toml", "[common]\nnope = 1\n").unwrap_err();
         assert!(err2.contains("unknown key 'common.nope'"), "{err2}");
+    }
+
+    #[test]
+    fn test_removed_on_stale_key_is_ignored() {
+        // The removed key `quota.on_stale` is ignored (with one log line),
+        // not an error, and no variable is produced for it.
+        let vars = parse_config_toml(
+            "test.toml",
+            "[quota]\non_stale = \"deny\"\nstale_after_secs = 3600\n",
+        )
+        .unwrap();
+        assert!(!vars.contains_key("KUBEADP_QUOTA_ON_STALE"));
+        assert_eq!(
+            vars.get("KUBEADP_QUOTA_STALE_AFTER_SECS")
+                .map(String::as_str),
+            Some("3600")
+        );
     }
 
     #[test]
@@ -949,14 +1011,17 @@ a2a_echo = false
     }
 
     #[test]
-    fn test_apply_to_env_env_wins_and_only_allowed_sections() {
+    fn test_apply_to_env_for_role_env_wins_and_only_allowed_sections() {
         let _guard = crate::test_env_lock();
         // Scratch map: an unset variable is applied, a set one keeps its value.
         let vars = parse(base_file());
         std::env::remove_var("AGENT_RUN_MAX_PARALLEL");
+        std::env::remove_var("AGENT_RUN_HTTP_PROXY");
+        std::env::remove_var("AGENT_ORCHESTRATE_LISTEN");
+        std::env::remove_var("CLAUDE_MAX_CRASHES");
         std::env::set_var("AGENT_RUN_HINDSIGHT_URL", "http://env.example/");
 
-        let applied = apply_to_env(&vars, &["common", "worker"]);
+        let applied = apply_to_env_for_role(&vars, "worker");
 
         // [worker] max_parallel was unset -> applied.
         assert_eq!(std::env::var("AGENT_RUN_MAX_PARALLEL").unwrap(), "4");
@@ -970,7 +1035,7 @@ a2a_echo = false
             std::env::var("AGENT_RUN_HINDSIGHT_URL").unwrap(),
             "http://env.example/"
         );
-        // [orchestrator] values are NOT applied when applying common+worker.
+        // [orchestrator] values are NOT applied for worker role.
         assert!(std::env::var_os("AGENT_ORCHESTRATE_LISTEN").is_none());
         assert!(std::env::var_os("CLAUDE_MAX_CRASHES").is_none());
 
@@ -978,8 +1043,9 @@ a2a_echo = false
         // http_proxy, max_parallel, hindsight_url. env set => 2 applied.
         assert_eq!(applied, 2);
 
-        // Now apply the orchestrator section: listen and claude_max_crashes.
-        let applied2 = apply_to_env(&vars, &["orchestrator"]);
+        // Now apply the orchestrator role: listen, claude_max_crashes apply;
+        // http_proxy and hindsight_url are already set so env wins.
+        let applied2 = apply_to_env_for_role(&vars, "orchestrator");
         assert_eq!(
             std::env::var("AGENT_ORCHESTRATE_LISTEN").unwrap(),
             "0.0.0.0:8002"
@@ -1058,6 +1124,49 @@ a2a_echo = false
     }
 
     #[test]
+    fn test_compaction_keys_map_to_env_for_both_roles() {
+        let toml = "[compaction]\n\
+            auto = true\n\
+            threshold_tokens = 8000\n\
+            keep_tokens = 2000\n\
+            model = \"claude-sonnet\"\n\
+            instructions = \"keep decisions\"\n\
+            before_retry = true\n";
+        let vars = parse(toml);
+        assert_eq!(
+            vars.get("KUBEADP_COMPACTION_AUTO").map(|s| s.as_str()),
+            Some("true")
+        );
+        assert_eq!(
+            vars.get("KUBEADP_COMPACTION_THRESHOLD_TOKENS")
+                .map(|s| s.as_str()),
+            Some("8000")
+        );
+        assert_eq!(
+            vars.get("KUBEADP_COMPACTION_KEEP_TOKENS")
+                .map(|s| s.as_str()),
+            Some("2000")
+        );
+        assert_eq!(
+            vars.get("KUBEADP_COMPACTION_MODEL").map(|s| s.as_str()),
+            Some("claude-sonnet")
+        );
+        assert_eq!(
+            vars.get("KUBEADP_COMPACTION_BEFORE_RETRY")
+                .map(|s| s.as_str()),
+            Some("true")
+        );
+
+        // The [compaction] section is recognised by both roles (not rejected as
+        // an unknown key), and its keys are part of the canonical section list.
+        assert!(section_keys("compaction").contains(&"before_retry"));
+        assert_eq!(
+            section_and_key_for_var("KUBEADP_COMPACTION_AUTO"),
+            Some(("compaction", "auto".to_string()))
+        );
+    }
+
+    #[test]
     fn test_claude_code_path_key_maps_to_env() {
         // E5: the worker's claude job engine binary path.
         let vars = parse("[worker]\nclaude_code_path = \"/opt/claude/bin/claude\"\n");
@@ -1069,25 +1178,12 @@ a2a_echo = false
 
     #[test]
     fn test_opencode_path_key_maps_to_env() {
-        // KA-4: the worker's opencode job engine binary path.
+        // the worker's opencode job engine binary path.
         let vars = parse("[worker]\nopencode_path = \"/opt/opencode/bin/opencode\"\n");
         assert_eq!(
             vars.get("AGENT_RUN_OPENCODE_PATH").map(|s| s.as_str()),
             Some("/opt/opencode/bin/opencode")
         );
-    }
-
-    #[test]
-    fn test_legacy_session_prefix_key_maps_to_env() {
-        let vars = parse("[orchestrator]\nlegacy_session_prefix = \"old-prefix\"\n");
-        assert_eq!(
-            vars.get("CLAUDE_LEGACY_SESSION_PREFIX").map(|s| s.as_str()),
-            Some("old-prefix")
-        );
-        // Inverse mapping recovers the key over the table.
-        let (section, key) = section_and_key_for_var("CLAUDE_LEGACY_SESSION_PREFIX").unwrap();
-        assert_eq!(section, "orchestrator");
-        assert_eq!(key, "legacy_session_prefix");
     }
 
     #[test]
@@ -1141,5 +1237,41 @@ a2a_echo = false
         )
         .unwrap_err()
         .contains("must not contain '..'"));
+    }
+
+    #[test]
+    fn test_apply_to_env_for_role_orchestrator_takes_only_worker_hindsight_keys() {
+        let _guard = crate::test_env_lock();
+        let vars = parse(
+            "[worker]\nhindsight_url = \"http://hindsight.local:8888\"\nhindsight_enabled = true\nmax_parallel = 9\ndefault_model = \"should-not-apply\"\n",
+        );
+        std::env::remove_var("AGENT_RUN_HINDSIGHT_URL");
+        std::env::remove_var("AGENT_RUN_HINDSIGHT_ENABLED");
+        std::env::remove_var("AGENT_RUN_MAX_PARALLEL");
+        std::env::remove_var("AGENT_RUN_DEFAULT_MODEL");
+
+        let applied = apply_to_env_for_role(&vars, "orchestrator");
+        assert_eq!(applied, 2);
+        assert_eq!(
+            std::env::var("AGENT_RUN_HINDSIGHT_URL").unwrap(),
+            "http://hindsight.local:8888"
+        );
+        assert_eq!(
+            std::env::var("AGENT_RUN_HINDSIGHT_ENABLED").unwrap(),
+            "true"
+        );
+        assert!(std::env::var_os("AGENT_RUN_MAX_PARALLEL").is_none());
+        assert!(std::env::var_os("AGENT_RUN_DEFAULT_MODEL").is_none());
+
+        // Existing environment still wins for orchestrator.
+        std::env::set_var("AGENT_RUN_HINDSIGHT_URL", "http://env-override.local:9999");
+        let _ = apply_to_env_for_role(&vars, "orchestrator");
+        assert_eq!(
+            std::env::var("AGENT_RUN_HINDSIGHT_URL").unwrap(),
+            "http://env-override.local:9999"
+        );
+
+        std::env::remove_var("AGENT_RUN_HINDSIGHT_URL");
+        std::env::remove_var("AGENT_RUN_HINDSIGHT_ENABLED");
     }
 }

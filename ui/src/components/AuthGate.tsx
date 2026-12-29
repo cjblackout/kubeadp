@@ -36,7 +36,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
         // A first visit with no token simply shows the plain form.
         const hadToken = getToken() !== '';
         const body = (await r.json().catch(() => null)) as { error?: string; message?: string } | null;
-        setAuthError(hadToken ? body?.error || body?.message || 'The token was refused. Check it and try again.' : '');
+        setAuthError(hadToken ? body?.error || body?.message || 'The token was rejected. Verify it and try again.' : '');
         setRejected(hadToken);
         setState('login');
         return;

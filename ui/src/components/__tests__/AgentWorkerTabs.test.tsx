@@ -1,11 +1,11 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { AgentWorkerTabs } from '../AgentWorkerTabs';
-import api, { type Agent } from '../../api/client';
+import api, { ApiError, type Agent } from '../../api/client';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -14,7 +14,6 @@ vi.mock('../../api/client', async () => {
     getAgentWorkerModels: vi.fn(),
     getAgentWorkerJobs: vi.fn(),
     listJobs: vi.fn(),
-    getAgentWorkerRemoteControlStatus: vi.fn(),
     getAgentWorkerQuota: vi.fn(),
     getAgentWorkerAuthStatus: vi.fn(),
     getAgentWorkerAuthMethods: vi.fn(),
@@ -36,9 +35,7 @@ const mockAgent: Agent = {
   namespace: 'default',
   engine: 'opencode',
   workspaceDir: '/workspace',
-  contextsCount: 0,
   credentialsCount: 0,
-  skillsCount: 0,
   pluginsCount: 0,
   serverStatus: { ready: true, suspended: false },
   createdAt: '2026-01-01T00:00:00Z',
@@ -70,24 +67,29 @@ describe('AgentWorkerTabs', () => {
     });
   });
 
-  it('shows "Model list not ready yet" and auto-retries on a 503 from the worker', async () => {
+  it('says that the agent cannot be reached, without the network error, and that it is being deleted', async () => {
+    vi.mocked(api.getAgentWorkerJobs).mockRejectedValue(
+      new ApiError(502, 'the agent cannot be reached; its pod is starting, stopping or gone', 'worker_unreachable'),
+    );
+    vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0 } as never);
+    const { unmount } = renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="jobs" />);
+    expect(await screen.findByText('The agent cannot be reached. Retrying automatically.')).toBeInTheDocument();
+    unmount();
+    renderWithProviders(
+      <AgentWorkerTabs agent={{ ...mockAgent, serverStatus: { ready: true, suspended: false, deleting: true } }} tab="jobs" />,
+    );
+    expect(await screen.findByText('The agent is being deleted.')).toBeInTheDocument();
+  });
+
+  it('shows "Model List Unavailable" and auto-retries on a 503 from the worker', async () => {
     const err = Object.assign(new Error('opencode model list is not ready yet; retry the call'), { status: 503 });
     vi.mocked(api.getAgentWorkerModels).mockRejectedValue(err);
     renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="models" />);
     await waitFor(() => {
-      expect(screen.getByText('Model list not ready yet')).toBeInTheDocument();
+      expect(screen.getByText('Model List Unavailable')).toBeInTheDocument();
     });
     await waitFor(() => {
       expect(api.getAgentWorkerModels).toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested');
-    });
-  });
-
-  it('shows the not-available text when remote-control status returns 501', async () => {
-    const err = Object.assign(new Error('remote control is not supported by engine opencode'), { status: 501 });
-    vi.mocked(api.getAgentWorkerRemoteControlStatus).mockRejectedValue(err);
-    renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="maintenance" />);
-    await waitFor(() => {
-      expect(screen.getByText('Not available for this engine')).toBeInTheDocument();
     });
   });
 
@@ -144,7 +146,12 @@ describe('AgentWorkerTabs', () => {
     });
     await waitFor(() => expect(apiInput.value).toBe(''));
 
+    // Removing configured credentials asks for confirmation first; the button
+    // in the dialog carries the same label, so click it a second time.
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    const dialog = (screen.getByRole('heading', { name: 'Remove Credentials' }).closest('dialog')) as HTMLElement;
+    expect(api.deleteAgentWorkerAuthCredentials).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     await waitFor(() => {
       expect(api.deleteAgentWorkerAuthCredentials).toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested', 'anthropic');
     });
@@ -239,7 +246,7 @@ describe('AgentWorkerTabs', () => {
       ],
     };
 
-    for (const tab of ['models', 'quota', 'projects', 'jobs', 'auth', 'capabilities', 'maintenance']) {
+    for (const tab of ['models', 'quota', 'projects', 'jobs', 'auth', 'maintenance']) {
       const { unmount } = renderWithProviders(<AgentWorkerTabs agent={notReadyAgent} tab={tab} />);
       expect(screen.getByTestId('agent-worker-not-ready')).toHaveTextContent(
         'Agent is not ready: Team "default" not found in namespace "default"'
@@ -251,6 +258,5 @@ describe('AgentWorkerTabs', () => {
     expect(api.getAgentWorkerQuota).not.toHaveBeenCalled();
     expect(api.getAgentWorkerJobs).not.toHaveBeenCalled();
     expect(api.getAgentWorkerAuthStatus).not.toHaveBeenCalled();
-    expect(api.getAgentWorkerRemoteControlStatus).not.toHaveBeenCalled();
   });
 });

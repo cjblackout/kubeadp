@@ -1,6 +1,9 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useDropdownPosition } from '../hooks/useDropdownPosition';
+import { menuClass } from '../lib/menuStyles';
+
+const NAMESPACE_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 interface NamespaceSelectorProps {
   value: string;
@@ -42,7 +45,9 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
       }
     }
     function handleEscape(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      buttonRef.current?.focus();
     }
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleEscape);
@@ -57,6 +62,11 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
     const query = search.trim().toLowerCase();
     return namespaces.filter((ns) => ns.toLowerCase().includes(query));
   }, [namespaces, search]);
+
+  // The list of namespaces needs a cluster-wide right. A user with rights in some
+  // namespaces only names one of them here.
+  const typed = search.trim();
+  const canUseTyped = NAMESPACE_NAME.test(typed) && !namespaces.includes(typed);
 
   const showAllNamespaces = !search.trim() || 'all namespaces'.includes(search.trim().toLowerCase());
 
@@ -101,9 +111,16 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
             ref={menuRef}
             style={dropdownStyle}
             data-portal="true"
-            className="bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg shadow-lg py-1 animate-fade-in overflow-hidden"
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+              e.preventDefault();
+              const stops = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('input, button'));
+              const at = stops.indexOf(document.activeElement as HTMLElement);
+              stops[(at + (e.key === 'ArrowDown' ? 1 : stops.length - 1)) % stops.length]?.focus();
+            }}
+            className={`${menuClass} py-1`}
           >
-            <div className="px-3 py-1.5 text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">
+            <div className="px-3 py-1.5 text-[10px] font-display font-medium text-stone-400">
               Namespace
             </div>
             <div className="px-2 pb-1.5">
@@ -112,8 +129,17 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search namespaces..."
-                className="w-full px-2.5 py-1.5 text-sm border border-stone-200 dark:border-stone-600 rounded-md bg-stone-50 dark:bg-stone-900 text-stone-700 dark:text-stone-200 placeholder-stone-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-100"
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  const only = filteredNamespaces.length === 1 ? filteredNamespaces[0] : undefined;
+                  const next = namespaces.includes(typed) ? typed : canUseTyped && !only ? typed : only;
+                  if (!next) return;
+                  onChange(next);
+                  setOpen(false);
+                }}
+                aria-label="Namespace name"
+                placeholder={namespaces.length > 0 ? 'Search namespaces' : 'Namespace name'}
+                className="w-full px-2.5 py-1.5 text-sm border border-stone-200 rounded-md bg-stone-50 text-stone-700 placeholder-stone-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-100"
               />
             </div>
             <div className="overflow-y-auto" style={{ maxHeight: Math.min(224, maxListHeight) }}>
@@ -123,7 +149,7 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
                   className={`w-full text-left px-3 py-2 text-sm flex items-center gap-2 transition-colors ${
                     isAll
                       ? 'text-primary-700 dark:text-primary-300 bg-primary-50/60 dark:bg-primary-900/30'
-                      : 'text-stone-600 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-700/60'
+                      : 'text-stone-600 hover:bg-stone-50'
                   }`}
                 >
                   <svg className={`w-3.5 h-3.5 shrink-0 ${isAll ? 'text-primary-500' : 'text-transparent'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -133,7 +159,7 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
                 </button>
               )}
               {(showAllNamespaces && filteredNamespaces.length > 0) && (
-                <div className="mx-3 my-1 border-t border-stone-100 dark:border-stone-700" />
+                <div className="mx-3 my-1 border-t border-stone-100" />
               )}
               {filteredNamespaces.map((ns) => {
                 const selected = value === ns;
@@ -144,7 +170,7 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
                     className={`w-full text-left px-3 py-2 text-sm flex items-center gap-2 transition-colors ${
                       selected
                         ? 'text-primary-700 dark:text-primary-300 bg-primary-50/60 dark:bg-primary-900/30'
-                        : 'text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-700/60'
+                        : 'text-stone-700 hover:bg-stone-50'
                     }`}
                   >
                     <svg className={`w-3.5 h-3.5 shrink-0 ${selected ? 'text-primary-500' : 'text-transparent'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -154,7 +180,18 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
                   </button>
                 );
               })}
-              {filteredNamespaces.length === 0 && !showAllNamespaces && (
+              {canUseTyped && (
+                <button
+                  onClick={() => { onChange(typed); setOpen(false); }}
+                  className="w-full text-left px-3 py-2 text-sm flex items-center gap-2 transition-colors text-stone-700 hover:bg-stone-50"
+                >
+                  <span className="w-3.5 h-3.5 shrink-0" />
+                  <span className="min-w-0 truncate">
+                    Open <span className="font-mono text-xs">{typed}</span>
+                  </span>
+                </button>
+              )}
+              {filteredNamespaces.length === 0 && !showAllNamespaces && !canUseTyped && (
                 <div className="px-3 py-3 text-sm text-stone-400 text-center">
                   No matching namespaces
                 </div>

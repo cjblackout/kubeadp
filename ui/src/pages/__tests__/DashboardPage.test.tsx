@@ -10,10 +10,10 @@ vi.mock('../../components/TimeAgo', () => ({
 }));
 
 describe('DashboardPage', () => {
-  it('renders the dashboard heading and new job link', () => {
+  it('renders the dashboard heading and the Create menu', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
     expect(screen.getByText('Dashboard')).toBeInTheDocument();
-    expect(screen.getByText('New Job')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
   });
 
   it('renders stat cards with data from API', async () => {
@@ -29,6 +29,20 @@ describe('DashboardPage', () => {
     expect(screen.getByText('Failed')).toBeInTheDocument();
   });
 
+  it('reports a failed request instead of an empty cluster', async () => {
+    const failed = () => HttpResponse.json({ error: 'internal error' }, { status: 500 });
+    server.use(http.get('/api/v1/jobs', failed), http.get('/api/v1/agents', failed));
+    renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
+
+    expect(await screen.findByText('Error Loading Jobs')).toBeInTheDocument();
+    expect(await screen.findByText('Error Loading Agents')).toBeInTheDocument();
+    expect(screen.queryByText('No Jobs')).not.toBeInTheDocument();
+    expect(screen.queryByText('No Agents')).not.toBeInTheDocument();
+    for (const label of ['Total', 'Running', 'Failed']) {
+      expect(screen.getByText(label).closest('div')!).toHaveTextContent('—');
+    }
+  });
+
   it('shows a teams summary when teams exist', async () => {
     // All-namespaces mode: teams are computed per namespace; the mock data has
     // a "dev-team" in the "test" namespace.
@@ -40,7 +54,7 @@ describe('DashboardPage', () => {
 
     // The summary links to the Teams page and reports running jobs
     expect(screen.getByText('running jobs')).toBeInTheDocument();
-    const viewAll = screen.getAllByText('View all');
+    const viewAll = screen.getAllByText('View All');
     expect(viewAll.length).toBeGreaterThan(0);
   });
 
@@ -68,8 +82,65 @@ describe('DashboardPage', () => {
       const totalCard = screen.getByText('Total').closest('div')!;
       const value = totalCard.querySelector('p:last-child');
       expect(value).not.toBeNull();
-      expect(value!.textContent).not.toBe('-');
+      expect(value!.textContent).not.toBe('—');
     });
+  });
+
+  it('counts job states from the server totals, not the newest 100', async () => {
+    // The server reports 250 jobs, but the dashboard only receives the 100
+    // newest. Those 100 hold 10 Running / 90 Completed; the per-state totals
+    // for the whole cluster are 30 / 5 / 150 / 20 and must win in the cards.
+    const stateTotals: Record<string, number> = { Running: 30, Queued: 5, Completed: 150, Failed: 20 };
+    server.use(
+      http.get('/api/v1/jobs', ({ request }) => {
+        const url = new URL(request.url);
+        const state = url.searchParams.get('state');
+        const limit = parseInt(url.searchParams.get('limit') || '20', 10);
+        if (state) {
+          const total = stateTotals[state] ?? 0;
+          const items =
+            total > 0
+              ? [{ name: `sample-${state}`, namespace: 'default', phase: state, createdAt: '2026-12-23T00:00:00Z' }]
+              : [];
+          return HttpResponse.json({
+            jobs: items.slice(0, limit),
+            total,
+            pagination: { limit, offset: 0, hasMore: false },
+          });
+        }
+        const jobs = Array.from({ length: 100 }, (_, i) => ({
+          name: `job-${i}`,
+          namespace: 'default',
+          phase: i < 10 ? 'Running' : 'Completed',
+          createdAt: '2026-12-23T00:00:00Z',
+        }));
+        return HttpResponse.json({
+          jobs,
+          total: 250,
+          pagination: { limit: 100, offset: 0, hasMore: true },
+        });
+      }),
+    );
+
+    renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
+
+    const statsGrid = screen.getByText('Total').closest<HTMLElement>('div.grid')!;
+    const cardValue = (label: string) =>
+      within(statsGrid).getByText(label).closest('div')!.querySelector('p:last-child')!.textContent;
+
+    await waitFor(() => expect(cardValue('Total')).toBe('250'));
+    expect(cardValue('Running')).toBe('30');
+    expect(cardValue('Queued')).toBe('5');
+    expect(cardValue('Completed')).toBe('150');
+    expect(cardValue('Failed')).toBe('20');
+
+    // Success rate is completed / (completed + failed) over the whole cluster.
+    const successCard = screen.getByText('Success Rate').closest<HTMLElement>('div.bg-white')!;
+    expect(within(successCard).getByText('88%')).toBeInTheDocument();
+    expect(within(successCard).getByText('170 finished')).toBeInTheDocument();
+    expect(within(successCard).getByText('150 completed')).toBeInTheDocument();
+    expect(within(successCard).getByText('30 running')).toBeInTheDocument();
+    expect(within(successCard).getByText('20 failed')).toBeInTheDocument();
   });
 
   it('renders recent jobs section with job names', async () => {
@@ -78,7 +149,7 @@ describe('DashboardPage', () => {
     expect(screen.getByText('Recent Jobs')).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByText('fix-auth-bug')).toBeInTheDocument();
+      expect(screen.getByText('Auth hotfix')).toBeInTheDocument();
     });
   });
 
@@ -86,7 +157,7 @@ describe('DashboardPage', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     await waitFor(() => {
-      const link = screen.getByText('fix-auth-bug').closest('a');
+      const link = screen.getByText('Auth hotfix').closest('a');
       expect(link).toHaveAttribute('href', '/jobs/default/fix-auth-bug');
     });
   });
@@ -120,10 +191,10 @@ describe('DashboardPage', () => {
     });
   });
 
-  it('shows "View all" links', async () => {
+  it('shows "View All" links', async () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
-    const viewAllLinks = screen.getAllByText('View all');
+    const viewAllLinks = screen.getAllByText('View All');
     expect(viewAllLinks.length).toBe(2); // jobs + agents
   });
 
@@ -141,10 +212,10 @@ describe('DashboardPage', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     await waitFor(() => {
-      expect(screen.getByText(/No jobs yet/)).toBeInTheDocument();
+      expect(screen.getByText(/No Jobs/)).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Create your first job')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'New Job' })[0]).toBeInTheDocument();
   });
 
   it('shows empty state when no agents exist', async () => {
@@ -161,7 +232,7 @@ describe('DashboardPage', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     await waitFor(() => {
-      expect(screen.getByText('No agents configured')).toBeInTheDocument();
+      expect(screen.getByText('No Agents')).toBeInTheDocument();
     });
   });
 
@@ -270,7 +341,7 @@ describe('DashboardPage', () => {
     const successCard = card.closest<HTMLElement>('div.bg-white')!;
 
     // No finished jobs → dash headline, no "N finished" subtext.
-    expect(within(successCard).getByText('-')).toBeInTheDocument();
+    expect(within(successCard).getByText('—')).toBeInTheDocument();
     expect(within(successCard).queryByText(/finished/)).not.toBeInTheDocument();
 
     // Bar renders with zero-width segments and a zero legend.
@@ -296,8 +367,8 @@ describe('DashboardPage', () => {
 
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
-    // Stat cards show '-' when loading
-    const dashes = screen.getAllByText('-');
+    // Stat cards show a dash when loading
+    const dashes = screen.getAllByText('—');
     expect(dashes.length).toBe(5); // 5 stat cards
   });
 });

@@ -28,19 +28,16 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build \
     -o kubeadp \
     ./cmd/kubeadp/
 
-# Runtime stage - use alpine for git and ssh (required for git-init)
+# Runtime stage
 FROM alpine:3.24
 
 # Re-declare ARGs for this stage (ARGs don't persist across stages)
 ARG GIT_COMMIT=unknown
 ARG BUILD_TIME=unknown
 
-# Install git, ssh client, and Node.js/npm
-# - git + openssh-client: repository cloning (git-init subcommand)
-# - nodejs + npm: plugin dependency installation (plugin-init subcommand)
+# nodejs, npm and git install the plugins of an Agent (plugin-init subcommand)
 RUN apk add --no-cache \
     git \
-    openssh-client \
     tzdata \
     nodejs \
     npm \
@@ -55,9 +52,6 @@ LABEL org.opencontainers.image.revision="${GIT_COMMIT}" \
 
 # Copy the binary from builder
 COPY --from=builder /workspace/kubeadp /kubeadp
-
-# Create the default directories for git-init and save-session
-RUN mkdir -p /git /pvc /signal && chmod 777 /git /pvc /signal
 
 # Run as non-root user for security
 RUN adduser -D -u 65532 kubeadp

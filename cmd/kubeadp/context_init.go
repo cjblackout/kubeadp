@@ -10,7 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // Note: Environment variable constants are defined in constants.go
@@ -56,19 +59,24 @@ Example:
   FILE_MAPPINGS='[{"key":"workspace-job.md","targetPath":"/workspace/job.md"}]'
   DIR_MAPPINGS='[{"sourcePath":"/configmap-dir-0","targetPath":"/workspace/guides"}]'
   /kubeadp context-init`,
-	RunE: runContextInit,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		logger := initLogger("context-init")
+		if err := runContextInit(cmd, args, logger); err != nil {
+			initFail(logger, "prepare the job workspace", err)
+		}
+		return nil
+	},
 }
 
-func runContextInit(cmd *cobra.Command, args []string) error {
+func runContextInit(cmd *cobra.Command, args []string, logger logr.Logger) error {
 	// Get configuration from environment variables
 	workspaceDir := getEnvOrDefault(envWorkspaceDir, defaultWorkspaceDir)
 	configMapPath := getEnvOrDefault(envConfigMapPath, defaultConfigMapPath)
 	fileMappingsJSON := os.Getenv(envFileMappings)
 	dirMappingsJSON := os.Getenv(envDirMappings)
 
-	fmt.Println("context-init: Copying ConfigMap content to workspace...")
-	fmt.Printf("  Workspace: %s\n", workspaceDir)
-	fmt.Printf("  ConfigMap path: %s\n", configMapPath)
+	logging.Log(logger, logging.LevelInfo, "copy the ConfigMap content to the workspace", nil,
+		logging.Str("workspace", workspaceDir), logging.Str("configMap", configMapPath))
 
 	// Ensure workspace directory exists
 	// Use 0755 for environments where containers run with random UIDs
@@ -83,18 +91,21 @@ func runContextInit(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("failed to parse FILE_MAPPINGS: %w", err)
 		}
 
-		fmt.Printf("  File mappings: %d\n", len(fileMappings))
+		logging.Log(logger, logging.LevelInfo, "read the ConfigMap file mappings", nil, logging.Int("mappings", len(fileMappings)))
 		for _, fm := range fileMappings {
 			srcPath := filepath.Join(configMapPath, fm.Key)
 			if err := copyFileWithMode(srcPath, fm.TargetPath, fm.FileMode); err != nil {
 				// Log warning but continue - some files might be optional
-				fmt.Printf("context-init: Warning: failed to copy %s to %s: %v\n", srcPath, fm.TargetPath, err)
+				logging.Log(logger, logging.LevelWarn, "copy the ConfigMap file", err,
+					logging.Object("ConfigMap", "", fm.Key), logging.Str("source", srcPath), logging.Str("target", fm.TargetPath),
+					logging.Action("ignored"), logging.Hint("the file may be optional"))
 			} else {
 				modeStr := "0644"
 				if fm.FileMode != nil {
 					modeStr = fmt.Sprintf("%04o", *fm.FileMode)
 				}
-				fmt.Printf("context-init: Copied %s -> %s (mode: %s)\n", fm.Key, fm.TargetPath, modeStr)
+				logging.Log(logger, logging.LevelInfo, "copied the ConfigMap file", nil,
+					logging.Str("key", fm.Key), logging.Str("target", fm.TargetPath), logging.Str("mode", modeStr))
 			}
 		}
 	}
@@ -106,24 +117,29 @@ func runContextInit(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("failed to parse DIR_MAPPINGS: %w", err)
 		}
 
-		fmt.Printf("  Directory mappings: %d\n", len(dirMappings))
+		logging.Log(logger, logging.LevelInfo, "read the ConfigMap directory mappings", nil, logging.Int("mappings", len(dirMappings)))
 		for _, dm := range dirMappings {
 			if err := copyDir(dm.SourcePath, dm.TargetPath); err != nil {
 				// Log warning but continue - some directories might be optional
-				fmt.Printf("context-init: Warning: failed to copy directory %s to %s: %v\n", dm.SourcePath, dm.TargetPath, err)
+				logging.Log(logger, logging.LevelWarn, "copy the ConfigMap directory", err,
+					logging.Object("ConfigMap", "", dm.SourcePath), logging.Str("source", dm.SourcePath), logging.Str("target", dm.TargetPath),
+					logging.Action("ignored"), logging.Hint("the directory may be optional"))
 			} else {
-				fmt.Printf("context-init: Copied directory %s -> %s\n", dm.SourcePath, dm.TargetPath)
+				logging.Log(logger, logging.LevelInfo, "copied the ConfigMap directory", nil,
+					logging.Str("source", dm.SourcePath), logging.Str("target", dm.TargetPath))
 			}
 		}
 	}
 
 	// Ensure all files in workspace are writable
-	fmt.Println("context-init: Setting workspace permissions...")
-	if err := makeWritable(workspaceDir); err != nil {
-		fmt.Printf("context-init: Warning: could not set permissions: %v\n", err)
+	logging.Log(logger, logging.LevelInfo, "set the workspace permissions", nil)
+	if err := makeWritable(logger, workspaceDir); err != nil {
+		logging.Log(logger, logging.LevelWarn, "make the workspace writable", err,
+			logging.Object("Directory", "", workspaceDir),
+			logging.Action("ignored"), logging.Hint("parts of the workspace stay read-only"))
 	}
 
-	fmt.Println("context-init: Done!")
+	logging.Log(logger, logging.LevelInfo, "the job workspace is ready", nil)
 	return nil
 }
 
@@ -238,7 +254,7 @@ func copyDir(src, dst string) error {
 }
 
 // makeWritable recursively sets write permissions on all files in a directory
-func makeWritable(dir string) error {
+func makeWritable(logger logr.Logger, dir string) error {
 	return filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -257,7 +273,8 @@ func makeWritable(dir string) error {
 			if mode != newMode {
 				if err := os.Chmod(path, newMode); err != nil {
 					// Log but don't fail - some files might have restrictive permissions
-					fmt.Printf("context-init: Warning: could not chmod %s: %v\n", path, err)
+					logging.Log(logger, logging.LevelWarn, "set the permissions of the path", err,
+						logging.Object("File", "", path), logging.Action("ignored"))
 				}
 			}
 		} else {
@@ -265,7 +282,8 @@ func makeWritable(dir string) error {
 			newMode := mode | 0644
 			if mode != newMode {
 				if err := os.Chmod(path, newMode); err != nil {
-					fmt.Printf("context-init: Warning: could not chmod %s: %v\n", path, err)
+					logging.Log(logger, logging.LevelWarn, "set the permissions of the path", err,
+						logging.Object("File", "", path), logging.Action("ignored"))
 				}
 			}
 		}

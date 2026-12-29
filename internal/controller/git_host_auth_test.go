@@ -145,16 +145,22 @@ func TestAgentShowsWhyItsContextsAreRejected(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
-			WorkspaceDir: "/workspace", ServiceAccountName: "sa",
-			Contexts: []kubeadpv1alpha1.ContextItem{
-				{Name: "a", Type: kubeadpv1alpha1.ContextTypeGit, MountPath: "a", Git: &kubeadpv1alpha1.GitContext{
+			Projects:     []kubeadpv1alpha1.ProjectReference{{Name: "proj"}},
+			WorkspaceDir: "/workspace",
+		},
+	}
+	proj := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "proj", Namespace: "ns"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{
+				{Name: "a", Git: kubeadpv1alpha1.GitContext{
 					Repository: "https://github.com/o/a.git", SecretRef: &kubeadpv1alpha1.GitSecretReference{Name: "one"}}},
-				{Name: "b", Type: kubeadpv1alpha1.ContextTypeGit, MountPath: "b", Git: &kubeadpv1alpha1.GitContext{
+				{Name: "b", Git: kubeadpv1alpha1.GitContext{
 					Repository: "https://github.com/o/b.git", SecretRef: &kubeadpv1alpha1.GitSecretReference{Name: "two"}}},
 			},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "ns"}}).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent, proj, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "ns"}}).Build()
 	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
 	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "ag", Namespace: "ns"}})
 	if err != nil {
@@ -170,36 +176,5 @@ func TestAgentShowsWhyItsContextsAreRejected(t *testing.T) {
 	cond := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeConfigValid)
 	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "InvalidContexts" || !strings.Contains(cond.Message, "one Secret per Git host") {
 		t.Fatalf("ConfigValid condition = %+v", cond)
-	}
-}
-
-// An Agent without a resolvable workspaceDir (no value on the Agent and no
-// templateRef) must land in a clear ConfigValid=False/InvalidWorkspaceDir
-// condition instead of looping on the Deployment "mountPath: Required value".
-func TestAgentWithoutWorkspaceDirHasInvalidWorkspaceDirCondition(t *testing.T) {
-	scheme := kubeadpTestScheme(t)
-	agent := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
-		Spec:       kubeadpv1alpha1.AgentSpec{ServiceAccountName: "sa"},
-	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "ns"}}).Build()
-	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
-	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "ag", Namespace: "ns"}})
-	if err != nil {
-		t.Fatalf("a missing workspaceDir is not a reconcile error (it would be retried with backoff): %v", err)
-	}
-	if res.RequeueAfter <= 0 {
-		t.Fatalf("expected a slow requeue, got %+v", res)
-	}
-	var got kubeadpv1alpha1.Agent
-	if err := c.Get(context.Background(), types.NamespacedName{Name: "ag", Namespace: "ns"}, &got); err != nil {
-		t.Fatal(err)
-	}
-	cond := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeConfigValid)
-	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "InvalidWorkspaceDir" {
-		t.Fatalf("ConfigValid condition = %+v", cond)
-	}
-	if !strings.Contains(cond.Message, "workspaceDir") {
-		t.Fatalf("message should name workspaceDir, got %q", cond.Message)
 	}
 }

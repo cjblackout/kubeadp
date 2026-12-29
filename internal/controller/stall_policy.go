@@ -23,6 +23,10 @@ const (
 	// (stop-run-and-retry) before it is aborted.
 	DefaultStallMaxRetries = int32(2)
 
+	// MaxStallMaxRetries is the upper bound of the documented [0,10] range
+	// for MaxRetries (mirrors the CRD validation).
+	MaxStallMaxRetries = int32(10)
+
 	// DefaultStallBackoff is the initial delay between detecting a stall and
 	// acting on it.
 	DefaultStallBackoff = 1 * time.Minute
@@ -144,6 +148,9 @@ func resolveStallPolicy(jobLevel, workerLevel, clusterLevel *kubeadpv1alpha1.Sta
 	// (the worker config moves untrusted int32s around).
 	if res.MaxRetries < 0 {
 		res.MaxRetries = 0
+	}
+	if res.MaxRetries > MaxStallMaxRetries {
+		res.MaxRetries = MaxStallMaxRetries
 	}
 	if res.Backoff <= 0 {
 		res.Backoff = DefaultStallBackoff

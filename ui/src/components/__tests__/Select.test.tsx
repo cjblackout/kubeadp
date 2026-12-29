@@ -16,20 +16,20 @@ const manyOptions = Array.from({ length: 10 }, (_, i) => ({
 
 describe('Select', () => {
   it('renders placeholder when no value is selected', () => {
-    render(<Select options={fewOptions} value="" onChange={() => {}} placeholder="Pick one" />);
-    expect(screen.getByRole('button')).toHaveTextContent('Pick one');
+    render(<Select options={fewOptions} value="" onChange={() => {}} placeholder="Select a value" />);
+    expect(screen.getByRole('button')).toHaveTextContent('Select a value');
   });
 
   it('does not show search box when options <= 8', () => {
     render(<Select options={fewOptions} value="" onChange={() => {}} />);
     fireEvent.click(screen.getByRole('button'));
-    expect(screen.queryByPlaceholderText('Search...')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Search')).not.toBeInTheDocument();
   });
 
   it('shows search box when options > 8 and filters options', () => {
     render(<Select options={manyOptions} value="" onChange={() => {}} />);
     fireEvent.click(screen.getByRole('button'));
-    const search = screen.getByPlaceholderText('Search...');
+    const search = screen.getByPlaceholderText('Search');
     expect(search).toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: 'Option 10' } });

@@ -9,9 +9,23 @@ function createHarness(section, knownDefects, opts = {}) {
 
   let activePage = null;
 
+  // Response and console events for a request that finished while a rule was
+  // active can be delivered after the rule was removed (the step returns as
+  // soon as the page text is ready, while the 404 response is still in flight).
+  // A removed rule therefore stays effective for a short grace period.
+  const RULE_GRACE_MS = 10000;
+  const ruleActive = (rule) => rule.expiresAt == null || rule.expiresAt > Date.now();
+
+  // The browser echoes whitelisted 401 responses (the sign-in probes) to the
+  // console a moment later. Track when a probe was allowed so its console
+  // echo is not counted as a failure.
+  const AUTH_PROBE_ECHO_MS = 5000;
+  let lastAllowedAuthProbe401At = 0;
+
   function matchesExpectedError(status, url) {
     return expectedErrors.some(
       (rule) =>
+        ruleActive(rule) &&
         (rule.status == null || rule.status === status) &&
         (!rule.urlPattern || rule.urlPattern.test(url || ''))
     );
@@ -19,6 +33,7 @@ function createHarness(section, knownDefects, opts = {}) {
 
   function matchesExpectedConsoleError(text, locUrl) {
     return expectedErrors.some((rule) => {
+      if (!ruleActive(rule)) return false;
       if (rule.textPattern) {
         return rule.textPattern.test(text);
       }
@@ -29,12 +44,15 @@ function createHarness(section, knownDefects, opts = {}) {
   }
 
   async function allowExpectedError(rule, fn) {
-    expectedErrors.push(rule);
+    const entry = { ...rule, expiresAt: Date.now() + RULE_GRACE_MS };
+    expectedErrors.push(entry);
     try {
       return await fn();
     } finally {
-      const idx = expectedErrors.indexOf(rule);
-      if (idx >= 0) expectedErrors.splice(idx, 1);
+      setTimeout(() => {
+        const idx = expectedErrors.indexOf(entry);
+        if (idx >= 0) expectedErrors.splice(idx, 1);
+      }, RULE_GRACE_MS);
     }
   }
 
@@ -44,6 +62,13 @@ function createHarness(section, knownDefects, opts = {}) {
       if (msg.type() === 'error') {
         const text = msg.text();
         if (section === '01-login' && /401|Unauthorized|Failed to load resource.*401/i.test(text)) {
+          return;
+        }
+        if (
+          Date.now() - lastAllowedAuthProbe401At <= AUTH_PROBE_ECHO_MS &&
+          /Failed to load resource/i.test(text) &&
+          /\b401\b/.test(text)
+        ) {
           return;
         }
         const locUrl = msg.location ? msg.location().url : '';
@@ -62,6 +87,7 @@ function createHarness(section, knownDefects, opts = {}) {
         // check that a page never ends on the sign-in screen still catches a
         // lost session; this only avoids counting the refusal as a failure.
         if (status === 401 && (url.includes('/auth/session') || url.includes('/api/v1/info'))) {
+          lastAllowedAuthProbe401At = Date.now();
           return;
         }
         if (matchesExpectedError(status, url)) {

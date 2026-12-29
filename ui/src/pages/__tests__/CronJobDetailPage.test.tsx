@@ -60,8 +60,8 @@ describe('CronJobDetailPage', () => {
       expect(screen.getByText('Run Now')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Suspend')).toBeInTheDocument();
-    expect(screen.getByText('Delete')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Suspend' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
   });
 
   it('disables Run Now button when maxRetainedJobs limit is reached', async () => {

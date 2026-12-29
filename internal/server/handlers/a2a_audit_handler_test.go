@@ -137,7 +137,7 @@ func testAuditAgent(name, namespace, peerGroup string) (*kubeadpv1alpha1.Agent, 
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: peerGroup},
 		},
 		Status: kubeadpv1alpha1.AgentStatus{Ready: true, URL: fmt.Sprintf("http://%s.%s.svc.cluster.local:4096", name, namespace)},
@@ -156,7 +156,7 @@ func testAuditAgent(name, namespace, peerGroup string) (*kubeadpv1alpha1.Agent, 
 func meshReactors(agent *kubeadpv1alpha1.Agent) testAuditReactors {
 	return testAuditReactors{
 		meshAuthed:    true,
-		meshUsername:  "system:serviceaccount:" + agent.Namespace + ":default",
+		meshUsername:  "system:serviceaccount:" + agent.Namespace + ":" + a2a.AgentSAName(agent.Name),
 		meshAudiences: []string{a2a.DefaultMeshAudience},
 		meshPodName:   agent.Name + "-abcde",
 		meshPodUID:    "pod-uid-" + agent.Name,
@@ -486,6 +486,27 @@ func TestGetAudit_NewestFirstAndLimit(t *testing.T) {
 	}
 	if resp.Rows[0].MessageID != "m-4" || resp.Rows[1].MessageID != "m-3" {
 		t.Fatalf("expected newest-first m-4,m-3, got %s,%s", resp.Rows[0].MessageID, resp.Rows[1].MessageID)
+	}
+}
+
+func TestGetAuditRejectsNonIntegerLimit(t *testing.T) {
+	agent, pod := testAuditAgent("worker-1", "team-a", "mesh-a")
+	reactors := meshReactors(agent)
+	reactors.userAuthed = true
+	reactors.userUsername = "admin@example.com"
+	reactors.sarAllowed = true
+	_, r := newTestAuditHandler(t, reactors, agent, pod)
+
+	for _, limit := range []string{"5x", "1.5", "99999999999999999999"} {
+		t.Run(limit, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/a2a/v1/audit?limit="+limit, nil)
+			req.Header.Set("Authorization", "Bearer user-token")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("limit=%s: expected 400, got %d", limit, rec.Code)
+			}
+		})
 	}
 }
 

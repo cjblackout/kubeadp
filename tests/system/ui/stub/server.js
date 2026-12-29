@@ -40,7 +40,6 @@ const j1Job = {
   description: 'stub description',
   agentRef: { name: 'j1-agent' },
   jobId: 'stub-job-id-0000',
-  podName: 'stub-pod-0000',
   duration: '1s',
   timeout: '1h',
   createdAt: isoAgo(600000),
@@ -82,7 +81,6 @@ const j2Job = {
   description: 'job with no checklist',
   agentRef: { name: 'j1-agent' },
   jobId: 'stub-job-id-todo',
-  podName: 'stub-pod-todo',
   worker: {
     status: 'done',
     engine: 'mock',
@@ -447,7 +445,6 @@ const SPA_HTML = `<!doctype html>
       ['Completion', timeAgo(job.completionTime)]
     ];
     if (job.timeout) rows.push(['Timeout', job.timeout]);
-    if (job.podName) rows.push(['Pod', job.namespace + '/' + job.podName]);
     rows.forEach(function (kv) {
       var cell = el('div');
       cell.appendChild(el('dt', { text: kv[0] }));
@@ -471,7 +468,7 @@ const SPA_HTML = `<!doctype html>
     var lab = el('label');
     var cb = el('input', { type: 'checkbox' });
     lab.appendChild(cb);
-    lab.appendChild(el('span', { text: 'Stat summary only' }));
+    lab.appendChild(el('span', { text: 'Summary only' }));
     p.appendChild(lab);
     var dark = el('div', { class: 'always-dark' });
     var pre = el('pre');
@@ -490,7 +487,7 @@ const SPA_HTML = `<!doctype html>
 
   function filesPane(job, ns, name) {
     var p = el('div');
-    p.appendChild(el('h4', { text: 'Worktree Files' }));
+    p.appendChild(el('h4', { text: 'Files' }));
     var ul = el('ul');
     var empty = el('li', null, [el('p', { text: 'No files found' })]);
     ul.appendChild(empty);
@@ -641,20 +638,18 @@ const SPA_HTML = `<!doctype html>
     root.appendChild(el('h2', { text: 'New Job' }));
     var form = el('form');
     var state = { ns: '', agent: '', desc: '' };
-    var submitBtn = el('button', { type: 'submit', text: 'Create Job', disabled: 'disabled' });
+    var submitBtn = el('button', { type: 'submit', text: 'Create', disabled: 'disabled' });
     function updateSubmit() {
       if (state.ns && state.agent && state.desc) submitBtn.removeAttribute('disabled');
       else submitBtn.setAttribute('disabled', 'disabled');
     }
     var nsBtn = el('button', { id: 'namespace', type: 'button', 'aria-haspopup': 'listbox' });
-    nsBtn.textContent = 'Select...';
+    nsBtn.textContent = 'Select';
     nsBtn.addEventListener('click', function () { openListbox(nsBtn, [NS], function (v) { state.ns = v; updateSubmit(); }); });
     form.appendChild(nsBtn);
     form.appendChild(el('input', { id: 'name', placeholder: 'Auto-generated if empty' }));
-    form.appendChild(el('button', { type: 'button', text: 'Agent' }));
-    form.appendChild(el('button', { type: 'button', text: 'Agent Template' }));
     var agBtn = el('button', { id: 'agent', type: 'button', 'aria-haspopup': 'listbox' });
-    agBtn.textContent = 'Select an agent...';
+    agBtn.textContent = 'Select an agent';
     agBtn.addEventListener('click', function () { openListbox(agBtn, [NS + '/j1-agent'], function (v) { state.agent = v; updateSubmit(); }); });
     form.appendChild(agBtn);
     form.appendChild(el('button', { id: 'attach-job-id', type: 'button', 'aria-haspopup': 'listbox', text: 'Select an agent first...' }));
@@ -677,7 +672,7 @@ const SPA_HTML = `<!doctype html>
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       }).then(function () {
-        toast('Job "' + name + '" created successfully');
+        toast('Job "' + name + '" created');
         // SPA navigation (no full reload, so the toast survives for the
         // spec's toastText poll): pushState + re-render the detail page.
         history.pushState({}, '', '/jobs/' + enc(state.ns) + '/' + enc(name));
@@ -698,9 +693,9 @@ const SPA_HTML = `<!doctype html>
     del.addEventListener('click', function () { openDeleteDialog(ns, name); });
     head.appendChild(del);
     root.appendChild(head);
-    root.appendChild(el('p', { class: 'font-mono', text: job.namespace }));
+    root.appendChild(el('span', { 'data-testid': 'fact-namespace' }, [el('span', { text: 'Namespace' }), el('span', { text: job.namespace })]));
     var nav = el('nav', { 'aria-label': 'Tabs' });
-    ['Overview', 'Diff', 'Files', 'Todo', 'Logs', 'YAML'].forEach(function (t) {
+    ['Overview', 'Diff', 'Files', 'To-Do List', 'Logs', 'YAML'].forEach(function (t) {
       var b = el('button', { type: 'button', class: 'tab' });
       b.textContent = t;
       b.addEventListener('click', function () { location.hash = 'tab=' + t.toLowerCase(); });
@@ -970,7 +965,7 @@ const SPA_HTML = `<!doctype html>
     inner.appendChild(icon);
     var block = el('div');
     block.appendChild(el('p', { class: 'text-sm font-medium text-stone-200', text: 'Session is not running' }));
-    block.appendChild(el('p', { class: 'text-xs text-stone-500 mt-1', text: 'Start the session to attach a terminal. The ring log keeps working meanwhile.' }));
+    block.appendChild(el('p', { class: 'text-xs text-stone-500 mt-1', text: 'Start the session to attach a terminal. The log remains available.' }));
     inner.appendChild(block);
     var actions = el('div', { class: 'flex items-center justify-center gap-2' });
     actions.appendChild(el('button', { type: 'button', class: 'px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-lg', text: 'Retry' }));
@@ -1054,7 +1049,7 @@ const SPA_HTML = `<!doctype html>
 
   function authPane(ns, name) {
     var p = el('div', { class: 'px-6 py-5 space-y-5' });
-    p.appendChild(el('h3', { class: 'text-xs font-display font-semibold text-stone-500 uppercase tracking-wider', text: 'Worker Authentication & OAuth' }));
+    p.appendChild(el('h3', { class: 'text-xs font-display font-semibold text-stone-500 uppercase tracking-wider', text: 'Authentication & OAuth' }));
     var statusWrap = el('div');
     p.appendChild(statusWrap);
     api('/api/v1/namespaces/' + enc(ns) + '/agents/' + enc(name) + '/worker/auth/status')
@@ -1076,7 +1071,7 @@ const SPA_HTML = `<!doctype html>
             if (res.prompt) result.appendChild(el('div', { class: 'p-3 bg-stone-50 border border-stone-200 rounded text-[11px] text-stone-600 whitespace-pre-wrap font-mono', text: res.prompt }));
             if (res.url) {
               var urlBox = el('div', { class: 'p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-800' });
-              urlBox.appendChild(el('p', { class: 'font-semibold mb-1', text: 'Open this URL in your browser to authorize:' }));
+              urlBox.appendChild(el('p', { class: 'font-semibold mb-1', text: 'Authorization URL:' }));
               urlBox.appendChild(el('a', { href: res.url, target: '_blank', rel: 'noreferrer', class: 'underline break-all font-mono', text: res.url }));
               result.appendChild(urlBox);
             }
@@ -1144,8 +1139,8 @@ const SPA_HTML = `<!doctype html>
               : (c.reason === 'Missing' ? 'Global instructions: configured but unreadable' : 'Global instructions'));
         } else if (c.type === 'MountsVisible') {
           label = c.status === 'True'
-            ? 'Mounted files and env vars: visible to jobs'
-            : (c.reason === 'Invisible' ? 'Mounted files or env vars hidden from jobs' : 'Mounted files and env vars');
+            ? 'Mounted files and environment variables: visible to jobs'
+            : (c.reason === 'Invisible' ? 'Mounted files or environment variables not visible to jobs' : 'Mounted files and environment variables');
         } else {
           label = c.type;
         }
@@ -1180,7 +1175,7 @@ const SPA_HTML = `<!doctype html>
       root.innerHTML = '';
       var head = el('div', { class: 'flex items-center gap-2' });
       head.appendChild(el('h2', { class: 'font-display', text: agent.name }));
-      head.appendChild(el('span', { text: agent.role || '' }));
+      head.appendChild(el('span', { text: (agent.hosts || []).join(', ') }));
       root.appendChild(head);
       root.appendChild(el('p', { class: 'font-mono', text: agent.namespace }));
       var nav = el('nav', { 'aria-label': 'Tabs' });
@@ -1288,7 +1283,7 @@ function sseEvents(res) {
 }
 
 function agentList(ns) {
-  return { agents: [{ name: 'j1-agent', namespace: ns, role: 'orchestrator', engine: 'stub-engine' }] };
+  return { agents: [{ name: 'j1-agent', namespace: ns, hosts: ['sessions'], engine: 'stub-engine' }] };
 }
 
 const server = http.createServer((req, res) => {
@@ -1464,7 +1459,7 @@ const server = http.createServer((req, res) => {
       return json(res, 200, {
         name: r[2],
         namespace: r[1],
-        role: 'orchestrator',
+        hosts: ['sessions'],
         engine: 'stub-engine',
         workerStatus: {
           version: 'stub-1.0.0',

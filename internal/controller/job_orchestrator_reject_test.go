@@ -23,7 +23,7 @@ func TestInitializeJobRejectsOrchestratorAgent(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			WorkspaceDir: "/workspace",
 		},
 	}
@@ -60,13 +60,13 @@ func TestInitializeJobRejectsOrchestratorAgent(t *testing.T) {
 	}
 	found := false
 	for _, cond := range updated.Status.Conditions {
-		if cond.Reason == kubeadpv1alpha1.ReasonAgentIsOrchestrator {
+		if cond.Reason == kubeadpv1alpha1.ReasonAgentDoesNotHostJobs {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatalf("expected condition reason %q, got %+v", kubeadpv1alpha1.ReasonAgentIsOrchestrator, updated.Status.Conditions)
+		t.Fatalf("expected condition reason %q, got %+v", kubeadpv1alpha1.ReasonAgentDoesNotHostJobs, updated.Status.Conditions)
 	}
 
 	var pods corev1.PodList
