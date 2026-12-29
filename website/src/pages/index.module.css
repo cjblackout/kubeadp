@@ -206,7 +206,7 @@
 
 .step {
   display: grid;
-  grid-template-columns: 48px 1fr 1fr;
+  grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr);
   gap: 2rem;
   align-items: start;
 }
@@ -446,7 +446,7 @@
   }
 
   .step {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
   }
 

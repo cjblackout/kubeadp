@@ -8,7 +8,7 @@ kubeadp runs AI coding agents on Kubernetes without an external database. You us
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
   User["User (Console, CLI, kubectl)"] --> Server["kubeadp server"]
   User --> K8s["Kubernetes API"]
   K8s --> Controller["kubeadp controller"]
