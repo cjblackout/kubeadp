@@ -34,6 +34,11 @@ jobs:
         working-directory: website
       - run: pnpm build
         working-directory: website
+      - uses: actions/upload-artifact@v4
+        with:
+          name: website
+          path: website/build
+          retention-days: 7
       - name: Publish to gh-pages
         if: github.ref == 'refs/heads/main'
         working-directory: website/build
