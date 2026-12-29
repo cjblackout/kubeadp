@@ -14,6 +14,7 @@ Choose your cluster baseline, component sizing, and namespace layout before inst
 - Helm v3.12+ and `kubectl` configured for the cluster.
 - A default `StorageClass` supporting dynamic PVC provisioning if you enable Agent persistence for workspaces or sessions.
 - Outbound HTTPS access to `ghcr.io` (or a private mirror) for images, plus your model providers and Git hosts.
+- No separate database: kubeadp keeps its objects in the Kubernetes API, and each Agent keeps its job and session data on its own volume.
 - Optional: cert-manager or your own TLS Secret if you enable `server.tls.secretName`.
 
 ## Component sizing

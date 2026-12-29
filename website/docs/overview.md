@@ -3,7 +3,7 @@ title: Overview
 description: What kubeadp is, how its parts fit together, and which guide to read first.
 ---
 
-kubeadp runs AI coding agents on Kubernetes without an external database. You use it when you want a team to delegate coding tasks to OpenCode, Claude Code, or Antigravity, review the resulting Git changes, or work live in a browser terminal. Without kubeadp, each developer runs and authenticates agents separately on their own machine with no shared projects, limits, or review trail.
+kubeadp lets a team run AI coding agents on its own Kubernetes cluster. You give OpenCode, Claude Code, or Antigravity a task, review the resulting Git changes, or work with the agent live in a browser terminal. Without kubeadp, each developer runs and authenticates agents separately on their own machine with no shared projects, limits, or review trail.
 
 ## How it works
 
