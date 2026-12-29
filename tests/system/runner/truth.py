@@ -861,6 +861,10 @@ class Cluster:
                 if name:
                     self._run("kubectl", "delete", resource(kind), name, "-n", namespace,
                               "--ignore-not-found", "--wait=false", allow_fail=True)
+        # A deleted session exists until its agent has ended it: the next case
+        # may use the same name.
+        self._run("kubectl", "wait", "--for=delete", resource("agentsession"), "--all",
+                  "-n", namespace, "--timeout=90s", allow_fail=True)
         out = self._run("kubectl", "get", resource("job"), "-n", namespace,
                         "-l", "kubeadp.io/cronjob", "-o", "json", allow_fail=True)
         for job in (json.loads(out or "null") or {}).get("items", []):

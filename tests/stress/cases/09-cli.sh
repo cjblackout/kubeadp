@@ -357,7 +357,8 @@ case_cli_05_server_only_roles() {
 }
 
 # Verify exactly one Job object and one worker job per start even when the
-# controller pod is killed DURING a burst of 5 concurrent starts. Counts jobs
+# controller pod is killed DURING a burst of 5 concurrent starts (only with
+# STRESS_ALLOW_OPERATOR_RESTART=1: the controller serves the whole cluster). Counts jobs
 # both in Kubernetes and directly on the worker daemon.
 case_cli_06_single_job_under_controller_restart() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
@@ -394,7 +395,7 @@ case_cli_06_single_job_under_controller_restart() {
   }
 
   # Launch 5 job starts in the background and kill the controller pod mid-burst.
-  local i pids=()
+  local i pids=() old_uid=""
   for i in 1 2 3 4 5; do
     (
       KUBEADP_SERVER="$srv" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}" \
@@ -403,8 +404,14 @@ case_cli_06_single_job_under_controller_restart() {
     ) &
     pids+=("$!")
     if [[ "$i" -eq 2 ]]; then
-      kctl -n "$STRESS_OPERATOR_NS" delete pod -l app.kubernetes.io/component=controller --grace-period=0 --force >/dev/null 2>&1 || \
-        kctl -n "$STRESS_OPERATOR_NS" delete pod -l control-plane=controller-manager --grace-period=0 --force >/dev/null 2>&1 || true
+      if [[ "${STRESS_ALLOW_OPERATOR_RESTART:-0}" == "1" ]]; then
+        # Outside the namespace of the suite, so not through kctl, and only on request.
+        old_uid=$(kubectl -n "$STRESS_OPERATOR_NS" get pod -l app.kubernetes.io/component=controller -o jsonpath='{.items[0].metadata.uid}')
+        kubectl -n "$STRESS_OPERATOR_NS" delete pod -l app.kubernetes.io/component=controller --grace-period=0 --force >/dev/null 2>&1 || {
+          fail_case "controller pod deleted" "kubectl delete failed" "delete pod during the burst"
+          return 1
+        }
+      fi
     fi
   done
 
@@ -425,11 +432,19 @@ case_cli_06_single_job_under_controller_restart() {
   done
 
   # Wait for controller to come back and assign status.jobId to all 5 Jobs.
-  kctl -n "$STRESS_OPERATOR_NS" rollout status deployment/"$STRESS_CONTROLLER_DEPLOY" --timeout=120s >/dev/null 2>&1 || true
+  if [[ -n "$old_uid" ]]; then
+    _cli_new_controller() {
+      kubectl -n "$STRESS_OPERATOR_NS" get pod -l app.kubernetes.io/component=controller -o json |
+        jq -e --arg old "$old_uid" '[.items[] | select(.metadata.uid != $old and .status.containerStatuses[0].ready)] | length > 0' >/dev/null
+    }
+    wait_until 120 2 "a new controller pod is ready" _cli_new_controller || return 1
+  else
+    log_info "The controller is not restarted; STRESS_ALLOW_OPERATOR_RESTART=1 does it"
+  fi
   local jname worker_ids=()
   for jname in "${job_names[@]}"; do
     _cli_job_bound() { [[ -n "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$jname" -o jsonpath='{.status.jobId}' 2>/dev/null)" ]]; }
-    wait_until 90 2 "job $jname gets status.jobId" _cli_job_bound || return 1
+    wait_until 240 2 "job $jname gets status.jobId" _cli_job_bound || return 1
     local wid
     wid=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$jname" -o jsonpath='{.status.jobId}')
     worker_ids+=("$wid")

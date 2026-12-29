@@ -432,6 +432,9 @@ def _serve_loop(hostname, port):
                 self._json(404, {"error": "not found"})
 
     server = HTTPServer((hostname, port), H)
+    # The line of the real program; it is the start of the session log.
+    sys.stdout.write(f"server listening on http://{hostname}:{port}\n")
+    sys.stdout.flush()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

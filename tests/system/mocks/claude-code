@@ -261,6 +261,10 @@ def cmd_session(flags):
     tdir = _transcript_dir(workdir)
     tpath = os.path.join(tdir, session_id + ".jsonl")
     common.invocation_log("claude-code", sys.argv[1:], "session", None, 0, {"session_id": session_id})
+    if sys.stdout.isatty():
+        # The real program draws its start screen; it is the start of the session log.
+        sys.stdout.write("Claude Code (stand-in)\nready\n")
+        sys.stdout.flush()
     try:
         for line in sys.stdin:
             line = line.strip()

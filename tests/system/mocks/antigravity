@@ -258,6 +258,10 @@ def main():
         and not prompt
     ) or ("--conversation" in flags and "--print" not in flags and not prompt):
         sys.exit(cmd_session(flags, positional, argv_orig))
+    if sys.stdout.isatty() and not prompt:
+        # The real program draws its start screen; it is the start of the session log.
+        sys.stdout.write("Antigravity (stand-in)\nready\n")
+        sys.stdout.flush()
     mode = "resume" if ("--conversation" in flags or "--continue" in flags) else "job"
     if "--print" in flags and not prompt:
         first = common.read_first_stdin_line()
