@@ -473,6 +473,8 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     const sess1Header = await screen.findByRole('button', { name: /^Running session sess-1/ });
     await waitFor(() => expect(sess1Header).toHaveAttribute('aria-expanded', 'true'));
     expect(screen.getByTestId('session-terminal-sess-1')).toBeInTheDocument();
+    // A reload of the page keeps the session.
+    expect(window.location.search + window.location.hash).toBe('?session=sess-1#sessions');
   });
 
   it('does not show the sessions tab for non-orchestrator agents', async () => {

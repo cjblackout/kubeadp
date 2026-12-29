@@ -375,7 +375,9 @@ function AgentDetailPage() {
     if (wantsSession || wantsCreate) {
       setActiveTab('sessions');
       if (wantsCreate) setCreateSignal((n) => n + 1);
-      window.history.replaceState(null, '', location.pathname);
+      // A reload shows the same session again, but does not open the form again.
+      const session = wantsSession ? `?session=${encodeURIComponent(wantsSession)}` : '';
+      window.history.replaceState(null, '', `${location.pathname}${session}#sessions`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
