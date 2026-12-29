@@ -8,7 +8,7 @@ Scope: Unified CLI (`kubeadp-cli`) in the `kubeadp-agent` Rust crate, replacing 
 1. **C7 Cutover Timing**: Single cutover (remove `agent-run` and `cmd/kubeoc` in the same release and update all instruction ConfigMaps/prompts) vs. one-build overlap with both binaries. Default: single cutover.
 2. **Unshare Endpoint**: `POST /api/v1/namespaces/{namespace}/agents/{name}/share` exists in `internal/server/authz.go`. Should unshare use `DELETE /api/v1/namespaces/{namespace}/agents/{name}/share` or `POST .../unshare`?
 3. **Auth Introspection Routes**: `kubeadp-cli auth whoami` and `auth status` need server endpoints (e.g. `GET /api/v1/auth/whoami` and `POST /api/v1/auth/rules` wrapping `SelfSubjectRulesReview`). Confirm route names.
-4. **Operator Server API**: All `kubeadp-cli` commands now call the kubeadp server REST API directly (`/api/v1/namespaces/{ns}/jobs/...` and `/api/v1/namespaces/{ns}/agents/{name}/...`). See `docs/cli-reference.md` and `website/docs/cli.md` for the current CLI reference.
+4. **Operator Server API**: All `kubeadp-cli` commands now call the kubeadp server REST API directly (`/api/v1/namespaces/{ns}/jobs/...` and `/api/v1/namespaces/{ns}/agents/{name}/...`). See `docs/cli-reference.md` and `website/docs/user-guide/command-line.md` for the current CLI reference.
 
 ---
 

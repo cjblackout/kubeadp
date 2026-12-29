@@ -47,8 +47,8 @@ kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 kubectl create token <serviceaccount> -n <namespace>
 ```
 
-- OIDC login: [Security](website/docs/security.md)
-- Existing installation: [Upgrading](website/docs/operations/upgrading.md). Helm does not update CRDs.
+- OIDC login: [Sign-in](website/docs/operator-guide/sign-in.md)
+- Existing installation: [Upgrading](website/docs/operator-guide/upgrade.md). Helm does not update CRDs.
 
 ## Quick Start
 
@@ -115,11 +115,13 @@ sudo install kubeadp-cli-linux-amd64 /usr/local/bin/kubeadp-cli
 
 ## Documentation
 
-- [Getting started](website/docs/getting-started.md)
-- [Architecture](website/docs/architecture.md)
-- [Features](website/docs/features.md)
-- [Security](website/docs/security.md)
-- [Deployment](docs/deployment.md)
+Website: https://cjblackout.github.io/kubeadp/
+
+- [Quick start](website/docs/quick-start.md)
+- [User guide](website/docs/user-guide/dashboard.md): jobs, sessions, cron jobs, command line
+- [Operator guide](website/docs/operator-guide/plan.md): install, secure, configure, monitor, upgrade
+- [Reference](website/docs/reference/resources/agent.md): resources, Helm values, REST API, conditions
+- [How it works](website/docs/concepts/architecture.md)
 - [Contributing](CONTRIBUTING.md)
 - [Issues](https://github.com/cjblackout/kubeadp/issues) and [discussions](https://github.com/cjblackout/kubeadp/discussions)
 

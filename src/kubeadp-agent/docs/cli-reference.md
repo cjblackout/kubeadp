@@ -2,7 +2,7 @@
 
 `kubeadp-cli` talks exclusively to the kubeadp server REST API using object names and the caller's own rights.
 
-For configuration, contexts, authentication, and in-pod automatic discovery (`KUBEADP_SERVER`, `KUBEADP_SERVER_CA_FILE`, `KUBEADP_TOKEN_FILE`), see [`website/docs/cli.md`](../../../website/docs/cli.md).
+For configuration, contexts, authentication, and in-pod automatic discovery (`KUBEADP_SERVER`, `KUBEADP_SERVER_CA_FILE`, `KUBEADP_TOKEN_FILE`), see [`website/docs/user-guide/command-line.md`](../../../website/docs/user-guide/command-line.md).
 
 ## Global Options
 

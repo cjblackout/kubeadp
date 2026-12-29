@@ -955,7 +955,7 @@ spec:
                 type: string
               sandbox:
                 description: |-
-                  Sandbox toggles OS sandbox isolation for this job.
+                  Sandbox adds the sandbox of the engine inside the one of kubeadp, which is always on.
                   Maps to POST /api/v1/jobs sandbox.
                 type: boolean
               skills:

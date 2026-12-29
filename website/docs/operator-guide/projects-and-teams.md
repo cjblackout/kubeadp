@@ -1,0 +1,83 @@
+---
+title: Projects and teams
+description: "Group Agents into Teams and bundle repositories, contexts, credentials, and memory defaults into Projects."
+sidebar_position: 5
+---
+
+# Projects and teams
+
+Every `Agent` must belong to one `Team` (`spec.teamRef`) and attach to at least one `Project` (`spec.projects`). Create both before creating the Agent, otherwise the Agent cannot reconcile. Use a **Team** to group Agents that share ownership and messaging boundaries, and use a **Project** to share repositories, contexts, skills, credentials, sandbox grants, and memory defaults across every run of attached Agents.
+
+## Create a Team
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: platform
+  namespace: platform
+spec:
+  displayName: Platform
+  description: Agents maintaining shared infrastructure.
+  a2a:
+    enabled: true
+```
+
+Run `kubectl get team platform` and confirm `Ready` shows `True`. Setting `a2a.enabled: false` compiles into deny rules that block all messaging for members of that Team, overriding any `A2APolicy` allow rule.
+
+## Create a Project
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+  namespace: platform
+spec:
+  displayName: Web App
+  repos:
+    - name: web-app
+      baseBranch: main
+      git:
+        repository: https://github.com/example/web-app.git
+        ref: main
+        sync:
+          enabled: true
+          interval: 300s
+```
+
+Run `kubectl get project web-app` and confirm `Valid` is `True`. A Project without `repos` gets an empty repository named after the Project (`contexts/<project>`). When a Project defines multiple repositories, Jobs must set `spec.repository` or they fail with `RepositoryRequired`.
+
+## Common Project and Team settings
+
+The table below answers when to change the most common Project and Team settings.
+
+| Setting | Default | Situation to change it |
+| --- | --- | --- |
+| `Team.spec.a2a.enabled` | `true` | Isolate a Team completely from all messaging regardless of `A2APolicy`. |
+| `Project.spec.repos[].git.sync.enabled` | `false` | Keep repository checkouts updated automatically via the `repo-sync` sidecar. |
+| `Project.spec.repos[].git.sync.interval` | `300s` | Sync faster for busy repositories (minimum `30s`) or slower to reduce Git load. |
+| `Project.spec.repos[].baseBranch` | Remote default | Start Jobs from a branch other than the repository's default (for example `develop`). |
+| `Project.spec.contexts` | Empty | Provide shared files, URLs, or ConfigMaps to every run of attached Agents. |
+| `Project.spec.credentials` | Empty | Attach namespace Secrets to runs without mounting them into Agent pods. |
+| `Project.spec.externalSecrets` | Empty | Sync secrets from External Secrets Operator (`<project>-<name>`). |
+| `Project.spec.grants` | Unset | Grant default sandbox paths or env vars (`env`, `roPaths`, `rwPaths`) to Project runs. |
+| `Project.spec.hindsight` | Unset | Enable memory, customize the bank name (defaults to Project name), or tune `turnSync`. |
+
+For private Git repositories, see [Private repositories](./private-repositories.md).
+
+## Limits
+
+- `Project.spec.repos[].name` must be a valid DNS label (`<= 63` chars).
+- Project names `projects` and `sessions` are reserved.
+- A Job targeting a `spec.project` not attached to its Agent fails with `ProjectNotAttached`.
+- `Project.spec.externalSecrets` requires the External Secrets Operator in the cluster.
+- A finalizer blocks deleting a Team while any Agent still references it.
+
+## Related pages
+
+- [Manage Agents](./agents.md)
+- [Private repositories](./private-repositories.md)
+- [Messaging policies](./messaging-policies.md)
+- [Memory (Hindsight)](./memory.md)
+- [Workspace layout](../concepts/workspace-layout.md)

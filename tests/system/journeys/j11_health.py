@@ -34,7 +34,7 @@ BOUND = 5.0  # seconds, the per-call latency bound under load
 # The worker's own concurrency cap (maxConcurrentJobs) defaults to 3
 # (src/kubeadp-agent/src/core/config.rs). The case fires CONCURRENCY jobs, so
 # raise the cap to match -- otherwise the excess job waits/fails at the worker
-# (website/docs/features/concurrency-quota.md).
+# (website/docs/operator-guide/capacity-and-quota.md).
 MAX_PARALLEL = CONCURRENCY
 
 

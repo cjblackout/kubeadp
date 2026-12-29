@@ -104,7 +104,7 @@ COPY .bashrc /home/agent/.bashrc
 
 ## Next Steps
 
-- [Getting Started](../website/docs/getting-started.md) - Installation and basic usage
-- [Features](../website/docs/features.md) - Context system, concurrency, and more
-- [Security](../website/docs/security.md) - RBAC, credential management, and best practices
+- [Getting Started](../website/docs/quick-start.md) - Installation and basic usage
+- [Agents](../website/docs/operator-guide/agents.md) - Configuration of Agents
+- [Security](../website/docs/concepts/security-model.md) - RBAC, credential management, and best practices
 - [Agent Developer Guide](../agents/README.md) - Detailed agent development

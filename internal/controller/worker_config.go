@@ -652,7 +652,7 @@ var compactionFieldLabels = map[string]string{
 // compactionUnsupportedFields reports which compaction fields the given engine
 // does not support, among the fields actually set in the merged compaction
 // config. The matrix must agree with the "Engine Support" table in
-// website/docs/features/compaction.md (the single source of truth, checked by
+// website/docs/operator-guide/compaction.md (the single source of truth, checked by
 // TestCompactionSupportTableMatchesDocs): OpenCode applies auto (its
 // compaction.auto), keepTokens (compaction.keep.tokens) and model
 // (agents.compaction.model); Claude Code applies auto (automatic compaction off

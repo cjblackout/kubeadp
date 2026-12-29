@@ -1,0 +1,74 @@
+---
+title: Private repositories
+description: "Authenticate private Git repositories per host using Kubernetes Secrets and HTTPS personal access tokens."
+---
+
+# Private repositories
+
+Private Git repositories require an HTTPS token stored in a Kubernetes Secret in the same namespace as the `Project` or `Job`. kubeadp passes one credential per Git host to both the `repo-sync` sidecar and the worker so fetches succeed without storing tokens in Git config files or exposing them inside the run sandbox. If you omit `secretRef` on a private repository, cloning fails with an authentication error.
+
+## Create a Git credential Secret
+
+Use a scoped Personal Access Token (PAT) with read access (or push access only if Jobs push branches). Never place tokens inline in manifests.
+
+```bash
+kubectl create secret generic github-git-credentials \
+  -n platform \
+  --from-literal=username=x-access-token \
+  --from-literal=password=ghp_YourGitHubPAT
+```
+
+The command prints `secret/github-git-credentials created`.
+
+The table below answers which `username` key each Git provider expects with HTTPS token authentication.
+
+| Git provider | `username` value | Token type in `password` |
+| --- | --- | --- |
+| GitHub | `x-access-token` | Personal Access Token (fine-grained or classic) |
+| GitLab | `oauth2` | Personal or Project Access Token |
+| Bitbucket | `x-token-auth` | App password or access token |
+| Azure DevOps | `pat` | Personal Access Token |
+
+The `username` key is optional when your Git server ignores it.
+
+## Attach the Secret to a Project repository
+
+Reference the Secret with `git.secretRef` inside `Project.spec.repos`:
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+  namespace: platform
+spec:
+  displayName: Web App
+  repos:
+    - name: web-app
+      git:
+        repository: https://github.com/org/private-repo.git
+        ref: main
+        secretRef:
+          name: github-git-credentials
+        sync:
+          enabled: true
+          interval: 300s
+```
+
+When the Agent starts, the `repo-sync` init container clones the repository before the worker becomes ready. If the Secret is missing or lacks `password`, the init container fails and the Agent reports `WorkerReachable=False`.
+
+## How per-host credentials work
+
+The operator groups Git credentials by host and injects one token environment variable per repository into `repo-sync` and the worker (`KUBEADP_GIT_CREDENTIALS` and `KUBEADP_GIT_TOKEN_<n>`). The worker ignores local `.gitconfig` files by design and never adds Git tokens to the run sandbox environment allow-list.
+
+## Limits
+
+- Git contexts require `https://` URLs; SSH clone URLs are not supported by `git.secretRef`.
+- Each referenced Secret must exist in the same namespace as the `Project` (or `Job` for ad-hoc Git contexts).
+- Rotating a token updates the Secret; restart or roll the Agent pod if `repo-sync` has not reloaded the new Secret yet.
+
+## Related pages
+
+- [Projects and teams](./projects-and-teams.md)
+- [Network](./network.md)
+- [Sandbox and pod security](./sandbox-and-pod-security.md)

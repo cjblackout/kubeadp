@@ -1,0 +1,83 @@
+---
+title: Sandbox and pod security
+description: "Configure pod security contexts, gVisor/seccomp, and understand what the per-run sandbox isolates and allows."
+sidebar_position: 11
+---
+
+# Sandbox and pod security
+
+kubeadp isolates workloads at two layers: Kubernetes pod security for the Agent pod itself, and a sandbox per run that restricts what a Job or AgentSession sees inside the pod. Every Job runs in this sandbox; it cannot be turned off, and no Job starts when it is unavailable. Sessions run in it by default. A session with `sandbox: false` works as the user of the Agent and can read the files of other runs, so turn it off only on an Agent that hosts nothing else.
+
+## What the sandbox protects and what it does not
+
+Sandboxed runs get a private `/tmp` and `HOME` and see only read-only system roots (`/usr`, `/lib`, `/bin`, `/sbin`, `/etc`, `/opt/tools`), context mounts, `/skills`, `/plugins`, `/tools`, their own worktree, the home of the Agent (read-only, except for shared caches), and their own per-run credential or access directory (`0700`/`0600`).
+
+Inside a sandboxed run:
+
+- Programs cannot mount filesystems, create namespaces, trace other processes, or use `bpf`, `io_uring`, kernel keys, or kernel modules.
+- Processes run without Linux capabilities, capped at `4096` processes/threads per user and `65536` open files per process.
+- Tools that require their own sandbox or tracing (`strace`, debuggers, `unshare`, `bwrap`, rootless containers) do not work inside a run.
+- Git host tokens are never added to the sandbox environment allow-list.
+
+The sandbox does not restrict the network: a run reaches whatever the Agent pod reaches. Limit it with a NetworkPolicy (see [Network](./network.md)). The sandbox is also **not** a VM boundary; use `runtimeClassName: gvisor` or separate Agent pods per team when you need stronger kernel isolation.
+
+The setting named `sandbox` means different things for the two:
+
+| Workload | Sandbox of kubeadp | What the field `sandbox` changes | Default of the field |
+| --- | --- | --- | --- |
+| Job | Always on | `Job.spec.sandbox` or `KubeadpConfig.spec.jobDefaults.sandbox` adds the sandbox of the engine itself (Antigravity) inside the one of kubeadp | `false` |
+| AgentSession | On unless turned off | `AgentSession.spec.sandbox` or `Agent.spec.sessions.supervisor.defaultSandbox` turns the sandbox of kubeadp on or off | `true` |
+
+## Configure pod security and gVisor
+
+Controller, server, and tracker-bridge pods run hardened by default (`runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: [ALL]`, `seccompProfile.type: RuntimeDefault`).
+
+On gVisor (`runsc` with OCI seccomp enabled), `RuntimeDefault` blocks the user namespaces the sandbox needs, causing `SandboxReady=False`. Set `seccompProfile.type: Unconfined` and repeat `allowPrivilegeEscalation: false` and `capabilities.drop: ["ALL"]`, because `securityContext` replaces the default as a whole:
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: gvisor-agent
+spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  podSpec:
+    runtimeClassName: gvisor
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: Unconfined
+```
+
+After applying, verify `SandboxReady=True` on the Agent. Extra mounts outside visible roots (especially under `/tmp`) and non-allow-listed environment variables are reported on `MountsVisible=False`.
+
+## Common `podSpec` settings
+
+The table below answers when to change the most used `podSpec` fields.
+
+| Setting | Default | Situation to change it |
+| --- | --- | --- |
+| `podSpec.resources` | Unset | Prevent noisy-neighbor OOM kills or CPU throttling during builds. |
+| `podSpec.runtimeClassName` | Unset | Add stronger isolation (`gvisor`) or support Docker in Docker (`sysbox`). |
+| `podSpec.securityContext` | Unset | Adjust container `runAsUser`, capabilities, or gVisor `seccompProfile`. |
+| `podSpec.podSecurityContext` | Unset | Set pod-level `fsGroup`, `runAsNonRoot`, or `seccompProfile`. |
+| `podSpec.scheduling` | Unset | Place Agents on dedicated nodes using `nodeSelector`, `tolerations`, or `affinity`. |
+| `podSpec.extraVolumes` / `extraVolumeMounts` | Empty | Mount extra tools or caches (check `MountsVisible`). |
+| `podSpec.extraEnv` | Empty | Pass non-secret configuration variables into the Agent container. |
+| `podSpec.systemContainers` | Unset | Tune `extraEnv` or `extraVolumeMounts` on `contextInit`, `repoSync`, or `pluginInit`. |
+
+## Limits
+
+- `podSpec` scalar blocks (`resources`, `runtimeClassName`, `securityContext`, `podSecurityContext`, `lifecycle`, `affinity`) take the first non-nil block (`Agent > Template > KubeadpConfig`).
+
+## Related pages
+
+- [Templates and defaults](./templates-and-defaults.md)
+- [Run access](./run-access.md)
+- [Docker in Docker](../recipes/docker-in-docker.md)
+- [Conditions and reasons](../reference/conditions-and-reasons.md)

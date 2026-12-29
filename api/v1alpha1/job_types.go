@@ -426,7 +426,7 @@ type JobSpec struct {
 	// +optional
 	Effort string `json:"effort,omitempty"`
 
-	// Sandbox toggles OS sandbox isolation for this job.
+	// Sandbox adds the sandbox of the engine inside the one of kubeadp, which is always on.
 	// Maps to POST /api/v1/jobs sandbox.
 	// +optional
 	Sandbox *bool `json:"sandbox,omitempty"`

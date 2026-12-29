@@ -16,4 +16,4 @@ What the operator provides:
 - Agents run the `kubeadp-agent` daemon (`kubeadp-agent run`); `spec.hosts` selects the workloads it hosts (`jobs`, `sessions` or both), with `AgentSession` for interactive sessions; a Project's Git contexts are synced by a `repo-sync` sidecar.
 - `Project` resources group shared configuration for the Agents of a namespace; Agent workspaces keep repository checkouts under a `projects/` subdirectory, every Agent names at least one Project (`spec.projects`, no default), and Jobs pick their repository from their Project (`spec.repository`, else the Project's only repository, else an empty repository named after the Project).
 - The REST API is authorized per capability (default-deny, Kubernetes RBAC) and the dashboard signs users in with a Kubernetes token or an external OIDC provider.
-- Upgrade notes: [Upgrading](../website/docs/operations/upgrading.md).
+- Upgrade notes: [Upgrading](../website/docs/operator-guide/upgrade.md).

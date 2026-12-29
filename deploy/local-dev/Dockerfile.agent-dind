@@ -2,7 +2,7 @@
 # DinD (Docker in Docker) custom agent image for local testing
 #
 # Extends kubeadp-agent with Docker daemon and a lazy-init wrapper.
-# See website/docs/use-cases/docker-in-docker.md for details.
+# See website/docs/recipes/docker-in-docker.md for details.
 #
 FROM ghcr.io/cjblackout/kubeadp-agent:dev
 

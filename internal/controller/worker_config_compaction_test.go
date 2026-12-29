@@ -202,9 +202,9 @@ func TestCompactionUnsupportedFields(t *testing.T) {
 
 // TestCompactionSupportTableMatchesDocs keeps the compaction support matrix in
 // compactionUnsupportedFields in lockstep with the "Engine Support" table in
-// website/docs/features/compaction.md (the single source of truth).
+// website/docs/operator-guide/compaction.md (the single source of truth).
 func TestCompactionSupportTableMatchesDocs(t *testing.T) {
-	data, err := os.ReadFile("../../website/docs/features/compaction.md")
+	data, err := os.ReadFile("../../website/docs/operator-guide/compaction.md")
 	if err != nil {
 		t.Fatalf("read the compaction docs: %v", err)
 	}

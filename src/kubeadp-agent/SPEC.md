@@ -1599,7 +1599,7 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   fails, the attempt is `failed` with the reason `not started: ...`. A restart
   of the worker in this time is continued like one during a run.
   Engine support (single source of truth: the "Engine Support" table in
-  `website/docs/features/compaction.md`): OpenCode applies `auto`
+  `website/docs/operator-guide/compaction.md`): OpenCode applies `auto`
   (`compaction.auto`), `keep_tokens` (`compaction.keep.tokens`) and `model`
   (`agents.compaction.model`), rendered into the opencode config on every
   prepare; Claude Code applies `auto` (`DISABLE_AUTO_COMPACT=1` when off, the

@@ -17,6 +17,10 @@ metadata:
   name: dev-agent
 spec:
   profile: "Interactive development agent"
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   workspaceDir: /workspace
   port: 4096
   persistence:
@@ -32,6 +36,8 @@ metadata:
 spec:
   agentRef:
     name: dev-agent
+  project: web-app
+  model: opencode/big-pickle
   description: |
     Update all dependencies to latest versions.
     Run tests and create a pull request.`;
@@ -89,12 +95,12 @@ function HeroSection(): ReactNode {
         <p className={styles.heroTagline}>{siteConfig.tagline}</p>
         <p className={styles.heroDescription}>
           Deploy, manage, and scale AI coding agents on Kubernetes.
-          Built on <a href="https://opencode.ai" className={styles.heroLink}>OpenCode</a>, designed for teams and enterprise.
+          Runs OpenCode, Claude Code and Antigravity behind one console, command line and API.
         </p>
         <div className={styles.heroActions}>
           <Link
             className="button button--secondary button--lg"
-            to="/docs/getting-started">
+            to="/docs/quick-start">
             Get Started
           </Link>
           <Link
@@ -220,7 +226,7 @@ function HowItWorksSection(): ReactNode {
         <div className={styles.sectionHeader}>
           <Heading as="h2">How It Works</Heading>
           <p className={styles.sectionSubtitle}>
-            Two simple resources. One powerful workflow.
+            An Agent runs the engine, a Job gives it one task.
           </p>
         </div>
         <div className={styles.stepsContainer}>
@@ -351,13 +357,13 @@ const faqItems: FaqItem[] = [
   {
     question: 'Do I need my own Kubernetes cluster?',
     answer:
-      'Yes. kubeadp runs on any standard Kubernetes cluster (v1.26+). You can use managed services like EKS, GKE, AKS, or a local cluster with Kind or minikube for development.',
+      'Yes. kubeadp runs on any standard Kubernetes cluster (v1.28+). You can use managed services like EKS, GKE, AKS, or a local cluster with Kind or minikube for development.',
   },
   {
     question: 'What AI models and providers are supported?',
     answer: (
       <>
-        kubeadp uses <a href="https://opencode.ai">OpenCode</a> as its AI engine, so it supports every provider and model that OpenCode supports — including Anthropic, OpenAI, Google Gemini, Amazon Bedrock, Azure, Google Vertex, xAI, Mistral, Groq, OpenRouter, GitHub Copilot, and more. You can also use any OpenAI-compatible endpoint. See the <a href="https://opencode.ai/docs/providers">full list of 75+ supported providers</a>.
+        An Agent runs one of three engines: OpenCode, Claude Code or Antigravity. With <a href="https://opencode.ai">OpenCode</a> it supports every provider and model that OpenCode supports — including Anthropic, OpenAI, Google Gemini, Amazon Bedrock, Azure, Google Vertex, xAI, Mistral, Groq, OpenRouter, GitHub Copilot, and more. You can also use any OpenAI-compatible endpoint. See the <a href="https://opencode.ai/docs/providers">full list of 75+ supported providers</a>.
       </>
     ),
   },
@@ -431,7 +437,7 @@ function CtaSection(): ReactNode {
           <div className={styles.ctaActions}>
             <Link
               className="button button--primary button--lg"
-              to="/docs/getting-started">
+              to="/docs/quick-start">
               Get Started
             </Link>
             <Link

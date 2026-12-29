@@ -6,7 +6,7 @@ We welcome contributions! This document provides guidelines for contributing to 
 
 Before contributing, please:
 
-1. Review the [Architecture Documentation](website/docs/architecture.md)
+1. Review the [Architecture Documentation](website/docs/concepts/architecture.md)
 2. Set up your [Local Development Environment](#local-development-environment)
 3. Read through [AGENTS.md](AGENTS.md) for detailed development guidelines
 
@@ -121,7 +121,7 @@ When modifying CRD definitions:
 1. Update the type in `api/v1alpha1/` (the matching `*_types.go` file)
 2. Run `make update` to regenerate CRDs and deepcopy
 3. Run `make verify` to ensure everything is correct
-4. Update documentation in `website/docs/architecture.md`
+4. Update documentation in `website/docs/concepts/architecture.md`
 5. Update integration tests in `internal/controller/*_test.go`
 6. Update E2E tests in `e2e/`
 
@@ -261,7 +261,7 @@ kubectl get agent -n test
 kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 ```
 
-Open http://localhost:2746. See `website/docs/getting-started.md` for UI features overview.
+Open http://localhost:2746. See `website/docs/quick-start.md` for UI features overview.
 
 ### Test Resources
 

@@ -92,15 +92,15 @@ Key behaviors:
 - Job contexts: with a `mountPath` (relative to the job's worktree, below it) the content becomes a file or directory of the worktree, written as the first commit of the job branch (so it is not part of the job diff); without one it is added to the job's instructions. A URL context without a mountPath is written to `.kubeadp/contexts/<name>` and a note is added to the instructions. A Git context needs an https URL and a mountPath. A Job uses only credentials of its Agent; the worker must advertise the `job.contexts` feature. Contexts cannot be combined with `fromWorktree` of another worktree.
 - Project contexts: every run of an attached Agent gets the Project's contexts; a same-named context of the run (Job or Agent Session) wins. A Project's Git contexts are its repositories (synced into the Agent workspace by repo-sync); the Git and URL contexts of a run are fetched by the worker.
 
-> See `website/docs/features.md` for detailed context examples and field reference.
+> See `website/docs/user-guide/contexts-and-instructions.md` for examples.
 
 ### Agent Configuration (Summary)
 
 Key Agent spec fields: `templateRef`, `teamRef` (required), `profile`, `engine` (opencode|antigravity|claude-code; single source of truth), `hosts` (set of `jobs` and/or `sessions`, mutable; empty defaults to both), `projects` (project references; required, MinItems 1, no default — the Projects must exist before the Agent), `kubeadpImage` (runs the daemon), `workspaceDir` (required), `port` (default: 4096), `extraPorts` (additional Service/Deployment ports for DinD, VS Code, etc.), `persistence`, `suspend`, `standby` (automatic suspend/resume lifecycle), `plugins` (OpenCode plugins installed via npm; controller creates a plugin-init container that runs `npm install` into a shared `/plugins` volume, loads via `file:///plugins/node_modules/<package>` path into OpenCode config's `plugin` array — agent container does not need npm), `config` (inline YAML/JSON object → `/tools/opencode.json`), `credentials`, `caBundle`, `proxy`, `imagePullSecrets`, `podSpec`, `maxConcurrentJobs`, `quota` (start-rate pair and/or provider enforcement), `worker` (daemon config: `gcMaxAgeDays`, `stallMinutes`/`stallPolicy`, `defaultEffort`, `maxRuntime`, `proxy`, `hindsight`, `a2a`), `sessions` (session hosting config; deprecated alias `orchestrator` read only when `sessions` is unset).
 
-> See `website/docs/features.md` for detailed YAML examples of Agent configuration, proxy, credentials, concurrency, quota, persistence, and Git auto-sync.
+> See `website/docs/operator-guide/` for YAML examples; every field is in `website/docs/reference/resources/agent.md` (generated).
 
-**Docker in Docker (DinD)**: Custom images built `FROM` the `kubeadp-agent` image can add Docker CLI/daemon. Full DinD (build + run containers) is supported via `podSpec.runtimeClassName` (Sysbox recommended) or `podSpec.securityContext` (privileged/rootless). No code changes needed — existing `AgentPodSpec` fields are sufficient. See `website/docs/use-cases/docker-in-docker.md`.
+**Docker in Docker (DinD)**: Custom images built `FROM` the `kubeadp-agent` image can add Docker CLI/daemon. Full DinD (build + run containers) is supported via `podSpec.runtimeClassName` (Sysbox recommended) or `podSpec.securityContext` (privileged/rootless). No code changes needed — existing `AgentPodSpec` fields are sufficient. See `website/docs/recipes/docker-in-docker.md`.
 
 **Git sync (repo-sync)**: A Project's Git contexts are cloned and kept current by a `kubeadp-agent repo-sync` sidecar (an init container clones once before the worker starts); there is no `git-sync` container. The `sync` field keeps `enabled`, `interval` (minimum 30 s, default 300 s) and `policy` (`HotReload`, and `Rollout` accepted for compatibility with the same behaviour). Configuration is rendered into the ConfigMap `<agent>-repo-sync` (`/etc/kubeadp-agent/repo-sync.toml`); the token comes from the Git secret via `KUBEADP_REPO_SYNC_TOKEN`. Code: `internal/controller/repo_sync.go`.
 
@@ -108,13 +108,13 @@ Key Agent spec fields: `templateRef`, `teamRef` (required), `profile`, `engine` 
 
 A type of Agent; an Agent is an instance of it (`spec.templateRef.name`). Scope: `spec.teamRef` or `spec.projectRef`, neither = every Agent of the namespace. `internal/controller/template_rules.go` checks engine, role and scope (`TemplateValid`; a refused Agent keeps its running pod) and reports `status.inherited`; `template_merge.go` merges: Agent > template > `KubeadpConfig.spec.agentDefaults` > built-in. Named lists are combined (`inheritNamed`, `templateRef.omit` leaves entries out), the Agent's `config`/`configRef` replaces the template's, blocks are merged field by field. Jobs never use a template.
 
-> See `website/docs/features/agent-templates.md` for the rules and examples.
+> See `website/docs/operator-guide/templates-and-defaults.md` for the rules and examples.
 
 ### Agent Lifecycle
 
 Agent always creates a Deployment + Service running `kubeadp-agent run` (what it hosts comes from `spec.hosts` via the `KUBEADP_HOSTS` env var). Supports persistence (sessions/workspace PVCs), manual suspend/resume (`suspend`), and standby mode (`standby` auto-suspends after idle, auto-resumes when new job arrives). Standby is connection-aware: active web terminal or CLI attach sessions prevent auto-suspend via annotation heartbeat (`kubeadp.io/last-connection-active`).
 
-> See `website/docs/features.md` for Agent setup, persistence, suspend/resume, and comparison table.
+> See `website/docs/operator-guide/agents.md` for suspend, standby and updates.
 
 ### Session Share Link
 
@@ -122,7 +122,7 @@ Agent always creates a Deployment + Service running `kubeadp-agent run` (what it
 
 ### REST API authorization and login
 
-Every REST route has exactly one rule in `internal/server/authz.go` (`RouteAuthzTable`: method + chi pattern → `kubeadp.io` resource, verb, subresource, for example `jobs/kill` or `agents/worker/models`); a route without a rule is refused (default-deny). The server checks the caller with a SubjectAccessReview and acts as the caller (impersonation); Job actions append `actionRequests` with the server's own client after the per-capability check. Callers authenticate with a Kubernetes bearer token (TokenReview) or, when `server.auth.oidc` is enabled, with an ID token of an external OIDC provider that the server verifies itself (`internal/server/oidc`; mandatory `oidc:` name prefixes, HttpOnly session cookie, CSRF header on writes). The UI shows a full-screen login until the server accepts the caller. See `website/docs/security.md`.
+Every REST route has exactly one rule in `internal/server/authz.go` (`RouteAuthzTable`: method + chi pattern → `kubeadp.io` resource, verb, subresource, for example `jobs/kill` or `agents/worker/models`); a route without a rule is refused (default-deny). The server checks the caller with a SubjectAccessReview and acts as the caller (impersonation); Job actions append `actionRequests` with the server's own client after the per-capability check. Callers authenticate with a Kubernetes bearer token (TokenReview) or, when `server.auth.oidc` is enabled, with an ID token of an external OIDC provider that the server verifies itself (`internal/server/oidc`; mandatory `oidc:` name prefixes, HttpOnly session cookie, CSRF header on writes). The UI shows a full-screen login until the server accepts the caller. See `website/docs/concepts/security-model.md`.
 
 ### Job Timeout
 
@@ -334,14 +334,15 @@ docs/                     # Documentation
 
 **9. Documentation**
 - [ ] `SPEC.md` (product) and `src/kubeadp-agent/SPEC.md` (agent program) — describe the new behaviour
-- [ ] `website/docs/architecture.md` — Architecture, resource relationships
-- [ ] `website/docs/features.md` — Feature details, YAML examples
+- [ ] `website/docs/concepts/architecture.md` — Architecture, resource relationships
+- [ ] `website/docs/user-guide/` and `website/docs/operator-guide/` — Task pages with YAML examples
+- [ ] `python3 hack/gen-docs.py` — Regenerate the reference (CRDs, Helm values, REST routes, `kubeadp-cli`)
 - [ ] `README.md` — User-facing feature summary
 - [ ] `AGENTS.md` — Update AI assistant guidelines
 - [ ] `deploy/local-dev/` — Example YAML for local testing
 
 **10. Website**
-- [ ] `website/docs/` — Sync with `docs/` (architecture.md, features.md, etc.)
+- [ ] `python3 tests/docs/check-links.py`, `check-examples.py` and `check-facts.py` pass; a new page is in `website/sidebars.ts`
 
 **11. Production suites**
 - [ ] `tests/stress/` — New cases for the feature (valid, invalid, every engine)
@@ -355,7 +356,7 @@ docs/                     # Documentation
 
 1. Update `api/v1alpha1/types.go` with kubebuilder markers
 2. Run `make update` then `make verify`
-3. **Update documentation** in `website/docs/architecture.md`
+3. **Update documentation** in `website/docs/concepts/architecture.md`
 4. **Update integration tests** in `internal/controller/*_test.go`
 5. **Update E2E tests** in `e2e/`
 
@@ -409,13 +410,14 @@ Rules:
 | File | When to Update |
 |------|----------------|
 | `README.md` | User-facing changes, new features |
-| `website/docs/getting-started.md` | Helm installation, first-use examples |
+| `website/docs/quick-start.md` | Helm installation, first-use examples |
 | `CONTRIBUTING.md` | Local development setup, contributor workflow |
-| `website/docs/features.md` | Context, concurrency, quota, pod config, server mode |
-| `website/docs/features/projects.md` | Project CR, projects/ workspace layout, job project resolution |
+| `website/docs/user-guide/`, `website/docs/operator-guide/` | Behaviour or settings users and operators work with |
+| `website/docs/reference/` | Generated by `hack/gen-docs.py`; conditions, labels and metrics by hand |
+| `website/docs/operator-guide/projects-and-teams.md` | Project CR, projects/ workspace layout, job project resolution |
 | `docs/agent-images.md` | Agent image changes |
-| `website/docs/security.md` | RBAC, credentials |
-| `website/docs/architecture.md` | System design, API reference |
+| `website/docs/concepts/security-model.md` | RBAC, credentials |
+| `website/docs/concepts/architecture.md` | System design, API reference |
 | `docs/troubleshooting.md` | Common issues |
 | `charts/kubeadp/README.md` | Helm values |
 | `AGENTS.md` | API changes (also update inline godoc) |

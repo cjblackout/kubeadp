@@ -1,13 +1,14 @@
 name: docs
 
-# Checks the YAML examples against the CRD schemas and builds the website. A push to main publishes it to the gh-pages branch, which
+# Checks the YAML examples against the CRD schemas, verifies that the generated reference pages are up to date and that all links,
+# anchors and sidebar entries resolve, and then builds the website. A push to main publishes it to the gh-pages branch, which
 # GitHub Pages serves; a pull request only builds it.
 on:
   push:
     branches: [main]
-    paths: ['website/**', 'docs/**', '**/README.md', 'charts/kubeadp/crds/**', 'tests/docs/**', '.github/workflows/docs.yml']
+    paths: ['website/**', 'docs/**', '**/README.md', 'api/**', 'charts/**', 'internal/server/authz.go', 'src/kubeadp-agent/src/cli/**', 'src/kubeadp-agent/src/core/args.rs', 'hack/gen-docs.py', 'tests/docs/**', '.github/workflows/docs.yml']
   pull_request:
-    paths: ['website/**', 'docs/**', '**/README.md', 'charts/kubeadp/crds/**', 'tests/docs/**', '.github/workflows/docs.yml']
+    paths: ['website/**', 'docs/**', '**/README.md', 'api/**', 'charts/**', 'internal/server/authz.go', 'src/kubeadp-agent/src/cli/**', 'src/kubeadp-agent/src/core/args.rs', 'hack/gen-docs.py', 'tests/docs/**', '.github/workflows/docs.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -20,6 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/docs/check-examples.py
+      - run: python3 hack/gen-docs.py --check
+      - run: python3 tests/docs/check-links.py
+      - run: python3 tests/docs/check-facts.py
       - uses: pnpm/action-setup@v4
         with:
           version: 10
