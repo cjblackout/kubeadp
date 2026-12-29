@@ -57,7 +57,7 @@ Agent configuration The operator creates a ServiceAccount for every Agent, sessi
 | Value | Default | Description |
 |---|---|---|
 | `agent.image.repository` | `ghcr.io/cjblackout/kubeadp-agent` | — |
-| `agent.image.digest` | `sha256:c90d228e44287c5bd9cc4775acb7b95d036597eefaeef5cfd8700be7cc6d3fcb` | — |
+| `agent.image.digest` | `sha256:9a22235061a5014381763dcf1be3e4eb0885c6bf5035f9405683bb1aff87cb18` | — |
 | `agent.image.tag` | `""` | — |
 | `agent.image.pullPolicy` | `IfNotPresent` | — |
 ## namespaceOverride
