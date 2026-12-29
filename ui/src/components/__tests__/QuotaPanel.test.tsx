@@ -78,7 +78,7 @@ describe('AgentQuotaPanel', () => {
       enforcement: 'Off' as const,
       snapshots: [],
       decision: { mode: 'Off' as const, allowed: true, would_deny: false, reasons: [], can_use_percent: 100, stale: false, refreshed: true },
-      status: { canUsePercent: 100 },
+      status: { canUsePercent: 100, auditWouldDenyCount: 0, denyCount: 0, holdCount: 0, fetchedAt: '2026-12-11T17:05:00Z' },
     };
     vi.spyOn(api, 'getAgentQuota').mockRejectedValue(gone);
     const refreshSpy = vi.spyOn(api, 'refreshAgentQuota').mockRejectedValueOnce(gone).mockResolvedValue(quota);

@@ -40,7 +40,7 @@ function detectMode(env: K8sEnvVar): EnvSourceMode {
 const SOURCE_OPTIONS = [
   { value: 'value', label: 'Value' },
   { value: 'secret', label: 'Secret Key' },
-  { value: 'configMap', label: 'Config Map Key' },
+  { value: 'configMap', label: 'ConfigMap Key' },
   { value: 'field', label: 'Field Reference' },
   { value: 'other', label: 'Other Source' },
 ];
@@ -62,7 +62,7 @@ export default function EnvVarsSection({
   schemaKind,
   schemaPath = ['podSpec', 'extraEnv', '[]', 'valueFrom'],
   label = 'Environment Variables',
-  description = 'Inject values, Secret keys, Config Map keys, or pod fields into containers.',
+  description = 'Inject values, Secret keys, ConfigMap keys, or pod fields into containers.',
   disabled = false,
 }: EnvVarsSectionProps) {
   const items = value || [];
@@ -246,7 +246,7 @@ export default function EnvVarsSection({
                 {mode === 'configMap' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className={podLabelClass}>Config Map</label>
+                      <label className={podLabelClass}>ConfigMap</label>
                       <ReferencePicker
                         kind="configmap"
                         namespace={namespace}
@@ -285,7 +285,7 @@ export default function EnvVarsSection({
                     <div className="sm:col-span-2">
                       <Checkbox
                         label="Optional"
-                        hint="Allow the container to start if this Config Map or key is missing."
+                        hint="Allow the container to start if this ConfigMap or key is missing."
                         checked={Boolean(env.valueFrom?.configMapKeyRef?.optional)}
                         disabled={disabled}
                         onChange={(checked) =>

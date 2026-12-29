@@ -196,7 +196,7 @@ export const SYSTEM_CONTAINER_KEYS: ReadonlyArray<{
   {
     key: 'contextInit',
     label: 'Context Init',
-    description: 'Copies Config Map context files into the workspace.',
+    description: 'Copies ConfigMap context files into the workspace.',
   },
   {
     key: 'repoSync',
@@ -225,7 +225,7 @@ export type CommonVolumeType = (typeof COMMON_VOLUME_TYPES)[number];
 
 export const VOLUME_TYPE_LABELS: Record<CommonVolumeType, string> = {
   secret: 'Secret',
-  configMap: 'Config Map',
+  configMap: 'ConfigMap',
   emptyDir: 'Empty Directory',
   persistentVolumeClaim: 'Persistent Volume Claim',
   hostPath: 'Host Path',

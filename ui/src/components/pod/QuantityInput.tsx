@@ -15,7 +15,7 @@ export interface QuantityInputProps {
 }
 
 const CPU_UNITS = [
-  { value: 'm', label: 'm (millicores)' },
+  { value: 'm', label: 'm' },
   { value: '', label: 'Cores' },
 ];
 

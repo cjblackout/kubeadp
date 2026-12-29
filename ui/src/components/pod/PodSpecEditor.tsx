@@ -27,7 +27,7 @@ export interface PodSpecEditorProps {
   value: AgentPodSpec | undefined;
   /** Called with updated podSpec, or undefined when all fields are cleared. */
   onChange: (next: AgentPodSpec | undefined) => void;
-  /** Namespace used for cluster reference pickers (Secrets, Config Maps, PVCs). */
+  /** Namespace used for cluster reference pickers (Secrets, ConfigMaps, PVCs). */
   namespace?: string;
   /** CRD kind used for Structured Field schema validation. */
   schemaKind: 'Agent' | 'AgentTemplate';

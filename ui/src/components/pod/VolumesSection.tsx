@@ -286,7 +286,7 @@ export default function VolumesSection({
           <div>
             <span className={podLabelClass}>Volumes</span>
             <p className={podHelpClass}>
-              Add Secrets, Config Maps, Empty Directories, Persistent Volume Claims, Host Paths, NFS, CSI, Projected, or other Kubernetes volume types.
+              Add Secrets, ConfigMaps, Empty Directories, Persistent Volume Claims, Host Paths, NFS, CSI, Projected, or other Kubernetes volume types.
             </p>
           </div>
           {!disabled && (
@@ -379,7 +379,7 @@ export default function VolumesSection({
                   {vType === 'configMap' && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className={podLabelClass}>Config Map</label>
+                        <label className={podLabelClass}>ConfigMap</label>
                         <ReferencePicker
                           kind="configmap"
                           namespace={namespace}
@@ -672,7 +672,7 @@ export default function VolumesSection({
                       </div>
                       <StructuredField
                         label="Projected Sources"
-                        description="List of projected volume sources such as Config Maps, Secrets, downward API, or service account tokens."
+                        description="List of projected volume sources such as ConfigMaps, Secrets, downward API, or service account tokens."
                         schemaKind={schemaKind}
                         schemaPath={['podSpec', 'extraVolumes', '[]', 'projected', 'sources']}
                         value={vol.projected?.sources}
