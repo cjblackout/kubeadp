@@ -85,7 +85,9 @@ async function runSection(page, h, ctx) {
       h.assert((await open.innerText()).includes(field), `Expected ${field} to be named as missing`);
     }
     await open.getByRole('button', { name: 'Prompt' }).click();
-    h.assert(await page.locator('#description').evaluate((e) => e === document.activeElement), 'The name of a missing field must lead to it');
+    // The form moves the focus after it has opened the section of the field.
+    const led = await page.waitForFunction(() => document.activeElement?.id === 'description', null, { timeout: 5000 }).then(() => true, () => false);
+    h.assert(led, 'The name of a missing field must lead to it');
     await page.keyboard.type('Check the links');
     h.assert(!(await open.innerText()).includes('Prompt'), 'A filled field is no longer missing');
   });
