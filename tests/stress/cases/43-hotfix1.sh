@@ -84,7 +84,7 @@ spec:
   wait_job_phase stress-depth-job Completed 180 || return 1
 
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-depth-job/logs"
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-depth-job/job-log?plane=all"
     assert_http_status 200 "GET job logs" || return 1
     assert_contains "$REST_BODY" "SH:yes" "the job sandbox shows the shallow boundary file read-only" || return 1
     assert_contains "$REST_BODY" "M:yes" "the boundary line of the synced history is in the shallow file" || return 1
