@@ -1200,15 +1200,16 @@ small rule two
 
   # The instructions reach the Agent the way a user gives them: a ConfigMap.
   _i01_instructions() {
-    local text; text=`base64 -w0`
+    local text; text=`sed 's/^/    /'`
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: ${cm}
   namespace: ${STRESS_NS}
-binaryData:
-  global.md: ${text}
+data:
+  global.md: |
+${text}
 EOF
   }
   for (( n = 0; n < 400; n++ )); do echo "$big_line"; done | _i01_instructions || return 1
