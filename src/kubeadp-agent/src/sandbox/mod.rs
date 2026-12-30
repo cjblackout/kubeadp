@@ -23,6 +23,7 @@ pub mod init_shim;
 pub mod policy;
 pub mod relay;
 pub mod seccomp;
+pub mod ssh_config;
 
 /// Set for a command that is not the run itself (`--helper`): what it prints on
 /// stderr is shown to the user as the answer of git or of an engine program.

@@ -1812,6 +1812,35 @@ removed with its data; a session's home is kept for its restarts and removed
 with the session. A session that sets `HOME` in its environment does not get a
 run home and works in the named directory instead.
 
+### 6.5b The ssh client configuration
+The user namespace of a sandbox maps only the uid of the run, so the
+root-owned files of the pod appear to the run owned by an unknown user
+(`65534`), and OpenSSH accepts system configuration only from root or from
+the calling user ("Bad owner or permissions on
+`/etc/ssh/ssh_config.d/…`"). The user mapping is not changed. Instead, every
+backend that remaps the user shows the run a **user-owned, read-only copy**
+of the ssh client configuration in place of the original:
+
+- **What is copied:** only the client configuration — `/etc/ssh/ssh_config`
+  and the entries of `/etc/ssh/ssh_config.d`. Mounted files (for example the
+  links of a ConfigMap volume) are copied by their content. Host keys,
+  private keys and daemon configuration (names like `ssh_host_*`, `*_key`,
+  `*.key`, `sshd_*`) are never copied.
+- **Ownership and mode:** the copy belongs to the uid of the run (files
+  `0644`, the directory `0755`). A run cannot change the copy: the mounts
+  are read-only, the staging area of the copy is detached from the tree of
+  the run, and a run cannot mount (system call filter, §6.2).
+- **Every start:** the copy is made fresh at every start of a run from what
+  the pod has then, so a changed mount appears at the next start.
+- **Unreadable source:** a source file that cannot be read does not stop
+  the run: the run starts without it, and one warning names the file.
+- **Backends:** the namespace backend applies the copy always; the Landlock
+  backend applies it in the child that has the private mount namespace
+  (§6.2), which in every current path is the child that is also user
+  remapped. Where OpenSSH accepts the original (no user remapping), the
+  original stays visible. When the user is remapped without a mount
+  namespace, the run starts and one warning says that ssh does not work.
+
 ### 6.6 Session grants
 - Grants are trusted supervisor config (validated at load), never a runtime API.
 - The pod's ServiceAccount token directory `/var/run/secrets/kubernetes.io` is
