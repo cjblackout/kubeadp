@@ -35,31 +35,39 @@ This checklist walks through upgrading an existing kubeadp `2026.12.1` cluster t
 
    Copy `contexts`, `skills`, and `credentials` that are not the sign-in of the engine to the `Project` now; `2026.12.1` already has these fields there. Note the allow-lists of `worker.sandbox` and the MCP servers of `spec.config`: their new fields exist only after the CRDs are applied (step 3).
 
-6. **Check CronJobs without `spec.model`**, and add `spec.model` to each. See [Mandatory model](./upgrade-2026.12.2-changes.md#the-model-is-mandatory).
+6. **Find `Project` objects with a Git context that has `sync` or `secretRef`.** Only `Project.spec.repos` is sent to the Agent pod's `repo-sync`. After upgrading to `2026.12.2-hotfix1`, a `Project` with a Git context whose `secretRef` no repository under `spec.repos` uses for the same host reports `Valid=False` with reason `GitSecretUnresolved`; `sync` on such a context gives `GitSyncIgnored`. On `2026.12.2` without the hotfix it reports `Valid=True`, and every run fails with `the Agent has no Git repository on this host with Secret "<name>"; a job uses only credentials of its Agent`.
+
+   ```bash
+   kubectl get projects.kubeadp.io -A -o json | jq -r '.items[] | . as $p | (.spec.contexts // [])[] | select(.type == "Git" and (.git.sync.enabled == true or .git.secretRef != null)) | "\($p.metadata.namespace)/\($p.metadata.name)\t\(.name)\t\(.git.repository)"'
+   ```
+
+   Move each listed `git` block into `Project.spec.repos[]` (with `name` and `git`) **before** restarting Agents.
+
+7. **Check CronJobs without `spec.model`**, and add `spec.model` to each. See [Mandatory model](./upgrade-2026.12.2-changes.md#the-model-is-mandatory).
 
    ```bash
    kubectl get cronjobs.kubeadp.io -A -o json | jq -r '.items[] | select(.spec.jobTemplate.spec.model | not) | [.metadata.namespace, .metadata.name] | @tsv'
    ```
 
-7. **Find `AgentSession` objects with `spec.grants.serviceAccount: true`.** See [Sessions no longer get the Agent account](./upgrade-2026.12.2-changes.md#sessions-no-longer-get-the-account-of-the-agent).
+8. **Find `AgentSession` objects with `spec.grants.serviceAccount: true`.** See [Sessions no longer get the Agent account](./upgrade-2026.12.2-changes.md#sessions-no-longer-get-the-account-of-the-agent).
 
    ```bash
    kubectl get agentsessions -A -o json | jq -r '.items[] | select(.spec.grants.serviceAccount == true) | [.metadata.namespace, .metadata.name] | @tsv'
    ```
 
-8. **Check Agents using a template while setting `spec.engine`**, and ensure each template has `spec.engine` set and no unintended `teamRef` restriction. See [Agent templates](./upgrade-2026.12.2-changes.md#agent-templates-are-types-of-agents).
+9. **Check Agents using a template while setting `spec.engine`**, and ensure each template has `spec.engine` set and no unintended `teamRef` restriction. See [Agent templates](./upgrade-2026.12.2-changes.md#agent-templates-are-types-of-agents).
 
    ```bash
    kubectl get agents -A -o json | jq -r '.items[] | select(.spec.templateRef and .spec.engine) | [.metadata.namespace, .metadata.name, .spec.engine, .spec.templateRef.name] | @tsv'
    ```
 
-9. **Search instruction files, prompts, and scripts for `/workspace/<repository>`** and replace with `/workspace/<project>/contexts/<repository>`. Replace repository names in `spec.project` with the `Project` object name, and rename any `Project` named `projects` or `sessions`. See [Workspace folders](./upgrade-2026.12.2-changes.md#folders-of-the-workspace).
-10. **Delete finished Jobs that still carry `spec.templateRef` and no `spec.agentRef`.** Active template Jobs should be migrated to an Agent. See [Jobs no longer use `templateRef`](./upgrade-2026.12.2-changes.md#jobs-no-longer-use-templateref).
+10. **Search instruction files, prompts, and scripts for `/workspace/<repository>`** and replace with `/workspace/<project>/contexts/<repository>`. Replace repository names in `spec.project` with the `Project` object name, and rename any `Project` named `projects` or `sessions`. See [Workspace folders](./upgrade-2026.12.2-changes.md#folders-of-the-workspace).
+11. **Delete finished Jobs that still carry `spec.templateRef` and no `spec.agentRef`.** Active template Jobs should be migrated to an Agent. See [Jobs no longer use `templateRef`](./upgrade-2026.12.2-changes.md#jobs-no-longer-use-templateref).
 
     ```bash
     kubectl get jobs.kubeadp.io -A -o json | jq -r '.items[] | select(.spec.templateRef != null and (.spec.agentRef == null or .spec.agentRef.name == "")) | [.metadata.namespace, .metadata.name, .status.phase] | @tsv'
     ```
-11. **Find all objects still using any removed or moved field** (legacy image, command, `webTerminal`, `share`, `jobsDirName`, `reposRoot`, `defaultBaseBranch`, `legacySessionPrefix`, `claudeConfigDir`). See [Find objects using removed fields](./upgrade-2026.12.2-changes.md#find-objects-using-removed-fields).
+12. **Find all objects still using any removed or moved field** (legacy image, command, `webTerminal`, `share`, `jobsDirName`, `reposRoot`, `defaultBaseBranch`, `legacySessionPrefix`, `claudeConfigDir`). See [Find objects using removed fields](./upgrade-2026.12.2-changes.md#find-objects-using-removed-fields).
 
 ## 2. Apply the 2026.12.2 CRDs
 
@@ -111,7 +119,24 @@ Helm prints `STATUS: deployed` after the preflight hook passes.
    kubectl get agents -A
    ```
 
-   Every controller, server, and active Agent reports `Ready=True` and `WorkerReachable=True`. Check that no Agent reports `EngineValid=False` (`EngineChanged`), `TemplateValid=False`, or `DeprecatedOrchestrator=True`.
+   `kubectl get agents -A` prints `READY` from `status.ready` (`true` when the deployment and worker are ready). A healthy active Agent reports these conditions:
+
+   | Condition | Status | Reason |
+   | --- | --- | --- |
+   | `Ready` | `True` | follows `status.ready` |
+   | `ServerReady` | `True` | `DeploymentReady` |
+   | `ServerHealthy` | `True` | `DeploymentHealthy` |
+   | `WorkerReachable` | `True` | worker reachable |
+   | `Suspended` | `False` | `Active` |
+   | `TemplateValid` | `True` (only when `spec.templateRef` is set) | `Valid` |
+
+   - On `2026.12.2` without the hotfix, the `Ready` condition may be missing or stay `False` (`InitFailed`) after an init container failed once; the column `READY` is right there.
+   - Check that no Agent reports `EngineValid=False` (`EngineChanged`), `TemplateValid=False`, or `DeprecatedOrchestrator=True`.
+   - Check `Project` `Valid` conditions (`Valid=False` with `GitSecretUnresolved` means a Git context uses a `secretRef` that no `spec.repos` entry covers for the same host):
+
+   ```bash
+   kubectl get projects.kubeadp.io -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{"\t"}{range .status.conditions[?(@.type=="Valid")]}{.status}{"\t"}{.reason}{end}{"\n"}{end}'
+   ```
 
 3. **Delete the removed `Registry` CRD** (this deletes all `Registry` objects):
 
@@ -138,6 +163,92 @@ Helm prints `STATUS: deployed` after the preflight hook passes.
    ```
 
 6. **Update automation to server-only `kubeadp-cli` commands** (`--agent <agent> job start ...` instead of `--remote http://127.0.0.1:4096 ...`). See [`kubeadp-cli` server-only commands](./upgrade-2026.12.2-changes.md#kubeadp-cli-server-only-commands).
+
+## Argo CD and other GitOps tools
+
+See [GitOps with Argo CD](../recipes/gitops-argo-cd.md) for the base setup.
+
+### Order for separate applications
+
+Pause auto-sync on all kubeadp applications before upgrading, then sync in this order:
+
+| Order | Application / step | Notes |
+| --- | --- | --- |
+| 1 | Pre-CRD backup and migration | Complete section 1 before any CRD update. |
+| 2 | CRDs application | Apply with `ServerSideApply=true`. Wait until all CRDs are established. |
+| 3 | Object manifests application | Sync updated `KubeadpConfig`, `Team`, `Project`, `AgentTemplate`, `Agent`, `CronJob`, and `A2APolicy` manifests. |
+| 4 | Operator (Helm chart) application | Run after the CRD application has synced. |
+
+- Helm does not upgrade CRDs during `helm upgrade`; use server-side apply for the CRD application.
+- The chart preflight hook (`helm.sh/hook: pre-install,pre-upgrade`, weights `-5` and `0`) runs as a `PreSync` hook of the operator application. With separate applications, preflight runs **after** the CRD application has synced and checks that `teams.kubeadp.io` and `a2apolicies.kubeadp.io` exist, `agents.kubeadp.io` has `spec.teamRef`, and every `Agent` references an existing `Team`.
+
+### Stale `managedFields` from client-side apply
+
+Objects first written with client-side apply keep `managedFields` entries with `operation: Update`. After the new CRDs drop removed fields, server-side diff and apply fail in two ways:
+
+| Symptom | Cause |
+| --- | --- |
+| Server-side diff fails with `field not declared in schema` (for example `.spec.role`); app goes `Unknown` | Stale field list in `metadata.managedFields` |
+| Removed fields stay on the object and fail validation (for example `spec.sessions` and `spec.orchestrator` both set) | Old `Update` field manager still owns fields dropped from Git |
+
+Find affected objects (checks only `operation: Update` entries without a `subresource` whose `fieldsV1` lists a `spec` field removed in `2026.12.2`, see [Changes in 2026.12.2](./upgrade-2026.12.2-changes.md)). `--show-managed-fields` is required because `kubectl get` hides `metadata.managedFields` by default:
+
+```bash
+# Confirm the output includes managedFields (must be > 0 when Agents exist)
+kubectl get agents -A --show-managed-fields -o json | jq '[.items[] | select((.metadata.managedFields // []) | length > 0)] | length'
+
+kubectl get agents,agenttemplates,kubeadpconfigs,agentsessions,jobs.kubeadp.io,cronjobs.kubeadp.io,teams -A --show-managed-fields -o json | jq -r '
+  def has_spec_field($f; $path):
+    reduce ($path | split("."))[] as $k ($f["f:spec"]; if type == "object" then .["f:" + $k] else null end) != null;
+  {
+    "Agent": ["role","contexts","skills","executorImage","serviceAccountName","agentImage","attachImage","command","webTerminal","share","worker.defaultModel","worker.defaultEngine","worker.maxParallel","worker.jobsDirName","worker.reposRoot","worker.defaultBaseBranch","worker.sandbox","worker.remoteControl","worker.hindsight.bank","orchestrator.adoption","orchestrator.webTerminal","orchestrator.instructions.sessionsFrom","orchestrator.supervisor.legacySessionPrefix","orchestrator.supervisor.claudeConfigDir","podSpec.systemContainers.openCodeInit","podSpec.systemContainers.gitInit","quota.provider.onStale"],
+    "AgentTemplate": ["role","contexts","skills","executorImage","serviceAccountName","agentImage","attachImage","command","webTerminal","worker.defaultModel","worker.defaultEngine","worker.maxParallel","worker.jobsDirName","worker.reposRoot","worker.defaultBaseBranch","worker.sandbox","worker.remoteControl","worker.hindsight.bank","orchestrator.adoption","orchestrator.webTerminal","orchestrator.instructions.sessionsFrom","orchestrator.supervisor.legacySessionPrefix","orchestrator.supervisor.claudeConfigDir","podSpec.systemContainers.openCodeInit","podSpec.systemContainers.gitInit","quota.provider.onStale"],
+    "KubeadpConfig": ["workerDefaults.defaultModel","workerDefaults.defaultEngine","workerDefaults.maxParallel","workerDefaults.jobsDirName","workerDefaults.reposRoot","workerDefaults.defaultBaseBranch","workerDefaults.hindsight.bank","jobDefaults.model","jobDefaults.hindsight.bank"],
+    "AgentSession": ["grants.serviceAccount","grants.team","hindsight.bank","hindsight.autoRecall"],
+    "Job": ["templateRef","hindsight.bank"],
+    "CronJob": ["jobTemplate.spec.hindsight.bank"],
+    "Team": ["suspend","defaults","a2a.maxMessageBytes","a2a.rateLimit"]
+  } as $removed
+  | .items[]
+  | . as $obj
+  | ($removed[$obj.kind] // []) as $fields
+  | [
+      ($obj.metadata.managedFields // [])[]
+      | select(.operation == "Update" and ((.subresource // "") == ""))
+      | .fieldsV1 as $f
+      | .manager as $m
+      | $fields[]
+      | select(has_spec_field($f; .))
+      | "\($m):spec.\(.)"
+    ]
+  | select(length > 0)
+  | "\($obj.kind)\t\($obj.metadata.namespace // "-")/\($obj.metadata.name)\t\(unique | join(","))"
+'
+```
+
+Repair each listed object in order of least damage:
+
+```bash
+# 1. Back up the object (including managedFields) before changing anything
+kubectl get <kind>/<name> -n <namespace> --show-managed-fields -o yaml > <kind>-<name>.yaml
+
+# 2. Clear stale managedFields (keeps metadata, finalizers, and tracking annotations), then sync again
+kubectl patch <kind>/<name> -n <namespace> --type=json \
+  -p '[{"op":"replace","path":"/metadata/managedFields","value":[{}]}]'
+```
+
+After syncing again, check whether removed or conflicting fields are still present: run `kubectl get <kind>/<name> -n <namespace> -o yaml` and confirm the sync reports no validation or `field not declared in schema` error. **Only** if removed or conflicting fields remain on the object, replace `/spec`:
+
+```bash
+# 3. Only if step 2 left removed or conflicting fields: replace /spec with the spec rendered from Git
+kubectl patch <kind>/<name> -n <namespace> --type=json \
+  -p "[{\"op\":\"replace\",\"path\":\"/spec\",\"value\":$(yq -o=json '.spec' manifest.yaml)}]"
+```
+
+> **Warning:** Each step overwrites different data:
+> - Replacing `/metadata/managedFields` drops field-ownership tracking; the next server-side apply reclaims the fields declared in Git.
+> - Replacing `/spec` **overwrites the entire `.spec`** with `manifest.yaml` and deletes any `.spec` fields missing from that file (including live changes made outside Git). It preserves `metadata.finalizers`, `metadata.annotations` (including Argo CD tracking annotations), and `status`.
+> - Syncing once with Argo CD `Replace=true` replaces the entire resource object, not only `/spec`.
 
 ## Related pages
 
