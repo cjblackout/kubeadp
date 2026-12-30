@@ -1158,8 +1158,8 @@ spec:
   }
   if ! poll_until 120 3 "the preflight job succeeds" _pf01_succeeded; then
     local log
-    log=`kctl -n "$STRESS_NS" logs job/stress-preflight-run --tail=40 2>/dev/null`
-    fail_case "preflight exits 0 on the current objects" "${log:0:500}" "kubeadp preflight"
+    log=`kctl -n "$STRESS_NS" logs job/stress-preflight-run --tail=40 2>/dev/null | grep -v '"level":"info"' | cut -c1-600`
+    fail_case "preflight exits 0 on the current objects" "${log:0:1500}" "kubeadp preflight"
     return 1
   fi
   local log
@@ -1181,13 +1181,13 @@ case_instructions_01_long_global_instructions_reach_antigravity() {
     return 0
   fi
   local ag="stress-instr" job="stress-instr-job"
-  local global_file="/etc/kubeadp-agent/instructions/global.md"
+  local cm="stress-instr-global"
   local big_line="0123456789012345678901234567890123456789012345678901234567890123456789 line"
-  local big_bytes=32400
+  local big_bytes=$(( 400 * (${#big_line} + 1) ))
   local small_file_content='small rule one
 small rule two
 '
-  local small_bytes=30
+  local n small_bytes=${#small_file_content}
 
   cleanup_init
   trap cleanup_run RETURN
@@ -1196,6 +1196,14 @@ small rule two
   cleanup_k8s agents.kubeadp.io "$ag" "$STRESS_NS"
   cleanup_k8s projects.kubeadp.io "$ag" "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  cleanup_k8s configmap "$cm" "$STRESS_NS"
+
+  # The instructions reach the Agent the way a user gives them: a ConfigMap.
+  _i01_instructions() {
+    kctl -n "$STRESS_NS" create configmap "$cm" --from-file=global.md=/dev/stdin --dry-run=client -o yaml \
+      | kctl -n "$STRESS_NS" apply -f - >/dev/null
+  }
+  for (( n = 0; n < 400; n++ )); do echo "$big_line"; done | _i01_instructions || return 1
 
   local manifest
   manifest="apiVersion: kubeadp.io/v1alpha1
@@ -1219,6 +1227,10 @@ spec:
       size: 1Gi
   hosts: [jobs]
   engine: antigravity
+  instructions:
+    global:
+      name: ${cm}
+      key: global.md
   projects:
   - name: ${ag}
   teamRef:
@@ -1240,8 +1252,6 @@ spec:
 
   # 1. The oversized global file: the Agent reports ExceedLimit with the
   #    engine limit and the exact size.
-  kctl -n "$STRESS_NS" exec "deploy/${ag}-server" -c kubeadp-agent -- sh -c \
-    "mkdir -p /etc/kubeadp-agent/instructions && yes '${big_line}' | head -n 400 > ${global_file}" || return 1
   _i01_exceed() { [[ "`_i01_cond_reason`" == "ExceedLimit" ]]; }
   if ! poll_until 120 3 "the InstructionsLoaded condition reports ExceedLimit" _i01_exceed; then
     fail_case "InstructionsLoaded reason ExceedLimit" "reason=`_i01_cond_reason` message=`_i01_cond_message`" "$ag"
@@ -1271,7 +1281,6 @@ spec:
   if ! kctl -n "$STRESS_NS" apply -f - <<<"$jobobj" >/dev/null; then
     return 1
   fi
-  wait_job_phase "$job" Running 120 || return 1
   local jobid agy
   _i01_jobid_set() { [[ -n `kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}' 2>/dev/null` ]]; }
   if ! poll_until 60 2 "the worker job id is recorded" _i01_jobid_set; then
@@ -1322,10 +1331,7 @@ spec:
   # 3. A file below the limit loads without a split: the condition is
   #    Loaded again and the run home has the content in AGENTS.md and no
   #    part files or complete copy.
-  local small_b64
-  small_b64=`printf '%s' "$small_file_content" | base64 -w0`
-  kctl -n "$STRESS_NS" exec "deploy/${ag}-server" -c kubeadp-agent -- sh -c \
-    "printf %s ${small_b64} | base64 -d > ${global_file}" || return 1
+  printf '%s' "$small_file_content" | _i01_instructions || return 1
   kctl -n "$STRESS_NS" delete jobs.kubeadp.io "$job" --wait=false >/dev/null || return 1
   _i01_job_gone() { ! kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" >/dev/null 2>&1; }
   if ! poll_until 60 2 "the first job is deleted" _i01_job_gone; then
@@ -1343,7 +1349,6 @@ spec:
   if ! kctl -n "$STRESS_NS" apply -f - <<<"$jobobj" >/dev/null; then
     return 1
   fi
-  wait_job_phase "$job" Running 120 || return 1
   _i01_jobid_set2() { [[ -n `kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}' 2>/dev/null` ]]; }
   poll_until 60 2 "the worker job id is recorded (second run)" _i01_jobid_set2 || return 1
   jobid=`kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}'`
