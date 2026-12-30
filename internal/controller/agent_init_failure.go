@@ -30,13 +30,18 @@ type initFailureObservation struct {
 }
 
 // observeInitContainerFailure inspects one pod for an init container that
-// terminated with a non-zero exit code and returns the newest failure.
+// terminated with a non-zero exit code and returns the newest failure. A
+// failure that a newer start of the same init container has passed (it is
+// Running again after the termination) is stale and not returned.
 func observeInitContainerFailure(pod *corev1.Pod) initFailureObservation {
 	obs := initFailureObservation{}
 	for i := range pod.Status.InitContainerStatuses {
 		cs := &pod.Status.InitContainerStatuses[i]
 		term := newestTermination(cs)
 		if term == nil || term.ExitCode == 0 {
+			continue
+		}
+		if cs.State.Running != nil && cs.State.Running.StartedAt.After(term.FinishedAt.Time) {
 			continue
 		}
 		if term.FinishedAt.After(obs.FinishedAt.Time) {
@@ -51,21 +56,45 @@ func observeInitContainerFailure(pod *corev1.Pod) initFailureObservation {
 	return obs
 }
 
-// observeServerInitFailure finds the newest failed init container across the
-// Agent's server pods. During a rollout the Agent can have two pods; the
-// newest failure counts.
+// observeServerInitFailure finds the newest failed init container of the
+// Agent's current server pod. Terminating pods and replaced pods (an older
+// non-terminating pod while a newer one exists) do not count: their failures
+// are stale once the pod that shows them is gone or superseded.
 func (r *AgentReconciler) observeServerInitFailure(ctx context.Context, agent *kubeadpv1alpha1.Agent) initFailureObservation {
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(agent.Namespace), client.MatchingLabels(getServerLabels(agent.Name))); err != nil {
 		return initFailureObservation{}
 	}
-	obs := initFailureObservation{}
+	var current *corev1.Pod
 	for i := range pods.Items {
-		if o := observeInitContainerFailure(&pods.Items[i]); o.FinishedAt.After(obs.FinishedAt.Time) {
-			obs = o
+		pod := &pods.Items[i]
+		if pod.DeletionTimestamp != nil {
+			continue
+		}
+		if current == nil ||
+			pod.CreationTimestamp.After(current.CreationTimestamp.Time) ||
+			(pod.CreationTimestamp.Equal(&current.CreationTimestamp) && pod.UID > current.UID) {
+			current = pod
 		}
 	}
-	return obs
+	if current == nil {
+		return initFailureObservation{}
+	}
+	return observeInitContainerFailure(current)
+}
+
+// readyConditionFor returns the status, reason and message of the Agent's
+// Ready condition when no init container is currently failing: the condition
+// follows status.ready and names the cause when it is false.
+func readyConditionFor(ready, deploymentReady, workerReady bool) (metav1.ConditionStatus, string, string) {
+	switch {
+	case ready:
+		return metav1.ConditionTrue, "Ready", "Agent deployment is ready and worker is responding"
+	case !deploymentReady:
+		return metav1.ConditionFalse, "DeploymentNotReady", "Agent deployment is not ready (starting or rolling out)"
+	default:
+		return metav1.ConditionFalse, "WorkerNotReady", "The worker is not ready"
+	}
 }
 
 // reportInitFailure surfaces a failed init container on the Agent: the Ready

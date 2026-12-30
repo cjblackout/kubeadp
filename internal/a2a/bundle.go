@@ -153,6 +153,15 @@ func CompileBundle(
 		}
 		agent, ok := agentsByKey[agentKey(j.Namespace, j.Spec.AgentRef.Name)]
 		if !ok {
+			// A finished Job keeps no principal in the bundle, so the missing
+			// Agent behind it is history, not a defect: the Job is left out
+			// without a problem. A Job that is not finished still names an
+			// Agent that does not exist; that is reported, and the caller
+			// limits the repetition of the report.
+			if j.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted ||
+				j.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
+				continue
+			}
 			problems = append(problems, fmt.Sprintf("job %s/%s references unknown agent %q", j.Namespace, j.Name, j.Spec.AgentRef.Name))
 			continue
 		}

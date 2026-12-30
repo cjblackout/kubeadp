@@ -1108,6 +1108,7 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 			message = fmt.Sprintf("Agent is suspended (standby configured with %s idle timeout)", agent.Spec.Standby.IdleTimeout.Duration)
 		}
 		setAgentCondition(agent, AgentConditionSuspended, metav1.ConditionTrue, reason, message)
+		setAgentCondition(agent, AgentConditionReady, metav1.ConditionFalse, "Suspended", message)
 		setAgentCondition(agent, AgentConditionServerReady, metav1.ConditionFalse, "Suspended", message)
 		// Without a pod nothing answers: the last reading says nothing now.
 		for _, condition := range []string{AgentConditionServerHealthy, kubeadpv1alpha1.ConditionTypeWorkerReachable} {
@@ -1124,6 +1125,7 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 				return fmt.Errorf("failed to get Deployment: %w", err)
 			}
 			agent.Status.Ready = false
+			setAgentCondition(agent, AgentConditionReady, metav1.ConditionFalse, "DeploymentNotFound", "Agent deployment not found")
 			setAgentCondition(agent, AgentConditionServerHealthy, metav1.ConditionFalse, "DeploymentNotFound", "Agent deployment not found")
 			if IsOrchestrator(agent) {
 				r.reconcileOrchestratorComponentStatus(ctx, agent, false)
@@ -1146,11 +1148,18 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 			// (count, last time) and warned once.
 			oom := r.observeServerOOM(ctx, agent)
 
-			// A failed init container (context-init, url-fetch, plugin-init,
-			// repo-sync clone) reports its termination message on the Agent
-			// so the administrator sees the cause without reading the pod.
+			// The Ready condition follows status.ready. A current init
+			// container failure (context-init, url-fetch, plugin-init,
+			// repo-sync clone) overrides it with reason InitFailed and its
+			// termination message, so the administrator sees the cause
+			// without reading the pod.
 			initFail := r.observeServerInitFailure(ctx, agent)
-			reportInitFailure(ctx, agent, initFail)
+			if initFail.ContainerName != "" {
+				reportInitFailure(ctx, agent, initFail)
+			} else {
+				status, reason, message := readyConditionFor(agent.Status.Ready, deploymentReady, workerReady)
+				setAgentCondition(agent, AgentConditionReady, status, reason, message)
+			}
 
 			if deploymentReady {
 				if oom.Active {

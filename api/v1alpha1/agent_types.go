@@ -192,7 +192,7 @@ const (
 //
 // The controller creates a plugin-init container that runs `npm install` to download
 // the plugin and all its dependencies into a shared /plugins volume. OpenCode loads
-// plugins from file:///plugins/node_modules/{package} — the executor container does
+// plugins from file:///plugins/node_modules/{package} — the server container does
 // not need npm installed.
 type PluginSpec struct {
 	// Name is the npm package specifier of the plugin.
@@ -1056,7 +1056,7 @@ type AgentPodSpec struct {
 	PodSecurityContext *corev1.PodSecurityContext `json:"podSecurityContext,omitempty"`
 
 	// Lifecycle describes actions that the management system should take in response
-	// to container lifecycle events. This is applied to the executor (worker) container.
+	// to container lifecycle events. This is applied to the server container.
 	//
 	// Common use case: start a sidecar process (e.g., code-server, language server)
 	// alongside the main OpenCode process using a postStart hook.
@@ -1096,10 +1096,10 @@ type AgentPodSpec struct {
 	// +optional
 	ExtraVolumes []corev1.Volume `json:"extraVolumes,omitempty"`
 
-	// ExtraVolumeMounts defines additional volume mounts for the executor (worker) container.
+	// ExtraVolumeMounts defines additional volume mounts for the server container.
 	// Each mount must reference a volume defined in ExtraVolumes by name.
 	//
-	// Mounts are applied to the main executor container only (not init containers).
+	// Mounts are applied to the main server container only (not init containers).
 	// To mount volumes into init containers, use podSpec.systemContainers.*.extraVolumeMounts.
 	//
 	// Example — mount shared skills into the OpenCode skills directory:
@@ -1112,7 +1112,7 @@ type AgentPodSpec struct {
 	ExtraVolumeMounts []corev1.VolumeMount `json:"extraVolumeMounts,omitempty"`
 
 	// ExtraEnv defines additional environment variables injected into ALL containers
-	// in the agent pod — every init container and the executor container.
+	// in the agent pod — every init container and the server container.
 	// These are appended after controller-managed env vars, so they can override
 	// controller defaults (e.g., HOME, SHELL) when necessary.
 	//

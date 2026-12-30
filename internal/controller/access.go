@@ -311,6 +311,26 @@ func accessRuleHash(rule kubeadpv1alpha1.AccessRule) string {
 	return shortHash(string(b))
 }
 
+// refusedOwnRuleReason explains how a refused own rule can be granted. The
+// safe way comes first: a Role or ClusterRole with that rule, allowed in
+// controller.access.grantableRoles and named in access.roles. grantAny is the
+// second way, with the warning that it makes the operator as powerful as a
+// cluster administrator. The rule is named by its content (verbs, resources,
+// namespace) because the generated role name says nothing to the user.
+func refusedOwnRuleReason(rule kubeadpv1alpha1.AccessRule) string {
+	what := strings.Join(rule.Verbs, ", ") + " " + strings.Join(rule.Resources, ", ")
+	roleKind := "a ClusterRole"
+	grantable := "its plain name for a ClusterRole"
+	if rule.Namespace != "" {
+		what += " in namespace " + rule.Namespace
+		roleKind = "a Role in that namespace or a ClusterRole"
+		grantable = fmt.Sprintf("\"%s/<name>\" for a Role, or its plain name for a ClusterRole", rule.Namespace)
+	} else {
+		what += " cluster-wide"
+	}
+	return fmt.Sprintf("own access rule (%s) is not grantable by the operator; to grant it, create %s with that rule, allow the role in controller.access.grantableRoles (%s) and name it in access.roles of the run; as a second way set controller.access.grantAny: true in the Helm values (it makes the operator as powerful as a cluster administrator)", what, roleKind, grantable)
+}
+
 // boundedAccessName constructs a deterministic, collision-resistant Kubernetes
 // object name (<= 63 chars) incorporating owner kind, namespace, name, and a
 // content hash.
@@ -475,7 +495,7 @@ func reconcileAccess(ctx context.Context, c client.Client, scheme *runtime.Schem
 			}
 			if !policy.grantableRules() {
 				binding.State = kubeadpv1alpha1.AccessBindingRefused
-				binding.Reason = "Own access rules are not grantable by the operator"
+				binding.Reason = refusedOwnRuleReason(rule)
 				bindings = append(bindings, binding)
 				continue
 			}

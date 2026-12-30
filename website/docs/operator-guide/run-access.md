@@ -38,7 +38,7 @@ Admission enforces Kubernetes privilege-escalation rules for both `kubectl` and 
 
 - For `access.roles`, the caller needs the `bind` verb on the named `Role` or `ClusterRole`.
 - For `access.rules`, the caller needs the `escalate` verb on `roles` (in that namespace) or `clusterroles` (cluster-wide).
-- On the operator side, `controller.access.grantAny: false` (default) allows binding only roles listed in `controller.access.grantableRoles` and forbids inline `access.rules`.
+- On the operator side, `controller.access.grantAny: false` (default) allows binding only roles listed in `controller.access.grantableRoles` and forbids inline `access.rules`. A refused inline rule names the rule by its content (verbs, resources, namespace) and the safe way to grant it: create a `Role` or `ClusterRole` with that rule, allow it in `controller.access.grantableRoles`, and name it in the run's `access.roles`. `controller.access.grantAny: true` is only the second way, and the message warns that it makes the operator as powerful as a cluster administrator.
 
 | Value | Default | Situation to change it |
 | --- | --- | --- |

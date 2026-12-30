@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // TolerantDecodeFallbacks counts how many times worker JSON decoding fell back
@@ -867,8 +869,12 @@ func (c *Client) Diff(ctx context.Context, jobID string, stat bool) (string, err
 	if err != nil {
 		return "", err
 	}
+	return unwrapDiffText(raw), nil
+}
 
-	// If worker returned JSON wrapper e.g. {"data":{"diff":"..."}}, extract diff string
+// unwrapDiffText extracts the diff text from the worker's answer, which is the
+// plain diff or a JSON envelope {"data":{"diff":...}} / {"diff":...}.
+func unwrapDiffText(raw string) string {
 	var wrapper struct {
 		Data struct {
 			Diff string `json:"diff"`
@@ -877,14 +883,71 @@ func (c *Client) Diff(ctx context.Context, jobID string, stat bool) (string, err
 	}
 	if err := json.Unmarshal([]byte(raw), &wrapper); err == nil {
 		if wrapper.Data.Diff != "" {
-			return wrapper.Data.Diff, nil
+			return wrapper.Data.Diff
 		}
 		if wrapper.Diff != "" {
-			return wrapper.Diff, nil
+			return wrapper.Diff
 		}
 	}
+	return raw
+}
 
-	return raw, nil
+// DiffTooLargeError is returned by DiffLimited when the worker's diff answer
+// is larger than the limit the caller can serve.
+type DiffTooLargeError struct {
+	// Limit is the size limit in bytes the diff exceeded.
+	Limit int64
+}
+
+// Error implements error.
+func (e *DiffTooLargeError) Error() string {
+	return fmt.Sprintf("the diff is larger than the %d byte limit", e.Limit)
+}
+
+// DiffLimited is Diff with a size limit on the worker's answer: the body is
+// read at most limit+1 bytes, and a body over the limit fails with
+// DiffTooLargeError instead of being read in full, so a caller can answer
+// "too large" for a diff it does not serve. A non-2xx answer from the worker
+// is an API error, as for every other call.
+func (c *Client) DiffLimited(ctx context.Context, jobID string, stat bool, limit int64) (string, error) {
+	path := fmt.Sprintf("/api/v1/jobs/%s/diff", url.PathEscape(jobID))
+	q := make(url.Values)
+	if stat {
+		q.Set("stat", "true")
+	}
+	reqURL := c.BaseURL + path + "?" + q.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("creating diff request: %w", err)
+	}
+
+	// Forward the request id the server put into the context, so a line of
+	// the server and a line of the daemon can be joined by it.
+	if requestID := logging.RequestIDFromContext(ctx); requestID != "" {
+		req.Header.Set("X-Request-Id", requestID)
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("executing diff request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return "", fmt.Errorf("reading response body: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", parseAPIError(resp.StatusCode, body)
+	}
+	if int64(len(body)) > limit {
+		return "", &DiffTooLargeError{Limit: limit}
+	}
+	return unwrapDiffText(string(body)), nil
 }
 
 // FileEntry is one entry of a worktree listing as the worker reports it.

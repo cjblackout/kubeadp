@@ -705,7 +705,7 @@ spec:
 
                     The controller creates a plugin-init container that runs `npm install` to download
                     the plugin and all its dependencies into a shared /plugins volume. OpenCode loads
-                    plugins from file:///plugins/node_modules/{package} — the executor container does
+                    plugins from file:///plugins/node_modules/{package} — the server container does
                     not need npm installed.
                   properties:
                     name:

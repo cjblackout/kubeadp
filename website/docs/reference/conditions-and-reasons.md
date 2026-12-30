@@ -15,7 +15,7 @@ kubectl get <kind> <name> -o jsonpath='{range .status.conditions[*]}{.type}={.st
 
 | Type | Reasons | Meaning | What to do |
 | --- | --- | --- | --- |
-| `Ready` | `DeploymentReady`, `DeploymentNotReady`, `DeploymentCreationFailed`, `AgentSuspended` | Overall readiness of the Agent Deployment. | Inspect pod events or resume the Agent if suspended. |
+| `Ready` | `Ready`, `InitFailed`, `Suspended`, `DeploymentNotFound`, `DeploymentNotReady`, `WorkerNotReady` | Overall readiness of the Agent; follows `status.ready`, overridden by `InitFailed` with the termination message while an init container is currently failing. | Fix the cause named in the `InitFailed` message, resume the Agent, or inspect the deployment and worker. |
 | `WorkerReachable` | `WorkerReachable`, `WorkerUnreachable` | Single reachability source for the Agent daemon API. | Check pod readiness, logs, and NetworkPolicy on port `4096`. |
 | `WorkerSyncStale` | `WorkerSyncFresh`, `WorkerSyncStale` | Whether the worker info snapshot is current. | Wait for recovery or restore daemon connectivity. |
 | `ServerHealthy` / `ServerReady` | `Ready`, `DeploymentNotReady` | Health of the Agent server listener. | Inspect container logs and readiness probe results. |
@@ -43,7 +43,7 @@ kubectl get <kind> <name> -o jsonpath='{range .status.conditions[*]}{.type}={.st
 
 | Type | Reasons | Meaning | What to do |
 | --- | --- | --- | --- |
-| `Ready` | `WorkerJobStarted`, `SubmitRetrying`, `SubmitRefused`, `SubmitFailed`, `RunningVerified`, `RunningActivityObserved`, `RunningLegacyWorker`, `LivenessUnverified`, `VerifyingAfterRestart`, `Paused`, `Completed`, `AlreadyTerminal`, `WorkerUnreachable`, `Lost`, `JobStalled` | Current lifecycle and submission state of the Job. | Check message and Agent reachability for submit or verification errors. |
+| `Ready` | `WorkerJobStarted`, `JobResumed`, `SubmitRetrying`, `SubmitRefused`, `SubmitFailed`, `RunningVerified`, `RunningActivityObserved`, `RunningLegacyWorker`, `LivenessUnverified`, `VerifyingAfterRestart`, `Paused`, `Completed`, `AlreadyTerminal`, `WorkerUnreachable`, `Lost`, `JobStalled` | Current lifecycle and submission state of the Job. `JobResumed` marks a Job that followed its worker job after a restart of the Agent (the first `startTime`, the timeout and the stall state are kept). | Check message and Agent reachability for submit or verification errors. |
 | `Queued` | `Pending`, `AgentAtCapacity`, `QuotaExceeded`, `AgentSuspended`, `AgentServerNotReady`, `AgentSandboxNotReady`, `UpdatePending`, `CapacityAvailable`, `NoLimits` | Job is waiting for a free slot, quota, sandbox readiness, update, or un-suspension. | Wait for capacity/readiness or resume the Agent. |
 | `ActionQueued` | `WaitingForCapacity`, `WaitingForQuota`, `WaitingForAgent`, `WaitingForWorker`, `NoQueuedActions` | An execution-starting action (such as `retry`) waits for admission. | Wait for admission; times out after `30m` if blocked permanently. |
 | `Succeeded` | `Completed`, `Failed`, `Incomplete`, `QuotaExhausted`, `Killed`, `SelfTerminated` | Terminal outcome of the Job. | Inspect outputs, diff, and transcript. |

@@ -861,3 +861,324 @@ func TestWorkerClientForJobSecretNotFound(t *testing.T) {
 		t.Fatalf("expected an error for a missing secret, got nil")
 	}
 }
+
+// After an agent restart the worker resumes a job that the Job still shows as
+// self-terminated; a retry request waiting for it must be answered as done by
+// the resumed run, without starting a second turn.
+func TestRetryAnsweredByWorkerResumeAfterAgentRestart(t *testing.T) {
+	fw := fakekubeadp.New("tok")
+	defer fw.Close()
+	const jobID = "job-resume"
+	fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "running"})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef:       &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{{ID: "retry-1", Type: "retry", By: "alice"}},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:  kubeadpv1alpha1.JobPhaseCompleted,
+			JobID:  jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "self-terminated"},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).
+		WithStatusSubresource(job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	changed, err := r.reconcileJobActions(context.Background(), job)
+	if err != nil {
+		t.Fatalf("reconcileJobActions failed: %v", err)
+	}
+	if !changed {
+		t.Fatalf("expected changed=true")
+	}
+	if len(job.Status.Actions) != 1 {
+		t.Fatalf("expected 1 recorded action, got %d", len(job.Status.Actions))
+	}
+	a := job.Status.Actions[0]
+	if a.Error != "" || !strings.Contains(a.Result, "resumed") {
+		t.Errorf("action = %+v, want a successful answer naming the resume", a)
+	}
+	for _, req := range fw.Requests() {
+		if req.Method == "POST" && req.Path == "/api/v1/jobs/"+jobID+"/retry" {
+			t.Error("a second turn must not start: the worker was called for a retry")
+		}
+	}
+	if c := findCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued); c != nil && c.Status == metav1.ConditionTrue {
+		t.Errorf("no retry must stay queued: %+v", c)
+	}
+}
+
+// A retry request with a prompt must deliver the prompt to the running job as
+// a message (once), instead of starting a second turn with it.
+func TestRetryWithPromptDeliveredAsMessageOnWorkerResume(t *testing.T) {
+	fw := fakekubeadp.New("tok")
+	defer fw.Close()
+	const jobID = "job-resume"
+	fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "running"})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
+				{ID: "retry-1", Type: "retry", Prompt: "keep going", By: "alice"},
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:  kubeadpv1alpha1.JobPhaseCompleted,
+			JobID:  jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "self-terminated"},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).
+		WithStatusSubresource(job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+		t.Fatalf("reconcileJobActions failed: %v", err)
+	}
+	messages, retries := 0, 0
+	for _, req := range fw.Requests() {
+		switch req.Path {
+		case "/api/v1/jobs/" + jobID + "/message":
+			messages++
+			if !strings.Contains(string(req.Body), "keep going") {
+				t.Errorf("the prompt was not delivered as a message: %q", string(req.Body))
+			}
+		case "/api/v1/jobs/" + jobID + "/retry":
+			retries++
+		}
+	}
+	if messages != 1 {
+		t.Errorf("the prompt must be delivered exactly once, got %d message calls", messages)
+	}
+	if retries != 0 {
+		t.Errorf("a second turn must not start, got %d retry calls", retries)
+	}
+	if len(job.Status.Actions) != 1 || job.Status.Actions[0].Error != "" {
+		t.Fatalf("the retry must be answered as done: %+v", job.Status.Actions)
+	}
+	if !strings.Contains(job.Status.Actions[0].Result, "message") {
+		t.Errorf("the result must name the delivered prompt: %q", job.Status.Actions[0].Result)
+	}
+}
+
+// While the prompt cannot be delivered to the resumed job, the retry request
+// stays queued (it is neither lost nor executed a second time).
+func TestRetryPromptNotDeliveredStaysQueued(t *testing.T) {
+	fw := fakekubeadp.New("tok")
+	defer fw.Close()
+	const jobID = "job-resume"
+	fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "running"})
+	fw.InjectFailure("POST /api/v1/jobs/"+jobID+"/message", fakekubeadp.InjectedFailure{Status: 500, Code: "internal", Message: "boom"})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
+				{ID: "retry-1", Type: "retry", Prompt: "keep going", By: "alice"},
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:  kubeadpv1alpha1.JobPhaseCompleted,
+			JobID:  jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "self-terminated"},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).
+		WithStatusSubresource(job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	changed, err := r.reconcileJobActions(context.Background(), job)
+	if err != nil {
+		t.Fatalf("reconcileJobActions failed: %v", err)
+	}
+	if !changed {
+		t.Fatalf("expected changed=true (the ActionQueued condition must be set)")
+	}
+	for _, a := range job.Status.Actions {
+		if a.ID == "retry-1" {
+			t.Fatalf("the retry must not be recorded while its prompt is not delivered: %+v", a)
+		}
+	}
+	c := findCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued)
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != kubeadpv1alpha1.ReasonActionWaitingForWorker {
+		t.Errorf("ActionQueued = %+v, want True/WaitingForWorker", c)
+	}
+	for _, req := range fw.Requests() {
+		if req.Method == "POST" && req.Path == "/api/v1/jobs/"+jobID+"/retry" {
+			t.Error("a second turn must not start while the prompt is undelivered")
+		}
+	}
+}
+
+// The resumed job occupies the one slot of the Agent by itself; a retry that
+// waits for it must not be blocked by the capacity it counts against once.
+func TestRetryOfResumedJobNotBlockedByOwnCapacity(t *testing.T) {
+	fw := fakekubeadp.New("tok")
+	defer fw.Close()
+	const jobID = "job-resume"
+	fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "running"})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	one := int32(1)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSpec{MaxConcurrentJobs: &one},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	// The other Job the Agent runs, so the capacity is full from the retry's view.
+	other := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "other-job", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"}},
+		Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef:       &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{{ID: "retry-1", Type: "retry", By: "alice"}},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:  kubeadpv1alpha1.JobPhaseCompleted,
+			JobID:  jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "self-terminated"},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, other, secret, job).
+		WithStatusSubresource(job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	changed, err := r.reconcileJobActions(context.Background(), job)
+	if err != nil {
+		t.Fatalf("reconcileJobActions failed: %v", err)
+	}
+	if !changed {
+		t.Fatalf("expected changed=true")
+	}
+	if len(job.Status.Actions) != 1 || job.Status.Actions[0].Error != "" {
+		t.Fatalf("the retry must be answered despite the full capacity: %+v", job.Status.Actions)
+	}
+	if c := findCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued); c != nil && c.Status == metav1.ConditionTrue {
+		t.Errorf("the retry must not wait for the slot the resumed job occupies: %+v", c)
+	}
+}
+
+// The production scenario: after the restart the worker runs the resumed job
+// and another one, and one retry request with a prompt waits. The retry is
+// answered by the resumed run, the prompt is delivered to the running job as
+// a message, and no second turn starts.
+func TestRetryWithPromptOfTwoRunningJobsAnsweredByResume(t *testing.T) {
+	fw := fakekubeadp.New("tok")
+	defer fw.Close()
+	const jobID = "job-resume"
+	fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "running"})
+	fw.AddJob(&kubeadp.Job{JobID: "job-two", Status: "running"})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	one := int32(1)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSpec{MaxConcurrentJobs: &one},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	other := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "other-job", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"}},
+		Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
+				{ID: "retry-1", Type: "retry", Prompt: "keep going", By: "alice"},
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:  kubeadpv1alpha1.JobPhaseCompleted,
+			JobID:  jobID,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "self-terminated"},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, other, secret, job).
+		WithStatusSubresource(job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+		t.Fatalf("reconcileJobActions failed: %v", err)
+	}
+	messages, retries := 0, 0
+	for _, req := range fw.Requests() {
+		switch req.Path {
+		case "/api/v1/jobs/" + jobID + "/message":
+			messages++
+			if !strings.Contains(string(req.Body), "keep going") {
+				t.Errorf("the prompt was not delivered as a message: %q", string(req.Body))
+			}
+		case "/api/v1/jobs/" + jobID + "/retry":
+			retries++
+		}
+	}
+	if messages != 1 {
+		t.Errorf("the prompt must be delivered exactly once, got %d message calls", messages)
+	}
+	if retries != 0 {
+		t.Errorf("a second turn must not start, got %d retry calls", retries)
+	}
+	if len(job.Status.Actions) != 1 || job.Status.Actions[0].Error != "" {
+		t.Fatalf("the retry must be answered as done: %+v", job.Status.Actions)
+	}
+	if c := findCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued); c != nil && c.Status == metav1.ConditionTrue {
+		t.Errorf("the retry must not wait for the full capacity: %+v", c)
+	}
+}

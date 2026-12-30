@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -452,6 +453,56 @@ var _ = Describe("AgentController", func() {
 				}
 				return a.Status.Suspended
 			}, timeout, interval).Should(BeFalse())
+
+			By("Cleaning up the Agent")
+			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
+		})
+	})
+
+	Context("When the Agent Ready condition follows status.ready", func() {
+		agentCondition := func(agentName, condType string) *metav1.Condition {
+			var a kubeadpv1alpha1.Agent
+			if err := k8sClient.Get(ctx, types.NamespacedName{
+				Name: agentName, Namespace: agentNamespace,
+			}, &a); err != nil {
+				return nil
+			}
+			return meta.FindStatusCondition(a.Status.Conditions, condType)
+		}
+
+		It("Should report DeploymentNotReady while the deployment rolls out and Suspended when suspended", func() {
+			agentName := "test-ready-condition-agent"
+
+			By("Creating an Agent")
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: agentName, Namespace: agentNamespace},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
+				},
+			}
+			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
+
+			By("Expecting the Ready condition to report the deployment not ready")
+			Eventually(func() bool {
+				cond := agentCondition(agentName, "Ready")
+				return cond != nil && cond.Status == metav1.ConditionFalse && cond.Reason == "DeploymentNotReady"
+			}, timeout, interval).Should(BeTrue(), "the Ready condition must follow status.ready while the deployment is not rolled out")
+
+			By("Suspending the Agent")
+			var updatedAgent kubeadpv1alpha1.Agent
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: agentName, Namespace: agentNamespace}, &updatedAgent)).Should(Succeed())
+			updatedAgent.Spec.Suspend = true
+			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
+
+			By("Expecting the Ready condition to report Suspended")
+			Eventually(func() bool {
+				cond := agentCondition(agentName, "Ready")
+				return cond != nil && cond.Status == metav1.ConditionFalse && cond.Reason == "Suspended"
+			}, timeout, interval).Should(BeTrue(), "a suspended Agent must carry a consistent Ready condition")
 
 			By("Cleaning up the Agent")
 			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())

@@ -178,7 +178,7 @@ describe('AgentDetailPage', () => {
 
     expect(screen.getByText(/Worker loaded global instructions from \/etc\/kubeadp-agent\/instructions\/global\.md/)).toBeInTheDocument();
     expect(screen.getByText(/Invisible/)).toBeInTheDocument();
-    expect(screen.getByText(/worker\.sandbox\.roPaths/)).toBeInTheDocument();
+    expect(screen.getByText(/spec\.grants\.roPaths of the Job, Session or Project/)).toBeInTheDocument();
   });
 
   it('shows "New Job" button', async () => {

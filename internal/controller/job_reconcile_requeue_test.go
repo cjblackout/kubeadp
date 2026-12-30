@@ -178,6 +178,18 @@ func TestEnqueueForAgentPod(t *testing.T) {
 		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a1"}},
 		Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted},
 	}
+	// A finished Job the worker may run again (self-terminated after a restart,
+	// within the reopen window) is enqueued too: the pod change is the restart signal.
+	completed := metav1.Now()
+	jResumable := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j-resumable", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a1"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseCompleted, JobID: "w-1",
+			Worker:         &kubeadpv1alpha1.WorkerJobStatus{Status: "self-terminated"},
+			CompletionTime: &completed,
+		},
+	}
 	sess := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "default"},
 		Spec:       kubeadpv1alpha1.AgentSessionSpec{AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "a1"}},
@@ -190,11 +202,18 @@ func TestEnqueueForAgentPod(t *testing.T) {
 		},
 	}
 
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(jRunning, jDone, sess).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(jRunning, jDone, jResumable, sess).Build()
 	jr := &JobReconciler{Client: c}
 	reqs := jr.enqueueJobsForAgentPod(context.Background(), pod)
-	if len(reqs) != 1 || reqs[0].Name != "j-run" {
-		t.Fatalf("expected only j-run enqueued, got %+v", reqs)
+	if len(reqs) != 2 {
+		t.Fatalf("expected j-run and j-resumable enqueued, got %+v", reqs)
+	}
+	byName := map[string]bool{}
+	for _, r := range reqs {
+		byName[r.Name] = true
+	}
+	if !byName["j-run"] || !byName["j-resumable"] {
+		t.Fatalf("expected j-run and j-resumable enqueued, got %+v", reqs)
 	}
 
 	sr := &AgentSessionReconciler{Client: c}

@@ -191,6 +191,30 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 				record(req, "", errors.New("cancelled: the Job is stopped"))
 				continue
 			}
+			// The agent restarted and the worker may have resumed the job on its
+			// own, which only the restart end states say (self-terminated, or a
+			// job given up as lost). When the worker runs the job again, the retry
+			// that waits for it is answered as done by the resumed run, no second
+			// turn starts, and the Job counts against the capacity once (its own
+			// worker job runs). A retry with a prompt delivers the prompt to the
+			// running job as a message; while that fails, the request stays queued.
+			if req.Type == "retry" && wc != nil && job.Status.Worker != nil &&
+				(job.Status.Worker.Status == "self-terminated" || job.Status.Worker.Status == "lost") &&
+				workerJobRuns(ctx, wc, jobID, nil) {
+				if req.Prompt != "" {
+					if _, err := wc.Message(ctx, jobID, req.Prompt); err != nil {
+						blocked = &admission{reason: kubeadpv1alpha1.ReasonActionWaitingForWorker, message: "the retry prompt is not delivered to the resumed job yet", requeue: DefaultQueuedRequeueDelay}
+						waiting = append(waiting, req)
+						continue
+					}
+				}
+				result := "the agent restarted and resumed the job; the retry was answered by the resumed run, no second turn was started"
+				if req.Prompt != "" {
+					result = "the agent restarted and resumed the job; the prompt was delivered to the running job as a message, no second turn was started"
+				}
+				record(req, result, nil)
+				continue
+			}
 			// A retry waits until the Agent admits it. Only a wait that can never
 			// make progress is time-boxed (Agent suspended / server not ready);
 			// a retry waiting because the Agent is otherwise busy lasts without

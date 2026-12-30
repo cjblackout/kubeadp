@@ -865,7 +865,11 @@ func (r *JobReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // enqueueJobsForAgentPod enqueues all non-terminal Jobs referencing an Agent
-// when one of that Agent's server Pods changes (e.g. restart/eviction).
+// when one of that Agent's server Pods changes (e.g. restart/eviction), plus
+// finished Jobs whose worker job may run again (mayRunAgain): a pod change is
+// the restart signal that a self-terminated or lost job must be compared with
+// its worker job, so the resume is picked up without waiting for the periodic
+// re-enqueue.
 func (r *JobReconciler) enqueueJobsForAgentPod(ctx context.Context, obj client.Object) []reconcile.Request {
 	labels := obj.GetLabels()
 	if labels == nil || labels["app.kubernetes.io/component"] != "server" {
@@ -882,10 +886,11 @@ func (r *JobReconciler) enqueueJobsForAgentPod(ctx context.Context, obj client.O
 			return nil
 		}
 	}
+	now := time.Now()
 	var reqs []reconcile.Request
 	for i := range jobs.Items {
 		j := &jobs.Items[i]
-		if isJobFinished(j.Status.Phase) {
+		if isJobFinished(j.Status.Phase) && !mayRunAgain(j, now) {
 			continue
 		}
 		if j.Spec.AgentRef != nil && j.Spec.AgentRef.Name == agentName {

@@ -535,7 +535,7 @@ func buildContextInitContainer(workspaceDir string, fileMounts []fileMount, dirM
 }
 
 // buildPluginInitContainer creates an init container that installs OpenCode plugins
-// and npm MCP servers via npm into the shared /plugins volume. The executor container
+// and npm MCP servers via npm into the shared /plugins volume. The server container
 // then loads plugins from file:///plugins/node_modules/<package> without needing npm
 // itself, and the worker starts MCP servers as `node /plugins/node_modules/<package>`
 // entry points.

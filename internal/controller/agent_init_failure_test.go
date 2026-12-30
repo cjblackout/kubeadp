@@ -11,6 +11,11 @@ import (
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -108,6 +113,162 @@ func TestReportInitFailureSetsConditionAndWarns(t *testing.T) {
 	reportInitFailure(context.Background(), agent, initFailureObservation{})
 	if sink.lines != before {
 		t.Error("a healthy pod must not log")
+	}
+}
+
+func TestObserveInitContainerFailureStaleRecovery(t *testing.T) {
+	failedAt := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	// status builds a container that failed at failedAt (its last termination)
+	// and is now in the given state.
+	status := func(name string, state corev1.ContainerState) corev1.ContainerStatus {
+		return corev1.ContainerStatus{
+			Name:  name,
+			State: state,
+			LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+				ExitCode: 1, FinishedAt: metav1.Time{Time: failedAt}, Message: "clone failed",
+			}},
+		}
+	}
+
+	t.Run("init container running again after the failure is not counted", func(t *testing.T) {
+		cs := status("repo-sync", corev1.ContainerState{Running: &corev1.ContainerStateRunning{
+			StartedAt: metav1.Time{Time: failedAt.Add(30 * time.Second)},
+		}})
+		obs := observeInitContainerFailure(&corev1.Pod{Status: corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{cs},
+		}})
+		if obs.ContainerName != "" {
+			t.Errorf("observation = %+v, want none: the failure is stale", obs)
+		}
+	})
+
+	t.Run("init container running since before the failure is still counted", func(t *testing.T) {
+		cs := status("repo-sync", corev1.ContainerState{Running: &corev1.ContainerStateRunning{
+			StartedAt: metav1.Time{Time: failedAt.Add(-time.Minute)},
+		}})
+		obs := observeInitContainerFailure(&corev1.Pod{Status: corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{cs},
+		}})
+		if obs.ContainerName != "repo-sync" || obs.ExitCode != 1 {
+			t.Errorf("observation = %+v, want the failure of %q", obs, "repo-sync")
+		}
+	})
+}
+
+func serverPodWithInitStatus(name string, createdAt time.Time, terminating bool, statuses ...corev1.ContainerStatus) *corev1.Pod {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              name,
+			Namespace:         "default",
+			Labels:            getServerLabels("agent"),
+			CreationTimestamp: metav1.Time{Time: createdAt},
+		},
+		Status: corev1.PodStatus{InitContainerStatuses: statuses},
+	}
+	if terminating {
+		now := metav1.Now()
+		pod.DeletionTimestamp = &now
+		pod.Finalizers = []string{"test/finalizer"}
+	}
+	return pod
+}
+
+func initFailureStatus() corev1.ContainerStatus {
+	return corev1.ContainerStatus{
+		Name: "repo-sync",
+		State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			ExitCode: 1, FinishedAt: metav1.Now(), Message: "clone failed",
+		}},
+	}
+}
+
+func TestObserveServerInitFailureIgnoresStalePods(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	_ = corev1.AddToScheme(scheme)
+	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default"}}
+	older := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+	newer := older.Add(time.Hour)
+
+	observe := func(t *testing.T, objs ...client.Object) initFailureObservation {
+		t.Helper()
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+		r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+		return r.observeServerInitFailure(context.Background(), agent)
+	}
+
+	t.Run("failure of a replaced pod does not count", func(t *testing.T) {
+		obs := observe(t, agent,
+			serverPodWithInitStatus("agent-server-old", older, false, initFailureStatus()),
+			serverPodWithInitStatus("agent-server-new", newer, false))
+		if obs.ContainerName != "" {
+			t.Errorf("observation = %+v, want none: the pod with the failure is replaced", obs)
+		}
+	})
+
+	t.Run("failure of a terminating pod does not count", func(t *testing.T) {
+		obs := observe(t, agent,
+			serverPodWithInitStatus("agent-server-old", older, true, initFailureStatus()),
+			serverPodWithInitStatus("agent-server-new", newer, false))
+		if obs.ContainerName != "" {
+			t.Errorf("observation = %+v, want none: the pod with the failure is terminating", obs)
+		}
+	})
+
+	t.Run("failure of the current pod counts", func(t *testing.T) {
+		obs := observe(t, agent,
+			serverPodWithInitStatus("agent-server-0", older, false, initFailureStatus()))
+		if obs.ContainerName != "repo-sync" || obs.ExitCode != 1 {
+			t.Errorf("observation = %+v, want the failure of the current pod", obs)
+		}
+	})
+
+	t.Run("only terminating pods report nothing", func(t *testing.T) {
+		obs := observe(t, agent,
+			serverPodWithInitStatus("agent-server-0", older, true, initFailureStatus()))
+		if obs.ContainerName != "" {
+			t.Errorf("observation = %+v, want none: no current pod", obs)
+		}
+	})
+
+	t.Run("tied creation time falls back to the UID", func(t *testing.T) {
+		obs := observe(t, agent,
+			serverPodWithInitStatus("agent-server-a", older, false, initFailureStatus()),
+			func() *corev1.Pod {
+				pod := serverPodWithInitStatus("agent-server-b", older, false)
+				pod.UID = types.UID("zzz")
+				return pod
+			}())
+		if obs.ContainerName != "" {
+			t.Errorf("observation = %+v, want none: the newer UID pod is current", obs)
+		}
+	})
+}
+
+func TestReadyConditionFor(t *testing.T) {
+	cases := []struct {
+		name          string
+		ready, deploy bool
+		worker        bool
+		wantStatus    metav1.ConditionStatus
+		wantReason    string
+		wantInMessage string
+	}{
+		{"ready", true, true, true, metav1.ConditionTrue, "Ready", "ready"},
+		{"deployment rolling out", false, false, true, metav1.ConditionFalse, "DeploymentNotReady", "deployment"},
+		{"worker not ready", false, true, false, metav1.ConditionFalse, "WorkerNotReady", "worker"},
+		{"neither ready", false, false, false, metav1.ConditionFalse, "DeploymentNotReady", "deployment"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, reason, message := readyConditionFor(tc.ready, tc.deploy, tc.worker)
+			if status != tc.wantStatus || reason != tc.wantReason {
+				t.Errorf("got (%v, %q), want (%v, %q)", status, reason, tc.wantStatus, tc.wantReason)
+			}
+			if !strings.Contains(strings.ToLower(message), tc.wantInMessage) {
+				t.Errorf("message = %q, want it to mention %q", message, tc.wantInMessage)
+			}
+		})
 	}
 }
 

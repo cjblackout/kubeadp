@@ -627,7 +627,7 @@ export const mockAgents: Agent[] = [
         type: 'MountsVisible',
         status: 'False',
         reason: 'Invisible',
-        message: 'Some mounted files or environment variables are invisible to jobs: mount is under /tmp, which jobs replace with a private tmpfs; add its directory to worker.sandbox.roPaths or move it outside /tmp',
+        message: 'Some mounted files or environment variables are invisible to jobs: mount is under /tmp, which jobs replace with a private tmpfs; list its directory in spec.grants.roPaths of the Job, Session or Project, or move it outside /tmp',
       },
     ],
     credentials: [

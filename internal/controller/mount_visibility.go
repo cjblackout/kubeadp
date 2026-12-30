@@ -16,9 +16,9 @@ import (
 // A worker job runs in a sandbox with its own private /tmp and its own HOME:
 // it only sees a read-only view (the default read roots /usr, /lib, /bin,
 // /sbin, /etc, /opt/tools, the context mounts, /skills, /plugins, /tools and
-// the paths listed in worker.sandbox.roPaths plus any extra
-// KUBEADP_SANDBOX_RO_PATHS), a read-write worktree, the server HOME as a shared
-// rw path, and its private per-session tmpfs mounted at
+// the paths listed in spec.grants.roPaths of the Job, Session or Project plus
+// any extra KUBEADP_SANDBOX_RO_PATHS), a read-write worktree, the server HOME
+// as a shared rw path, and its private per-session tmpfs mounted at
 // /tmp/agent-sandbox-<jobid>. Anything else mounted on the worker pod's
 // filesystem — in particular under the server's /tmp, which jobs replace with a
 // fresh private tmpfs — is invisible to jobs.
@@ -26,7 +26,7 @@ import (
 // detectMountVisibility looks for such invisible mounts and environment
 // variables and reports a human-readable finding for each one so the operator
 // can surface them on the Agent. It only inspects the Agent's own wiring
-// (podSpec.extraVolumeMounts/extraEnv, credentials, worker.sandbox); the
+// (podSpec.extraVolumeMounts/extraEnv, credentials); the
 // server-only mounts the controller itself creates (/tools, the workspace, the
 // session volume at /data/sessions — including the persisted HOME
 // /data/sessions/home — /etc/kubeadp, /etc/kubeadp-agent, the context and
@@ -49,7 +49,7 @@ var serverOnlyMountRoots = []string{
 }
 
 // defaultReadRoots are the read-only roots the job sandbox exposes by default
-// (mirrors the worker policy), independent of worker.sandbox.roPaths.
+// (mirrors the worker policy), independent of spec.grants.roPaths.
 var defaultReadRoots = []string{
 	"/usr",
 	"/lib",
@@ -104,7 +104,7 @@ func detectMountVisibility(cfg agentConfig) []string {
 		}
 		if msg := isInvisibleMount(path, roPaths); msg != "" {
 			findings = append(findings, fmt.Sprintf(
-				"env var %s points at %s, which jobs cannot see (%s); move the file outside the sandbox tmp and list its parent directory in worker.sandbox.roPaths",
+				"env var %s points at %s, which jobs cannot see (%s); move the file outside /tmp or list its parent directory in spec.grants.roPaths of the Job, Session or Project",
 				ev.Name, path, msg))
 		}
 	}
@@ -114,8 +114,7 @@ func detectMountVisibility(cfg agentConfig) []string {
 
 // effectiveROPaths returns the read-only roots jobs see, replicating the
 // KUBEADP_SANDBOX_RO_PATHS computation in BuildServerDeployment: the
-// controller-managed roots, plus worker.sandbox.roPaths and any extra
-// KUBEADP_SANDBOX_RO_PATHS override.
+// controller-managed roots, plus any extra KUBEADP_SANDBOX_RO_PATHS override.
 func effectiveROPaths(cfg agentConfig) []string {
 	set := make(map[string]bool)
 	add := func(p string) {
@@ -172,7 +171,7 @@ func effectiveEnvAllow(cfg agentConfig) []string {
 	return uniqueStrings(list)
 }
 
-// extraVolumeMounts returns the user-supplied volume mounts on the executor
+// extraVolumeMounts returns the user-supplied volume mounts on the server
 // container. System-container overrides are ignored: they mount onto init
 // containers, not the running sandbox.
 func extraVolumeMounts(cfg agentConfig) []corev1.VolumeMount {
@@ -194,7 +193,7 @@ func extraEnvVars(cfg agentConfig) []corev1.EnvVar {
 // is unreachable from inside a job sandbox. It returns "" when the mount is
 // visible, or a short reason when it is invisible. A mount is invisible when it
 // sits under the server /tmp (which jobs replace with a fresh private tmpfs)
-// without being covered by the documented fix (worker.sandbox.roPaths). Mounts
+// without being covered by the documented fix (spec.grants.roPaths). Mounts
 // the controller creates, the default read roots and /etc are always visible.
 func isInvisibleMount(mountPath string, roPaths []string) string {
 	p := strings.TrimSuffix(filepath.Clean(mountPath), "/")
@@ -221,7 +220,7 @@ func isInvisibleMount(mountPath string, roPaths []string) string {
 	// ephemeral server HOME /tmp when session persistence is off): jobs get a
 	// fresh private tmpfs instead.
 	if isUnderPath(p, "/tmp") {
-		return "mount is under /tmp, which jobs replace with a private tmpfs; add its directory to worker.sandbox.roPaths or move it outside /tmp"
+		return "mount is under /tmp, which jobs replace with a private tmpfs; list its directory in spec.grants.roPaths of the Job, Session or Project, or move it outside /tmp"
 	}
 	return ""
 }

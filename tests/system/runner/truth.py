@@ -200,7 +200,7 @@ class Cluster:
 
         Job worktrees live in the Agent server Deployment pod, which is labelled
         app.kubernetes.io/component=server + app.kubernetes.io/instance=<agent>
-        + kubeadp.io/agent=<agent>; the executor container is "kubeadp-agent".
+        + kubeadp.io/agent=<agent>; the server container is "kubeadp-agent".
         """
         out = self._run(
             "kubectl", "get", "pod", "-n", namespace,
