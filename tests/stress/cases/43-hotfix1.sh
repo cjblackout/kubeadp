@@ -586,6 +586,51 @@ spec:
   return 0
 }
 
+# The log of a session without memory lists the turn a message starts, with its
+# duration, and never the text of the message or of the answer.
+case_sessions_15_turns_in_the_log() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  local sess="stress-sess-turns" text="TURNTEXT4711"
+
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
+  ensure_orchestrator "stress-orch" "stress-team" || return 1
+  require_agent_ready "stress-orch" || return $?
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+  project: stress-orch
+  model: mock/mock-model
+EOF
+  wait_session_running "$sess" 120 || return 1
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess}/message" "{\"text\":\"${text}\"}"
+  assert_http_status "202" "the message is accepted" || return 1
+
+  _s15_turn_done() {
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess}/log"
+    jq -es 'any(.[]; .event == "turn_started") and any(.[]; .event == "turn_finished" and .duration_ms != null)' <<<"$REST_BODY" >/dev/null 2>&1
+  }
+  if ! poll_until 90 2 "the turn is in the session log" _s15_turn_done; then
+    fail_case "turn_started and turn_finished with duration_ms" "log=${REST_BODY:0:600}" "$sess"
+    return 1
+  fi
+  if grep -q "$text" <<<"$REST_BODY"; then
+    fail_case "no text of the conversation in the log" "log=${REST_BODY:0:600}" "$sess"
+    return 1
+  fi
+  return 0
+}
+
 # The agent's sign-in file (.claude/.credentials.json) reaches the run homes:
 # a run started after the agent signed in gets the file through the home
 # prepare, the sign-in watcher updates the run home of an already running run

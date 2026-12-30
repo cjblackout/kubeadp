@@ -321,18 +321,18 @@ spec:
 EOF
   _gitval_reason() {
     kctl -n "$STRESS_NS" get projects.kubeadp.io stress-proj-gitval \
-      -o jsonpath='{.status.conditions[?(@.type=="Valid")].reason}' 2>/dev/null > /tmp/gitval-reason
+      -o jsonpath='{.status.conditions[?(@.type=="Valid")].reason}' 2>/dev/null > ${TMPDIR:-/tmp}/gitval-reason
   }
   _gitval_message() {
     kctl -n "$STRESS_NS" get projects.kubeadp.io stress-proj-gitval \
-      -o jsonpath='{.status.conditions[?(@.type=="Valid")].message}' 2>/dev/null > /tmp/gitval-message
+      -o jsonpath='{.status.conditions[?(@.type=="Valid")].message}' 2>/dev/null > ${TMPDIR:-/tmp}/gitval-message
   }
-  _reason_is() { _gitval_reason; [[ "$(cat /tmp/gitval-reason)" == "$1" ]]; }
+  _reason_is() { _gitval_reason; [[ "$(cat ${TMPDIR:-/tmp}/gitval-reason)" == "$1" ]]; }
   # No repositories: the Secret of the context is unresolved.
   poll_until 30 2 "the Project is invalid without repositories" _reason_is "GitSecretUnresolved" || return 1
   _gitval_message
-  assert_contains "$(cat /tmp/gitval-message)" "add the repository to spec.repos of the Project, or remove the secretRef" "the message names the remedy" || return 1
-  assert_contains "$(cat /tmp/gitval-message)" "ctx-git" "the message names the context" || return 1
+  assert_contains "$(cat ${TMPDIR:-/tmp}/gitval-message)" "add the repository to spec.repos of the Project, or remove the secretRef" "the message names the remedy" || return 1
+  assert_contains "$(cat ${TMPDIR:-/tmp}/gitval-message)" "ctx-git" "the message names the context" || return 1
   # A repository under spec.repos reads the host with the Secret: valid.
   kctl -n "$STRESS_NS" patch projects.kubeadp.io stress-proj-gitval --type merge \
     -p '{"spec":{"repos":[{"name":"docs","git":{"repository":"https://example.com/team/docs.git","secretRef":{"name":"stress-git-secret"}}}]}}' >/dev/null
@@ -369,7 +369,7 @@ case_projects_10_project_git_context_run_error() {
   kctl -n "$STRESS_NS" create secret generic stress-gitrun-secret \
     --from-literal=username=u --from-literal=password=p \
     --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
-  mock_config > /tmp/gitrun-config
+  mock_config > ${TMPDIR:-/tmp}/gitrun-config
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Project
@@ -398,7 +398,7 @@ spec:
   teamRef:
     name: stress-agents
   workspaceDir: /workspace
-  config: $(cat /tmp/gitrun-config)
+  config: $(cat ${TMPDIR:-/tmp}/gitrun-config)
 EOF
   wait_agent_ready "stress-agent-git" 180 || return 1
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Kubernetes wrapper with strict production safety guards, label discovery, lazy fixtures, and in-process polling.
 
-DRY_RUN_LOG="${DRY_RUN_LOG:-/tmp/kubeadp-stress-dryrun.log}"
+DRY_RUN_LOG="${DRY_RUN_LOG:-${TMPDIR:-/tmp}/kubeadp-stress-dryrun.log}"
 STRESS_OPERATOR_NS="${STRESS_OPERATOR_NS:-}"
 STRESS_CONTROLLER_DEPLOY="${STRESS_CONTROLLER_DEPLOY:-}"
 STRESS_SERVER_DEPLOY="${STRESS_SERVER_DEPLOY:-}"
 STRESS_SERVER_SVC="${STRESS_SERVER_SVC:-}"
 STRESS_SERVER_PORT="${STRESS_SERVER_PORT:-2746}"
 STRESS_AGENT_IMAGE="${STRESS_AGENT_IMAGE:-}"
-STRESS_FAILED_AGENTS_FILE="${STRESS_FAILED_AGENTS_FILE:-/tmp/kubeadp-stress-failed-agents-${STRESS_RUN_ID}}"
+STRESS_FAILED_AGENTS_FILE="${STRESS_FAILED_AGENTS_FILE:-${TMPDIR:-/tmp}/kubeadp-stress-failed-agents-${STRESS_RUN_ID}}"
 PEAK_PODS=0
 
 discover_operator() {
