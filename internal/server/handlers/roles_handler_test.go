@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	authzv1 "k8s.io/api/authorization/v1"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apivalidation "k8s.io/apimachinery/pkg/api/validation"
@@ -24,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -43,6 +46,7 @@ func newTestRolesRouter(t *testing.T, kubeInit []runtime.Object, kubeadpInit []c
 	kc := fake.NewClientBuilder().WithScheme(scheme).WithObjects(kubeadpInit...).Build()
 	h := NewRolesHandler(kc, cs, ctrlSAName, ctrlSANamespace)
 	r := chi.NewRouter()
+	r.Get("/api/v1/roles", h.ListAllRoles)
 	r.Route("/api/v1/namespaces/{namespace}/roles", func(r chi.Router) {
 		r.Get("/", h.ListRoles)
 		r.Post("/", h.CreateRole)
@@ -457,7 +461,7 @@ func TestListRoles_ReportsUsedByAndAvailability(t *testing.T) {
 			},
 		},
 	}
-	r, cs, _ := newTestRolesRouter(t, []runtime.Object{&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "view"}, Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}}}}, []client.Object{job}, "kubeadp-controller", "kubeadp")
+	r, cs, _ := newTestRolesRouter(t, []runtime.Object{&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "view", Labels: map[string]string{RoleLabelKey: RoleLabelValue}}, Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}}}}, []client.Object{job}, "kubeadp-controller", "kubeadp")
 	allowSAR(cs)
 
 	rec := doJSON(r, http.MethodGet, "/api/v1/clusterroles", nil)
@@ -485,7 +489,7 @@ func TestListRoles_ReportsUsedByAndAvailability(t *testing.T) {
 }
 
 func TestListRoles_AfterRelease_ReleasedHere(t *testing.T) {
-	r, cs, _ := newTestRolesRouter(t, []runtime.Object{&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "view"}, Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}}}}, nil, "kubeadp-controller", "kubeadp")
+	r, cs, _ := newTestRolesRouter(t, []runtime.Object{&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "view", Labels: map[string]string{RoleLabelKey: RoleLabelValue}}, Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}}}}, nil, "kubeadp-controller", "kubeadp")
 	allowSAR(cs)
 
 	if rec := doJSON(r, http.MethodPost, "/api/v1/clusterroles/view/available", types.SetRoleAvailableRequest{Available: true}); rec.Code != http.StatusOK {
@@ -623,7 +627,7 @@ func TestListRoles_UsedByResolvesRoleNamespace(t *testing.T) {
 			},
 		},
 	}
-	r, cs, _ := newTestRolesRouter(t, []runtime.Object{&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "editor", Namespace: "team-a"}, Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}}}}, []client.Object{job}, "kubeadp-controller", "kubeadp")
+	r, cs, _ := newTestRolesRouter(t, []runtime.Object{&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "editor", Namespace: "team-a", Labels: map[string]string{RoleLabelKey: RoleLabelValue}}, Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}}}}, []client.Object{job}, "kubeadp-controller", "kubeadp")
 	allowSAR(cs)
 
 	rec := doJSON(r, http.MethodGet, "/api/v1/namespaces/team-a/roles", nil)
@@ -680,7 +684,7 @@ func TestGetClusterRole_UsedByHonorsNamespaceParam(t *testing.T) {
 			Access: &kubeadpv1alpha1.AccessSpec{Roles: []kubeadpv1alpha1.AccessRole{{Kind: kubeadpv1alpha1.AccessRoleKindClusterRole, Name: "view"}}},
 		},
 	}
-	r, _, _ := newTestRolesRouter(t, []runtime.Object{&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "view"}, Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}}}}, []client.Object{jobA, jobB}, "kubeadp-controller", "kubeadp")
+	r, _, _ := newTestRolesRouter(t, []runtime.Object{&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "view", Labels: map[string]string{RoleLabelKey: RoleLabelValue}}, Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}}}}, []client.Object{jobA, jobB}, "kubeadp-controller", "kubeadp")
 
 	rec := doJSON(r, http.MethodGet, "/api/v1/clusterroles/view?namespace=team-a", nil)
 	if rec.Code != http.StatusOK {
@@ -701,7 +705,7 @@ func TestListClusterRoles_LabelledRoleStaysListed(t *testing.T) {
 	labelled := &rbacv1.ClusterRole{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        "my-labelled-role",
-			Labels:      map[string]string{grantManagedByLabel: grantManagedByValue, grantRoleLabel: "true"},
+			Labels:      map[string]string{RoleLabelKey: RoleLabelValue, grantManagedByLabel: grantManagedByValue, grantRoleLabel: "true"},
 			Annotations: map[string]string{grantForAnnotation: "ClusterRole//someother"},
 		},
 		Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}},
@@ -725,5 +729,265 @@ func TestListClusterRoles_LabelledRoleStaysListed(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("a labelled non-grant role must stay listed, got %+v", roles.Items)
+	}
+}
+
+func TestRoles_UnlabelledInvisibleInListAndGet(t *testing.T) {
+	unlabelledRole := &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{Name: "secret-internal", Namespace: "team-a"},
+		Rules:      []rbacv1.PolicyRule{{Verbs: []string{"get"}}},
+	}
+	labelledRole := &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{Name: "visible-role", Namespace: "team-a", Labels: map[string]string{RoleLabelKey: RoleLabelValue}},
+		Rules:      []rbacv1.PolicyRule{{Verbs: []string{"get"}}},
+	}
+	unlabelledCR := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: "cluster-internal"},
+		Rules:      []rbacv1.PolicyRule{{Verbs: []string{"get"}}},
+	}
+	labelledCR := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: "visible-cr", Labels: map[string]string{RoleLabelKey: RoleLabelValue}},
+		Rules:      []rbacv1.PolicyRule{{Verbs: []string{"get"}}},
+	}
+	r, _, _ := newTestRolesRouter(t, []runtime.Object{unlabelledRole, labelledRole, unlabelledCR, labelledCR}, nil, "kubeadp-controller", "kubeadp")
+
+	// ListAllRoles returns only labelled roles.
+	rec := doJSON(r, http.MethodGet, "/api/v1/roles", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/roles status = %d; body = %s", rec.Code, rec.Body.String())
+	}
+	var all types.ListRolesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &all); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(all.Items) != 2 {
+		t.Fatalf("expected 2 labelled roles, got %d: %+v", len(all.Items), all.Items)
+	}
+	for _, it := range all.Items {
+		if it.Name == "secret-internal" || it.Name == "cluster-internal" {
+			t.Fatalf("unlabelled role %q must not be listed", it.Name)
+		}
+	}
+
+	// Namespaced list and cluster list also exclude unlabelled roles.
+	rec = doJSON(r, http.MethodGet, "/api/v1/namespaces/team-a/roles", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET namespaced roles status = %d", rec.Code)
+	}
+	var nsResp types.ListRolesResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &nsResp)
+	if len(nsResp.Items) != 1 || nsResp.Items[0].Name != "visible-role" {
+		t.Fatalf("expected only visible-role, got %+v", nsResp.Items)
+	}
+
+	rec = doJSON(r, http.MethodGet, "/api/v1/clusterroles", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET clusterroles status = %d", rec.Code)
+	}
+	var crResp types.ListRolesResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &crResp)
+	if len(crResp.Items) != 1 || crResp.Items[0].Name != "visible-cr" {
+		t.Fatalf("expected only visible-cr, got %+v", crResp.Items)
+	}
+
+	// Single GET on an unlabelled role answers 404, identical to a missing role.
+	for _, path := range []string{
+		"/api/v1/namespaces/team-a/roles/secret-internal",
+		"/api/v1/clusterroles/cluster-internal",
+	} {
+		rec = doJSON(r, http.MethodGet, path, nil)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s status = %d, want 404; body = %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestListAllRoles_ForbiddenWithoutRight(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}}
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "visible", Namespace: "team-a", Labels: map[string]string{RoleLabelKey: RoleLabelValue}}}
+	r, cs, _ := newTestRolesRouter(t, []runtime.Object{ns, role}, nil, "kubeadp-controller", "kubeadp")
+	cs.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		sar := action.(k8stesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
+		sar.Status.Allowed = false
+		return true, sar, nil
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/roles", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey, &authmiddleware.UserInfo{Username: "nobody"}))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403; body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestListAllRoles_NamespaceLimitedCaller(t *testing.T) {
+	roleA := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "role-a", Namespace: "team-a", Labels: map[string]string{RoleLabelKey: RoleLabelValue}}}
+	roleB := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "role-b", Namespace: "team-b", Labels: map[string]string{RoleLabelKey: RoleLabelValue}}}
+	cr := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "cluster-view", Labels: map[string]string{RoleLabelKey: RoleLabelValue}}}
+	r, cs, _ := newTestRolesRouter(t, []runtime.Object{roleA, roleB, cr}, nil, "kubeadp-controller", "kubeadp")
+	cs.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		sar := action.(k8stesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
+		ra := sar.Spec.ResourceAttributes
+		sar.Status.Allowed = ra != nil && ra.Group == "kubeadp.io" && ra.Resource == "roles" && ra.Verb == "list" && ra.Namespace == "team-a"
+		return true, sar, nil
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/roles", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authmiddleware.UserInfoKey, &authmiddleware.UserInfo{Username: "alice"}))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+	}
+	var resp types.ListRolesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(resp.Items) != 1 || resp.Items[0].Name != "role-a" || resp.Items[0].Namespace != "team-a" {
+		t.Fatalf("namespace-limited caller should only see team-a/role-a, got %+v", resp.Items)
+	}
+}
+
+func TestCreateRole_AlwaysSetsRoleLabel(t *testing.T) {
+	r, cs := newTestRolesRouterDefault(t)
+
+	rec := doJSON(r, http.MethodPost, "/api/v1/namespaces/team-a/roles", map[string]any{
+		"name":   "reader",
+		"labels": map[string]string{RoleLabelKey: "false", "extra": "ignored"},
+		"rules":  []rbacv1.PolicyRule{{Verbs: []string{"get"}}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create role status = %d; body = %s", rec.Code, rec.Body.String())
+	}
+	role, err := cs.RbacV1().Roles("team-a").Get(t.Context(), "reader", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get created role: %v", err)
+	}
+	if role.Labels[RoleLabelKey] != RoleLabelValue {
+		t.Fatalf("created Role must carry %s=%s, got labels %+v", RoleLabelKey, RoleLabelValue, role.Labels)
+	}
+
+	rec = doJSON(r, http.MethodPost, "/api/v1/clusterroles", map[string]any{
+		"name":   "cluster-reader",
+		"labels": map[string]string{RoleLabelKey: "false"},
+		"rules":  []rbacv1.PolicyRule{{Verbs: []string{"get"}}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create clusterrole status = %d; body = %s", rec.Code, rec.Body.String())
+	}
+	cr, err := cs.RbacV1().ClusterRoles().Get(t.Context(), "cluster-reader", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get created clusterrole: %v", err)
+	}
+	if cr.Labels[RoleLabelKey] != RoleLabelValue {
+		t.Fatalf("created ClusterRole must carry %s=%s, got labels %+v", RoleLabelKey, RoleLabelValue, cr.Labels)
+	}
+}
+
+func TestUpdateRole_PreservesRoleLabel(t *testing.T) {
+	existing := &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "editor",
+			Namespace:       "team-a",
+			ResourceVersion: "1",
+			Labels:          map[string]string{RoleLabelKey: RoleLabelValue, "team": "a"},
+		},
+		Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}},
+	}
+	r, cs, _ := newTestRolesRouter(t, []runtime.Object{existing}, nil, "kubeadp-controller", "kubeadp")
+
+	rec := doJSON(r, http.MethodPut, "/api/v1/namespaces/team-a/roles/editor", types.RoleRequest{
+		Rules:           []rbacv1.PolicyRule{{Verbs: []string{"list"}}},
+		ResourceVersion: "1",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update status = %d; body = %s", rec.Code, rec.Body.String())
+	}
+	got, err := cs.RbacV1().Roles("team-a").Get(t.Context(), "editor", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get updated role: %v", err)
+	}
+	if got.Labels[RoleLabelKey] != RoleLabelValue || got.Labels["team"] != "a" {
+		t.Fatalf("update must preserve %s=%s and other labels, got %+v", RoleLabelKey, RoleLabelValue, got.Labels)
+	}
+}
+
+func TestLabelGivesNoGrant(t *testing.T) {
+	labelled := &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "only-labelled",
+			Namespace: "team-a",
+			Labels:    map[string]string{RoleLabelKey: RoleLabelValue},
+		},
+		Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}},
+	}
+	r, _, _ := newTestRolesRouter(t, []runtime.Object{labelled}, nil, "kubeadp-controller", "kubeadp")
+
+	rec := doJSON(r, http.MethodGet, "/api/v1/namespaces/team-a/roles/only-labelled", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get status = %d; body = %s", rec.Code, rec.Body.String())
+	}
+	var item types.RoleItem
+	if err := json.Unmarshal(rec.Body.Bytes(), &item); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if item.AvailableForAccess == nil || *item.AvailableForAccess {
+		t.Fatalf("label alone must never make a role available for access, got %v", item.AvailableForAccess)
+	}
+	if item.ReleasedHere {
+		t.Fatalf("label alone must never set ReleasedHere")
+	}
+}
+
+func TestListRoles_GrantListErrorIsReturned(t *testing.T) {
+	labelled := &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "visible",
+			Namespace: "team-a",
+			Labels:    map[string]string{RoleLabelKey: RoleLabelValue},
+		},
+		Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}},
+	}
+	r, cs, _ := newTestRolesRouter(t, []runtime.Object{labelled}, nil, "kubeadp-controller", "kubeadp")
+	cs.PrependReactor("list", "roles", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la, ok := action.(k8stesting.ListAction)
+		if ok && la.GetListRestrictions().Labels.String() == grantRoleLabel+"=true" {
+			return true, nil, errors.New("grant list unavailable")
+		}
+		return false, nil, nil
+	})
+
+	for _, path := range []string{"/api/v1/roles", "/api/v1/namespaces/team-a/roles"} {
+		rec := doJSON(r, http.MethodGet, path, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("GET %s status = %d, want 500; body = %s", path, rec.Code, rec.Body.String())
+		}
+		if !bytes.Contains(rec.Body.Bytes(), []byte("Failed to list role grants")) {
+			t.Fatalf("GET %s expected grant error message, got %s", path, rec.Body.String())
+		}
+	}
+
+	cr := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "visible-cr",
+			Labels: map[string]string{RoleLabelKey: RoleLabelValue},
+		},
+		Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}}},
+	}
+	r2, cs2, _ := newTestRolesRouter(t, []runtime.Object{cr}, nil, "kubeadp-controller", "kubeadp")
+	cs2.PrependReactor("list", "clusterroles", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la, ok := action.(k8stesting.ListAction)
+		if ok && la.GetListRestrictions().Labels.String() == grantRoleLabel+"=true" {
+			return true, nil, errors.New("cluster grant list unavailable")
+		}
+		return false, nil, nil
+	})
+	rec := doJSON(r2, http.MethodGet, "/api/v1/clusterroles", nil)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("GET /api/v1/clusterroles status = %d, want 500; body = %s", rec.Code, rec.Body.String())
+	}
+	if !bytes.Contains(rec.Body.Bytes(), []byte("Failed to list cluster role grants")) {
+		t.Fatalf("GET /api/v1/clusterroles expected grant error message, got %s", rec.Body.String())
 	}
 }

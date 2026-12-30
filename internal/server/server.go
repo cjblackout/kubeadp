@@ -760,12 +760,17 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/discovery", accessHandler.GetDiscovery)
 		})
 
-		// Roles and ClusterRoles (rbac.authorization.k8s.io). Every read and
-		// write runs as the caller through the impersonated client, so the
-		// server never needs (and never has) rights on roles. The 'available'
+		// Roles and ClusterRoles (rbac.authorization.k8s.io). Reads list and
+		// fetch only objects labelled kubeadp.io/role=true using the server's
+		// account (authorized via kubeadp.io SubjectAccessReviews). Writes run
+		// as the caller through the impersonated client. The 'available'
 		// subresource toggles the operator's grant object for the role.
 		controllerSAName := s.controllerServiceAccount
 		rolesHandler := handlers.NewRolesHandler(s.k8sClient, s.clientset, controllerSAName, os.Getenv("POD_NAMESPACE"))
+		// Mounted without authzMiddleware so namespace-limited callers can list
+		// their own namespaces; ListAllRoles runs per-namespace and cluster
+		// SubjectAccessReviews itself.
+		r.Get("/roles", rolesHandler.ListAllRoles)
 		r.Route("/namespaces/{namespace}/roles", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", rolesHandler.ListRoles)
 			r.With(s.authzMiddleware).Post("/", rolesHandler.CreateRole)

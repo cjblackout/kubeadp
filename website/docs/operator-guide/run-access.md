@@ -50,17 +50,49 @@ Admission enforces Kubernetes privilege-escalation rules for both `kubectl` and 
 
 ## Manage grantable roles in the console
 
-Open **Roles** under *System* in the console to manage native Kubernetes `Role` and `ClusterRole` objects without copying them into kubeadp resources. Toggle **Available for Access** on a role to create a small `kubeadp-grant-<name>` role and binding giving the operator `bind` on that single role.
+Open **Roles** under *System* in the console to manage native Kubernetes `Role` and `ClusterRole` objects without copying them into kubeadp resources. Only roles carrying the label `kubeadp.io/role=true` are shown in the Roles page and offered in the `spec.access` role picker.
+
+What the label does and does not do:
+
+- It controls visibility in the console and the access role picker.
+- It gives **no** right by itself. **Available for Access** (`kubeadp.io/role-grant`) and the controller's `bind` checks stay separate and ignore the label.
+- Removing the label only hides the role from the console. It does **not** revoke an existing grant or binding, and runs that already reference the role still show it on their Access tab.
+- Every role created in the console receives `kubeadp.io/role=true` automatically, and edits in the console keep it.
+
+Set the label in a manifest when managing roles in Git:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: deployment-reader
+  namespace: platform
+  labels:
+    kubeadp.io/role: "true"
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list"]
+```
+
+Or label an existing Role or ClusterRole with `kubectl`:
+
+```bash
+kubectl label role deployment-reader -n platform kubeadp.io/role=true
+kubectl label clusterrole view kubeadp.io/role=true
+```
+
+Toggle **Available for Access** on a role to create a small `kubeadp-grant-<name>` role and binding giving the operator `bind` on that single role.
 
 | Console action | Right you need |
 | --- | --- |
-| List and view roles | `list` and `get` on `roles` or `clusterroles` |
-| Create, edit, or delete a role | `create`, `update`, or `delete` on `roles` or `clusterroles` |
+| List and view labelled roles | `list` and `get` on `roles` or `clusterroles` in API group `kubeadp.io` (no `rbac.authorization.k8s.io` read rights required) |
+| Create, edit, or delete a role | `create`, `update`, or `delete` on `roles` or `clusterroles` in `rbac.authorization.k8s.io` |
 | Bind a run via `access.roles` | `bind` on that role in its namespace (or cluster-wide) |
 | Toggle **Available for Access** | `bind` on the target role plus permission to create the grant role and binding |
 | Declare inline `access.rules` | `escalate` on `roles` or `clusterroles` |
 
-System roles (`system:` prefix or `kubernetes.io/bootstrapping` label) stay read-only behind the *System Roles* filter.
+System roles (`system:` prefix or `kubernetes.io/bootstrapping` label) are not shown unless explicitly labelled, and remain read-only.
 
 ## Per-run API tokens and revocation
 

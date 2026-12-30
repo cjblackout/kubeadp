@@ -228,10 +228,16 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/roles", Resource: "access", Verb: "list", Subresource: "roles"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/discovery", Resource: "access", Verb: "list", Subresource: "discovery"},
 
-	// Roles and ClusterRoles (rbac.authorization.k8s.io). Reads and writes run
-	// as the caller through the impersonated client, so no permission here can
-	// let the server act on roles itself: the kubeadp.io rule only gates the
-	// endpoint and the Kubernetes API authorizes the actual object access.
+	// Roles and ClusterRoles (rbac.authorization.k8s.io). Reads list and fetch
+	// only objects labelled kubeadp.io/role=true using the server's account and
+	// authorize callers with kubeadp.io get/list rights on roles/clusterroles.
+	// Writes run as the caller through the impersonated client so Kubernetes
+	// enforces the caller's own RBAC.
+	//
+	// GET /api/v1/roles is mounted outside authzMiddleware so namespace-limited
+	// callers can list their own namespaces; the handler checks per-namespace
+	// and cluster SubjectAccessReviews itself.
+	{Method: http.MethodGet, Pattern: "/api/v1/roles", Resource: "roles", Verb: "list"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/roles/", Resource: "roles", Verb: "list"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/roles/", Resource: "roles", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/roles/{name}", Resource: "roles", Verb: "get"},

@@ -19,6 +19,7 @@ import RulesEditor from './RulesEditor';
 import ConfirmDialog from './ConfirmDialog';
 import { RoleRuleRows } from './RoleRuleRows';
 import Checkbox from './Checkbox';
+import { KUBEADP_ROLE_LABEL_SELECTOR } from '../utils/roleRoutes';
 
 export interface RoleFormProps {
   mode: 'create' | 'edit';
@@ -250,6 +251,16 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
               <NamespaceField id="role-namespace" value={selectedNamespace} onChange={setSelectedNamespace} isEdit={isEdit} />
             )}
           </div>
+          <FormField id="role-label" label="Label">
+            <input
+              type="text"
+              id="role-label"
+              value={KUBEADP_ROLE_LABEL_SELECTOR}
+              readOnly
+              disabled
+              className={monoInputClass}
+            />
+          </FormField>
           <Checkbox
             checked={availableForAccess}
             disabled={!canToggleAvailable}

@@ -40,6 +40,7 @@ This page lists every `kubeadp.io/*` label, annotation, and finalizer used by th
 | `kubeadp.io/tracker-reported` | `Job` | Marks that terminal state was reported to the tracker. |
 | `kubeadp.io/origin` | `Job` | Origin of a run started from another run. |
 | `kubeadp.io/origin-session` | `Job` | Source `AgentSession` name for a Job started from a Session. |
+| `kubeadp.io/role` | `Role`, `ClusterRole` | Set to `true` to show the role on the console Roles page and in the `spec.access` role picker. Does not grant any right. |
 | `kubeadp.io/role-grant` | `Role`, `RoleBinding` | Marks helper RBAC objects created by **Available for Access**. |
 | `kubeadp.io/a2a-lineage` | `Job`, `AgentSession` | Lineage tracking label for A2A-initiated runs. |
 

@@ -40,11 +40,11 @@ const STALE_QUOTA = {
 
 // The raw Kubernetes object behind a RoleItem: the server puts it in
 // RoleItem.object and the role detail page renders it in its raw view.
-function roleObject(kind, name, namespace, rules, extra = {}) {
+function roleObject(kind, name, namespace, rules, extra = {}, labels = { 'kubeadp.io/role': 'true' }) {
   return {
     apiVersion: 'rbac.authorization.k8s.io/v1',
     kind,
-    metadata: { name, ...(namespace ? { namespace } : {}) },
+    metadata: { name, ...(namespace ? { namespace } : {}), ...(labels ? { labels } : {}) },
     ...extra,
     rules,
   };
@@ -463,7 +463,7 @@ function createFixtures() {
   ];
   const roles = [
     { kind: 'Role', name: 'configmap-reader', namespace: 'default', scope: 'namespace', system: false, availableForAccess: true, releasedHere: true, usedBy: [{ kind: 'Job', name: 'job-running-01', namespace: 'default' }], creationTimestamp: now, resourceVersion: '1000', rules: cmRules, object: roleObject('Role', 'configmap-reader', 'default', cmRules) },
-    { kind: 'Role', name: 'system:namespaced', namespace: 'default', scope: 'namespace', system: true, availableForAccess: null, releasedHere: false, usedBy: [], creationTimestamp: now, resourceVersion: '1001', rules: healthzRules, object: roleObject('Role', 'system:namespaced', 'default', healthzRules) },
+    { kind: 'Role', name: 'system:namespaced', namespace: 'default', scope: 'namespace', system: true, availableForAccess: null, releasedHere: false, usedBy: [], creationTimestamp: now, resourceVersion: '1001', rules: healthzRules, object: roleObject('Role', 'system:namespaced', 'default', healthzRules, {}, null) },
   ];
   const clusterRoles = [
     { kind: 'ClusterRole', name: 'view', scope: 'cluster', system: false, availableForAccess: true, releasedHere: false, usedBy: [], creationTimestamp: now, resourceVersion: '2000', rules: viewRules, object: roleObject('ClusterRole', 'view', undefined, viewRules) },
@@ -621,8 +621,17 @@ async function installMockRoutes(page, state) {
 
     const last = p.split('/').filter(Boolean).pop();
 
-    // Roles and Cluster Roles (native RBAC, run as the caller).
-    if (req.method() === 'GET' && /^\/api\/v1\/namespaces\/[^/]+\/roles$/.test(p)) return json({ items: forNs(state.roles) });
+    // Roles and Cluster Roles (scoped to kubeadp.io/role=true).
+    if (req.method() === 'GET' && pn === '/api/v1/roles') {
+      const qNs = url.searchParams.get('namespace');
+      const isLabelled = (r) => r.object?.metadata?.labels?.['kubeadp.io/role'] === 'true';
+      const nsRoles = state.roles.filter((r) => isLabelled(r) && (!qNs || r.namespace === qNs));
+      const crRoles = state.clusterRoles.filter(isLabelled);
+      return json({ items: empty([...nsRoles, ...crRoles]) });
+    }
+    if (req.method() === 'GET' && /^\/api\/v1\/namespaces\/[^/]+\/roles$/.test(p)) {
+      return json({ items: forNs(state.roles).filter((r) => r.object?.metadata?.labels?.['kubeadp.io/role'] === 'true') });
+    }
     if (req.method() === 'POST' && /^\/api\/v1\/namespaces\/[^/]+\/roles$/.test(pn)) {
       const body = req.postDataJSON() || {};
       const created = { kind: 'Role', name: body.name || nextId('role'), namespace: reqNs || 'default', scope: 'namespace', system: false, availableForAccess: !!body.availableForAccess, releasedHere: true, usedBy: [], creationTimestamp: FIXED_NOW, resourceVersion: nextId('rv'), rules: body.rules || [] };

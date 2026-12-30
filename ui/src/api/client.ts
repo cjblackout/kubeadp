@@ -2405,6 +2405,10 @@ export const api = {
   getSchema: (kind: string) =>
     request<{ kind: string; version?: string; schema?: OpenAPISchemaNode }>(`/schemas/${kind}`),
 
+  listAllRoles: (namespace?: string) => {
+    const q = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
+    return request<ListRolesResponse>(`/roles${q}`);
+  },
   listRoles: (namespace: string) => request<ListRolesResponse>(`/namespaces/${namespace}/roles`),
   createRole: (namespace: string, body: RoleRequest) =>
     request<RoleWriteResponse>(`/namespaces/${namespace}/roles`, { method: 'POST', body: JSON.stringify(body) }),

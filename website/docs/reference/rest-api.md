@@ -192,6 +192,12 @@ Reference for every route of the kubeadp server REST API, generated from the rou
 | POST | `/api/v1/namespaces/{namespace}/roles/{name}/available` | `update` on `roles` (subresource `available`) |
 | PUT | `/api/v1/namespaces/{namespace}/roles/{name}` | `update` on `roles` |
 | DELETE | `/api/v1/namespaces/{namespace}/roles/{name}` | `delete` on `roles` |
+## roles
+
+| Method | Path | Permission |
+|---|---|---|
+| GET | `/api/v1/roles` | `list` on `roles` (per namespace or cluster) / `clusterroles` (cluster); returns only objects labelled `kubeadp.io/role=true` |
+
 ## clusterroles
 
 | Method | Path | Permission |

@@ -1299,11 +1299,30 @@ export const handlers = [
     });
   }),
 
+  // Roles (all namespaces the caller may see, filtered by kubeadp.io/role=true)
+  http.get('/api/v1/roles', ({ request }) => {
+    const url = new URL(request.url);
+    const ns = url.searchParams.get('namespace');
+    const labelled = mockRoleItems.filter(
+      (r) => (r.object?.metadata as { labels?: Record<string, string> } | undefined)?.labels?.['kubeadp.io/role'] === 'true',
+    );
+    return HttpResponse.json({
+      items: ns
+        ? labelled.filter((r) => r.scope === 'cluster' || r.namespace === ns)
+        : labelled,
+    });
+  }),
+
   // Roles (namespaced)
   http.get('/api/v1/namespaces/:namespace/roles', ({ params }) => {
     const ns = String(params.namespace ?? 'default');
     return HttpResponse.json({
-      items: mockRoleItems.filter((r) => r.scope === 'namespace' && r.namespace === ns),
+      items: mockRoleItems.filter(
+        (r) =>
+          r.scope === 'namespace' &&
+          r.namespace === ns &&
+          (r.object?.metadata as { labels?: Record<string, string> } | undefined)?.labels?.['kubeadp.io/role'] === 'true',
+      ),
     });
   }),
   http.post('/api/v1/namespaces/:namespace/roles', async ({ params, request }) => {
@@ -1324,6 +1343,16 @@ export const handlers = [
           creationTimestamp: '2026-12-25T00:00:00Z',
           resourceVersion: '999',
           rules: (body.rules as unknown[]) ?? [],
+          object: {
+            apiVersion: 'rbac.authorization.k8s.io/v1',
+            kind: 'Role',
+            metadata: {
+              name: body.name,
+              namespace: ns,
+              labels: { 'kubeadp.io/role': 'true' },
+            },
+            rules: (body.rules as unknown[]) ?? [],
+          },
         },
       },
       { status: 201 },
@@ -1332,7 +1361,13 @@ export const handlers = [
   http.get('/api/v1/namespaces/:namespace/roles/:name', ({ params }) => {
     const ns = String(params.namespace ?? 'default');
     const name = String(params.name ?? '');
-    const item = mockRoleItems.find((r) => r.scope === 'namespace' && r.namespace === ns && r.name === name);
+    const item = mockRoleItems.find(
+      (r) =>
+        r.scope === 'namespace' &&
+        r.namespace === ns &&
+        r.name === name &&
+        (r.object?.metadata as { labels?: Record<string, string> } | undefined)?.labels?.['kubeadp.io/role'] === 'true',
+    );
     return item ? HttpResponse.json(item) : HttpResponse.json({ error: 'not found' }, { status: 404 });
   }),
   http.put('/api/v1/namespaces/:namespace/roles/:name', async ({ params, request }) => {
@@ -1364,7 +1399,13 @@ export const handlers = [
 
   // Cluster roles
   http.get('/api/v1/clusterroles', () =>
-    HttpResponse.json({ items: mockRoleItems.filter((r) => r.scope === 'cluster') }),
+    HttpResponse.json({
+      items: mockRoleItems.filter(
+        (r) =>
+          r.scope === 'cluster' &&
+          (r.object?.metadata as { labels?: Record<string, string> } | undefined)?.labels?.['kubeadp.io/role'] === 'true',
+      ),
+    }),
   ),
   http.post('/api/v1/clusterroles', async ({ request }) => {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
@@ -1382,6 +1423,15 @@ export const handlers = [
           creationTimestamp: '2026-12-25T00:00:00Z',
           resourceVersion: '997',
           rules: (body.rules as unknown[]) ?? [],
+          object: {
+            apiVersion: 'rbac.authorization.k8s.io/v1',
+            kind: 'ClusterRole',
+            metadata: {
+              name: body.name,
+              labels: { 'kubeadp.io/role': 'true' },
+            },
+            rules: (body.rules as unknown[]) ?? [],
+          },
         },
       },
       { status: 201 },
@@ -1389,7 +1439,12 @@ export const handlers = [
   }),
   http.get('/api/v1/clusterroles/:name', ({ params }) => {
     const name = String(params.name ?? '');
-    const item = mockRoleItems.find((r) => r.scope === 'cluster' && r.name === name);
+    const item = mockRoleItems.find(
+      (r) =>
+        r.scope === 'cluster' &&
+        r.name === name &&
+        (r.object?.metadata as { labels?: Record<string, string> } | undefined)?.labels?.['kubeadp.io/role'] === 'true',
+    );
     return item ? HttpResponse.json(item) : HttpResponse.json({ error: 'not found' }, { status: 404 });
   }),
   http.put('/api/v1/clusterroles/:name', async ({ params, request }) => {

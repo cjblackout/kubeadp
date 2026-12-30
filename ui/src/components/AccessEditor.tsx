@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import type { AccessAPIGroup, AccessGrantableRole, AccessRoleRef, AccessRule, AccessSpec } from '../api/client';
-import { hintClass } from '../lib/formStyles';
+import { hintClass, monoInputClass } from '../lib/formStyles';
 import FormField from './FormField';
 import ItemEditorTable from './ItemEditorTable';
 import { RulesEditor, ScopeField, canonicalRuleKey, formatPolicyRulesSummary, scopeError, scopeText } from './RulesEditor';
@@ -77,6 +78,113 @@ export interface AccessEditorProps {
 
 const roleKey = (role: AccessRoleRef) => `${role.kind}:${role.kind === 'Role' ? role.namespace ?? '' : ''}:${role.name}`;
 
+function RoleDraftEditor({
+  idPrefix,
+  namespace,
+  roles,
+  known,
+  draft,
+  setDraft,
+}: {
+  idPrefix: string;
+  namespace: string;
+  roles: AccessGrantableRole[];
+  known: Map<string, AccessGrantableRole>;
+  draft: AccessRoleRef;
+  setDraft: (next: AccessRoleRef) => void;
+}) {
+  const chosen = known.get(roleKey(draft));
+  const [customMode, setCustomMode] = useState(false);
+  const isCustom = customMode || Boolean(draft.name && !chosen);
+  const customValue = '__custom__';
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <FormField id={`${idPrefix}-role`} label="Role" required>
+          <Select
+            id={`${idPrefix}-role`}
+            value={isCustom ? customValue : draft.name ? roleKey(draft) : ''}
+            onChange={(key) => {
+              if (key === customValue) {
+                setCustomMode(true);
+                setDraft({
+                  kind: draft.kind,
+                  name: draft.name || '',
+                  namespace: draft.kind === 'Role' ? draft.namespace || namespace : namespace,
+                });
+                return;
+              }
+              setCustomMode(false);
+              const role = known.get(key);
+              if (role) {
+                setDraft({
+                  kind: role.kind,
+                  name: role.name,
+                  namespace: role.kind === 'Role' ? role.namespace || namespace : namespace,
+                });
+              }
+            }}
+            placeholder="Select a role"
+            options={[
+              ...roles.map((role) => ({
+                value: roleKey(role),
+                label: role.kind === 'Role' ? `${role.name} (${role.namespace || namespace})` : `${role.name} (cluster role)`,
+              })),
+              { value: customValue, label: 'Other (type name)' },
+            ]}
+          />
+        </FormField>
+        {draft.kind === 'ClusterRole' && (
+          <ScopeField
+            key={draft.name}
+            id={`${idPrefix}-role-scope`}
+            ownerNamespace={namespace}
+            value={draft.namespace}
+            onChange={(where) => {
+              const { namespace: _old, ...role } = draft;
+              setDraft(where === undefined ? role : { ...role, namespace: where });
+            }}
+            allowCluster
+          />
+        )}
+      </div>
+      {isCustom && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <FormField id={`${idPrefix}-role-name`} label="Role Name" required>
+            <input
+              id={`${idPrefix}-role-name`}
+              type="text"
+              value={draft.name}
+              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              placeholder="my-role"
+              className={monoInputClass}
+            />
+          </FormField>
+          <FormField id={`${idPrefix}-role-kind`} label="Kind">
+            <Select
+              id={`${idPrefix}-role-kind`}
+              value={draft.kind}
+              onChange={(k) => {
+                const kind = k as AccessRoleRef['kind'];
+                setDraft({
+                  ...draft,
+                  kind,
+                  namespace: draft.namespace || namespace,
+                });
+              }}
+              options={[
+                { value: 'Role', label: 'Role' },
+                { value: 'ClusterRole', label: 'ClusterRole' },
+              ]}
+            />
+          </FormField>
+        </div>
+      )}
+      {chosen && <p className={hintClass}>Allows: {formatPolicyRulesSummary(chosen.rules)}</p>}
+    </div>
+  );
+}
+
 /** Roles and own rules for the service account of one job or session. */
 export function AccessEditor({
   namespace,
@@ -123,47 +231,16 @@ export function AccessEditor({
               : [];
           }}
           onChange={(next) => onChange({ ...value, roles: next })}
-          renderEditor={(draft, setDraft) => {
-            const chosen = known.get(roleKey(draft));
-            return (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <FormField id={`${idPrefix}-role`} label="Role" required>
-                    <Select
-                      id={`${idPrefix}-role`}
-                      value={draft.name ? roleKey(draft) : ''}
-                      onChange={(key) => {
-                        const role = known.get(key);
-                        if (role) setDraft({ kind: role.kind, name: role.name, namespace: role.kind === 'Role' ? role.namespace || namespace : namespace });
-                      }}
-                      placeholder="Select a role"
-                      options={[
-                        ...roles.map((role) => ({
-                          value: roleKey(role),
-                          label: role.kind === 'Role' ? `${role.name} (${role.namespace || namespace})` : `${role.name} (cluster role)`,
-                        })),
-                        ...(draft.name && !chosen ? [{ value: roleKey(draft), label: draft.name }] : []),
-                      ]}
-                    />
-                  </FormField>
-                  {draft.kind === 'ClusterRole' && (
-                    <ScopeField
-                      key={draft.name}
-                      id={`${idPrefix}-role-scope`}
-                      ownerNamespace={namespace}
-                      value={draft.namespace}
-                      onChange={(where) => {
-                        const { namespace: _old, ...role } = draft;
-                        setDraft(where === undefined ? role : { ...role, namespace: where });
-                      }}
-                      allowCluster
-                    />
-                  )}
-                </div>
-                {chosen && <p className={hintClass}>Allows: {formatPolicyRulesSummary(chosen.rules)}</p>}
-              </div>
-            );
-          }}
+          renderEditor={(draft, setDraft) => (
+            <RoleDraftEditor
+              idPrefix={idPrefix}
+              namespace={namespace}
+              roles={roles}
+              known={known}
+              draft={draft}
+              setDraft={setDraft}
+            />
+          )}
         />
       </section>
 

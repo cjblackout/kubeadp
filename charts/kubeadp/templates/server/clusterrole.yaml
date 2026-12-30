@@ -108,8 +108,9 @@ rules:
 - apiGroups: [""]
   resources: ["events"]
   verbs: ["create", "patch"]
-# Read access to Roles and ClusterRoles (for the access roles endpoint that lists
-# what a caller may grant to a run)
+# Read access to Roles and ClusterRoles (for the Roles API, scoped to
+# kubeadp.io/role=true, and the access roles endpoint that lists what a caller
+# may grant to a run)
 - apiGroups: ["rbac.authorization.k8s.io"]
   resources: ["roles", "clusterroles"]
   verbs: ["get", "list"]

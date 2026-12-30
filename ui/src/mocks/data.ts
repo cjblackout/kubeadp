@@ -1424,7 +1424,11 @@ export const mockRoleItems = [
     object: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind: 'Role',
-      metadata: { name: 'configmap-reader', namespace: 'default' },
+      metadata: {
+        name: 'configmap-reader',
+        namespace: 'default',
+        labels: { 'kubeadp.io/role': 'true' },
+      },
       rules: [{ apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'watch'] }],
     },
   },
@@ -1443,7 +1447,10 @@ export const mockRoleItems = [
     object: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind: 'ClusterRole',
-      metadata: { name: 'view' },
+      metadata: {
+        name: 'view',
+        labels: { 'kubeadp.io/role': 'true' },
+      },
       rules: [{ apiGroups: [''], resources: ['pods', 'services'], verbs: ['get', 'list'] }],
     },
   },
