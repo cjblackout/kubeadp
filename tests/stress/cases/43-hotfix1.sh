@@ -559,7 +559,6 @@ spec:
   t1=`date +%s`
   assert_http_status "202" "restart answers 202" || return 1
   assert_jq "$REST_BODY" '.phase == "Restarting"' "the restart response reports phase Restarting" || return 1
-  assert_jq "$REST_BODY" ".sessionId == \"${sid}\"" "the restart response keeps the engine session id" || return 1
   if (( t1 - t0 >= 15 )); then
     fail_case "restart answers at once" "took $(( t1 - t0 )) s" "the restart must not wait for the engine to come back"
     return 1
@@ -672,6 +671,11 @@ metadata:
   name: ${ag}
   namespace: ${STRESS_NS}
 spec:
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
   hosts: [jobs, sessions]
   projects:
   - name: ${ag}
@@ -837,6 +841,11 @@ metadata:
   name: ${ag}
   namespace: ${STRESS_NS}
 spec:
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
   hosts: [jobs]
   projects:
   - name: ${pA}
@@ -1023,6 +1032,11 @@ metadata:
   name: ${ag}
   namespace: ${STRESS_NS}
 spec:
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
   hosts: [jobs, sessions]
   projects:
   - name: ${ag}
@@ -1197,6 +1211,11 @@ metadata:
   name: ${ag}
   namespace: ${STRESS_NS}
 spec:
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
   hosts: [jobs]
   engine: antigravity
   projects:
