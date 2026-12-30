@@ -205,9 +205,11 @@ pub fn build_command_and_args(
 /// The policy grants for a job's own project bare repo: everything git needs
 /// to write (the object store, the refs, the reflogs, the packed-refs file
 /// when it exists, and the job's own worktree entry) writable, and the repo
-/// config, hooks and info read-only. The read-only set matters: that is where
-/// a planted filter, hook or gpg.program would live, and the worker-side repo
-/// git (fetch, worktree, gc) must never read them from a job-writable place.
+/// config, hooks, info and, when it exists, the shallow file read-only. The
+/// read-only set matters: that is where a planted filter, hook or gpg.program
+/// would live, and the worker-side repo git (fetch, worktree, gc) must never
+/// read them from a job-writable place. The shallow file is the boundary of a
+/// shallow history the job must read to walk it.
 /// A filter the job plants in its own per-worktree config can then only ever
 /// run inside the job sandbox, where it has no credentials.
 pub(crate) fn project_repo_grants(
@@ -223,7 +225,14 @@ pub(crate) fn project_repo_grants(
     if repo.join("packed-refs").is_file() {
         rw.push(repo.join("packed-refs"));
     }
-    let ro = vec![repo.join("config"), repo.join("hooks"), repo.join("info")];
+    let mut ro = vec![repo.join("config"), repo.join("hooks"), repo.join("info")];
+    // The shallow file is the boundary of a shallow history: without it a job
+    // cannot walk the history (git log fails with "Could not read <parent>").
+    // It is owned by the worker and read-only for the job; the worker replaces
+    // it by rename, so a running job keeps reading the inode it bound.
+    if repo.join("shallow").is_file() {
+        ro.push(repo.join("shallow"));
+    }
     (rw, ro)
 }
 
@@ -2097,6 +2106,30 @@ mod tests {
             "an existing packed-refs file must be granted: {rw2:?}"
         );
         assert_eq!(rw2.len(), 5);
+    }
+
+    #[test]
+    fn project_repo_grants_read_only_include_the_shallow_boundary_when_it_exists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("proj.git");
+        let entry = repo.join("worktrees").join("j1");
+        std::fs::create_dir_all(&entry).unwrap();
+        let (_, ro) = project_repo_grants(&repo, &entry);
+        assert!(
+            !ro.contains(&repo.join("shallow")),
+            "no shallow grant while the file is absent: {ro:?}"
+        );
+        std::fs::write(repo.join("shallow"), "aaaaaaaa\n").unwrap();
+        let (_, ro) = project_repo_grants(&repo, &entry);
+        assert!(
+            ro.contains(&repo.join("shallow")),
+            "the existing shallow boundary must be readable: {ro:?}"
+        );
+        let shallow_count = ro
+            .iter()
+            .filter(|p| p.file_name().map(|s| s == "shallow").unwrap_or(false))
+            .count();
+        assert_eq!(shallow_count, 1, "the shallow file is granted once: {ro:?}");
     }
 
     use super::*;
