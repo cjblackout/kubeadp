@@ -8,9 +8,13 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -217,11 +221,161 @@ func TestServerInfoStorageUnmarshal(t *testing.T) {
 func TestSyncStorageCondition_NilRecorder(t *testing.T) {
 	r := &AgentReconciler{}
 	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "default"}}
-	r.syncStorageCondition(agent, map[string]any{
+	r.syncStorageCondition(context.Background(), agent, map[string]any{
 		"volumes": map[string]any{"sessions": map[string]any{"used_bytes": 2 * 1024 * 1024 * 1024}},
 	})
 	cond := storageCondition(agent)
 	if cond == nil || cond.Status != metav1.ConditionFalse {
 		t.Errorf("expected StorageBounded=False, got %+v", cond)
+	}
+}
+
+func TestStorageCondition_UsesClaimRequestOverSpec(t *testing.T) {
+	fw := fakekubeadp.New("test-token")
+	t.Cleanup(fw.Close)
+	fw.SetServerInfo(&kubeadp.ServerInfo{
+		BootID: "boot-storage-claim",
+		Server: map[string]any{"version": "0.1.0"},
+		Storage: map[string]any{
+			"volumes": map[string]any{
+				"sessions": map[string]any{"used_bytes": 2 * 1024 * 1024 * 1024}, // 2Gi > 1Gi claim, < 5Gi spec
+			},
+		},
+	})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "storage-agent", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions: &kubeadpv1alpha1.VolumePersistence{Size: "5Gi"},
+			},
+		},
+		Status: kubeadpv1alpha1.AgentStatus{URL: fw.URL()},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("storage-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("test-token")},
+	}
+	// Claim is still 1Gi even though spec asks for 5Gi.
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: ServerSessionPVCName("storage-agent"), Namespace: "default"},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, pvc).Build()
+	r := &AgentReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.syncAgentWorker(context.Background(), agent); err != nil {
+		t.Fatalf("syncAgentWorker failed: %v", err)
+	}
+
+	if got := agent.Status.Worker.Storage.Sessions.RequestedBytes; got != 1073741824 {
+		t.Fatalf("sessions.requested_bytes = %d, want 1Gi (claim request, not 5Gi spec)", got)
+	}
+	cond := storageCondition(agent)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != kubeadpv1alpha1.ReasonStorageExceeded {
+		t.Fatalf("expected StorageBounded=False/StorageExceeded against 1Gi claim, got %+v", cond)
+	}
+}
+
+func TestStorageCondition_PrefersClaimCapacityOverRequest(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "cap-agent", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions: &kubeadpv1alpha1.VolumePersistence{Size: "10Gi"},
+			},
+		},
+	}
+	// Request already patched to 10Gi, but actual bound capacity is still 2Gi.
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: ServerSessionPVCName("cap-agent"), Namespace: "default"},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("10Gi")},
+			},
+		},
+		Status: corev1.PersistentVolumeClaimStatus{
+			Capacity: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("2Gi")},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, pvc).Build()
+	r := &AgentReconciler{Client: cl, Scheme: scheme}
+	r.syncStorageCondition(context.Background(), agent, map[string]any{
+		"volumes": map[string]any{"sessions": map[string]any{"used_bytes": 3 * 1024 * 1024 * 1024}}, // 3Gi > 2Gi capacity
+	})
+
+	if got := agent.Status.Worker.Storage.Sessions.RequestedBytes; got != 2*1073741824 {
+		t.Fatalf("sessions.requested_bytes = %d, want 2Gi (status.capacity)", got)
+	}
+	cond := storageCondition(agent)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != kubeadpv1alpha1.ReasonStorageExceeded {
+		t.Fatalf("expected StorageBounded=False/StorageExceeded against 2Gi capacity, got %+v", cond)
+	}
+}
+
+func TestStorageCondition_ReadErrorKeepsLastValueAndCondition(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	const lastSize = int64(1073741824) // 1Gi
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "err-agent", Namespace: "default"},
+		Status: kubeadpv1alpha1.AgentStatus{
+			Conditions: []metav1.Condition{{
+				Type:    kubeadpv1alpha1.ConditionTypeStorageBounded,
+				Status:  metav1.ConditionFalse,
+				Reason:  kubeadpv1alpha1.ReasonStorageExceeded,
+				Message: "The sessions volume uses 2.0 GiB, more than the claim size 1.0 GiB",
+			}},
+			Worker: &kubeadpv1alpha1.WorkerStatus{
+				Storage: &kubeadpv1alpha1.WorkerStorageStatus{
+					Sessions: &kubeadpv1alpha1.WorkerVolumeStorage{
+						UsedBytes:      2 * lastSize,
+						RequestedBytes: lastSize,
+					},
+				},
+			},
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*corev1.PersistentVolumeClaim); ok {
+					return apierrors.NewInternalError(errString("apiserver unreachable"))
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).
+		Build()
+
+	r := &AgentReconciler{Client: cl, Scheme: scheme}
+	r.syncStorageCondition(context.Background(), agent, map[string]any{
+		"volumes": map[string]any{"sessions": map[string]any{"used_bytes": 2 * lastSize}},
+	})
+
+	if got := agent.Status.Worker.Storage.Sessions.RequestedBytes; got != lastSize {
+		t.Fatalf("sessions.requested_bytes = %d, want preserved last value %d", got, lastSize)
+	}
+	cond := storageCondition(agent)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != kubeadpv1alpha1.ReasonStorageExceeded {
+		t.Fatalf("expected StorageBounded=False/StorageExceeded preserved on read error, got %+v", cond)
 	}
 }

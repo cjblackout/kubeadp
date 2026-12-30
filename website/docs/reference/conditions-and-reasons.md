@@ -33,7 +33,8 @@ kubectl get <kind> <name> -o jsonpath='{range .status.conditions[*]}{.type}={.st
 | `UpdatePending` | `JobsRunning`, `UpdateApplied` | A pod-template update is waiting for running Jobs. | Wait for completion or set `spec.updatePolicy.maxWait`. |
 | `DeprecatedOrchestrator` | `DeprecatedField` | Agent still uses deprecated `spec.orchestrator`. | Move settings to `spec.sessions`. |
 | `StandbyConfigWarning` | `Enabled` | Warning about standby configuration. | Review `spec.standby.idleTimeout`. |
-| `StorageBounded` | `Bounded`, `StorageExceeded` | Whether persistence limits storage growth. | Enable persistence or monitor ephemeral disk usage. |
+| `StorageBounded` | `Bounded`, `StorageExceeded` | Whether measured volume usage fits within the actual claim size (`status.capacity`, else `spec.resources.requests`). | Clean up finished Jobs, lower `gcMaxAgeDays`, or expand the claim. |
+| `StorageExpansion` | `Resizing`, `FileSystemResizePending`, `ExpansionNotAllowed`, `ExpansionFailed`, `ShrinkNotSupported`, `StorageClassNotFound`, `ClaimNotBound` | Progress or blocker for a requested PVC size change (removed when `status.capacity` reaches the wanted size and no resize is pending). | Wait for resize, allow the pod restart, fix the quota/RBAC/policy refusal, or move to a new claim manually when expansion is not supported. |
 | `MemoryReady` | `Ready`, `SavesFailing` | Whether Hindsight memory saves are healthy (fails after >10m of save errors). | Check the Hindsight server URL, credentials, and Agent logs. |
 | `Suspended` | `AgentSuspended`, `Active` | Whether the Agent is scaled to zero replicas. | Set `spec.suspend: false` to resume. |
 | `ReconcileError` | `ReconcileError`, `ReconcilePanic`, `StatusFallback` | Controller hit an unexpected error or status fallback. | Check controller logs for the reconcile error. |

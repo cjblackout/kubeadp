@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -64,6 +66,21 @@ const (
 	// is holding back while jobs run on the Agent (True) or that none is
 	// pending (False).
 	AgentConditionUpdatePending = "UpdatePending"
+
+	// AgentConditionStorageExpansion reports the state of a requested PVC size
+	// change on the Agent's session or workspace claim. It is removed once the
+	// claim capacity reaches the wanted size and no filesystem resize is pending.
+	AgentConditionStorageExpansion = "StorageExpansion"
+
+	// pvcExpansionRetryInterval is how long the controller waits before retrying
+	// a refused PVC expansion (quota, admission policy, Forbidden on StorageClass)
+	// so it does not loop tightly against the API server.
+	pvcExpansionRetryInterval = 5 * time.Minute
+
+	// PVCResizeAnnotationKey records the volume sizes that require a pod restart
+	// to complete filesystem resizing (FileSystemResizePending). Updating it
+	// triggers a deployment rollout through the existing update hold.
+	PVCResizeAnnotationKey = "kubeadp.io/pvc-resize"
 
 	// UpdateNowAnnotationKey forces the next reconcile to apply a pending
 	// pod-template update even while jobs are running. Any value counts; the
@@ -127,6 +144,47 @@ type AgentReconciler struct {
 
 	// Clock provides current time (defaults to clock.RealClock{}).
 	Clock clock.PassiveClock
+
+	pvcRefusalsMu sync.Mutex
+	pvcRefusals   map[types.NamespacedName]pvcExpansionRefusal
+}
+
+type pvcExpansionRefusal struct {
+	wantedSize  string
+	attemptedAt time.Time
+	message     string
+}
+
+func (r *AgentReconciler) getPVCRefusal(key types.NamespacedName, wantedSize string) (pvcExpansionRefusal, bool) {
+	r.pvcRefusalsMu.Lock()
+	defer r.pvcRefusalsMu.Unlock()
+	if r.pvcRefusals == nil {
+		return pvcExpansionRefusal{}, false
+	}
+	ref, ok := r.pvcRefusals[key]
+	if !ok {
+		return pvcExpansionRefusal{}, false
+	}
+	if ref.wantedSize != wantedSize {
+		delete(r.pvcRefusals, key)
+		return pvcExpansionRefusal{}, false
+	}
+	return ref, true
+}
+
+func (r *AgentReconciler) setPVCRefusal(key types.NamespacedName, ref pvcExpansionRefusal) {
+	r.pvcRefusalsMu.Lock()
+	defer r.pvcRefusalsMu.Unlock()
+	if r.pvcRefusals == nil {
+		r.pvcRefusals = make(map[types.NamespacedName]pvcExpansionRefusal)
+	}
+	r.pvcRefusals[key] = ref
+}
+
+func (r *AgentReconciler) clearPVCRefusal(key types.NamespacedName) {
+	r.pvcRefusalsMu.Lock()
+	defer r.pvcRefusalsMu.Unlock()
+	delete(r.pvcRefusals, key)
 }
 
 func (r *AgentReconciler) now() time.Time {
@@ -143,7 +201,8 @@ func (r *AgentReconciler) now() time.Time {
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
@@ -453,16 +512,22 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	// exist are still corrected.
 	persistence := agentCfg.persistence
 	create := !agent.Spec.Suspend
-	if err := r.reconcilePVC(ctx, &agent, persistence, "session", create); err != nil {
+	sessionPVC, err := r.reconcilePVCWithOutcome(ctx, &agent, persistence, "session", create)
+	if err != nil {
 		logReconcileFailure(logger, err, "Failed to reconcile session PVC", &agent)
 		return ctrl.Result{}, err
 	}
-	if err := r.reconcilePVC(ctx, &agent, persistence, "workspace", create); err != nil {
+	workspacePVC, err := r.reconcilePVCWithOutcome(ctx, &agent, persistence, "workspace", create)
+	if err != nil {
 		logReconcileFailure(logger, err, "Failed to reconcile workspace PVC", &agent)
 		return ctrl.Result{}, err
 	}
+	r.syncStorageExpansionCondition(&agent, sessionPVC, workspacePVC)
 
 	annotations := map[string]string{}
+	if resizeVal := r.pvcResizeAnnotationValue(ctx, &agent, sessionPVC, workspacePVC); resizeVal != "" {
+		annotations[PVCResizeAnnotationKey] = resizeVal
+	}
 	// The compaction values are excluded from the hash on purpose: they live
 	// in their own hot-reloaded ConfigMap (never in the subPath-mounted
 	// config.toml, which the agent program reads once at start), so compaction
@@ -1563,8 +1628,22 @@ func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubea
 	return retained, nil
 }
 
+// pvcVolumeOutcome reports the size-expansion state of one Agent PVC.
+type pvcVolumeOutcome struct {
+	label         string
+	claimName     string
+	resizePending bool
+	resizeKey     string
+	resizing      bool
+	blocked       bool
+	reason        string
+	message       string
+}
+
 // reconcilePVC ensures a PVC exists when persistence is configured for the given
-// volume type. PVCs are immutable after creation, so we only create — never update.
+// volume type, repairs its owner reference to match the deletion policy, and
+// expands the claim when the wanted size is larger and the StorageClass allows
+// volume expansion.
 //
 // It takes the *merged* persistence config (Agent over AgentTemplate, field by field)
 // so that sizes, storage classes and the deletion policy come from one resolved value.
@@ -1581,7 +1660,13 @@ func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubea
 // still corrected, but no new claim is created. A missing template or an error
 // resolving the policy never changes an owner reference (the caller resolves it first).
 func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeadpv1alpha1.Agent, persistence *kubeadpv1alpha1.PersistenceConfig, label string, create bool) error {
+	_, err := r.reconcilePVCWithOutcome(ctx, agent, persistence, label, create)
+	return err
+}
+
+func (r *AgentReconciler) reconcilePVCWithOutcome(ctx context.Context, agent *kubeadpv1alpha1.Agent, persistence *kubeadpv1alpha1.PersistenceConfig, label string, create bool) (pvcVolumeOutcome, error) {
 	logger := log.FromContext(ctx)
+	outcome := pvcVolumeOutcome{label: label}
 
 	policy := VolumeDeletionPolicyOf(persistence, label)
 
@@ -1593,70 +1678,350 @@ func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeadpv1alph
 	case "workspace":
 		desired, err = buildServerPVCFrom(agent, persistenceVol(persistence, "workspace"), ServerWorkspacePVCName(agent.Name), DefaultWorkspacePVCSize, "workspace")
 	default:
-		return fmt.Errorf("unknown PVC label %q", label)
+		return outcome, fmt.Errorf("unknown PVC label %q", label)
 	}
 	if err != nil {
-		return fmt.Errorf("failed to build %s PVC: %w", label, err)
+		return outcome, fmt.Errorf("failed to build %s PVC: %w", label, err)
 	}
+	outcome.claimName = desired.Name
 
 	var existing corev1.PersistentVolumeClaim
 	err = r.Get(ctx, client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}, &existing)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
+			r.clearPVCRefusal(client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name})
 			if !create {
 				// Suspended Agent: do not create new claims.
-				return nil
+				return outcome, nil
 			}
 			switch policy {
 			case kubeadpv1alpha1.DeletionPolicyRetain:
 				logger.Info("Creating PVC for Agent without owner reference (retain policy)", "pvc", desired.Name, "type", label)
 				if err := r.Create(ctx, desired); err != nil {
-					return fmt.Errorf("failed to create %s PVC: %w", label, err)
+					return outcome, fmt.Errorf("failed to create %s PVC: %w", label, err)
 				}
 			default:
 				// Set owner reference for garbage collection
 				if err := controllerutil.SetControllerReference(agent, desired, r.Scheme); err != nil {
-					return fmt.Errorf("failed to set owner reference on %s PVC: %w", label, err)
+					return outcome, fmt.Errorf("failed to set owner reference on %s PVC: %w", label, err)
 				}
 				logger.Info("Creating PVC for Agent", "pvc", desired.Name, "type", label)
 				if err := r.Create(ctx, desired); err != nil {
-					return fmt.Errorf("failed to create %s PVC: %w", label, err)
+					return outcome, fmt.Errorf("failed to create %s PVC: %w", label, err)
 				}
 			}
-			return nil
+			return outcome, nil
 		}
-		return fmt.Errorf("failed to get %s PVC: %w", label, err)
+		return outcome, fmt.Errorf("failed to get %s PVC: %w", label, err)
 	}
 
 	// PVC already exists. Repair the owner reference to match the deletion policy,
 	// but only for claims that carry this Agent's labels.
 	if !labelsMatchAgent(&existing, agent.Name) {
-		return nil
+		return outcome, nil
 	}
 
 	if policy == kubeadpv1alpha1.DeletionPolicyRetain {
 		if err := controllerutil.RemoveOwnerReference(agent, &existing, r.Scheme); err == nil {
 			logger.Info("Removing owner reference from retained PVC", "pvc", existing.Name, "type", label)
 			if err := r.Update(ctx, &existing); err != nil {
-				return fmt.Errorf("failed to update %s PVC owner reference: %w", label, err)
+				return outcome, fmt.Errorf("failed to update %s PVC owner reference: %w", label, err)
 			}
 		}
-		return nil
-	}
-
-	// Delete policy: ensure the Agent is the controller owner.
-	if !controllerutil.HasControllerReference(&existing) {
+	} else if !controllerutil.HasControllerReference(&existing) {
+		// Delete policy: ensure the Agent is the controller owner.
 		if err := controllerutil.SetControllerReference(agent, &existing, r.Scheme); err != nil {
-			return fmt.Errorf("failed to set owner reference on existing %s PVC: %w", label, err)
+			return outcome, fmt.Errorf("failed to set owner reference on existing %s PVC: %w", label, err)
 		}
 		logger.Info("Repairing owner reference on existing PVC", "pvc", existing.Name, "type", label)
 		if err := r.Update(ctx, &existing); err != nil {
-			return fmt.Errorf("failed to update %s PVC owner reference: %w", label, err)
+			return outcome, fmt.Errorf("failed to update %s PVC owner reference: %w", label, err)
 		}
 	}
 
-	// PVC spec is immutable after creation — nothing else to update.
-	return nil
+	return r.reconcilePVCSize(ctx, agent, &existing, desired, label)
+}
+
+// isExpansionRefusalError reports whether an error from reading a StorageClass
+// or patching a PVC is a refusal or configuration error that should be surfaced
+// on the StorageExpansion condition instead of failing the Agent reconcile.
+// Transient errors that say nothing about the claim (timeouts, conflicts,
+// connection failures) return false so they remain retryable reconcile errors.
+func isExpansionRefusalError(err error) bool {
+	return apierrors.IsForbidden(err) ||
+		apierrors.IsInvalid(err) ||
+		apierrors.IsBadRequest(err) ||
+		apierrors.IsMethodNotSupported(err) ||
+		apierrors.IsUnauthorized(err)
+}
+
+// reconcilePVCSize compares the claim's requested storage size and capacity with
+// the desired size. When the desired size is larger, the claim is Bound, and its
+// StorageClass allows volume expansion, it patches only
+// spec.resources.requests.storage. In every other mismatch case (or when the API
+// server refuses the expansion or reading the StorageClass) it leaves the claim
+// unchanged and returns a blocked outcome naming the claim, current size, wanted
+// size, class, and remedy.
+func (r *AgentReconciler) reconcilePVCSize(ctx context.Context, agent *kubeadpv1alpha1.Agent, existing, desired *corev1.PersistentVolumeClaim, label string) (pvcVolumeOutcome, error) {
+	logger := log.FromContext(ctx)
+	outcome := pvcVolumeOutcome{label: label, claimName: existing.Name}
+
+	specVolName := label
+	if label == "session" {
+		specVolName = "sessions"
+	}
+
+	wantedQty := desired.Spec.Resources.Requests[corev1.ResourceStorage]
+	currentQty := existing.Spec.Resources.Requests[corev1.ResourceStorage]
+	capacityQty, hasCapacity := existing.Status.Capacity[corev1.ResourceStorage]
+	capacitySmaller := hasCapacity && capacityQty.Value() > 0 && capacityQty.Cmp(currentQty) < 0
+
+	scName := ""
+	if existing.Spec.StorageClassName != nil {
+		scName = *existing.Spec.StorageClassName
+	}
+	scDisplay := scName
+	if scDisplay == "" {
+		scDisplay = "<unset>"
+	}
+
+	// Report resize progress on the claim: FileSystemResizePending takes
+	// precedence, followed by the driver's Resizing condition or capacity
+	// still being smaller than the request.
+	for _, cond := range existing.Status.Conditions {
+		if cond.Type == corev1.PersistentVolumeClaimFileSystemResizePending && cond.Status == corev1.ConditionTrue {
+			outcome.resizePending = true
+			outcome.resizeKey = fmt.Sprintf("%s=%s", existing.Name, currentQty.String())
+			outcome.reason = "FileSystemResizePending"
+			outcome.message = fmt.Sprintf("claim %s filesystem resize to %s is pending (class %s); restarting the Agent pod completes it", existing.Name, currentQty.String(), scDisplay)
+		}
+		if cond.Type == corev1.PersistentVolumeClaimResizing && cond.Status == corev1.ConditionTrue && !outcome.resizePending {
+			outcome.resizing = true
+			outcome.reason = "Resizing"
+			if hasCapacity && capacityQty.Value() > 0 {
+				outcome.message = fmt.Sprintf("claim %s is resizing from %s to %s (class %s)", existing.Name, capacityQty.String(), currentQty.String(), scDisplay)
+			} else {
+				outcome.message = fmt.Sprintf("claim %s is resizing to %s (class %s)", existing.Name, currentQty.String(), scDisplay)
+			}
+		}
+	}
+	if !outcome.resizePending && !outcome.resizing && capacitySmaller {
+		outcome.resizing = true
+		outcome.reason = "Resizing"
+		outcome.message = fmt.Sprintf("claim %s is resizing from %s to %s (class %s)", existing.Name, capacityQty.String(), currentQty.String(), scDisplay)
+	}
+
+	claimKey := types.NamespacedName{Namespace: existing.Namespace, Name: existing.Name}
+	cmp := wantedQty.Cmp(currentQty)
+	if cmp == 0 {
+		r.clearPVCRefusal(claimKey)
+		return outcome, nil
+	}
+
+	if cmp < 0 {
+		r.clearPVCRefusal(claimKey)
+		outcome.blocked = true
+		outcome.reason = "ShrinkNotSupported"
+		outcome.message = fmt.Sprintf("claim %s has size %s, larger than wanted %s (class %s); Kubernetes cannot shrink claims, so keep the current size, revert spec.persistence.%s.size to %s, or move the data to a new claim manually", existing.Name, currentQty.String(), wantedQty.String(), scDisplay, specVolName, currentQty.String())
+		return outcome, nil
+	}
+
+	// cmp > 0: Kubernetes requires a claim to be Bound before expanding it.
+	if existing.Status.Phase != corev1.ClaimBound {
+		r.clearPVCRefusal(claimKey)
+		phase := string(existing.Status.Phase)
+		if phase == "" {
+			phase = "Unknown"
+		}
+		outcome.blocked = true
+		outcome.reason = "ClaimNotBound"
+		outcome.message = fmt.Sprintf("claim %s (%s, wanted %s, class %s) is %s and must be Bound before it can be expanded; wait until the claim binds", existing.Name, currentQty.String(), wantedQty.String(), scDisplay, phase)
+		return outcome, nil
+	}
+
+	if scName == "" {
+		r.clearPVCRefusal(claimKey)
+		outcome.blocked = true
+		outcome.reason = "StorageClassNotFound"
+		outcome.message = fmt.Sprintf("claim %s (%s, wanted %s) has no StorageClass set; move the data to a new claim on an expandable StorageClass or revert spec.persistence.%s.size to %s", existing.Name, currentQty.String(), wantedQty.String(), specVolName, currentQty.String())
+		return outcome, nil
+	}
+
+	// Back off after a recent refusal for this exact claim and wanted size,
+	// using per-claim state stored in the reconciler (never parsed back from
+	// the combined StorageExpansion condition text).
+	now := r.now()
+	if ref, ok := r.getPVCRefusal(claimKey, wantedQty.String()); ok && now.Sub(ref.attemptedAt) < pvcExpansionRetryInterval {
+		outcome.blocked = true
+		outcome.reason = "ExpansionFailed"
+		outcome.message = ref.message
+		return outcome, nil
+	}
+
+	// Read StorageClass directly via APIReader (not the informer cache) so the
+	// controller only needs the get verb on storageclasses and never blocks on
+	// an unsynced list/watch cache.
+	scReader := r.APIReader
+	if scReader == nil {
+		scReader = r.Client
+	}
+	var sc storagev1.StorageClass
+	if err := scReader.Get(ctx, types.NamespacedName{Name: scName}, &sc); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.clearPVCRefusal(claimKey)
+			outcome.blocked = true
+			outcome.reason = "StorageClassNotFound"
+			outcome.message = fmt.Sprintf("claim %s (%s, wanted %s) uses missing StorageClass %s; restore the StorageClass, move the data to a new claim on an expandable StorageClass, or revert spec.persistence.%s.size to %s", existing.Name, currentQty.String(), wantedQty.String(), scName, specVolName, currentQty.String())
+			return outcome, nil
+		}
+		if isExpansionRefusalError(err) {
+			msg := fmt.Sprintf("claim %s (%s, wanted %s) cannot read StorageClass %s: %v; grant get on storageclasses or revert spec.persistence.%s.size to %s", existing.Name, currentQty.String(), wantedQty.String(), scName, err, specVolName, currentQty.String())
+			r.setPVCRefusal(claimKey, pvcExpansionRefusal{
+				wantedSize:  wantedQty.String(),
+				attemptedAt: now,
+				message:     msg,
+			})
+			outcome.blocked = true
+			outcome.reason = "ExpansionFailed"
+			outcome.message = msg
+			return outcome, nil
+		}
+		return outcome, fmt.Errorf("failed to get StorageClass %s for PVC %s: %w", scName, existing.Name, err)
+	}
+
+	if sc.AllowVolumeExpansion == nil || !*sc.AllowVolumeExpansion {
+		r.clearPVCRefusal(claimKey)
+		outcome.blocked = true
+		outcome.reason = "ExpansionNotAllowed"
+		outcome.message = fmt.Sprintf("claim %s (%s, wanted %s) uses StorageClass %s with allowVolumeExpansion disabled; move the data to a new claim manually or revert spec.persistence.%s.size to %s", existing.Name, currentQty.String(), wantedQty.String(), scName, specVolName, currentQty.String())
+		return outcome, nil
+	}
+
+	patchData := []byte(fmt.Sprintf(`{"spec":{"resources":{"requests":{"storage":%q}}}}`, wantedQty.String()))
+	logger.Info("Expanding PVC storage request", "pvc", existing.Name, "type", label, "from", currentQty.String(), "to", wantedQty.String(), "storageClass", scName)
+	if err := r.Patch(ctx, existing, client.RawPatch(types.MergePatchType, patchData)); err != nil {
+		if isExpansionRefusalError(err) {
+			msg := fmt.Sprintf("claim %s expansion from %s to %s (class %s) was refused: %v; resolve the quota or policy error, move the data to a new claim manually, or revert spec.persistence.%s.size to %s", existing.Name, currentQty.String(), wantedQty.String(), scName, err, specVolName, currentQty.String())
+			r.setPVCRefusal(claimKey, pvcExpansionRefusal{
+				wantedSize:  wantedQty.String(),
+				attemptedAt: now,
+				message:     msg,
+			})
+			outcome.blocked = true
+			outcome.reason = "ExpansionFailed"
+			outcome.message = msg
+			return outcome, nil
+		}
+		return outcome, fmt.Errorf("failed to expand %s PVC %s: %w", label, existing.Name, err)
+	}
+	r.clearPVCRefusal(claimKey)
+
+	outcome.resizing = true
+	if !outcome.resizePending {
+		outcome.reason = "Resizing"
+		outcome.message = fmt.Sprintf("claim %s is resizing from %s to %s (class %s)", existing.Name, currentQty.String(), wantedQty.String(), scName)
+	}
+	return outcome, nil
+}
+
+// syncStorageExpansionCondition updates the StorageExpansion condition on the
+// Agent from the reconciled session and workspace PVC outcomes. The condition
+// is removed once both claims match their spec sizes and no resize is pending.
+func (r *AgentReconciler) syncStorageExpansionCondition(agent *kubeadpv1alpha1.Agent, outcomes ...pvcVolumeOutcome) {
+	var blocked, pending, resizing []pvcVolumeOutcome
+	for _, o := range outcomes {
+		switch {
+		case o.blocked:
+			blocked = append(blocked, o)
+		case o.resizePending:
+			pending = append(pending, o)
+		case o.resizing:
+			resizing = append(resizing, o)
+		}
+	}
+
+	var cond *metav1.Condition
+	eventType := corev1.EventTypeNormal
+	switch {
+	case len(blocked) > 0:
+		msgs := make([]string, 0, len(blocked))
+		for _, o := range blocked {
+			msgs = append(msgs, o.message)
+		}
+		cond = &metav1.Condition{
+			Type:               AgentConditionStorageExpansion,
+			Status:             metav1.ConditionFalse,
+			ObservedGeneration: agent.Generation,
+			Reason:             blocked[0].reason,
+			Message:            strings.Join(msgs, "; "),
+		}
+		eventType = corev1.EventTypeWarning
+	case len(pending) > 0:
+		msgs := make([]string, 0, len(pending))
+		for _, o := range pending {
+			msgs = append(msgs, o.message)
+		}
+		cond = &metav1.Condition{
+			Type:               AgentConditionStorageExpansion,
+			Status:             metav1.ConditionTrue,
+			ObservedGeneration: agent.Generation,
+			Reason:             "FileSystemResizePending",
+			Message:            strings.Join(msgs, "; "),
+		}
+	case len(resizing) > 0:
+		msgs := make([]string, 0, len(resizing))
+		for _, o := range resizing {
+			msgs = append(msgs, o.message)
+		}
+		cond = &metav1.Condition{
+			Type:               AgentConditionStorageExpansion,
+			Status:             metav1.ConditionTrue,
+			ObservedGeneration: agent.Generation,
+			Reason:             "Resizing",
+			Message:            strings.Join(msgs, "; "),
+		}
+	}
+
+	if cond == nil {
+		meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionStorageExpansion)
+		return
+	}
+
+	prev := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionStorageExpansion)
+	// Emit one event per expansion while in progress (True/Resizing ->
+	// True/FileSystemResizePending stays one event) and one event whenever a
+	// blocked condition begins or changes reason/message.
+	emitEvent := prev == nil || prev.Status != cond.Status ||
+		(cond.Status == metav1.ConditionFalse && (prev.Reason != cond.Reason || prev.Message != cond.Message))
+	setStatusConditionSanitized(&agent.Status.Conditions, *cond)
+	if emitEvent && r.Recorder != nil {
+		r.Recorder.Eventf(agent, nil, eventType, cond.Reason, "StorageExpansion", "%s", cond.Message)
+	}
+}
+
+// pvcResizeAnnotationValue returns the pod-template annotation value used to
+// restart the Agent pod when a claim reports FileSystemResizePending. When no
+// claim currently needs a filesystem resize restart, the existing Deployment
+// annotation is carried forward so clearing FileSystemResizePending after the
+// restart does not trigger a second unnecessary rollout.
+func (r *AgentReconciler) pvcResizeAnnotationValue(ctx context.Context, agent *kubeadpv1alpha1.Agent, outcomes ...pvcVolumeOutcome) string {
+	var keys []string
+	for _, o := range outcomes {
+		if o.resizePending && o.resizeKey != "" {
+			keys = append(keys, o.resizeKey)
+		}
+	}
+	if len(keys) > 0 {
+		return strings.Join(keys, ",")
+	}
+	if r.Client == nil {
+		return ""
+	}
+	var deployment appsv1.Deployment
+	if err := r.Get(ctx, types.NamespacedName{Name: ServerDeploymentName(agent.Name), Namespace: agent.Namespace}, &deployment); err != nil {
+		return ""
+	}
+	return deployment.Spec.Template.Annotations[PVCResizeAnnotationKey]
 }
 
 // buildServerPVCFrom builds a PVC from a resolved (merged) VolumePersistence.

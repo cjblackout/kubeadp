@@ -155,7 +155,15 @@ rules:
   - watch
   - create
   - update
+  - patch
   - delete
+# StorageClasses (to check allowVolumeExpansion before expanding PVCs)
+- apiGroups:
+  - storage.k8s.io
+  resources:
+  - storageclasses
+  verbs:
+  - get
 # Deployments (for Server-mode Agents)
 - apiGroups:
   - apps
