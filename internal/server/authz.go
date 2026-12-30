@@ -326,11 +326,16 @@ func RequireSubjectAccess(w http.ResponseWriter, r *http.Request, clientset kube
 			message = fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io)", verb, perm)
 		}
 		// A 4xx refusal is info, not an error: the caller's problem, with the
-		// user, the resource and the verb named.
-		logging.RequestLog(r, logging.LevelInfo, "refuse the request: the caller is not allowed",
+		// user, the resource and the verb named. Repeated identical refusals
+		// from the same caller for the same permission are grouped by the
+		// repetition control: one line per (caller, reason), not one per
+		// request.
+		user := authmiddleware.GetUserInfo(r.Context()).Username
+		logging.Grouped(logging.Base().WithValues("method", r.Method, "route", logging.Route(r)), logging.LevelInfo, "refusal:"+user+"/"+perm,
+			"refuse the request: the caller is not allowed",
 			errors.New(message),
 			logging.Object("Request", namespace, perm),
-			logging.Str("user", authmiddleware.GetUserInfo(r.Context()).Username),
+			logging.Str("user", user),
 			logging.Str("verb", verb), logging.Int("status", http.StatusForbidden), logging.Action("ignored"))
 		http.Error(w, message, http.StatusForbidden)
 		return false

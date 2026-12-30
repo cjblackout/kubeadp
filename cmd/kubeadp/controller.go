@@ -154,6 +154,8 @@ func init() {
 		"Key within --server-ca-secret holding the CA certificate.")
 	controllerCmd.Flags().StringVar(&serverCANamespace, "server-ca-secret-namespace", "",
 		"Namespace of --server-ca-secret. Defaults to the controller's own namespace.")
+	controllerCmd.Flags().StringVar(&logLevel, "log-level", "info",
+		"Minimum severity the controller emits: debug, info, warn or error.")
 }
 
 func resolveDefaultImageFlag(flagName, flagVal string, flagChanged bool, envName string) (string, bool, error) {
@@ -190,6 +192,9 @@ func splitComma(s string) []string {
 }
 
 func runController(cmd *cobra.Command, args []string) error {
+	if err := resolveLogLevel(); err != nil {
+		return err
+	}
 	if img, set, err := resolveDefaultImageFlag("default-agent-image", defaultAgentImage, cmd.Flags().Changed("default-agent-image"), "KUBEADP_DEFAULT_AGENT_IMAGE"); err != nil {
 		return err
 	} else if set {

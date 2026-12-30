@@ -14,6 +14,7 @@ Controller configuration
 | `controller.image.pullPolicy` | `IfNotPresent` | — |
 | `controller.image.tag` | `""` | Overrides the image tag whose default is the chart appVersion. |
 | `controller.replicas` | `1` | Number of controller replicas (only 1 active with leader election) |
+| `controller.logLevel` | `info` | Minimum severity the controller emits: debug, info, warn or error. |
 | `controller.leaderElection` | — | Leader election times. The controller stops when it cannot renew its lease for renewDeadline, so an outage of the Kubernetes API shorter than that is survived. retryPeriod &lt; renewDeadline &lt; leaseDuration. |
 | `controller.leaderElection.leaseDuration` | `60s` | — |
 | `controller.leaderElection.renewDeadline` | `45s` | — |
@@ -96,6 +97,7 @@ Server configuration (UI + API)
 | `server.image.pullPolicy` | `IfNotPresent` | — |
 | `server.image.tag` | `""` | Overrides the image tag whose default is the chart appVersion. |
 | `server.replicas` | `1` | Number of server replicas |
+| `server.logLevel` | `info` | Minimum severity the server emits: debug, info, warn or error. |
 | `server.trustedProxyCIDRs` | `[]` | CIDRs (or IPs) of the reverse proxies / gateways in front of the server. Only for a request whose direct peer is in this list is X-Forwarded-For used as the client IP (share-link allowedIPs, rate limits); empty ignores forwarded headers, so behind a proxy every client then appears with the proxy address. |
 | `server.containerPort` | `2746` | Service configuration Port the server listens on inside the Pod (unprivileged). |
 | `server.service.type` | `ClusterIP` | — |
@@ -181,6 +183,7 @@ External task-tracker bridge (e.g. Vikunja) Runs as a single replica with strate
 | Value | Default | Description |
 |---|---|---|
 | `tracker.enabled` | `false` | Enable the tracker-bridge Deployment, Service, ConfigMap, ServiceAccount and namespaced Roles |
+| `tracker.logLevel` | `info` | Minimum severity the tracker bridge emits: debug, info, warn or error. |
 | `tracker.containerPort` | `8090` | HTTP listen port for incoming webhooks |
 | `tracker.httpTimeout` | `15s` | Timeout for tracker API calls and webhook processing |
 | `tracker.secretName` | `""` | Secret containing the webhook signing secret and per-agent API tokens |

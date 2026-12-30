@@ -227,6 +227,24 @@ func Fail(logger logr.Logger, level Level, key, msg string, err error, fields ..
 	rateReport(logger, level, key, msg, cause, kv)
 }
 
+// Grouped emits one line per change of cause, not one per call, at any level.
+// It is the companion of Fail for cases where the caller wants repetition
+// control at info too (a 4xx refusal repeats as often as the caller retries),
+// while Fail keeps its contract that warn and error are the repetition
+// controlled levels.
+func Grouped(logger logr.Logger, level Level, key, msg string, err error, fields ...Field) {
+	if key == "" || level == LevelDebug {
+		emit(logger, level, msg, err, flatten(fields))
+		return
+	}
+	cause := ""
+	if err != nil {
+		cause = ErrorValue(err)
+	}
+	kv := flatten(fields)
+	rateReport(logger, level, key, msg, cause, kv)
+}
+
 // base holds the root logger the request-scoped helpers build on. The server
 // installs its JSON logger at startup; tests install a capture sink.
 var base atomic.Value

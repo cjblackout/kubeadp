@@ -36,6 +36,31 @@ const (
 	workerCallTimeout    = 10 * time.Second
 )
 
+// logJobTransitionFields names the actor and identity of a job on its
+// life-cycle line: the agent that runs it, its project, its controller and
+// worker ids and the model, plus the duration an ended run took.
+func logJobTransitionFields(job *kubeadpv1alpha1.Job) []logging.Field {
+	fields := []logging.Field{
+		logging.Object("Job", job.Namespace, job.Name),
+	}
+	if job.Status.AgentRef != nil && job.Status.AgentRef.Name != "" {
+		fields = append(fields, logging.Str("agent", job.Status.AgentRef.Name))
+	}
+	if job.Spec.Project != "" {
+		fields = append(fields, logging.Str("project", job.Spec.Project))
+	}
+	if job.Status.JobID != "" {
+		fields = append(fields, logging.Str("jobId", job.Status.JobID))
+	}
+	if job.Spec.Model != "" {
+		fields = append(fields, logging.Str("model", job.Spec.Model))
+	}
+	if job.Status.StartTime != nil {
+		fields = append(fields, logging.Duration("duration", time.Since(job.Status.StartTime.Time)))
+	}
+	return fields
+}
+
 func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
@@ -280,7 +305,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 
 	dec := decideJobState(in)
 	JobStateDecisionsTotal.WithLabelValues(string(dec.Kind)).Inc()
-	logger.V(1).Info("evaluated job state", "decision", dec.Kind, "phase", dec.Phase)
+	logging.DebugChanged(logger, "job-state:"+job.Namespace+"/"+job.Name, "evaluated job state",
+		string(dec.Kind)+"/"+string(dec.Phase),
+		logging.Str("decision", string(dec.Kind)), logging.Str("phase", string(dec.Phase)))
 	job.Status.ObservedGeneration = job.Generation
 
 	if dec.WorkerReachable != nil {

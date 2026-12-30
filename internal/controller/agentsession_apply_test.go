@@ -816,7 +816,7 @@ func TestSessionLiveApplySurfacesStatusUpdateError(t *testing.T) {
 	}
 
 	r := &AgentSessionReconciler{Client: cl, Scheme: scheme}
-	_, _, handled, err := r.reconcileSessionLiveApply(context.Background(), session, agent, workerClient, "/workspace")
+	_, _, handled, err := r.reconcileSessionLiveApply(context.Background(), session, agent, workerClient, "/workspace", nil)
 	if !handled {
 		t.Fatalf("expected handled=true, got false")
 	}

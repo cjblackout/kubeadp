@@ -116,7 +116,7 @@ func TestSessionThatIsNotRunningHasAShareLink(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(session).WithStatusSubresource(session).Build()
 	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
-	if err := r.writeStatus(context.Background(), session); err != nil {
+	if err := r.writeStatus(context.Background(), session, nil); err != nil {
 		t.Fatalf("writeStatus: %v", err)
 	}
 	var got corev1.Secret

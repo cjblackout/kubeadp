@@ -38,6 +38,7 @@ spec:
         - controller
         args:
         - --leader-elect
+        - --log-level={{ .Values.controller.logLevel }}
         - --leader-elect-lease-duration={{ .Values.controller.leaderElection.leaseDuration }}
         - --leader-elect-renew-deadline={{ .Values.controller.leaderElection.renewDeadline }}
         - --leader-elect-retry-period={{ .Values.controller.leaderElection.retryPeriod }}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -811,6 +812,8 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 
 	var jobs kubeadpv1alpha1.JobList
 	if err := s.k8sClient.List(ctx, &jobs, client.Limit(1)); err != nil {
+		logging.Fail(logging.Base(), logging.LevelWarn, "ready:kubernetes-api", "read from the Kubernetes API for the readiness probe", err,
+			logging.Object("Server", "", "kubeadp-server"), logging.Action("retry"), logging.Hint("the server takes no requests until the Kubernetes API answers"))
 		writeHealthJSON(w, http.StatusServiceUnavailable, servertypes.HealthResponse{
 			Status:  "not ready",
 			Version: handlers.Version,
@@ -988,29 +991,68 @@ func structuredLogger(next http.Handler) http.Handler {
 		state := logging.WrapRequestResponse(ww, r)
 		defer logging.ReleaseRequestResponse(ww)
 		defer func() {
+			route := logging.Route(r)
+			status := ww.Status()
+			// A probe is asked every few seconds: one line when it begins to
+			// fail and one when it passes again. The handler logs the cause.
+			if route == "/health" || route == "/ready" {
+				logging.State(logging.Base(), "probe:"+route, status >= 500,
+					"the probe fails", "the probe passes again", "the probe passes",
+					logging.Str("route", route), logging.Int("status", status))
+				return
+			}
 			// The route pattern names the path parameters but never their
 			// values, so it is safe for a share link's token route; the
 			// parameter values other than the token name the object. The
 			// raw query string is never logged.
 			access := []any{
 				"method", r.Method,
-				"route", logging.Route(r),
-				"status", ww.Status(),
+				"route", route,
+				"status", status,
 				"bytes", ww.BytesWritten(),
 				"duration", time.Since(start).String(),
 				"requestId", requestId,
 			}
 			if params := logging.RouteParams(r, "token"); len(params) > 0 {
 				access = append(access, "params", params)
+				if name := params["name"]; name != "" {
+					access = append(access, "object", name)
+				}
 			}
-			log.V(1).Info("http request", access...)
+			// The user is known only further in, so it is kept in the request
+			// state. A public route (login, share link) has none.
+			if user := state.User(); user != "" {
+				access = append(access, "user", user)
+			}
+			// A failing read is reported at info so it is visible at
+			// the default level with the failure's recorded cause; only a
+			// successful read runs at debug, while a write that changes state
+			// is always reported at info with who made it and the object it
+			// touched.
+			isRead := r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
+			msg := "http write"
+			if isRead {
+				msg = "http request"
+			}
+			cancelled := errors.Is(r.Context().Err(), context.Canceled)
+			if (status >= 500 && !cancelled) || !isRead {
+				logging.Base().Info(msg, access...)
+			} else {
+				logging.Base().V(1).Info(msg, access...)
+			}
+			// A caller that went away (the browser cancelled) is debug, never a
+			// server error: its request may still have answered 5xx, but no
+			// without-cause error line is written for it.
+			if cancelled {
+				return
+			}
 			// Every 5xx answer must have had its cause logged at the
 			// handling point; when it did not, the failure is recorded
 			// here rather than being lost.
-			if ww.Status() >= 500 && !state.HasFailureLogged() {
+			if status >= 500 && !state.HasFailureLogged() {
 				logging.RequestLog(r, logging.LevelError,
 					"request answered with a server error without a recorded cause",
-					nil, logging.Int("status", ww.Status()), logging.Action("gave-up"))
+					nil, logging.Int("status", status), logging.Action("gave-up"))
 			}
 		}()
 		next.ServeHTTP(ww, r.WithContext(ctx))

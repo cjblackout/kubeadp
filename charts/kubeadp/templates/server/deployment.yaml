@@ -38,6 +38,7 @@ spec:
         - server
         args:
         - --address=:{{ .Values.server.containerPort }}
+        - --log-level={{ .Values.server.logLevel }}
         {{- if .Values.server.trustedProxyCIDRs }}
         - {{ printf "--trusted-proxy-cidrs=%s" (join "," .Values.server.trustedProxyCIDRs) | quote }}
         {{- end }}

@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -14,10 +15,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -309,11 +313,57 @@ func agentToTeamRequests(_ context.Context, obj client.Object) []reconcile.Reque
 	}}
 }
 
+// teamAgentChangedPredicate passes the Agent events the Team reconciler
+// actually reads, and nothing else. The Team derives the members from Spec
+// fields (the team reference and the hosts in use, both covered by a
+// generation change) but it also reads Status.Ready to know whether a member
+// is up, so a Ready flip must re-enqueue the Team even though it does not
+// touch the generation. Create and delete always pass.
+func teamAgentChangedPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc:  func(event.CreateEvent) bool { return true },
+		DeleteFunc:  func(event.DeleteEvent) bool { return true },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			if e.ObjectOld == nil || e.ObjectNew == nil {
+				return false
+			}
+			oldAgent, oldOK := e.ObjectOld.(*kubeadpv1alpha1.Agent)
+			newAgent, newOK := e.ObjectNew.(*kubeadpv1alpha1.Agent)
+			if !oldOK || !newOK {
+				return false
+			}
+			if oldAgent.GetGeneration() != newAgent.GetGeneration() {
+				return true
+			}
+			// The hosts in use can come from the template, without a change of
+			// the Agent's own spec.
+			return oldAgent.Status.Ready != newAgent.Status.Ready ||
+				!slices.Equal(oldAgent.EffectiveHosts(), newAgent.EffectiveHosts())
+		},
+	}
+}
+
+// findTeamForJob maps a Job to the Team of its Agent: the Team status counts
+// the active jobs of every member.
+func (r *TeamReconciler) findTeamForJob(ctx context.Context, obj client.Object) []reconcile.Request {
+	job, ok := obj.(*kubeadpv1alpha1.Job)
+	if !ok || job.Spec.AgentRef == nil {
+		return nil
+	}
+	var agent kubeadpv1alpha1.Agent
+	if err := r.Get(ctx, types.NamespacedName{Namespace: job.Namespace, Name: job.Spec.AgentRef.Name}, &agent); err != nil {
+		return nil
+	}
+	return agentToTeamRequests(ctx, &agent)
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *TeamReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kubeadpv1alpha1.Team{}).
 		Owns(&kubeadpv1alpha1.A2APolicy{}).
-		Watches(&kubeadpv1alpha1.Agent{}, handler.EnqueueRequestsFromMapFunc(agentToTeamRequests)).
+		Watches(&kubeadpv1alpha1.Agent{}, handler.EnqueueRequestsFromMapFunc(agentToTeamRequests), builder.WithPredicates(teamAgentChangedPredicate())).
+		Watches(&kubeadpv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(r.findTeamForJob), builder.WithPredicates(agentJobChangedPredicate())).
 		Complete(r)
 }

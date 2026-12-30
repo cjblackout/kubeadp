@@ -16,6 +16,9 @@ controller:
   # Number of controller replicas (only 1 active with leader election)
   replicas: 1
 
+  # Minimum severity the controller emits: debug, info, warn or error.
+  logLevel: info
+
   # Leader election times. The controller stops when it cannot renew its lease for
   # renewDeadline, so an outage of the Kubernetes API shorter than that is survived.
   # retryPeriod < renewDeadline < leaseDuration.
@@ -144,6 +147,9 @@ server:
 
   # Number of server replicas
   replicas: 1
+
+  # Minimum severity the server emits: debug, info, warn or error.
+  logLevel: info
 
   # CIDRs (or IPs) of the reverse proxies / gateways in front of the server. Only for a request whose direct peer is in
   # this list is X-Forwarded-For used as the client IP (share-link allowedIPs, rate limits); empty ignores forwarded headers,
@@ -368,6 +374,9 @@ server:
 tracker:
   # Enable the tracker-bridge Deployment, Service, ConfigMap, ServiceAccount and namespaced Roles
   enabled: false
+
+  # Minimum severity the tracker bridge emits: debug, info, warn or error.
+  logLevel: info
 
   # HTTP listen port for incoming webhooks
   containerPort: 8090

@@ -38,7 +38,7 @@ func TestUpdateAgentStatusConflictIsAMarker(t *testing.T) {
 		}).
 		Build()
 	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
-	err := r.updateAgentStatus(context.Background(), agent)
+	err := r.updateAgentStatus(context.Background(), agent, nil)
 	if !errors.Is(err, errStatusConflict) {
 		t.Fatalf("expected errStatusConflict, got %v", err)
 	}
@@ -63,7 +63,7 @@ func TestUpdateAgentStatusOtherErrorsKeepContext(t *testing.T) {
 		}).
 		Build()
 	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
-	err := r.updateAgentStatus(context.Background(), agent)
+	err := r.updateAgentStatus(context.Background(), agent, nil)
 	if err == nil || errors.Is(err, errStatusConflict) {
 		t.Fatalf("expected a wrapped non-conflict error, got %v", err)
 	}
@@ -91,5 +91,53 @@ func TestConfirmMissingReaderFallsBackToAPIReader(t *testing.T) {
 	cacheOnly := confirmMissingReader{Client: cached}
 	if err := cacheOnly.Get(context.Background(), client.ObjectKey{Name: "cm", Namespace: "ns"}, &got); !apierrors.IsNotFound(err) {
 		t.Fatalf("expected NotFound without APIReader, got %v", err)
+	}
+}
+
+// TestUpdateAgentStatusSecondWriteSkipped verifies that after the first write
+// updateAgentStatus updates the base to what was stored, so a second call in
+// the same reconcile that recomputes the same status does not write again.
+func TestUpdateAgentStatusSecondWriteSkipped(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", ResourceVersion: "1"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			WorkspaceDir: "/workspace",
+			// A jobs-only host is not an orchestrator, so the orchestrator's
+			// moving ObservedAt heartbeat is not part of the recompute and the
+			// status of an unchanged agent is bit-for-bit reproducible.
+			Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+		},
+	}
+	writes := 0
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent).
+		WithStatusSubresource(agent).
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourceUpdate: func(ctx context.Context, cl client.Client, subResourceName string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+				writes++
+				return cl.Status().Update(ctx, obj, opts...)
+			},
+		}).
+		Build()
+	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+
+	base := agent.Status.DeepCopy()
+	if err := r.updateAgentStatus(context.Background(), agent, base); err != nil {
+		t.Fatalf("first update failed: %v", err)
+	}
+	if writes != 1 {
+		t.Fatalf("want 1 status write after the first call, got %d", writes)
+	}
+	// The second call recomputes the same status on top of what the first call
+	// already produced; base now tracks the stored value, so the write is
+	// skipped instead of comparing against the pre-write snapshot and writing
+	// again.
+	if err := r.updateAgentStatus(context.Background(), agent, base); err != nil {
+		t.Fatalf("second update failed: %v", err)
+	}
+	if writes != 1 {
+		t.Fatalf("want no second status write for an identical recomputation, got %d writes", writes)
 	}
 }

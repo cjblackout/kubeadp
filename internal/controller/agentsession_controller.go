@@ -82,6 +82,9 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	if err := r.Get(ctx, req.NamespacedName, &session); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	// The phase read from storage; each successful writeStatus advances it, so a
+	// transition line always compares the last stored phase with the new one.
+	storedPhase := string(session.Status.Phase)
 	if !session.DeletionTimestamp.IsZero() {
 		return r.reconcileSessionDeletion(ctx, &session)
 	}
@@ -111,7 +114,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	pending := func(cond string, status metav1.ConditionStatus, reason, msg string, requeue time.Duration) (ctrl.Result, error) {
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: cond, Status: status, Reason: reason, Message: msg, ObservedGeneration: session.Generation})
 		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
-		if err := r.writeStatus(ctx, &session); err != nil {
+		if err := r.writeStatus(ctx, &session, &storedPhase); err != nil {
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: requeue}, nil
@@ -217,7 +220,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	if placed {
 		// Stored before the daemon hears of the session: a second id would give
 		// the session a second folder.
-		if err := r.writeStatus(ctx, &session); err != nil {
+		if err := r.writeStatus(ctx, &session, &storedPhase); err != nil {
 			if isHarmlessWriteError(err) {
 				return ctrl.Result{Requeue: true}, nil
 			}
@@ -234,7 +237,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	if AgentHasFeature(&agent, kubeadp.FeatureSessionsApply) {
 		var res ctrl.Result
 		var handled bool
-		wSession, res, handled, err = r.reconcileSessionLiveApply(ctx, &session, &agent, workerClient, workspaceDir)
+		wSession, res, handled, err = r.reconcileSessionLiveApply(ctx, &session, &agent, workerClient, workspaceDir, &storedPhase)
 		if handled {
 			return res, err
 		}
@@ -278,7 +281,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 					ObservedGeneration: session.Generation,
 				})
 				session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
-				if err := r.writeStatus(ctx, &session); err != nil {
+				if err := r.writeStatus(ctx, &session, &storedPhase); err != nil {
 					return ctrl.Result{}, err
 				}
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -298,7 +301,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 
 	// Keep the session's per-run credentials delivered and renewed.
 	if err := reconcileRunCreds(ctx, r.Client, r.sessionPayloadRun(&session, &agent), &agent, workerClient, func() error {
-		return r.writeStatus(ctx, &session)
+		return r.writeStatus(ctx, &session, &storedPhase)
 	}); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -318,7 +321,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 			ObservedGeneration: session.Generation,
 		})
 	}
-	if err := r.writeStatus(ctx, &session); err != nil {
+	if err := r.writeStatus(ctx, &session, &storedPhase); err != nil {
 		if isHarmlessWriteError(err) {
 			return ctrl.Result{Requeue: true}, nil
 		}
@@ -372,16 +375,27 @@ func setSessionMemoryCondition(logger logr.Logger, session *kubeadpv1alpha1.Agen
 
 // writeStatus stores the status of a session. The share link follows the phase
 // of every write, so it exists and ends also while the session does not run.
-func (r *AgentSessionReconciler) writeStatus(ctx context.Context, session *kubeadpv1alpha1.AgentSession) error {
+// After a successful write it reports a phase transition once, comparing the
+// phase last stored in the cluster (storedPhase) with the phase that is now
+// stored, and records the new phase as the last stored one.
+func (r *AgentSessionReconciler) writeStatus(ctx context.Context, session *kubeadpv1alpha1.AgentSession, storedPhase *string) error {
 	if err := r.reconcileShare(ctx, session); err != nil {
 		logReconcileFailure(log.FromContext(ctx), err, "reconcile the share link of the session", session)
 	}
-	return r.Status().Update(ctx, session)
+	if err := r.Status().Update(ctx, session); err != nil {
+		return err
+	}
+	if storedPhase != nil {
+		logSessionPhaseChange(log.FromContext(ctx), *storedPhase, session)
+		*storedPhase = string(session.Status.Phase)
+	}
+	return nil
 }
 
 // reportSessionOfSuspendedAgent: no process runs without the pod of the agent.
 // The session starts again with the agent.
 func (r *AgentSessionReconciler) reportSessionOfSuspendedAgent(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (ctrl.Result, error) {
+	storedPhase := string(session.Status.Phase)
 	session.Status.Phase = kubeadpv1alpha1.AgentSessionPhaseStopped
 	session.Status.PID = nil
 	session.Status.UptimeSecs = 0
@@ -394,7 +408,7 @@ func (r *AgentSessionReconciler) reportSessionOfSuspendedAgent(ctx context.Conte
 			ObservedGeneration: session.Generation,
 		})
 	}
-	if err := r.writeStatus(ctx, session); err != nil {
+	if err := r.writeStatus(ctx, session, &storedPhase); err != nil {
 		if isHarmlessWriteError(err) {
 			return ctrl.Result{Requeue: true}, nil
 		}

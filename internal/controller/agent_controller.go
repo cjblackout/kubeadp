@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -30,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -230,6 +233,11 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		logReconcileFailure(logger, err, "get the Agent", &agent)
 		return ctrl.Result{}, err
 	}
+	// The status as stored: the write at the end of the reconcile is skipped
+	// when it is unchanged, so a reconcile that changes nothing writes no
+	// status. Only the worker sync's timestamp drives a write beyond that, and
+	// it does so on the sync cadence the staleness detection needs.
+	statusBase := agent.Status.DeepCopy()
 
 	if !agent.DeletionTimestamp.IsZero() {
 		return r.finalizeAgent(ctx, &agent)
@@ -258,7 +266,8 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	logger.Info("Reconciling Agent", "agent", agent.Name)
+	logging.DebugChanged(logger, "reconciling:"+agent.Namespace+"/"+agent.Name, "Reconciling Agent",
+		agentSpecSignature(&agent), logging.Object("Agent", agent.Namespace, agent.Name))
 	sysCfg := r.getSystemConfig(ctx)
 	// A CA that cannot be read ends the reconcile, so that no agent loses its
 	// CA or is rolled without one.
@@ -670,7 +679,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	}
 
 	// Update Agent status (needed before reconcileShare to have Ready status)
-	if err := r.updateAgentStatus(ctx, &agent); err != nil {
+	if err := r.updateAgentStatus(ctx, &agent, statusBase); err != nil {
 		if errors.Is(err, errStatusConflict) {
 			return ctrl.Result{Requeue: true}, nil
 		}
@@ -688,7 +697,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		}
 
 		// If worker sync updated conditions or ready state, update Agent status again
-		if err := r.updateAgentStatus(ctx, &agent); err != nil {
+		if err := r.updateAgentStatus(ctx, &agent, statusBase); err != nil {
 			if errors.Is(err, errStatusConflict) {
 				return ctrl.Result{Requeue: true}, nil
 			}
@@ -744,6 +753,23 @@ type deploymentUpdateHold struct {
 	MaxWait time.Duration
 }
 
+// updateHoldStateKey is the logging state key of an Agent's held pod-template
+// update.
+func updateHoldStateKey(agent *kubeadpv1alpha1.Agent) string {
+	return "agent-update-hold:" + agent.Namespace + "/" + agent.Name
+}
+
+// agentSpecSignature is a short digest of the Agent's spec, used to tell
+// whether a reconcile of an unchanged object reads the same result twice.
+func agentSpecSignature(a *kubeadpv1alpha1.Agent) string {
+	b, err := json.Marshal(a.Spec)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return fmt.Sprintf("%x", sum[:8])
+}
+
 // reconcileDeployment ensures the Deployment exists and is up-to-date.
 // It returns the pending update hold (zero value when nothing is held back).
 func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, sysCfg systemConfig, contextConfigMap *corev1.ConfigMap, fileMounts []fileMount, dirMounts []dirMount, gitMounts []gitMount, annotations map[string]string, mutate func(*appsv1.Deployment)) (deploymentUpdateHold, error) {
@@ -795,6 +821,11 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 	// unnecessary reconcile churn.
 	if existing.Annotations[DeploymentSpecHashAnnotationKey] == specHash &&
 		replicasEqual(existing.Spec.Replicas, desired.Spec.Replicas) {
+		// Nothing is held back now; close an open hold so one end line marks
+		// the transition back. The change was not applied: the desired state
+		// already matches, so the end line says what actually happened.
+		logging.State(logger, updateHoldStateKey(agent), false,
+			"", "Held pod-template update no longer needed; the desired state already matches", "")
 		return deploymentUpdateHold{}, nil
 	}
 
@@ -805,10 +836,16 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 		return deploymentUpdateHold{}, err
 	}
 	if hold.Pending {
-		logger.Info("Holding pod-template update while jobs run",
-			"deployment", desired.Name, "runningJobs", hold.RunningJobs, "maxWait", hold.MaxWait)
+		logging.State(logger, updateHoldStateKey(agent), true,
+			"Holding pod-template update while jobs run",
+			"Applying held pod-template update",
+			"the last running job finished or the maximum wait elapsed",
+			logging.Str("deployment", desired.Name),
+			logging.Int("runningJobs", hold.RunningJobs),
+			logging.Duration("maxWait", hold.MaxWait))
 		return hold, nil
 	}
+	logging.State(logger, updateHoldStateKey(agent), false, "", "", "")
 
 	key := client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -1040,7 +1077,9 @@ func (r *AgentReconciler) reconcileService(ctx context.Context, agent *kubeadpv1
 // updateAgentStatus updates the Agent's status with deployment information.
 // Health is determined by Deployment readiness (liveness/readiness probes on the Deployment
 // already check the server's /session/status endpoint).
-func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
+// base is the status as stored at the start of the reconcile; when the recomputed
+// status equals it the write is skipped, so an unchanged reconcile writes nothing.
+func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv1alpha1.Agent, base *kubeadpv1alpha1.AgentStatus) error {
 	deploymentName := ServerDeploymentName(agent.Name)
 	sysCfg := r.getSystemConfig(ctx)
 	agent.Status.DeploymentName = deploymentName
@@ -1204,12 +1243,27 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 	// Update observed generation
 	agent.Status.ObservedGeneration = agent.Generation
 
+	// A reconcile that changed nothing writes no status: the recomputed status
+	// equals the stored one (the worker sync's timestamp changes on the sync
+	// cadence, so a reachable worker still advances staleness as usual).
+	if base != nil && equality.Semantic.DeepEqual(base, &agent.Status) {
+		return nil
+	}
+
 	// Update the status
 	if err := r.Status().Update(ctx, agent); err != nil {
 		if apierrors.IsConflict(err) {
 			return errStatusConflict
 		}
 		return fmt.Errorf("failed to update Agent status: %w", err)
+	}
+
+	// The base now tracks what was stored, so a second call in the same
+	// reconcile that recomputes the same status skips its write instead of
+	// comparing against the stale pre-write snapshot.
+	if base != nil {
+		logAgentStateChanges(log.FromContext(ctx), base, agent)
+		*base = *agent.Status.DeepCopy()
 	}
 
 	return nil
@@ -1278,16 +1332,15 @@ func (r *AgentReconciler) processAgentContexts(ctx context.Context, agent *kubea
 	}
 	gitMounts = append(gitMounts, skillGitMounts...)
 
-	// Log all resolved git contexts for debugging
-	for _, gm := range gitMounts {
-		logger.Info("Resolved git context for Agent",
-			"context", gm.contextName,
-			"repository", gm.repository,
-			"ref", gm.ref,
-			"depth", gm.depth,
-			"mountPath", gm.mountPath,
-			"syncEnabled", gm.syncEnabled,
-		)
+	// Log the resolved git contexts at debug, once when the set changes.
+	if len(gitMounts) > 0 {
+		names := make([]string, 0, len(gitMounts))
+		for _, gm := range gitMounts {
+			names = append(names, gm.contextName+"="+gm.repository+"@"+gm.ref)
+		}
+		sort.Strings(names)
+		logging.DebugChanged(logger, "git-contexts:"+agent.Namespace+"/"+agent.Name, "Resolved git context for Agent",
+			strings.Join(names, ","), logging.Int("count", len(gitMounts)))
 	}
 
 	// Validate mount path conflicts
@@ -2232,9 +2285,42 @@ func (r *AgentReconciler) reconcileStandby(ctx context.Context, agent *kubeadpv1
 	return false, nil
 }
 
+// agentJobChangedPredicate passes the Job events the Agent reconciler actually
+// reads, and nothing else. The Agent derives only two quantities from Jobs:
+// the number with a Running phase (evaluateUpdateHold) and the number that are
+// active, meaning Running, Queued, Pending, unresolved, or held for a retry by
+// the ActionQueued condition (countActiveJobs). A Job whose phase, Agent
+// reference or action-queued condition did not change (for example a status
+// write that only advances the worker mirror) does not re-enqueue the Agent;
+// without the predicate every status write of every Job would reconcile its
+// Agent, about every two seconds. Create, delete and generic events always
+// pass: adding or removing a Job changes every count. The Agent reference is
+// the AgentLabelKey label, read by findAgentForJob.
+func agentJobChangedPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			if e.ObjectOld == nil || e.ObjectNew == nil {
+				return false
+			}
+			oldJob, oldOK := e.ObjectOld.(*kubeadpv1alpha1.Job)
+			newJob, newOK := e.ObjectNew.(*kubeadpv1alpha1.Job)
+			if !oldOK || !newOK {
+				return false
+			}
+			if e.ObjectOld.GetLabels()[AgentLabelKey] != e.ObjectNew.GetLabels()[AgentLabelKey] {
+				return true
+			}
+			if oldJob.Status.Phase != newJob.Status.Phase {
+				return true
+			}
+			return actionQueued(oldJob) != actionQueued(newJob)
+		},
+	}
+}
+
 // findAgentForJob returns a reconcile request for the Agent referenced by a Job.
-// This enables the agent controller to react immediately when Jobs are created or updated,
-// supporting fast auto-resume via standby.
+// This enables the agent controller to react immediately when Jobs are created
+// or updated, supporting fast auto-resume via standby.
 func (r *AgentReconciler) findAgentForJob(ctx context.Context, obj client.Object) []reconcile.Request {
 	job, ok := obj.(*kubeadpv1alpha1.Job)
 	if !ok {
@@ -2292,7 +2378,7 @@ func (r *AgentReconciler) reconcileTemplate(ctx context.Context, agent *kubeadpv
 		if problem != nil {
 			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, problem.Reason, "TemplateValidation", "%s", problem.Message)
 			setAgentCondition(agent, AgentConditionTemplateValid, metav1.ConditionFalse, problem.Reason, problem.Message)
-			return false, r.updateAgentStatus(ctx, agent)
+			return false, r.updateAgentStatus(ctx, agent, nil)
 		}
 	}
 	if tmpl != nil {
@@ -2622,7 +2708,7 @@ func (r *AgentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&kubeadpv1alpha1.AgentTemplate{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForTemplate)).
 		Watches(&kubeadpv1alpha1.KubeadpConfig{}, handler.EnqueueRequestsFromMapFunc(r.findAllAgents)).
 		Watches(&kubeadpv1alpha1.Project{}, handler.EnqueueRequestsFromMapFunc(r.findAgentsForProject)).
-		Watches(&kubeadpv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForJob)).
+		Watches(&kubeadpv1alpha1.Job{}, handler.EnqueueRequestsFromMapFunc(r.findAgentForJob), builder.WithPredicates(agentJobChangedPredicate())).
 		Watches(&kubeadpv1alpha1.AgentSession{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
 			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.(*kubeadpv1alpha1.AgentSession).Spec.AgentRef.Name}}}
 		})).
