@@ -77,6 +77,8 @@ Instructions give standing guidance to an Agent or run:
 
 - A Job cannot combine `contexts` with `fromWorktree` pointing at another Job's worktree.
 - A Job may only reference Secrets that belong to its Agent.
+- A `Git` context of a Project needs a repository under `spec.repos` of the Project that reads the same host with the same `secretRef`. Otherwise the Project is `Valid=False` (reason `GitSecretUnresolved`) and runs of the context fail with `ContextError` until the repository is added or the `secretRef` is removed.
+- A `sync` of a `Git` context is not honoured (a run fetches the repository once when it starts). The Project is `Valid=False` (reason `GitSyncIgnored`) until the repository is moved to `spec.repos` of the Project or the `sync` is removed.
 - A context that cannot be resolved fails the Job with condition reason `ContextError`.
 - Inline credentials in a Git repository URL are refused; always use `secretRef`.
 

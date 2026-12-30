@@ -68,6 +68,8 @@ For private Git repositories, see [Private repositories](./private-repositories.
 
 - `Project.spec.repos[].name` must be a valid DNS label (`<= 63` chars).
 - Project names `projects` and `sessions` are reserved.
+- A `Git` context under `spec.contexts` with a `secretRef` is valid only when a repository under `spec.repos` reads the same host with the same Secret. Otherwise the Project is `Valid=False` with reason `GitSecretUnresolved`, and runs of that context fail with `ContextError` until the repository is added to `spec.repos` or the `secretRef` is removed.
+- A `sync` of a `Git` context under `spec.contexts` is not honoured (a run fetches the repository once when it starts). The Project is `Valid=False` with reason `GitSyncIgnored` until the repository is moved to `spec.repos` or the `sync` is removed.
 - A Job targeting a `spec.project` not attached to its Agent fails with `ProjectNotAttached`.
 - `Project.spec.externalSecrets` requires the External Secrets Operator in the cluster.
 - You cannot delete a Team while any Agent still references it.

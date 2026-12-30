@@ -160,6 +160,12 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   displayName: Stress Context Project
+  repos:
+  - name: ctx-repo
+    git:
+      repository: "https://example.com/repo.git"
+      secretRef:
+        name: stress-ctx-secret
   contexts:
   - name: ctx-text
     type: Text
@@ -185,6 +191,11 @@ spec:
       repository: "https://example.com/org/skills.git"
 EOF
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    # The Git context is resolved: a repository under spec.repos reads its host with its Secret.
+    _proj_ctx_valid() {
+      [[ "$(kctl -n "$STRESS_NS" get projects.kubeadp.io stress-proj-ctx -o jsonpath='{.status.conditions[?(@.type=="Valid")].status}' 2>/dev/null)" == "True" ]]
+    }
+    poll_until 30 2 "the Project with the Git context is valid" _proj_ctx_valid || return 1
     local base="/api/v1/namespaces/${STRESS_NS}/projects/stress-proj-ctx"
     rest_call admin GET "${base}/contexts/ctx-text"
     assert_http_in "200" "text context content" || return 1
@@ -276,6 +287,141 @@ EOF
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-proj-url/diff"
     assert_http_in "200 204" "GET diff" || return 1
     assert_not_contains "$REST_BODY" "mock" "the context is not a change of the job" || return 1
+  fi
+}
+
+# The Valid condition of a Project: a Git context is valid only when a repository under
+# spec.repos reads its host with its Secret, or when the context has no secretRef; a sync
+# of a context is flagged with its own reason.
+case_projects_09_project_git_context_validity() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s projects.kubeadp.io stress-proj-gitval "$STRESS_NS"
+  cleanup_k8s secrets "stress-git-secret" "$STRESS_NS"
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  kctl -n "$STRESS_NS" create secret generic stress-git-secret \
+    --from-literal=username=u --from-literal=password=p \
+    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-proj-gitval
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Stress Git Project
+  contexts:
+  - name: ctx-git
+    type: Git
+    mountPath: docs
+    git:
+      repository: "https://example.com/team/docs.git"
+      secretRef:
+        name: stress-git-secret
+EOF
+  _gitval_reason() {
+    kctl -n "$STRESS_NS" get projects.kubeadp.io stress-proj-gitval \
+      -o jsonpath='{.status.conditions[?(@.type=="Valid")].reason}' 2>/dev/null > /tmp/gitval-reason
+  }
+  _gitval_message() {
+    kctl -n "$STRESS_NS" get projects.kubeadp.io stress-proj-gitval \
+      -o jsonpath='{.status.conditions[?(@.type=="Valid")].message}' 2>/dev/null > /tmp/gitval-message
+  }
+  _reason_is() { _gitval_reason; [[ "$(cat /tmp/gitval-reason)" == "$1" ]]; }
+  # No repositories: the Secret of the context is unresolved.
+  poll_until 30 2 "the Project is invalid without repositories" _reason_is "GitSecretUnresolved" || return 1
+  _gitval_message
+  assert_contains "$(cat /tmp/gitval-message)" "add the repository to spec.repos of the Project, or remove the secretRef" "the message names the remedy" || return 1
+  assert_contains "$(cat /tmp/gitval-message)" "ctx-git" "the message names the context" || return 1
+  # A repository under spec.repos reads the host with the Secret: valid.
+  kctl -n "$STRESS_NS" patch projects.kubeadp.io stress-proj-gitval --type merge \
+    -p '{"spec":{"repos":[{"name":"docs","git":{"repository":"https://example.com/team/docs.git","secretRef":{"name":"stress-git-secret"}}}]}}' >/dev/null
+  poll_until 30 2 "the Project is valid with a matching repository" _reason_is "Valid" || return 1
+  # The repository reads another host: the Secret is unresolved again.
+  kctl -n "$STRESS_NS" patch projects.kubeadp.io stress-proj-gitval --type merge \
+    -p '{"spec":{"repos":[{"name":"docs","git":{"repository":"https://other.example.com/team/docs.git","secretRef":{"name":"stress-git-secret"}}}]}}' >/dev/null
+  poll_until 30 2 "the Project is invalid for a repository of another host" _reason_is "GitSecretUnresolved" || return 1
+  # The repository uses another Secret: the Secret is unresolved.
+  kctl -n "$STRESS_NS" patch projects.kubeadp.io stress-proj-gitval --type merge \
+    -p '{"spec":{"repos":[{"name":"docs","git":{"repository":"https://example.com/team/docs.git","secretRef":{"name":"stress-other-secret"}}}]}}' >/dev/null
+  poll_until 30 2 "the Project is invalid for another Secret" _reason_is "GitSecretUnresolved" || return 1
+  # No secretRef: valid again.
+  kctl -n "$STRESS_NS" patch projects.kubeadp.io stress-proj-gitval --type merge \
+    -p '{"spec":{"contexts":[{"name":"ctx-git","type":"Git","mountPath":"docs","git":{"repository":"https://example.com/team/docs.git"}}]}}' >/dev/null
+  poll_until 30 2 "the Project is valid without a secretRef" _reason_is "Valid" || return 1
+  # A sync of a context is not honoured: flagged with its own reason.
+  kctl -n "$STRESS_NS" patch projects.kubeadp.io stress-proj-gitval --type merge \
+    -p '{"spec":{"contexts":[{"name":"ctx-git","type":"Git","mountPath":"docs","git":{"repository":"https://example.com/team/docs.git","sync":{"enabled":true}}}]}}' >/dev/null
+  poll_until 30 2 "the sync of a context is flagged" _reason_is "GitSyncIgnored" || return 1
+}
+
+# A run of an Agent with a Project whose Git context has an unresolvable Secret
+# fails, and the error names spec.repos of the Project as the remedy.
+case_projects_10_project_git_context_run_error() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-proj-git "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io stress-agent-git "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io stress-proj-gitrun "$STRESS_NS"
+  cleanup_k8s secrets "stress-gitrun-secret" "$STRESS_NS"
+  ensure_team "stress-agents"
+  ensure_mock_llm || return 1
+  kctl -n "$STRESS_NS" create secret generic stress-gitrun-secret \
+    --from-literal=username=u --from-literal=password=p \
+    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
+  mock_config > /tmp/gitrun-config
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-proj-gitrun
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Stress Git Run Project
+  contexts:
+  - name: ctx-git
+    type: Git
+    mountPath: docs
+    git:
+      repository: "https://example.com/team/docs.git"
+      secretRef:
+        name: stress-gitrun-secret
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-agent-git
+  namespace: ${STRESS_NS}
+spec:
+  projects:
+  - name: stress-proj-gitrun
+  teamRef:
+    name: stress-agents
+  workspaceDir: /workspace
+  config: $(cat /tmp/gitrun-config)
+EOF
+  wait_agent_ready "stress-agent-git" 180 || return 1
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-proj-git
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-agent-git
+  project: stress-proj-gitrun
+  model: mock/mock-model
+  description: "read the project context"
+EOF
+  wait_job_phase "stress-job-proj-git" "Failed" 120 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local reason msg
+    reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-proj-git -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')"
+    assert_eq "ContextError" "$reason" "the job fails with a context error" || return 1
+    msg="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-proj-git -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+    assert_contains "$msg" "Secret \"stress-gitrun-secret\"" "the error names the Secret" || return 1
+    assert_contains "$msg" "add the repository to spec.repos of the Project, or remove the secretRef" "the error names spec.repos of the Project" || return 1
   fi
 }
 

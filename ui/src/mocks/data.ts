@@ -1175,6 +1175,23 @@ export const mockProjects = [
     agents: ['claude-dev'],
     valid: true,
   },
+  {
+    name: 'docs',
+    displayName: 'Shared Docs',
+    description: 'External documentation with a Git context whose Secret no repository resolves',
+    repos: [],
+    agents: [],
+    valid: false,
+    conditions: [
+      {
+        type: 'Valid',
+        status: 'False',
+        reason: 'GitSecretUnresolved',
+        message:
+          'context "ctx-docs": no repository under spec.repos reads host "docs.example.com" with Secret "docs-token"; add the repository to spec.repos of the Project, or remove the secretRef',
+      },
+    ],
+  },
 ];
 
 export const mockProjectBranches: Record<string, { branches: string[]; default: string }> = {

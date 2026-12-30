@@ -33,15 +33,19 @@ func (r *JobReconciler) jobInputs(ctx context.Context, job *kubeadpv1alpha1.Job,
 		req.FromPatchContent = content
 	}
 
+	var project *kubeadpv1alpha1.Project
 	var projectCtxs []kubeadpv1alpha1.ContextItem
 	if job.Spec.Project != "" {
 		var proj kubeadpv1alpha1.Project
 		if err := r.Get(ctx, types.NamespacedName{Namespace: job.Namespace, Name: job.Spec.Project}, &proj); err != nil {
 			return fmt.Errorf("project %q contexts: %w", job.Spec.Project, err)
 		}
+		project = &proj
 		projectCtxs = proj.Spec.Contexts
 	}
 	mergedCtxs := make([]kubeadpv1alpha1.ContextItem, 0, len(projectCtxs)+len(job.Spec.Contexts))
+	// mergedFrom names, per merged context, the Project it comes from (nil for the run's own).
+	mergedFrom := make([]*kubeadpv1alpha1.Project, 0, len(projectCtxs)+len(job.Spec.Contexts))
 	jobNamed := make(map[string]struct{}, len(job.Spec.Contexts))
 	for _, c := range job.Spec.Contexts {
 		if c.Name != "" {
@@ -55,8 +59,10 @@ func (r *JobReconciler) jobInputs(ctx context.Context, job *kubeadpv1alpha1.Job,
 			}
 		}
 		mergedCtxs = append(mergedCtxs, c)
+		mergedFrom = append(mergedFrom, project)
 	}
 	mergedCtxs = append(mergedCtxs, job.Spec.Contexts...)
+	mergedFrom = append(mergedFrom, make([]*kubeadpv1alpha1.Project, len(job.Spec.Contexts))...)
 
 	var contexts kubeadp.JobContexts
 	used := map[string]string{}
@@ -64,7 +70,7 @@ func (r *JobReconciler) jobInputs(ctx context.Context, job *kubeadpv1alpha1.Job,
 		item := &mergedCtxs[i]
 		name := defaultString(item.Name, fmt.Sprintf("context-%d", i+1))
 		var added kubeadp.JobContexts
-		if err := r.addJobContext(ctx, job.Namespace, cfg, name, item, req, &added); err != nil {
+		if err := r.addJobContext(ctx, job.Namespace, cfg, name, item, mergedFrom[i], req, &added); err != nil {
 			return fmt.Errorf("context %q: %w", name, err)
 		}
 		for _, p := range added.Paths() {
@@ -94,15 +100,19 @@ func buildSessionContexts(
 	sessionContexts []kubeadpv1alpha1.ContextItem,
 	cfg agentConfig,
 ) (*kubeadp.JobContexts, string, error) {
+	var project *kubeadpv1alpha1.Project
 	var projectCtxs []kubeadpv1alpha1.ContextItem
 	if projectName != "" {
 		var proj kubeadpv1alpha1.Project
 		if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: projectName}, &proj); err != nil {
 			return nil, "", fmt.Errorf("project %q contexts: %w", projectName, err)
 		}
+		project = &proj
 		projectCtxs = proj.Spec.Contexts
 	}
 	mergedCtxs := make([]kubeadpv1alpha1.ContextItem, 0, len(projectCtxs)+len(sessionContexts))
+	// mergedFrom names, per merged context, the Project it comes from (nil for the run's own).
+	mergedFrom := make([]*kubeadpv1alpha1.Project, 0, len(projectCtxs)+len(sessionContexts))
 	sessNamed := make(map[string]struct{}, len(sessionContexts))
 	for _, c := range sessionContexts {
 		if c.Name != "" {
@@ -116,8 +126,10 @@ func buildSessionContexts(
 			}
 		}
 		mergedCtxs = append(mergedCtxs, c)
+		mergedFrom = append(mergedFrom, project)
 	}
 	mergedCtxs = append(mergedCtxs, sessionContexts...)
+	mergedFrom = append(mergedFrom, make([]*kubeadpv1alpha1.Project, len(sessionContexts))...)
 	if len(mergedCtxs) == 0 {
 		return nil, "", nil
 	}
@@ -129,7 +141,7 @@ func buildSessionContexts(
 		item := &mergedCtxs[i]
 		name := defaultString(item.Name, fmt.Sprintf("context-%d", i+1))
 		var added kubeadp.JobContexts
-		if err := r.addJobContext(ctx, namespace, cfg, name, item, &req, &added); err != nil {
+		if err := r.addJobContext(ctx, namespace, cfg, name, item, mergedFrom[i], &req, &added); err != nil {
 			return nil, "", fmt.Errorf("context %q: %w", name, err)
 		}
 		for _, p := range added.Paths() {
@@ -148,7 +160,10 @@ func buildSessionContexts(
 	return &contexts, req.Prompt, nil
 }
 
-func (r *JobReconciler) addJobContext(ctx context.Context, namespace string, cfg agentConfig, name string, item *kubeadpv1alpha1.ContextItem, req *kubeadp.StartRequest, contexts *kubeadp.JobContexts) error {
+// addJobContext resolves one context of a run. fromProject names the Project the context comes
+// from, nil for a context of the run itself; the error of a Git context with an unresolvable
+// Secret then points to spec.repos of that Project.
+func (r *JobReconciler) addJobContext(ctx context.Context, namespace string, cfg agentConfig, name string, item *kubeadpv1alpha1.ContextItem, fromProject *kubeadpv1alpha1.Project, req *kubeadp.StartRequest, contexts *kubeadp.JobContexts) error {
 	target := ""
 	if item.MountPath != "" && item.Type != kubeadpv1alpha1.ContextTypeRuntime {
 		var err error
@@ -170,6 +185,11 @@ func (r *JobReconciler) addJobContext(ctx context.Context, namespace string, cfg
 			return fmt.Errorf("repository %q is not an https URL", git.Repository)
 		}
 		if git.SecretRef != nil && !agentUsesGitSecret(cfg, git.SecretRef.Name, git.Repository) {
+			if fromProject != nil {
+				if _, err := projectGitContextProblem(fromProject, name, item); err != nil {
+					return err
+				}
+			}
 			return fmt.Errorf("the Agent has no Git repository on this host with Secret %q; a job uses only credentials of its Agent", git.SecretRef.Name)
 		}
 		contexts.Repositories = append(contexts.Repositories, kubeadp.ContextRepository{
