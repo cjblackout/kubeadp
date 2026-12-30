@@ -970,7 +970,7 @@ case_preflight_01_upgrade_check_passes() {
   trap cleanup_run RETURN
   drop_other_agents "$ag"
   ensure_team stress-agents
-  cleanup_k8s job stress-preflight-run "$STRESS_NS"
+  cleanup_k8s jobs.batch stress-preflight-run "$STRESS_NS"
   cleanup_k8s cronjobs.kubeadp.io stress-cron-preflight "$STRESS_NS"
   cleanup_k8s agentsessions.kubeadp.io stress-sess-preflight "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io stress-preflight-job "$STRESS_NS"
@@ -1154,16 +1154,16 @@ spec:
   fi
 
   _pf01_succeeded() {
-    [[ `kctl -n "$STRESS_NS" get job stress-preflight-run -o jsonpath='{.status.succeeded}' 2>/dev/null` == "1" ]]
+    [[ `kctl -n "$STRESS_NS" get jobs.batch stress-preflight-run -o jsonpath='{.status.succeeded}' 2>/dev/null` == "1" ]]
   }
   if ! poll_until 120 3 "the preflight job succeeds" _pf01_succeeded; then
     local log
-    log=`kctl -n "$STRESS_NS" logs job/stress-preflight-run --tail=40 2>/dev/null | grep -v '"level":"info"' | cut -c1-600`
+    log=`kctl -n "$STRESS_NS" logs jobs.batch/stress-preflight-run --tail=40 2>/dev/null | grep -v '"level":"info"' | cut -c1-600`
     fail_case "preflight exits 0 on the current objects" "${log:0:1500}" "kubeadp preflight"
     return 1
   fi
   local log
-  log=`kctl -n "$STRESS_NS" logs job/stress-preflight-run --tail=80 2>/dev/null`
+  log=`kctl -n "$STRESS_NS" logs jobs.batch/stress-preflight-run --tail=80 2>/dev/null`
   assert_contains "$log" "preflight checks passed" "the preflight run reports a pass" || return 1
   return 0
 }
@@ -1200,8 +1200,16 @@ small rule two
 
   # The instructions reach the Agent the way a user gives them: a ConfigMap.
   _i01_instructions() {
-    kctl -n "$STRESS_NS" create configmap "$cm" --from-file=global.md=/dev/stdin --dry-run=client -o yaml \
-      | kctl -n "$STRESS_NS" apply -f - >/dev/null
+    local text; text=`base64 -w0`
+    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${cm}
+  namespace: ${STRESS_NS}
+binaryData:
+  global.md: ${text}
+EOF
   }
   for (( n = 0; n < 400; n++ )); do echo "$big_line"; done | _i01_instructions || return 1
 
