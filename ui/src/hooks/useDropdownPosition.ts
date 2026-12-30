@@ -51,7 +51,8 @@ export function useDropdownPosition(
     const width = matchWidth ? Math.max(rect.width, minWidth) : minWidth;
     let left = rect.left;
     if (left + width > vw - VIEWPORT_PADDING) {
-      left = Math.max(VIEWPORT_PADDING, vw - VIEWPORT_PADDING - width);
+      // No room to the right: end where the trigger ends.
+      left = Math.min(rect.right, vw - VIEWPORT_PADDING) - width;
     }
     if (left < VIEWPORT_PADDING) {
       left = VIEWPORT_PADDING;

@@ -82,13 +82,9 @@ export default function RolesPage() {
         key: 'scope',
         label: 'Scope',
         sortValue: (item) => (item.scope === 'cluster' ? 'Cluster' : item.namespace),
-        mobileRole: 'state',
-        render: (item) =>
-          item.scope === 'cluster' ? (
-            <span className="text-primary-700">Cluster</span>
-          ) : (
-            <span className="text-stone-700">{item.namespace}</span>
-          ),
+        mobileRole: 'meta',
+        mobileLabel: 'Scope',
+        render: (item) => (item.scope === 'cluster' ? 'Cluster' : item.namespace),
       },
       {
         key: 'rules',
@@ -153,7 +149,8 @@ export default function RolesPage() {
         key: 'age',
         label: 'Age',
         sortValue: (item) => (item.creationTimestamp ? new Date(item.creationTimestamp).getTime() : null),
-        mobileRole: 'hidden',
+        mobileRole: 'meta',
+        mobileLabel: 'Age',
         render: (item) => (
           <TimeAgo age date={item.creationTimestamp} />
         ),
@@ -184,29 +181,33 @@ export default function RolesPage() {
 
 
   return (
-    <div className="space-y-6">
-      <header className="flex items-center justify-between">
+    <div className="animate-fade-in">
+      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900">Roles</h2>
+          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Roles</h2>
           <p className="mt-1 text-sm text-stone-500">Kubernetes roles for sessions, jobs and cron jobs.</p>
         </div>
-        <CreateButton items={[{ label: 'Role', to: '/roles/create' }]} />
-      </header>
+        <div className="mt-4 flex items-center gap-2 sm:mt-0">
+          <CreateButton items={[{ label: 'Role', to: '/roles/create' }]} />
+        </div>
+      </div>
 
-      <ResourceFilter
-        placeholder="Filter by role name"
-        hideLabels
-        selects={[
-          {
-            param: 'scope',
-            label: 'Scope',
-            options: [
-              { value: 'namespace', label: 'Namespace' },
-              { value: 'cluster', label: 'Cluster' },
-            ],
-          },
-        ]}
-      />
+      <div className="mb-4">
+        <ResourceFilter
+          placeholder="Filter by role name"
+          hideLabels
+          selects={[
+            {
+              param: 'scope',
+              label: 'Scope',
+              options: [
+                { value: 'namespace', label: 'Namespace' },
+                { value: 'cluster', label: 'Cluster' },
+              ],
+            },
+          ]}
+        />
+      </div>
 
       <ResourceTable
         paged
