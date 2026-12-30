@@ -54,7 +54,7 @@ What happens when you change `spec.persistence.<vol>.size` depends on the claim 
 
 | Case | Controller behavior | Condition on Agent |
 | --- | --- | --- |
-| Larger size, claim is `Bound`, `StorageClass` has `allowVolumeExpansion: true` | Patches only `spec.resources.requests.storage` on the claim (for both `Delete` and `Retain` policies). Never deletes or recreates the claim. | `StorageExpansion=True` (`Resizing` while `status.capacity` is smaller than the request, then `FileSystemResizePending` if the filesystem needs a restart). Removed once `status.capacity` reaches the wanted size and no resize is pending. |
+| Larger size, claim is `Bound`, `StorageClass` has `allowVolumeExpansion: true` | Patches only `.spec.resources.requests.storage` on the claim (for both `Delete` and `Retain` policies). Never deletes or recreates the claim. | `StorageExpansion=True` (`Resizing` while `.status.capacity` is smaller than the request, then `FileSystemResizePending` if the filesystem needs a restart). Removed once `.status.capacity` reaches the wanted size and no resize is pending. |
 | `StorageClass` has `allowVolumeExpansion: false` or unset | Leaves the claim unchanged and emits one Warning event. | `StorageExpansion=False` (`ExpansionNotAllowed`) naming the claim, current size, wanted size, class, and remedy. |
 | `StorageClass` is missing or unset on the claim | Leaves the claim unchanged and emits one Warning event. | `StorageExpansion=False` (`StorageClassNotFound`) naming the claim, sizes, class, and remedy. |
 | API server refuses the patch (quota, policy, driver) or reading the `StorageClass` (`Forbidden`) | Leaves the claim unchanged, continues reconciling the Agent, and backs off for 5 minutes before retrying. | `StorageExpansion=False` (`ExpansionFailed`) with the API server message, claim, and remedy. |
@@ -63,7 +63,7 @@ What happens when you change `spec.persistence.<vol>.size` depends on the claim 
 
 When a claim reports `FileSystemResizePending`, the controller restarts the Agent pod through the normal update hold (`UpdatePending`) so running Jobs are not interrupted. Online expansion completes without restarting the pod.
 
-`StorageBounded` compares actual disk usage against the real claim size (`status.capacity`, falling back to `spec.resources.requests`), not against `spec.persistence.<vol>.size`.
+`StorageBounded` compares actual disk usage against the real claim size (`.status.capacity`, falling back to `.spec.resources.requests`), not against `spec.persistence.<vol>.size`.
 
 ### Move to a new claim manually (when expansion is impossible)
 
@@ -90,14 +90,14 @@ export NEW_SIZE=20Gi
 export NEW_SC=<storage-class>
 ```
 
-1. **Retain and suspend the Agent** so the existing claim is kept and nothing writes to it:
+1. Retain and suspend the Agent so the existing claim is kept and nothing writes to it:
    ```bash
    kubectl -n "$NS" patch agent "$AGENT" --type=merge -p \
      "{\"spec\":{\"suspend\":true,\"persistence\":{\"${VOL}\":{\"deletionPolicy\":\"Retain\"}}}}"
    kubectl -n "$NS" wait --for=delete pod -l "kubeadp.io/agent=${AGENT}" --timeout=120s
    ```
 
-2. **Create a temporary claim** with the new size and storage class:
+2. Create a temporary claim with the new size and storage class:
    ```bash
    kubectl -n "$NS" apply -f - <<EOF
    apiVersion: v1
@@ -113,7 +113,7 @@ export NEW_SC=<storage-class>
    EOF
    ```
 
-3. **Start a helper pod and copy the old claim to the temporary claim**:
+3. **Start a helper pod and copy the old claim to the temporary claim:**
    ```bash
    kubectl -n "$NS" run pvc-copy-out --restart=Never --image=alpine:3.20 \
      --overrides="{
@@ -137,9 +137,9 @@ export NEW_SC=<storage-class>
    kubectl -n "$NS" delete pod pvc-copy-out
    ```
 
-4. **Back up before deleting the old claim.** The next step permanently deletes `${OLD_PVC}` and its underlying volume (unless your `StorageClass` uses `reclaimPolicy: Retain`). Verify that the copy into `${TMP_PVC}` completed cleanly and take an external backup if the data is irreplaceable.
+4. **Back up before deleting the old claim:** The next step permanently deletes `${OLD_PVC}` and its underlying volume (unless your `StorageClass` uses `reclaimPolicy: Retain`). Verify that the copy into `${TMP_PVC}` completed cleanly and take an external backup if the data is irreplaceable.
 
-5. **Delete the old claim and create the new claim with the original name and the Agent's labels**:
+5. **Delete the old claim and create the new claim with the original name and the Agent's labels:**
    ```bash
    kubectl -n "$NS" delete pvc "$OLD_PVC"
    kubectl -n "$NS" apply -f - <<EOF
@@ -162,7 +162,7 @@ export NEW_SC=<storage-class>
    EOF
    ```
 
-6. **Copy the data back from the temporary claim into the new claim**:
+6. **Copy the data back from the temporary claim into the new claim:**
    ```bash
    kubectl -n "$NS" run pvc-copy-in --restart=Never --image=alpine:3.20 \
      --overrides="{
@@ -186,7 +186,7 @@ export NEW_SC=<storage-class>
    kubectl -n "$NS" delete pod pvc-copy-in
    ```
 
-7. **Verify the copied data and resume the Agent**:
+7. **Verify the copied data and resume the Agent:**
    ```bash
    kubectl -n "$NS" patch agent "$AGENT" --type=merge -p \
      "{\"spec\":{\"suspend\":false,\"persistence\":{\"${VOL}\":{\"size\":\"${NEW_SIZE}\",\"storageClassName\":\"${NEW_SC}\"}}}}"
@@ -195,7 +195,7 @@ export NEW_SC=<storage-class>
    ```
    Confirm the Agent pod reaches `Running`, the files are intact, and `StorageExpansion` is cleared.
 
-8. **Clean up the temporary claim** (and restore `deletionPolicy: Delete` only if you do not want the claim retained on future Agent deletion):
+8. Clean up the temporary claim (and restore `deletionPolicy: Delete` only if you do not want the claim retained on future Agent deletion):
    ```bash
    kubectl -n "$NS" delete pvc "$TMP_PVC"
    ```

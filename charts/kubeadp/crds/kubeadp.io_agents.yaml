@@ -6941,6 +6941,11 @@ spec:
                       (state: loaded / not_configured / missing / unreadable), its path and,
                       when loaded, its size in bytes. Contents are never mirrored.
                     properties:
+                      limitBytes:
+                        description: LimitBytes is the per-file byte limit enforced
+                          by the engine, if any.
+                        format: int64
+                        type: integer
                       path:
                         description: Path is the instructions file the worker resolved.
                         type: string

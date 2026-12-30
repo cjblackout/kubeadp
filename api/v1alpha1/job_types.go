@@ -168,6 +168,9 @@ const (
 	ReasonInstructionsMissing = "Missing"
 	// ReasonInstructionsLoaded is the reason when the worker loaded its global instructions.
 	ReasonInstructionsLoaded = "Loaded"
+	// ReasonInstructionsExceedLimit is the reason when global instructions were loaded
+	// and exceed the engine's per-file limit (nothing is lost; the agent handles splitting).
+	ReasonInstructionsExceedLimit = "ExceedLimit"
 	// ConditionTypeSandboxReady reports whether the sandbox every job and session
 	// runs in can start in the Pod of the Agent.
 	ConditionTypeSandboxReady = "SandboxReady"

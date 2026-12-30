@@ -45,6 +45,15 @@ pub use run::{
     RunStatus, Transport,
 };
 
+/// Returns the proven per-file rule-file byte limit of `engine`, if the engine
+/// enforces one. Only engines with a proven truncation limit report `Some`.
+pub fn rule_file_max_bytes(engine: &str) -> Option<usize> {
+    match engine {
+        antigravity::ANTIGRAVITY_ENGINE_ID => Some(antigravity::RULE_FILE_MAX_BYTES),
+        _ => None,
+    }
+}
+
 use crate::core::job::{JobMetadata, JobStatus};
 use crate::engine::capability::CapabilityTable;
 pub use crate::orchestrate::config::SessionConfig as SessionDef;

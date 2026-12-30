@@ -45,7 +45,9 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
     let (auth_data, auth_lines) = auth_section(config);
     let (tool_data, tool_lines) = toolchains_section();
     let (sandbox_data, sandbox_lines) = sandbox_section(config);
-    let (instructions_data, instructions_lines) = instructions_section();
+    let default_engine_for_instr = config.default_engine.as_deref().unwrap_or("antigravity");
+    let (instructions_data, instructions_lines) =
+        instructions_section(Some(default_engine_for_instr));
 
     let hindsight_memory = crate::core::hindsight_queue::memory_status(&config.state_root);
     let engine_setup = crate::engine::setup::current_engine_setup();
@@ -496,9 +498,10 @@ fn fmt_bytes(bytes: u64) -> String {
 ///   not exist).
 /// - `unreadable`: the path exists but cannot be read (a directory, a
 ///   permissions error, ...); `reason` carries the short error.
-/// - `loaded`: the file was read; `path` and `size_bytes` are reported but the
+/// - `loaded`: the file was read; `path` and `size_bytes` are reported (plus
+///   `limit_bytes` when the default engine enforces a rule-file limit), but the
 ///   content is never included.
-fn instructions_section() -> (Value, Vec<String>) {
+fn instructions_section(default_engine: Option<&str>) -> (Value, Vec<String>) {
     use crate::core::instructions::{
         global_instructions_path, read, ReadOutcome, INSTRUCTIONS_FILE_ENV,
     };
@@ -508,17 +511,34 @@ fn instructions_section() -> (Value, Vec<String>) {
         .unwrap_or(false);
     let path = global_instructions_path();
     let outcome = read(&path);
+    let limit_bytes = default_engine
+        .and_then(crate::engine::rule_file_max_bytes)
+        .map(|n| n as u64);
 
     let mut lines = vec!["instructions".to_string()];
     lines.push(format!("  global: {}", path.display()));
 
-    let data = match outcome {
+    let mut data = match outcome {
         ReadOutcome::Content { .. } => {
             let size_bytes = std::fs::metadata(&path).ok().map(|m| m.len()).unwrap_or(0);
-            lines.push(format!(
-                "  global instructions: loaded ({} bytes)",
-                size_bytes
-            ));
+            if let Some(limit) = limit_bytes {
+                if size_bytes > limit {
+                    lines.push(format!(
+                        "  global instructions: loaded ({} bytes, exceeds engine limit of {} bytes)",
+                        size_bytes, limit
+                    ));
+                } else {
+                    lines.push(format!(
+                        "  global instructions: loaded ({} bytes, limit {} bytes)",
+                        size_bytes, limit
+                    ));
+                }
+            } else {
+                lines.push(format!(
+                    "  global instructions: loaded ({} bytes)",
+                    size_bytes
+                ));
+            }
             json!({
                 "state": "loaded",
                 "path": path,
@@ -548,6 +568,9 @@ fn instructions_section() -> (Value, Vec<String>) {
             })
         }
     };
+    if let Some(limit) = limit_bytes {
+        data["limit_bytes"] = json!(limit);
+    }
 
     (data, lines)
 }
@@ -979,23 +1002,35 @@ mod tests {
         std::fs::write(&file, "rule one\nrule two\n").expect("write instructions file");
 
         std::env::set_var(crate::core::instructions::INSTRUCTIONS_FILE_ENV, &file);
-        let (data, lines) = instructions_section();
+        let (data, lines) = instructions_section(None);
         assert_eq!(data["state"], "loaded");
         assert_eq!(data["path"], file.to_string_lossy().as_ref());
         assert!(data["size_bytes"].is_u64());
+        assert!(data.get("limit_bytes").is_none());
         let text = format!("{data:?}");
         assert!(!text.contains("rule one"), "must not leak contents: {text}");
         assert!(lines.iter().any(|l| l.contains("loaded")), "{lines:?}");
 
+        // Antigravity engine reports its proven rule-file limit alongside size.
+        let (agy_data, agy_lines) = instructions_section(Some("antigravity"));
+        assert_eq!(
+            agy_data["limit_bytes"],
+            crate::engine::antigravity::RULE_FILE_MAX_BYTES as u64
+        );
+        assert!(
+            agy_lines.iter().any(|l| l.contains("limit 24000 bytes")),
+            "{agy_lines:?}"
+        );
+
         // Missing: configured env var pointing at a non-existent path.
         let missing = dir.join("nope.md");
         std::env::set_var(crate::core::instructions::INSTRUCTIONS_FILE_ENV, &missing);
-        let (data, _) = instructions_section();
+        let (data, _) = instructions_section(None);
         assert_eq!(data["state"], "missing");
 
         // Unreadable: a directory at the configured path.
         std::env::set_var(crate::core::instructions::INSTRUCTIONS_FILE_ENV, &dir);
-        let (data, _) = instructions_section();
+        let (data, _) = instructions_section(None);
         assert_eq!(data["state"], "unreadable");
         assert!(data["reason"].is_string());
 

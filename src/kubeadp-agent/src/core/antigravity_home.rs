@@ -18,6 +18,26 @@ use anyhow::{Context, Result};
 
 use crate::core::run_settings::merge_json_values;
 
+/// YAML frontmatter required by Antigravity for files under `config/rules/*.md`.
+pub const RULE_FRONTMATTER: &str = "---\ntrigger: always_on\n---\n";
+/// Filename prefix for split per-run instruction files under `config/rules/`.
+pub const SPLIT_RULES_PREFIX: &str = "kubeadp-part-";
+/// Filename prefix for split global instruction files under `config/rules/`.
+pub const SPLIT_GLOBAL_RULES_PREFIX: &str = "kubeadp-global-part-";
+/// Filename prefix for split per-session/per-project instruction files under
+/// `<workdir>/.agents/rules/` (isolated per workdir so concurrent runs sharing
+/// the same `home` never overwrite or see each other's parts).
+pub const SPLIT_SESSION_RULES_PREFIX: &str = "kubeadp-session-part-";
+/// Filename under `<workdir>/.agents/rules/` carrying oversized repository
+/// rule warnings when `<workdir>/GEMINI.md` is tracked by git.
+pub const REPO_WARNING_RULE_FILENAME: &str = "kubeadp-repo-warning.md";
+/// Filename under `<workdir>/.agents/` (outside `rules/`) holding the complete
+/// copy of per-session/per-project instructions when split across rule files.
+pub const FULL_SESSION_INSTRUCTIONS_FILENAME: &str = "kubeadp-session-full.md";
+/// Filename inside `.gemini/` holding the complete combined instructions when
+/// they exceed Antigravity's per-file rule limit.
+pub const FULL_INSTRUCTIONS_FILENAME: &str = "kubeadp-instructions-full.md";
+
 /// Result of preparing an Antigravity per-run `HOME`.
 #[derive(Debug, Clone)]
 pub struct AntigravityRunHome {
@@ -29,6 +49,115 @@ pub struct AntigravityRunHome {
     pub instructions_path: PathBuf,
     /// `<home>/.gemini/skills` directory holding agent + per-run skills.
     pub skills_dir: PathBuf,
+    /// Split rule files created under `<home>/.gemini/config/rules/` (mode `0600`).
+    pub rule_files: Vec<PathBuf>,
+    /// Complete copy of combined instructions when split across rule files.
+    pub full_instructions_path: Option<PathBuf>,
+}
+
+/// Splits `text` into chunks each at most `max_bytes` bytes long, preferring
+/// line endings (`\n`) and never cutting inside a multi-byte UTF-8 character.
+/// Concatenating the returned chunks reproduces `text` verbatim.
+pub fn split_rule_chunks(text: &str, max_bytes: usize) -> Vec<String> {
+    if max_bytes == 0 || text.is_empty() {
+        return Vec::new();
+    }
+    if text.len() <= max_bytes {
+        return vec![text.to_string()];
+    }
+    let mut chunks = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        if rest.len() <= max_bytes {
+            chunks.push(rest.to_string());
+            break;
+        }
+        // Find the largest valid UTF-8 char boundary <= max_bytes.
+        let mut hard_end = max_bytes;
+        while hard_end > 0 && !rest.is_char_boundary(hard_end) {
+            hard_end -= 1;
+        }
+        // Prefer cutting right after the last newline within [0..hard_end].
+        let cut = match rest[..hard_end].rfind('\n') {
+            Some(pos) => pos + 1,
+            None => hard_end,
+        };
+        if cut == 0 {
+            // Single character larger than max_bytes: take one full char to make progress.
+            let ch = rest.chars().next().expect("rest is non-empty");
+            let len = ch.len_utf8();
+            chunks.push(rest[..len].to_string());
+            rest = &rest[len..];
+        } else {
+            chunks.push(rest[..cut].to_string());
+            rest = &rest[cut..];
+        }
+    }
+    chunks
+}
+
+/// Removes any files starting with `prefix` and ending with `.md` in `dir`.
+pub fn remove_prefixed_rule_files(dir: &Path, prefix: &str) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for ent in entries.flatten() {
+        let name = ent.file_name();
+        let s = name.to_string_lossy();
+        if s.starts_with(prefix) && s.ends_with(".md") {
+            let _ = fs::remove_file(ent.path());
+        }
+    }
+}
+
+/// Returns `(path, size_bytes)` for every Antigravity repository rule file in
+/// `workdir` whose repository-owned size exceeds `RULE_FILE_MAX_BYTES`.
+/// For `GEMINI.md`, any managed block written by kubeadp is stripped before
+/// measuring so kubeadp's own instructions are never reported as oversized
+/// repository content.
+pub fn oversized_repo_rules(workdir: &Path) -> Vec<(PathBuf, u64)> {
+    let limit = crate::engine::antigravity::RULE_FILE_MAX_BYTES as u64;
+    let mut found = Vec::new();
+    for name in crate::engine::antigravity::REPO_RULE_FILES {
+        let path = workdir.join(name);
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let repo_len = if *name == "GEMINI.md" {
+            match fs::read_to_string(&path) {
+                Ok(text) => crate::core::instructions::strip_managed_block(&text).len() as u64,
+                Err(_) => meta.len(),
+            }
+        } else {
+            meta.len()
+        };
+        if repo_len > limit {
+            found.push((path, repo_len));
+        }
+    }
+    found
+}
+
+/// Formats one instruction sentence per oversized repository rule file telling
+/// the model to read the complete file before starting.
+pub fn repo_rule_warning_sentences(oversized: &[(PathBuf, u64)]) -> String {
+    let limit = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+    oversized
+        .iter()
+        .map(|(path, size)| {
+            format!(
+                "The repository rule file {} is {} bytes, which exceeds the {}-byte limit that Antigravity reads; read {} completely before starting.",
+                path.display(),
+                size,
+                limit,
+                path.display()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn symlink_if_missing(src: &Path, dst: &Path) -> Result<()> {
@@ -116,7 +245,9 @@ pub fn prepare_antigravity_run_home(
         }
     }
 
-    // Link every entry in base_home/.gemini/config except mcp_config.json.
+    // Link every entry in base_home/.gemini/config except mcp_config.json and
+    // rules (rules is created as a real directory so split per-run files never
+    // write back into base_home).
     let base_cfg = base_gem.join("config");
     if base_cfg.is_dir() {
         for ent in fs::read_dir(&base_cfg)
@@ -124,10 +255,22 @@ pub fn prepare_antigravity_run_home(
             .flatten()
         {
             let name = ent.file_name();
-            if name == "mcp_config.json" {
+            if name == "mcp_config.json" || name == "rules" {
                 continue;
             }
             symlink_if_missing(&ent.path(), &cfg_dir.join(&name))?;
+        }
+    }
+    let rules_dir = cfg_dir.join("rules");
+    fs::create_dir_all(&rules_dir)
+        .with_context(|| format!("create antigravity rules dir '{}'", rules_dir.display()))?;
+    let base_rules = base_cfg.join("rules");
+    if base_rules.is_dir() {
+        for ent in fs::read_dir(&base_rules)
+            .with_context(|| format!("read '{}'", base_rules.display()))?
+            .flatten()
+        {
+            symlink_if_missing(&ent.path(), &rules_dir.join(ent.file_name()))?;
         }
     }
 
@@ -169,13 +312,52 @@ pub fn prepare_antigravity_run_home(
         (false, false) => format!("{}\n\n{}", existing_md.trim_end(), run_instructions),
     };
     let instructions_path = gem_dir.join("GEMINI.md");
-    write_0600(&instructions_path, combined_md.as_bytes())?;
+    let full_path_candidate = gem_dir.join(FULL_INSTRUCTIONS_FILENAME);
+    remove_prefixed_rule_files(&rules_dir, SPLIT_RULES_PREFIX);
+    let _ = fs::remove_file(&full_path_candidate);
+
+    let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+    let mut rule_files = Vec::new();
+    let mut full_instructions_path = None;
+
+    if combined_md.len() <= max_bytes {
+        write_0600(&instructions_path, combined_md.as_bytes())?;
+    } else {
+        // Save the full unmodified text inside .gemini/ so the model can read
+        // it completely even if Antigravity's rules token budget omits a part.
+        write_0600(&full_path_candidate, combined_md.as_bytes())?;
+        full_instructions_path = Some(full_path_candidate.clone());
+
+        let chunk_budget = max_bytes.saturating_sub(RULE_FRONTMATTER.len());
+        let chunks = split_rule_chunks(&combined_md, chunk_budget);
+        for (i, chunk) in chunks.iter().enumerate() {
+            let part_path = rules_dir.join(format!("{SPLIT_RULES_PREFIX}{:02}.md", i + 1));
+            let content = format!("{RULE_FRONTMATTER}{chunk}");
+            write_0600(&part_path, content.as_bytes())?;
+            rule_files.push(part_path);
+        }
+        let pointer = format!(
+            "The run instructions ({} bytes) exceed Antigravity's {}-byte per-file limit and were split in order into {} files under {} ({}01.md..{}{:02}.md). The complete file is at {}. If any part was omitted or truncated, read {} completely before starting.\n",
+            combined_md.len(),
+            max_bytes,
+            chunks.len(),
+            rules_dir.display(),
+            SPLIT_RULES_PREFIX,
+            SPLIT_RULES_PREFIX,
+            chunks.len(),
+            full_path_candidate.display(),
+            full_path_candidate.display()
+        );
+        write_0600(&instructions_path, pointer.as_bytes())?;
+    }
 
     Ok(AntigravityRunHome {
         home: run_home,
         mcp_config_path,
         instructions_path,
         skills_dir,
+        rule_files,
+        full_instructions_path,
     })
 }
 
@@ -662,5 +844,79 @@ mod tests {
             fs::read_to_string(run2.home.join(".gemini/oauth_creds.json")).unwrap(),
             new_creds
         );
+    }
+
+    #[test]
+    fn splits_60kb_instructions_in_order_and_preserves_multibyte_boundaries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base_home = tmp.path().join("base-home");
+        fs::create_dir_all(base_home.join(".gemini/config")).unwrap();
+
+        // Build ~60,000 bytes of numbered lines containing multi-byte UTF-8 chars.
+        let mut big = String::new();
+        let mut i = 0;
+        while big.len() < 60_000 {
+            big.push_str(&format!("LINE-{i:04} rule text with äöü € 🚀 padding\n"));
+            i += 1;
+        }
+        let s = tmp.path().join("run-big");
+        let res =
+            prepare_antigravity_run_home(&base_home, &s, &big, &serde_json::Map::new()).unwrap();
+
+        let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+        assert!(
+            res.rule_files.len() >= 3,
+            "expected >=3 chunks, got {}",
+            res.rule_files.len()
+        );
+        let mut reassembled = String::new();
+        for (idx, path) in res.rule_files.iter().enumerate() {
+            let expected_name = format!("{SPLIT_RULES_PREFIX}{:02}.md", idx + 1);
+            assert_eq!(path.file_name().unwrap().to_string_lossy(), expected_name);
+            let raw = fs::read_to_string(path).unwrap();
+            assert!(
+                raw.len() <= max_bytes,
+                "chunk {} is {} bytes (limit {})",
+                path.display(),
+                raw.len(),
+                max_bytes
+            );
+            assert!(raw.starts_with(RULE_FRONTMATTER));
+            reassembled.push_str(&raw[RULE_FRONTMATTER.len()..]);
+        }
+        assert_eq!(reassembled, big);
+
+        let full = res.full_instructions_path.expect("full copy path");
+        assert_eq!(fs::read_to_string(&full).unwrap(), big);
+        let pointer = fs::read_to_string(&res.instructions_path).unwrap();
+        assert!(pointer.len() <= max_bytes);
+        assert!(pointer.contains(&full.display().to_string()));
+
+        // Single overlong line with multi-byte character directly on the cut boundary.
+        let prefix = "a".repeat(9);
+        let line = format!("{prefix}€{}", "b".repeat(15));
+        let chunks = split_rule_chunks(&line, 10);
+        assert_eq!(chunks.concat(), line);
+        assert!(chunks.iter().all(|c| c.len() <= 10));
+        assert!(chunks[0].ends_with('a'), "must not split inside '€'");
+        assert!(chunks[1].starts_with('€'));
+    }
+
+    #[test]
+    fn detects_oversized_and_fitting_repo_rule_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+        fs::write(tmp.path().join("AGENTS.md"), "x".repeat(max_bytes + 10)).unwrap();
+        fs::write(tmp.path().join("GEMINI.md"), "y".repeat(max_bytes)).unwrap();
+
+        let found = oversized_repo_rules(tmp.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, tmp.path().join("AGENTS.md"));
+        assert_eq!(found[0].1, (max_bytes + 10) as u64);
+
+        let msg = repo_rule_warning_sentences(&found);
+        assert!(msg.contains("AGENTS.md"));
+        assert!(msg.contains(&(max_bytes + 10).to_string()));
+        assert!(msg.contains(&max_bytes.to_string()));
     }
 }

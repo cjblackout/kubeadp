@@ -48,6 +48,14 @@ use std::path::{Path, PathBuf};
 /// the capability tables carry).
 pub const ANTIGRAVITY_ENGINE_ID: &str = "antigravity";
 
+/// Maximum size in bytes of a single rule file (`AGENTS.md`, `GEMINI.md`, or
+/// `rules/*.md`) that Antigravity reads without truncating at a line boundary.
+/// Observed from Antigravity's log (`rules.go:1015`, "limit 24000 bytes").
+pub const RULE_FILE_MAX_BYTES: usize = 24_000;
+
+/// Names of repository-level rule files read by Antigravity from the workdir.
+pub const REPO_RULE_FILES: &[&str] = &["AGENTS.md", "GEMINI.md"];
+
 /// The antigravity job engine: a thin wrapper over the existing antigravity job driver.
 pub struct AntigravityEngine {
     config: Arc<Config>,

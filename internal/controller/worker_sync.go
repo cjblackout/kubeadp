@@ -645,7 +645,10 @@ func instructionsStatusFromInfo(info map[string]any) *kubeadpv1alpha1.WorkerInst
 	if n, ok := numericValue(info["size_bytes"]); ok {
 		st.SizeBytes = n
 	}
-	if st.State == "" && st.Path == "" && st.Reason == "" && st.SizeBytes == 0 {
+	if n, ok := numericValue(info["limit_bytes"]); ok {
+		st.LimitBytes = n
+	}
+	if st.State == "" && st.Path == "" && st.Reason == "" && st.SizeBytes == 0 && st.LimitBytes == 0 {
 		return nil
 	}
 	return st
@@ -736,9 +739,18 @@ func syncInstructionsCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent,
 		if n, ok := numericValue(info["size_bytes"]); ok {
 			size = n
 		}
+		limit := int64(0)
+		if n, ok := numericValue(info["limit_bytes"]); ok {
+			limit = n
+		}
 		cond.Status = metav1.ConditionTrue
-		cond.Reason = kubeadpv1alpha1.ReasonInstructionsLoaded
-		cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes)", path, size)
+		if limit > 0 && size > limit {
+			cond.Reason = kubeadpv1alpha1.ReasonInstructionsExceedLimit
+			cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes, exceeds engine limit of %d bytes)", path, size, limit)
+		} else {
+			cond.Reason = kubeadpv1alpha1.ReasonInstructionsLoaded
+			cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes)", path, size)
+		}
 	case "", "not_configured":
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = kubeadpv1alpha1.ReasonInstructionsNotConfigured
