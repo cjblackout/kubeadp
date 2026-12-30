@@ -1019,6 +1019,7 @@ supervisor's `PATH` in the workspace directory.
 - A repository is named by its key `<project>/<context>`. A name without a slash is a repository of 2026.12.1 (`<workspace_root>/projects/<name>`, jobs in `<workspace_root>/<jobs_dir_name>/<name>/<id>`, branch `agent-run/<id>`); its runs keep their paths.
 - The id of a job, session or fork is 12 random lowercase hexadecimal characters. Ids of 8 characters of 2026.12.1 stay valid.
 - A repository created in the workspace (a project without repositories) reports the source `created in the workspace`; a synced one reports `origin` without credentials.
+- When a project without repositories gets a repository with the name of the project, repo-sync replaces the generated empty repository with its link, after the fetch, and only when the folder is untouched (one generated commit without files, no other ref, object, worktree or file). Any other folder, and one that cannot be checked, is kept and the cycle fails with the folder, the cause and the remedy. While a folder is in the place of the link (`.roots/.place-taken-<project>.<context>`), a job or session on that repository is refused.
 
 #### 4.8.2 The source of a repository
 

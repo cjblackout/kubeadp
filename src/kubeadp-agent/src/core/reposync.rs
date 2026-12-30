@@ -1300,6 +1300,194 @@ fn current_linked_sha(repo: &Repo) -> Option<String> {
     current_worktree(repo).ok().flatten().map(|w| w.hash())
 }
 
+/// The suffix of the folder a generated empty repository is moved to while its
+/// link is published.
+const GENERATED_SUFFIX: &str = ".kubeadp-generated";
+
+/// The subject of the empty commit the start script of the Agent makes for a
+/// project without repositories. The operator has the same text in
+/// `initialCommitSubject`; its test reads this line.
+pub const GENERATED_SUBJECT: &str = "kubeadp: initial commit for project ";
+
+/// Output of a git command on the repository `git_dir`; a failure is an error,
+/// never an empty answer.
+fn git_answer(git_dir: &Path, args: &[&str]) -> Result<String> {
+    let mut cmd = git_base_command()?;
+    cmd.arg("--git-dir").arg(git_dir).args(args);
+    let out = run_git_with_timeout(&mut cmd, Duration::from_secs(60))
+        .with_context(|| format!("failed to execute 'git {}'", args.join(" ")))?;
+    if !out.status.success() {
+        bail!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// What `dir` holds beyond the empty repository generated for `project`, or
+/// `None` when it is untouched. The answer allows a deletion, so whatever
+/// cannot be read is an error.
+fn work_in_generated_repo(dir: &Path, project: &str) -> Result<Option<String>> {
+    let found = |what: &str| Ok(Some(what.to_string()));
+    let git_dir = dir.join(".git");
+    for entry in fs::read_dir(dir).with_context(|| format!("cannot read {}", dir.display()))? {
+        let name = entry
+            .with_context(|| format!("cannot read {}", dir.display()))?
+            .file_name();
+        if name != ".git" {
+            return Ok(Some(format!("the file or folder '{}'", name.display())));
+        }
+    }
+    match fs::symlink_metadata(&git_dir) {
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => return found("a .git that is not a folder"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return found("no Git repository"),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", git_dir.display())),
+    }
+
+    if git_answer(&git_dir, &["log", "-1", "--format=%s", "HEAD"])?
+        != format!("{GENERATED_SUBJECT}{project}")
+    {
+        return found("commits");
+    }
+    if !git_answer(&git_dir, &["ls-tree", "HEAD"])?.is_empty() {
+        return found("a commit with files");
+    }
+    if git_answer(&git_dir, &["worktree", "list", "--porcelain"])?
+        .lines()
+        .filter(|l| l.starts_with("worktree "))
+        .count()
+        != 1
+    {
+        return found("linked worktrees");
+    }
+    if git_answer(&git_dir, &["for-each-ref"])?.lines().count() != 1 {
+        return found("a second branch, a tag or a stash");
+    }
+    // The object store as a whole, so that a commit that was reset away, a
+    // dropped stash, a deleted branch and a staged file count as work too.
+    let generated = [
+        git_answer(&git_dir, &["rev-parse", "HEAD"])?,
+        git_answer(&git_dir, &["rev-parse", "HEAD^{tree}"])?,
+    ];
+    let objects = git_answer(
+        &git_dir,
+        &[
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname)",
+        ],
+    )?;
+    if objects.lines().any(|o| !generated.iter().any(|g| g == o)) {
+        return found("commits or files that no branch holds any more");
+    }
+    Ok(None)
+}
+
+/// Fails unless `dir` is the untouched generated repository of `project`.
+fn require_untouched(repo: &Repo, dir: &Path, project: &str) -> Result<()> {
+    let link = repo.link.display();
+    let remedy = "move the folder to another place; the next cycle puts the repository there";
+    match work_in_generated_repo(dir, project) {
+        Ok(None) => Ok(()),
+        Ok(Some(found)) => bail!(
+            "the folder {link} is in the place of the repository '{}' and is kept, because it holds {found}; {remedy}",
+            repo.name
+        ),
+        Err(e) => bail!(
+            "the folder {link} is in the place of the repository '{}' and is kept, because it could not be checked for work ({e:#}); {remedy}",
+            repo.name
+        ),
+    }
+}
+
+/// The project whose generated repository can stand at the link: the start
+/// script creates it as `<project>/contexts/<project>`.
+fn generated_project(link: &Path) -> Option<String> {
+    let project = link.file_name()?.to_str()?;
+    let contexts = link.parent()?;
+    let generated = contexts.file_name()? == crate::core::workspace_layout::CONTEXTS_DIR
+        && contexts.parent()?.file_name()? == project;
+    generated.then(|| project.to_string())
+}
+
+fn is_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+fn aside_path(repo: &Repo) -> PathBuf {
+    PathBuf::from(format!("{}{GENERATED_SUFFIX}", repo.link.display()))
+}
+
+/// Ends a replacement that was interrupted: without a link the folder goes
+/// back, otherwise it is removed when it is still untouched.
+fn settle_interrupted_replacement(repo: &Repo, project: &str) -> Result<()> {
+    let aside = aside_path(repo);
+    if !is_folder(&aside) {
+        return Ok(());
+    }
+    if let Err(e) = fs::symlink_metadata(&repo.link) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(e).with_context(|| format!("cannot read {}", repo.link.display()));
+        }
+        return fs::rename(&aside, &repo.link)
+            .with_context(|| format!("failed to move {} back", aside.display()));
+    }
+    match work_in_generated_repo(&aside, project) {
+        Ok(None) => remove_dir_all(&aside),
+        other => {
+            tracing::warn!(component = "repo-sync", repo = %repo.name, folder = %aside.display(), error = ?other, action = "kept", "a folder of an interrupted replacement is kept");
+            Ok(())
+        }
+    }
+}
+
+/// Publishes the first link of a repository whose place is taken by the
+/// generated repository of `project`. The folder is checked again after it was
+/// moved, when nobody finds it at its path any more, and goes back when
+/// anything fails.
+fn publish_over_generated_repo(repo: &Repo, worktree: &Worktree, project: &str) -> Result<()> {
+    let aside = aside_path(repo);
+    fs::rename(&repo.link, &aside)
+        .with_context(|| format!("failed to move {} aside", repo.link.display()))?;
+    let published =
+        require_untouched(repo, &aside, project).and_then(|()| publish_symlink(repo, worktree));
+    if let Err(e) = published {
+        fs::rename(&aside, &repo.link)
+            .with_context(|| format!("failed to move {} back after: {e:#}", aside.display()))?;
+        return Err(e);
+    }
+    // The link stands: a folder that cannot be removed is no failed sync.
+    if let Err(e) = remove_dir_all(&aside) {
+        tracing::warn!(component = "repo-sync", repo = %repo.name, folder = %aside.display(), error = %format!("{e:#}"), action = "kept", "the generated empty repository could not be removed");
+    }
+    Ok(())
+}
+
+/// Tells the worker whether a folder is in the place of the repository, so no
+/// run starts in it. Runs before the worker starts and after each sync.
+fn announce_place(repo: &Repo) -> Result<()> {
+    let Some(marker) = crate::core::source::place_taken_marker(&repo.root) else {
+        return Ok(());
+    };
+    if is_folder(&repo.link) {
+        if let Some(dir) = marker.parent() {
+            fs::create_dir_all(dir)
+                .with_context(|| format!("failed to create {}", dir.display()))?;
+        }
+        return fs::write(&marker, "")
+            .with_context(|| format!("failed to write {}", marker.display()));
+    }
+    match fs::remove_file(&marker) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("failed to remove {}", marker.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Prunes worktrees beyond the keep-count grace period; returns count removed.
 fn remove_stale_worktrees(repo: &Repo, keep_prev: usize) -> usize {
     let Ok(entries) = fs::read_dir(repo.worktrees()) else {
@@ -1635,7 +1823,17 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
         }
     }
     init_repo(repo)?;
-    let current = current_worktree(repo)?;
+    // The project had no repositories before: its generated one may be in the
+    // place of the link. Any other folder ends the cycle here.
+    let project = generated_project(&repo.link);
+    if let Some(project) = &project {
+        settle_interrupted_replacement(repo, project)?;
+    }
+    let taken = is_folder(&repo.link);
+    if taken {
+        require_untouched(repo, &repo.link, project.as_deref().unwrap_or_default())?;
+    }
+    let current = if taken { None } else { current_worktree(repo)? };
     let old = current.as_ref().map(Worktree::hash);
     fetch_ref(repo)?;
     let sha = resolve_fetched_hash(repo)?;
@@ -1665,12 +1863,17 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
 
     ensure_worktree(repo, &sha)?;
     let new_worktree = repo.worktree_for(&sha);
-    publish_symlink(repo, &new_worktree).with_context(|| {
+    match project.filter(|_| taken) {
+        Some(project) => publish_over_generated_repo(repo, &new_worktree, &project),
+        None => publish_symlink(repo, &new_worktree),
+    }
+    .with_context(|| {
         format!(
             "failed to flip symlink {} to commit {sha}",
             repo.link.display()
         )
     })?;
+    announce_place(repo)?;
     status_line(repo, old.as_deref(), &sha, elapsed());
     Ok(CycleOutcome::Updated {
         old_sha: old,
@@ -1687,6 +1890,7 @@ pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
     setup_git_defaults()?;
     let mut missing = None;
     for repo in &cfg.repos {
+        announce_place(repo)?;
         match refresh_repo_token(cfg, repo).and_then(|token| sync_one(repo, token.as_ref())) {
             Ok(_) => cleanup(repo),
             Err(e) if e.downcast_ref::<AnotherInstance>().is_some() => {

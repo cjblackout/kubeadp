@@ -46,7 +46,7 @@ spec:
           interval: 300s
 ```
 
-Run `kubectl get project web-app` and confirm `Valid` is `True`. A Project without `repos` gets an empty repository named after the Project (`contexts/<project>`). When a Project defines multiple repositories, Jobs must set `spec.repository` or they fail with `RepositoryRequired`.
+Run `kubectl get project web-app` and confirm `Valid` is `True`. A Project without `repos` gets an empty repository named after the Project (`contexts/<project>`). When such a Project later gets a repository of the same name, `repo-sync` replaces the empty repository with it. A folder that holds work (commits, branches, a stash, worktrees or files) is kept: the log of `repo-sync` names what it holds, and Jobs and Sessions on that repository are refused until you move the folder to another place. When you remove the only repository of a Project and it had the name of the Project, the Project gets an empty repository again; existing Jobs and Sessions keep their history. When a Project defines multiple repositories, Jobs must set `spec.repository` or they fail with `RepositoryRequired`.
 
 ## Common Project and Team settings
 

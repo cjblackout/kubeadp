@@ -363,6 +363,16 @@ f=\"$(git rev-parse --git-path CHERRY_PICK_HEAD)\" && [ -f \"$f\" ] && rm -f -- 
 exit 0\n";
 const JOB_STORE_HOOKS: [&str; 2] = ["post-commit", "post-rewrite"];
 
+/// Points `origin` of a job store at the repository the project has now: a
+/// project can get a repository after it ran jobs without one, or lose it.
+fn point_origin_at(store: &Path, url: &str) -> Result<()> {
+    match git_stdout(store, &["remote", "get-url", "origin"]) {
+        Some(current) if current == url => Ok(()),
+        Some(_) => git_run(store, &["remote", "set-url", "origin", url], true),
+        None => git_run(store, &["remote", "add", "origin", url], true),
+    }
+}
+
 /// The job store of a repository with a source: it holds the branches,
 /// worktree entries and commits of the jobs and borrows the history. Returns
 /// the store and the commit `base_ref` names.
@@ -412,14 +422,19 @@ fn ensure_job_store(
     if !store.join("HEAD").exists() {
         git_run(&store, &["init", "-q", "--bare"], false)
             .with_context(|| format!("failed to create the job store {}", store.display()))?;
-        git_run(&store, &["remote", "add", "origin", &origin], true)?;
-        // A job cannot write the configuration of the store. Without this
-        // `git checkout main` tries to and stops half-way.
+    }
+    point_origin_at(&store, &origin)?;
+    // Also in a store of the time when the project had no repository. A job
+    // cannot write the configuration of the store. Without this
+    // `git checkout main` tries to and stops half-way.
+    if git_stdout(&store, &["config", "branch.autoSetupMerge"]).as_deref() != Some("false") {
         git_run(&store, &["config", "branch.autoSetupMerge", "false"], true)?;
-        let hooks = store.join("hooks");
-        fs::create_dir_all(&hooks)?;
-        for name in JOB_STORE_HOOKS {
-            let path = hooks.join(name);
+    }
+    let hooks = store.join("hooks");
+    fs::create_dir_all(&hooks)?;
+    for name in JOB_STORE_HOOKS {
+        let path = hooks.join(name);
+        if !path.exists() {
             fs::write(&path, JOB_STORE_HOOK)
                 .and_then(|()| fs::set_permissions(&path, fs::Permissions::from_mode(0o755)))
                 .with_context(|| format!("failed to write {}", path.display()))?;
@@ -469,6 +484,7 @@ pub fn ensure_repo_and_base(
         if let Some(source) = crate::core::source::git_dir(&config.workspace_root, project_dir) {
             return ensure_job_store(config, project, project_dir, &source, base_ref);
         }
+        crate::core::source::require_checkout(&config.workspace_root, project, project_dir)?;
     }
     let repo = ensure_own_repo(config, project, project_dir, base_ref)?;
     Ok((repo, base_ref.to_string()))
@@ -501,20 +517,8 @@ fn ensure_own_repo(
         fs::create_dir_all(&repo).with_context(|| format!("failed to create {}", repo_display))?;
         git_run(&repo, &["init", "-q", "--bare"], false)
             .with_context(|| format!("failed to 'git init --bare' {}", repo_display))?;
-        if git_stdout(&repo, &["remote", "get-url", "origin"]).is_none() {
-            git_run(&repo, &["remote", "add", "origin", &source], true)?;
-        }
-        git_run(
-            &repo,
-            &[
-                "config",
-                "remote.origin.fetch",
-                "+refs/heads/*:refs/remotes/origin/*",
-            ],
-            true,
-        )
-        .context("failed to set the private repo fetch refspec")?;
     }
+    point_origin_at(&repo, &source)?;
 
     if is_full_sha(base_ref) {
         // Concrete objects are immutable: fetch only when missing. Fetching

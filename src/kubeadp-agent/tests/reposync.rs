@@ -1337,3 +1337,420 @@ fn reposync_a_session_has_a_repository_of_its_own() {
     assert!(session_repo::prepare(&config, &foreign).is_err());
     assert_eq!(std::fs::read_dir(&foreign.workdir).unwrap().count(), 1);
 }
+
+/// Creates the empty repository the workspace initialisation generates for a
+/// project without repositories: one empty commit with the generated subject.
+fn make_generated_empty_repo(dir: &Path, project: &str) {
+    fs_create_dir_all(dir);
+    git_ok(dir, &["init", "-q", "-b", "main"]);
+    git_ok(dir, &["config", "user.name", "Test"]);
+    git_ok(dir, &["config", "user.email", "test@test.com"]);
+    git_ok(
+        dir,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            &format!(
+                "{}{project}",
+                kubeadp_agent::core::reposync::GENERATED_SUBJECT
+            ),
+        ],
+    );
+}
+
+/// Sets a repo-sync config whose link is the generated empty repository of
+/// `project` (repo name == project name: the project got the same-named
+/// repository). Returns the link and the config path.
+fn generated_repo_setup(dir: &Path, project: &str, remote: &Remote) -> (PathBuf, PathBuf) {
+    let link = dir
+        .join("workspace")
+        .join(project)
+        .join("contexts")
+        .join(project);
+    let cfg = dir.join("cfg.toml");
+    write_config(
+        &cfg,
+        &one_repo_config(
+            &dir.join("data"),
+            project,
+            remote.bare.to_str().unwrap(),
+            &link,
+            "",
+        ),
+    );
+    (link, cfg)
+}
+
+/// Runs repo-sync once and asserts that the folder at `link` is kept, that the
+/// message names it with `found`, and that no run starts in it.
+fn assert_kept_and_reported(link: &Path, cfg: &Path, found: &str) {
+    let out = run_bin(&["--once"], cfg, &[]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        std::fs::symlink_metadata(link).unwrap().is_dir(),
+        "the folder must be kept: {err}"
+    );
+    assert!(err.contains(found), "expected '{found}': {err}");
+    assert!(err.contains(&link.display().to_string()), "{err}");
+    assert!(err.contains("move the folder to another place"), "{err}");
+    let aside = PathBuf::from(format!("{}.kubeadp-generated", link.display()));
+    assert!(!aside.exists(), "nothing may be left aside");
+    assert!(marker_of(cfg).exists(), "the worker must be told");
+}
+
+/// The marker of the repository `proj` of [`generated_repo_setup`].
+fn marker_of(cfg: &Path) -> PathBuf {
+    let root = cfg.parent().unwrap().join("data/roots/proj");
+    kubeadp_agent::core::source::place_taken_marker(&root).unwrap()
+}
+
+#[test]
+fn reposync_generated_empty_folder_is_replaced_by_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 2);
+    let (link, cfg) = generated_repo_setup(dir.path(), "proj", &remote);
+    make_generated_empty_repo(&link, "proj");
+
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // The folder is replaced by the link, which is a symlink into a worktree.
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the generated folder must be replaced by the link"
+    );
+    let sha = git_in(&remote.bare, &["rev-parse", "main"]);
+    assert_eq!(linked_sha(&link), Some(sha));
+    assert_eq!(
+        std::fs::read_to_string(linked_dir(&link).join("file.txt")).unwrap(),
+        "v1\n"
+    );
+    // The moved-aside folder is removed only after the link is in place.
+    let aside = PathBuf::from(format!("{}.kubeadp-generated", link.display()));
+    assert!(!aside.exists(), "the aside must be removed after the swap");
+    assert!(!marker_of(&cfg).exists(), "runs may start now");
+}
+
+#[test]
+fn reposync_a_generated_folder_with_an_extra_commit_is_kept_and_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 2);
+    let (link, cfg) = generated_repo_setup(dir.path(), "proj", &remote);
+    make_generated_empty_repo(&link, "proj");
+    std::fs::write(link.join("work.txt"), "work\n").unwrap();
+    git_ok(&link, &["add", "."]);
+    git_ok(&link, &["commit", "-q", "-m", "real work"]);
+    assert_kept_and_reported(&link, &cfg, "the file or folder");
+    assert_eq!(
+        std::fs::read_to_string(link.join("work.txt")).unwrap(),
+        "work\n"
+    );
+}
+
+#[test]
+fn reposync_a_generated_folder_with_an_untracked_file_is_kept_and_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 2);
+    let (link, cfg) = generated_repo_setup(dir.path(), "proj", &remote);
+    make_generated_empty_repo(&link, "proj");
+    std::fs::write(link.join("loose.txt"), "untracked\n").unwrap();
+    assert_kept_and_reported(&link, &cfg, "loose.txt");
+    assert_eq!(
+        std::fs::read_to_string(link.join("loose.txt")).unwrap(),
+        "untracked\n"
+    );
+}
+
+#[test]
+fn reposync_a_generated_folder_with_an_ignored_file_is_kept_and_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 2);
+    let (link, cfg) = generated_repo_setup(dir.path(), "proj", &remote);
+    make_generated_empty_repo(&link, "proj");
+    std::fs::write(link.join(".git/info/exclude"), "ignored.txt\n").unwrap();
+    std::fs::write(link.join("ignored.txt"), "ignored\n").unwrap();
+    assert_kept_and_reported(&link, &cfg, "ignored.txt");
+    assert_eq!(
+        std::fs::read_to_string(link.join("ignored.txt")).unwrap(),
+        "ignored\n"
+    );
+}
+
+#[test]
+fn reposync_a_generated_folder_with_a_second_branch_is_kept_and_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 2);
+    let (link, cfg) = generated_repo_setup(dir.path(), "proj", &remote);
+    make_generated_empty_repo(&link, "proj");
+    git_ok(&link, &["checkout", "-q", "-b", "feature"]);
+    assert_kept_and_reported(&link, &cfg, "a second branch");
+    assert!(link.join(".git").is_dir(), "the repo must be kept");
+}
+
+#[test]
+fn reposync_a_generated_folder_with_a_stash_is_kept_and_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 2);
+    let (link, cfg) = generated_repo_setup(dir.path(), "proj", &remote);
+    make_generated_empty_repo(&link, "proj");
+    std::fs::write(link.join("x.txt"), "x\n").unwrap();
+    git_ok(&link, &["add", "."]);
+    git_ok(&link, &["stash", "push", "-q"]);
+    assert_kept_and_reported(&link, &cfg, "a second branch, a tag or a stash");
+}
+
+#[test]
+fn reposync_a_generated_folder_with_a_linked_worktree_is_kept_and_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 2);
+    let (link, cfg) = generated_repo_setup(dir.path(), "proj", &remote);
+    make_generated_empty_repo(&link, "proj");
+    let lt = dir.path().join("linked");
+    git_ok(
+        &link,
+        &["worktree", "add", "-q", lt.to_str().unwrap(), "-b", "feat"],
+    );
+    assert_kept_and_reported(&link, &cfg, "linked worktrees");
+    std::fs::remove_dir_all(&lt).unwrap();
+}
+
+#[test]
+fn reposync_work_that_no_branch_holds_is_kept_and_reported() {
+    let lost: [&[&[&str]]; 3] = [
+        // A commit that was reset away.
+        &[
+            &["commit", "-q", "--allow-empty", "-m", "work"],
+            &["reset", "-q", "--hard", "HEAD~1"],
+        ],
+        // A dropped stash.
+        &[
+            &["add", "-f", "x.txt"],
+            &["stash", "push", "-q"],
+            &["stash", "drop", "-q"],
+        ],
+        // A deleted branch.
+        &[
+            &["checkout", "-q", "-b", "feature"],
+            &["commit", "-q", "--allow-empty", "-m", "work"],
+            &["checkout", "-q", "main"],
+            &["branch", "-q", "-D", "feature"],
+        ],
+    ];
+    for steps in lost {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = make_remote(dir.path(), "proj", 2);
+        let (link, cfg) = generated_repo_setup(dir.path(), "proj", &remote);
+        make_generated_empty_repo(&link, "proj");
+        std::fs::write(link.join("x.txt"), "x\n").unwrap();
+        for args in steps {
+            git_ok(&link, args);
+        }
+        let _ = std::fs::remove_file(link.join("x.txt"));
+        assert_kept_and_reported(&link, &cfg, "that no branch holds any more");
+    }
+}
+
+#[test]
+fn reposync_a_folder_that_cannot_be_checked_is_kept_and_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 2);
+    let (link, cfg) = generated_repo_setup(dir.path(), "proj", &remote);
+    make_generated_empty_repo(&link, "proj");
+    std::fs::remove_file(link.join(".git/HEAD")).unwrap();
+    assert_kept_and_reported(&link, &cfg, "could not be checked");
+}
+
+#[test]
+fn reposync_a_failing_fetch_leaves_the_generated_folder_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 2);
+    let (link, cfg) = generated_repo_setup(dir.path(), "proj", &remote);
+    make_generated_empty_repo(&link, "proj");
+    let head = git_in(&link, &["rev-parse", "HEAD"]);
+    let hidden = dir.path().join("hidden.git");
+    std::fs::rename(&remote.bare, &hidden).unwrap();
+
+    run_bin(&["--once"], &cfg, &[]);
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_dir());
+    assert_eq!(git_in(&link, &["rev-parse", "HEAD"]), head);
+    assert!(marker_of(&cfg).exists());
+
+    std::fs::rename(&hidden, &remote.bare).unwrap();
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(link.is_symlink());
+    assert!(!marker_of(&cfg).exists());
+}
+
+#[test]
+fn reposync_interrupted_replacement_recovers_and_keeps_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 2);
+    let (link, cfg) = generated_repo_setup(dir.path(), "proj", &remote);
+    make_generated_empty_repo(&link, "proj");
+    // Simulate a run that moved the folder aside and died before publishing:
+    // the folder sits under its aside name and the link is gone.
+    let aside = PathBuf::from(format!("{}.kubeadp-generated", link.display()));
+    std::fs::rename(&link, &aside).unwrap();
+
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // The stale aside is cleaned and the link is put in place.
+    assert!(!aside.exists(), "the stale aside must be cleaned up");
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link must be restored after recovery"
+    );
+    let sha = git_in(&remote.bare, &["rev-parse", "main"]);
+    assert_eq!(linked_sha(&link), Some(sha));
+}
+
+#[test]
+fn reposync_a_start_in_the_generated_empty_repository_is_refused() {
+    use kubeadp_agent::core::config::Config;
+    use kubeadp_agent::core::repos;
+    use kubeadp_agent::orchestrate::session_repo;
+
+    // Repo-sync found a folder in the place of the repository "shop/shop".
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("workspace");
+    let link = ws.join("shop/contexts/shop");
+    make_generated_empty_repo(&link, "shop");
+    let root = ws.join(".roots/shop.shop");
+    fs_create_dir_all(&root);
+    std::fs::write(
+        kubeadp_agent::core::source::place_taken_marker(&root).unwrap(),
+        "",
+    )
+    .unwrap();
+    let config = Config {
+        workspace_root: ws.clone(),
+        repos_root: ws.join(".agent-repos"),
+        state_root: dir.path().join("state"),
+        ..Default::default()
+    };
+
+    // A job is refused.
+    let err = repos::ensure_repo_and_base(&config, "shop/shop", &link, "HEAD")
+        .expect_err("a job must not start in the generated empty repository");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("has no checkout yet"), "job: {msg}");
+
+    // A session is refused.
+    let session = serde_json::from_value(serde_json::json!({
+        "name": "s-refused",
+        "workdir": ws.join("shop/sessions").join("aaaaaaaaaaaa"),
+        "session_id": "aaaaaaaaaaaa",
+        "repository": {"key": "shop/shop", "branch": "session/aaaaaaaaaaaa"},
+    }))
+    .unwrap();
+    let err = session_repo::prepare(&config, &session)
+        .expect_err("a session must not start in the generated empty repository");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("has no checkout yet"), "session: {msg}");
+
+    // A project without repositories keeps working in its generated repository,
+    // also when the source of a repository it once had is still there.
+    let ws2 = dir.path().join("workspace2");
+    let link2 = ws2.join("shop/contexts/shop");
+    make_generated_empty_repo(&link2, "shop");
+    fs_create_dir_all(&ws2.join(".roots/shop.shop"));
+    let config2 = Config {
+        workspace_root: ws2.clone(),
+        repos_root: ws2.join(".agent-repos"),
+        state_root: dir.path().join("state2"),
+        ..Default::default()
+    };
+    repos::ensure_repo_and_base(&config2, "shop/shop", &link2, "HEAD")
+        .expect("a project without repositories keeps working");
+    let session2 = serde_json::from_value(serde_json::json!({
+        "name": "s-allowed",
+        "workdir": ws2.join("shop/sessions").join("bbbbbbbbbbbb"),
+        "session_id": "bbbbbbbbbbbb",
+        "repository": {"key": "shop/shop", "branch": "session/bbbbbbbbbbbb"},
+    }))
+    .unwrap();
+    session_repo::prepare(&config2, &session2)
+        .expect("a project without repositories keeps its sessions");
+}
+
+#[test]
+fn reposync_jobs_follow_a_repository_that_is_added_and_removed() {
+    use kubeadp_agent::core::{config::Config, repos};
+
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "shop", 2);
+    let url = remote.bare.to_str().unwrap();
+    let ws = dir.path().join("workspace");
+    let link = ws.join("shop/contexts/shop");
+    let cfg = dir.path().join("cfg.toml");
+    write_config(
+        &cfg,
+        &format!(
+            "[repo_sync]\nrepos = [\n  {{ name = \"shop.shop\", url = \"{url}\", root = \"{}\", link = \"{}\", period_secs = 3600 }},\n]\n",
+            ws.join(".roots/shop.shop").display(),
+            link.display()
+        ),
+    );
+    let config = Config {
+        workspace_root: ws.clone(),
+        repos_root: ws.join(".agent-repos"),
+        state_root: dir.path().join("state"),
+        ..Default::default()
+    };
+    let start = || {
+        let (store, base) =
+            repos::ensure_repo_and_base(&config, "shop/shop", &link, "HEAD").unwrap();
+        let sha = git_in(&store, &["rev-parse", &format!("{base}^{{commit}}")]);
+        (store, sha)
+    };
+    let real = git_in(&remote.bare, &["rev-parse", "main"]);
+
+    // Without a repository, then with one: the same store follows.
+    make_generated_empty_repo(&link, "shop");
+    let generated = git_in(&link, &["rev-parse", "HEAD"]);
+    assert_eq!(start().1, generated);
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let log = dir.path().join("sync.log");
+    {
+        let _sync = Loop(spawn_loop(&["--loop"], &cfg, &log));
+        let (store, sha) = start();
+        assert_eq!(sha, real);
+        assert_eq!(git_in(&store, &["remote", "get-url", "origin"]), url);
+        assert!(store.join("hooks/post-commit").exists());
+    }
+
+    // The repository is removed: the start script makes an empty one again.
+    std::fs::remove_file(&link).unwrap();
+    make_generated_empty_repo(&link, "shop");
+    let (store, sha) = start();
+    assert_eq!(sha, git_in(&link, &["rev-parse", "HEAD"]));
+    assert_eq!(
+        git_in(&store, &["remote", "get-url", "origin"]),
+        link.to_str().unwrap()
+    );
+}

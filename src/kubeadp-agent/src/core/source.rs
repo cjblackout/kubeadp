@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 
 /// Written by repo-sync after every fetch: the depth the history was fetched
 /// with. Its presence says that the repository keeps its history.
@@ -45,6 +45,33 @@ pub fn git_dir(workspace_root: &Path, checkout: &Path) -> Option<PathBuf> {
         && git_dir.parent()?.parent()? == roots
         && git_dir.join(DEPTH_FILE).is_file())
     .then(|| git_dir.to_path_buf())
+}
+
+/// The file beside the source `root` that says that a folder is in the place of
+/// its checkout. Repo-sync writes and removes it; the start script of the Agent
+/// removes it for a project without repositories.
+pub fn place_taken_marker(root: &Path) -> Option<PathBuf> {
+    let name = root.file_name()?.to_str()?;
+    Some(root.parent()?.join(format!(".place-taken-{name}")))
+}
+
+/// Fails when repo-sync could not put the checkout of the repository `key` in
+/// its place yet, because a folder is there.
+pub fn require_checkout(workspace_root: &Path, key: &str, checkout: &Path) -> Result<()> {
+    let Some((project, context)) = crate::core::workspace_layout::split_key(key) else {
+        return Ok(());
+    };
+    let root = workspace_root
+        .join(".roots")
+        .join(format!("{project}.{context}"));
+    if place_taken_marker(&root).is_some_and(|m| m.exists()) {
+        bail!(
+            "the repository '{key}' has no checkout yet: another folder is in its place, {}; \
+             the log of repo-sync names the cause and the remedy",
+            checkout.display()
+        );
+    }
+    Ok(())
 }
 
 /// The objects a run on the repository `key` reads from its source.
