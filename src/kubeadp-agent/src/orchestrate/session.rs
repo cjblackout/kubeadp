@@ -1376,6 +1376,25 @@ pub(crate) fn should_restart_for_sign_in(
     true
 }
 
+/// Tells the log of a session why it has not started yet.
+fn record_waiting(events: &SessionEvents, session: &str, reason: &str) {
+    if reason == "not-logged-in" {
+        events.record(
+            session,
+            "signed_out",
+            "the session starts when the engine is signed in on the agent",
+            &[],
+        );
+    } else {
+        events.record(
+            session,
+            "error",
+            "the engine is not available; the session waits for it",
+            &[("reason", serde_json::json!(reason))],
+        );
+    }
+}
+
 /// Synchronises a session's sign-in copy with the agent home and propagates
 /// any accepted renewal to all other running sessions and jobs of the agent.
 fn take_back_sign_in(session: &SessionConfig, agent_home: &Path, state_root: &Path, home: &Path) {
@@ -1525,14 +1544,31 @@ fn run_session_iteration(
             sess_st.last_health_result = Some(reason.to_string());
         }
     };
+    let last_health = || {
+        let st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+        st.sessions
+            .get(&session.name)
+            .and_then(|s| s.last_health_result.clone())
+    };
+    let on_wait = |reason: &str| {
+        // A session that is tried again waits for the same thing as before.
+        if last_health().as_deref() != Some(reason) {
+            record_waiting(events, &session.name, reason);
+        }
+        set_health(reason);
+    };
     let (ready, health_reason) = eng.readiness(
         session,
         Duration::from_secs_f64(session.readiness_poll_secs),
         shutdown,
         paused,
-        &set_health,
+        &on_wait,
     );
-    set_health(&health_reason);
+    if ready || health_reason == "paused" || health_reason == "shutdown" {
+        set_health(&health_reason);
+    } else {
+        on_wait(&health_reason);
+    }
 
     if !ready {
         // The program is missing: look again after the poll interval, not at once.
@@ -6097,6 +6133,25 @@ exit 0\n"
             stop,
             handle: h,
         }
+    }
+
+    #[test]
+    fn a_session_that_waits_for_its_engine_says_so_in_its_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::state::StateDb::open(tmp.path()).unwrap();
+        let events = SessionEvents::from_store(Some(Arc::new(crate::state::SessionStore::new(db))));
+        record_waiting(&events, "waits", "not-logged-in");
+        record_waiting(&events, "waits", "claude-not-found");
+        let log: Vec<serde_json::Value> = events
+            .tail("waits", 10)
+            .unwrap()
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(log.len(), 2, "{log:?}");
+        assert_eq!(log[0]["event"], "signed_out");
+        assert_eq!(log[1]["event"], "error");
+        assert_eq!(log[1]["reason"], "claude-not-found");
     }
 
     #[test]

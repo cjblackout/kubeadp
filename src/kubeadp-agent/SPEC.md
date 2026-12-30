@@ -1330,7 +1330,9 @@ event log of the session, one JSON object per line with `time`, `event`,
 `turn_started`, `turn_finished` (`duration_ms`), `compaction`,
 `waiting_for_input`, `signed_out`, `signed_in`, `remote_control_on`,
 `remote_control_off`, `stopped` and `exited` (exit code or signal, uptime,
-`reason`, `next`), `failed` and `error`. Turns and compaction come from the hooks
+`reason`, `next`), `failed` and `error`. A session that waits for its first
+start says why: `signed_out`, or `error` when the program of the engine is not
+available. Turns and compaction come from the hooks
 of the engine. `tail` selects the newest `n` events (default 1000), oldest
 first. The log is kept in the state database (2000 events per session, deleted
 with the session) and survives a restart. It never contains output of the
