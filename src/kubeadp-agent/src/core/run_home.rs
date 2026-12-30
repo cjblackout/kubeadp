@@ -612,7 +612,7 @@ pub fn hand_out_sign_in_to_all_runs(agent_home: &Path, state_root: &Path, files:
             component = "sign-in",
             file = %rel,
             source = "agent-auth-page",
-            expires_at_ms = ?expires_at_ms,
+            expires_at_ms,
             recipients = recipients,
             "agent sign-in updated and handed out to runs"
         );
@@ -670,6 +670,8 @@ impl SignInWatcher {
         files: &[&'static str],
     ) -> Result<Vec<&'static str>> {
         let mut agent_changed: Vec<&'static str> = Vec::new();
+        // Changed since the last look; the first look finds every file "changed".
+        let mut replaced: Vec<&'static str> = Vec::new();
         for &rel in files {
             let cur = fs::metadata(agent_home.join(rel))
                 .ok()
@@ -677,6 +679,9 @@ impl SignInWatcher {
             let prev = self.agent_stamps.get(rel).copied();
             if prev != Some(cur) {
                 agent_changed.push(rel);
+                if prev.is_some() {
+                    replaced.push(rel);
+                }
             }
         }
 
@@ -776,7 +781,7 @@ impl SignInWatcher {
 
         // Log when the agent file changed from an external update (not already
         // logged by `sync_one_run_locked` on promotion).
-        for rel in &agent_changed {
+        for rel in &replaced {
             if !promoted.contains(rel) {
                 let expires_at_ms = match read_agent_file(agent_home, rel, MAX_SIGN_IN_BYTES) {
                     AgentFileState::Present { content, .. } => {
@@ -788,7 +793,7 @@ impl SignInWatcher {
                     component = "sign-in",
                     file = %rel,
                     source = "agent-home",
-                    expires_at_ms = ?expires_at_ms,
+                    expires_at_ms,
                     "agent sign-in file changed; synchronised runs"
                 );
             }
@@ -1046,7 +1051,7 @@ fn sync_one_run_locked(
                 component = "sign-in",
                 file = %rel,
                 source = %source,
-                expires_at_ms = ?expires_at_ms,
+                expires_at_ms,
                 recipients = count,
                 "agent sign-in updated and handed out to runs"
             );

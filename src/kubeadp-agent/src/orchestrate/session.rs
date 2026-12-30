@@ -845,6 +845,9 @@ pub(crate) struct SessionMemorySink {
     api_key: Option<String>,
     turn_state: Arc<TurnState>,
     events: SessionEvents,
+    /// Key of the turn that was started last: engines call their start hook
+    /// before every model request of a turn.
+    started_turn: Mutex<Option<String>>,
 }
 
 #[cfg(feature = "a2a")]
@@ -899,6 +902,7 @@ impl SessionMemorySink {
             api_key,
             turn_state,
             events,
+            started_turn: Mutex::new(None),
         }
     }
 
@@ -928,6 +932,7 @@ impl SessionMemorySink {
             api_key,
             turn_state,
             events: SessionEvents::disabled(),
+            started_turn: Mutex::new(None),
         }
     }
 }
@@ -937,9 +942,17 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
     fn turn_start(&self, turn_key: Option<&str>, user_text: &str) -> Result<(), String> {
         // The turn start is noted regardless of the memory sync: the live
         // remote-control switch reads it.
-        self.turn_state.note_turn_start();
-        self.events
-            .record(&self.session_id, "turn_started", "turn started", &[]);
+        let known = {
+            let mut started = self.started_turn.lock().unwrap_or_else(|e| e.into_inner());
+            let known = turn_key.is_some() && started.as_deref() == turn_key;
+            *started = turn_key.map(str::to_string);
+            known
+        };
+        if !known {
+            self.turn_state.note_turn_start();
+            self.events
+                .record(&self.session_id, "turn_started", "turn started", &[]);
+        }
         if !self.records_turns() {
             return Ok(());
         }
@@ -992,17 +1005,14 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
     fn turn_end(&self, turn_key: Option<&str>, assistant_text: &str) -> Result<(), String> {
         // The turn activity is noted regardless of the memory sync: the live
         // remote-control switch reads it.
-        self.turn_state.note_turn_end();
-        // Duration comes from the turn state (ms); only reported when we have a
-        // start without a later end, so a single turn is not told twice.
-        let duration_ms = self.turn_state.turn_duration_ms();
+        let duration_ms = self.turn_state.note_turn_end();
         self.events.record(
             &self.session_id,
             "turn_finished",
             "turn finished",
             &[("duration_ms", serde_json::json!(duration_ms))],
         );
-        if !self.records_turns() {
+        if !self.records_turns() || assistant_text.trim().is_empty() {
             return Ok(());
         }
         let Some(bank) = self.bank.as_deref() else {
@@ -1142,13 +1152,14 @@ impl TurnState {
         );
     }
 
-    /// The engine reported the end of its turn.
+    /// The engine reported the end of its turn. Returns how long the turn took;
+    /// `None` when no start was observed for it (a message of another agent).
     #[cfg_attr(not(feature = "a2a"), allow(dead_code))]
-    pub(crate) fn note_turn_end(&self) {
-        self.last_turn_end_ms.store(
-            crate::orchestrate::state::now_epoch_millis(),
-            Ordering::SeqCst,
-        );
+    pub(crate) fn note_turn_end(&self) -> Option<u64> {
+        let now = crate::orchestrate::state::now_epoch_millis();
+        let previous_end = self.last_turn_end_ms.swap(now, Ordering::SeqCst);
+        let start = self.turn_start_ms.load(Ordering::SeqCst);
+        (start > 0 && start >= previous_end).then(|| now.saturating_sub(start))
     }
 
     /// Whether a turn is active: a start was observed and no end after it.
@@ -1160,19 +1171,6 @@ impl TurnState {
             return None;
         }
         Some(start > self.last_turn_end_ms.load(Ordering::SeqCst))
-    }
-
-    /// The duration in ms of the turn that ended most recently, from its start
-    /// to its end; `0` when there is no previous turn (the first turn end
-    /// reports 0 rather than inventing a duration).
-    #[cfg_attr(not(feature = "a2a"), allow(dead_code))]
-    pub(crate) fn turn_duration_ms(&self) -> u64 {
-        let start = self.turn_start_ms.load(Ordering::SeqCst);
-        let end = self.last_turn_end_ms.load(Ordering::SeqCst);
-        if start == 0 || end < start {
-            return 0;
-        }
-        end - start
     }
 
     /// Whether the last output is at least `stale_ms` old (the silence

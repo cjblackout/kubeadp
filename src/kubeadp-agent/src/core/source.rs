@@ -188,6 +188,11 @@ pub fn request_refresh(source: &Path, timeout: Duration) -> Result<Refresh> {
             return Ok(Refresh::Failed);
         }
         if !request.exists() {
+            // The answer may have come between the two looks: a failure renames
+            // the request, a success removes it.
+            if fs::remove_file(&failed).is_ok() {
+                return Ok(Refresh::Failed);
+            }
             return Ok(Refresh::Done);
         }
         if Instant::now() >= deadline {

@@ -286,13 +286,12 @@ export default {
             break;
           }
         }
-        if (answer) {
-          callMemoryHook("turn-end", {
-            session_id: sid,
-            message_id: key,
-            text: answer,
-          });
-        }
+        // Also without an answer: the turn has ended.
+        callMemoryHook("turn-end", {
+          session_id: sid,
+          message_id: key,
+          text: answer,
+        });
       } catch {
         // Never block session idle transition on a memory hook error.
       }
