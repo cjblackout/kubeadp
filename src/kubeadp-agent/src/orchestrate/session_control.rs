@@ -150,6 +150,9 @@ pub struct SessionControl {
     pub running: Arc<AtomicBool>,
     /// Set by the API to ask the heartbeat loop to respawn the session.
     pub restart: Arc<AtomicBool>,
+    /// Set while an asynchronous restart request is draining the old thread
+    /// and arming the respawn. Prevents concurrent restart requests.
+    pub restarting: Arc<AtomicBool>,
     /// Slot for the live child PTY master, filled by the session thread while
     /// a child is spawned and drained before it closes the fd. The sessions
     /// API writes messages into it; a stale slot left behind by a dead thread
@@ -197,6 +200,7 @@ impl SessionControl {
             stop_requested: Arc::new(AtomicBool::new(false)),
             running: Arc::new(AtomicBool::new(false)),
             restart: Arc::new(AtomicBool::new(false)),
+            restarting: Arc::new(AtomicBool::new(false)),
             pty_input: Arc::new(Mutex::new(pty_in)),
             child_start_tracker: Arc::new(AtomicU64::new(0)),
             pty_broadcaster,

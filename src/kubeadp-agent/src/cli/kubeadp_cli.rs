@@ -990,6 +990,12 @@ fn run_session_command(
                 None,
             )?;
             println!("{}", serde_json::to_string_pretty(&v)?);
+            if v.get("phase").and_then(Value::as_str) == Some("Restarting") {
+                eprintln!(
+                    "Restart accepted for session '{}'; follow status with `kubeadp-cli session get {} -n {}`.",
+                    name, name, ns
+                );
+            }
         }
         SessionCommand::Message { name, message } => {
             let v = client.post_json(

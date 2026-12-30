@@ -828,7 +828,7 @@ PUT    /api/v1/sessions/{name}/credentials    attach per-session credentials
 DELETE /api/v1/sessions/{name}/credentials    remove per-session credentials
 POST   /api/v1/sessions/{name}/start
 POST   /api/v1/sessions/{name}/stop
-POST   /api/v1/sessions/{name}/restart
+POST   /api/v1/sessions/{name}/restart              (202 Accepted with status="restarting"; 409 restart_in_progress while running)
 GET    /api/v1/sessions/{name}/log?tail=<n>
 GET    /api/v1/sessions/{name}/files?path=&depth=         files of the folder of the session, rules of the job route
 GET    /api/v1/sessions/{name}/cat?path=&lines=&max_bytes= text of one file
@@ -1301,7 +1301,7 @@ PUT    /api/v1/sessions/{name}/credentials    attach per-session credentials
 DELETE /api/v1/sessions/{name}/credentials    remove per-session credentials
 POST   /api/v1/sessions/{name}/start
 POST   /api/v1/sessions/{name}/stop
-POST   /api/v1/sessions/{name}/restart
+POST   /api/v1/sessions/{name}/restart              (202 Accepted with status="restarting"; 409 restart_in_progress while running)
 GET    /api/v1/sessions/{name}/log?tail=
 GET    /api/v1/sessions/{name}/files?path=&depth=
 GET    /api/v1/sessions/{name}/cat?path=&lines=&max_bytes=

@@ -184,17 +184,25 @@ fn session_state_snapshot(
         .supervisor_state
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let sess = st.sessions.get(name)?;
+    let mut sess = st.sessions.get(name)?.clone();
     let control = state.controls.get(name);
-    let (paused, running) = match control.as_ref() {
+    let (mut paused, running, restarting) = match control.as_ref() {
         Some(c) => (
             c.paused.load(Ordering::SeqCst),
             c.running.load(Ordering::SeqCst),
+            c.restarting.load(Ordering::SeqCst),
         ),
-        None => (false, false),
+        None => (false, false, false),
     };
-    let engine_ready = engine_ready_of(sess, control.as_ref());
-    Some((sess.clone(), paused, running, engine_ready))
+    // While a restart is draining the old thread (and the user has not
+    // subsequently stopped the session), report "restarting" and paused=false
+    // so callers never observe an intermediate Stopped/paused flicker.
+    if restarting && sess.desired_state.as_deref() != Some("stopped") {
+        sess.status = SessionStatus::Restarting;
+        paused = false;
+    }
+    let engine_ready = engine_ready_of(&sess, control.as_ref());
+    Some((sess, paused, running, engine_ready))
 }
 
 /// Whether the session's engine reports a warm state, for the additive
@@ -967,15 +975,15 @@ async fn stop_session(
         Ok(c) => c,
         Err(resp) => return *resp,
     };
-    set_paused(&cloned, true);
-    cloned.restart.store(false, Ordering::SeqCst);
     // Mark status Stopped and desired_state = "stopped" immediately so callers
-    // and the restart loop see a deterministic result even before the thread exits.
+    // and any in-flight restart see a deterministic stop (last request wins).
     {
         let mut st = state
             .supervisor_state
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        set_paused(&cloned, true);
+        cloned.restart.store(false, Ordering::SeqCst);
         if let Some(sess) = st.sessions.get_mut(&name) {
             sess.desired_state = Some("stopped".to_string());
             if sess.status != SessionStatus::Failed {
@@ -983,6 +991,7 @@ async fn stop_session(
             }
         }
     }
+    cloned.notify_state_change();
     control_response(&state, &name)
 }
 
@@ -1004,26 +1013,48 @@ async fn start_session(
         if let Some(sess) = st.sessions.get_mut(&name) {
             sess.desired_state = None;
         }
-    }
-    if control.running.load(Ordering::SeqCst) {
-        // Live thread: unpause it.
-        set_paused(&control, false);
-    } else {
-        // No live thread: unpause and ask the heartbeat loop to (re)spawn one.
-        set_paused(&control, false);
-        control.restart.store(true, Ordering::SeqCst);
+        // If a restart is already in flight, do not trigger a second start;
+        // clearing desired_state lets the in-flight restart finish starting it.
+        if control.restarting.load(Ordering::SeqCst) {
+            return {
+                drop(st);
+                control_response(&state, &name)
+            };
+        }
+        if control.running.load(Ordering::SeqCst) {
+            // Live thread: unpause it.
+            set_paused(&control, false);
+        } else {
+            // No live thread: unpause and ask the heartbeat loop to (re)spawn one.
+            set_paused(&control, false);
+            control.restart.store(true, Ordering::SeqCst);
+        }
     }
     control_response(&state, &name)
 }
 
-/// `POST /api/v1/sessions/{name}/restart`: stop the running child (same path
-/// as `stop`), wait until its thread has fully exited, then clear `paused` and
-/// ask the heartbeat loop to spawn a fresh session thread.
+/// Releases a session's `restarting` flag on every exit path, including early
+/// returns and task panics.
+struct RestartGuard {
+    flag: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for RestartGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
+}
+
+/// `POST /api/v1/sessions/{name}/restart`: accept the restart immediately
+/// (`202 Accepted`), refuse a second request while the first runs (`409
+/// Conflict`), drain the running child in the background, and then clear
+/// `paused` and ask the heartbeat loop to spawn a fresh session thread.
 ///
 /// The exit wait matters: the heartbeat loop only honours `restart` when no
 /// live handle is registered, so setting `restart` while the old thread is
 /// still draining would consume the flag and leave the session stopped with
-/// `paused: true` (the defect this fixes).
+/// `paused: true`. Running the wait in the background keeps the HTTP call well
+/// below client timeouts even when grace times exceed 30 seconds.
 async fn restart_session(
     Extension(state): Extension<Arc<SessionsApiState>>,
     ApiPath(name): ApiPath<String>,
@@ -1032,27 +1063,125 @@ async fn restart_session(
         Ok(c) => c,
         Err(resp) => return *resp,
     };
-    if !stop_and_wait_for_exit(&control).await {
-        // The thread did not drain within the kill bounds (stuck child).
-        // Leave it paused and do not arm a restart the draining thread could
-        // consume; a later restart (or start) retries.
-        return control_response(&state, &name);
+    if control
+        .restarting
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": format!(
+                    "session '{}' is already restarting; wait for the current restart to finish",
+                    name
+                ),
+                "code": "restart_in_progress"
+            })),
+        )
+            .into_response();
     }
-    // Clear paused so the respawned thread runs. restart_count is left
-    // unchanged: like `stop`, this is a controlled pause, not a crash, so no
-    // crash accounting applies.
+    let guard = RestartGuard {
+        flag: Arc::clone(&control.restarting),
+    };
+
+    // Mark the session as restarting right away so callers and attached views
+    // observe the transition immediately.
     {
         let mut st = state
             .supervisor_state
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(sess) = st.sessions.get_mut(&name) {
-            sess.desired_state = None;
-        }
+        let Some(sess) = st.sessions.get_mut(&name) else {
+            drop(guard);
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": format!("no session named '{}'", name), "code": "session_not_found" })),
+            )
+                .into_response();
+        };
+        sess.desired_state = None;
+        sess.status = SessionStatus::Restarting;
+        sess.last_health_result = None;
     }
-    set_paused(&control, false);
-    control.restart.store(true, Ordering::SeqCst);
-    control_response(&state, &name)
+    set_paused(&control, true);
+    control.restart.store(false, Ordering::SeqCst);
+    control.notify_state_change();
+
+    let Some(snapshot) = session_state_snapshot(&state, &name) else {
+        drop(guard);
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("no session named '{}'", name), "code": "session_not_found" })),
+        )
+            .into_response();
+    };
+
+    let bg_state = Arc::clone(&state);
+    let bg_control = Arc::clone(&control);
+    let bg_name = name.clone();
+    tokio::spawn(async move {
+        let _guard = guard;
+        let exited = stop_and_wait_for_exit(&bg_control).await;
+        // Re-check control identity and desired_state under the supervisor
+        // state lock so a concurrent stop or delete wins over this restart.
+        {
+            let mut st = bg_state
+                .supervisor_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let still_same_control = bg_state
+                .controls
+                .get(&bg_name)
+                .is_some_and(|c| Arc::ptr_eq(&c, &bg_control));
+            if !still_same_control {
+                return;
+            }
+            let Some(sess) = st.sessions.get_mut(&bg_name) else {
+                return;
+            };
+            if sess.desired_state.as_deref() == Some("stopped") {
+                // User stopped the session while restart was draining: keep it stopped.
+                set_paused(&bg_control, true);
+                bg_control.restart.store(false, Ordering::SeqCst);
+                if sess.status != SessionStatus::Failed {
+                    sess.status = SessionStatus::Stopped;
+                }
+                drop(st);
+                drop(_guard);
+                bg_control.notify_state_change();
+                return;
+            }
+            if !exited {
+                // The thread did not drain within the kill bounds (stuck child).
+                // Leave it paused and do not arm a restart the draining thread
+                // could consume; record the failure in session state.
+                sess.status = SessionStatus::Failed;
+                sess.last_exit_reason =
+                    Some("restart failed: timed out waiting for the session to stop".to_string());
+                sess.last_health_result = Some("restart_failed".to_string());
+                drop(st);
+                drop(_guard);
+                bg_control.notify_state_change();
+                return;
+            }
+            // Clear paused so the respawned thread runs. restart_count is left
+            // unchanged: like `stop`, this is a controlled restart, not a crash,
+            // so no crash accounting applies.
+            sess.desired_state = None;
+            sess.status = SessionStatus::Starting;
+            set_paused(&bg_control, false);
+            bg_control.restart.store(true, Ordering::SeqCst);
+        }
+        drop(_guard);
+        bg_control.notify_state_change();
+    });
+
+    let (sess, paused, running, engine_ready) = snapshot;
+    (
+        StatusCode::ACCEPTED,
+        Json(session_json(&name, &sess, paused, running, engine_ready)),
+    )
+        .into_response()
 }
 
 /// Pauses a session (same path as `stop`) and blocks until its supervision
@@ -2316,39 +2445,293 @@ mod tests {
 
     #[tokio::test]
     async fn test_restart_clears_paused_and_sets_restart() {
-        // A session with no live thread: restart must clear paused and ask the
-        // heartbeat loop to spawn a fresh thread (previously it left the
-        // session stopped with paused=true, which nothing ever undid).
+        // A session with no live thread: restart returns 202 immediately with
+        // status "restarting", then clears paused and asks the heartbeat loop
+        // to spawn a fresh thread.
         let st = seeded_registry_state();
         let app = router(st.clone());
         let res = app
             .oneshot(post_request("/api/v1/sessions/sess-a/restart"))
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
         let body = body_string(res.into_body()).await;
         let value: Value = serde_json::from_str(&body).unwrap();
-        assert!(!value["paused"].as_bool().unwrap());
+        assert_eq!(value["status"].as_str(), Some("restarting"));
         let control = st.controls.get("sess-a").unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while control.restarting.load(Ordering::SeqCst) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "restart task did not finish"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         assert!(!control.paused.load(Ordering::SeqCst));
         assert!(control.restart.load(Ordering::SeqCst));
     }
 
     #[tokio::test]
     async fn test_restart_waits_for_thread_exit_before_arming() {
-        // A live thread that never drains: restart pauses it but must NOT
-        // clear paused or arm restart behind its back (they race the drain).
+        // A live thread that is still draining: restart returns 202 right away,
+        // rejects a second restart with 409 Conflict, and completes once the
+        // thread exits (slow restart path).
         let st = seeded_registry_state();
         let control = st.controls.get("sess-a").unwrap();
         control.running.store(true, Ordering::SeqCst);
         let app = router(st.clone());
         let res = app
+            .clone()
             .oneshot(post_request("/api/v1/sessions/sess-a/restart"))
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
         assert!(control.paused.load(Ordering::SeqCst));
         assert!(!control.restart.load(Ordering::SeqCst));
+
+        // Second request while first restart is in flight must be refused.
+        let res2 = app
+            .oneshot(post_request("/api/v1/sessions/sess-a/restart"))
+            .await
+            .unwrap();
+        assert_eq!(res2.status(), StatusCode::CONFLICT);
+        let body2 = body_string(res2.into_body()).await;
+        assert!(
+            body2.contains("already restarting"),
+            "expected clear conflict message, got: {body2}"
+        );
+
+        // Simulate slow exit completing.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        control.running.store(false, Ordering::SeqCst);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while control.restarting.load(Ordering::SeqCst) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "restart task did not finish after thread exit"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!control.paused.load(Ordering::SeqCst));
+        assert!(control.restart.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn test_restart_timeout_reports_failed_state() {
+        // A stuck thread that never exits within the kill bounds: restart
+        // leaves it paused, does not arm restart, and records failure in state.
+        let st = seeded_registry_state();
+        let control = st.controls.get("sess-a").unwrap();
+        // Rebuild control with zero grace/wait so timeout happens fast in tests.
+        let mut cfg = control.config.clone();
+        cfg.kill_grace_secs = 0.0;
+        cfg.kill_wait_secs = 0.0;
+        cfg.pty_eof_grace_secs = 0.0;
+        let fast = Arc::new(SessionControl::new(cfg));
+        fast.running.store(true, Ordering::SeqCst);
+        st.controls.insert(fast.clone());
+
+        let app = router(st.clone());
+        let res = app
+            .oneshot(post_request("/api/v1/sessions/sess-a/restart"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while fast.restarting.load(Ordering::SeqCst) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "stuck restart did not time out"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(fast.paused.load(Ordering::SeqCst));
+        assert!(!fast.restart.load(Ordering::SeqCst));
+        let sess = st
+            .supervisor_state
+            .lock()
+            .unwrap()
+            .sessions
+            .get("sess-a")
+            .cloned()
+            .unwrap();
+        assert_eq!(sess.status, SessionStatus::Failed);
+        assert!(
+            sess.last_exit_reason
+                .as_deref()
+                .unwrap_or("")
+                .contains("restart failed"),
+            "expected restart failure reason, got {:?}",
+            sess.last_exit_reason
+        );
+    }
+
+    #[tokio::test]
+    async fn test_restart_stop_during_restart_wins() {
+        let st = seeded_registry_state();
+        let control = st.controls.get("sess-a").unwrap();
+        control.running.store(true, Ordering::SeqCst);
+        let app = router(st.clone());
+
+        let res = app
+            .clone()
+            .oneshot(post_request("/api/v1/sessions/sess-a/restart"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
+
+        // User stops the session while the old thread is draining.
+        let stop_res = app
+            .clone()
+            .oneshot(post_request("/api/v1/sessions/sess-a/stop"))
+            .await
+            .unwrap();
+        assert_eq!(stop_res.status(), StatusCode::OK);
+        let stop_body: Value =
+            serde_json::from_str(&body_string(stop_res.into_body()).await).unwrap();
+        assert_eq!(stop_body["status"].as_str(), Some("stopped"));
+        assert!(stop_body["paused"].as_bool().unwrap());
+
+        // Old thread finishes exiting: restart must NOT start the session again.
+        control.running.store(false, Ordering::SeqCst);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while control.restarting.load(Ordering::SeqCst) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "restart guard was not released after stop"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(control.paused.load(Ordering::SeqCst));
+        assert!(!control.restart.load(Ordering::SeqCst));
+        let sess = st
+            .supervisor_state
+            .lock()
+            .unwrap()
+            .sessions
+            .get("sess-a")
+            .cloned()
+            .unwrap();
+        assert_eq!(sess.status, SessionStatus::Stopped);
+        assert_eq!(sess.desired_state.as_deref(), Some("stopped"));
+    }
+
+    #[tokio::test]
+    async fn test_restart_start_during_restart_does_not_double_start() {
+        let st = seeded_registry_state();
+        let control = st.controls.get("sess-a").unwrap();
+        control.running.store(true, Ordering::SeqCst);
+        let app = router(st.clone());
+
+        let res = app
+            .clone()
+            .oneshot(post_request("/api/v1/sessions/sess-a/restart"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
+
+        // User sends start while restart is draining: must NOT unpause or arm restart early.
+        let start_res = app
+            .oneshot(post_request("/api/v1/sessions/sess-a/start"))
+            .await
+            .unwrap();
+        assert_eq!(start_res.status(), StatusCode::OK);
+        assert!(control.paused.load(Ordering::SeqCst));
+        assert!(!control.restart.load(Ordering::SeqCst));
+
+        // Once the old thread exits, the original restart arms exactly once.
+        control.running.store(false, Ordering::SeqCst);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while control.restarting.load(Ordering::SeqCst) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "restart task did not finish"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!control.paused.load(Ordering::SeqCst));
+        assert!(control.restart.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn test_restart_delete_during_restart_does_not_arm_restart() {
+        let st = seeded_registry_state();
+        let control = st.controls.get("sess-a").unwrap();
+        control.running.store(true, Ordering::SeqCst);
+        let app = router(st.clone());
+
+        let res = app
+            .oneshot(post_request("/api/v1/sessions/sess-a/restart"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
+
+        // Simulate deletion while draining.
+        st.controls.remove("sess-a");
+        st.supervisor_state
+            .lock()
+            .unwrap()
+            .sessions
+            .remove("sess-a");
+        control.running.store(false, Ordering::SeqCst);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while control.restarting.load(Ordering::SeqCst) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "restart guard was not released after delete"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!control.restart.load(Ordering::SeqCst));
+        assert!(!st
+            .supervisor_state
+            .lock()
+            .unwrap()
+            .sessions
+            .contains_key("sess-a"));
+    }
+
+    #[tokio::test]
+    async fn test_restart_masks_intermediate_stopped_status_and_paused() {
+        let st = seeded_registry_state();
+        let control = st.controls.get("sess-a").unwrap();
+        control.running.store(true, Ordering::SeqCst);
+        let app = router(st.clone());
+
+        let res = app
+            .clone()
+            .oneshot(post_request("/api/v1/sessions/sess-a/restart"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
+
+        // Simulate the draining session loop temporarily writing Stopped and paused=true.
+        {
+            let mut sup = st.supervisor_state.lock().unwrap();
+            sup.sessions.get_mut("sess-a").unwrap().status = SessionStatus::Stopped;
+        }
+        set_paused(&control, true);
+
+        let get_res = app
+            .oneshot(get_request("/api/v1/sessions/sess-a"))
+            .await
+            .unwrap();
+        assert_eq!(get_res.status(), StatusCode::OK);
+        let body: Value = serde_json::from_str(&body_string(get_res.into_body()).await).unwrap();
+        assert_eq!(body["status"].as_str(), Some("restarting"));
+        assert!(!body["paused"].as_bool().unwrap());
+
+        control.running.store(false, Ordering::SeqCst);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while control.restarting.load(Ordering::SeqCst) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "restart task did not finish"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     #[tokio::test]

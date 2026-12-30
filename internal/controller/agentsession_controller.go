@@ -423,14 +423,18 @@ func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.Ag
 		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
 	}
 
+	reason := "Synchronized"
 	message := fmt.Sprintf("Session status mirrored: %s", wSession.Status)
-	if wSession.Status == "starting" && wSession.LastHealthResult == sessionHealthNotSignedIn {
+	if wSession.Status == "restarting" {
+		reason = "Restarting"
+		message = "Session is restarting"
+	} else if wSession.Status == "starting" && wSession.LastHealthResult == sessionHealthNotSignedIn {
 		message = "The session starts when the engine is signed in on the Agent"
 	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
 		Type:               SessionConditionSupervised,
 		Status:             metav1.ConditionTrue,
-		Reason:             "Synchronized",
+		Reason:             reason,
 		Message:            message,
 		ObservedGeneration: session.Generation,
 	})

@@ -477,3 +477,215 @@ func TestUpgradePromotesFinishedAdoptedJobWithNoNormalOwner(t *testing.T) {
 		t.Fatalf("status should be followed, got phase=%q", after.Status.Phase)
 	}
 }
+
+func TestDeferredCleanupWhenAgentDownAndRecoveredAcrossRestart(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-deferred", Status: "running", Worktree: "/wt/w-deferred"})
+	fw.AddJob(&kubeadp.Job{JobID: "w-foreign", Status: "done", Worktree: "/wt/w-foreign"})
+	fw.AddJob(&kubeadp.Job{JobID: "w-retained", Status: "done", Worktree: "/wt/w-retained"})
+	fw.AddJob(&kubeadp.Job{JobID: "w-adopted", Status: "done", Worktree: "/wt/w-adopted"})
+	// Simulate agent clean failure while deleting the job.
+	fw.InjectFailure("DELETE /api/v1/jobs/w-deferred/clean", fakeWorker.InjectedFailure{Status: 503, Message: "agent restarting"})
+
+	now := metav1.Now()
+	deferred := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "gone-deferred", Namespace: "default",
+			Finalizers:        []string{kubeadpv1alpha1.WorkerJobFinalizer},
+			DeletionTimestamp: &now,
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "w-deferred",
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running"},
+		},
+	}
+	retained := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "gone-retained", Namespace: "default",
+			Finalizers:        []string{kubeadpv1alpha1.WorkerJobFinalizer},
+			Annotations:       map[string]string{kubeadpv1alpha1.AnnotationRetainWorkerJob: "true"},
+			DeletionTimestamp: &now,
+		},
+		Spec:   kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted, JobID: "w-retained"},
+	}
+	adopted := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "gone-adopted", Namespace: "default",
+			Finalizers:        []string{kubeadpv1alpha1.WorkerJobFinalizer},
+			Labels:            map[string]string{legacyAdoptedLabel: "true"},
+			DeletionTimestamp: &now,
+		},
+		Spec:   kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted, JobID: "w-adopted"},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.Job{}, &kubeadpv1alpha1.Agent{}).
+		WithObjects(append(objs, deferred, retained, adopted)...).Build()
+	rec := events.NewFakeRecorder(20)
+	jr := &JobReconciler{Client: cl, Scheme: scheme, Recorder: rec}
+
+	for _, name := range []string{"gone-deferred", "gone-retained", "gone-adopted"} {
+		if _, err := jr.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: name, Namespace: "default"}}); err != nil {
+			t.Fatalf("reconcile %s: %v", name, err)
+		}
+		var after kubeadpv1alpha1.Job
+		if err := cl.Get(context.Background(), types.NamespacedName{Name: name, Namespace: "default"}, &after); !apierrors.IsNotFound(err) {
+			t.Fatalf("%s deletion must not be blocked, err=%v", name, err)
+		}
+	}
+
+	// Only w-deferred must be persisted on the Agent annotation.
+	var agent kubeadpv1alpha1.Agent
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "a", Namespace: "default"}, &agent); err != nil {
+		t.Fatal(err)
+	}
+	gotPending := parsePendingJobCleanups(agent.Annotations)
+	if len(gotPending) != 1 || gotPending[0] != "w-deferred" {
+		t.Fatalf("expected only [w-deferred] pending, got %v", gotPending)
+	}
+
+	// Verify postponed event was emitted.
+	select {
+	case ev := <-rec.Events:
+		if !strings.Contains(ev, "WorkerJobNotCleaned") {
+			t.Fatalf("expected WorkerJobNotCleaned event, got %s", ev)
+		}
+	default:
+		t.Fatal("expected WorkerJobNotCleaned event")
+	}
+
+	// Simulate operator restart: brand new AgentReconciler reading persisted Agent state,
+	// and worker is healthy again.
+	fw.ClearFailures()
+	agentRec := events.NewFakeRecorder(20)
+	ar := &AgentReconciler{Client: cl, Scheme: scheme, Recorder: agentRec}
+	if _, err := ar.syncAgentWorker(context.Background(), &agent); err != nil {
+		t.Fatalf("syncAgentWorker: %v", err)
+	}
+
+	// Verify annotation was cleared.
+	var agentAfter kubeadpv1alpha1.Agent
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "a", Namespace: "default"}, &agentAfter); err != nil {
+		t.Fatal(err)
+	}
+	if left := parsePendingJobCleanups(agentAfter.Annotations); len(left) != 0 {
+		t.Fatalf("expected empty pending cleanups after recovery, got %v", left)
+	}
+
+	// Verify foreign, retained, and adopted jobs were never cleaned.
+	cleanedDeferred := false
+	for _, req := range fw.Requests() {
+		if strings.Contains(req.Path, "/jobs/w-foreign/") ||
+			strings.Contains(req.Path, "/jobs/w-retained/") ||
+			strings.Contains(req.Path, "/jobs/w-adopted/") {
+			t.Fatalf("unexpected request for untouched job: %s %s", req.Method, req.Path)
+		}
+		if req.Method == "DELETE" && strings.Contains(req.Path, "/jobs/w-deferred/clean") {
+			cleanedDeferred = true
+		}
+	}
+	if !cleanedDeferred {
+		t.Fatal("expected deferred job w-deferred to be cleaned after recovery")
+	}
+
+	select {
+	case ev := <-agentRec.Events:
+		if !strings.Contains(ev, "WorkerJobCleaned") {
+			t.Fatalf("expected WorkerJobCleaned event, got %s", ev)
+		}
+	default:
+		t.Fatal("expected WorkerJobCleaned event on Agent")
+	}
+}
+
+func TestDeferredCleanupSkipsSharedWorktreeAndClearsNotFound(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-shared", Status: "done", Worktree: "/wt/shared"})
+	fw.AddJob(&kubeadp.Job{JobID: "w-other", Status: "running", Worktree: "/wt/shared"})
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.Job{}, &kubeadpv1alpha1.Agent{}).
+		WithObjects(objs...).Build()
+	agentKey := types.NamespacedName{Name: "a", Namespace: "default"}
+	if err := enqueuePendingJobCleanup(context.Background(), cl, agentKey, "w-shared"); err != nil {
+		t.Fatal(err)
+	}
+	if err := enqueuePendingJobCleanup(context.Background(), cl, agentKey, "w-missing"); err != nil {
+		t.Fatal(err)
+	}
+
+	var agent kubeadpv1alpha1.Agent
+	if err := cl.Get(context.Background(), agentKey, &agent); err != nil {
+		t.Fatal(err)
+	}
+	ar := &AgentReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+	if _, err := ar.syncAgentWorker(context.Background(), &agent); err != nil {
+		t.Fatalf("syncAgentWorker: %v", err)
+	}
+
+	var agentAfter kubeadpv1alpha1.Agent
+	if err := cl.Get(context.Background(), agentKey, &agentAfter); err != nil {
+		t.Fatal(err)
+	}
+	// w-missing counts as cleaned; w-shared stays pending because w-other shares its worktree.
+	left := parsePendingJobCleanups(agentAfter.Annotations)
+	if len(left) != 1 || left[0] != "w-shared" {
+		t.Fatalf("expected only [w-shared] to remain pending, got %v", left)
+	}
+	for _, req := range fw.Requests() {
+		if strings.Contains(req.Path, "/jobs/w-shared/clean") || strings.Contains(req.Path, "/jobs/w-shared/kill") {
+			t.Fatalf("shared worktree job must not be killed or cleaned: %s %s", req.Method, req.Path)
+		}
+	}
+	if _, logged := sharedWorktreeLogged.Load("default/a/w-shared"); !logged {
+		t.Fatal("expected shared-worktree skip to be recorded for log deduplication")
+	}
+}
+
+func TestDeferredCleanupCapsBatchPerSync(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	cl := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&kubeadpv1alpha1.Job{}, &kubeadpv1alpha1.Agent{}).
+		WithObjects(objs...).Build()
+	agentKey := types.NamespacedName{Name: "a", Namespace: "default"}
+
+	total := maxPendingJobCleanupsPerSync + 2
+	for i := 0; i < total; i++ {
+		id := "w-batch-" + string(rune('a'+i))
+		fw.AddJob(&kubeadp.Job{JobID: id, Status: "done", Worktree: "/wt/" + id})
+		if err := enqueuePendingJobCleanup(context.Background(), cl, agentKey, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var agent kubeadpv1alpha1.Agent
+	if err := cl.Get(context.Background(), agentKey, &agent); err != nil {
+		t.Fatal(err)
+	}
+	ar := &AgentReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(30)}
+
+	// First sync must clean at most maxPendingJobCleanupsPerSync (10) IDs.
+	if _, err := ar.syncAgentWorker(context.Background(), &agent); err != nil {
+		t.Fatalf("first syncAgentWorker: %v", err)
+	}
+	if err := cl.Get(context.Background(), agentKey, &agent); err != nil {
+		t.Fatal(err)
+	}
+	if left := parsePendingJobCleanups(agent.Annotations); len(left) != 2 {
+		t.Fatalf("expected 2 IDs remaining after first sync, got %d (%v)", len(left), left)
+	}
+
+	// Second sync cleans the remaining 2 IDs.
+	if _, err := ar.syncAgentWorker(context.Background(), &agent); err != nil {
+		t.Fatalf("second syncAgentWorker: %v", err)
+	}
+	if err := cl.Get(context.Background(), agentKey, &agent); err != nil {
+		t.Fatal(err)
+	}
+	if left := parsePendingJobCleanups(agent.Annotations); len(left) != 0 {
+		t.Fatalf("expected 0 IDs remaining after second sync, got %d (%v)", len(left), left)
+	}
+}

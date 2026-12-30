@@ -470,6 +470,7 @@ pub fn sandboxed_with_policy_tag(
         "GIT_CONFIG_SYSTEM",
         "GIT_TERMINAL_PROMPT",
         "GIT_INDEX_FILE",
+        "GIT_OPTIONAL_LOCKS",
     ] {
         if !base_policy.env_allow.iter().any(|e| e == v) {
             base_policy.env_allow.push(v.to_string());

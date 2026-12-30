@@ -85,7 +85,7 @@ Reference for every route of the kubeadp server REST API, generated from the rou
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/` | `create` on `agentsessions` |
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/name-preview` | `create` on `agentsessions` |
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/message` | `update` on `agentsessions` (subresource `input`) |
-| POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/restart` | `update` on `agentsessions` |
+| POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/restart` | `update` on `agentsessions` (returns `202 Accepted` with `phase: "Restarting"` for async agents, `200 OK` for older agents; `409` while a restart is in progress) |
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/share` | `update` on `agentsessions` (subresource `share`) |
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/start` | `update` on `agentsessions` |
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/stop` | `update` on `agentsessions` |

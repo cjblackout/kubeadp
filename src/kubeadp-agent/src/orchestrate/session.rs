@@ -1916,6 +1916,7 @@ fn run_session_iteration(
                 "GIT_CONFIG_SYSTEM",
                 "GIT_TERMINAL_PROMPT",
                 "GIT_INDEX_FILE",
+                "GIT_OPTIONAL_LOCKS",
             ] {
                 if !bp.env_allow.iter().any(|e| e == v) {
                     bp.env_allow.push(v.to_string());

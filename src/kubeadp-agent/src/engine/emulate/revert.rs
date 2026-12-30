@@ -19,51 +19,12 @@
 //! and processes are tracked through [`crate::core::reaper::output_tracked`]
 //! so the in-server reaper never races them.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 
+use crate::core::git::TempIndex;
 use crate::engine::run::Run;
-
-/// Monotonic suffix so two checkpoints taken in the same process can never
-/// collide on their temporary index file.
-static TEMP_INDEX_SEQ: AtomicUsize = AtomicUsize::new(0);
-
-/// A temporary git index file that is removed when dropped. The checkpoint
-/// machinery stages the worktree into this index (not the worktree's real
-/// index) so taking a snapshot never disturbs the user's staged state.
-///
-/// The file lives in the worktree's own gitdir, never in `/tmp`: a job sandbox
-/// replaces `/tmp` with a private, discarded tmp, but the worktree's gitdir
-/// (the per-worktree admin dir for a job, `.git` for a session) is writable by
-/// the run's sandbox. Git never `add -A`s its own admin dir, so the temp index
-/// can never leak into a checkpoint.
-struct TempIndex {
-    path: PathBuf,
-}
-
-impl TempIndex {
-    fn new(run: &Run, workdir: &Path, policy: Option<&Path>) -> Result<Self> {
-        let seq = TEMP_INDEX_SEQ.fetch_add(1, Ordering::Relaxed);
-        let out = run_git(workdir, policy, &["rev-parse", "--absolute-git-dir"])?;
-        let git_dir = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let path = Path::new(&git_dir).join(format!(
-            "kubeadp-ckpt-{}-{}-{}.idx",
-            run.id,
-            std::process::id(),
-            seq
-        ));
-        Ok(Self { path })
-    }
-}
-
-impl Drop for TempIndex {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-        let _ = std::fs::remove_file(format!("{}.lock", self.path.display()).as_str());
-    }
-}
 
 /// The ref under which this run's checkpoint history is kept
 /// (`refs/engine-checkpoints/<run id>`). Per-run, so it can never collide
@@ -285,9 +246,9 @@ pub fn take_checkpoint(run: &Run, policy: Option<&Path>, label: &str) -> Result<
         )
     })?;
 
-    let idx = TempIndex::new(run, workdir, policy)?;
-    let index_env = &[("GIT_INDEX_FILE", idx.path.as_os_str())];
-    let tree = snapshot_tree(workdir, policy, index_env)?;
+    let idx = TempIndex::new(workdir, policy, &format!("ckpt-{}", run.id))?;
+    let index_env = idx.env();
+    let tree = snapshot_tree(workdir, policy, &index_env)?;
 
     // Compare the snapshot with the existing checkpoint (if any): the worktree
     // must not be re-recorded while it still holds exactly the state the
@@ -352,9 +313,9 @@ pub fn revert(run: &Run, policy: Option<&Path>) -> Result<String> {
     // work_ref simply re-points at HEAD as before.
     let head = head_sha(workdir, policy)?
         .ok_or_else(|| anyhow::anyhow!("worktree {} has no commit", workdir.display()))?;
-    let idx = TempIndex::new(run, workdir, policy)?;
-    let index_env = &[("GIT_INDEX_FILE", idx.path.as_os_str())];
-    let tree = snapshot_tree(workdir, policy, index_env)?;
+    let idx = TempIndex::new(workdir, policy, &format!("ckpt-{}", run.id))?;
+    let index_env = idx.env();
+    let tree = snapshot_tree(workdir, policy, &index_env)?;
     let head_tree_out = run_git(workdir, policy, &["rev-parse", "HEAD^{tree}"])?;
     let head_tree = String::from_utf8_lossy(&head_tree_out.stdout)
         .trim()

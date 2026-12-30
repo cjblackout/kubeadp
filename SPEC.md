@@ -213,7 +213,7 @@ Rules that must always hold:
 - `kubeadp.io/stop=true` stops a running Job; `kubeadp.io/retry=<nonce>` (with `kubeadp.io/retry-prompt`) retries it.
 - `spec.actionRequests` (append-only, max 100, executed once per id) drive worker actions: retry, kill, interrupt, pause, resume, message, compact, fork, revert, unrevert, commit, discard, review, clean. The controller mirrors results into `status.actions`.
 - Pausing a Job stops the running turn via interrupt (preserving the worktree and conversation), stores `run_meta.paused` and `paused_at`, reports worker status `paused` (non-terminal), frees the parallel slot, pauses stall and timeout clocks, holds messages in the queue until resume, and survives worker restarts. Resuming needs a free slot (same rules as retry) and delivers held messages once in order.
-- Deleting a Job kills and cleans the worker job (finalizer `kubeadp.io/worker-job`); the annotation `kubeadp.io/retain-worker-job: "true"` keeps it. A down worker does not block deletion.
+- Deleting a Job kills and cleans the worker job (finalizer `kubeadp.io/worker-job`); the annotation `kubeadp.io/retain-worker-job: "true"` keeps it. A down worker does not block deletion: the job id is stored in `kubeadp.io/pending-job-cleanups` on the Agent (bounded, survives operator restarts) and cleaned once the worker is reachable again. Only ids bound to a deleted Job are queued; retained, adopted, foreign jobs, and shared worktrees are never cleaned.
 
 ### 3.3 Session lifecycle
 

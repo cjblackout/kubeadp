@@ -137,6 +137,9 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		Message: "Status is fresh",
 	})
 
+	// Clean up worker jobs whose Job objects were deleted while this Agent was unreachable.
+	drainPendingJobCleanups(ctx, r.Client, r.Recorder, agent, wclient)
+
 	if agent.Status.Worker == nil {
 		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 	}

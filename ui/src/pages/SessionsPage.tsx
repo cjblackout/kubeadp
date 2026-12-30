@@ -61,8 +61,14 @@ export default function SessionsPage() {
   const action = useMutation({
     mutationFn: ({ kind, session }: { kind: SessionAction; session: AgentSession }) =>
       ACTIONS[kind].run(session.namespace, session.name),
-    onSuccess: (_result, { kind, session }) => {
-      addToast(`Session "${session.name}" ${ACTIONS[kind].done}`, 'success');
+    onSuccess: (result, { kind, session }) => {
+      const restarting = kind === 'restart' && (result as AgentSession | undefined)?.phase === 'Restarting';
+      addToast(
+        restarting
+          ? `Session "${session.name}" restart started`
+          : `Session "${session.name}" ${ACTIONS[kind].done}`,
+        restarting ? 'info' : 'success',
+      );
       queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
     },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),

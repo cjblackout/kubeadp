@@ -36,8 +36,199 @@ fn git_hardening_env(cmd: &mut Command) -> &mut Command {
     }
     cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0");
     cmd
+}
+
+/// A temporary git index file stored in the worktree's own gitdir and removed
+/// when dropped (along with any `.lock` sibling). Used by read-only diffs and
+/// checkpoint snapshots so the worktree's real index is never modified or
+/// locked.
+///
+/// The file lives in the worktree's own gitdir, never in `/tmp`: a job sandbox
+/// replaces `/tmp` with a private, discarded tmp, whereas the worktree's gitdir
+/// (the per-worktree admin dir for a job, `.git` for a session) is writable by
+/// the run's sandbox. Git never `add -A`s its own admin dir, so the temp index
+/// cannot leak into a diff or checkpoint.
+pub(crate) struct TempIndex {
+    path: PathBuf,
+}
+
+impl TempIndex {
+    /// Creates a unique, unguessable temporary index path inside `workdir`'s gitdir.
+    pub(crate) fn new(workdir: &Path, policy: Option<&Path>, prefix: &str) -> Result<Self> {
+        let git_dir = worktree_git_dir(workdir, policy)?;
+        let nonce: u128 = rand::random();
+        let path = Path::new(&git_dir).join(format!("kubeadp-{prefix}-{nonce:032x}.idx"));
+        Ok(Self { path })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_path(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    /// Returns the `GIT_INDEX_FILE` environment binding for this temporary index.
+    pub(crate) fn env(&self) -> [(&'static str, &OsStr); 1] {
+        [("GIT_INDEX_FILE", self.path.as_os_str())]
+    }
+
+    /// Seeds this temporary index from the worktree's real index file strictly
+    /// inside the run's sandbox (never opened, read, or written by the daemon
+    /// process itself). Refuses symlink sources and pre-existing/symlink
+    /// destinations (`O_CREAT | O_EXCL` via `set -o noclobber`). When no index
+    /// file exists yet, returns `Ok(())` and leaves the temporary index absent
+    /// so `git add -N` / `git diff` start cleanly (including in repos with no
+    /// commits yet).
+    pub(crate) fn seed_from_worktree_index(
+        &self,
+        workdir: &Path,
+        policy: Option<&Path>,
+    ) -> Result<()> {
+        let git_dir = worktree_git_dir(workdir, policy)?;
+        let real_index = Path::new(&git_dir).join("index");
+        const SEED_SCRIPT: &str = r#"set -eu
+src="$1"
+dst="$2"
+if [ -e "$dst" ] || [ -L "$dst" ]; then
+    echo "refusing to overwrite existing or symlink temporary index: $dst" >&2
+    exit 1
+fi
+if [ -L "$src" ]; then
+    echo "refusing to read symlink worktree index: $src" >&2
+    exit 1
+fi
+if [ -f "$src" ]; then
+    (set -o noclobber; cat -- "$src" > "$dst")
+fi
+"#;
+        let mut cmd = worktree_sandbox_command(policy, workdir, "/bin/sh")?;
+        cmd.arg("-c")
+            .arg(SEED_SCRIPT)
+            .arg("_")
+            .arg(&real_index)
+            .arg(&self.path);
+        let out = crate::core::reaper::output_tracked(&mut cmd).with_context(|| {
+            format!(
+                "Failed to seed temporary index inside sandbox for {}",
+                workdir.display()
+            )
+        })?;
+        if !out.status.success() {
+            bail!(
+                "failed to seed temporary index for {}: {}",
+                workdir.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        // On Unix, `std::fs::remove_file` calls `unlink(2)`, which only removes
+        // the directory entry itself and never follows a symbolic link.
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_file(format!("{}.lock", self.path.display()));
+    }
+}
+
+fn worktree_sandbox_command(
+    policy: Option<&Path>,
+    worktree: &Path,
+    program: &str,
+) -> Result<Command> {
+    let config = worker_config()?;
+    match policy {
+        Some(p) => {
+            if !p.is_file() {
+                bail!(
+                    "a command in a job worktree must never run without the job sandbox: policy file {} is missing",
+                    p.display()
+                );
+            }
+            let mut cmd = Command::new(sandbox_exec_binary()?);
+            cmd.arg("sandbox-exec")
+                .arg("--policy")
+                .arg(p)
+                .arg(crate::sandbox::cli::HELPER_FLAG)
+                .arg("--")
+                .arg(program);
+            git_hardening_env(&mut cmd);
+            Ok(cmd)
+        }
+        None => {
+            if dir_run_writable(config, worktree) {
+                let key = job_for_worktree(config, worktree).map(|(key, _)| key);
+                let own = key.as_deref().and_then(|key| {
+                    own_worktree_entry(
+                        &crate::core::repos::private_repo_path(config, key),
+                        worktree,
+                    )
+                });
+                let mut pol =
+                    crate::sandbox::SandboxPolicy::for_one_command(config, worktree, own.as_ref());
+                if own.is_some() {
+                    pol.ro.extend(
+                        key.as_deref()
+                            .and_then(|key| crate::core::source::borrowed_objects(config, key)),
+                    );
+                }
+                if !private_network_available() {
+                    pol.net = "host".to_string();
+                }
+                let path = one_command_policy_path(&config.state_root, worktree);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).with_context(|| {
+                        format!(
+                            "cannot create the state log directory for the one-command policy of {}",
+                            worktree.display()
+                        )
+                    })?;
+                }
+                if let Err(e) = crate::sandbox::SandboxPolicy::write_policy_file(&pol, &path) {
+                    bail!(
+                        "cannot write the one-command sandbox policy for {}: {e}",
+                        worktree.display()
+                    );
+                }
+                let mut cmd = Command::new(sandbox_exec_binary()?);
+                cmd.arg("sandbox-exec")
+                    .arg("--policy")
+                    .arg(&path)
+                    .arg(crate::sandbox::cli::HELPER_FLAG)
+                    .arg("--")
+                    .arg(program);
+                git_hardening_env(&mut cmd);
+                Ok(cmd)
+            } else {
+                let mut cmd = Command::new(program);
+                git_hardening_env(&mut cmd);
+                Ok(cmd)
+            }
+        }
+    }
+}
+
+fn worktree_git_dir(workdir: &Path, policy: Option<&Path>) -> Result<String> {
+    let mut cmd = worktree_git_command(policy, workdir)?;
+    cmd.args(["rev-parse", "--absolute-git-dir"]);
+    let out = crate::core::reaper::output_tracked(&mut cmd).with_context(|| {
+        format!(
+            "Failed to execute 'git rev-parse --absolute-git-dir' in {}",
+            workdir.display()
+        )
+    })?;
+    if !out.status.success() {
+        bail!(
+            "git rev-parse --absolute-git-dir failed in {}: {}",
+            workdir.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// Applies the hardened git configuration to `cmd`: the per-invocation `-c`
@@ -1970,14 +2161,22 @@ pub fn run_diff(
 
     let mut cmd = worktree_git_command(policy, worktree_path)?;
     cmd.arg("diff");
+    let _temp_index: Option<TempIndex>;
     match base_ref {
         // Uncommitted mode: everything that differs from HEAD (staged +
-        // unstaged + intent-to-add untracked).
+        // unstaged + untracked). Intent-to-add (`git add -N`) runs strictly
+        // against a temporary index so the worktree's real index is left
+        // untouched and no lock is taken (even while `index.lock` exists).
         None => {
+            let idx = TempIndex::new(worktree_path, policy, "diff")?;
+            idx.seed_from_worktree_index(worktree_path, policy)?;
             if !has_selection {
                 let ita = crate::core::reaper::output_tracked(&mut {
                     let mut c = worktree_git_command(policy, worktree_path)?;
                     c.args(["add", "-N", "-A"]);
+                    for (k, v) in idx.env() {
+                        c.env(k, v);
+                    }
                     c
                 })
                 .with_context(|| {
@@ -2021,6 +2220,9 @@ pub fn run_diff(
                     for p in &marked {
                         add_cmd.arg(p);
                     }
+                    for (k, v) in idx.env() {
+                        add_cmd.env(k, v);
+                    }
                     let ita = crate::core::reaper::output_tracked(&mut add_cmd).with_context(|| {
                         format!(
                             "Failed to execute 'git add -N -- <selection>' in {} (ensure git is installed and in PATH)",
@@ -2036,9 +2238,14 @@ pub fn run_diff(
                     }
                 }
             }
+            for (k, v) in idx.env() {
+                cmd.env(k, v);
+            }
+            _temp_index = Some(idx);
             diff_hardened(&mut cmd, Some("HEAD"), &pathspecs);
         }
         Some(r) => {
+            _temp_index = None;
             diff_hardened(&mut cmd, Some(r), &pathspecs);
         }
     }
@@ -3338,6 +3545,214 @@ mod tests {
             diff2.contains("modified"),
             "diff must show the tracked modification: {}",
             diff2
+        );
+    }
+
+    #[test]
+    fn test_run_diff_leaves_index_untouched_and_ignores_index_lock() {
+        let temp = tempdir().unwrap();
+        let repo_dir = temp.path().join("myrepo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+
+        let wt_path = temp.path().join("wt_lock");
+        create_worktree(&repo_dir, &wt_path, "job/wt_lock", "main").unwrap();
+
+        // Prepare a tracked edit and an untracked file.
+        std::fs::write(wt_path.join("file.txt"), "edited content\n").unwrap();
+        std::fs::write(wt_path.join("new-untracked.txt"), "untracked content\n").unwrap();
+
+        let index_path = worktree_index(&wt_path);
+        let index_before = std::fs::read(&index_path).expect("worktree index must exist");
+
+        // Simulate a concurrent git process holding index.lock.
+        let lock_path = index_path.with_file_name("index.lock");
+        std::fs::write(&lock_path, b"locked").unwrap();
+
+        let diff =
+            run_diff(&wt_path, None, &[], &[], None).expect("run_diff must ignore index.lock");
+        assert!(
+            diff.contains("file.txt") && diff.contains("edited content"),
+            "diff must include tracked edit while index.lock exists: {diff}"
+        );
+        assert!(
+            diff.contains("new-untracked.txt") && diff.contains("untracked content"),
+            "diff must include untracked file while index.lock exists: {diff}"
+        );
+
+        let index_after = std::fs::read(&index_path).expect("worktree index must still exist");
+        assert_eq!(
+            index_before, index_after,
+            "run_diff must leave the worktree index byte-for-byte untouched"
+        );
+        assert!(
+            lock_path.exists(),
+            "run_diff must leave the existing index.lock untouched"
+        );
+        let _ = std::fs::remove_file(&lock_path);
+
+        // Also verify with explicit selection (only/exclude).
+        let diff_sel = run_diff(
+            &wt_path,
+            None,
+            &["new-untracked.txt".to_string()],
+            &[],
+            None,
+        )
+        .expect("selected run_diff must succeed without locking index");
+        assert!(
+            diff_sel.contains("new-untracked.txt") && diff_sel.contains("untracked content"),
+            "selected diff must include untracked file: {diff_sel}"
+        );
+        assert_eq!(
+            index_before,
+            std::fs::read(&index_path).unwrap(),
+            "selected run_diff must leave the worktree index byte-for-byte untouched"
+        );
+    }
+
+    #[test]
+    fn test_temp_index_refuses_symlink_index_and_symlink_dest() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempdir().unwrap();
+        let outside_secret = temp.path().join("outside-secret");
+        std::fs::write(&outside_secret, "TOP-SECRET-TOKEN").unwrap();
+        let outside_target = temp.path().join("outside-target");
+        std::fs::write(&outside_target, "ORIGINAL-CONTENT").unwrap();
+
+        let repo_dir = temp.path().join("myrepo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+        let wt_path = temp.path().join("wt_sym");
+        create_worktree(&repo_dir, &wt_path, "job/wt_sym", "main").unwrap();
+
+        let index_path = worktree_index(&wt_path);
+
+        // Case 1: temp index destination is a symlink to a file outside.
+        // seed_from_worktree_index must refuse and leave the target untouched;
+        // dropping TempIndex must only unlink the symlink itself.
+        let planted_dst = index_path.with_file_name("planted-temp.idx");
+        symlink(&outside_target, &planted_dst).unwrap();
+        {
+            let tmp_idx = TempIndex::with_path(planted_dst.clone());
+            let err = tmp_idx
+                .seed_from_worktree_index(&wt_path, None)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("refusing to overwrite"),
+                "expected refusal on symlink dest, got: {err}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(&outside_target).unwrap(),
+            "ORIGINAL-CONTENT",
+            "outside target must never be overwritten"
+        );
+        assert!(
+            std::fs::symlink_metadata(&planted_dst).is_err(),
+            "drop must unlink the symlink name itself"
+        );
+
+        // Case 2: worktree index itself is a symlink to a secret file outside.
+        // seed_from_worktree_index must refuse and never copy the secret.
+        std::fs::remove_file(&index_path).unwrap();
+        symlink(&outside_secret, &index_path).unwrap();
+        let dst_ok = index_path.with_file_name("should-not-exist.idx");
+        {
+            let tmp_idx = TempIndex::with_path(dst_ok.clone());
+            let err = tmp_idx
+                .seed_from_worktree_index(&wt_path, None)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("refusing to read symlink"),
+                "expected refusal on symlink index, got: {err}"
+            );
+        }
+        assert!(
+            !dst_ok.exists(),
+            "secret must never be copied into the temp index"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&outside_secret).unwrap(),
+            "TOP-SECRET-TOKEN"
+        );
+    }
+
+    #[test]
+    fn test_run_diff_preserves_staged_gitignore_and_intent_to_add_cases() {
+        let temp = tempdir().unwrap();
+        let repo_dir = temp.path().join("myrepo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+
+        let wt_path = temp.path().join("wt_cases");
+        create_worktree(&repo_dir, &wt_path, "job/wt_cases", "main").unwrap();
+
+        let git_in_wt = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&wt_path)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        // .gitignore + force-added ignored file (uncommitted)
+        std::fs::write(wt_path.join(".gitignore"), "ignored.secret\n").unwrap();
+        std::fs::write(wt_path.join("ignored.secret"), "forced content\n").unwrap();
+        git_in_wt(&["add", "-f", "ignored.secret"]);
+
+        // staged new file
+        std::fs::write(wt_path.join("staged-new.txt"), "staged new\n").unwrap();
+        git_in_wt(&["add", "staged-new.txt"]);
+
+        // staged deletion
+        git_in_wt(&["rm", "file.txt"]);
+
+        // intent-to-add file
+        std::fs::write(wt_path.join("ita.txt"), "intent to add\n").unwrap();
+        git_in_wt(&["add", "-N", "ita.txt"]);
+
+        let idx_path = worktree_index(&wt_path);
+        let idx_before = std::fs::read(&idx_path).unwrap();
+
+        let diff = run_diff(&wt_path, None, &[], &[], None).unwrap();
+        assert!(
+            diff.contains("ignored.secret") && diff.contains("forced content"),
+            "force-added ignored file must stay in diff: {diff}"
+        );
+        assert!(
+            diff.contains("staged-new.txt") && diff.contains("staged new"),
+            "staged new file must stay in diff: {diff}"
+        );
+        assert!(
+            diff.contains("deleted file mode") && diff.contains("file.txt"),
+            "staged deletion must stay in diff: {diff}"
+        );
+        assert!(
+            diff.contains("ita.txt") && diff.contains("intent to add"),
+            "intent-to-add file must stay in diff: {diff}"
+        );
+        assert_eq!(
+            idx_before,
+            std::fs::read(&idx_path).unwrap(),
+            "index bytes must remain untouched"
+        );
+
+        // Selection still narrows output cleanly.
+        let diff_sel =
+            run_diff(&wt_path, None, &["ignored.secret".to_string()], &[], None).unwrap();
+        assert!(
+            diff_sel.contains("ignored.secret") && !diff_sel.contains("staged-new.txt"),
+            "selection must narrow diff: {diff_sel}"
         );
     }
 

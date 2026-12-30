@@ -306,7 +306,11 @@ export default function SessionDrawer({
   });
   const restartMutation = useMutation({
     mutationFn: (name: string) => api.restartAgentSession(namespace, name),
-    onSuccess: () => { addToast('Session restarted', 'success'); },
+    onSuccess: (res) => {
+      const restarting = res?.phase === 'Restarting';
+      addToast(restarting ? 'Session restart started' : 'Session restarted', restarting ? 'info' : 'success');
+      queryClient.invalidateQueries({ queryKey });
+    },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),
   });
   const messageMutation = useMutation({

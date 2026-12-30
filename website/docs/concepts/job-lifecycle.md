@@ -39,7 +39,7 @@ Keep `stallPolicy` enabled (the default) unless you want stalled runs left idle 
 
 ## Deletion and finalizer
 
-The `kubeadp.io/worker-job` finalizer kills a running worker job and cleans its workspace on deletion. An unreachable worker does not block deletion. To keep the worker job after deleting the `Job`, set annotation `kubeadp.io/retain-worker-job: "true"` before deleting.
+The `kubeadp.io/worker-job` finalizer kills a running worker job and cleans its workspace on deletion. An unreachable worker does not block deletion: the job ID is recorded on the `Agent` (`kubeadp.io/pending-job-cleanups`, bounded) and cleaned once the worker is reachable again. Retained, adopted, and foreign worker jobs are never cleaned, and a worktree shared with another worker job is skipped. To keep the worker job after deleting the `Job`, set annotation `kubeadp.io/retain-worker-job: "true"` before deleting.
 
 ## Related pages
 
