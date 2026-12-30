@@ -11,8 +11,9 @@ function leftFor(rect: { left: number; right: number }) {
     top: 100,
     bottom: 130,
   } as DOMRect);
+  const trigger = { current: el };
   const { result } = renderHook(() =>
-    useDropdownPosition({ current: el }, true, { minWidth: 192, matchWidth: false }),
+    useDropdownPosition(trigger, true, { minWidth: 192, matchWidth: false }),
   );
   return result.current.style.left;
 }
