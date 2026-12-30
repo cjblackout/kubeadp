@@ -3,8 +3,11 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -88,10 +91,61 @@ func jobHindsightEnabled(job *kubeadpv1alpha1.Job, project kubeadpv1alpha1.Proje
 	return project.Enabled
 }
 
-// SessionHindsightResolved holds the effective Hindsight settings resolved for an AgentSession.
+// SessionHindsightResolved holds the memory settings of an AgentSession after
+// all levels (session, Project, Agent, template, cluster) were combined.
 type SessionHindsightResolved struct {
-	Bank     string
-	TurnSync bool
+	Bank string
+	// TurnSync saves after a turn, SaveAtEnd saves the rest when the session ends.
+	TurnSync  bool
+	SaveAtEnd bool
+	// Tag is set on every saved document.
+	Tag string
+	// Address is empty when no level sets one; the agent then uses its built-in one.
+	Address string
+}
+
+// Saves reports whether the session saves anything.
+func (h SessionHindsightResolved) Saves() bool { return h.TurnSync || h.SaveAtEnd }
+
+// env returns the settings as variables of the session. The save at the end
+// follows TurnSync in the agent, so only a different value is rendered.
+func (h SessionHindsightResolved) env() map[string]string {
+	env := map[string]string{}
+	if h.Bank != "" {
+		env["AGENT_RUN_HINDSIGHT_BANK"] = h.Bank
+	}
+	if h.TurnSync {
+		env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "true"
+	}
+	if h.SaveAtEnd != h.TurnSync {
+		env["AGENT_RUN_HINDSIGHT_AUTO_RETAIN"] = strconv.FormatBool(h.SaveAtEnd)
+	}
+	if h.Tag != "" && h.Saves() {
+		env["AGENT_RUN_HINDSIGHT_TAG"] = h.Tag
+	}
+	return env
+}
+
+// resolveSessionSaveAtEnd resolves autoRetain for a session: session > Project >
+// worker configuration, and turnSync when no level sets it.
+func resolveSessionSaveAtEnd(session *kubeadpv1alpha1.SessionHindsight, project *kubeadpv1alpha1.ProjectHindsight, worker *kubeadpv1alpha1.WorkerHindsightConfig, turnSync bool) bool {
+	var enabled, autoRetain *bool
+	if worker != nil {
+		enabled, autoRetain = worker.Enabled, worker.AutoRetain
+	}
+	if project != nil {
+		enabled, autoRetain = cmp.Or(project.Enabled, enabled), cmp.Or(project.AutoRetain, autoRetain)
+	}
+	if session != nil {
+		enabled, autoRetain = cmp.Or(session.Enabled, enabled), cmp.Or(session.AutoRetain, autoRetain)
+	}
+	switch {
+	case enabled != nil && !*enabled:
+		return false
+	case autoRetain != nil:
+		return *autoRetain
+	}
+	return turnSync
 }
 
 // resolveSessionHindsightTurnSync computes whether per-turn Hindsight sync is
@@ -143,10 +197,10 @@ func resolveSessionHindsightTurnSync(
 	return enabled != nil && *enabled
 }
 
-// ResolveSessionHindsight resolves the effective Hindsight bank and turnSync
-// flag for an AgentSession by reading the session's Project. If the Project
-// cannot be read (including NotFound), the error is returned and never falls
-// back to the Project name.
+// ResolveSessionHindsight resolves the effective Hindsight bank, turnSync flag
+// and address for an AgentSession by reading the session's Project. If the
+// Project cannot be read (including NotFound), the error is returned and never
+// falls back to the Project name.
 func ResolveSessionHindsight(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession) (SessionHindsightResolved, error) {
 	var projHindsight *kubeadpv1alpha1.ProjectHindsight
 	var bank string
@@ -186,6 +240,20 @@ func ResolveSessionHindsight(ctx context.Context, c client.Reader, agent *kubead
 	}
 	turnSync := resolveSessionHindsightTurnSync(sessHindsight, projHindsight, mergedWorker.Hindsight)
 
+	saveAtEnd := resolveSessionSaveAtEnd(sessHindsight, projHindsight, mergedWorker.Hindsight, turnSync)
+
+	// Address and tag have the same precedence as for a job.
+	var address, tag string
+	if h := mergedWorker.Hindsight; h != nil {
+		address, tag = strings.TrimSpace(h.URL), h.Tag
+	}
+	if projHindsight != nil {
+		tag = cmp.Or(projHindsight.Tag, tag)
+	}
+	if sessHindsight != nil {
+		tag = cmp.Or(sessHindsight.Tag, tag)
+	}
+
 	// A session with its memory switched off has no bank.
 	switch {
 	case sessHindsight != nil && sessHindsight.Enabled != nil:
@@ -197,8 +265,11 @@ func ResolveSessionHindsight(ctx context.Context, c client.Reader, agent *kubead
 	}
 
 	return SessionHindsightResolved{
-		Bank:     bank,
-		TurnSync: turnSync,
+		Bank:      bank,
+		TurnSync:  turnSync,
+		SaveAtEnd: saveAtEnd,
+		Tag:       tag,
+		Address:   address,
 	}, nil
 }
 

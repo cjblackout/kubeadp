@@ -619,6 +619,9 @@ pub(crate) struct SessionMemorySink {
     session_id: String,
     bank: Option<String>,
     turn_sync_enabled: bool,
+    /// Save at the end of the session what was not saved after a turn.
+    save_at_end: bool,
+    tag: Option<String>,
     url: Option<String>,
     api_key: Option<String>,
     turn_state: Arc<TurnState>,
@@ -631,16 +634,22 @@ impl SessionMemorySink {
         session: &SessionConfig,
         turn_state: Arc<TurnState>,
     ) -> Self {
-        let turn_sync_enabled = session
-            .env
-            .get("AGENT_RUN_HINDSIGHT_TURN_SYNC")
-            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-            .unwrap_or(false);
-        let bank = session
-            .env
-            .get("AGENT_RUN_HINDSIGHT_BANK")
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
+        let value = |name: &str| {
+            session
+                .env
+                .get(name)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let switch = |name: &str| {
+            value(name).map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        };
+        let turn_sync_enabled = switch("AGENT_RUN_HINDSIGHT_TURN_SYNC").unwrap_or(false);
+        let save_at_end = switch("AGENT_RUN_HINDSIGHT_AUTO_RETAIN").unwrap_or(turn_sync_enabled);
+        let bank = value("AGENT_RUN_HINDSIGHT_BANK");
+        let tag = value("AGENT_RUN_HINDSIGHT_TAG");
+        // The daemon puts the values of its config file into the environment
+        // when it starts.
         let url = std::env::var("AGENT_RUN_HINDSIGHT_URL")
             .ok()
             .map(|v| v.trim().to_string())
@@ -649,13 +658,13 @@ impl SessionMemorySink {
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
-        if turn_sync_enabled && bank.is_none() {
+        if (turn_sync_enabled || save_at_end) && bank.is_none() {
             tracing::warn!(
                 component = "hindsight",
                 session = %session.name,
                 error = "no bank configured",
                 action = "ignored",
-                "per-turn session memory is enabled but no bank is configured; skipping session memory"
+                "session memory is enabled but no bank is configured; skipping session memory"
             );
         }
         Self {
@@ -663,10 +672,17 @@ impl SessionMemorySink {
             session_id: session.name.clone(),
             bank,
             turn_sync_enabled,
+            save_at_end,
+            tag,
             url,
             api_key,
             turn_state,
         }
+    }
+
+    /// Turns are recorded when they are saved after each turn or at the end.
+    fn records_turns(&self) -> bool {
+        self.turn_sync_enabled || self.save_at_end
     }
 
     #[cfg(test)]
@@ -684,6 +700,8 @@ impl SessionMemorySink {
             session_id,
             bank,
             turn_sync_enabled,
+            save_at_end: turn_sync_enabled,
+            tag: None,
             url,
             api_key,
             turn_state,
@@ -697,30 +715,49 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
         // The turn start is noted regardless of the memory sync: the live
         // remote-control switch reads it.
         self.turn_state.note_turn_start();
-        if !self.turn_sync_enabled {
+        if !self.records_turns() {
             return Ok(());
         }
         let Some(bank) = self.bank.as_deref() else {
             return Ok(());
         };
-        match crate::orchestrate::hindsight::on_session_turn_start(
+        let recorded = crate::orchestrate::hindsight::set_session_tag(
             &self.state_root,
             &self.session_id,
             bank,
-            true,
-            Some(true),
-            Some(true),
-            turn_key,
-            user_text,
-        ) {
-            Ok(()) => Ok(()),
+            self.tag.as_deref(),
+        )
+        .and_then(|()| {
+            crate::orchestrate::hindsight::on_session_turn_start(
+                &self.state_root,
+                &self.session_id,
+                bank,
+                true,
+                Some(true),
+                Some(true),
+                turn_key,
+                user_text,
+            )
+        });
+        match recorded {
+            Ok(()) => {
+                crate::logging::succeeded(&format!("hindsight-turn-start:{}", self.session_id));
+                Ok(())
+            }
             Err(err) => {
-                tracing::warn!(
-                    component = "hindsight",
-                    session = %self.session_id,
-                    bank = %bank,
-                    error = %err,
-                    "failed to record session turn (continuing)"
+                // Repeated failures are reported once until the save succeeds
+                // again (see logging::fail_event).
+                crate::logging::fail_event(
+                    tracing::Level::WARN,
+                    &format!("hindsight-turn-start:{}", self.session_id),
+                    &crate::logging::FailureContext {
+                        component: "hindsight",
+                        session: Some(&self.session_id),
+                        msg: "failed to record session turn (continuing)",
+                        ..Default::default()
+                    },
+                    "degraded",
+                    &err.to_string(),
                 );
                 Ok(())
             }
@@ -731,23 +768,22 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
         // The turn activity is noted regardless of the memory sync: the live
         // remote-control switch reads it.
         self.turn_state.note_turn_end();
-        if !self.turn_sync_enabled {
+        if !self.records_turns() {
             return Ok(());
         }
         let Some(bank) = self.bank.as_deref() else {
             return Ok(());
         };
-        match crate::orchestrate::hindsight::on_session_turn_end_enqueue(
+        match crate::orchestrate::hindsight::record_turn_end(
             &self.state_root,
             &self.session_id,
             bank,
-            true,
-            Some(true),
-            Some(true),
             turn_key,
             assistant_text,
+            self.turn_sync_enabled,
         ) {
             Ok(true) => {
+                crate::logging::succeeded(&format!("hindsight-turn-end:{}", self.session_id));
                 let state_root = self.state_root.clone();
                 let session_id = self.session_id.clone();
                 let bank = bank.to_string();
@@ -756,31 +792,73 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
                 let _ = std::thread::Builder::new()
                     .name(format!("hindsight-flush-{}", self.session_id))
                     .spawn(move || {
-                        if let Err(err) =
-                            crate::orchestrate::hindsight::flush_retain_queue_on_startup(
-                                &state_root,
-                                url.as_deref(),
-                                api_key.as_deref(),
-                            )
-                        {
-                            tracing::warn!(
-                                component = "hindsight",
-                                session = %session_id,
-                                bank = %bank,
-                                error = %err,
-                                "failed to flush session turn memory (continuing)"
-                            );
+                        // Repeated failures are reported once until a save
+                        // succeeds again (see logging::fail_event).
+                        match crate::orchestrate::hindsight::flush_retain_queue_on_startup(
+                            &state_root,
+                            url.as_deref(),
+                            api_key.as_deref(),
+                        ) {
+                            Ok(report) => {
+                                if report.sent > 0 {
+                                    crate::logging::succeeded(&format!(
+                                        "hindsight-save:{}",
+                                        session_id
+                                    ));
+                                }
+                                if report.failed > 0 {
+                                    crate::logging::fail_event(
+                                        tracing::Level::WARN,
+                                        &format!("hindsight-save:{}", session_id),
+                                        &crate::logging::FailureContext {
+                                            component: "hindsight",
+                                            session: Some(&session_id),
+                                            msg: "failed to flush session turn memory (continuing)",
+                                            ..Default::default()
+                                        },
+                                        "degraded",
+                                        &format!(
+                                            "{} queued memory item(s) could not be saved (bank {bank})",
+                                            report.failed
+                                        ),
+                                    );
+                                }
+                            }
+                            Err(err) => {
+                                crate::logging::fail_event(
+                                    tracing::Level::WARN,
+                                    &format!("hindsight-save:{}", session_id),
+                                    &crate::logging::FailureContext {
+                                        component: "hindsight",
+                                        session: Some(&session_id),
+                                        msg: "failed to flush session turn memory (continuing)",
+                                        ..Default::default()
+                                    },
+                                    "degraded",
+                                    &err.to_string(),
+                                );
+                            }
                         }
                     });
             }
-            Ok(false) => {}
+            Ok(false) => {
+                // The turn was not recorded (already saved); the queue is
+                // unchanged, but a working sink means the failure episode, if
+                // any, is over.
+                crate::logging::succeeded(&format!("hindsight-turn-end:{}", self.session_id));
+            }
             Err(err) => {
-                tracing::warn!(
-                    component = "hindsight",
-                    session = %self.session_id,
-                    bank = %bank,
-                    error = %err,
-                    "failed to save session turn memory (continuing)"
+                crate::logging::fail_event(
+                    tracing::Level::WARN,
+                    &format!("hindsight-turn-end:{}", self.session_id),
+                    &crate::logging::FailureContext {
+                        component: "hindsight",
+                        session: Some(&self.session_id),
+                        msg: "failed to save session turn memory (continuing)",
+                        ..Default::default()
+                    },
+                    "degraded",
+                    &err.to_string(),
                 );
             }
         }
@@ -928,7 +1006,7 @@ impl SessionMemorySink {
     /// detached thread so a memory service that does not answer never delays
     /// the stop. Exactly once across stop/delete/suspend/end.
     pub fn session_end(&self) {
-        if !self.turn_sync_enabled {
+        if !self.records_turns() {
             return;
         }
         let Some(bank) = self.bank.as_deref() else {
@@ -938,6 +1016,7 @@ impl SessionMemorySink {
             &self.state_root,
             &self.session_id,
             bank,
+            self.save_at_end,
         ) {
             tracing::warn!(
                 component = "hindsight",
@@ -979,7 +1058,7 @@ impl SessionMemorySink {
     /// user-initiated or program-initiated (an `EngineEvent::Compaction` in the
     /// session's stream), for every engine.
     pub fn session_compaction(&self) {
-        if !self.turn_sync_enabled {
+        if !self.records_turns() {
             return;
         }
         let Some(bank) = self.bank.as_deref() else {

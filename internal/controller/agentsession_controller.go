@@ -29,6 +29,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
+	"github.com/go-logr/logr"
+
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -57,6 +59,8 @@ const (
 	SessionConditionConfigValid = "ConfigValid"
 	// SessionConditionSupervised reports whether the supervisor of the orchestrator pod knows the session.
 	SessionConditionSupervised = "Supervised"
+	// SessionConditionMemory reports whether the turns of the session reach the memory.
+	SessionConditionMemory = "Memory"
 )
 
 // Reconcile handles AgentSession reconciliation. The supervisor configuration of
@@ -196,6 +200,8 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	} else {
 		session.Status.HindsightBank = hindsightResolved.Bank
 	}
+	// Set on every reconcile so that it also clears; it never blocks the session.
+	setSessionMemoryCondition(logger, &session, &agent, hindsightResolved)
 	if !sessionPlaced(&session) && session.Spec.Repo == nil && !AgentHasFeature(&agent, sessionRepositoryFeature) {
 		return pending(SessionConditionSupervised, metav1.ConditionFalse, "AgentStarting",
 			"The agent has not reported yet that it can create the repository of a session; the session starts once its pod is ready", 10*time.Second)
@@ -218,7 +224,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 			return ctrl.Result{}, err
 		}
 	}
-	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, &session), SessionConfigHashWithHindsight(&agent, &session, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
+	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, &session), SessionConfigHashWithHindsight(&agent, &session, workspaceDir, hindsightResolved)
 
 	workerClient, err := buildWorkerClientForAgent(ctx, r.Client, &agent)
 	if err != nil {
@@ -324,6 +330,44 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		requeueAfter = 5 * time.Second
 	}
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
+}
+
+// setSessionMemoryCondition reports whether the turns of a session reach the
+// memory. What the agent observed counts: without a configured address it uses
+// its built-in one, which exists in some clusters only. The condition never
+// blocks the session; a failure is written to the log once until it ends.
+func setSessionMemoryCondition(logger logr.Logger, session *kubeadpv1alpha1.AgentSession, agent *kubeadpv1alpha1.Agent, resolved SessionHindsightResolved) {
+	key := "agentsession-memory:" + session.Namespace + "/" + session.Name
+	field := fmt.Sprintf("spec.worker.hindsight.url of Agent %s or its template, or spec.workerDefaults.hindsight.url of KubeadpConfig", agent.Name)
+	saved, lastError := "", ""
+	if m := session.Status.HindsightMemory; m != nil {
+		saved, lastError = m.LastSuccessfulSave, m.LastError
+	}
+	cond := metav1.Condition{Type: SessionConditionMemory, Status: metav1.ConditionTrue, ObservedGeneration: session.Generation}
+	switch {
+	case !resolved.Saves():
+		cond.Reason, cond.Message = "NotEnabled", "The turns of this session are not saved to the memory"
+	case lastError != "" && !recentMemorySave(saved, 10*time.Minute) && resolved.Address == "":
+		cond.Status, cond.Reason = metav1.ConditionFalse, "AddressMissing"
+		cond.Message = fmt.Sprintf("Turns are not saved: no memory address is configured and the built-in address of the agent fails; set %s", field)
+	case lastError != "" && !recentMemorySave(saved, 10*time.Minute):
+		cond.Status, cond.Reason = metav1.ConditionFalse, kubeadpv1alpha1.ReasonMemorySavesFailing
+		cond.Message = "Turns are not saved; status.hindsightMemory.lastError names the cause"
+	case resolved.Address == "" && saved == "":
+		cond.Status, cond.Reason = metav1.ConditionUnknown, "AddressMissing"
+		cond.Message = fmt.Sprintf("No memory address is configured and nothing has been saved yet; the agent tries its built-in address. To use another one, set %s", field)
+	default:
+		cond.Reason, cond.Message = "Configured", "The turns of this session are saved to the memory"
+	}
+	meta.SetStatusCondition(&session.Status.Conditions, cond)
+	if cond.Status == metav1.ConditionFalse {
+		logging.Fail(logger, logging.LevelWarn, key, "The turns of an AgentSession are not saved to the memory",
+			fmt.Errorf("%s", lastError),
+			logging.Object("AgentSession", session.Namespace, session.Name),
+			logging.Hint("check the memory server and "+field))
+	} else {
+		logging.Succeeded(key)
+	}
 }
 
 // writeStatus stores the status of a session. The share link follows the phase

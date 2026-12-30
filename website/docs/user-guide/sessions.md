@@ -56,7 +56,15 @@ You see `agentsession.kubeadp.io/api-pairing created`. Both `agentRef` and `proj
 
 ## Session memory
 
-Sessions do not recall Hindsight memory for themselves. When the Project has memory enabled, saving is on by default (`turnSync: false` turns it off): the Session records your prompt at turn start and saves it with the final answer at turn end, capped at one document every 10 minutes (rolling over past 64 KiB).
+Sessions do not recall Hindsight memory for themselves. When the Project has memory enabled, saving is on by default (`turnSync: false` turns it off): the Session records your prompt at turn start and saves it with the final answer at turn end, capped at one document every 10 minutes (rolling over past 64 KiB). The end of the Session saves the turns since the last document.
+
+| `spec.hindsight` | Effect |
+| --- | --- |
+| `turnSync` | Saves after a turn. Default: on when memory is enabled. |
+| `autoRetain` | Saves at the end of the Session what was not saved before. Default: the value of `turnSync`. With `turnSync: false` and `autoRetain: true` only the end saves. |
+| `tag` | Tag of every saved document. Default: the tag of the Project, then of the Agent. |
+
+The Session saves to the memory server of its Agent. Its condition `Memory` shows when turns are not saved; see [Memory](../operator-guide/memory.md).
 
 ## Most-used settings
 

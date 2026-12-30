@@ -46,6 +46,20 @@ spec:
 
 Check `kubectl get agent memory-agent -o jsonpath='{.status.conditions[?(@.type=="MemoryReady")]}'` to confirm the Agent can reach the Hindsight server.
 
+## Address of the memory server
+
+Jobs and Sessions use the same address: `spec.worker.hindsight.url` of the Agent, then of its `AgentTemplate`, then `KubeadpConfig.spec.workerDefaults.hindsight.url`. Without any of them the Agent uses `http://hindsight-api.default.svc.cluster.local:8888`. The Agent reads the address at its start, so a change restarts its pod; Sessions continue afterwards.
+
+The condition `Memory` of an AgentSession shows whether its turns are saved:
+
+| Status and reason | Meaning |
+|---|---|
+| `True`, `Configured` | Turns are saved. |
+| `True`, `NotEnabled` | Saving turns is off for this Session. |
+| `Unknown`, `AddressMissing` | No address is configured and nothing has been saved yet. |
+| `False`, `AddressMissing` | No address is configured and the built-in address fails. The message names the fields to set. |
+| `False`, `SavesFailing` | The configured address fails; see `status.hindsightMemory.lastError`. |
+
 ## Configure bank and defaults on a Project
 
 Override enablement or share one bank across related Projects with `Project.spec.hindsight`:

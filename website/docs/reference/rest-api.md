@@ -85,7 +85,7 @@ Reference for every route of the kubeadp server REST API, generated from the rou
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/` | `create` on `agentsessions` |
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/name-preview` | `create` on `agentsessions` |
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/message` | `update` on `agentsessions` (subresource `input`) |
-| POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/restart` | `update` on `agentsessions` (returns `202 Accepted` with `phase: "Restarting"` for async agents, `200 OK` for older agents; `409` while a restart is in progress) |
+| POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/restart` | `update` on `agentsessions` |
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/share` | `update` on `agentsessions` (subresource `share`) |
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/start` | `update` on `agentsessions` |
 | POST | `/api/v1/namespaces/{namespace}/agentsessions/{name}/stop` | `update` on `agentsessions` |
@@ -188,16 +188,11 @@ Reference for every route of the kubeadp server REST API, generated from the rou
 |---|---|---|
 | GET | `/api/v1/namespaces/{namespace}/roles/` | `list` on `roles` |
 | GET | `/api/v1/namespaces/{namespace}/roles/{name}` | `get` on `roles` |
+| GET | `/api/v1/roles` | `list` on `roles` |
 | POST | `/api/v1/namespaces/{namespace}/roles/` | `create` on `roles` |
 | POST | `/api/v1/namespaces/{namespace}/roles/{name}/available` | `update` on `roles` (subresource `available`) |
 | PUT | `/api/v1/namespaces/{namespace}/roles/{name}` | `update` on `roles` |
 | DELETE | `/api/v1/namespaces/{namespace}/roles/{name}` | `delete` on `roles` |
-## roles
-
-| Method | Path | Permission |
-|---|---|---|
-| GET | `/api/v1/roles` | `list` on `roles` (per namespace or cluster) / `clusterroles` (cluster); returns only objects labelled `kubeadp.io/role=true` |
-
 ## clusterroles
 
 | Method | Path | Permission |

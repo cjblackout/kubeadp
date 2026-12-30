@@ -424,7 +424,7 @@ func TestSessionApplyBodyEmbedsToken(t *testing.T) {
 	c, _ := tokenIssuingClient(t, scheme, agent, session)
 	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
 
-	body, err := r.sessionApplyBody(context.Background(), session, agent, nil, "/workspace", "", false)
+	body, err := r.sessionApplyBody(context.Background(), session, agent, nil, "/workspace", SessionHindsightResolved{})
 	if err != nil {
 		t.Fatalf("sessionApplyBody: %v", err)
 	}
@@ -442,7 +442,7 @@ func TestSessionApplyBodyEmbedsToken(t *testing.T) {
 	if wire.AccessToken.Token != testRunToken || wire.Name != "sess-1" {
 		t.Fatalf("the payload must hold the session configuration and its token, got name %q", wire.Name)
 	}
-	if strings.Contains(SessionConfigHashWithHindsight(agent, session, "/workspace", "", false), testRunToken) {
+	if strings.Contains(SessionConfigHashWithHindsight(agent, session, "/workspace", SessionHindsightResolved{}), testRunToken) {
 		t.Fatalf("the token must not enter the configuration hash")
 	}
 }
@@ -459,7 +459,7 @@ func TestSessionApplyBodyWithoutAccessStaysPlain(t *testing.T) {
 	c, _ := tokenIssuingClient(t, scheme, agent, session)
 	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
 
-	body, err := r.sessionApplyBody(context.Background(), session, agent, nil, "/workspace", "", false)
+	body, err := r.sessionApplyBody(context.Background(), session, agent, nil, "/workspace", SessionHindsightResolved{})
 	if err != nil {
 		t.Fatalf("sessionApplyBody: %v", err)
 	}

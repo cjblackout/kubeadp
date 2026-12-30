@@ -91,6 +91,12 @@ pub struct HindsightSessionState {
     /// save at the start of the next turn, at suspension and at session end.
     #[serde(default)]
     pub unsaved_open_turn: bool,
+    /// Whether the open segment holds text that was not queued for saving yet.
+    #[serde(default)]
+    pub unsaved: bool,
+    /// Tag of every saved document (`spec.hindsight.tag`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
 }
 
 impl HindsightSessionState {
@@ -124,6 +130,8 @@ impl HindsightSessionState {
                 last_user_turn_key: None,
                 last_saved_turn_key: None,
                 unsaved_open_turn: false,
+                unsaved: false,
+                tag: None,
             });
         }
         let raw = match fs::read_to_string(&path) {
@@ -152,6 +160,8 @@ impl HindsightSessionState {
                     last_user_turn_key: None,
                     last_saved_turn_key: None,
                     unsaved_open_turn: false,
+                    unsaved: false,
+                    tag: None,
                 });
             }
         };
@@ -181,6 +191,8 @@ impl HindsightSessionState {
                     last_user_turn_key: None,
                     last_saved_turn_key: None,
                     unsaved_open_turn: false,
+                    unsaved: false,
+                    tag: None,
                 })
             }
         }
@@ -313,6 +325,7 @@ impl HindsightSessionState {
             self.roll_segment(state_root)?;
         }
         self.segment_content.push_str(&addition);
+        self.unsaved = true;
         // Track whether the open segment now ends with an uncompleted user
         // turn (interrupted before an answer). A user-only recording sets it;
         // a completed assistant turn clears it, so a turn that is stopped
@@ -374,7 +387,9 @@ impl HindsightSessionState {
             self.segment_content.trim()
         );
         let context = format!("session: {}\nbank: {}", self.session_id, bank);
-        queue.enqueue_document_with_tags(&doc_id, bank, Vec::new(), &content, &context)?;
+        let tags = self.tag.clone().into_iter().collect();
+        queue.enqueue_document_with_tags(&doc_id, bank, tags, &content, &context)?;
+        self.unsaved = false;
         self.last_retain_at = Some(Utc::now());
         self.save(state_root)?;
         Ok(true)
@@ -385,6 +400,7 @@ impl HindsightSessionState {
         self.segment += 1;
         self.segment_content.clear();
         self.unsaved_open_turn = false;
+        self.unsaved = false;
         self.save(state_root)
     }
 
@@ -445,6 +461,8 @@ impl HindsightSessionState {
             last_user_turn_key: self.last_user_turn_key.clone(),
             last_saved_turn_key: self.last_saved_turn_key.clone(),
             unsaved_open_turn: false,
+            unsaved: self.unsaved,
+            tag: self.tag.clone(),
         };
         child.save(state_root)?;
         Ok(child)

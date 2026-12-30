@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -280,16 +282,142 @@ func TestResolveSessionHindsightTurnSyncPrecedenceAndHash(t *testing.T) {
 	s := &kubeadpv1alpha1.AgentSession{}
 	s.Name = "sess-a"
 	s.Namespace = "ns"
-	hashOff := SessionConfigHashWithHindsight(agent, s, "/workspace", "proj-a", false)
-	hashOn := SessionConfigHashWithHindsight(agent, s, "/workspace", "proj-a", true)
+	hashOff := SessionConfigHashWithHindsight(agent, s, "/workspace", SessionHindsightResolved{Bank: "proj-a", TurnSync: false, SaveAtEnd: false})
+	hashOn := SessionConfigHashWithHindsight(agent, s, "/workspace", SessionHindsightResolved{Bank: "proj-a", TurnSync: true, SaveAtEnd: true})
 	if hashOff == hashOn {
 		t.Fatalf("expected config hash to change when turnSync toggles, both were %s", hashOff)
 	}
 	s.Spec.Hindsight = &kubeadpv1alpha1.SessionHindsight{TurnSync: boolPtr(false)}
-	renderedOff := renderSupervisorSessionWithHindsight(agent, s, "/workspace", "proj-a", false)
+	renderedOff := renderSupervisorSessionWithHindsight(agent, s, "/workspace", SessionHindsightResolved{Bank: "proj-a", TurnSync: false, SaveAtEnd: false})
 	if _, present := renderedOff.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"]; present {
 		t.Fatalf("expected AGENT_RUN_HINDSIGHT_TURN_SYNC to be omitted when turnSync is false, got %+v", renderedOff.Env)
 	}
+}
+
+func TestResolveSessionHindsightAddressPrecedence(t *testing.T) {
+	// The session's Hindsight address resolves from the merged worker config
+	// (Agent > template > cluster workerDefaults), like a job's; empty when no
+	// level sets one.
+	ctx := context.Background()
+
+	agentURL := func() *kubeadpv1alpha1.Agent {
+		a := &kubeadpv1alpha1.Agent{}
+		a.Name = "agent-a"
+		a.Namespace = "ns"
+		a.Spec.Worker = &kubeadpv1alpha1.WorkerConfig{
+			Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{
+				URL:      "http://agent:8888",
+				TurnSync: boolPtr(true),
+			},
+		}
+		return a
+	}
+
+	t.Run("agent level wins", func(t *testing.T) {
+		s := newHindsightTestScheme(t)
+		tmpl := &kubeadpv1alpha1.AgentTemplate{}
+		tmpl.Name = "tmpl"
+		tmpl.Namespace = "ns"
+		tmpl.Spec.Worker = &kubeadpv1alpha1.WorkerConfig{
+			Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{URL: "http://template:8888"},
+		}
+		cluster := &kubeadpv1alpha1.KubeadpConfig{}
+		cluster.Name = KubeadpConfigName
+		cluster.Spec.WorkerDefaults = &kubeadpv1alpha1.WorkerConfig{
+			Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{URL: "http://cluster:8888"},
+		}
+		agent := agentURL()
+		agent.Spec.TemplateRef = &kubeadpv1alpha1.AgentTemplateReference{Name: "tmpl"}
+		c := fake.NewClientBuilder().WithScheme(s).WithObjects(tmpl, cluster).Build()
+
+		sess := &kubeadpv1alpha1.AgentSession{}
+		sess.Name = "sess"
+		sess.Namespace = "ns"
+		got, err := ResolveSessionHindsight(ctx, c, agent, sess)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Address != "http://agent:8888" {
+			t.Fatalf("address = %q, want the agent level", got.Address)
+		}
+	})
+
+	t.Run("template level when the agent sets none", func(t *testing.T) {
+		s := newHindsightTestScheme(t)
+		tmpl := &kubeadpv1alpha1.AgentTemplate{}
+		tmpl.Name = "tmpl"
+		tmpl.Namespace = "ns"
+		tmpl.Spec.Worker = &kubeadpv1alpha1.WorkerConfig{
+			Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{
+				URL:      "http://template:8888",
+				TurnSync: boolPtr(true),
+			},
+		}
+		cluster := &kubeadpv1alpha1.KubeadpConfig{}
+		cluster.Name = KubeadpConfigName
+		cluster.Spec.WorkerDefaults = &kubeadpv1alpha1.WorkerConfig{
+			Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{URL: "http://cluster:8888"},
+		}
+		agent := agentURL()
+		agent.Spec.Worker = nil
+		agent.Spec.TemplateRef = &kubeadpv1alpha1.AgentTemplateReference{Name: "tmpl"}
+		c := fake.NewClientBuilder().WithScheme(s).WithObjects(tmpl, cluster).Build()
+
+		sess := &kubeadpv1alpha1.AgentSession{}
+		sess.Name = "sess"
+		sess.Namespace = "ns"
+		got, err := ResolveSessionHindsight(ctx, c, agent, sess)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Address != "http://template:8888" {
+			t.Fatalf("address = %q, want the template level", got.Address)
+		}
+	})
+
+	t.Run("cluster workerDefaults when neither sets one", func(t *testing.T) {
+		s := newHindsightTestScheme(t)
+		cluster := &kubeadpv1alpha1.KubeadpConfig{}
+		cluster.Name = KubeadpConfigName
+		cluster.Spec.WorkerDefaults = &kubeadpv1alpha1.WorkerConfig{
+			Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{
+				URL:      "http://cluster:8888",
+				TurnSync: boolPtr(true),
+			},
+		}
+		agent := agentURL()
+		agent.Spec.Worker = nil
+		c := fake.NewClientBuilder().WithScheme(s).WithObjects(cluster).Build()
+
+		sess := &kubeadpv1alpha1.AgentSession{}
+		sess.Name = "sess"
+		sess.Namespace = "ns"
+		got, err := ResolveSessionHindsight(ctx, c, agent, sess)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Address != "http://cluster:8888" {
+			t.Fatalf("address = %q, want the cluster level", got.Address)
+		}
+	})
+
+	t.Run("empty when no level sets one", func(t *testing.T) {
+		s := newHindsightTestScheme(t)
+		agent := agentURL()
+		agent.Spec.Worker = nil
+		c := fake.NewClientBuilder().WithScheme(s).Build()
+
+		sess := &kubeadpv1alpha1.AgentSession{}
+		sess.Name = "sess"
+		sess.Namespace = "ns"
+		got, err := ResolveSessionHindsight(ctx, c, agent, sess)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Address != "" {
+			t.Fatalf("address = %q, want empty", got.Address)
+		}
+	})
 }
 
 func TestProjectSwitchesTheMemoryOfItsRuns(t *testing.T) {
@@ -326,6 +454,120 @@ func TestProjectSwitchesTheMemoryOfItsRuns(t *testing.T) {
 			applyProjectHindsight(&req, job, memory)
 			if req.Hindsight != tc.mode || req.HindsightBank != tc.bank || (req.HindsightQuery == "") != (tc.mode == "off") {
 				t.Fatalf("request = %q bank %q query %q", req.Hindsight, req.HindsightBank, req.HindsightQuery)
+			}
+		})
+	}
+}
+
+func TestHindsightAPIKeyStaysInTheSecret(t *testing.T) {
+	// The API key is referenced, never inlined: the rendered worker config and
+	// the supervisor session config must not carry its value, and the Pod env
+	// must take it from the Secret.
+	sentinel := "super-secret-sentinel-key-value"
+	agent := &kubeadpv1alpha1.Agent{}
+	agent.Name = "agent-a"
+	agent.Namespace = "ns"
+	agent.Spec.Worker = &kubeadpv1alpha1.WorkerConfig{
+		Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{
+			URL:      "http://hindsight:8888",
+			TurnSync: boolPtr(true),
+			APIKeySecretRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: "hindsight-key"},
+				Key:                  "api-key",
+			},
+		},
+	}
+
+	rendered := RenderWorkerConfig(agent, nil, nil)
+	toml := string(rendered.ConfigTOML)
+	if !strings.Contains(toml, `hindsight_url = "http://hindsight:8888"`) {
+		t.Fatalf("expected the Hindsight address in the config.toml, got:\n%s", toml)
+	}
+	if strings.Contains(toml, sentinel) || strings.Contains(strings.ToLower(toml), "hindsight_api_key") {
+		t.Fatalf("config.toml must not carry the API key or its value:\n%s", toml)
+	}
+	var keyVar *corev1.EnvVar
+	for i := range rendered.EnvVars {
+		if rendered.EnvVars[i].Name == "AGENT_RUN_HINDSIGHT_API_KEY" {
+			keyVar = &rendered.EnvVars[i]
+		}
+	}
+	if keyVar == nil {
+		t.Fatalf("expected the AGENT_RUN_HINDSIGHT_API_KEY env var in %+v", rendered.EnvVars)
+	}
+	if keyVar.Value != "" || keyVar.ValueFrom == nil || keyVar.ValueFrom.SecretKeyRef == nil ||
+		keyVar.ValueFrom.SecretKeyRef.Name != "hindsight-key" || keyVar.ValueFrom.SecretKeyRef.Key != "api-key" {
+		t.Fatalf("the API key must come from the Secret reference, got %+v", keyVar)
+	}
+
+	sess := &kubeadpv1alpha1.AgentSession{}
+	sess.Name = "sess"
+	sess.Namespace = "ns"
+	sessionJSON, err := json.Marshal(renderSupervisorSessionWithHindsight(agent, sess, "/workspace", SessionHindsightResolved{Bank: "proj-a", TurnSync: true, SaveAtEnd: true}))
+	if err != nil {
+		t.Fatalf("marshal supervisor session: %v", err)
+	}
+	if strings.Contains(string(sessionJSON), sentinel) || strings.Contains(strings.ToLower(string(sessionJSON)), "api_key") {
+		t.Fatalf("the supervisor session config must not carry the API key: %s", sessionJSON)
+	}
+}
+
+func TestSessionSettingsReachTheAgent(t *testing.T) {
+	on, off := boolPtr(true), boolPtr(false)
+	project := func(h kubeadpv1alpha1.ProjectHindsight) *kubeadpv1alpha1.Project {
+		h.Bank = "bank"
+		return &kubeadpv1alpha1.Project{
+			ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"},
+			Spec:       kubeadpv1alpha1.ProjectSpec{Hindsight: &h},
+		}
+	}
+	const bank, turns, end, tag = "AGENT_RUN_HINDSIGHT_BANK", "AGENT_RUN_HINDSIGHT_TURN_SYNC", "AGENT_RUN_HINDSIGHT_AUTO_RETAIN", "AGENT_RUN_HINDSIGHT_TAG"
+	for name, tc := range map[string]struct {
+		project kubeadpv1alpha1.ProjectHindsight
+		session *kubeadpv1alpha1.SessionHindsight
+		want    map[string]string
+	}{
+		"memory on, nothing else set": {
+			project: kubeadpv1alpha1.ProjectHindsight{Enabled: on},
+			want:    map[string]string{bank: "bank", turns: "true"},
+		},
+		"autoRetain like turnSync is not rendered": {
+			project: kubeadpv1alpha1.ProjectHindsight{Enabled: on, AutoRetain: on},
+			want:    map[string]string{bank: "bank", turns: "true"},
+		},
+		"session saves only at its end": {
+			project: kubeadpv1alpha1.ProjectHindsight{Enabled: on, Tag: "project"},
+			session: &kubeadpv1alpha1.SessionHindsight{TurnSync: off, AutoRetain: on, Tag: "session"},
+			want:    map[string]string{bank: "bank", end: "true", tag: "session"},
+		},
+		"session overrides the project": {
+			project: kubeadpv1alpha1.ProjectHindsight{Enabled: on, AutoRetain: on, Tag: "project"},
+			session: &kubeadpv1alpha1.SessionHindsight{AutoRetain: off},
+			want:    map[string]string{bank: "bank", turns: "true", end: "false", tag: "project"},
+		},
+		"memory off": {
+			project: kubeadpv1alpha1.ProjectHindsight{Enabled: on, AutoRetain: on, Tag: "project"},
+			session: &kubeadpv1alpha1.SessionHindsight{Enabled: off, AutoRetain: on},
+			want:    map[string]string{},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := fake.NewClientBuilder().WithScheme(newHindsightTestScheme(t)).WithObjects(project(tc.project)).Build()
+			agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "ns"}}
+			s := &kubeadpv1alpha1.AgentSession{ObjectMeta: metav1.ObjectMeta{Name: "s", Namespace: "ns"}}
+			s.Spec.Project, s.Spec.Hindsight = "p", tc.session
+			resolved, err := ResolveSessionHindsight(context.Background(), c, agent, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := renderSupervisorSessionWithHindsight(agent, s, "/workspace", resolved).Env
+			if len(got) != len(tc.want) {
+				t.Fatalf("env = %v, want %v", got, tc.want)
+			}
+			for k, v := range tc.want {
+				if got[k] != v {
+					t.Fatalf("env = %v, want %v", got, tc.want)
+				}
 			}
 		})
 	}

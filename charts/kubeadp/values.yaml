@@ -479,18 +479,49 @@ kubeadpConfig:
       # The controller also automatically injects: kubeadp.job.name,
       # kubeadp.job.namespace, kubeadp.agent.name, k8s.namespace.name, k8s.pod.name.
       resourceAttributes: {}
-  # Cluster-wide defaults for the stalled-job handling policy. Jobs whose own
-  # spec.stallPolicy (or their agent's worker.stallPolicy) does not specify a
-  # field inherit these. Precedence: job > agent/template > workerDefaults >
-  # built-in defaults (enabled=true, threshold=20m, maxRetries=2, backoff=1m,
-  # backoffMax=10m).
+  # Cluster-wide defaults for the worker (the daemon that runs jobs and hosts
+  # sessions). A field neither the Agent nor its template sets inherits the
+  # value here. Precedence: Agent > template > workerDefaults > built-in
+  # defaults. A field left null is not set.
   workerDefaults:
+    # Maximum age in days before finished jobs are garbage collected.
+    gcMaxAgeDays: null
+    # Inactivity in minutes before a job is flagged stalled (legacy knob;
+    # stallPolicy below supersedes it).
+    stallMinutes: null
+    # Stalled-job handling policy: enabled (default true; false only warns),
+    # threshold (inactivity before a job is considered stalled, default 20m),
+    # maxRetries (stalled attempts before abort, 0 aborts on the first
+    # stall, default 2), backoff (initial delay before acting, doubles per
+    # attempt, default 1m), backoffMax (cap on the doubled backoff, default
+    # 10m).
     stallPolicy:
-      # enabled: true   # default true — set false to only warn on stall
-      # threshold: 20m  # inactivity before a job is considered stalled
-      # maxRetries: 2   # stalled attempts before abort (0 = abort on first stall)
-      # backoff: 1m     # initial delay before acting; doubles per attempt
-      # backoffMax: 10m # cap on the doubled backoff
+      # enabled: true
+      # threshold: 20m
+      # maxRetries: 2
+      # backoff: 1m
+      # backoffMax: 10m
+    # Seconds to wait for the engine to launch before the job fails.
+    launchTimeoutSecs: null
+    # Seconds of grace for job processes to finish on stop before they are
+    # killed.
+    shutdownGraceSecs: null
+    # Default reasoning effort of a job (e.g. "low", "medium", "high").
+    defaultEffort: null
+    # Maximum runtime of a job (e.g. "2h", "30m").
+    maxRuntime: null
+    # Proxy settings of the worker (http, https, noProxy); each entry is an
+    # inline value or a secretKeyRef.
+    proxy: null
+    # Hindsight memory settings (enabled, tag, url, profile, autoRecall,
+    # autoRetain, turnSync). url is the Hindsight API base URL that jobs and
+    # the per-turn session memory save to; the API key comes from
+    # apiKeySecretRef (a Secret) and is never set inline. turnSync enables
+    # the per-turn memory sync of sessions.
+    hindsight: null
+    # Messages between agents, sessions and jobs (enabled, liveStdin,
+    # ackSecs, forceSecs, echo, ...).
+    a2a: null
   # Values of every Agent that neither the Agent nor its template sets
   # (workspaceDir, podSpec, caBundle, imagePullSecrets).
   agentDefaults: {}

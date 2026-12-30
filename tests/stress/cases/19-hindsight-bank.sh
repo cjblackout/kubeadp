@@ -628,3 +628,430 @@ case_hindsight_15b_session_turn_claude_code() {
 case_hindsight_15c_session_turn_antigravity() {
   _run_hindsight_session_turn_case "antigravity" "/usr/local/libexec/agy"
 }
+
+# Session turn saved with the address from the Agent's own worker config
+# (spec.worker.hindsight.url): no Hindsight environment variable is set, so the
+# supervisor must take the address from the resolved daemon config.
+case_hindsight_16_session_turn_address_from_agent_spec() {
+  ensure_memory_mock || return 1
+  ensure_hindsight_api_key_secret || return 1
+  ensure_team "stress-agents"
+  ensure_project "$HINDSIGHT_PROJECT_A"
+  memory_mock_reset || return 1
+  cleanup_init
+  trap cleanup_run RETURN
+
+  local orch="stress-hm-orch-agent-url"
+  local sess="stress-hm-sess-agent-url"
+  local marker="hm-turn-agent-url-6620"
+  cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "$orch" "$STRESS_NS"
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${orch}
+  namespace: ${STRESS_NS}
+spec:
+  hosts: [sessions]
+  projects:
+  - name: ${HINDSIGHT_PROJECT_A}
+  teamRef:
+    name: stress-agents
+  workspaceDir: /workspace
+  engine: opencode
+  config: $(mock_config)
+  worker:
+    hindsight:
+      enabled: true
+      url: ${HINDSIGHT_MOCK_URL}
+      apiKeySecretRef:
+        name: ${HINDSIGHT_API_KEY_SECRET}
+        key: api-key
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+    extraEnv:
+    - name: OPENAI_API_KEY
+      value: "mock-key"
+    - name: OPENAI_BASE_URL
+      value: "http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1"
+EOF
+  wait_agent_ready "$orch" 120 || return 1
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${orch}
+  project: ${HINDSIGHT_PROJECT_A}
+  model: mock/mock-model
+  hindsight:
+    enabled: true
+    turnSync: true
+EOF
+  if ! wait_session_running "$sess" 120; then
+    fail_case "session ${sess} reached Running" "(timed out)" "session did not start"
+    return 1
+  fi
+
+  local end=$((SECONDS + 120))
+  while :; do
+    rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess}/message" "{\"text\":\"${marker}\"}"
+    [[ "$REST_STATUS" == "503" && $SECONDS -lt $end ]] || break
+    sleep 5
+  done
+  assert_http_in "200 202" "session message accepted" || return 1
+
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "$marker" 90; then
+    fail_case "session turn stored with the agent-level address" "(timed out)" "turn text not retained"
+    return 1
+  fi
+}
+
+# The same check with the address on the AgentTemplate (spec.worker.hindsight.url)
+# that the Agent references; the Agent sets no worker config of its own.
+case_hindsight_17_session_turn_address_from_template() {
+  ensure_memory_mock || return 1
+  ensure_hindsight_api_key_secret || return 1
+  ensure_team "stress-agents"
+  ensure_project "$HINDSIGHT_PROJECT_A"
+  memory_mock_reset || return 1
+  cleanup_init
+  trap cleanup_run RETURN
+
+  local tmpl="stress-hm-tpl-url"
+  local orch="stress-hm-orch-tpl-url"
+  local sess="stress-hm-sess-tpl-url"
+  local marker="hm-turn-tpl-url-6621"
+  cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "$orch" "$STRESS_NS"
+  cleanup_k8s agenttemplates.kubeadp.io "$tmpl" "$STRESS_NS"
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentTemplate
+metadata:
+  name: ${tmpl}
+  namespace: ${STRESS_NS}
+spec:
+  workspaceDir: /workspace
+  worker:
+    hindsight:
+      enabled: true
+      url: ${HINDSIGHT_MOCK_URL}
+      apiKeySecretRef:
+        name: ${HINDSIGHT_API_KEY_SECRET}
+        key: api-key
+EOF
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${orch}
+  namespace: ${STRESS_NS}
+spec:
+  hosts: [sessions]
+  projects:
+  - name: ${HINDSIGHT_PROJECT_A}
+  teamRef:
+    name: stress-agents
+  templateRef:
+    name: ${tmpl}
+  workspaceDir: /workspace
+  engine: opencode
+  config: $(mock_config)
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+    extraEnv:
+    - name: OPENAI_API_KEY
+      value: "mock-key"
+    - name: OPENAI_BASE_URL
+      value: "http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1"
+EOF
+  wait_agent_ready "$orch" 120 || return 1
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${orch}
+  project: ${HINDSIGHT_PROJECT_A}
+  model: mock/mock-model
+  hindsight:
+    enabled: true
+    turnSync: true
+EOF
+  if ! wait_session_running "$sess" 120; then
+    fail_case "session ${sess} reached Running" "(timed out)" "session did not start"
+    return 1
+  fi
+
+  local end=$((SECONDS + 120))
+  while :; do
+    rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess}/message" "{\"text\":\"${marker}\"}"
+    [[ "$REST_STATUS" == "503" && $SECONDS -lt $end ]] || break
+    sleep 5
+  done
+  assert_http_in "200 202" "session message accepted" || return 1
+
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "$marker" 90; then
+    fail_case "session turn stored with the template-level address" "(timed out)" "turn text not retained"
+    return 1
+  fi
+}
+
+# Turn sync without any Hindsight address: the built-in address of the agent does
+# not exist here, so the session reports AddressMissing and keeps running. With
+# the address set on the Agent the next turn is saved and the condition clears.
+case_hindsight_18_session_missing_address_condition() {
+  ensure_memory_mock || return 1
+  ensure_hindsight_api_key_secret || return 1
+  ensure_team "stress-agents"
+  ensure_project "$HINDSIGHT_PROJECT_A"
+  memory_mock_reset || return 1
+  cleanup_init
+  trap cleanup_run RETURN
+
+  local orch="stress-hm-orch-noaddr"
+  local sess="stress-hm-sess-noaddr"
+  local marker="hm-turn-noaddr-6622"
+  cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "$orch" "$STRESS_NS"
+
+  # No Hindsight address at any level.
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${orch}
+  namespace: ${STRESS_NS}
+spec:
+  hosts: [sessions]
+  projects:
+  - name: ${HINDSIGHT_PROJECT_A}
+  teamRef:
+    name: stress-agents
+  workspaceDir: /workspace
+  engine: opencode
+  config: $(mock_config)
+  worker:
+    hindsight:
+      enabled: true
+      apiKeySecretRef:
+        name: ${HINDSIGHT_API_KEY_SECRET}
+        key: api-key
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+    extraEnv:
+    - name: OPENAI_API_KEY
+      value: "mock-key"
+    - name: OPENAI_BASE_URL
+      value: "http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1"
+EOF
+  wait_agent_ready "$orch" 120 || return 1
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${orch}
+  project: ${HINDSIGHT_PROJECT_A}
+  model: mock/mock-model
+  hindsight:
+    enabled: true
+    turnSync: true
+EOF
+  if ! wait_session_running "$sess" 120; then
+    fail_case "session ${sess} reached Running" "(timed out)" "session did not start"
+    return 1
+  fi
+
+  _wait_session_memory_condition() {
+    local name="$1" want="$2" timeout="${3:-90}"
+    local elapsed=0 got
+    while (( elapsed < timeout )); do
+      got="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$name" -o json 2>/dev/null \
+        | jq -r '[.status.conditions[]? | select(.type == "Memory") | .status + "/" + .reason] | .[0] // "absent"')"
+      [[ "$got" == "$want" ]] && return 0
+      sleep 2
+      elapsed=$((elapsed + 2))
+    done
+    return 1
+  }
+
+  _send_turn() {
+    local end=$((SECONDS + 180))
+    while :; do
+      rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/$1/message" "{\"text\":\"$2\"}"
+      [[ "$REST_STATUS" == "503" && $SECONDS -lt $end ]] || break
+      sleep 5
+    done
+    assert_http_in "200 202" "session message accepted"
+  }
+
+  if ! _wait_session_memory_condition "$sess" "Unknown/AddressMissing" 60; then
+    fail_case "session without an address reports it before the first save" "(timed out)" "expected Unknown/AddressMissing"
+    return 1
+  fi
+  _send_turn "$sess" "$marker" || return 1
+  if ! _wait_session_memory_condition "$sess" "False/AddressMissing" 180; then
+    fail_case "session reports the Memory condition" "(timed out)" "expected False/AddressMissing while no address is configured"
+    return 1
+  fi
+  kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" -o json \
+    | jq -r '.status.conditions[]? | select(.type == "Memory") | .message' \
+    | grep -q "spec.worker.hindsight.url" || {
+      fail_case "Memory condition message names the field" "(wrong message)" "expected a reference to spec.worker.hindsight.url"
+      return 1
+    }
+
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io "$orch" --type merge \
+    -p '{"spec":{"worker":{"hindsight":{"url":"'"${HINDSIGHT_MOCK_URL}"'"}}}}' >/dev/null
+  # The agent reads the address at its start: wait for the new pod.
+  if ! kctl -n "$STRESS_NS" rollout status "deploy/${orch}-server" --timeout=180s >/dev/null \
+    || ! wait_session_running "$sess" 180; then
+    fail_case "session runs again with the new address" "(timed out)" "the agent did not take over the address"
+    return 1
+  fi
+  _send_turn "$sess" "${marker}-saved" || return 1
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "${marker}-saved" 120; then
+    fail_case "a turn is saved once the address is set" "(timed out)" "turn text not retained"
+    return 1
+  fi
+  if ! _wait_session_memory_condition "$sess" "True/Configured" 90; then
+    fail_case "Memory condition clears after the address is set" "(timed out)" "expected True/Configured"
+    return 1
+  fi
+}
+
+# turnSync off and autoRetain on: the turns are saved when the session ends, with
+# the tag of the session.
+case_hindsight_19_session_saves_only_at_its_end() {
+  ensure_memory_mock || return 1
+  ensure_hindsight_api_key_secret || return 1
+  ensure_team "stress-agents"
+  ensure_project "$HINDSIGHT_PROJECT_A"
+  memory_mock_reset || return 1
+  cleanup_init
+  trap cleanup_run RETURN
+
+  local orch="stress-hm-orch-at-end"
+  local sess="stress-hm-sess-at-end"
+  local marker="hm-turn-at-end-6623"
+  cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "$orch" "$STRESS_NS"
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${orch}
+  namespace: ${STRESS_NS}
+spec:
+  hosts: [sessions]
+  projects:
+  - name: ${HINDSIGHT_PROJECT_A}
+  teamRef:
+    name: stress-agents
+  workspaceDir: /workspace
+  engine: opencode
+  config: $(mock_config)
+  worker:
+    hindsight:
+      enabled: true
+      url: ${HINDSIGHT_MOCK_URL}
+      apiKeySecretRef:
+        name: ${HINDSIGHT_API_KEY_SECRET}
+        key: api-key
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+    extraEnv:
+    - name: OPENAI_API_KEY
+      value: "mock-key"
+    - name: OPENAI_BASE_URL
+      value: "http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1"
+EOF
+  wait_agent_ready "$orch" 120 || return 1
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${orch}
+  project: ${HINDSIGHT_PROJECT_A}
+  model: mock/mock-model
+  hindsight:
+    enabled: true
+    turnSync: false
+    autoRetain: true
+    tag: stress-end
+EOF
+  if ! wait_session_running "$sess" 120; then
+    fail_case "session ${sess} reached Running" "(timed out)" "session did not start"
+    return 1
+  fi
+
+  local end=$((SECONDS + 120))
+  while :; do
+    rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess}/message" "{\"text\":\"${marker}\"}"
+    [[ "$REST_STATUS" == "503" && $SECONDS -lt $end ]] || break
+    sleep 5
+  done
+  assert_http_in "200 202" "session message accepted" || return 1
+
+  if wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "$marker" 30; then
+    fail_case "nothing is saved while the session runs" "(saved)" "turnSync is off"
+    return 1
+  fi
+  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess" --timeout=120s >/dev/null
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "$marker" 90; then
+    fail_case "the end of the session saves its turns" "(timed out)" "turn text not retained"
+    return 1
+  fi
+  if ! memory_mock_documents "$HINDSIGHT_PROJECT_A" | jq -e --arg m "$marker" \
+    '[.[] | select(.content | contains($m)) | .tags | index("stress-end")] | all' >/dev/null; then
+    fail_case "the saved document carries the tag of the session" "(missing)" "expected stress-end"
+    return 1
+  fi
+}

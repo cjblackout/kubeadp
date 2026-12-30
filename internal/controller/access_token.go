@@ -495,10 +495,10 @@ func (r *AgentSessionReconciler) sessionApplyBody(
 	session *kubeadpv1alpha1.AgentSession,
 	agent *kubeadpv1alpha1.Agent,
 	contexts *kubeadp.JobContexts,
-	workspaceDir, hindsightBank string,
-	turnSync bool,
+	workspaceDir string,
+	hindsight SessionHindsightResolved,
 ) (sessionApplyRequest, error) {
-	body := sessionApplyRequest{supervisorSession: renderSupervisorSessionWithHindsight(agent, session, workspaceDir, hindsightBank, turnSync)}
+	body := sessionApplyRequest{supervisorSession: renderSupervisorSessionWithHindsight(agent, session, workspaceDir, hindsight)}
 	if accessEnabled(session.Spec.Access) && accessAllGranted(session.Status.Access) && AgentHasFeature(agent, accessTokenFeature) {
 		spec, err := issueRunAccessToken(ctx, r.Client, session.Namespace, a2a.SessionSAName(session.Name))
 		if err != nil {

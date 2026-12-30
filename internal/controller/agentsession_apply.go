@@ -155,7 +155,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	if session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseRunning && session.Status.HindsightBank != "" {
 		hindsightResolved.Bank = session.Status.HindsightBank
 	}
-	desiredHash := SessionConfigHashWithHindsight(agent, session, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
+	desiredHash := SessionConfigHashWithHindsight(agent, session, workspaceDir, hindsightResolved)
 
 	// A change to spec.repo or spec.instructions requires the orchestrator pod to
 	// roll (the clone init container / the instructions volume), so it can never be
@@ -237,7 +237,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		}
 	}
 
-	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, contexts, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
+	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, contexts, workspaceDir, hindsightResolved)
 	if tokenErr != nil {
 		logReconcileFailureFrom(ctx, tokenErr, "request the access token of the session", session, logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
 		if err := r.writeStatus(ctx, session); err != nil {

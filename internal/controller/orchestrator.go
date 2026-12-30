@@ -242,10 +242,10 @@ type supervisorConfig struct {
 // agent is the orchestrator Agent the session belongs to; it is used to resolve
 // features such as per-run access tokens.
 func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string) supervisorSession {
-	return renderSupervisorSessionWithHindsight(agent, s, workspaceDir, "", false)
+	return renderSupervisorSessionWithHindsight(agent, s, workspaceDir, SessionHindsightResolved{})
 }
 
-func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string, turnSync bool) supervisorSession {
+func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string, hindsight SessionHindsightResolved) supervisorSession {
 	args := s.Spec.ClaudeArgs
 	out := supervisorSession{
 		Name: s.Name, Workdir: SessionWorkDir(workspaceDir, s), SessionID: SessionID(s),
@@ -307,16 +307,8 @@ func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubea
 		env := append([]string(nil), g.Env...)
 		out.Grants = &supervisorGrants{ROPaths: roPaths, RWPaths: rwPaths, Env: env}
 	}
-	if hindsightBank != "" {
-		out.Env = map[string]string{
-			"AGENT_RUN_HINDSIGHT_BANK": hindsightBank,
-		}
-	}
-	if turnSync {
-		if out.Env == nil {
-			out.Env = map[string]string{}
-		}
-		out.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"] = "true"
+	if env := hindsight.env(); len(env) > 0 {
+		out.Env = env
 	}
 	return out
 }
@@ -332,8 +324,8 @@ func sessionConfigHash(ss supervisorSession) string {
 }
 
 // SessionConfigHashWithHindsight is the sha256 hex of the canonical JSON of the rendered supervisor entry with explicit resolved Hindsight settings.
-func SessionConfigHashWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string, turnSync bool) string {
-	return sessionConfigHash(renderSupervisorSessionWithHindsight(agent, s, workspaceDir, hindsightBank, turnSync))
+func SessionConfigHashWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir string, hindsight SessionHindsightResolved) string {
+	return sessionConfigHash(renderSupervisorSessionWithHindsight(agent, s, workspaceDir, hindsight))
 }
 
 // RenderSupervisorSession renders the supervisor configuration entry for a single AgentSession.
