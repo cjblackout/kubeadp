@@ -363,6 +363,9 @@ func (r *AgentSessionReconciler) reportSessionOfSuspendedAgent(ctx context.Conte
 // sign-in of its engine.
 const sessionHealthNotSignedIn = "not-logged-in"
 
+// SessionConditionEngineSignedOut reports whether the session is signed out of its engine.
+const SessionConditionEngineSignedOut = "EngineSignedOut"
+
 func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.AgentSession, wSession *kubeadp.Session) {
 	if wSession == nil {
 		return
@@ -430,6 +433,17 @@ func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.Ag
 		message = "Session is restarting"
 	} else if wSession.Status == "starting" && wSession.LastHealthResult == sessionHealthNotSignedIn {
 		message = "The session starts when the engine is signed in on the Agent"
+	}
+	if wSession.LastHealthResult == sessionHealthNotSignedIn {
+		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+			Type:               SessionConditionEngineSignedOut,
+			Status:             metav1.ConditionTrue,
+			Reason:             "NotSignedIn",
+			Message:            "The session is signed out; sign in on the Auth tab of the Agent.",
+			ObservedGeneration: session.Generation,
+		})
+	} else {
+		meta.RemoveStatusCondition(&session.Status.Conditions, SessionConditionEngineSignedOut)
 	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
 		Type:               SessionConditionSupervised,

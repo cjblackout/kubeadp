@@ -109,7 +109,19 @@ export default function SessionsPage() {
         label: 'State',
         mobileRole: 'state',
         sortValue: (s) => s.phase || 'Pending',
-        render: (s) => <StatusBadge phase={s.phase || 'Pending'} />,
+        render: (s) => (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <StatusBadge phase={s.phase || 'Pending'} />
+            {s.lastHealthResult === 'not-logged-in' && (
+              <span
+                className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-amber-100 text-amber-800"
+                title="Sign in on the Auth tab of the Agent"
+              >
+                Signed out
+              </span>
+            )}
+          </div>
+        ),
       },
       {
         key: 'project',

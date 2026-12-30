@@ -1805,12 +1805,61 @@ of the run may be alive):
 
 The engine sign-in files (`.claude/.credentials.json`,
 `.gemini/oauth_creds.json`, `.gemini/antigravity-cli/antigravity-oauth-token`)
-are handed out with the home and renewed by the engine itself; a renewed copy
-goes back to the agent home, so the next run and the agent use it, and signing
-out on the agent removes the copies. A job's home is kept for its retries and
-removed with its data; a session's home is kept for its restarts and removed
-with the session. A session that sets `HOME` in its environment does not get a
-run home and works in the named directory instead.
+belong exclusively to the agent; a session or job never holds a sign-in of its
+own. Each run home holds an atomic mode-`0600` copy (never a symlink, because
+engines replace the file on renewal). One implementation in `core::run_home`
+serves both Claude Code and Antigravity, serialised by a per-agent lock so an
+older copy can never overwrite a newer one:
+
+- A single daemon-level loop (`SignInWatcher` in `daemon::spawn_shared_timers`)
+  synchronises all session homes, Antigravity session state homes, and job
+  homes every `3 s`, comparing file stamps (`len`, `modified`, `ino`) so
+  unchanged files are never read or parsed. `auth_submit_code` and job exit
+  also trigger immediate propagation.
+- A run can never remove or degrade the agent's sign-in. Only a small regular
+  file opened with `O_NOFOLLOW` holding a complete, unexpired sign-in (Claude
+  Code: non-empty `claudeAiOauth.accessToken`, `claudeAiOauth.refreshToken`,
+  and `claudeAiOauth.expiresAt` in the future and strictly later than the
+  agent's expiry; Antigravity `oauth_creds.json`: non-empty `access_token`,
+  `refresh_token`, and future/newer `expiry_date` when present;
+  `antigravity-oauth-token`: non-empty non-HTML token blob matching the form of
+  the agent's present file — same non-empty string fields when JSON, or plain
+  text with no internal whitespace, matching prefix, and plausible length) is
+  accepted. Empty, signed-out, incomplete, expired, truncated, foreign, or
+  older files are ignored and the run receives the agent's copy back.
+- The agent's own file may be a symlink (for example a mounted Secret or
+  ConfigMap); run home paths are never followed. Only `ErrorKind::NotFound` on
+  the agent file (or explicit sign-out on the agent page) removes run copies;
+  read errors, oversized files, or transient replacements change nothing.
+- During simultaneous renewals, the newest valid copy wins and `hand_out` never
+  overwrites a strictly newer valid copy already written by a run. Any run that
+  lost the race receives the winner on its next sync.
+- Each change to the agent's sign-in logs one structured `info` line naming the
+  source (run or `agent-auth-page`), the new expiry (`expires_at_ms`), and the
+  number of recipient runs — never any token or fragment.
+- Signing out on the agent removes the agent's file and every copy in session
+  homes, Antigravity session state homes, and job homes.
+- An expired access token accompanied by a valid refresh token is normal (an
+  idle engine renews it on its next request) and is never treated as signed
+  out. When `.credentials.json` is absent or disappears, the session checks the
+  engine's own start gate (`auth status`) only at start or on disappearance
+  (never every `3 s`), so API-key, env-token, and cloud-provider sessions stay
+  healthy. A running Claude Code session is marked signed out
+  (`last_health_result = "not-logged-in"`) only when the engine reports not
+  signed in or when a structured authentication error entry
+  (`isApiErrorMessage: true` with `authentication_failed` /
+  `authentication_error` / `invalid_api_key` or status `401`) is appended to
+  the main conversation transcript after process start with no later non-error
+  assistant answer. Terminal output is never matched.
+- When a structured authentication error is active, a valid sign-in that
+  differs from the one the process started with is on the agent, and the
+  session is idle (no running turn), the supervisor logs the restart reason and
+  restarts that session process at most once per new sign-in (without crash
+  accounting) so it resumes its conversation with the new sign-in.
+- A job's home is kept for its retries and removed with its data; a session's
+  home is kept for its restarts and removed with the session. A session that
+  sets `HOME` in its environment does not get a run home and works in the named
+  directory instead.
 
 ### 6.5b The ssh client configuration
 The user namespace of a sandbox maps only the uid of the run, so the

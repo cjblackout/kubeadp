@@ -1603,9 +1603,11 @@ pub fn run_internal_runner(
     // the job row matches the crate's 137/143 taxonomy and status
     // classification; a plain -1 would land in "no exit code" status logic.
     let exit_code = exit_code_from_status(exit_status);
-    if let Err(e) = crate::core::run_home::take_back_sign_in(
+    if let Err(e) = crate::core::run_home::sync_sign_in(
         &config.sandbox_home,
+        &config.state_root,
         &crate::core::run_home::job_home(&config.state_root, &meta.job_id),
+        crate::core::run_home::SIGN_IN,
     ) {
         tracing::warn!(
             component = "runner",

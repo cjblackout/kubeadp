@@ -405,8 +405,16 @@ export default function SessionDrawer({
                     >
                       <path d="M9 5l7 7-7 7" />
                     </svg>
-                    <span className="shrink-0 inline-flex">
+                    <span className="shrink-0 inline-flex items-center gap-1.5">
                       <StatusBadge phase={phaseLabel(s.phase)} />
+                      {s.lastHealthResult === 'not-logged-in' && (
+                        <span
+                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-amber-100 text-amber-800"
+                          title="Sign in on the Auth tab of the Agent"
+                        >
+                          Signed out
+                        </span>
+                      )}
                     </span>
                     <span className="min-w-0 text-sm text-stone-800 font-medium [overflow-wrap:anywhere] sm:truncate">
                       <DisplayName name={s.name} displayName={s.displayName} className="inline" />
@@ -477,7 +485,7 @@ export default function SessionDrawer({
                       listenHash={false}
                     />
                     <EditIconButton to={`/sessions/${s.namespace || namespace}/${s.name}/edit`} label={`Edit session ${s.name}`} />
-                    <DeleteIconButton label={`Delete session ${s.name}`} onClick={() => setDeleteTarget(s)} /> </div> </div> {isOpen && ( <div id={bodyId} className="px-3 sm:px-4 py-4 bg-white space-y-3"> <div className="flex gap-1 overflow-x-auto border-b border-stone-100 -mx-3 sm:-mx-4 px-3 sm:px-4"> {VIEWS.map((v) => ( <button key={v.id} type="button" onClick={() => setView(v.id)} className={`px-3 py-2 text-xs font-medium border-b-2 whitespace-nowrap transition-colors ${ view === v.id ? 'border-primary-600 text-primary-700' : 'border-transparent text-stone-500 hover:text-stone-800' }`} > {v.label} </button> ))} </div> {view === 'terminal' && ( <SessionTerminal namespace={s.namespace} sessionName={s.name}
+                    <DeleteIconButton label={`Delete session ${s.name}`} onClick={() => setDeleteTarget(s)} /> </div> </div> {isOpen && ( <div id={bodyId} className="px-3 sm:px-4 py-4 bg-white space-y-3"> {s.lastHealthResult === 'not-logged-in' && ( <div role="alert" className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"> This session is signed out. Sign in on the Auth tab of the Agent. </div> )} <div className="flex gap-1 overflow-x-auto border-b border-stone-100 -mx-3 sm:-mx-4 px-3 sm:px-4"> {VIEWS.map((v) => ( <button key={v.id} type="button" onClick={() => setView(v.id)} className={`px-3 py-2 text-xs font-medium border-b-2 whitespace-nowrap transition-colors ${ view === v.id ? 'border-primary-600 text-primary-700' : 'border-transparent text-stone-500 hover:text-stone-800' }`} > {v.label} </button> ))} </div> {view === 'terminal' && ( <SessionTerminal namespace={s.namespace} sessionName={s.name}
                         title={s.displayName} exists phase={s.phase} onViewLog={() => setView('log')} />
                     )}
 

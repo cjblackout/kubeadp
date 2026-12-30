@@ -1001,9 +1001,64 @@ impl SessionMemorySink {
     }
 }
 
-/// Hands a sign-in the engine renewed in the session over to the agent.
-fn take_back_sign_in(session: &SessionConfig, agent_home: &Path, home: &Path) {
-    if let Err(e) = crate::core::run_home::take_back_sign_in(agent_home, home) {
+/// How often a running Claude Code session inspects its transcript for
+/// structured authentication errors and checks whether a newer agent sign-in
+/// has arrived. The file exchange itself runs once per agent in
+/// `daemon::spawn_shared_timers`.
+fn sign_in_check_interval() -> Duration {
+    if cfg!(test) {
+        Duration::from_millis(50)
+    } else {
+        Duration::from_secs(3)
+    }
+}
+
+/// Last sign-in generation that triggered an idle restart per session, so a
+/// session is restarted at most once per new sign-in.
+type SignInGen = (Option<u64>, u64, usize);
+static SIGN_IN_RESTARTED_GEN: std::sync::LazyLock<
+    Mutex<std::collections::HashMap<String, SignInGen>>,
+> = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// Pure decision helper: should a running Claude Code session restart now?
+///
+/// Returns `true` only when all conditions hold:
+/// - `is_claude` is `true`,
+/// - a structured authentication error was recorded in the transcript with no
+///   later successful answer (`has_auth_error`),
+/// - the agent now holds a valid sign-in (`agent_gen = Some(cur)`),
+/// - `cur` differs from the sign-in the process started with (`started_gen`),
+/// - we have not already restarted this session for `cur` (`already_restarted`),
+/// - the session has no running turn (`idle`).
+pub(crate) fn should_restart_for_sign_in(
+    is_claude: bool,
+    has_auth_error: bool,
+    started_gen: Option<SignInGen>,
+    agent_gen: Option<SignInGen>,
+    already_restarted: Option<SignInGen>,
+    idle: bool,
+) -> bool {
+    if !is_claude || !has_auth_error || !idle {
+        return false;
+    }
+    let Some(cur) = agent_gen else {
+        return false;
+    };
+    if started_gen == Some(cur) || already_restarted == Some(cur) {
+        return false;
+    }
+    true
+}
+
+/// Synchronises a session's sign-in copy with the agent home and propagates
+/// any accepted renewal to all other running sessions and jobs of the agent.
+fn take_back_sign_in(session: &SessionConfig, agent_home: &Path, state_root: &Path, home: &Path) {
+    if let Err(e) = crate::core::run_home::sync_sign_in(
+        agent_home,
+        state_root,
+        home,
+        crate::core::run_home::SIGN_IN,
+    ) {
         log_error(
             &session.name,
             "ignored",
@@ -1334,9 +1389,18 @@ fn run_session_iteration(
     }
 
     let fingerprint_before = get_transcript_fingerprint(&session_file);
+    // Position the transcript auth tracker before spawning the child so an
+    // authentication error written right after launch is never skipped.
+    let mut sign_in_tracker =
+        crate::engine::claude_code::transcript::TranscriptAuthTracker::at_end(&session_file);
     let mut session_for_cmd = session.clone();
     let is_antigravity = eng.id() == "antigravity";
     let session_home = session_base_home(session);
+    let sign_in_started_gen =
+        crate::core::run_home::sign_in_generation(&session_home, ".claude/.credentials.json");
+    let mut sign_in_prev_has_file =
+        crate::core::run_home::has_agent_sign_in(&session_home, ".claude/.credentials.json");
+    let mut sign_in_auth_without_file = ready;
     let antigravity_state =
         crate::core::antigravity_home::session_state_home(state_root, &session.name);
     if is_antigravity {
@@ -2251,6 +2315,15 @@ fn run_session_iteration(
     let mut line_buf: Vec<u8> = Vec::new();
     let mut last_pty_output = Instant::now();
     let mut sign_in_checked = Instant::now();
+    let is_claude_session = eng.id() == "claude-code";
+    let mut sign_in_restart = false;
+    let sign_in_process_start = std::time::SystemTime::now() - Duration::from_millis(20);
+    let mut active_session_file = session_file.clone();
+    let mut previous_transcripts: std::collections::HashSet<PathBuf> =
+        std::collections::HashSet::new();
+    let mut transcript_ambiguous = false;
+    let mut auth_probe_rx: Option<std::sync::mpsc::Receiver<Option<bool>>> = None;
+    let auth_probe_stop = Arc::new(AtomicBool::new(false));
     // Startup screen safety net: if no ready prompt arrives within the limit,
     // transition once to StartBlocked with the last readable redacted lines.
     let mut startup_screen = crate::engine::setup::new_startup_parser();
@@ -2664,12 +2737,184 @@ fn run_session_iteration(
                     }
                 }
 
-                // A session lives for weeks: a sign-in it renewed reaches the
-                // agent and the next runs while it is running.
-                if let Some(own) = &own_home {
-                    if sign_in_checked.elapsed() >= Duration::from_secs(60) {
-                        sign_in_checked = Instant::now();
-                        take_back_sign_in(session, &agent_home, &own.home);
+                // Inspect structured transcript entries for Claude Code
+                // authentication errors. Terminal output is never matched, and
+                // an expired access token with a refresh token is normal.
+                // Drain any completed single-shot background auth probe without blocking.
+                if let Some(rx) = auth_probe_rx.as_ref() {
+                    match rx.try_recv() {
+                        Ok(Some(ok)) => {
+                            sign_in_auth_without_file = ok;
+                            auth_probe_rx = None;
+                        }
+                        Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            // Timeout, error, or shutdown = unknown: keep last state.
+                            auth_probe_rx = None;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    }
+                }
+
+                // File exchange across all sessions and jobs runs once per
+                // agent in `daemon::spawn_shared_timers`.
+                if is_claude_session && sign_in_checked.elapsed() >= sign_in_check_interval() {
+                    sign_in_checked = Instant::now();
+                    let agent_has_sign_in = crate::core::run_home::has_agent_sign_in(
+                        &agent_home,
+                        ".claude/.credentials.json",
+                    );
+                    // Only launch a single-shot auth probe on a background thread
+                    // when `.credentials.json` disappears (never every 3 s and
+                    // never blocking the supervision loop). A session using an
+                    // API key, env token, or cloud provider works without it.
+                    if !agent_has_sign_in && sign_in_prev_has_file && auth_probe_rx.is_none() {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        let bin = session.claude_code_binary.clone();
+                        let env_map = session.env.clone();
+                        let stop = Arc::clone(&auth_probe_stop);
+                        let timeout = if cfg!(test) {
+                            Duration::from_millis(400)
+                        } else {
+                            Duration::from_secs(5)
+                        };
+                        std::thread::spawn(move || {
+                            let (ok, reason) = crate::orchestrate::readiness::claude_readiness(
+                                &bin, &env_map, timeout, &stop,
+                            );
+                            let result = if ok {
+                                Some(true)
+                            } else if reason == "not-logged-in" {
+                                Some(false)
+                            } else {
+                                // Timeout, error, or shutdown = unknown.
+                                None
+                            };
+                            let _ = tx.send(result);
+                        });
+                        auth_probe_rx = Some(rx);
+                    } else if agent_has_sign_in {
+                        sign_in_auth_without_file = true;
+                    }
+                    sign_in_prev_has_file = agent_has_sign_in;
+                    let agent_gen = if agent_has_sign_in {
+                        crate::core::run_home::sign_in_generation(
+                            &agent_home,
+                            ".claude/.credentials.json",
+                        )
+                    } else {
+                        None
+                    };
+                    // Follow the active main transcript after /clear or fork.
+                    match crate::engine::claude_code::transcript::discover_active_transcript(
+                        &active_session_file,
+                        sign_in_process_start,
+                        &previous_transcripts,
+                    ) {
+                        crate::engine::claude_code::transcript::ActiveTranscript::Unchanged => {}
+                        crate::engine::claude_code::transcript::ActiveTranscript::Switched {
+                            path,
+                            session_id: new_sid,
+                        } => {
+                            previous_transcripts.insert(active_session_file.clone());
+                            active_session_file = path.clone();
+                            transcript_ambiguous = false;
+                            let _ = sign_in_tracker.switch_to(&active_session_file);
+                            let mut cfg = config_slot.lock().unwrap_or_else(|e| e.into_inner());
+                            cfg.session_id = new_sid;
+                            if cfg.transcript_path.is_some() {
+                                cfg.transcript_path = Some(path);
+                            }
+                            *force_resume = true;
+                        }
+                        crate::engine::claude_code::transcript::ActiveTranscript::Ambiguous => {
+                            transcript_ambiguous = true;
+                        }
+                    }
+                    let _ = sign_in_tracker.poll(&active_session_file);
+
+                    let is_signed_out_now = sign_in_tracker.auth_error
+                        || (!agent_has_sign_in && !sign_in_auth_without_file);
+                    let health_changed = {
+                        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+                            if is_signed_out_now {
+                                if sess_st.last_health_result.as_deref() != Some("not-logged-in") {
+                                    sess_st.last_health_result = Some("not-logged-in".to_string());
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else if sess_st.last_health_result.as_deref() == Some("not-logged-in")
+                            {
+                                sess_st.last_health_result = Some("ok".to_string());
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    };
+                    if health_changed {
+                        save_shared_state(state_root, shared_state);
+                    }
+
+                    let already_restarted = SIGN_IN_RESTARTED_GEN
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(&session.name)
+                        .copied();
+                    if !transcript_ambiguous
+                        && should_restart_for_sign_in(
+                            true,
+                            sign_in_tracker.auth_error,
+                            sign_in_started_gen,
+                            agent_gen,
+                            already_restarted,
+                            is_quiet(rc_observer.as_deref()),
+                        )
+                    {
+                        if let Some(cur) = agent_gen {
+                            SIGN_IN_RESTARTED_GEN
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(session.name.clone(), cur);
+                        }
+                        tracing::info!(
+                            component = "sign-in",
+                            session = %session.name,
+                            reason = "structured authentication error followed by a newer agent sign-in",
+                            "restarting signed-out idle session to apply new sign-in"
+                        );
+                        log_event(
+                            &session.name,
+                            "Restarting signed-out session now that it is idle and a new sign-in is available on the Agent; conversation will resume.",
+                        );
+                        let reaped = kill_process_group_with_grace(
+                            child_pid,
+                            child_start_time,
+                            Duration::from_secs_f64(session.kill_grace_secs),
+                            Duration::from_secs_f64(session.kill_wait_secs),
+                        );
+                        match reaped {
+                            KillResult::Reaped(Some(status)) => {
+                                captured_status =
+                                    Some(std::os::unix::process::ExitStatusExt::from_raw(status));
+                            }
+                            KillResult::Reaped(None) => {
+                                if let Some(s) = tracked_child.recover_echild(
+                                    &std::io::Error::from_raw_os_error(libc::ECHILD),
+                                ) {
+                                    captured_status = Some(s);
+                                }
+                            }
+                            KillResult::Unkillable => {
+                                child_is_unkillable = true;
+                            }
+                        }
+                        exit_reason = Some("sign-in renewed".to_string());
+                        sign_in_restart = true;
+                        break;
                     }
                 }
 
@@ -2746,6 +2991,9 @@ fn run_session_iteration(
 
     // The spawn's iteration ended (stop, restart, crash, or shutdown): end the
     // background warm-up that was tied to this spawn so it never outlives it.
+    // Signal any in-flight background auth probe to exit promptly.
+    auth_probe_stop.store(true, Ordering::SeqCst);
+    // Stop any per-spawn background warm-up thread.
     spawn_stop.store(true, Ordering::SeqCst);
 
     // Flush any remaining partial line in prefix mode
@@ -3116,7 +3364,22 @@ fn run_session_iteration(
     }
 
     if let Some(own) = &own_home {
-        take_back_sign_in(session, &agent_home, &own.home);
+        take_back_sign_in(session, &agent_home, state_root, &own.home);
+    }
+
+    // A planned restart after a new sign-in on the Agent is not a crash: do
+    // not bump crash counters or trip backoff/max_crashes, and relaunch right
+    // away so the conversation resumes with the new sign-in.
+    if sign_in_restart {
+        {
+            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+                sess_st.last_health_result = None;
+                sess_st.last_exit_reason = Some("sign-in renewed".to_string());
+            }
+        }
+        save_shared_state(state_root, shared_state);
+        return !shutdown.load(Ordering::SeqCst);
     }
 
     // 9. Backoff & crash window accounting
@@ -4829,5 +5092,675 @@ exit 0\n"
         assert!(!crate::orchestrate::entry::differs_only_in_remote_control(
             &base, &e
         ));
+    }
+
+    #[test]
+    fn test_should_restart_for_sign_in_only_when_signed_out_idle_and_new_gen() {
+        let g1 = Some((Some(1_000_u64), 10_u64, 100_usize));
+        let g2 = Some((Some(2_000_u64), 20_u64, 100_usize));
+
+        // Structured auth error, idle, newer sign-in available, not yet restarted -> restart.
+        assert!(should_restart_for_sign_in(true, true, g1, g2, None, true));
+        // Structured auth error when agent had no sign-in -> restart once one arrives.
+        assert!(should_restart_for_sign_in(true, true, None, g2, None, true));
+        // No structured auth error -> never restart.
+        assert!(!should_restart_for_sign_in(true, false, g1, g2, None, true));
+        // Busy session waits until idle.
+        assert!(!should_restart_for_sign_in(true, true, g1, g2, None, false));
+        // Same sign-in active at the error -> do not restart.
+        assert!(!should_restart_for_sign_in(true, true, g1, g1, None, true));
+        // Already restarted for this generation -> no restart loop.
+        assert!(!should_restart_for_sign_in(true, true, g1, g2, g2, true));
+        // Agent still has no valid sign-in -> do not restart.
+        assert!(!should_restart_for_sign_in(
+            true, true, g1, None, None, true
+        ));
+        // Non-Claude engine does not restart.
+        assert!(!should_restart_for_sign_in(false, true, g1, g2, None, true));
+    }
+
+    fn write_claude_creds(home: &Path, access: &str, refresh: &str, expires_at_ms: u64) {
+        let path = home.join(".claude/.credentials.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let body = serde_json::json!({
+            "claudeAiOauth": {
+                "accessToken": access,
+                "refreshToken": refresh,
+                "expiresAt": expires_at_ms,
+            }
+        })
+        .to_string();
+        std::fs::write(path, body).unwrap();
+    }
+
+    struct FakeClaudeLoop {
+        tmp: tempfile::TempDir,
+        home: PathBuf,
+        transcript: PathBuf,
+        session: SessionConfig,
+        sup: SupervisorConfig,
+        shared: Arc<Mutex<SupervisorState>>,
+        shutdown: Arc<AtomicBool>,
+        handle: std::thread::JoinHandle<bool>,
+    }
+
+    fn start_fake_claude_session_loop(
+        name: &str,
+        initial_creds_exp_ms: u64,
+        print_error_prose: bool,
+    ) -> FakeClaudeLoop {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let home = root.join("home");
+        let workdir = root.join("work");
+        let state_root = root.join("state");
+        let cfg_path = root.join("config.json");
+        let settings_path = root.join("settings.json");
+        let transcript = root.join("transcript.jsonl");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&workdir).unwrap();
+        std::fs::create_dir_all(&state_root).unwrap();
+        std::fs::write(&cfg_path, "{}").unwrap();
+        std::fs::write(&settings_path, "{}").unwrap();
+        // Seed with a valid JSONL entry so classify_transcript marks it Usable
+        // (an empty file is quarantined before spawning).
+        std::fs::write(&transcript, "{\"type\":\"system\"}\n").unwrap();
+        write_claude_creds(&home, "at-init", "rt-init", initial_creds_exp_ms);
+
+        let script = root.join("fake-claude.sh");
+        let prose = if print_error_prose {
+            "echo 'API Error: 401 authentication_failed OAuth token has expired'"
+        } else {
+            "echo 'ready'"
+        };
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"auth\" ] && [ \"$2\" = \"status\" ]; then\n  echo '{{\"loggedIn\":true}}'\n  exit 0\nfi\n{prose}\nwhile true; do sleep 1; done\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut session = test_session_config(name);
+        session.sandbox = false;
+        session.remote_control = Some(false);
+        session.readiness_poll_secs = 0.05;
+        session.claude_code_binary = script;
+        session.workdir = workdir;
+        session.transcript_path = Some(transcript.clone());
+        session.session_id = "sid-keep-resume".to_string();
+        session
+            .env
+            .insert("HOME".to_string(), home.to_string_lossy().into_owned());
+        session.claude_args.clear();
+        session.hang_timeout_secs = 0.0;
+        session.kill_grace_secs = 1.0;
+        session.kill_wait_secs = 1.0;
+
+        let sup = SupervisorConfig::default();
+
+        let shared = Arc::new(Mutex::new(SupervisorState::new(std::process::id())));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        let pty_input = Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1)));
+        let config_slot = Arc::new(Mutex::new(session.clone()));
+        let rc_switch = Arc::new(AtomicBool::new(false));
+        let handle = run_iteration_in_thread(
+            session.clone(),
+            sup.clone(),
+            state_root,
+            Arc::clone(&shared),
+            Arc::clone(&shutdown),
+            paused,
+            cfg_path,
+            settings_path,
+            pty_input,
+            config_slot,
+            rc_switch,
+        );
+        // Wait for the fake child to start.
+        let mut started = false;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get(name)
+                .and_then(|s| s.pid)
+                .is_some()
+            {
+                started = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            started,
+            "fake claude session '{name}' did not start in time"
+        );
+        FakeClaudeLoop {
+            tmp,
+            home,
+            transcript,
+            session,
+            sup,
+            shared,
+            shutdown,
+            handle,
+        }
+    }
+
+    #[test]
+    fn session_loop_expired_token_and_prose_do_not_restart_and_structured_error_restarts_once() {
+        use std::io::Write as _;
+        let _env_guard = crate::test_env_lock();
+        let saved_quiet = std::env::var_os("KUBEADP_RC_QUIET_SECS");
+        let saved_engine = std::env::var_os("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        std::env::set_var("KUBEADP_RC_QUIET_SECS", "0.5");
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+        let now = crate::core::run_home::now_epoch_ms();
+        let err_line = r#"{"type":"assistant","isApiErrorMessage":true,"error":"authentication_failed","message":{"role":"assistant","content":[{"type":"text","text":"Failed to authenticate"}]}}"#;
+        let prose_user = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"API Error: 401 authentication_failed OAuth token has expired"}]}}"#;
+        let prose_assistant = r#"{"type":"assistant","isApiErrorMessage":false,"message":{"role":"assistant","content":[{"type":"text","text":"We discussed OAuth token has expired and Failed to authenticate"}]}}"#;
+
+        // 1. Expired access token with valid refresh token + error prose in
+        // terminal & transcript: must NOT mark signed out or restart on renewal.
+        let l1 = start_fake_claude_session_loop("si-expired-ok", now.saturating_sub(60_000), true);
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&l1.transcript)
+                .unwrap();
+            writeln!(f, "{prose_user}").unwrap();
+            writeln!(f, "{prose_assistant}").unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(180));
+        // Another session renews the sign-in; wait past the 0.5s quiet window.
+        write_claude_creds(&l1.home, "at-renewed", "rt-renewed", now + 3_600_000);
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(
+            !l1.handle.is_finished(),
+            "idle session with expired token or error prose must not restart"
+        );
+        assert_ne!(
+            l1.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-expired-ok")
+                .and_then(|s| s.last_health_result.as_deref()),
+            Some("not-logged-in")
+        );
+        l1.shutdown.store(true, Ordering::SeqCst);
+        let _ = l1.handle.join().unwrap();
+        drop(l1.tmp);
+
+        // 2. Real structured auth error + new sign-in -> restarts once with
+        // same session_id; a second error on the SAME sign-in does NOT restart again.
+        let l2 = start_fake_claude_session_loop("si-real-err", now + 300_000, false);
+        assert_eq!(l2.session.session_id, "sid-keep-resume");
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&l2.transcript)
+                .unwrap();
+            writeln!(f, "{err_line}").unwrap();
+        }
+        // Wait until health flips to not-logged-in.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if l2
+                .shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-real-err")
+                .and_then(|s| s.last_health_result.as_deref())
+                == Some("not-logged-in")
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(
+            l2.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-real-err")
+                .and_then(|s| s.last_health_result.as_deref()),
+            Some("not-logged-in")
+        );
+        // Same sign-in still present -> must NOT restart.
+        std::thread::sleep(Duration::from_millis(180));
+        assert!(
+            !l2.handle.is_finished(),
+            "must not restart before a newer sign-in arrives"
+        );
+        // Newer sign-in arrives -> idle session restarts once!
+        write_claude_creds(&l2.home, "at-new", "rt-new", now + 7_200_000);
+        let should_continue = l2.handle.join().unwrap();
+        assert!(
+            should_continue,
+            "sign-in restart must ask supervisor to relaunch"
+        );
+        assert_eq!(
+            l2.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-real-err")
+                .and_then(|s| s.last_exit_reason.as_deref()),
+            Some("sign-in renewed")
+        );
+        assert_eq!(l2.session.session_id, "sid-keep-resume");
+
+        // Second iteration with the SAME sign-in + another error -> must NOT restart again.
+        let cfg_path2 = l2.tmp.path().join("config.json");
+        let settings_path2 = l2.tmp.path().join("settings.json");
+        let state_root2 = l2.tmp.path().join("state");
+        let h2b = run_iteration_in_thread(
+            l2.session.clone(),
+            l2.sup,
+            state_root2,
+            Arc::clone(&l2.shared),
+            Arc::clone(&l2.shutdown),
+            Arc::new(AtomicBool::new(false)),
+            cfg_path2,
+            settings_path2,
+            Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1))),
+            Arc::new(Mutex::new(l2.session.clone())),
+            Arc::new(AtomicBool::new(false)),
+        );
+        std::thread::sleep(Duration::from_millis(150));
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&l2.transcript)
+                .unwrap();
+            writeln!(f, "{err_line}").unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(
+            !h2b.is_finished(),
+            "second error with the same sign-in must not restart again"
+        );
+        l2.shutdown.store(true, Ordering::SeqCst);
+        let _ = h2b.join().unwrap();
+        drop(l2.tmp);
+        if let Some(v) = saved_quiet {
+            std::env::set_var("KUBEADP_RC_QUIET_SECS", v);
+        } else {
+            std::env::remove_var("KUBEADP_RC_QUIET_SECS");
+        }
+        if let Some(v) = saved_engine {
+            std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
+        } else {
+            std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        }
+    }
+
+    #[test]
+    fn session_loop_new_sign_in_before_error_still_restarts_once_and_api_key_without_file_is_healthy(
+    ) {
+        use std::io::Write as _;
+        let _env_guard = crate::test_env_lock();
+        let saved_quiet = std::env::var_os("KUBEADP_RC_QUIET_SECS");
+        let saved_engine = std::env::var_os("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        std::env::set_var("KUBEADP_RC_QUIET_SECS", "0.5");
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+        let now = crate::core::run_home::now_epoch_ms();
+        let err_line = r#"{"type":"assistant","isApiErrorMessage":true,"error":"authentication_failed","message":{"role":"assistant","content":[{"type":"text","text":"Failed to authenticate"}]}}"#;
+
+        // 1. Race case: new sign-in arrives on the agent BEFORE the loser's
+        // structured error is appended/polled. Comparing against the process
+        // start generation (`sign_in_started_gen`) must still trigger exactly
+        // one idle restart.
+        let l1 = start_fake_claude_session_loop("si-race-order", now + 300_000, false);
+        write_claude_creds(&l1.home, "at-winner", "rt-winner", now + 7_200_000);
+        std::thread::sleep(Duration::from_millis(120));
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&l1.transcript)
+                .unwrap();
+            writeln!(f, "{err_line}").unwrap();
+        }
+        let should_continue = l1.handle.join().unwrap();
+        assert!(
+            should_continue,
+            "session must restart when a newer sign-in arrived before the error was polled"
+        );
+        assert_eq!(
+            l1.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-race-order")
+                .and_then(|s| s.last_exit_reason.as_deref()),
+            Some("sign-in renewed")
+        );
+        drop(l1.tmp);
+
+        // 2. Session authenticated without `.credentials.json` (API key / env
+        // token / cloud provider): `auth status` reports loggedIn=true, so no
+        // file missing check must mark it signed out or restart it.
+        let l2 = start_fake_claude_session_loop("si-api-key", now + 300_000, false);
+        std::fs::remove_file(l2.home.join(".claude/.credentials.json")).unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(
+            !l2.handle.is_finished(),
+            "API-key session without .credentials.json must not restart"
+        );
+        assert_ne!(
+            l2.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-api-key")
+                .and_then(|s| s.last_health_result.as_deref()),
+            Some("not-logged-in")
+        );
+        l2.shutdown.store(true, Ordering::SeqCst);
+        let _ = l2.handle.join().unwrap();
+        drop(l2.tmp);
+
+        if let Some(v) = saved_quiet {
+            std::env::set_var("KUBEADP_RC_QUIET_SECS", v);
+        } else {
+            std::env::remove_var("KUBEADP_RC_QUIET_SECS");
+        }
+        if let Some(v) = saved_engine {
+            std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
+        } else {
+            std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        }
+    }
+
+    fn join_with_timeout(
+        handle: std::thread::JoinHandle<bool>,
+        timeout: Duration,
+        label: &str,
+        name: &str,
+        shared: &Arc<Mutex<SupervisorState>>,
+        shutdown: &Arc<AtomicBool>,
+    ) -> bool {
+        let dl = Instant::now() + timeout;
+        while !handle.is_finished() && Instant::now() < dl {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if !handle.is_finished() {
+            let st = shared.lock().unwrap().sessions.get(name).cloned();
+            shutdown.store(true, Ordering::SeqCst);
+            let _ = handle.join();
+            panic!("{label}: session '{name}' did not exit within {timeout:?}; state={st:?}");
+        }
+        handle.join().unwrap()
+    }
+
+    struct ProbeLoop {
+        tmp: tempfile::TempDir,
+        home: PathBuf,
+        flag: PathBuf,
+        shared: Arc<Mutex<SupervisorState>>,
+        stop: Arc<AtomicBool>,
+        handle: std::thread::JoinHandle<bool>,
+    }
+
+    fn start_probe_loop(name: &str, flag_name: &str, auth_branch: &str, now: u64) -> ProbeLoop {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let flag = root.join(flag_name);
+        let script = root.join("fake-claude.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"auth\" ] && [ \"$2\" = \"status\" ]; then\n  if [ -f \"{}\" ]; then {auth_branch}; fi\n  echo '{{\"loggedIn\":true}}'; exit 0\nfi\necho 'ready'\nwhile true; do sleep 1; done\n",
+                flag.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (home, work, state, tr) = (
+            root.join("home"),
+            root.join("work"),
+            root.join("state"),
+            root.join("t.jsonl"),
+        );
+        for d in [&home, &work, &state] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(root.join("cfg.json"), "{}").unwrap();
+        std::fs::write(root.join("settings.json"), "{}").unwrap();
+        std::fs::write(&tr, "{\"type\":\"system\"}\n").unwrap();
+        write_claude_creds(&home, "at-1", "rt-1", now + 300_000);
+        let mut s = test_session_config(name);
+        s.sandbox = false;
+        s.remote_control = Some(false);
+        s.readiness_poll_secs = 0.05;
+        s.claude_code_binary = script;
+        s.workdir = work;
+        s.transcript_path = Some(tr);
+        s.env
+            .insert("HOME".to_string(), home.to_string_lossy().into_owned());
+        s.claude_args.clear();
+        let shared = Arc::new(Mutex::new(SupervisorState::new(std::process::id())));
+        let stop = Arc::new(AtomicBool::new(false));
+        let h = run_iteration_in_thread(
+            s.clone(),
+            SupervisorConfig::default(),
+            state,
+            Arc::clone(&shared),
+            Arc::clone(&stop),
+            Arc::new(AtomicBool::new(false)),
+            root.join("cfg.json"),
+            root.join("settings.json"),
+            Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1))),
+            Arc::new(Mutex::new(s)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let dl = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < dl
+            && shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get(name)
+                .and_then(|st| st.pid)
+                .is_none()
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ProbeLoop {
+            tmp,
+            home,
+            flag,
+            shared,
+            stop,
+            handle: h,
+        }
+    }
+
+    #[test]
+    fn session_loop_nonblocking_auth_probe_signed_out_and_hanging() {
+        let _env_guard = crate::test_env_lock();
+        let saved_quiet = std::env::var_os("KUBEADP_RC_QUIET_SECS");
+        let saved_engine = std::env::var_os("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        std::env::set_var("KUBEADP_RC_QUIET_SECS", "0.5");
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+        let now = crate::core::run_home::now_epoch_ms();
+
+        // Case 1: auth status reports not logged in once .credentials.json is deleted.
+        let p1 = start_probe_loop(
+            "si-probe-out",
+            "signed-out",
+            "echo '{\"loggedIn\":false}'; exit 1",
+            now,
+        );
+        std::fs::write(&p1.flag, "1").unwrap();
+        std::fs::remove_file(p1.home.join(".claude/.credentials.json")).unwrap();
+        let dl = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < dl
+            && p1
+                .shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-probe-out")
+                .and_then(|s| s.last_health_result.as_deref())
+                != Some("not-logged-in")
+        {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(
+            p1.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-probe-out")
+                .and_then(|s| s.last_health_result.as_deref()),
+            Some("not-logged-in")
+        );
+        let t1 = Instant::now();
+        p1.stop.store(true, Ordering::SeqCst);
+        join_with_timeout(
+            p1.handle,
+            Duration::from_secs(5),
+            "probe-out-stop",
+            "si-probe-out",
+            &p1.shared,
+            &p1.stop,
+        );
+        assert!(t1.elapsed() < Duration::from_secs(3));
+        drop(p1.tmp);
+
+        // Case 2: auth status hangs -> loop stays responsive, state unchanged.
+        let p2 = start_probe_loop("si-probe-hang", "hang", "sleep 30; exit 1", now);
+        std::fs::write(&p2.flag, "1").unwrap();
+        std::fs::remove_file(p2.home.join(".claude/.credentials.json")).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let t2 = Instant::now();
+        p2.stop.store(true, Ordering::SeqCst);
+        join_with_timeout(
+            p2.handle,
+            Duration::from_secs(5),
+            "probe-hang-stop",
+            "si-probe-hang",
+            &p2.shared,
+            &p2.stop,
+        );
+        assert!(
+            t2.elapsed() < Duration::from_secs(3),
+            "hanging auth probe must never block supervision loop or stop"
+        );
+        assert_ne!(
+            p2.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-probe-hang")
+                .and_then(|s| s.last_health_result.as_deref()),
+            Some("not-logged-in")
+        );
+        drop(p2.tmp);
+
+        if let Some(v) = saved_quiet {
+            std::env::set_var("KUBEADP_RC_QUIET_SECS", v);
+        } else {
+            std::env::remove_var("KUBEADP_RC_QUIET_SECS");
+        }
+        if let Some(v) = saved_engine {
+            std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
+        } else {
+            std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        }
+    }
+
+    #[test]
+    fn session_loop_after_clear_switches_resume_id_and_ambiguous_does_not_restart() {
+        let _env_guard = crate::test_env_lock();
+        let saved_quiet = std::env::var_os("KUBEADP_RC_QUIET_SECS");
+        let saved_engine = std::env::var_os("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        std::env::set_var("KUBEADP_RC_QUIET_SECS", "0.5");
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+        let now = crate::core::run_home::now_epoch_ms();
+
+        // Case 1: new transcript after /clear with structured auth error + new sign-in.
+        let l1 = start_fake_claude_session_loop("si-clear-switch", now + 300_000, false);
+        std::thread::sleep(Duration::from_millis(80));
+        let cleared = l1.transcript.parent().unwrap().join("cleared-sid.jsonl");
+        std::fs::write(
+            &cleared,
+            "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"error\":\"authentication_failed\",\"sessionId\":\"cleared-sid\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Failed to authenticate\"}]}}\n",
+        )
+        .unwrap();
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(&cleared)
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(1));
+        write_claude_creds(
+            &l1.home,
+            "at-after-clear",
+            "rt-after-clear",
+            now + 7_200_000,
+        );
+        let should_continue = join_with_timeout(
+            l1.handle,
+            Duration::from_secs(5),
+            "after-clear-restart",
+            "si-clear-switch",
+            &l1.shared,
+            &l1.shutdown,
+        );
+        assert!(should_continue);
+        assert_eq!(
+            l1.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-clear-switch")
+                .and_then(|s| s.last_exit_reason.as_deref()),
+            Some("sign-in renewed")
+        );
+        drop(l1.tmp);
+
+        // Case 2: two candidate transcripts created at the same time -> no restart.
+        let l2 = start_fake_claude_session_loop("si-clear-ambig", now + 300_000, false);
+        let pdir = l2.transcript.parent().unwrap();
+        std::fs::write(
+            pdir.join("cand-a.jsonl"),
+            "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"error\":\"authentication_failed\",\"sessionId\":\"cand-a\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Failed to authenticate\"}]}}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pdir.join("cand-b.jsonl"),
+            "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"error\":\"authentication_failed\",\"sessionId\":\"cand-b\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Failed to authenticate\"}]}}\n",
+        )
+        .unwrap();
+        write_claude_creds(&l2.home, "at-ambig", "rt-ambig", now + 7_200_000);
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(
+            !l2.handle.is_finished(),
+            "ambiguous transcripts must not auto-restart"
+        );
+        l2.shutdown.store(true, Ordering::SeqCst);
+        let _ = l2.handle.join().unwrap();
+        drop(l2.tmp);
+
+        if let Some(v) = saved_quiet {
+            std::env::set_var("KUBEADP_RC_QUIET_SECS", v);
+        } else {
+            std::env::remove_var("KUBEADP_RC_QUIET_SECS");
+        }
+        if let Some(v) = saved_engine {
+            std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
+        } else {
+            std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        }
     }
 }

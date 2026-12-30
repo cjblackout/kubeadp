@@ -184,6 +184,41 @@ pub fn spawn_shared_timers(config: &Config) {
         );
     }
 
+    // Unified per-agent sign-in synchroniser: runs once per agent for all
+    // sessions and jobs together, checking file stamps every 3 s and skipping
+    // unchanged files so idle agents do no parsing work.
+    {
+        let sync_config: Arc<crate::core::config::Config> = Arc::new(config.clone());
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(3));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let watcher = Arc::new(std::sync::Mutex::new(
+                crate::core::run_home::SignInWatcher::new(),
+            ));
+            loop {
+                ticker.tick().await;
+                let cfg = Arc::clone(&sync_config);
+                let w = Arc::clone(&watcher);
+                let _ = tokio::task::spawn_blocking(move || {
+                    let mut guard = w.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Err(e) = guard.sync_if_changed(
+                        &cfg.sandbox_home,
+                        &cfg.state_root,
+                        crate::core::run_home::SIGN_IN,
+                    ) {
+                        tracing::warn!(
+                            component = "sign-in",
+                            error = %format!("{e:#}"),
+                            action = "retry",
+                            "failed to synchronise sign-in copies across runs"
+                        );
+                    }
+                })
+                .await;
+            }
+        });
+    }
+
     // Periodic hindsight retain-queue flush: retries any waiting retain items
     // about once a minute (rate-limited to 10/min upstream), so items a 5xx or
     // 429 response left queued are sent in the background even when no job ends.

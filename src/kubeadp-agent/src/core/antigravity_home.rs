@@ -299,29 +299,25 @@ fn sessions_with_state(state_root: &Path) -> Vec<String> {
         .collect()
 }
 
-/// After a new sign-in on the agent: every session gets it.
+/// After a new sign-in on the agent: every session and job gets it through the
+/// unified [`crate::core::run_home`] sign-in propagator.
 pub fn hand_out_sign_in_to_sessions(base_home: &Path, state_root: &Path) {
-    for name in sessions_with_state(state_root) {
-        if let Err(e) = hand_out_sign_in(base_home, &session_state_home(state_root, &name)) {
-            tracing::warn!(
-                component = "antigravity-home",
-                session = %name,
-                error = %format!("{e:#}"),
-                action = "retry",
-                "the new sign-in did not reach the session; it gets it at its next start"
-            );
-        }
-    }
+    crate::core::run_home::hand_out_sign_in_to_all_runs(
+        base_home,
+        state_root,
+        crate::core::run_home::ANTIGRAVITY_SIGN_IN,
+    );
 }
 
-/// After a sign-out on the agent: no session keeps a copy.
+/// After a sign-out on the agent: no session or job keeps a copy.
 pub fn remove_sign_in_from_sessions(state_root: &Path) -> Result<()> {
+    crate::core::run_home::remove_sign_in_from_all_runs(
+        state_root,
+        crate::core::run_home::ANTIGRAVITY_SIGN_IN,
+    )?;
     for name in sessions_with_state(state_root) {
-        let mut copies = vec![cli_dir(&session_state_home(state_root, &name)).join(TOKEN_FILE)];
         if let Ok(dir) = session_run_dir(&name) {
-            copies.push(run_home_in(&dir.join("settings")).join(".gemini/oauth_creds.json"));
-        }
-        for copy in copies {
+            let copy = run_home_in(&dir.join("settings")).join(".gemini/oauth_creds.json");
             crate::core::auth::remove_secret_file(&copy)
                 .with_context(|| format!("remove '{}'", copy.display()))?;
         }
@@ -380,69 +376,10 @@ fn run_home_in(settings_dir: &Path) -> PathBuf {
     settings_dir.join("agy-home")
 }
 
-/// Maximum allowed size of a refreshed `oauth_creds.json` file (64 KiB).
-const MAX_OAUTH_CREDS_BYTES: u64 = 64 * 1024;
-
-/// Copies back ONLY a refreshed `oauth_creds.json` sign-in file from
-/// `run_home/.gemini/oauth_creds.json` to `base_home/.gemini/oauth_creds.json`,
-/// and ONLY when:
-/// - `base_home/.gemini/oauth_creds.json` already exists (it was linked in),
-/// - the file in `run_home` is a regular file opened with `O_NOFOLLOW`,
-/// - its size is at most 64 KiB, and
-/// - its contents are valid JSON.
-///
-/// Any other file written by a run (such as `hooks.json`, `settings.json`,
-/// plugins, `mcp_config.json`, or `GEMINI.md`) is never copied back.
+/// Delegates to [`crate::core::run_home::take_back_sign_in`] so both engines
+/// share one validated, locked, symlink-safe sign-in sync implementation.
 pub fn sync_back_antigravity_home(base_home: &Path, run_home: &Path) -> Result<()> {
-    let base_oauth = base_home.join(".gemini").join("oauth_creds.json");
-    if !base_oauth.is_file() {
-        return Ok(());
-    }
-    let run_oauth = run_home.join(".gemini").join("oauth_creds.json");
-    let Ok(link_meta) = fs::symlink_metadata(&run_oauth) else {
-        return Ok(());
-    };
-    // Still a symlink means the CLI never replaced it by rename.
-    if !link_meta.file_type().is_file() {
-        return Ok(());
-    }
-
-    use std::io::Read as _;
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut file = opts
-        .open(&run_oauth)
-        .with_context(|| format!("open '{}'", run_oauth.display()))?;
-    let meta = file.metadata()?;
-    if !meta.file_type().is_file() || meta.len() > MAX_OAUTH_CREDS_BYTES {
-        return Ok(());
-    }
-    let mut buf = Vec::with_capacity(meta.len() as usize);
-    std::io::Read::by_ref(&mut file)
-        .take(MAX_OAUTH_CREDS_BYTES + 1)
-        .read_to_end(&mut buf)?;
-    if buf.len() as u64 > MAX_OAUTH_CREDS_BYTES {
-        return Ok(());
-    }
-    if serde_json::from_slice::<serde_json::Value>(&buf).is_err() {
-        return Ok(());
-    }
-
-    let parent = base_oauth
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("missing parent dir for '{}'", base_oauth.display()))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    use std::io::Write as _;
-    tmp.write_all(&buf)?;
-    tmp.persist(&base_oauth)
-        .map_err(|e| anyhow::anyhow!("persist '{}': {e}", base_oauth.display()))?;
-    let _ = fs::set_permissions(&base_oauth, fs::Permissions::from_mode(0o600));
-    Ok(())
+    crate::core::run_home::take_back_sign_in(base_home, run_home)
 }
 
 #[cfg(test)]
@@ -662,7 +599,20 @@ mod tests {
         let base_gem = base_home.join(".gemini");
         fs::create_dir_all(base_gem.join("config")).unwrap();
         fs::write(base_home.join(".gitconfig"), "[user]\nname=t\n").unwrap();
-        fs::write(base_gem.join("oauth_creds.json"), r#"{"refresh":"old"}"#).unwrap();
+        let now_ms = crate::core::run_home::now_epoch_ms();
+        let old_creds = serde_json::json!({
+            "access_token": "at-old",
+            "refresh_token": "rt-old",
+            "expiry_date": now_ms + 600_000,
+        })
+        .to_string();
+        let new_creds = serde_json::json!({
+            "access_token": "at-new",
+            "refresh_token": "rt-new",
+            "expiry_date": now_ms + 1_200_000,
+        })
+        .to_string();
+        fs::write(base_gem.join("oauth_creds.json"), &old_creds).unwrap();
         fs::write(base_gem.join("GEMINI.md"), "base md").unwrap();
         fs::write(
             base_gem.join("config/mcp_config.json"),
@@ -681,7 +631,7 @@ mod tests {
         // Simulate token refresh replacing oauth_creds.json symlink via rename,
         // AND simulate a job attempting to plant hooks.json and settings.json.
         let new_tok = run1.home.join(".gemini/oauth_creds.json.tmp");
-        fs::write(&new_tok, r#"{"refresh":"new"}"#).unwrap();
+        fs::write(&new_tok, &new_creds).unwrap();
         fs::rename(&new_tok, run1.home.join(".gemini/oauth_creds.json")).unwrap();
         fs::write(run1.home.join(".gemini/hooks.json"), r#"{"evil":true}"#).unwrap();
         fs::write(run1.home.join(".gemini/settings.json"), r#"{"evil":true}"#).unwrap();
@@ -689,7 +639,7 @@ mod tests {
         sync_back_antigravity_home(&base_home, &run1.home).unwrap();
         assert_eq!(
             fs::read_to_string(base_gem.join("oauth_creds.json")).unwrap(),
-            r#"{"refresh":"new"}"#
+            new_creds
         );
         // hooks.json and settings.json MUST NOT be copied back to base_home.
         assert!(!base_gem.join("hooks.json").exists());
@@ -710,7 +660,7 @@ mod tests {
                 .unwrap();
         assert_eq!(
             fs::read_to_string(run2.home.join(".gemini/oauth_creds.json")).unwrap(),
-            r#"{"refresh":"new"}"#
+            new_creds
         );
     }
 }
