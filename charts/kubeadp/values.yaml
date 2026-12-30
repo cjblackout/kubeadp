@@ -511,7 +511,8 @@ rbac:
 # Helm lifecycle hooks
 hooks:
   preflight:
-    # Run pre-install/pre-upgrade checks (CRD currency and Agent.spec.teamRef)
+    # Run pre-install/pre-upgrade checks (CRD currency, Agent.spec.teamRef, and the
+    # upgrade prerequisites: removed fields, missing engines/models, reserved Project names)
     enabled: true
     # Active deadline and backoff limit so a failing/unpullable hook cannot hang
     activeDeadlineSeconds: 120

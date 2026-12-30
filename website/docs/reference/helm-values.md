@@ -249,7 +249,7 @@ Helm lifecycle hooks
 
 | Value | Default | Description |
 |---|---|---|
-| `hooks.preflight.enabled` | `true` | Run pre-install/pre-upgrade checks (CRD currency and Agent.spec.teamRef) |
+| `hooks.preflight.enabled` | `true` | Run pre-install/pre-upgrade checks (CRD currency, Agent.spec.teamRef, and the upgrade prerequisites: removed fields, missing engines/models, reserved Project names) |
 | `hooks.preflight.activeDeadlineSeconds` | `120` | Active deadline and backoff limit so a failing/unpullable hook cannot hang |
 | `hooks.preflight.backoffLimit` | `1` | — |
 | `hooks.preDelete.enabled` | `true` | Remove operator finalizers from Jobs before uninstall so deletion does not hang |

@@ -38,7 +38,15 @@ rules:
     resources: ["customresourcedefinitions"]
     verbs: ["get", "list"]
   - apiGroups: ["kubeadp.io"]
-    resources: ["agents", "teams"]
+    resources:
+      - "agents"
+      - "agentsessions"
+      - "agenttemplates"
+      - "cronjobs"
+      - "jobs"
+      - "kubeadpconfigs"
+      - "projects"
+      - "teams"
     verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

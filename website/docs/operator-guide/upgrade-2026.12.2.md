@@ -11,6 +11,14 @@ This checklist walks through upgrading an existing kubeadp `2026.12.1` cluster t
 
 ## 1. Before the CRDs
 
+Run the preflight check of the new version first. It only reads, and it lists each object that needs one of the steps below with the field, the consequence and the remedy. Errors stop the upgrade, warnings do not.
+
+```bash
+docker run --rm -u "$(id -u)" -v "$HOME/.kube/config:/kubeconfig:ro" -e KUBECONFIG=/kubeconfig ghcr.io/cjblackout/kubeadp:2026.12.2-hotfix1 preflight
+```
+
+The chart runs the same check as a hook on every `helm upgrade`. By then the new CRDs are applied and most removed fields are no longer readable, so do not rely on the hook alone. The check does not cover steps 1, 2, 9, 10 (except reserved Project names) and 12.
+
 1. **Back up the sessions volume before OpenCode 2.6.7 starts.** The first start upgrades each Agent's session database and cannot be reversed. See [OpenCode 2.6.7](./upgrade-2026.12.2-changes.md#opencode-267) and [Backup and restore](./backup-and-restore.md).
 2. **Save all kubeadp objects and your Helm values file.** Some settings can only be written to their new place after the CRDs are applied; this file is where you read them from then.
 
