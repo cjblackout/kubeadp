@@ -551,6 +551,8 @@ spec:
   local sid
   sid=`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" -o jsonpath='{.status.sessionId}' 2>/dev/null`
   assert_ne "" "$sid" "the session has an engine session id before the restart" || return 1
+  local started
+  started=`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" -o jsonpath='{.status.startTime}' 2>/dev/null`
 
   # The restart answers at once (202) and already reports Restarting.
   local t0 t1
@@ -564,19 +566,18 @@ spec:
     return 1
   fi
 
-  # The AgentSession reports Restarting and comes back Running with the same
-  # engine session id.
-  _s14_phase() {
-    kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" -o jsonpath='{.status.phase}' 2>/dev/null
+  # The session comes back Running with a new start time and the same engine
+  # session id. A fast engine restarts within a second, so the state in between
+  # is not looked for.
+  _s14_state() {
+    kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" -o jsonpath='{.status.phase} {.status.startTime}' 2>/dev/null
   }
-  _s14_restarting() { [[ "`_s14_phase`" == "Restarting" ]]; }
-  if ! poll_until 60 1 "the session reports Restarting" _s14_restarting; then
-    fail_case "session phase Restarting" "phase=`_s14_phase`" "$sess"
-    return 1
-  fi
-  _s14_running() { [[ "`_s14_phase`" == "Running" ]]; }
-  if ! poll_until 120 2 "the session is Running again after the restart" _s14_running; then
-    fail_case "session Running after restart" "phase=`_s14_phase`" "$sess"
+  _s14_restarted() {
+    local state; state=`_s14_state`
+    [[ "$state" == "Running "?* && "$state" != "Running ${started}" ]]
+  }
+  if ! poll_until 120 2 "the session is Running again after the restart" _s14_restarted; then
+    fail_case "session Running with a new start time" "state=`_s14_state` before=${started}" "$sess"
     return 1
   fi
   local sid2
@@ -883,7 +884,7 @@ spec:
     return 1
   fi
   assert_eq "2" "`_gitcount ${pathA}`" "the touched folder is kept with its commit" || return 1
-  assert_eq "no" "`_file_there ${pathA}/README.md`" "the fetched repository is not published into the touched folder" || return 1
+  assert_eq "no" "`_file_there ${pathA}/README`" "the fetched repository is not published into the touched folder" || return 1
 
   local refusedjob
   refusedjob="apiVersion: kubeadp.io/v1alpha1
@@ -914,10 +915,10 @@ spec:
   kctl -n "$STRESS_NS" patch projects.kubeadp.io "${pB}" --type=merge \
     -p "{\"spec\":{\"repos\":[{\"name\":\"${pB}\",\"git\":{\"repository\":\"${repoUrl}\",\"ref\":\"master\",\"sync\":{\"interval\":\"30s\"}}}]}}" >/dev/null || return 1
   _f01_b_replaced() {
-    [[ "`_file_there ${pathB}/README.md`" == "yes" ]] && [[ "`_gitlog ${pathB}`" != "$genB" ]]
+    [[ "`_file_there ${pathB}/README`" == "yes" ]] && [[ "`_gitlog ${pathB}`" != "$genB" ]]
   }
   if ! poll_until 90 3 "the fetched repository replaces the generated folder of ${pB}" _f01_b_replaced; then
-    fail_case "replacement of the generated folder" "subject=`_gitlog ${pathB}` readme=`_file_there ${pathB}/README.md`" "$pB"
+    fail_case "replacement of the generated folder" "subject=`_gitlog ${pathB}` readme=`_file_there ${pathB}/README`" "$pB"
     return 1
   fi
   assert_eq "no" "`_marker_there ${pB}`" "the clean replacement leaves no place-taken marker" || return 1
