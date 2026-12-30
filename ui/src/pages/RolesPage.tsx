@@ -155,7 +155,7 @@ export default function RolesPage() {
         sortValue: (item) => (item.creationTimestamp ? new Date(item.creationTimestamp).getTime() : null),
         mobileRole: 'hidden',
         render: (item) => (
-          <TimeAgo date={item.creationTimestamp} />
+          <TimeAgo age date={item.creationTimestamp} />
         ),
       },
     ],

@@ -15,7 +15,7 @@ import HindsightMemoryRows, { HindsightMemoryInfo } from './HindsightMemoryRows'
 import { EditIconButton } from './EditIconButton';
 import FilesViewer from './FilesViewer';
 import SessionLog from './SessionLog';
-import { ActionIconButton, DeleteIconButton, LinkIcon, PlayIcon, RestartIcon, StopIcon } from './ActionIconButtons';
+import { ActionIconButton, DeleteIconButton, PlayIcon, RestartIcon, ShareIconButton, StopIcon } from './ActionIconButtons';
 import { RemoteControlBadge, RemoteControlLink, sessionRemoteControlVisible } from './SessionPanel';
 import { DisplayName } from './DisplayName';
 import { resourceToYaml } from '../lib/yaml';
@@ -451,9 +451,7 @@ export default function SessionDrawer({
                     {sessionRemoteControlVisible(s.remoteControl) && s.remoteControl && (
                       <RemoteControlLink rc={s.remoteControl} label={s.displayName || s.name} />
                     )}
-                    <ActionIconButton label={`Share Link ${s.name}`} onClick={() => setShareTarget(s)}>
-                      <LinkIcon />
-                    </ActionIconButton>
+                    <ShareIconButton label={`Share Link ${s.name}`} onClick={() => setShareTarget(s)} />
                     <ActionIconButton
                       label={`Restart session ${s.name}`}
                       onClick={() => setInterruptTarget({ session: s, action: 'restart' })}

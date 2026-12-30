@@ -53,7 +53,7 @@ You see `cronjob.kubeadp.io/nightly-deps created`.
 
 You can start a Job immediately without waiting for the next scheduled tick:
 
-- **Console:** open **Cron Jobs**, select the Cron Job, and click **Run Now** (disabled when `maxRetainedJobs` is reached).
+- **Console:** open **Cron Jobs**, select the Cron Job, and click the play button (**Run Now**; disabled when `maxRetainedJobs` is reached).
 - **kubectl:** run:
 
 ```bash

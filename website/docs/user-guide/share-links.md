@@ -13,7 +13,7 @@ Keep **Link Permission** set to **View** (`readOnly: true`, the default) unless 
 
 **Console**
 
-1. Open **Sessions** and click the link button (**Share Link**) on the Session row or detail page to open the **Share Session** dialog.
+1. Open **Sessions** and click the share button (**Share Link**) on the Session row or detail page to open the **Share Session** dialog.
 2. Choose **Link Permission**: **View** (read-only) or **View and Input** (opens a warning confirmation dialog requiring **Allow Input**).
 3. Choose **Validity**: **1 Hour**, **1 Day** (default for new links), **7 Days**, **30 Days**, or **No Limit**. When editing an existing link, **Unchanged** keeps its current expiry.
 4. Optionally add IP addresses or CIDR ranges under **Allowed Addresses** using **Add Address** (default: any address).

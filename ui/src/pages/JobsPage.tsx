@@ -11,6 +11,7 @@ import TimeAgo from '../components/TimeAgo';
 import { DisplayName, displayNameText } from '../components/DisplayName';
 import { formatTokens, formatCost } from '../components/SessionPanel';
 import ResourceFilter from '../components/ResourceFilter';
+import { useBatchSelection } from '../components/BatchSelection';
 import ConfirmDialog from '../components/ConfirmDialog';
 import EmptyState, { JobIcon } from '../components/EmptyState';
 import ResourceTable, {
@@ -51,8 +52,6 @@ const STATE_OPTIONS = [
   { value: 'Paused', label: 'Paused' },
 ];
 
-const jobCount = (n: number) => `${n} ${n === 1 ? 'job' : 'jobs'}`;
-
 function JobsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
   const queryClient = useQueryClient();
@@ -64,14 +63,10 @@ function JobsPage() {
   const [cronJobFilter] = useListParam('cronjob');
   const [sort, toggleSort] = useSortState('created', 'desc');
   const [filters] = useFilterState();
-  const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
-  const [batchAction, setBatchAction] = useState<'delete' | 'stop' | null>(null);
-  const [batchProcessing, setBatchProcessing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Job | null>(null);
 
   useEffect(() => {
     setCurrentPage(1);
-    setSelectedJobs(new Set());
   }, [namespace, stateFilter.join(','), agentFilter.join(','), cronJobFilter.join(','), filters.name, filters.labelSelector, sort.key, sort.order]);
 
   const { data: agentsData } = useQuery({
@@ -141,65 +136,30 @@ function JobsPage() {
   );
   const currentJobs = useMemo(() => data?.jobs ?? [], [data]);
 
-  // A job that is gone cannot stay selected: the count would be wrong. With
-  // several pages it may just be on another one.
-  useEffect(() => {
-    if (!data || (data.pagination?.totalCount ?? 0) > currentJobs.length) return;
-    const listed = new Set(currentJobs.map((t) => `${t.namespace}/${t.name}`));
-    setSelectedJobs((prev) => {
-      const next = new Set([...prev].filter((key) => listed.has(key)));
-      return next.size === prev.size ? prev : next;
-    });
-  }, [data, currentJobs]);
-
-  const allSelected = currentJobs.length > 0 && currentJobs.every((t) => selectedJobs.has(`${t.namespace}/${t.name}`));
-
-  const toggleJob = (job: Job) => {
-    const key = `${job.namespace}/${job.name}`;
-    setSelectedJobs((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
-    });
-  };
-
-  const toggleAll = () => {
-    if (allSelected) {
-      setSelectedJobs(new Set());
-    } else {
-      setSelectedJobs(new Set(currentJobs.map((t) => `${t.namespace}/${t.name}`)));
-    }
-  };
-
-  const executeBatch = async (action: 'delete' | 'stop') => {
-    setBatchProcessing(true);
-    const items = Array.from(selectedJobs);
-    let success = 0;
-    let failed = 0;
-    for (const key of items) {
-      const [ns, ...nameParts] = key.split('/');
-      const name = nameParts.join('/');
-      try {
-        if (action === 'delete') {
-          await api.deleteJob(ns, name);
-        } else {
-          await api.stopJob(ns, name);
-        }
-        success++;
-      } catch {
-        failed++;
-      }
-    }
-    setBatchProcessing(false);
-    setSelectedJobs(new Set());
-    setBatchAction(null);
-    queryClient.invalidateQueries({ queryKey: ['jobs'] });
-    if (failed === 0) {
-      addToast(`${success} ${success === 1 ? 'job' : 'jobs'} ${action === 'delete' ? 'deleted' : 'stopped'}`, 'success');
-    } else {
-      addToast(`${success} succeeded, ${failed} failed`, 'error');
-    }
-  };
+  const selection = useBatchSelection({
+    noun: 'job',
+    rows: currentJobs,
+    keyOf: (job) => `${job.namespace}/${job.name}`,
+    nameOf: (job) => displayNameText(job.name, job.displayName),
+    actions: [
+      {
+        label: 'Stop',
+        done: 'stopped',
+        run: (job) => api.stopJob(job.namespace, job.name),
+        warning: 'Running and waiting jobs will be stopped.',
+      },
+      {
+        label: 'Delete',
+        done: 'deleted',
+        run: (job) => api.deleteJob(job.namespace, job.name),
+        warning: 'This action cannot be undone.',
+        danger: true,
+      },
+    ],
+    view: JSON.stringify([isAllNamespaces, namespace, stateFilter, agentFilter, cronJobFilter, filters]),
+    complete: (data?.pagination?.totalCount ?? 0) <= currentJobs.length,
+    onDone: () => queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+  });
 
   const handleDeleteOne = async () => {
     if (!deleteTarget) return;
@@ -373,7 +333,7 @@ function JobsPage() {
         mobileLabel: 'Age',
         sortable: true,
         sortValue: (job) => (job.createdAt ? new Date(job.createdAt).getTime() : 0),
-        render: (job) => <span className="text-xs text-stone-500"><TimeAgo date={job.createdAt} /></span>,
+        render: (job) => <span className="text-xs text-stone-500"><TimeAgo age date={job.createdAt} /></span>,
       }
     );
     // Without labels the column would only push the others out of view.
@@ -389,8 +349,9 @@ function JobsPage() {
             Non-interactive runs on agents.
           </p>
         </div>
-        <div className="mt-4 sm:mt-0">
+        <div className="mt-4 flex items-center gap-2 sm:mt-0">
           <CreateButton items={[{ label: 'Job', to: '/jobs/create' }]} />
+          {selection.toggle}
         </div>
       </div>
 
@@ -421,45 +382,7 @@ function JobsPage() {
         }}
         serverSort
         ariaLabel="Jobs"
-        selectedKeys={selectedJobs}
-        onToggleRow={toggleJob}
-        onToggleAll={toggleAll}
-        selectAllLabel="Select all jobs"
-        getSelectLabel={(j) => `Select job ${j.name}`}
-        batchBar={
-          selectedJobs.size > 0 ? (
-            <div className="bg-primary-50 border-b border-primary-200 px-4 py-2.5 flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-primary-700">
-                {jobCount(selectedJobs.size)} selected
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setBatchAction('stop')}
-                  disabled={batchProcessing}
-                  className="px-3 py-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors disabled:opacity-50"
-                >
-                  Stop Selected
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBatchAction('delete')}
-                  disabled={batchProcessing}
-                  className="px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors disabled:opacity-50"
-                >
-                  Delete Selected
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedJobs(new Set())}
-                  className="px-3 py-1.5 text-xs font-medium text-stone-500 hover:text-stone-700 transition-colors"
-                >
-                  Clear
-                </button>
-              </div>
-            </div>
-          ) : null
-        }
+        {...selection.table}
         emptyState={
           filtered ? (
             <EmptyState icon={<JobIcon />} title="No Jobs Found" description="No job matches the filter." />
@@ -499,17 +422,7 @@ function JobsPage() {
         }
       />
 
-      <ConfirmDialog
-        open={batchAction !== null}
-        title={batchAction === 'delete' ? 'Delete Jobs' : 'Stop Jobs'}
-        message={`Are you sure you want to ${batchAction} ${jobCount(selectedJobs.size)}? ${batchAction === 'delete' ? 'This action cannot be undone.' : 'Running and waiting jobs will be stopped.'}`}
-        confirmLabel={batchAction === 'delete' ? 'Delete All' : 'Stop All'}
-        variant={batchAction === 'delete' ? 'danger' : 'warning'}
-        onConfirm={() => {
-          if (batchAction) executeBatch(batchAction);
-        }}
-        onCancel={() => setBatchAction(null)}
-      />
+      {selection.dialog}
 
       <ConfirmDialog
         open={deleteTarget !== null}

@@ -13,7 +13,9 @@ export interface TeamHealthView {
 
 export function teamHealth(team: Pick<Team, 'valid' | 'status' | 'reason' | 'members' | 'conditions'>): TeamHealthView {
   const members = team.members || [];
-  const notReadyMembers = members.filter((m) => !m.ready).map((m) => m.name);
+  // A suspended member is not "not ready": it is paused on purpose and does
+  // not make the team unavailable (decided behaviour).
+  const notReadyMembers = members.filter((m) => !m.ready && !m.suspended).map((m) => m.name);
   const hasInvalidCondition = (team.conditions || []).some(
     (c) => (c.type === 'Valid' || c.type === 'TeamValid') && c.status === 'False'
   );

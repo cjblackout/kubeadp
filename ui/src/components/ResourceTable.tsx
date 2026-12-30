@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Checkbox from './Checkbox';
+import FactChip from './FactChip';
 import Select from './Select';
 import { TableSkeleton } from './Skeleton';
 import { isForbiddenError } from '../api/client';
@@ -132,8 +133,8 @@ function useIsMobile(): boolean {
 /** The full text of a cell as its tooltip, only while a part of it is cut off. */
 function titleWhenCut(e: React.MouseEvent<HTMLElement>) {
   const cell = e.currentTarget;
-  const cut = [cell, ...cell.querySelectorAll<HTMLElement>('div, a')].some((n) => n.clientWidth > 0 && n.scrollWidth > n.clientWidth);
-  if (cut) cell.title = cell.textContent ?? '';
+  const cut = [cell, ...cell.querySelectorAll<HTMLElement>('div, a, span')].some((n) => n.clientWidth > 0 && n.scrollWidth > n.clientWidth);
+  if (cut) cell.title = (cell.querySelector('[data-testid^="fact-"] > :last-child') ?? cell).textContent ?? '';
   else cell.removeAttribute('title');
 }
 
@@ -280,7 +281,7 @@ export function ResourceTable<T>({
                         key={col.key}
                         scope="col"
                         aria-sort={isSortable ? (isActive ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
-                        className={`px-2.5 first:pl-4 last:pr-4 py-2.5 text-xs font-display font-medium text-stone-500 whitespace-nowrap ${alignCls} ${hideCls} ${col.headerClassName || ''}`}
+                        className={`px-1.5 first:pl-4 last:pr-4 py-2.5 text-xs font-display font-medium text-stone-500 whitespace-nowrap ${alignCls} ${hideCls} ${col.headerClassName || ''}`}
                       >
                         {isSortable ? (
                           <button
@@ -307,7 +308,7 @@ export function ResourceTable<T>({
                     );
                   })}
                   {rowActions && (
-                    <th scope="col" className="px-2.5 pr-4 py-2.5 text-right text-xs font-display font-medium text-stone-500 w-px whitespace-nowrap">
+                    <th scope="col" className="sticky right-0 border-l border-stone-100 bg-stone-50 px-2.5 pr-4 py-2.5 text-right text-xs font-display font-medium text-stone-500 w-px whitespace-nowrap">
                       <span className="sr-only">Actions</span>
                     </th>
                   )}
@@ -329,7 +330,7 @@ export function ResourceTable<T>({
                             }
                           : undefined
                       }
-                      className={`hover:bg-stone-50 transition-colors ${expandableRow ? 'cursor-pointer' : ''} ${selected ? 'bg-primary-50/40' : ''} ${rowClassName ? rowClassName(item) : ''}`}
+                      className={`hover:bg-stone-50 transition-colors ${expandableRow ? 'cursor-pointer' : ''} ${selected ? 'bg-primary-50' : 'bg-white'} ${rowClassName ? rowClassName(item) : ''}`}
                     >
                       {selectable && (
                         <td className="px-3 py-2.5 w-8 align-middle leading-none">
@@ -344,10 +345,11 @@ export function ResourceTable<T>({
                         const hideCls = col.hideBelow ? HIDE_BELOW_CLASS[col.hideBelow] : '';
                         const alignCls = col.align === 'right' ? 'text-right' : 'text-left';
                         const showToggle = idx === 0 && expandableRow;
+                        const value = col === nameCol || col === stateCol || !col.label ? col.render(item) : <FactChip label={col.label} valueOnly>{col.render(item)}</FactChip>;
                         return (
                           <td
                             key={col.key}
-                            className={`px-2.5 first:pl-4 last:pr-4 py-2.5 whitespace-nowrap text-sm ${alignCls} ${hideCls} ${col.className || ''}`}
+                            className={`px-1.5 first:pl-4 last:pr-4 py-2.5 whitespace-nowrap text-sm ${alignCls} ${hideCls} ${col.className || ''}`}
                           >
                             <div className="cell-clip" onMouseEnter={titleWhenCut}>
                               {showToggle ? (
@@ -376,17 +378,17 @@ export function ResourceTable<T>({
                                       <path d="M9 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
                                     </svg>
                                   </button>
-                                  <span className={col.align === 'right' ? 'text-right' : ''}>{col.render(item)}</span>
+                                  <span className={col.align === 'right' ? 'text-right' : ''}>{value}</span>
                                 </span>
                               ) : (
-                                col.render(item)
+                                value
                               )}
                             </div>
                           </td>
                         );
                       })}
                       {rowActions && (
-                        <td className="px-2.5 pr-4 py-2.5 whitespace-nowrap text-right">
+                        <td className="sticky right-0 border-l border-stone-100 bg-inherit px-2.5 pr-4 py-2.5 whitespace-nowrap text-right">
                           <div className="inline-flex items-center justify-end gap-1">
                             {rowActions(item)}
                           </div>
@@ -417,7 +419,7 @@ export function ResourceTable<T>({
               return (
                 <li
                   key={key}
-                  className={`px-4 py-3 ${selected ? 'bg-primary-50/40' : ''} ${rowClassName ? rowClassName(item) : ''}`}
+                  className={`px-4 py-3 ${selected ? 'bg-primary-50' : ''} ${rowClassName ? rowClassName(item) : ''}`}
                 >
                   <div
                     className="flex items-center justify-between gap-2 min-w-0"
@@ -471,13 +473,10 @@ export function ResourceTable<T>({
                     </div>
                   </div>
                   {metaCols.length > 0 && (
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-stone-500">
-                      {metaCols.slice(0, 5).map((col) => (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-stone-500">
+                      {metaCols.slice(0, 6).map((col) => (
                         <span key={col.key} className={`${col.mobileLine ? 'flex basis-full flex-wrap' : 'inline-flex'} items-center gap-1 min-w-0`}>
-                          {col.mobileLabel && (
-                            <span className="text-stone-400">{col.mobileLabel}:</span>
-                          )}
-                          {col.render(item)}
+                          {col.mobileLabel ? <FactChip label={col.mobileLabel}>{col.render(item)}</FactChip> : col.render(item)}
                         </span>
                       ))}
                     </div>
@@ -598,14 +597,16 @@ export function RowActionButton({
 }: {
   onClick: () => void;
   title: string;
-  variant?: 'default' | 'danger';
+  variant?: 'default' | 'warning' | 'success' | 'danger';
   disabled?: boolean;
   children: React.ReactNode;
 }) {
-  const colorClass =
-    variant === 'danger'
-      ? 'text-stone-400 hover:text-red-600 hover:bg-red-50'
-      : 'text-stone-400 hover:text-stone-700 hover:bg-stone-100';
+  const colorClass = {
+    default: 'text-stone-400 hover:text-stone-700 hover:bg-stone-100',
+    warning: 'text-stone-400 hover:text-amber-700 hover:bg-amber-50',
+    success: 'text-stone-400 hover:text-emerald-700 hover:bg-emerald-50',
+    danger: 'text-stone-400 hover:text-red-600 hover:bg-red-50',
+  }[variant];
   return (
     <button
       type="button"

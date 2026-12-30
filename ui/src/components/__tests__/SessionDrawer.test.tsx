@@ -173,6 +173,23 @@ describe('SessionDrawer', () => {
     expect(screen.getByRole('link', { name: 'Edit session rc-session' })).toHaveAttribute('href', '/sessions/default/rc-session/edit');
   });
 
+  it('keeps Share and Open Remote Control as separate buttons', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue(orchestrator);
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: [sessionRow({ state: 'On', name: 'rc-name', url: 'https://rc.example/sessions/rc', message: 'connected' })],
+      total: 1,
+    });
+
+    renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
+
+    // The share link and the remote-control link are distinct controls with
+    // their own labels and icons.
+    const share = await screen.findByRole('button', { name: 'Share Link rc-session' });
+    expect(share).toBeInTheDocument();
+    const remote = screen.getByRole('link', { name: 'Open remote control for rc-session' });
+    expect(remote).toBeInTheDocument();
+  });
+
   it('does not link a remote control address that is not https', async () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue(orchestrator);
     vi.spyOn(api, 'listAgentSessions').mockResolvedValue({

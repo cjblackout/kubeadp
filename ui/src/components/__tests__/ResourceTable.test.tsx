@@ -64,6 +64,21 @@ describe('ResourceTable', () => {
     expect(screen.getAllByText('beta').length).toBeGreaterThanOrEqual(1);
   });
 
+  it('shows the values of a table row as chips without the label of the column header', () => {
+    renderTable();
+    expect(screen.getAllByTestId('fact-count').map((n) => n.textContent)).toEqual(ITEMS.map((i) => String(i.count)));
+    expect(screen.queryByTestId('fact-name')).toBeNull();
+    expect(screen.queryByTestId('fact-state')).toBeNull();
+  });
+
+  it('labels the values of a phone row with chips', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    renderTable();
+    vi.unstubAllGlobals();
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getAllByTestId('fact-count')).toHaveLength(ITEMS.length);
+  });
+
   it('sorts rows by numeric and string columns', () => {
     const { rerender } = renderTable({ sortKey: 'name', sortOrder: 'asc', onSort: vi.fn() });
     const rowsAsc = screen.getByRole('table').querySelectorAll('tbody tr');

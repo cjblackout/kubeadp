@@ -195,18 +195,41 @@ function computeTeams(namespace: string): Team[] {
       })
       .sort((a, b) => a.name.localeCompare(b.name));
 
-    const valid = membersView.every((m) => m.ready);
+    const suspendedCount = membersView.filter((m) => m.suspended).length;
+    // A suspended member is off on purpose: it does not count for readiness.
+    const teamReady = membersView.filter((m) => !m.suspended).every((m) => m.ready);
+    let valid = membersView.length > 0;
+    let status: 'Healthy' | 'Incomplete' | 'Unavailable' = 'Healthy';
+    let reason = 'AllMembersReady';
+    let message = 'All team members are ready';
+    if (!valid) {
+      status = 'Incomplete';
+      reason = 'NoAgents';
+      message = 'No agents reference this team';
+    } else if (suspendedCount === membersView.length) {
+      status = 'Unavailable';
+      valid = false;
+      reason = 'AllMembersSuspended';
+      message = 'All team members are suspended';
+    } else if (!teamReady) {
+      status = 'Unavailable';
+      valid = false;
+      reason = 'SomeMembersNotReady';
+      message = 'One or more team members are not ready';
+    }
     teams.push({
       group,
       valid,
+      status,
+      reason: message,
       members: membersView,
       jobs: { running, queued },
       conditions: [
         {
           type: 'TeamValid',
           status: valid ? 'True' : 'False',
-          reason: valid ? 'AllMembersReady' : 'SomeMembersNotReady',
-          message: valid ? 'All team members are ready' : 'One or more team members are not ready',
+          reason,
+          message,
         },
       ],
     });

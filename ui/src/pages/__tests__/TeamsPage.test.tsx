@@ -1,9 +1,11 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { Routes, Route } from 'react-router-dom';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
+import api from '../../api/client';
 import TeamsPage from '../TeamsPage';
 import TeamDetailPage from '../TeamDetailPage';
 
@@ -62,6 +64,24 @@ describe('TeamsPage', () => {
     expect(within(table).getAllByText('1').length).toBeGreaterThan(0);
   });
 
+  it('deletes the selected teams from the Actions dropdown after confirmation', async () => {
+    const user = userEvent.setup();
+    const remove = vi.spyOn(api, 'deleteTeam').mockResolvedValue(undefined as never);
+    renderWithProviders(<TeamsPage />, { initialEntries: ['/teams'] });
+
+    const table = await screen.findByRole('table', { name: 'Teams' });
+    await within(table).findAllByRole('row');
+    expect(within(table).queryAllByRole('checkbox')).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Select' }));
+    await user.click(within(table).getAllByRole('checkbox', { name: /Select team / })[0]);
+    expect(screen.getByText(/team selected/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete Selected' }));
+    expect(remove).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    expect(remove).toHaveBeenCalled();
+  });
+
   it('shows the empty state when there are no teams', async () => {
     server.use(
       http.get('/api/v1/namespaces/:namespace/teams', () =>
@@ -91,7 +111,7 @@ describe('TeamDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Unavailable')).toBeInTheDocument();
+    expect(screen.getByText('Healthy')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Agents' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Sessions' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Jobs' })).toBeInTheDocument();

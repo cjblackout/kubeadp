@@ -402,7 +402,16 @@ dialog::backdrop {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.cell-clip :where(div, a) {
+/* In a table row many values stand side by side: compact, one font. */
+.cell-clip .fact-value {
+  padding-inline: 0.375rem;
+  font-size: 0.6875rem;
+}
+.cell-clip .fact-value * {
+  font-size: inherit;
+  font-family: inherit;
+}
+.cell-clip :where(div, a, .fact-value) {
   min-width: 0;
   max-width: 100%;
   overflow: hidden;

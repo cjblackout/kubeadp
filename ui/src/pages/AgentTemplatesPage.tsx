@@ -103,7 +103,7 @@ function AgentTemplatesPage() {
         label: 'Age',
         mobileLabel: 'Age',
         sortValue: (t) => (t.createdAt ? new Date(t.createdAt).getTime() : 0),
-        render: (t) => <span className="text-xs text-stone-500"><TimeAgo date={t.createdAt} /></span>,
+        render: (t) => <span className="text-xs text-stone-500"><TimeAgo age date={t.createdAt} /></span>,
       }
     );
     return cols;

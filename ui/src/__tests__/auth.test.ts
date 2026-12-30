@@ -90,8 +90,22 @@ describe('forbidden notice', () => {
     const { FORBIDDEN_EVENT } = await import('../auth');
     const seen: string[] = [];
     window.addEventListener(FORBIDDEN_EVENT, (e) => seen.push((e as CustomEvent<string>).detail));
-    await fetch('/api/v1/jobs');
-    await fetch('/api/v1/agents');
+    await fetch('/api/v1/namespaces/default/jobs/my-job');
+    await fetch('/api/v1/namespaces/default/jobs/my-job');
     expect(seen).toEqual(['Forbidden: missing permission list on jobs']);
+  });
+
+  it('does not announce a refusal to list (the page names the missing right)', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
+    window.fetch = vi.fn(async () => new Response('{"message":"roles.kubeadp.io is forbidden"}', { status: 403 })) as unknown as typeof fetch;
+    installAuthFetch();
+    const { FORBIDDEN_EVENT } = await import('../auth');
+    const seen: string[] = [];
+    window.addEventListener(FORBIDDEN_EVENT, (e) => seen.push((e as CustomEvent<string>).detail));
+    await fetch('/api/v1/namespaces/default/roles');
+    await fetch('/api/v1/teams?limit=100');
+    expect(seen).toEqual([]);
+    await fetch('/api/v1/namespaces/default/roles/viewer');
+    expect(seen).toEqual(['roles.kubeadp.io is forbidden']);
   });
 });

@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
+import api from '../../api/client';
 import CronJobsPage from '../CronJobsPage';
 
 describe('CronJobsPage', () => {
@@ -28,6 +29,16 @@ describe('CronJobsPage', () => {
       .map((el) => el.closest('a'))
       .filter(Boolean) as HTMLAnchorElement[];
     expect(projectLinks.some((a) => a.getAttribute('href')?.startsWith('/projects/'))).toBe(true);
+  });
+
+  it('toggles suspend for a cron job from the row', async () => {
+    const suspend = vi.spyOn(api, 'suspendCronJob').mockResolvedValue(undefined as never);
+    renderWithProviders(<CronJobsPage />, { initialEntries: ['/cronjobs'] });
+    const suspendBtn = await screen.findByRole('button', { name: 'Suspend daily-vuln-scan' });
+    expect(suspendBtn).toBeInTheDocument();
+    suspendBtn.click();
+    expect(suspend).toHaveBeenCalledWith('default', 'daily-vuln-scan');
+    suspend.mockRestore();
   });
 
   it('shows error state when API fails', async () => {

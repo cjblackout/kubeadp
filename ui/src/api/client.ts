@@ -1541,6 +1541,18 @@ export function isForbiddenError(error: unknown): boolean {
   return (error as { status?: number })?.status === 403;
 }
 
+/**
+ * The error of a list that is put together from one request per namespace. A
+ * namespace the caller may not read is left out; only when all are refused the
+ * refusal is the answer.
+ */
+export function namespacesError(queries: { error: Error | null }[]): Error | null {
+  const errors = queries.flatMap((q) => (q.error ? [q.error] : []));
+  const failure = errors.find((e) => !isForbiddenError(e));
+  if (failure) return failure;
+  return errors.length > 0 && errors.length === queries.length ? errors[0] : null;
+}
+
 export function isConflictError(error: unknown): boolean {
   if (error instanceof ApiError) return error.status === 409;
   return (error as { status?: number })?.status === 409;

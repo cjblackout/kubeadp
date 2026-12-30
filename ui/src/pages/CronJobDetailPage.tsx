@@ -19,7 +19,7 @@ import { EditIconButton } from '../components/EditIconButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 import { describeCronExpression } from '../utils/cron';
-import { DeleteIconButton, SuspendIconButton } from '../components/ActionIconButtons';
+import { DeleteIconButton, PlayIconButton, SuspendIconButton } from '../components/ActionIconButtons';
 import { DeleteActionIcon, ResourceTable, RowActionButton, type ResourceColumn } from '../components/ResourceTable';
 
 const HISTORY_COLUMNS: ResourceColumn<Job>[] = [
@@ -243,18 +243,11 @@ function CronJobDetailPage() {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              <button
+              <PlayIconButton
                 onClick={() => triggerMutation.mutate()}
                 disabled={triggerMutation.isPending || !!isAtRetainedLimit}
-                title={isAtRetainedLimit ? `Cannot be triggered: the limit of ${cronJob.maxRetainedJobs} retained jobs is reached.` : 'Trigger a new job'}
-                className={`px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors ${
-                  isAtRetainedLimit
-                    ? 'text-stone-400 bg-stone-50 border-stone-200 cursor-not-allowed'
-                    : 'text-primary-700 bg-primary-50 border-primary-200 hover:bg-primary-100'
-                }`}
-              >
-                {triggerMutation.isPending ? 'Triggering...' : 'Run Now'}
-              </button>
+                label={isAtRetainedLimit ? `Run Now: the limit of ${cronJob.maxRetainedJobs} retained jobs is reached` : 'Run Now'}
+              />
               <SuspendIconButton
                 suspended={!!cronJob.suspend}
                 onClick={() => (cronJob.suspend ? resumeMutation : suspendMutation).mutate()}

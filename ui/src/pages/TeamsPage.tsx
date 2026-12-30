@@ -2,7 +2,7 @@ import { DisplayName } from '../components/DisplayName';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
-import api, { Team } from '../api/client';
+import api, { namespacesError, Team } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
@@ -11,6 +11,7 @@ import EmptyState from '../components/EmptyState';
 import { teamHealth } from '../utils/teamHealth';
 import ResourceFilter from '../components/ResourceFilter';
 import TimeAgo from '../components/TimeAgo';
+import { useBatchSelection } from '../components/BatchSelection';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ResourceTable, {
   ResourceColumn,
@@ -83,7 +84,7 @@ function TeamsPage() {
     : singleQuery.isLoading;
 
   const error = isAllNamespaces
-    ? namespacesQuery.error || perNsQueries.find((q) => q.error)?.error || null
+    ? namespacesQuery.error || namespacesError(perNsQueries)
     : singleQuery.error;
 
   const allTeams: TeamRow[] = [];
@@ -192,13 +193,31 @@ function TeamsPage() {
         sortValue: (r) => (r.team.createdAt ? new Date(r.team.createdAt).getTime() : 0),
         render: ({ team }) => (
           <span className="text-xs text-stone-500">
-            {team.createdAt ? <TimeAgo date={team.createdAt} /> : '—'}
+            {team.createdAt ? <TimeAgo age date={team.createdAt} /> : '—'}
           </span>
         ),
       }
     );
     return cols;
   }, [isAllNamespaces]);
+
+  const selection = useBatchSelection({
+    noun: 'team',
+    rows: filtered,
+    keyOf: (r) => `${r.namespace}/${r.team.group}`,
+    nameOf: (r) => r.team.group,
+    actions: [
+      {
+        label: 'Delete',
+        done: 'deleted',
+        run: (r) => api.deleteTeam(r.namespace, r.team.group),
+        warning: 'This action cannot be undone.',
+        danger: true,
+      },
+    ],
+    view: JSON.stringify([isAllNamespaces, namespace, filters]),
+    onDone: () => queryClient.invalidateQueries({ queryKey: ['teams'] }),
+  });
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
@@ -224,7 +243,10 @@ function TeamsPage() {
             Groups of cooperating agents.
           </p>
         </div>
-        <CreateButton items={[{ label: 'Team', to: '/teams/create' }]} className="mt-4 sm:mt-0" />
+        <div className="mt-4 flex items-center gap-2 sm:mt-0">
+          <CreateButton items={[{ label: 'Team', to: '/teams/create' }]} />
+          {selection.toggle}
+        </div>
       </div>
 
       <div className="mb-4">
@@ -246,6 +268,7 @@ function TeamsPage() {
         sortOrder={sort.order}
         onSort={toggleSort}
         ariaLabel="Teams"
+        {...selection.table}
         emptyState={
           <EmptyState
             icon={<UsersIcon />}
@@ -268,6 +291,8 @@ function TeamsPage() {
           </>
         )}
       />
+
+      {selection.dialog}
 
       <ConfirmDialog
         open={deleteTarget !== null}
