@@ -980,6 +980,7 @@ mod tests {
             &state_root,
             &session,
             std::sync::Arc::new(crate::orchestrate::session::TurnState::new()),
+            crate::orchestrate::session_events::SessionEvents::disabled(),
         );
         for turn in ["one", "two"] {
             sink.turn_start(Some(turn), &format!("question {turn}"))

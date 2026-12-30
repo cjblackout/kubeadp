@@ -65,6 +65,8 @@ pub struct SessionsApiState {
     pub apply_limits: Arc<Mutex<ApplyRateLimiter>>,
     /// Optional SQLite session store for persisting API-applied sessions.
     pub session_store: Option<Arc<crate::state::sessions::SessionStore>>,
+    /// The persistent, per-session *event* log (facts, not terminal output).
+    pub session_events: crate::orchestrate::session_events::SessionEvents,
     /// Optional dynamic session manager for spawning/stopping sessions at runtime.
     pub dynamic_manager: Option<Arc<dyn DynamicSessionManager>>,
     /// Names of API-applied sessions shadowed by file-defined sessions at startup.
@@ -95,6 +97,7 @@ impl SessionsApiState {
             message_limits: Arc::new(Mutex::new(MessageRateLimiter::new())),
             apply_limits: Arc::new(Mutex::new(ApplyRateLimiter::new())),
             session_store: None,
+            session_events: crate::orchestrate::session_events::SessionEvents::disabled(),
             dynamic_manager: None,
             shadowed_sessions: Arc::new(Mutex::new(Vec::new())),
         })
@@ -115,7 +118,10 @@ impl SessionsApiState {
             session_logs,
             message_limits: Arc::new(Mutex::new(MessageRateLimiter::new())),
             apply_limits: Arc::new(Mutex::new(ApplyRateLimiter::new())),
-            session_store,
+            session_store: session_store.clone(),
+            session_events: crate::orchestrate::session_events::SessionEvents::from_store(
+                session_store,
+            ),
             dynamic_manager,
             shadowed_sessions: Arc::new(Mutex::new(shadowed_sessions)),
         })
@@ -809,6 +815,8 @@ async fn delete_session(
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal", e);
         }
     }
+    // A deleted session starts empty when recreated under the same name.
+    state.session_events.delete(&name);
 
     StatusCode::NO_CONTENT.into_response()
 }
@@ -1222,9 +1230,12 @@ struct LogQuery {
     tail: Option<u64>,
 }
 
-/// `GET /api/v1/sessions/{name}/log?tail=N`: serve a redacted tail of the
-/// session ring buffer. `tail` is an approximate byte budget; the response
-/// starts at a line boundary so clients get whole lines.
+/// `GET /api/v1/sessions/{name}/log?tail=N`: serve the session's persistent
+/// *event* log — one structured JSON event per line (started, stopped,
+/// restarted, turn start/end, compaction, error, remote control, ...). This is
+/// a real log of facts, never the raw terminal screen or conversation content
+/// (those stay on the Terminal tab / Transcript page). `tail` is the maximum
+/// number of events to return.
 async fn get_session_log(
     Extension(state): Extension<Arc<SessionsApiState>>,
     ApiPath(name): ApiPath<String>,
@@ -1244,19 +1255,12 @@ async fn get_session_log(
             .into_response();
     }
 
-    let tail_lines = query.tail.unwrap_or(5000).clamp(1, 4_000_000) as usize;
-    let raw = state.session_logs.tail_lines(&name, tail_lines);
-    let Some(raw) = raw else {
-        return Json(json!({ "session": name, "log": "" })).into_response();
+    let tail_events = query.tail.unwrap_or(1000).clamp(1, 100_000) as usize;
+    let events = match state.session_events.tail(&name, tail_events) {
+        Ok(events) => events,
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "log_unavailable", e),
     };
-
-    let redacted = crate::orchestrate::session_log::redact_secrets(&raw);
-    let text = String::from_utf8_lossy(&redacted);
-    // Trim to a newline boundary so we don't cut mid-line.
-    let text = match text.rfind('\n') {
-        Some(idx) if idx + 1 < text.len() + 1 => &text[..=idx],
-        _ => text.as_ref(),
-    };
+    let text = events.join("\n");
     Json(json!({ "session": name, "log": text })).into_response()
 }
 
@@ -2266,22 +2270,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_bearer_auth_redaction_in_log() {
-        // The log handler returns a redacted tail: the secret after "Bearer "
-        // must be masked even in the HTTP body.
-        let st = api_state(); // contains "Bearer secret-abc" in the ring
-        let app = router(st.clone());
-        let res = app
-            .oneshot(get_request("/api/v1/sessions/sess-a/log"))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let body = body_string(res.into_body()).await;
-        assert!(body.contains("Bearer **********"), "body: {body}");
-        assert!(!body.contains("secret-abc"), "secret leaked: {body}");
-    }
-
-    #[tokio::test]
     async fn test_list_sessions_handler_returns_names() {
         let st = api_state();
         let app = router(st.clone());
@@ -2767,7 +2755,8 @@ mod tests {
     #[tokio::test]
     async fn test_log_handler_tail_redacted_needs_control() {
         // Control is required for the log route (or state presence); helper
-        // checks both. A known session with bytes serves the tail.
+        // checks both. A session with no persisted event log yields an empty
+        // log string (the event log, not the raw terminal tail).
         let st = api_state();
         let app = router(st);
         let res = app
@@ -2778,7 +2767,94 @@ mod tests {
         let body = body_string(res.into_body()).await;
         let value: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(value["session"], "sess-a");
-        assert!(value["log"].as_str().unwrap().contains("Bearer **********"));
+        assert_eq!(value["log"].as_str().unwrap(), "");
+    }
+
+    #[tokio::test]
+    async fn test_log_handler_serves_persisted_events_not_terminal() {
+        // A session backed by a real session store serves its persisted event
+        // log (one JSON event per line), not raw terminal bytes.
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(crate::state::StateDb::open(dir.path()).unwrap().sessions());
+        let st = Arc::new(Mutex::new(sample_state("sess-a")));
+        let controls = SessionControlRegistry::new();
+        controls.insert(Arc::new(SessionControl::new(
+            crate::orchestrate::config::SessionConfig {
+                name: "sess-a".to_string(),
+                workdir: std::path::PathBuf::from("/tmp"),
+                session_id: "session-a".to_string(),
+                claude_code_binary: std::path::PathBuf::from("/bin/true"),
+                claude_args: vec![],
+                antigravity_binary: std::path::PathBuf::from("antigravity"),
+                env: Default::default(),
+                session_file: None,
+                memory_file: None,
+                instructions_file: None,
+                readiness_poll_secs: 1.0,
+                hang_timeout_secs: 0.0,
+                kill_grace_secs: 1.0,
+                pty_eof_grace_secs: 1.0,
+                kill_wait_secs: 2.0,
+                sandbox: true,
+                grants: None,
+                access: false,
+                remote_control: None,
+                remote_name: None,
+                accept_terms: None,
+                model: None,
+                base_backoff_secs: 1.0,
+                max_backoff_secs: 10.0,
+                healthy_run_secs: 30.0,
+                max_crashes: 3,
+                crash_window_secs: 60.0,
+                prefix_output: true,
+                transcript_path: None,
+                failed_cooldown_secs: 1.0,
+                backoff_window_secs: 60.0,
+                resume_fail_quarantine_after: 3,
+                resume_fail_uptime_secs: 60.0,
+                repository: None,
+            },
+        )));
+        let logs = Arc::new(SessionLogs::new(10_000));
+        logs.append(
+            "sess-a",
+            b"raw terminal screen bytes \x1b[31mthat must not appear\n",
+        );
+        let state = SessionsApiState::with_dynamic(
+            st,
+            controls,
+            logs,
+            Some(store.clone()),
+            None,
+            Vec::new(),
+        );
+        store
+            .append_session_event(
+                "sess-a",
+                1_700_000_000_000,
+                r#"{"time":"2026-01-01T00:00:00Z","level":"info","component":"session","event":"started","message":"session started on engine claude"}"#,
+            )
+            .unwrap();
+        let app = router(state);
+        let res = app
+            .oneshot(get_request("/api/v1/sessions/sess-a/log"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_string(res.into_body()).await;
+        let value: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(value["session"], "sess-a");
+        let log_text = value["log"].as_str().unwrap();
+        assert!(
+            log_text.contains("\"event\":\"started\""),
+            "got: {log_text}"
+        );
+        assert!(
+            !log_text.contains("raw terminal screen bytes"),
+            "got: {log_text}"
+        );
+        assert!(!log_text.contains("\x1b[31m"), "got: {log_text}");
     }
 
     #[tokio::test]

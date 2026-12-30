@@ -26,6 +26,7 @@ path and stay deferred to KA-106.
 
 from __future__ import annotations
 
+import json
 import hashlib
 import re
 import pathlib
@@ -237,9 +238,22 @@ def _retry_transient(fn, *args, attempts=6, delay=2.0, **kwargs):
         return last[0]
 
 
+def _log_events(log):
+    """The event names of a session log; a line that is no event reads as None."""
+    out = []
+    for line in (log or "").splitlines():
+        if not line.strip():
+            continue
+        try:
+            out.append(json.loads(line).get("event"))
+        except (ValueError, AttributeError):
+            out.append(None)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # J7-04 message: a non-empty message is accepted (202) and the session log
-# stays readable; an empty message is rejected with 400.
+# lists the start as an event, without the text of the message; an empty message is rejected with 400.
 # ---------------------------------------------------------------------------
 def run_message(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
@@ -254,10 +268,11 @@ def run_message(ctx, engine):
                     "actual=%r expected=202 resp=%r" % (code, _resp))
     lcode, log = ctx.env.rest.get_text("%s/%s/log" % (_base(ctx), NAME))
     ctx.assert_eq("log.code", lcode, 200)
-    # A live session's log carries its startup content; an empty log means the
-    # session (or the log route) is broken.
-    ctx.assert_true("log.has.content", len((log or "").strip()) > 0,
-                    "log=%r" % (log or "")[:200])
+    # The log lists the events of the session, the start among them, and never
+    # the text of the conversation.
+    events = _log_events(log)
+    ctx.assert_true("log.started", "started" in events, "events=%r log=%r" % (events, (log or "")[:200]))
+    ctx.assert_true("log.no.conversation", "hello j7" not in (log or ""), "log=%r" % (log or "")[:400])
     ecode, eres = ctx.env.rest.post_json("%s/%s/message" % (_base(ctx), NAME),
                                          {"text": ""})
     ctx.assert_eq("message.empty.code", ecode, 400)
@@ -296,6 +311,11 @@ def run_lifecycle(ctx, engine):
     scode, _r3 = ctx.env.rest.post_json("%s/%s/start" % (_base(ctx), NAME))
     ctx.assert_eq("start.code", scode, 200)
     ctx.assert_eq("started.phase", _phase(ctx, NAME), "Running")
+    # The log keeps the stop and both starts.
+    _code, log = ctx.env.rest.get_text("%s/%s/log" % (_base(ctx), NAME))
+    events = _log_events(log)
+    ctx.assert_true("log.lifecycle", "stopped" in events and events.count("started") >= 2,
+                    "events=%r" % events)
 
 
 # ---------------------------------------------------------------------------
@@ -336,6 +356,7 @@ def run_log_tail(ctx, engine):
     ctx.assert_true("log.tail.code", tcode == 200,
                     "actual=%r expected=200 resp=%r" % (tcode, tail2))
     full_lines = [l for l in (full or "").splitlines() if l.strip()]
+    ctx.assert_true("log.tail.events", None not in _log_events(tail2), "tail=%r" % tail2)
     tail_lines = [l for l in (tail2 or "").splitlines() if l.strip()]
     # The last lines of a terminal can be blank, so the count is of all lines.
     ctx.assert_true("log.tail.count", 0 < len((tail2 or "").splitlines()) <= 2,

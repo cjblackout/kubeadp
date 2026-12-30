@@ -319,7 +319,7 @@ pub fn materialize_claude_code(
         Ok(InjectOutcome::Unchanged) => {}
         Ok(InjectOutcome::Tracked) => {
             log.push(format!(
-                "ERROR: instructions: per-session CLAUDE.md {} is tracked in the repository; not touched",
+                "instructions: per-session CLAUDE.md {} is tracked in the repository; not touched",
                 per_target.display()
             ));
         }
@@ -674,7 +674,7 @@ pub fn materialize_antigravity(
             Ok(InjectOutcome::Unchanged) => {}
             Ok(InjectOutcome::Tracked) => {
                 log.push(format!(
-                    "ERROR: instructions: per-session GEMINI.md {} is tracked in the repository; not touched",
+                    "instructions: per-session GEMINI.md {} is tracked in the repository; not touched",
                     per_target.display()
                 ));
             }
@@ -757,7 +757,7 @@ pub fn materialize_opencode(
         Ok(InjectOutcome::Unchanged) => {}
         Ok(InjectOutcome::Tracked) => {
             log.push(format!(
-                "ERROR: instructions: per-session AGENTS.md {} is tracked in the repository; not touched",
+                "instructions: per-session AGENTS.md {} is tracked in the repository; not touched",
                 per_target.display()
             ));
         }

@@ -184,7 +184,7 @@ fn reposync_first_sync_creates_worktree_and_symlink() {
     // Structured JSON status line on stderr.
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("\"repo\":\"proj\"") && err.contains("\"repository synced\""),
+        err.contains("\"repo\":\"proj\"") && err.contains("\"repository updated\""),
         "expected structured status line, got {err}"
     );
     assert!(

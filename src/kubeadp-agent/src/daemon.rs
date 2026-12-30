@@ -114,7 +114,7 @@ pub fn prepare_jobs(config: &Config) {
     // `antigravity_home::prepare_antigravity_home`), so nothing here blocks or
     // logs for an engine the worker will never start.
     prepare_default_engine_home(config, engine, &config.home);
-    tracing::info!(
+    tracing::debug!(
         component = "worker",
         engine = engine,
         "prepared default engine home"
@@ -445,7 +445,7 @@ pub fn spawn_liveness(api: Option<SocketAddr>) {
         None,
     ) {
         Ok(_) => {
-            tracing::info!(component = "worker", listen = %listen, "liveness listener started")
+            tracing::debug!(component = "worker", listen = %listen, "liveness listener started")
         }
         Err(e) => {
             tracing::error!(

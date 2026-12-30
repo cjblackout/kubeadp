@@ -10,7 +10,8 @@ orchestrator.go):
   deterministic UUIDv5 of the name).
 - start/stop/restart forward to the worker and the CRD status reflects the
   transition (Stopped / Running + restartCount++ / Running).
-- message appends to the session log; log serves it (tail = last N lines).
+- log serves the events of the session, one JSON object per line (tail = last N
+  events); text of a message is never in it.
 
 Sessions are stored as CRDs in FakeCluster.objects under kind "agentsession"
 so the journey can read the CRD as an independent source of truth.
@@ -20,7 +21,8 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from typing import Any, Dict, Optional, Tuple
+import json
+from typing import Any, Dict, Optional, Tuple, List
 
 
 def session_uuid5(name: str) -> str:
@@ -66,15 +68,10 @@ def to_response(crd: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-# A freshly started session logs these lines in order (the supervisor
-# bootstrap), before any injected message.
-_BASE_LOG = [
-    "session bootstrap",
-    "session initializing",
-    "session engine up",
-    "session attaching",
-    "session ready",
-]
+def _event(name: str, event: str, message: str, **facts: Any) -> str:
+    """One line of the session event log."""
+    return json.dumps({"time": "2026-01-01T00:00:00Z", "session": name,
+                       "event": event, "message": message, **facts})
 
 
 class FakeSessionBackend:
@@ -149,7 +146,7 @@ class FakeSessionBackend:
             "status": {},
         }
         self._converge(name, crd)
-        crd.setdefault("_log", []).extend(_BASE_LOG)
+        crd.setdefault("_log", []).append(_event(name, "started", "session started"))
         self.cluster.apply(crd)
         return {"code": 201, "obj": to_response(crd)}
 
@@ -167,28 +164,28 @@ class FakeSessionBackend:
         return {"code": 204, "obj": None}
 
     def _control(self, name: str, phase: str, extra: Optional[Dict[str, Any]],
-                 log_line: str) -> Dict[str, Any]:
+                 events: List[str]) -> Dict[str, Any]:
         crd = self._get(name)
         if crd is None:
             return {"code": 404, "obj": {"error": "AgentSession not found", "message": "", "code": 404}}
         crd["status"]["phase"] = phase
         if extra:
             crd["status"].update(extra)
-        crd.setdefault("_log", []).append(log_line)
+        crd.setdefault("_log", []).extend(_event(name, e, "session " + e) for e in events)
         self.cluster.apply(crd)
         return {"code": 200, "obj": to_response(crd)}
 
     def start(self, name: str) -> Dict[str, Any]:
-        return self._control(name, "Running", None, "session started")
+        return self._control(name, "Running", None, ["started"])
 
     def stop(self, name: str) -> Dict[str, Any]:
         return self._control(name, "Stopped", {"lastExitReason": "UserStopped"},
-                             "session stopped")
+                             ["stopped"])
 
     def restart(self, name: str) -> Dict[str, Any]:
         return self._control(name, "Running",
                              {"restartCount": (self._get(name)["status"].get("restartCount", 0) + 1)},
-                             "session restarted")
+                             ["stopped", "started"])
 
     def message(self, name: str, body: Dict[str, Any]) -> Dict[str, Any]:
         crd = self._get(name)
@@ -198,7 +195,7 @@ class FakeSessionBackend:
         if not text:
             return {"code": 400, "obj": {"error": "Invalid request body",
                                          "message": "text is required", "code": 400}}
-        crd.setdefault("_log", []).append("input: %s" % text)
+        crd.setdefault("_log", []).append(_event(name, "turn_started", "turn started"))
         self.cluster.apply(crd)
         return {"code": 202, "obj": {"text": text}}
 

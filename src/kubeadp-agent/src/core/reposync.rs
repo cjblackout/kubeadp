@@ -1798,14 +1798,36 @@ fn configure_worktree(repo: &Repo, sha: &str, worktree: &Worktree) -> Result<()>
     Ok(())
 }
 
+/// Number of commits in `new` that are not reachable from `old`, i.e. the
+/// commits this update brings in. `None` when it cannot be determined (for
+/// example the range or the count fails); the sync itself is unaffected.
+fn count_new_commits(repo: &Repo, old: Option<&str>, new: &str) -> Option<u64> {
+    // Run in the repo root: the objects of the fetch live there.
+    let mut cmd = git_base_command().ok()?;
+    cmd.arg("-C").arg(&repo.root);
+    match old {
+        // First sync for the worktree: every commit of the fetched ref is new.
+        None | Some("") => cmd.args(["rev-list", "--count", new]),
+        Some(old) => cmd.args(["rev-list", "--count", &format!("{old}..{new}")]),
+    };
+    git_stdout(&mut cmd)?.trim().parse::<u64>().ok()
+}
+
+/// Logs a *successful update* of a repository: one line per changed sync, with
+/// the repository, ref, old and new revision and the number of new commits.
+/// A sync that produced no change logs nothing (an unchanged repository is not
+/// a state change a person can use, so it is not worth a line).
 fn status_line(repo: &Repo, old: Option<&str>, new: &str, elapsed: Duration) {
+    let new_commits = count_new_commits(repo, old, new);
     tracing::info!(
         component = "repo-sync",
         repo = %repo.name,
+        r#ref = %repo.reference,
         old_rev = old.unwrap_or("-"),
         new_rev = %new,
+        new_commits = new_commits,
         elapsed_ms = elapsed.as_millis() as u64,
-        "repository synced"
+        "repository updated"
     );
 }
 
@@ -1840,8 +1862,8 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
     let elapsed = || started.elapsed();
 
     if old.as_deref() == Some(sha.as_str()) {
-        // Already at the fetched commit; no update needed.
-        status_line(repo, old.as_deref(), &sha, elapsed());
+        // Already at the fetched commit; no update needed. Log nothing: an
+        // unchanged sync is not a state change.
         return Ok(CycleOutcome::UpToDate {
             sha,
             elapsed: elapsed(),
@@ -2615,6 +2637,87 @@ link = "/workspace/c"
             init_repo(&repo).unwrap();
             assert!(sanity_check_repo(&repo), "after wipe+init it must be valid");
             assert!(!root.join("junk").exists(), "the junk file must be gone");
+        });
+    }
+
+    #[test]
+    fn changed_sync_logs_one_line_unchanged_sync_logs_none() {
+        // A sync that brings new commits logs one `repository updated` line with
+        // the repo, ref, revisions and commit count; an unchanged sync logs
+        // nothing. This is what item 3 of the task mandates.
+        with_runtime_dir(|dir| {
+            // A real local origin with one commit on `main`, plus a second commit
+            // we add later to force a change on the second round-trip.
+            let origin = dir.join("origin");
+            std::fs::create_dir_all(&origin).unwrap();
+            run_git(
+                git_base_command().unwrap().args([
+                    "-C",
+                    &origin.to_string_lossy(),
+                    "init",
+                    "-b",
+                    "main",
+                ]),
+                "init origin",
+            )
+            .unwrap();
+            let ident = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            let mut c = git_base_command().unwrap();
+            c.args(["-C", &origin.to_string_lossy()]).args(ident);
+            c.args(["commit", "--allow-empty", "-m", "one"]);
+            run_git(&mut c, "origin commit one").unwrap();
+
+            let root = dir.join("roots").join("r");
+            let repo = Repo {
+                name: "r".to_string(),
+                url: origin.to_string_lossy().into_owned(),
+                reference: "main".to_string(),
+                root: root.clone(),
+                link: dir.join("out").join("r"),
+                period: Duration::from_secs(300),
+                depth: 0,
+                fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
+                token_env: None,
+                username_env: None,
+            };
+
+            // First sync: the worktree has no checkout yet -> old is None -> the
+            // update is a change and must log exactly one line.
+            let first = crate::logging::capture_lines("repo-sync", "info", || {
+                sync_one(&repo, None).unwrap();
+            });
+            assert_eq!(first.len(), 1, "one line for a changed sync: {first:?}");
+            assert_eq!(first[0]["component"], "repo-sync");
+            assert_eq!(first[0]["message"], "repository updated");
+            assert_eq!(first[0]["repo"], "r");
+            assert_eq!(first[0]["ref"], "main");
+            assert_eq!(first[0]["old_rev"], "-");
+            assert_eq!(first[0]["new_commits"], 1, "first sync brings 1 commit");
+
+            // Second sync: already up to date -> nothing is logged.
+            let second = crate::logging::capture_lines("repo-sync", "info", || {
+                sync_one(&repo, None).unwrap();
+            });
+            assert!(
+                second.is_empty(),
+                "an unchanged sync must log nothing: {second:?}"
+            );
+
+            // A real change (a new commit on the origin) logs again, now with the
+            // old revision filled in.
+            let mut c = git_base_command().unwrap();
+            c.args(["-C", &origin.to_string_lossy()]).args(ident);
+            c.args(["commit", "--allow-empty", "-m", "two"]);
+            run_git(&mut c, "origin commit two").unwrap();
+            let third = crate::logging::capture_lines("repo-sync", "info", || {
+                sync_one(&repo, None).unwrap();
+            });
+            assert_eq!(third.len(), 1, "a second change logs again: {third:?}");
+            assert_eq!(
+                third[0]["old_rev"], first[0]["new_rev"],
+                "old_rev is the previous tip"
+            );
+            assert_eq!(third[0]["new_commits"], 1);
         });
     }
 

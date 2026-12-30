@@ -741,7 +741,10 @@ async function installMockRoutes(page, state) {
       ]);
     }
     if (/\/agentsessions\/[^/]+\/cat$/.test(p)) return text('# Release retro\n');
-    if (/\/agentsessions\/[^/]+\/log$/.test(p)) return text('session started\nreading README.md\n');
+    if (/\/agentsessions\/[^/]+\/log$/.test(p)) return text([
+      { time: '2026-12-30T09:00:00Z', event: 'started', message: 'session started on engine antigravity', engine: 'antigravity' },
+      { time: '2026-12-30T09:05:00Z', event: 'turn_finished', message: 'turn finished', duration_ms: 295000 },
+    ].map((e) => JSON.stringify(e)).join('\n') + '\n');
     if (/\/jobs\/[^/]+\/cat$/.test(p)) return text('');
     if (/\/jobs\/[^/]+\/todo$/.test(p)) return json([]);
     if (/\/jobs\/[^/]+\/permissions$/.test(p)) return json([]);

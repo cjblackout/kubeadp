@@ -4,6 +4,8 @@ use crate::orchestrate::logging::{log_error, log_event};
 use crate::orchestrate::pty::{
     kill_process_group_with_grace, poll_and_read_pty, spawn_in_pty, KillResult, Pty,
 };
+#[cfg(feature = "a2a")]
+use crate::orchestrate::session_events::SessionEvents;
 use crate::orchestrate::session_file::{
     classify_transcript, get_transcript_fingerprint, output_contains_resume_not_found,
     quarantine_corrupt_session_file, ResumeFailTracker, TranscriptStatus, RESUME_NOT_FOUND_ERROR,
@@ -30,6 +32,210 @@ pub fn format_tail_utf8_safe(buf: &[u8], max_bytes: usize) -> String {
         buf
     };
     String::from_utf8_lossy(slice).replace('\n', "\\n")
+}
+
+/// Reduces a captured screen buffer to printable lowercase text: ANSI escape
+/// sequences and control characters are removed so known exit-reason phrases
+/// still match. Used only to *classify* a reason; the result is a fixed label,
+/// never free text from the screen.
+fn classify_clean_text(buf: &[u8]) -> String {
+    let raw = String::from_utf8_lossy(buf);
+    let stripped = crate::core::job::strip_ansi_escapes(&raw);
+    stripped
+        .chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// The reason a process ended that was neither asked to stop nor given a reason
+/// while it ran: the sign-in state, the API error the conversation of this run
+/// stands at, then terminal lines in the form the engines print them. A clean
+/// exit is never labelled by an error or a line. The result is a fixed label,
+/// never text of the screen or the conversation.
+fn classify_exit_reason(
+    sign_in: Option<&str>,
+    api_error: Option<&crate::engine::claude_code::transcript::TranscriptApiError>,
+    exit_code: Option<i32>,
+    clean_lines: &str,
+) -> Option<String> {
+    if sign_in == Some("not-logged-in") {
+        return Some("sign-in required or expired".to_string());
+    }
+    if exit_code == Some(0) {
+        return None;
+    }
+    if let Some(error) = api_error {
+        return Some(match (error.status, error.error_kind.as_deref()) {
+            (Some(429), _) | (None, Some("rate_limit")) => "usage limit reached".to_string(),
+            (Some(status), _) => format!("provider error (status {status})"),
+            (None, Some(kind)) => format!("provider error ({kind})"),
+            (None, None) => "provider error".to_string(),
+        });
+    }
+    classify_terminal_patterns(clean_lines)
+}
+
+/// Matches known engine-form terminal lines, each fired only when the phrase is
+/// a whole line (or opens the line) — the form the engines print them — so a
+/// phrase buried in conversation text never matches. The returned version
+/// states that it came from the terminal.
+fn classify_terminal_patterns(clean_lines: &str) -> Option<String> {
+    for line in clean_lines.split('\n') {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(reason) = classify_terminal_line(line) {
+            return Some(reason);
+        }
+    }
+    None
+}
+
+/// Classifies a single whole terminal line against engine-form phrase tables.
+fn classify_terminal_line(line: &str) -> Option<String> {
+    let lower = line.trim().to_lowercase();
+    let l = lower.as_str();
+    if starts_with_any(
+        l,
+        &[
+            "usage limit",
+            "rate limit",
+            "limit reached",
+            "too many requests",
+            "quota exceeded",
+        ],
+    ) {
+        return Some(usage_limit_reason(l));
+    }
+    if starts_with_any(
+        l,
+        &[
+            "provider error",
+            "api error",
+            "internal server error",
+            "bad gateway",
+        ],
+    ) {
+        return Some(match extract_http_status(l) {
+            Some(s) => format!("provider error (status {s}) (from terminal)"),
+            None => "provider error (from terminal)".to_string(),
+        });
+    }
+    if starts_with_any(
+        l,
+        &[
+            "network error",
+            "connection refused",
+            "connection reset",
+            "timed out",
+            "econnrefused",
+            "could not connect",
+        ],
+    ) {
+        return Some("network error (from terminal)".to_string());
+    }
+    if starts_with_any(
+        l,
+        &[
+            "terms of service",
+            "accept the terms",
+            "please accept the terms",
+            "first run",
+            "setup required",
+        ],
+    ) {
+        return Some("terms or first-start screen (from terminal)".to_string());
+    }
+    if starts_with_any(l, &["out of memory", "allocation failed", "killed by oom"]) {
+        return Some("out of memory (from terminal)".to_string());
+    }
+    if starts_with_any(
+        l,
+        &[
+            "invalid configuration",
+            "configuration error",
+            "invalid config",
+            "misconfigured",
+        ],
+    ) {
+        return Some("configuration error (from terminal)".to_string());
+    }
+    None
+}
+
+fn starts_with_any(line: &str, phrases: &[&str]) -> bool {
+    phrases.iter().any(|p| line.starts_with(p))
+}
+
+/// Builds the usage-limit reason, carrying the reset/retry time when the engine
+/// names one (for example "Rate limit exceeded, retry at 14:32").
+fn usage_limit_reason(line: &str) -> String {
+    match extract_reset_time(line) {
+        Some(t) => format!("usage limit reached (resets at {t}) (from terminal)"),
+        None => "usage limit reached (from terminal)".to_string(),
+    }
+}
+
+/// Extracts a clock time (`H:MM` / `HH:MM`) the engine names for a rate limit.
+fn extract_reset_time(line: &str) -> Option<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
+    let colon = (1..chars.len()).find(|&i| chars[i] == ':' && digit(i - 1) && digit(i + 1))?;
+    let start = if colon > 1 && digit(colon - 2) {
+        colon - 2
+    } else {
+        colon - 1
+    };
+    let end = (colon..chars.len())
+        .find(|&i| i > colon && !digit(i))
+        .unwrap_or(chars.len());
+    Some(chars[start..end].iter().collect())
+}
+
+/// Extracts a 3-digit HTTP status that follows a status marker the engine
+/// prints ("HTTP 429", "status 429", "API Error: 429") — never the first
+/// 4xx/5xx number in arbitrary text.
+fn extract_http_status(clean: &str) -> Option<String> {
+    for marker in ["http", "status", "api error"] {
+        if let Some(idx) = clean.find(marker) {
+            let tail: Vec<char> = clean[idx + marker.len()..].chars().take(20).collect();
+            if let Some(code) = find_status_code(&tail) {
+                return Some(code);
+            }
+        }
+    }
+    None
+}
+
+/// Finds the first 3-or-4-digit status code group in a window, preferring a
+/// 4xx/5xx (a real HTTP error) over an earlier 2xx/3xx code.
+fn find_status_code(window: &[char]) -> Option<String> {
+    let mut i = 0;
+    let mut first: Option<String> = None;
+    while i < window.len() {
+        if !window[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < window.len() && window[j].is_ascii_digit() {
+            j += 1;
+        }
+        let digits: String = window[i..j].iter().collect();
+        if digits.len() >= 3 {
+            let code = &digits[..3];
+            if code.starts_with('4') || code.starts_with('5') {
+                return Some(code.to_string());
+            }
+            if first.is_none() {
+                first = Some(code.to_string());
+            }
+        }
+        i = j;
+    }
+    first
 }
 
 /// Ensures a session's working directory exists, creating it if missing.
@@ -87,6 +293,7 @@ pub fn run_session_loop(
     shared_state: Arc<Mutex<SupervisorState>>,
     shutdown: Arc<AtomicBool>,
     session_logs: Arc<SessionLogs>,
+    events: crate::orchestrate::session_events::SessionEvents,
 ) {
     // The session config is read from the control's shared slot at the start
     // of every iteration, so a live remote-control switch (which updates the
@@ -192,6 +399,7 @@ pub fn run_session_loop(
                 &pty_input,
                 &control.config_slot,
                 &control.rc_switch,
+                &events,
             )
         }));
 
@@ -258,6 +466,12 @@ pub fn run_session_loop(
                 save_shared_state(&state_root, &shared_state);
 
                 if failed {
+                    events.record(
+                        &session.name,
+                        "failed",
+                        &format!("session failed after {} crashes", restart_count),
+                        &[],
+                    );
                     // Fix #3: failed cooldown instead of sleeping forever.
                     handle_failed_cooldown(
                         &session,
@@ -311,8 +525,13 @@ pub fn run_session_loop(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        SessionMemorySink::from_session(&state_root, &session, Arc::new(TurnState::new()))
-            .session_end();
+        SessionMemorySink::from_session(
+            &state_root,
+            &session,
+            Arc::new(TurnState::new()),
+            events.clone(),
+        )
+        .session_end();
     }
 
     let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -625,6 +844,7 @@ pub(crate) struct SessionMemorySink {
     url: Option<String>,
     api_key: Option<String>,
     turn_state: Arc<TurnState>,
+    events: SessionEvents,
 }
 
 #[cfg(feature = "a2a")]
@@ -633,6 +853,7 @@ impl SessionMemorySink {
         state_root: &Path,
         session: &SessionConfig,
         turn_state: Arc<TurnState>,
+        events: SessionEvents,
     ) -> Self {
         let value = |name: &str| {
             session
@@ -677,6 +898,7 @@ impl SessionMemorySink {
             url,
             api_key,
             turn_state,
+            events,
         }
     }
 
@@ -705,6 +927,7 @@ impl SessionMemorySink {
             url,
             api_key,
             turn_state,
+            events: SessionEvents::disabled(),
         }
     }
 }
@@ -715,6 +938,8 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
         // The turn start is noted regardless of the memory sync: the live
         // remote-control switch reads it.
         self.turn_state.note_turn_start();
+        self.events
+            .record(&self.session_id, "turn_started", "turn started", &[]);
         if !self.records_turns() {
             return Ok(());
         }
@@ -768,6 +993,15 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
         // The turn activity is noted regardless of the memory sync: the live
         // remote-control switch reads it.
         self.turn_state.note_turn_end();
+        // Duration comes from the turn state (ms); only reported when we have a
+        // start without a later end, so a single turn is not told twice.
+        let duration_ms = self.turn_state.turn_duration_ms();
+        self.events.record(
+            &self.session_id,
+            "turn_finished",
+            "turn finished",
+            &[("duration_ms", serde_json::json!(duration_ms))],
+        );
         if !self.records_turns() {
             return Ok(());
         }
@@ -866,6 +1100,8 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
     }
 
     fn compaction(&self) -> Result<(), String> {
+        self.events
+            .record(&self.session_id, "compaction", "session compacted", &[]);
         self.session_compaction();
         Ok(())
     }
@@ -924,6 +1160,19 @@ impl TurnState {
             return None;
         }
         Some(start > self.last_turn_end_ms.load(Ordering::SeqCst))
+    }
+
+    /// The duration in ms of the turn that ended most recently, from its start
+    /// to its end; `0` when there is no previous turn (the first turn end
+    /// reports 0 rather than inventing a duration).
+    #[cfg_attr(not(feature = "a2a"), allow(dead_code))]
+    pub(crate) fn turn_duration_ms(&self) -> u64 {
+        let start = self.turn_start_ms.load(Ordering::SeqCst);
+        let end = self.last_turn_end_ms.load(Ordering::SeqCst);
+        if start == 0 || end < start {
+            return 0;
+        }
+        end - start
     }
 
     /// Whether the last output is at least `stale_ms` old (the silence
@@ -1193,6 +1442,7 @@ fn run_session_iteration(
     pty_input: &Arc<Mutex<crate::orchestrate::pty::PtyInput>>,
     config_slot: &Arc<Mutex<SessionConfig>>,
     rc_switch: &Arc<AtomicBool>,
+    events: &crate::orchestrate::session_events::SessionEvents,
 ) -> bool {
     let ctx = SessionIterationContext {
         session,
@@ -1220,6 +1470,12 @@ fn run_session_iteration(
                 "retry",
                 &e.to_string(),
                 "failed to resolve the session engine",
+            );
+            events.record(
+                &session.name,
+                "error",
+                &format!("failed to resolve the session engine: {e}"),
+                &[],
             );
             handle_spawn_error(
                 &ctx,
@@ -1651,6 +1907,7 @@ fn run_session_iteration(
             state_root,
             session,
             turn_state.clone(),
+            events.clone(),
         ));
         let sink: Option<Box<dyn crate::core::a2a::local_api::LocalSink>> =
             match crate::core::a2a::outbound::OutboundSender::from_env(
@@ -2432,6 +2689,21 @@ fn run_session_iteration(
     }
     save_shared_state(state_root, shared_state);
 
+    let started_model = session
+        .model
+        .clone()
+        .unwrap_or_else(|| "default".to_string());
+    events.record(
+        &session.name,
+        "started",
+        &format!("session started on engine {engine}"),
+        &[
+            ("engine", serde_json::json!(engine)),
+            ("model", serde_json::json!(started_model)),
+            ("restart_count", serde_json::json!(*restart_count)),
+        ],
+    );
+
     // 6b. Post-spawn hook: a server-backed engine (opencode) starts a
     // background warm-up here. The per-spawn `spawn_stop` flag is set when this
     // iteration's PTY loop exits (stop, restart, crash, or supervisor shutdown
@@ -2693,6 +2965,20 @@ fn run_session_iteration(
                             "Remote control is now off."
                         },
                     );
+                    events.record(
+                        &session.name,
+                        if target_on {
+                            "remote_control_on"
+                        } else {
+                            "remote_control_off"
+                        },
+                        if target_on {
+                            "remote control switched on"
+                        } else {
+                            "remote control switched off"
+                        },
+                        &[("engine", serde_json::json!(engine))],
+                    );
                     pty_input
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -2846,6 +3132,7 @@ fn run_session_iteration(
                                     sess_st.start_blocked_lines.clear();
                                 }
                             }
+                            exit_reason = None;
                         }
                         crate::engine::setup::StartupGateTransition::EnterBlocked {
                             lines,
@@ -2858,6 +3145,13 @@ fn run_session_iteration(
                                 Some(reason.clone()),
                             );
                             log_event(&session.name, &reason);
+                            events.record(
+                                &session.name,
+                                "waiting_for_input",
+                                "the start screen of the engine waits for an answer",
+                                &[("engine", serde_json::json!(engine))],
+                            );
+                            exit_reason = Some("start blocked".to_string());
                             let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some(sess_st) = st.sessions.get_mut(&session.name) {
                                 sess_st.status = SessionStatus::StartBlocked;
@@ -2967,26 +3261,34 @@ fn run_session_iteration(
                         || (!agent_has_sign_in && !sign_in_auth_without_file);
                     let health_changed = {
                         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-                            if is_signed_out_now {
-                                if sess_st.last_health_result.as_deref() != Some("not-logged-in") {
-                                    sess_st.last_health_result = Some("not-logged-in".to_string());
-                                    true
-                                } else {
-                                    false
+                        match st.sessions.get_mut(&session.name) {
+                            Some(sess_st) => {
+                                let was_signed_out =
+                                    sess_st.last_health_result.as_deref() == Some("not-logged-in");
+                                if is_signed_out_now != was_signed_out {
+                                    let health = if is_signed_out_now {
+                                        "not-logged-in"
+                                    } else {
+                                        "ok"
+                                    };
+                                    sess_st.last_health_result = Some(health.to_string());
                                 }
-                            } else if sess_st.last_health_result.as_deref() == Some("not-logged-in")
-                            {
-                                sess_st.last_health_result = Some("ok".to_string());
-                                true
-                            } else {
-                                false
+                                is_signed_out_now != was_signed_out
                             }
-                        } else {
-                            false
+                            None => false,
                         }
                     };
                     if health_changed {
+                        if is_signed_out_now {
+                            events.record(
+                                &session.name,
+                                "signed_out",
+                                "sign-in lost; waiting for re-authentication",
+                                &[],
+                            );
+                        } else {
+                            events.record(&session.name, "signed_in", "sign-in restored", &[]);
+                        }
                         save_shared_state(state_root, shared_state);
                     }
 
@@ -3083,7 +3385,7 @@ fn run_session_iteration(
                             child_is_unkillable = true;
                         }
                     }
-                    exit_reason = None;
+                    exit_reason = Some("hang detected".to_string());
                     break;
                 }
 
@@ -3268,46 +3570,124 @@ fn run_session_iteration(
     let exit_code = captured_status.as_ref().and_then(|s| s.code());
     let exit_signal = captured_status.as_ref().and_then(|s| s.signal());
 
-    if exit_reason.is_none() {
-        if exit_code == Some(125) {
-            // 125 is the sandbox launcher's "setup failed, command never ran":
-            // surface the reason in `status` instead of a bare `exit: 125`.
-            let first = String::from_utf8_lossy(&tail_buf)
+    // A reason decided while the run was live (sign-in renewed, pty-closed,
+    // hang, start blocked, unkillable) is authoritative over anything derived
+    // from the terminal. It is taken here so the rc/signal fallback below never
+    // masks the terminal classification for an abnormal exit.
+    let persisted_reason = exit_reason.take();
+
+    // The rc/signal itself is a fact (never free text), used only as a fallback
+    // when neither a reliable reason nor a terminal phrase matched.
+    let code_reason = if exit_code == Some(125) {
+        // 125 is the sandbox launcher's "setup failed, command never ran".
+        // Its first line is the launcher's own message: no engine has written yet.
+        let first: String =
+            crate::core::job::strip_ansi_escapes(&String::from_utf8_lossy(&tail_buf))
                 .lines()
-                .find(|l| !l.trim().is_empty())
+                .map(str::trim)
+                .find(|l| !l.is_empty())
                 .unwrap_or("")
-                .trim()
                 .chars()
+                .filter(|c| !c.is_control())
                 .take(200)
-                .collect::<String>();
-            exit_reason = Some(format!("sandbox-setup-failed (rc=125): {first}"));
-        } else if let Some(code) = exit_code {
-            exit_reason = Some(format!("exit: {}", code));
-        } else if let Some(sig) = exit_signal {
-            exit_reason = Some(format!("signal: {}", sig));
+                .collect();
+        Some(format!("sandbox-setup-failed (rc=125): {first}"))
+    } else if let Some(code) = exit_code {
+        Some(format!("exit: {code}"))
+    } else {
+        exit_signal.map(|sig| format!("signal: {sig}"))
+    };
+
+    // Whether this run ends by request. A stop always names itself as the
+    // reason; it is never shadowed by a pattern or the terminal.
+    let stopped_by_operator = is_desired_stopped(shared_state, &session.name);
+    let paused_by_operator = paused.load(Ordering::SeqCst);
+    let supervisor_stopped =
+        shutdown.load(Ordering::SeqCst) || paused_by_operator || stopped_by_operator;
+    let next = if supervisor_stopped {
+        "stop"
+    } else {
+        "restart"
+    };
+
+    // The reason, from reliable sources first — never free terminal text.
+    // Order: (1) a requested stop, (2) a reason decided while the run was live,
+    // (3) the auth probe's sign-in state, (4) the API error the transcript of this
+    // run ends at, (5) known engine-form terminal lines — and (5) only for a
+    // non-zero, unrequested exit, so a clean exit is never labelled by what the
+    // conversation happened to talk about. The remaining rc/signal is the
+    // fallback.
+    let sign_in_state = {
+        let st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+        st.sessions
+            .get(&session.name)
+            .and_then(|s| s.last_health_result.clone())
+    };
+    let reason = if supervisor_stopped {
+        if stopped_by_operator {
+            "stopped on request".to_string()
+        } else if paused_by_operator {
+            "paused on request".to_string()
         } else {
-            exit_reason = Some("unknown".to_string());
+            "stopped by the supervisor".to_string()
         }
-    }
-
-    // The tail can contain the remote-control URL; keep it out of the log.
-    let tail_snapshot = format_tail_utf8_safe(&tail_buf, 500);
-    let sanitized_tail = match rc_observer.as_ref() {
-        Some(o) => o.redact(&tail_snapshot),
-        None => tail_snapshot,
+    } else if let Some(persisted) = persisted_reason {
+        persisted
+    } else {
+        if eng.has_session_transcript() {
+            // The last lines may have been written after the last look.
+            let _ = sign_in_tracker.poll(&active_session_file);
+        }
+        classify_exit_reason(
+            sign_in_state.as_deref(),
+            sign_in_tracker.api_error.as_ref(),
+            exit_code,
+            &classify_clean_text(&tail_buf),
+        )
+        .or(code_reason)
+        .unwrap_or_else(|| "unknown; see the session transcript and terminal".to_string())
     };
-    let exit_desc = match (exit_code, exit_signal) {
-        (Some(c), _) => format!("rc={}", c),
-        (None, Some(s)) => format!("signal={}", s),
-        (None, None) => "rc=unknown".to_string(),
-    };
 
-    log_event(
+    crate::orchestrate::logging::log_exit(&crate::orchestrate::logging::SessionExit {
+        session_name: session.name.clone(),
+        engine: engine.clone(),
+        exit_code,
+        exit_signal,
+        uptime_secs: uptime,
+        restart_count: *restart_count,
+        supervisor_stopped,
+        next: next.to_string(),
+        reason: reason.clone(),
+    });
+
+    let exit_event = if supervisor_stopped {
+        "stopped"
+    } else {
+        "exited"
+    };
+    events.record(
         &session.name,
-        &format!(
-            "Process exited ({}, uptime={:.1}s); last output: {}",
-            exit_desc, uptime, sanitized_tail
-        ),
+        exit_event,
+        &format!("session exited on engine {engine} ({reason}); {next}"),
+        &[
+            ("engine", serde_json::json!(engine)),
+            (
+                "exit_code",
+                exit_code
+                    .map(|c| serde_json::json!(c))
+                    .unwrap_or(serde_json::Value::Null),
+            ),
+            (
+                "exit_signal",
+                exit_signal
+                    .map(|s| serde_json::json!(s))
+                    .unwrap_or(serde_json::Value::Null),
+            ),
+            ("uptime_secs", serde_json::json!(uptime)),
+            ("restart_count", serde_json::json!(*restart_count)),
+            ("reason", serde_json::json!(reason)),
+            ("next", serde_json::json!(next)),
+        ],
     );
 
     // Self-healing: if launch with --session-id exited within the configured
@@ -3437,7 +3817,7 @@ fn run_session_iteration(
                 None
             };
             sess_st.uptime_secs = Some(uptime);
-            sess_st.last_exit_reason = exit_reason;
+            sess_st.last_exit_reason = Some(reason.clone());
             if child_is_unkillable {
                 sess_st.status = SessionStatus::Failed;
             }
@@ -4365,6 +4745,7 @@ mod tests {
         let pty_input = Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1)));
         let config_slot = Arc::new(Mutex::new(session.clone()));
         let rc_switch = Arc::new(AtomicBool::new(false));
+        let events = crate::orchestrate::session_events::SessionEvents::disabled();
 
         run_session_iteration(
             &session,
@@ -4388,6 +4769,7 @@ mod tests {
             &pty_input,
             &config_slot,
             &rc_switch,
+            &events,
         );
 
         if let Some(v) = saved_engine {
@@ -4802,6 +5184,7 @@ exit 0\n"
             let mut force_resume = false;
             let mut force_fresh_antigravity = false;
             let mut resume_fail_tracker = ResumeFailTracker::new();
+            let events = crate::orchestrate::session_events::SessionEvents::disabled();
             run_session_iteration(
                 &session,
                 &supervisor_config,
@@ -4824,6 +5207,7 @@ exit 0\n"
                 &pty_input,
                 &config_slot,
                 &rc_switch,
+                &events,
             )
         })
     }
@@ -5089,6 +5473,7 @@ exit 0\n"
                 shared_state,
                 shutdown2,
                 SessionLogs::new(64 * 1024).into(),
+                crate::orchestrate::session_events::SessionEvents::disabled(),
             )
         });
 
@@ -5728,7 +6113,7 @@ exit 0\n"
         // Case 1: auth status reports not logged in once .credentials.json is deleted.
         let p1 = start_probe_loop(
             "si-probe-out",
-            "signed-out",
+            "signed_out",
             "echo '{\"loggedIn\":false}'; exit 1",
             now,
         );
@@ -5893,5 +6278,211 @@ exit 0\n"
         } else {
             std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
         }
+    }
+
+    #[test]
+    fn classify_clean_text_removes_control_chars_and_ansi() {
+        // ANSI escapes + control characters + conversation text. Line endings
+        // are preserved so whole-line phrase matching still works.
+        let buf = b"\x1b[31muser: hello\x1b[0m\r\nassistant: how can I help?\x1b[2K";
+        let clean = classify_clean_text(buf);
+        assert!(!clean.contains('\x1b'), "ANSI sequences removed: {clean:?}");
+        assert!(!clean.contains('\r'), "CR removed: {clean:?}");
+        assert!(
+            !clean.contains("\x1b[2K"),
+            "erased line escape removed: {clean:?}"
+        );
+        assert!(
+            clean.contains("assistant: how can i help?"),
+            "conversation text lowered and kept printable: {clean:?}"
+        );
+        assert!(clean.chars().all(|c| c == '\n' || !c.is_control()));
+    }
+
+    #[test]
+    fn classify_exit_reason_sign_in_state_wins() {
+        // Sign-in state from the auth probe is reliable and always wins.
+        assert_eq!(
+            classify_exit_reason(Some("not-logged-in"), None, Some(1), "garbage screen text"),
+            Some("sign-in required or expired".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(Some("not-logged-in"), None, None, ""),
+            Some("sign-in required or expired".to_string())
+        );
+    }
+
+    #[test]
+    fn classify_exit_reason_names_the_api_error_of_the_run() {
+        use crate::engine::claude_code::transcript::TranscriptApiError;
+        let error = |kind: Option<&str>, status| TranscriptApiError {
+            error_kind: kind.map(str::to_string),
+            status,
+        };
+        for (e, want) in [
+            (error(Some("rate_limit"), Some(429)), "usage limit reached"),
+            (error(Some("rate_limit"), None), "usage limit reached"),
+            (error(None, Some(529)), "provider error (status 529)"),
+            (
+                error(Some("overloaded_error"), None),
+                "provider error (overloaded_error)",
+            ),
+        ] {
+            assert_eq!(
+                classify_exit_reason(None, Some(&e), Some(1), "connection refused").as_deref(),
+                Some(want)
+            );
+            // The user left the program: the error is not why it ended.
+            assert_eq!(classify_exit_reason(None, Some(&e), Some(0), ""), None);
+        }
+    }
+
+    #[test]
+    fn classify_exit_reason_known_patterns() {
+        assert_eq!(
+            classify_exit_reason(None, None, Some(1), "Rate limit exceeded, retry at 14:32"),
+            Some("usage limit reached (resets at 14:32) (from terminal)".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(
+                None,
+                None,
+                Some(1),
+                "provider error: got HTTP 429 from the API"
+            ),
+            Some("provider error (status 429) (from terminal)".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(None, None, Some(1), "connection refused: no route to host"),
+            Some("network error (from terminal)".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(
+                None,
+                None,
+                Some(1),
+                "Please accept the Terms of Service to continue"
+            ),
+            Some("terms or first-start screen (from terminal)".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(None, None, Some(1), "out of memory: allocation failed"),
+            Some("out of memory (from terminal)".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(
+                None,
+                None,
+                Some(1),
+                "invalid configuration file at /etc/claude"
+            ),
+            Some("configuration error (from terminal)".to_string())
+        );
+    }
+
+    #[test]
+    fn classify_exit_reason_sign_in_phrase_never_a_reason() {
+        // A bare sign-in phrase that is not on a whole engine-form line must
+        // never label an exit: it is usually the conversation talking about auth.
+        assert_eq!(
+            classify_exit_reason(None, None, Some(1), "Session expired, please sign in again"),
+            None
+        );
+        // A conversation line that merely quotes a phrase is not a reason.
+        assert_eq!(
+            classify_exit_reason(
+                None,
+                None,
+                Some(1),
+                "user: can you fix the rate limit issue?"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn classify_exit_reason_conversation_text_never_reason_on_clean_exit() {
+        // A normal (rc 0) exit is never labelled by what the conversation said,
+        // even when a phrase appears on its own line.
+        let conversation =
+            "user: hi there\nassistant: how can i help?\nnote: rate limit mentioned\n";
+        assert_eq!(
+            classify_exit_reason(None, None, Some(0), conversation),
+            None
+        );
+        // A quoted phrase on its own line is still not a reason for a clean exit.
+        assert_eq!(
+            classify_exit_reason(None, None, Some(0), "please accept the terms of service\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn classify_exit_reason_unknown_returns_none() {
+        assert_eq!(
+            classify_exit_reason(None, None, Some(7), "weird unknown output"),
+            None
+        );
+        assert_eq!(classify_exit_reason(None, None, None, "   "), None);
+    }
+
+    #[test]
+    fn log_exit_emits_facts_and_never_screen_text() {
+        use crate::logging::capture_lines;
+        let lines = capture_lines("supervisor", "info", || {
+            crate::orchestrate::logging::log_exit(&crate::orchestrate::logging::SessionExit {
+                session_name: "sess-1".to_string(),
+                engine: "claude".to_string(),
+                exit_code: Some(1),
+                exit_signal: None,
+                uptime_secs: 12.5,
+                restart_count: 3,
+                supervisor_stopped: false,
+                next: "restart".to_string(),
+                reason: "provider error (status 429)".to_string(),
+            });
+        });
+        assert_eq!(lines.len(), 1);
+        let l = &lines[0];
+        assert_eq!(l["level"], "info");
+        assert_eq!(l["component"], "supervisor");
+        assert_eq!(l["session"], "sess-1");
+        assert_eq!(l["engine"], "claude");
+        assert_eq!(l["exit_code"], 1);
+        assert_eq!(l["uptime_secs"], 12.5);
+        assert_eq!(l["restart_count"], 3);
+        assert_eq!(l["supervisor_stopped"], false);
+        assert_eq!(l["next"], "restart");
+        assert_eq!(l["reason"], "provider error (status 429)");
+        // The structured line must not echo the raw screen / conversation text.
+        let raw = l.to_string();
+        assert!(
+            !raw.contains("user:") && !raw.contains("\x1b"),
+            "no screen text: {raw}"
+        );
+    }
+
+    #[test]
+    fn log_exit_supervisor_session_uses_orchestrator_component() {
+        use crate::logging::capture_lines;
+        let lines = capture_lines("supervisor", "info", || {
+            crate::orchestrate::logging::log_exit(&crate::orchestrate::logging::SessionExit {
+                session_name: "supervisor".to_string(),
+                engine: "opencode".to_string(),
+                exit_code: None,
+                exit_signal: Some(9),
+                uptime_secs: 3.0,
+                restart_count: 0,
+                supervisor_stopped: true,
+                next: "stop".to_string(),
+                reason: "signal 9".to_string(),
+            });
+        });
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["component"], "orchestrator");
+        assert_eq!(lines[0]["session"], serde_json::Value::Null);
+        assert_eq!(lines[0]["exit_signal"], 9);
+        assert_eq!(lines[0]["supervisor_stopped"], true);
+        assert_eq!(lines[0]["next"], "stop");
     }
 }

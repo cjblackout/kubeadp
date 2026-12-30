@@ -745,10 +745,14 @@ export const handlers = [
 
   http.get(`${API_BASE}/namespaces/:namespace/agentsessions/:name/log`, ({ params }) => {
     const { name } = params;
-    return new HttpResponse(
-      `[${name}] session log line 1\n[${name}] session log line 2\n[${name}] session log line 3\n`,
-      { headers: { 'Content-Type': 'text/plain' } },
-    );
+    const events = [
+      { time: '2026-12-30T09:00:00Z', level: 'info', component: 'session', event: 'started', session: name, message: `Session ${name} started`, engine: 'opencode' },
+      { time: '2026-12-30T09:00:02Z', level: 'info', component: 'session', event: 'signed_in', session: name, message: 'sign-in restored' },
+      { time: '2026-12-30T09:00:05Z', level: 'info', component: 'session', event: 'turn_started', session: name, message: `Turn 1 started on ${name}`, model: 'deepseek-v4' },
+      { time: '2026-12-30T09:05:00Z', level: 'info', component: 'session', event: 'turn_finished', session: name, message: `Turn 1 finished on ${name}`, duration_ms: 295000 },
+    ];
+    const log = `${events.map((e) => JSON.stringify(e)).join('\n')}\n`;
+    return new HttpResponse(log, { headers: { 'Content-Type': 'text/plain' } });
   }),
 
   http.post(`${API_BASE}/namespaces/:namespace/agentsessions/:name/message`, async ({ params, request }) => {

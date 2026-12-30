@@ -6,6 +6,51 @@ import { LogScreen } from './LogScreen';
 
 const TAIL_LINES = 1000;
 
+/** One structured event of the session log feed, decoded from a JSON line. */
+interface SessionLogEvent {
+  time?: string;
+  level?: string;
+  component?: string;
+  event?: string;
+  session?: string;
+  message?: string;
+  [extra: string]: unknown;
+}
+
+// Fields shown inside the message carry no extra annotation.
+const EVENT_FIELDS = new Set(['time', 'level', 'component', 'event', 'session', 'message']);
+
+/**
+ * Turns one line of the session log feed into a readable row. A line that is a
+ * JSON event object becomes "<timestamp> <EVENT> <message> extra=value ...";
+ * any other line is shown as it is.
+ */
+export function formatLogEvent(raw: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+  if (!parsed || typeof parsed !== 'object') return raw;
+  const ev = parsed as SessionLogEvent;
+  if (typeof ev.event !== 'string') return raw;
+
+  const extras = Object.keys(ev)
+    .filter((k) => !EVENT_FIELDS.has(k) && ev[k] !== null)
+    .map((k) => {
+      const v = ev[k];
+      const text = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+      return `${k}=${text}`;
+    });
+  const parts: string[] = [];
+  if (ev.time) parts.push(ev.time);
+  if (ev.event) parts.push(ev.event.replace(/[_-]+/g, ' ').toUpperCase());
+  if (ev.message) parts.push(ev.message);
+  if (extras.length) parts.push(extras.join(' '));
+  return parts.join('  ');
+}
+
 /**
  * Joins a fresh tail of the log to the lines that are shown: a line keeps its
  * id while it is part of the tail, so the screen only writes what is new.
@@ -41,7 +86,8 @@ export default function SessionLog({ namespace, name }: { namespace: string; nam
   useEffect(() => {
     if (data === undefined) return;
     const text = data.replace(/\r/g, '').replace(/\n$/, '');
-    setLines((shown) => mergeTail(shown, text ? text.split('\n') : []));
+    const rows = text ? text.split('\n').map(formatLogEvent) : [];
+    setLines((shown) => mergeTail(shown, rows));
   }, [data]);
 
   const last = (list: LogLine[]) => (list.length ? Number(list[list.length - 1].id) : 0);

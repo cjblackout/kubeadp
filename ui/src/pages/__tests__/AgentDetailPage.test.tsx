@@ -421,7 +421,11 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
     await userEvent.click(within(drawer()).getByRole('button', { name: 'Log' }));
 
-    expect(await screen.findAllByText(/session log line/)).toHaveLength(3);
+    // The session log shows readable event rows (verb + message), not raw JSON.
+    expect(await screen.findAllByText(/STARTED/)).not.toHaveLength(0);
+    expect(await screen.findByText(/Session sess-1 started/)).toBeInTheDocument();
+    expect(await screen.findByText(/SIGNED IN\s+sign-in restored/)).toBeInTheDocument();
+    expect(await screen.findByText(/Turn 1 finished on sess-1/)).toBeInTheDocument();
   });
 
   it('hides the Message option for an orchestrator session', async () => {

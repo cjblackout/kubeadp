@@ -355,6 +355,41 @@ pub fn parse_transcript_auth_event(line: &str) -> Option<TranscriptAuthEvent> {
     None
 }
 
+/// A structured API error recorded in a Claude Code main transcript
+/// (`isApiErrorMessage: true`): the engine's error kind and the HTTP status,
+/// either of which may be absent. Used to classify an exit from a reliable
+/// source instead of from free terminal text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptApiError {
+    /// The engine's `error` kind, lowercased (`rate_limit`, `invalid_api_key`, ...).
+    pub error_kind: Option<String>,
+    /// The HTTP status (`status`, `statusCode` or `message.status`).
+    pub status: Option<u64>,
+}
+
+/// Parses one transcript line into the API error it records. `None` for every
+/// other line and for sidechains, as in [`parse_transcript_auth_event`].
+pub fn parse_transcript_api_error(line: &str) -> Option<TranscriptApiError> {
+    let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    if value.get("isSidechain").and_then(|v| v.as_bool()) == Some(true)
+        || value.get("type").and_then(|v| v.as_str()) != Some("assistant")
+        || value.get("isApiErrorMessage").and_then(|v| v.as_bool()) != Some(true)
+    {
+        return None;
+    }
+    Some(TranscriptApiError {
+        error_kind: value
+            .get("error")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_ascii_lowercase()),
+        status: value
+            .get("status")
+            .or_else(|| value.get("statusCode"))
+            .or_else(|| value.get("message").and_then(|m| m.get("status")))
+            .and_then(|v| v.as_u64()),
+    })
+}
+
 /// Incremental reader that watches newly appended complete lines of a Claude
 /// Code transcript starting at the process start offset so pre-existing entries
 /// are never re-evaluated.
@@ -363,6 +398,8 @@ pub struct TranscriptAuthTracker {
     offset: u64,
     partial: Vec<u8>,
     pub auth_error: bool,
+    /// The API error the conversation stands at; an answer after it clears it.
+    pub api_error: Option<TranscriptApiError>,
 }
 
 impl TranscriptAuthTracker {
@@ -373,6 +410,7 @@ impl TranscriptAuthTracker {
             offset,
             partial: Vec::new(),
             auth_error: false,
+            api_error: None,
         }
     }
 
@@ -412,9 +450,15 @@ impl TranscriptAuthTracker {
         while let Some(nl) = self.partial.iter().position(|&b| b == b'\n') {
             let line_bytes: Vec<u8> = self.partial.drain(..=nl).collect();
             let line = String::from_utf8_lossy(&line_bytes);
+            if let Some(error) = parse_transcript_api_error(&line) {
+                self.api_error = Some(error);
+            }
             match parse_transcript_auth_event(&line) {
                 Some(TranscriptAuthEvent::AuthError) => self.auth_error = true,
-                Some(TranscriptAuthEvent::Success) => self.auth_error = false,
+                Some(TranscriptAuthEvent::Success) => {
+                    self.auth_error = false;
+                    self.api_error = None;
+                }
                 None => {}
             }
         }
@@ -427,6 +471,7 @@ impl TranscriptAuthTracker {
         self.offset = 0;
         self.partial.clear();
         self.auth_error = false;
+        self.api_error = None;
         self.poll(path)
     }
 }
@@ -862,6 +907,38 @@ mod tests {
             parse_transcript_auth_event(err_text),
             Some(TranscriptAuthEvent::AuthError)
         );
+    }
+
+    #[test]
+    fn tracker_keeps_the_api_error_the_run_ended_at() {
+        use std::io::Write as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("s.jsonl");
+        let rate = r#"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","status":429,"message":{"role":"assistant","content":[{"type":"text","text":"Rate limit exceeded"}]}}"#;
+        let side = r#"{"type":"assistant","isSidechain":true,"isApiErrorMessage":true,"error":"overloaded_error","status":529}"#;
+        let answer = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hello"}]}}"#;
+        let mut f = std::fs::File::create(&path).unwrap();
+        // An error of an earlier run says nothing about this one.
+        writeln!(f, "{rate}").unwrap();
+        let mut tracker = TranscriptAuthTracker::at_end(&path);
+        tracker.poll(&path);
+        assert_eq!(tracker.api_error, None);
+        writeln!(f, "{side}").unwrap();
+        tracker.poll(&path);
+        assert_eq!(tracker.api_error, None);
+        writeln!(f, "{rate}").unwrap();
+        tracker.poll(&path);
+        assert_eq!(
+            tracker.api_error,
+            Some(TranscriptApiError {
+                error_kind: Some("rate_limit".to_string()),
+                status: Some(429),
+            })
+        );
+        // The conversation went on: the error is over.
+        writeln!(f, "{answer}").unwrap();
+        tracker.poll(&path);
+        assert_eq!(tracker.api_error, None);
     }
 
     #[test]

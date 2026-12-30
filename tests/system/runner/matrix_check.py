@@ -261,10 +261,13 @@ def crd_spec_fields(repo: str) -> Dict[str, List[str]]:
 def cli_commands(repo: str) -> List[str]:
     path = os.path.join(repo, "src", "kubeadp-agent", "docs", "cli-reference.md")
     cmds = []
+    top = False
     with open(path) as f:
         for line in f:
-            m = re.match(r"^## `([a-z0-9-]+)`", line)
-            if m:
+            if line.startswith("## "):
+                top = line.strip() == "## Top-Level Commands"
+            m = re.match(r"^\| `([a-z0-9-]+)` \|", line)
+            if top and m:
                 cmds.append(m.group(1))
     if not cmds:
         raise RuntimeError("no CLI commands found in %s" % path)

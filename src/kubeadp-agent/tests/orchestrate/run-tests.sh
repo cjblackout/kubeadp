@@ -653,10 +653,10 @@ EOF
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
-    # Wait for hang detection to trigger and record in the state db (signal: 15 reaped by kill_process_group_with_grace)
+    # Wait for hang detection to trigger and record in the state db (the exit reason names the hang)
     local detected=0
     for _ in $(seq 1 60); do
-        if state_json "$tdir" | grep -q '"last_exit_reason": "signal: 15"'; then
+        if state_json "$tdir" | grep -q '"last_exit_reason": "hang detected"'; then
             detected=1
             break
         fi
@@ -716,7 +716,7 @@ test_t09() {
 }
 EOF
 
-    HOME="$tdir/home" "$BIN" run --config "$cfg_file" >/dev/null 2>&1 &
+    HOME="$tdir/home" "$BIN" run --config "$cfg_file" >/dev/null 2> "$tdir/supervisor_stderr.log" &
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
@@ -732,7 +732,7 @@ EOF
         if [ -n "$child_pid" ] && ! kill -0 "$child_pid" 2>/dev/null; then
             killed_before_stop=1
         fi
-        if state_json "$tdir" | grep -q 'signal: 9'; then
+        if grep -q '"exit_signal":9' "$tdir/supervisor_stderr.log"; then
             has_sig9_record=1
         fi
         local count=$(count_lines "$log_file")
@@ -750,7 +750,7 @@ EOF
     stop_supervisor "$spid"
 
     if [ "$pre_assert_ok" -eq 1 ]; then
-        rec "T09" "PASS" "SIGTERM-ignoring child died and signal: 9 recorded before supervisor stop"
+        rec "T09" "PASS" "SIGTERM-ignoring child died and signal 9 logged before supervisor stop"
     else
         rec "T09" "FAIL" "T09 pre-stop assertion failed (killed=$killed_before_stop, sig9=$has_sig9_record)"
     fi
@@ -1292,8 +1292,8 @@ EOF
 }
 
 # ==============================================================================
-# T18: Default raw mode: a burst without newline is in the session log at once,
-# never in the output of the daemon
+# T18: Terminal output is neither in the session log nor in the output of the
+# daemon
 # ==============================================================================
 test_t18() {
     local tdir="${TEST_TMP}/t18"
@@ -1327,27 +1327,31 @@ EOF
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
-    local found=0
+    # Wait for the start in the log, then give the burst time to arrive.
+    local started=0 body=""
     for _ in $(seq 1 80); do
-        if curl -s "http://${listen}/api/v1/sessions/sess_raw/log?tail=50" 2>/dev/null | grep -q "RAW_BURST_WITHOUT_NEWLINE_12345"; then
-            found=1
+        body=$(curl -s "http://${listen}/api/v1/sessions/sess_raw/log?tail=50" 2>/dev/null)
+        if grep -q 'event\\":\\"started' <<<"$body"; then
+            started=1
             break
         fi
         sleep 0.05
     done
+    sleep 1
+    body=$(curl -s "http://${listen}/api/v1/sessions/sess_raw/log?tail=50" 2>/dev/null)
 
     stop_supervisor "$spid"
 
-    if [ "$found" -eq 1 ] && ! grep -q "RAW_BURST" "$stdout_file"; then
-        rec "T18" "PASS" "default raw mode: burst without newline is in the session log only"
+    if [ "$started" -eq 1 ] && ! grep -q "RAW_BURST" <<<"$body" && ! grep -q "RAW_BURST" "$stdout_file"; then
+        rec "T18" "PASS" "output of the terminal is neither in the session log nor on stdout; the log names the start"
     else
-        rec "T18" "FAIL" "burst without newline missing in the session log or present on stdout (found=$found)"
+        rec "T18" "FAIL" "terminal output in the session log or on stdout, or no start event (started=$started, log=$body)"
     fi
 }
 
 # ==============================================================================
-# T19: Opt-in prefix_output: lines of the session log are prefixed with
-# [<session name>], never in the output of the daemon
+# T19: Each session has its own event log; with prefix_output the terminal
+# output still stays off the output of the daemon
 # ==============================================================================
 test_t19() {
     local tdir="${TEST_TMP}/t19"
@@ -1390,16 +1394,16 @@ EOF
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
-    # Poll until both sessions have produced prefixed output with a deadline
+    # Poll until both sessions have an event in their own log, with a deadline
     # instead of a fixed sleep: the first output arrives after readiness and
     # spawn, which take a variable amount of time.
     local has_alpha=0
     local has_beta=0
     for _ in $(seq 1 80); do
-        if curl -s "http://${listen}/api/v1/sessions/sess_alpha/log?tail=50" 2>/dev/null | grep -qF "[sess_alpha] "; then
+        if curl -s "http://${listen}/api/v1/sessions/sess_alpha/log?tail=50" 2>/dev/null | grep -q 'session\\":\\"sess_alpha'; then
             has_alpha=1
         fi
-        if curl -s "http://${listen}/api/v1/sessions/sess_beta/log?tail=50" 2>/dev/null | grep -qF "[sess_beta] "; then
+        if curl -s "http://${listen}/api/v1/sessions/sess_beta/log?tail=50" 2>/dev/null | grep -q 'session\\":\\"sess_beta'; then
             has_beta=1
         fi
         if [ "$has_alpha" -eq 1 ] && [ "$has_beta" -eq 1 ]; then break; fi
@@ -1408,9 +1412,9 @@ EOF
     stop_supervisor "$spid"
 
     if [ "$has_alpha" -eq 1 ] && [ "$has_beta" -eq 1 ] && ! grep -qE "^\[sess_(alpha|beta)\] " "$stdout_file"; then
-        rec "T19" "PASS" "opt-in prefix_output prefixes the lines of the session log only"
+        rec "T19" "PASS" "each session has its own event log, terminal output stays off stdout"
     else
-        rec "T19" "FAIL" "opt-in prefixing failed (alpha=$has_alpha, beta=$has_beta)"
+        rec "T19" "FAIL" "event logs of two sessions failed (alpha=$has_alpha, beta=$has_beta)"
     fi
 }
 
@@ -1481,7 +1485,7 @@ EOF
     done
 
     local exit_reason=$(state_json "$tdir" | grep '"last_exit_reason"' || true)
-    if grep -q "signal=9" "$stderr_file" 2>/dev/null; then
+    if grep -q '"exit_signal":9' "$stderr_file" 2>/dev/null; then
         has_sig9=1
     fi
 
@@ -2105,7 +2109,7 @@ EOF
     local runs=$(count_lines "$log_file")
     local has_echild=$(grep -i "ECHILD" "$sup_log" && echo 1 || echo 0)
     local has_rc_unknown=$(grep -i "rc=unknown" "$sup_log" && echo 1 || echo 0)
-    local has_sig15_log=$(grep -q "Process exited (signal=15" "$sup_log" && echo 1 || echo 0)
+    local has_sig15_log=$(grep -q '"exit_signal":15' "$sup_log" && echo 1 || echo 0)
 
     if [ "$runs" -ge 2 ] && [ "$has_echild" -eq 0 ] && [ "$has_rc_unknown" -eq 0 ] && [ "$has_sig15_log" -eq 1 ]; then
         rec "T31" "PASS" "child outliving PTY killed with SIGTERM within grace and restarted with reason signal: 15"
@@ -2180,7 +2184,7 @@ EOF
     local runs=$(count_lines "$log_file")
     local has_echild=$(grep -i "ECHILD" "$sup_log" && echo 1 || echo 0)
     local has_rc_unknown=$(grep -i "rc=unknown" "$sup_log" && echo 1 || echo 0)
-    local has_sig9_log=$(grep -q "Process exited (signal=9" "$sup_log" && echo 1 || echo 0)
+    local has_sig9_log=$(grep -q '"exit_signal":9' "$sup_log" && echo 1 || echo 0)
 
     if [ "$runs" -ge 2 ] && [ "$has_echild" -eq 0 ] && [ "$has_rc_unknown" -eq 0 ] && [ "$has_sig9_log" -eq 1 ]; then
         rec "T32" "PASS" "stubborn child outliving PTY killed with SIGKILL and restarted with reason signal: 9"

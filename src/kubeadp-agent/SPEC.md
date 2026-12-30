@@ -276,10 +276,13 @@ per-pod database.
 The run registry is not a table: a run is the union view of a `jobs` row or a
 `session_state` row with its optional `run_meta` row (§3.8).
 
-Not in the database, by design: job log files and session log rings (bulk
+Not in the database, by design: job log files and session terminal log rings (bulk
 append-only output), Git worktrees and the checkpoint refs of §3.6 (Git data),
 engine-owned files (transcripts, engine conversation databases), configuration
-and secrets.
+and secrets. The session EVENT log (one JSON object per event, §5.4) is stored
+in the database as `session_events` rows so it survives a supervisor restart;
+the raw terminal ring stays out of the database and is served only to the live
+Terminal tab.
 
 ### 2.4 Launch semantics
 - Jobs are launched detached and session-leading: the child must be its own
@@ -1320,6 +1323,25 @@ by default):
   and text JSON `{"type":"error","code":"...","message":"..."}`.
 - Client-to-server frames (in `rw` mode): binary stdin bytes and text JSON
   `{"type":"resize","cols":n,"rows":n}` (clamped to `1..=500`).
+
+`GET /api/v1/sessions/{name}/log?tail=<n>` returns `{session, log}`; `log` is the
+event log of the session, one JSON object per line with `time`, `event`,
+`message` and the facts of the event: `started` (engine, model),
+`turn_started`, `turn_finished` (`duration_ms`), `compaction`,
+`waiting_for_input`, `signed_out`, `signed_in`, `remote_control_on`,
+`remote_control_off`, `stopped` and `exited` (exit code or signal, uptime,
+`reason`, `next`), `failed` and `error`. Turns and compaction come from the hooks
+of the engine. `tail` selects the newest `n` events (default 1000), oldest
+first. The log is kept in the state database (2000 events per session, deleted
+with the session) and survives a restart. It never contains output of the
+terminal or text of the conversation: the terminal is the WebSocket above. The
+operator serves the lines as plain text; the console and `kubeadp-cli` show
+each as a readable row.
+
+`reason` is, in this order: the request to stop, a reason found while the
+process ran (hang, blocked start, renewed sign-in), a missing sign-in, the API
+error the conversation of this run ends at, a known error line of the engine,
+the exit code or signal. A clean exit is never explained by an error.
 
 ### 5.4.1 Engine auth (native login per engine)
 The auth surface lets a client log an engine into its provider backend through
@@ -3159,8 +3181,11 @@ relative symlink `link`; prune old worktrees retaining the active commit and the
 two preceding revisions. A crash at any step leaves `link` pointing at a complete
 previous checkout. The token is never printed or placed in argv; fed to Git via
 `git credential approve` on stdin (`GIT_TERMINAL_PROMPT=0`, private per-process
-git config). Each cycle prints `repo-sync <name>: <old sha> -> <new sha> (<ms>)`
-to stderr; `--once` exits 1 on any failure, 0 on success. In `--loop`, a failed
+git config). A cycle with no change logs nothing; a changed sync logs
+`repository updated` once, with the repository, ref, old and new revision
+and the number of new commits; a sync that fails logs once at the start of
+its failed run and the closing failure line when it recovers. `--once` exits 1
+on any failure, 0 on success. In `--loop`, a failed
 repository is retried with capped exponential backoff (30 s, doubling per
 consecutive failure, never longer than its period) and returns to its normal
 period after a success; a broken repository never delays the others, and the
