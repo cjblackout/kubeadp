@@ -4,7 +4,6 @@ use crate::orchestrate::logging::{log_error, log_event};
 use crate::orchestrate::pty::{
     kill_process_group_with_grace, poll_and_read_pty, spawn_in_pty, KillResult, Pty,
 };
-#[cfg(feature = "a2a")]
 use crate::orchestrate::session_events::SessionEvents;
 use crate::orchestrate::session_file::{
     classify_transcript, get_transcript_fingerprint, output_contains_resume_not_found,
@@ -293,7 +292,7 @@ pub fn run_session_loop(
     shared_state: Arc<Mutex<SupervisorState>>,
     shutdown: Arc<AtomicBool>,
     session_logs: Arc<SessionLogs>,
-    events: crate::orchestrate::session_events::SessionEvents,
+    events: SessionEvents,
 ) {
     // The session config is read from the control's shared slot at the start
     // of every iteration, so a live remote-control switch (which updates the
@@ -1459,7 +1458,7 @@ fn run_session_iteration(
     pty_input: &Arc<Mutex<crate::orchestrate::pty::PtyInput>>,
     config_slot: &Arc<Mutex<SessionConfig>>,
     rc_switch: &Arc<AtomicBool>,
-    events: &crate::orchestrate::session_events::SessionEvents,
+    events: &SessionEvents,
 ) -> bool {
     let ctx = SessionIterationContext {
         session,
@@ -4779,7 +4778,7 @@ mod tests {
         let pty_input = Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1)));
         let config_slot = Arc::new(Mutex::new(session.clone()));
         let rc_switch = Arc::new(AtomicBool::new(false));
-        let events = crate::orchestrate::session_events::SessionEvents::disabled();
+        let events = SessionEvents::disabled();
 
         run_session_iteration(
             &session,
@@ -5218,7 +5217,7 @@ exit 0\n"
             let mut force_resume = false;
             let mut force_fresh_antigravity = false;
             let mut resume_fail_tracker = ResumeFailTracker::new();
-            let events = crate::orchestrate::session_events::SessionEvents::disabled();
+            let events = SessionEvents::disabled();
             run_session_iteration(
                 &session,
                 &supervisor_config,
@@ -5507,7 +5506,7 @@ exit 0\n"
                 shared_state,
                 shutdown2,
                 SessionLogs::new(64 * 1024).into(),
-                crate::orchestrate::session_events::SessionEvents::disabled(),
+                SessionEvents::disabled(),
             )
         });
 
