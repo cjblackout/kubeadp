@@ -364,18 +364,16 @@ func (r *JobReconciler) submitJobToWorker(
 		return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonContextError,
 			fmt.Errorf("the kubeadp-agent of Agent %q does not support contexts of a job yet; update its image", agent.Name))
 	}
-	if accessEnabled(job.Spec.Access) {
-		spec, err := r.issueJobAccessToken(ctx, job, agent)
-		if err != nil {
-			logging.Fail(logger, logging.LevelError, "job-access-token:"+job.Namespace+"/"+job.Name, "request the access token of the job", err,
-				logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
-			if statusErr := r.Status().Update(ctx, job); statusErr != nil && !apierrors.IsConflict(statusErr) {
-				return ctrl.Result{}, statusErr
-			}
-			return ctrl.Result{RequeueAfter: accessTokenRetryBackoff}, nil
+	spec, err := r.issueJobAccessToken(ctx, job, agent)
+	if err != nil {
+		logging.Fail(logger, logging.LevelError, "job-access-token:"+job.Namespace+"/"+job.Name, "request the token of the job", err,
+			logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
+		if statusErr := r.Status().Update(ctx, job); statusErr != nil && !apierrors.IsConflict(statusErr) {
+			return ctrl.Result{}, statusErr
 		}
-		req.Access = spec
+		return ctrl.Result{RequeueAfter: accessTokenRetryBackoff}, nil
 	}
+	req.Access = spec
 	runCreds, runCredsHash, effectiveStatus, credErr := r.resolveJobStartCreds(ctx, job, agent)
 	if credErr != nil {
 		if statusErr := r.Status().Update(ctx, job); statusErr != nil && !apierrors.IsConflict(statusErr) {
@@ -533,8 +531,13 @@ func (r *JobReconciler) submitJobToWorker(
 	}
 	if req.Access != nil {
 		run := jobAccessTokenRun(job)
-		run.setIssued()
-		if err := run.record(ctx, r.Client, req.Access, agentBootID(agent)); err != nil {
+		withAccess := accessEnabled(job.Spec.Access) &&
+			firstRefusedAccessReason(job.Status.Access) == "" &&
+			accessAllGranted(job.Status.Access)
+		if req.Access.Token != "" || req.Access.ServerToken != "" {
+			run.setIssued(withAccess)
+		}
+		if err := run.record(ctx, r.Client, req.Access, withAccess, agentBootID(agent)); err != nil {
 			logging.Fail(logger, logging.LevelWarn, "job-access-token-record:"+job.Namespace+"/"+job.Name, "record the access token annotations", err,
 				logging.Object("Job", job.Namespace, job.Name), logging.Action("degraded"), logging.Hint("the token is delivered; its issuance is recorded on the next reconcile"))
 		}

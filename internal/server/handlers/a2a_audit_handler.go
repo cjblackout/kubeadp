@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	authv1 "k8s.io/api/authentication/v1"
 	authzv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -624,8 +623,9 @@ func bestEffortNamespace(sender auditSender) string {
 }
 
 // tokenReviewUser authenticates a user bearer token (OIDC ID token when
-// configured and handled by the OIDC authenticator, otherwise a Kubernetes
-// TokenReview) and returns the user info, or nil if the token is invalid.
+// configured and handled by the OIDC authenticator, otherwise the shared
+// TokenReview of the REST API, which also admits the server-audience token)
+// and returns the user info, or nil if the token is invalid.
 func (h *A2AAuditHandler) tokenReviewUser(r *http.Request, token string) (*authmiddleware.UserInfo, error) {
 	if h.authConfig.OIDC != nil && h.authConfig.OIDC.Handles(token) {
 		id, err := h.authConfig.OIDC.Authenticate(r.Context(), token)
@@ -637,21 +637,7 @@ func (h *A2AAuditHandler) tokenReviewUser(r *http.Request, token string) (*authm
 			Groups:   id.Groups,
 		}, nil
 	}
-	tr := &authv1.TokenReview{
-		Spec: authv1.TokenReviewSpec{Token: token},
-	}
-	res, err := h.clientset.AuthenticationV1().TokenReviews().Create(r.Context(), tr, metav1.CreateOptions{})
-	if err != nil {
-		return nil, err
-	}
-	if !res.Status.Authenticated {
-		return nil, nil
-	}
-	return &authmiddleware.UserInfo{
-		Username: res.Status.User.Username,
-		UID:      res.Status.User.UID,
-		Groups:   res.Status.User.Groups,
-	}, nil
+	return authmiddleware.ReviewToken(r.Context(), h.clientset, token)
 }
 
 // shortEventHash derives a short hex digest of an event dedupe key so event

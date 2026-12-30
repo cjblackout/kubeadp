@@ -29,9 +29,15 @@ spec:
           (
             request.userInfo.username == "system:serviceaccount:{{ include "kubeadp.namespace" . }}:{{ include "kubeadp.controller.serviceAccountName" . }}" &&
             object.spec.audiences.all(a, a == "kubeadp-mesh" || a == "https://kubernetes.default.svc.cluster.local" || a == "https://kubernetes.default.svc" || a == "api"{{ range .Values.controller.access.apiAudiences }} || a == {{ . | quote }}{{ end }})
+          ) ||
+          (
+            request.userInfo.username == "system:serviceaccount:{{ include "kubeadp.namespace" . }}:{{ include "kubeadp.controller.serviceAccountName" . }}" &&
+            (request.name.startsWith("kubeadp-session-") || request.name.startsWith("kubeadp-job-")) &&
+            object.spec.audiences.size() == 1 &&
+            object.spec.audiences[0] == "kubeadp-server"
           )
         )
-      message: "kubeadp control plane TokenRequests must use the mesh audience, or for the controller only the mesh or Kubernetes API server audience"
+      message: "kubeadp control plane TokenRequests must use the mesh audience, or for the controller only the mesh or Kubernetes API server audience, or for the controller only the single kubeadp-server audience of a session or job ServiceAccount"
     - expression: >-
         has(object.spec.expirationSeconds) &&
         object.spec.expirationSeconds > 0 &&

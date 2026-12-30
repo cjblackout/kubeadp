@@ -938,6 +938,7 @@ Instructions reports the state of the worker's global instructions file (state: 
 
 | Field | Type | Required | Default | Allowed values or limits | Description |
 |---|---|---|---|---|---|
+| `limitBytes` | `integer` | no | — | — | LimitBytes is the per-file byte limit enforced by the engine, if any. |
 | `path` | `string` | no | — | — | Path is the instructions file the worker resolved. |
 | `reason` | `string` | no | — | — | Reason explains an unreadable state (directory, permissions,...). |
 | `sizeBytes` | `integer` | no | — | — | SizeBytes is the size of the loaded file in bytes. |

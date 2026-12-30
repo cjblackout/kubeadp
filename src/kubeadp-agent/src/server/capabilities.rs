@@ -54,6 +54,7 @@ pub fn capabilities_json_with_features(registry: &EngineRegistry, features: &[&s
         "a2a.mesh",
         "job.contexts",
         "access.token",
+        "access.server_token",
         "run.credentials",
         "run.settings",
     ] {

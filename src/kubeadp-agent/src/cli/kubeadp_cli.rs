@@ -59,7 +59,11 @@ pub struct KubeadpCli {
     pub global_opts: GlobalOpts,
 
     /// kubeadp server base URL
-    #[arg(global = true, long, env = "KUBEADP_SERVER")]
+    #[arg(
+        global = true,
+        long,
+        env = crate::core::access_token::SERVER_ENV
+    )]
     pub server: Option<String>,
 
     /// Bearer token for kubeadp server authentication
@@ -67,7 +71,12 @@ pub struct KubeadpCli {
     pub token: Option<String>,
 
     /// Target Kubernetes namespace (overrides active context)
-    #[arg(global = true, short = 'n', long)]
+    #[arg(
+        global = true,
+        short = 'n',
+        long,
+        env = crate::core::access_token::NAMESPACE_ENV
+    )]
     pub namespace: Option<String>,
 
     /// Target Agent name when creating jobs or sessions

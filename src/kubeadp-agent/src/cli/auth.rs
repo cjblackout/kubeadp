@@ -5,7 +5,9 @@
 //! 2. `KUBEADP_TOKEN` environment variable
 //! 3. `KUBEADP_TOKEN_FILE` environment variable (agent projected token)
 //! 4. Token file of the active context (`auth login --token-file`), when the server is the one of the context
-//! 5. Kubeconfig credential (`KUBEADP_KUBECONFIG`, `KUBECONFIG`, `~/.kube/config`)
+//! 5. Kubeconfig credential (`KUBEADP_KUBECONFIG`, `KUBECONFIG`, `~/.kube/config`):
+//!    `token`, then `tokenFile` (the per-run credential the operator
+//!    materializes next to the run's kubeconfig), then an `exec` plugin
 //! 6. None (only valid against an auth-disabled operator server)
 
 use anyhow::{anyhow, Context, Result};
@@ -66,10 +68,14 @@ pub fn resolve_bearer_token(
         }
     }
 
-    if let Ok(path) = std::env::var("KUBEADP_TOKEN_FILE") {
+    if let Ok(path) = std::env::var(crate::core::access_token::SERVER_TOKEN_ENV) {
         let path = path.trim();
         if !path.is_empty() {
-            return read_token_file(PathBuf::from(path), "KUBEADP_TOKEN_FILE").map(Some);
+            return read_token_file(
+                PathBuf::from(path),
+                crate::core::access_token::SERVER_TOKEN_ENV,
+            )
+            .map(Some);
         }
     }
 
@@ -155,6 +161,20 @@ fn credential_of_current_user(val: &Value, path: &Path) -> Result<Option<Resolve
                 token: tok.to_string(),
                 source: TokenSource::KubeconfigToken(path.to_path_buf()),
             }));
+        }
+    }
+
+    // `tokenFile` is how the operator's per-run kubeconfig names the run's
+    // token: the file sits in the run's private access directory and is
+    // re-read on every use, so a renewed token needs no restart. A missing
+    // or empty file fails closed like any other unreadable credential.
+    if let Some(file) = user_obj.get("tokenFile").and_then(Value::as_str) {
+        let file = file.trim();
+        if !file.is_empty() {
+            return Ok(Some(read_token_file(
+                PathBuf::from(file),
+                "the kubeconfig tokenFile",
+            )?));
         }
     }
 
@@ -277,6 +297,91 @@ mod tests {
         let res = read_kubeconfig_credential(&kc_exec).unwrap().unwrap();
         assert_eq!(res.token, "exec-tok-456");
         assert_eq!(res.source, TokenSource::KubeconfigExec(kc_exec));
+    }
+
+    #[test]
+    fn reads_kubeconfig_token_file() {
+        let dir = TempDir::new().unwrap();
+        let tok_file = dir.path().join("token");
+        fs::write(&tok_file, "run-tok-789\n").unwrap();
+        let kc = dir.path().join("config");
+        fs::write(
+            &kc,
+            format!(
+                r#"{{
+                    "current-context": "run",
+                    "contexts": [{{"name": "run", "context": {{"user": "run"}}}}],
+                    "users": [{{"name": "run", "user": {{"tokenFile": "{}"}}}}]
+                }}"#,
+                tok_file.display()
+            ),
+        )
+        .unwrap();
+
+        let res = read_kubeconfig_credential(&kc).unwrap().unwrap();
+        assert_eq!(res.token, "run-tok-789");
+        assert_eq!(res.source, TokenSource::TokenFile(tok_file));
+    }
+
+    #[test]
+    fn kubeconfig_token_file_fails_closed_when_missing_or_empty() {
+        let dir = TempDir::new().unwrap();
+        let missing = dir.path().join("absent");
+        let kc = dir.path().join("config");
+        let with_file = |file: String| {
+            fs::write(
+                &kc,
+                format!(
+                    r#"{{
+                        "current-context": "run",
+                        "contexts": [{{"name": "run", "context": {{"user": "run"}}}}],
+                        "users": [{{"name": "run", "user": {{"tokenFile": "{file}"}}}}]
+                    }}"#
+                ),
+            )
+            .unwrap();
+            read_kubeconfig_credential(&kc)
+        };
+        assert!(with_file(missing.display().to_string()).is_err());
+        let empty = dir.path().join("empty");
+        fs::write(&empty, " \n").unwrap();
+        assert!(with_file(empty.display().to_string()).is_err());
+    }
+
+    #[test]
+    fn kubeconfig_credential_order_is_token_then_token_file_then_exec() {
+        let dir = TempDir::new().unwrap();
+        let tok_file = dir.path().join("token");
+        fs::write(&tok_file, "file-tok").unwrap();
+        let kc = dir.path().join("config");
+        let write_user = |user: &str| {
+            fs::write(
+                &kc,
+                format!(
+                    r#"{{
+                        "current-context": "run",
+                        "contexts": [{{"name": "run", "context": {{"user": "run"}}}}],
+                        "users": [{{"name": "run", "user": {user}}}]
+                    }}"#
+                ),
+            )
+            .unwrap();
+            read_kubeconfig_credential(&kc).unwrap().unwrap()
+        };
+        // A literal token wins over tokenFile and exec alike.
+        let res = write_user(&format!(
+            r#"{{"token": "literal-tok", "tokenFile": "{}", "exec": {{"command": "true"}}}}"#,
+            tok_file.display()
+        ));
+        assert_eq!(res.token, "literal-tok");
+        assert!(matches!(res.source, TokenSource::KubeconfigToken(_)));
+        // tokenFile wins over exec.
+        let res = write_user(&format!(
+            r#"{{"tokenFile": "{}", "exec": {{"command": "sh", "args": ["-c", "printf '{{\"status\":{{\"token\":\"exec-tok\"}}}}'"]}}}}"#,
+            tok_file.display()
+        ));
+        assert_eq!(res.token, "file-tok");
+        assert_eq!(res.source, TokenSource::TokenFile(tok_file));
     }
 
     #[test]

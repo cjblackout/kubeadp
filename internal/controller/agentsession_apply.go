@@ -311,8 +311,11 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		// The apply carried a fresh token; without its record the next
 		// reconcile delivers a new one. The caller persists the condition.
 		run := sessionAccessTokenRun(session)
-		run.setIssued()
-		if err := run.record(ctx, r.Client, applyBody.AccessToken, agentBootID(agent)); err != nil {
+		withAccess := accessEnabled(session.Spec.Access) &&
+			firstRefusedAccessReason(session.Status.Access) == "" &&
+			accessAllGranted(session.Status.Access)
+		run.setIssued(withAccess)
+		if err := run.record(ctx, r.Client, applyBody.AccessToken, withAccess, agentBootID(agent)); err != nil {
 			log.FromContext(ctx).V(1).Info("recording the access token annotations failed", "error", err)
 		}
 	}

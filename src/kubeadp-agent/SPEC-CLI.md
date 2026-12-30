@@ -83,6 +83,7 @@ Every feature is reachable through nested sub-menus. No top-level aliases.
 - **Callers**:
   - **Human operators**: `kubeadp-cli auth login` (OIDC device-code flow, stored in OS keyring or `0600` file under `~/.config/kubeadp`), or `--token` / `KUBEADP_TOKEN` / kubeconfig token or `ExecCredential` plugin (`KUBEADP_KUBECONFIG`, `KUBECONFIG`, `--context`).
   - **Agents / Sessions in pods**: Projected `ServiceAccount` token with audience `kubeadp-server` at `KUBEADP_TOKEN_FILE` (outside job sandbox visibility).
+  - **Runs (jobs / sessions)**: No options needed — the daemon exports `KUBEADP_SERVER`, `KUBEADP_NAMESPACE` and `KUBEADP_TOKEN_FILE` (the run's own server token, audience `kubeadp-server`, from its private access directory). The run acts as its own account, never as the Agent. With granted `spec.access` the run's kubeconfig (`KUBECONFIG`, `tokenFile`) additionally gives kubectl access to the Kubernetes API.
   - **Automation (CI/cron)**: `KUBEADP_TOKEN` from `kubectl create token --audience kubeadp-server`.
   - **Auth disabled (`server.auth.enabled=false`)**: No credential sent; prints a warning on every call.
   - **Server-only**: `kubeadp-cli` talks exclusively to the kubeadp server REST API using the caller's credentials (`--token`, `KUBEADP_TOKEN`, `KUBEADP_TOKEN_FILE`, or kubeconfig).
@@ -91,7 +92,7 @@ Every feature is reachable through nested sub-menus. No top-level aliases.
   2. `KUBEADP_TOKEN`
   3. `KUBEADP_TOKEN_FILE`
   4. Stored OIDC login for active context
-  5. Kubeconfig user credential
+  5. Kubeconfig user credential: literal `token`, then `tokenFile` (the per-run credential of a run with `spec.access`; a missing or empty file fails closed), then an `exec` plugin
   6. None (only valid if server auth is disabled)
 - **Security**: Tokens are never printed or logged (redacted in `--verbose`); files are created `0600`; a `401` triggers one silent refresh before failing.
 
@@ -103,6 +104,7 @@ Every feature is reachable through nested sub-menus. No top-level aliases.
 - **Context fields**: `server` (URL), `namespace` (default namespace), `ca_bundle` (path), `auth_method` (`oidc` | `token` | `kubeconfig`).
 - **Environment variables**:
   - `KUBEADP_SERVER` (operator/server URL; direct worker access has been removed).
+  - `KUBEADP_NAMESPACE` (target namespace; `--namespace`).
   - `KUBEADP_TOKEN`, `KUBEADP_TOKEN_FILE`, `KUBEADP_API_TOKEN_FILE`, `KUBEADP_KUBECONFIG`.
 
 ---

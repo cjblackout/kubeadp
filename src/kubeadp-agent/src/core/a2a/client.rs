@@ -78,8 +78,9 @@ pub use crate::core::a2a::ingress::META_HOP_TOKEN;
 pub const A2A_PEERS_ENV: &str = "A2A_PEERS";
 /// Env var with the operator control-plane base URL (SPEC §9.2 `a2a.operator_url`).
 /// Injected into agent and job pods by the controller; the directory discovery
-/// Fetches `GET {base}/api/v1/a2a/v1/directory` against it.
-pub const A2A_OPERATOR_URL_ENV: &str = "KUBEADP_A2A_OPERATOR_URL";
+/// Fetches `GET {base}/api/v1/a2a/v1/directory` against it. Defined in
+/// `core::access_token` so the run environment shares one name.
+pub const A2A_OPERATOR_URL_ENV: &str = crate::core::access_token::OPERATOR_URL_ENV;
 /// Env var with the path to the agent's OWN projected mesh token (SPEC §9.2
 /// `a2a.sa_token_path`, audience `kubeadp-mesh`, SPEC §7.3). Directory requests
 /// authenticate with this token; falls back to [`SA_TOKEN_PATH`].

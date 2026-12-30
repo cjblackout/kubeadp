@@ -5,8 +5,11 @@ package middleware
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	authv1 "k8s.io/api/authentication/v1"
@@ -14,6 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 
+	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/logging"
 	"github.com/cjblackout/kubeadp/internal/server/oidc"
 )
@@ -139,40 +143,134 @@ func Auth(clientset kubernetes.Interface, config AuthConfig) func(http.Handler) 
 			}
 
 			// Validate token using TokenReview API
-			tokenReview := &authv1.TokenReview{
-				Spec: authv1.TokenReviewSpec{
-					Token: token,
-				},
-			}
-
-			result, err := clientset.AuthenticationV1().TokenReviews().Create(
-				r.Context(),
-				tokenReview,
-				metav1.CreateOptions{},
-			)
+			userInfo, err := ReviewToken(r.Context(), clientset, token)
 			if err != nil {
 				logging.RequestFail(r, logging.LevelError, "authenticate the caller",
 					"validate the access token", err, logging.Int("status", http.StatusInternalServerError), logging.Action("gave-up"))
 				http.Error(w, "Failed to validate token", http.StatusInternalServerError)
 				return
 			}
-
-			if !result.Status.Authenticated {
+			if userInfo == nil {
 				authRespond(w, r, http.StatusUnauthorized, "Invalid or expired token")
 				return
 			}
 
 			// Store user info in context
-			userInfo := UserInfo{
-				Username: result.Status.User.Username,
-				UID:      result.Status.User.UID,
-				Groups:   result.Status.User.Groups,
-			}
-
 			logging.SetRequestUser(w, userInfo.Username)
-			ctx := context.WithValue(r.Context(), UserInfoKey, &userInfo)
+			ctx := context.WithValue(r.Context(), UserInfoKey, userInfo)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
+	}
+}
+
+// ReviewToken authenticates a bearer token against the Kubernetes API server
+// and returns the identity it resolves to, or nil when the token is not
+// accepted. An error means the Kubernetes API itself failed; the caller
+// answers 500 for it, never 401.
+//
+// The normal TokenReview without audiences runs first, so every token the API
+// server accepts as-is (users, the per-run access tokens) authenticates
+// exactly as before. Only a token that does not is reviewed once more with
+// the audience a2a.DefaultServerAudience, and is accepted only if that review
+// authenticates and reports exactly that audience. This admits the
+// ServiceAccount token the controller projects into every Agent for the
+// operator control plane, while tokens of any other audience (such as
+// kubeadp-mesh) stay refused on this API. The "aud" claim is decoded without
+// verification solely to skip the second review for a token that cannot match
+// it; the review itself stays authoritative.
+func ReviewToken(ctx context.Context, clientset kubernetes.Interface, token string) (*UserInfo, error) {
+	status, err := reviewToken(ctx, clientset, token, nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != nil {
+		return userInfoOf(status), nil
+	}
+	if aud, ok := jwtAudiences(token); ok && !slices.Contains(aud, a2a.DefaultServerAudience) {
+		return nil, nil
+	}
+	status, err = reviewToken(ctx, clientset, token, []string{a2a.DefaultServerAudience})
+	if err != nil {
+		return nil, err
+	}
+	if status == nil {
+		return nil, nil
+	}
+	// Accept only a token whose verified audience is exactly the server
+	// audience; a token that also carries any further audience is refused.
+	if len(status.Audiences) != 1 || status.Audiences[0] != a2a.DefaultServerAudience {
+		return nil, nil
+	}
+	return userInfoOf(status), nil
+}
+
+// reviewToken runs one TokenReview with the given audiences and returns the
+// authenticated status, or a nil status when the review did not authenticate.
+func reviewToken(ctx context.Context, clientset kubernetes.Interface, token string, audiences []string) (*authv1.TokenReviewStatus, error) {
+	review := &authv1.TokenReview{
+		Spec: authv1.TokenReviewSpec{
+			Token:     token,
+			Audiences: audiences,
+		},
+	}
+	result, err := clientset.AuthenticationV1().TokenReviews().Create(
+		ctx,
+		review,
+		metav1.CreateOptions{},
+	)
+	if err != nil {
+		return nil, err
+	}
+	if !result.Status.Authenticated {
+		return nil, nil
+	}
+	return &result.Status, nil
+}
+
+// jwtAudiences decodes the "aud" claim of a JWT without verifying the
+// signature. It is used only to skip a review that cannot succeed, never to
+// accept a token, so an untrusted claim cannot grant access. It returns the
+// claim values and false when the token is not a decodable JWT or carries no
+// string audience claim.
+func jwtAudiences(token string) ([]string, bool) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		payload, err = base64.URLEncoding.DecodeString(parts[1])
+	}
+	if err != nil {
+		return nil, false
+	}
+	var claims struct {
+		Aud any `json:"aud"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return nil, false
+	}
+	switch aud := claims.Aud.(type) {
+	case string:
+		return []string{aud}, true
+	case []any:
+		vals := make([]string, 0, len(aud))
+		for _, v := range aud {
+			if s, ok := v.(string); ok {
+				vals = append(vals, s)
+			}
+		}
+		return vals, true
+	default:
+		return nil, false
+	}
+}
+
+func userInfoOf(status *authv1.TokenReviewStatus) *UserInfo {
+	return &UserInfo{
+		Username: status.User.Username,
+		UID:      status.User.UID,
+		Groups:   status.User.Groups,
 	}
 }
 

@@ -96,9 +96,15 @@ System roles (`system:` prefix or `kubernetes.io/bootstrapping` label) are not s
 
 ## Per-run API tokens and revocation
 
-Once `AccessGranted` is `True`, the controller issues a short-lived projected ServiceAccount token (`3600s` lifetime) and delivers `token`, `ca.crt`, and `kubeconfig` privately inside the run's sandbox, exporting `KUBECONFIG`. The token is renewed automatically before expiry. Failures appear on the `AccessToken` condition (`TokenRequestFailed`, `DeliveryFailed`, or `Unsupported`).
+Every run acts as its own ServiceAccount (`kubeadp-job-<name>` or `kubeadp-session-<name>`). The controller issues a short-lived projected token (`3600s` lifetime) with the audience of the kubeadp server and delivers it as `server-token` privately inside the run's sandbox, exporting `KUBEADP_TOKEN_FILE`; `kubeadp-cli` inside the run needs no options and no `auth login`. A second token with the audience of the Kubernetes API is issued only while `AccessGranted` is `True` and delivered as `token`, `ca.crt`, and `kubeconfig`, exporting `KUBECONFIG`. Both tokens are renewed automatically before expiry and never leave the private per-run directory.
 
-Bindings are revoked when removed from `spec.access`, when a Job reaches `Completed` or `Failed`, or when the resource is deleted.
+The server token is a convenience, not a start condition: if its request fails, a run without `spec.access` starts anyway (condition `AccessToken`, reason `ServerTokenPending`) and receives the token as soon as the request succeeds; a run with `spec.access` waits for its token as before. Failures and states appear on the `AccessToken` condition: `Issued`, `ServerTokenPending`, `AccessRefused` (with the reason the access is refused), `Revoked`, `TokenRequestFailed`, `DeliveryFailed`, or `Unsupported`. The refused and revoked states stay visible until the access is granted again.
+
+The chart's admission policy lets only the operator's controller ServiceAccount request tokens with the single `kubeadp-server` audience, and only for `kubeadp-job-*` and `kubeadp-session-*` ServiceAccounts.
+
+An Agent running a 2026.12.2 image (without the `access.server_token` capability) receives the payload only while `AccessGranted` is `True`, exactly as in 2026.12.2.
+
+Bindings are revoked when removed from `spec.access`, when a Job reaches `Completed` or `Failed`, or when the resource is deleted; a revocation drops the Kubernetes files at once and keeps the server token.
 
 ## Limits
 

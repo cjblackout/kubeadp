@@ -11,6 +11,7 @@ kubeadp enforces default-deny authorization on its REST API, gives every Agent i
 | --- | --- | --- | --- |
 | Controller / kubeadp server | Agent `/api/v1/*` and `/api/v1/a2a/deliver` | That Agent's `<agent>-kubeadp` Secret (`api-token`) | All operator routes on that Agent only (token of Agent A returns `401` on Agent B). |
 | Run (Session or Job) | kubeadp server `POST /api/v1/namespaces/{ns}/jobs` | Projected ServiceAccount token (`kubeadp-mesh` audience, pod-bound) | Create Jobs in its own namespace, impersonating the run ServiceAccount. |
+| Run (Session or Job) | kubeadp server `/api/v1/*` | The run's own ServiceAccount token (audience `kubeadp-server`), delivered by the daemon into the run's private directory | Every route the run's ServiceAccount is authorized for, via `SubjectAccessReview`. |
 | Run (Session or Job) | kubeadp server `/api/v1/a2a/v1/{directory,messages,read,audit}` | Projected `kubeadp-mesh` token (pod-bound) | Agent-to-agent messaging routes allowed by `A2APolicy`. |
 | Run (Session or Job) | Own Agent HTTP listener (`127.0.0.1`) | None | Refused (`401`). Run hooks and MCP tools use the Unix delivery socket. |
 | User / `kubeadp-cli` | kubeadp server `/api/v1/*` | Kubernetes bearer token or OIDC session cookie + CSRF header | Routes authorized by Kubernetes `SubjectAccessReview`. |
@@ -22,7 +23,7 @@ There is no shared Team API token Secret; cross-Agent calls pass through the kub
 
 Every REST route maps to a single rule specifying a `kubeadp.io` resource, verb, and optional subresource (such as `jobs/kill` or `agents/worker/models`). Any route without a rule is denied by default. The server verifies callers with Kubernetes `SubjectAccessReview` and acts with impersonation.
 
-Users authenticate with Kubernetes bearer tokens verified via `TokenReview`, or with **OIDC** (when `server.auth.oidc` is enabled) using mandatory `oidc:` name prefixes, HttpOnly session cookies, and CSRF header protection on writes.
+Users authenticate with Kubernetes bearer tokens verified via `TokenReview`, or with **OIDC** (when `server.auth.oidc` is enabled) using mandatory `oidc:` name prefixes, HttpOnly session cookies, and CSRF header protection on writes. The plain review runs first; a token it does not accept is reviewed once more with audience `kubeadp-server` and admitted only if that review reports exactly that audience. Tokens of that audience come from two sources: the token the controller projects into every Agent pod for the control plane, and the token the controller issues for each run's own ServiceAccount — a `TokenRequest` with the single `kubeadp-server` audience, which the chart's admission policy allows only for the controller's ServiceAccount and only for `kubeadp-session-*` and `kubeadp-job-*` ServiceAccounts. Tokens of any other audience (such as `kubeadp-mesh`) stay refused.
 
 ## Git, engine, and per-run credentials
 

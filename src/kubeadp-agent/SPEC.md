@@ -1388,15 +1388,18 @@ progress answers `404 auth_not_in_progress` on `auth/code` and `auth/cancel`
   "features": ["quota.v2", ...]
 }
 ```
-`"features"` always includes `"quota.v2"`, `"a2a.mesh"`, `"job.contexts"`, and
-`"access.token"` (§6.6a), and additionally
+`"features"` always includes `"quota.v2"`, `"a2a.mesh"`, `"job.contexts"`,
+`"access.token"` and `"access.server_token"` (§6.6a), and additionally
 includes `"sessions.apply"` and `"session.attach"` when `SessionsApiState` is
 mounted (when the daemon hosts sessions). The operator uses `"a2a.mesh"` to refuse the A2A
 surface of non-mesh daemons (condition `A2AReady=False`, reason
-`DaemonTooOld`, §7.16, §11.2), and `"access.token"` to decide whether a run's
+`DaemonTooOld`, §7.16, §11.2), `"access.token"` to decide whether a run's
 Kubernetes token may be delivered (condition `AccessToken=False`, reason
-`Unsupported`, when absent). It is behind the API bearer like every
-`/api/v1` route.
+`Unsupported`, when absent), and `"access.server_token"` to decide whether the
+per-run server token is delivered at all: without it (a daemon from
+2026.12.2) the operator keeps the older behaviour exactly, and a run receives
+the payload only while `spec.access` is granted. It is behind the API bearer
+like every `/api/v1` route.
 
 ### 5.6 Authentication (API bearer)
 The API bearer guards `/api/v1` and `/metrics` and nothing else. It is never
@@ -1687,7 +1690,7 @@ JSON, snake_case keys, no renames; unknown keys are a hard parse error
 | `hide` | paths | `["/workspace/.agent-jobs"]` (or `<workspace_root>/<jobs_dir_name>`); the `jobs` and `sessions` folders of every project are always added | paths hidden from the agent |
 | `tmp` | string | `"auto"` | private tmp: `""` off; `"auto"` → `/tmp/agent-sandbox-<agent_id\|agent>` (a helper: `…-helper-<pid>`); else verbatim |
 | `secret` | object | absent | secret channel `{fd, dest}` |
-| `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID","GIT_AUTHOR_NAME","GIT_AUTHOR_EMAIL","GIT_COMMITTER_NAME","GIT_COMMITTER_EMAIL","KUBEADP_SERVER_CA_FILE","CLAUDE_CODE_AUTO_COMPACT_WINDOW","DISABLE_AUTO_COMPACT","AGY_CLI_AUTO_COMPACT_OVERRIDE"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |
+| `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID","GIT_AUTHOR_NAME","GIT_AUTHOR_EMAIL","GIT_COMMITTER_NAME","GIT_COMMITTER_EMAIL","KUBEADP_SERVER_CA_FILE","CLAUDE_CODE_AUTO_COMPACT_WINDOW","DISABLE_AUTO_COMPACT","AGY_CLI_AUTO_COMPACT_OVERRIDE"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE` - with the single exception of `KUBEADP_TOKEN_FILE` whose value is the `server-token` inside the run's own private directory named by the policy (`run_access_dir`), §6.6a - and `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |
 | `net` | `host`/`shared`/`relay` | `host` | `shared` = legacy alias of `host` |
 
 `grants` (`GrantsConfig`): `ro_paths`,
@@ -1922,33 +1925,66 @@ of the ssh client configuration in place of the original:
   session load with a warning, and no sandboxed agent of any role holds the API
   bearer (agents use §5.6.1).
 
-### 6.6a Per-run Kubernetes access tokens (`spec.access`)
+### 6.6a Per-run tokens (the run's own account, and `spec.access`)
 
-- For a run with granted `spec.access`, the operator issues a bound
-  ServiceAccount token (Kubernetes API server audience, 3600 s) and delivers
-  the payload (`token`, `expires_at`, `server`, `ca`, `namespace`) to the
-  daemon: embedded in the job start request and the session apply request
-  (so the files exist before the process starts) and renewed over
-  `PUT /api/v1/jobs/{id}/access-token` and
+- The operator issues short-lived tokens (3600 s) of the run's own
+  ServiceAccount and delivers the payload (`server_token`, and for a run with
+  granted `spec.access` additionally `token`, plus `expires_at`, `server`,
+  `ca`, `namespace`) to the daemon: embedded in the job start request and the
+  session apply request (so the files exist before the process starts) and
+  renewed over `PUT /api/v1/jobs/{id}/access-token` and
   `PUT /api/v1/sessions/{name}/access-token` when a third of the lifetime is
   left or the daemon's boot id changed; `DELETE` on the same routes revokes.
+  `server_token` carries the audience of the kubeadp server (the run's
+  credential for the operator REST API) and is delivered for every run;
+  `token` names no audience (the run's credential for the Kubernetes API)
+  and is delivered only when `spec.access` was granted. A failed request for
+  the server token is a convenience failure, not a start condition: a run
+  without `spec.access` starts without the token (condition `AccessToken`,
+  reason `ServerTokenPending`) and receives it as soon as the request
+  succeeds; a run with `spec.access` waits, as a failed Kubernetes token
+  request always has. The revocation of the Kubernetes token is never
+  delayed by a failed server token request.
 - The daemon keeps one private directory per run on the tmpfs at
   `/run/kubeadp-agent` (fallback: system temp; override
   `KUBEADP_ACCESS_ROOT`; never the workspace): `jobs/<id>` and
-  `sessions/<name>` with `token`, `ca.crt` and a `kubeconfig` whose user
-  entry uses `tokenFile`, so a renewed token is read by `kubectl` and client
-  libraries without restarting the run. Directory `0700`, files `0600`;
-  replacements are written to a temporary name and renamed inside the
-  directory. The sandbox of every run hides the whole runtime root; a run
-  with access gets its own directory back read-only (the directory, not the
-  files) and the sandbox exports `KUBECONFIG` at the kubeconfig inside it.
+  `sessions/<name>` with `server-token` (every run) and, for a run with
+  granted access, `token`, `ca.crt` and a `kubeconfig` whose user entry uses
+  `tokenFile`, so a renewed token is read by `kubectl` and client libraries
+  without restarting the run. A payload without `token` removes the three
+  Kubernetes files, so a revocation drops them at once. Directory `0700`,
+  files `0600`; replacements are written to a temporary name and renamed
+  inside the directory.
+- What a run is entitled to, not which file is present, decides its
+  environment: for jobs the entitlement is the marker (below), for sessions
+  the `access` config flag. The sandbox of every run hides the whole runtime
+  root and gets its own directory back read-only (the directory, not the
+  files); the run's sandbox policy names that private directory, and the
+  hard deny of `*_TOKEN_FILE` environment variables makes exactly one
+  exception — `KUBEADP_TOKEN_FILE` whose value is the `server-token` inside
+  THIS run's directory. The check compares directories, not files, so it
+  holds before the file is written; the Agent's own token file and the
+  directories of other runs stay denied. The process environment is set at
+  start from the entitlement: `KUBEADP_TOKEN_FILE` at the server token of
+  every run and, for a run entitled to the Kubernetes token, `KUBECONFIG` at
+  the kubeconfig — without waiting for the files. After a pod roll the tmpfs
+  is empty, but the environment is complete from the first start, and the
+  tools work as soon as the operator delivers the token again.
 - For jobs the state root carries a marker (`access-marks/jobs/<id>`) that
-  records THAT a run has access (never the token), so a pod roll recreates
-  the wiped directory; for sessions the `access` config flag plays that role.
-  Access directories of finished, deleted or unknown runs are removed at
-  daemon start and by a 60 s sweep.
-- The token is never stored in the state database, never returned by an API,
-  never logged, and the redactor masks ServiceAccount JWTs (`eyJ…`).
+  records the entitlement of the run — `full` (Kubernetes token delivered)
+  or `server` (server token only) — and never the token, so a pod roll
+  recreates the wiped directory and the same environment; for sessions the
+  `access` config flag plays that role. A marker written by an older daemon
+  (empty content) counts as `full`. Token directories of finished, deleted
+  or unknown runs are removed at daemon start and by a 60 s sweep.
+- The tokens are never stored in the state database, never returned by an
+  API, never logged, and the redactor masks ServiceAccount JWTs (`eyJ…`).
+- The files make `kubeadp-cli` work inside the run without options: the
+  daemon exports `KUBEADP_SERVER` (the operator control-plane URL it
+  received from the controller) and `KUBEADP_NAMESPACE` (the namespace the
+  run executes in) into every run, and the CLI reads its token from the file
+  named by `KUBEADP_TOKEN_FILE`. A run acts as its own account and never sees
+  a credential of the Agent.
 
 ### 6.7 Network modes
 The sandbox does not isolate the network by default: `host`/`shared` (the
@@ -3063,6 +3099,7 @@ Unknown sections (including a `[repo_sync]` section) and unknown keys are errors
 | `KUBEADP_KUBECONFIG` | `kubeadp-cli` | kubeconfig path; falls back to `KUBECONFIG` then `~/.kube/config` |
 | `KUBEADP_LOG_LEVEL` | daemon / `repo-sync` | minimum structured log level; default `info` (fallback `RUST_LOG`) |
 | `KUBEADP_MCP_SERVERS` | worker | JSON list of MCP servers configured for runs; operator-set |
+| `KUBEADP_NAMESPACE` | `kubeadp-cli` | target namespace (`--namespace`); the daemon exports it into every run (§6.6a) |
 | `KUBEADP_OPENCODE_DEPS_DIR` | worker | directory containing preinstalled OpenCode dependencies; operator-set |
 | `KUBEADP_PLUGINS_DIR` | worker | directory containing installed plugins (e.g. `/plugins`); operator-set |
 | `KUBEADP_PROJECT_BANKS_FILE` | both roles | path to JSON map of Project name to Hindsight bank; operator-set |
@@ -3074,8 +3111,9 @@ Unknown sections (including a `[repo_sync]` section) and unknown keys are errors
 | `KUBEADP_REPO_SYNC_RUNTIME_DIR` | `repo-sync` | runtime directory for sync refresh requests; operator-set |
 | `KUBEADP_REPO_SYNC_TOKEN_FILE` | `repo-sync` | path to Git token file; operator-set |
 | `KUBEADP_SANDBOX_LAUNCHER` | sandbox / engine | override path to sandbox launcher binary |
-| `KUBEADP_SERVER` | `kubeadp-cli` | operator REST API base URL |
+| `KUBEADP_SERVER` | `kubeadp-cli` | operator REST API base URL; the daemon exports it into every run (§6.6a) |
 | `KUBEADP_SERVER_CA_FILE` | `kubeadp-cli`, A2A client | CA certificate file for verifying the operator server |
+| `KUBEADP_TOKEN_FILE` | `kubeadp-cli` | the run's own server token file (`server-token` of §6.6a, audience of the kubeadp server); the daemon exports it into every run, and the CLI reads its token from the file it names |
 | `KUBEADP_SESSION_NAME` | session launcher | current session name passed to hooks/tools; operator-set |
 | `KUBEADP_WORKER_TOKEN` | worker | worker token stripped from child sandboxes; operator-set |
 | `KUBEADP_AGENT_NAME` | worker / runner | Agent object name; operator-set |

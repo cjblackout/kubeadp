@@ -33,7 +33,7 @@ When login succeeds, `auth whoami` prints your identity and the server authentic
 
 ### Credential resolution order
 
-`kubeadp-cli` checks credentials in this order (first match wins): `--token`, `KUBEADP_TOKEN`, `KUBEADP_TOKEN_FILE` (projected run token inside a pod), the token file of the active context, and finally kubeconfig (`KUBEADP_KUBECONFIG`, `KUBECONFIG`, `~/.kube/config`). Inside a kubeadp-managed pod, `KUBEADP_SERVER`, `KUBEADP_SERVER_CA_FILE`, and `KUBEADP_TOKEN_FILE` are configured automatically.
+`kubeadp-cli` checks credentials in this order (first match wins): `--token`, `KUBEADP_TOKEN`, `KUBEADP_TOKEN_FILE` (projected run token inside a pod), the token file of the active context, and finally kubeconfig (`KUBEADP_KUBECONFIG`, `KUBECONFIG`, `~/.kube/config`): a literal `token`, then `tokenFile`, then an `exec` plugin. Inside a kubeadp-managed pod, `KUBEADP_SERVER`, `KUBEADP_SERVER_CA_FILE`, and `KUBEADP_TOKEN_FILE` are configured automatically. Inside a job or session, no options are needed: the daemon exports `KUBEADP_SERVER`, `KUBEADP_NAMESPACE`, and `KUBEADP_TOKEN_FILE` (the run's own short-lived token with the audience of the kubeadp server) — the run acts as its own account, never as the Agent. A run granted `spec.access` additionally gets its kubeconfig (`KUBECONFIG`, `tokenFile`) for kubectl access to the Kubernetes API.
 
 ## Common commands
 

@@ -557,23 +557,33 @@ async fn apply_session(
         }
     }
 
-    // Materialize the run's access credentials before anything references
-    // them (the dynamic manager may spawn the session right away). A session
-    // with access but no embedded payload still gets its empty directory, so
-    // the sandbox mount and KUBECONFIG work once the operator re-delivers the
-    // token over the access-token route.
-    if cfg.access {
-        let installed = match access_payload.as_ref() {
-            Some(payload) => crate::core::access_token::install_session(&name, payload),
-            None => crate::core::access_token::ensure_session_dir(&name).map(|_| ()),
-        };
-        if let Err(e) = installed {
-            return api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                format!("cannot write the session's access credentials: {}", e),
-            );
+    // Materialize the run's credentials before anything references them (the
+    // dynamic manager may spawn the session right away): the payload carries
+    // the server token of every session and, for a session whose spec.access
+    // was granted, its Kubernetes API token. A session with access but no
+    // embedded payload still gets its empty directory, so the sandbox mount
+    // and KUBECONFIG work once the operator re-delivers the token over the
+    // access-token route.
+    match access_payload.as_ref() {
+        Some(payload) => {
+            if let Err(e) = crate::core::access_token::install_session(&name, payload) {
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal",
+                    format!("cannot write the session's access credentials: {}", e),
+                );
+            }
         }
+        None if cfg.access => {
+            if let Err(e) = crate::core::access_token::ensure_session_dir(&name) {
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal",
+                    format!("cannot write the session's access credentials: {}", e),
+                );
+            }
+        }
+        None => {}
     }
     if let Some(creds) = creds_payload.as_ref() {
         if creds.items.is_empty() && !crate::core::run_creds::payload_has_settings(creds) {

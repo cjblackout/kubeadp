@@ -1995,21 +1995,52 @@ fn run_session_iteration(
                 bp.rw
                     .extend(session.env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from));
             }
-            if session.access {
-                match crate::core::access_token::ensure_session_dir(&session.name) {
-                    Ok(dir) => {
-                        bp.ro.push(dir);
+            // Per-run credentials: the operator writes the files into a
+            // private per-run directory. Mount the DIRECTORY read-only -- a
+            // token renewed by rename inside it becomes visible to the run
+            // -- and point KUBEADP_TOKEN_FILE at the server token inside
+            // (every session), and KUBECONFIG at the kubeconfig (a session
+            // whose spec.access was granted). The grant follows the
+            // ENTITLEMENT (session.access), not the token files: after a
+            // daemon restart the directory is empty and the operator
+            // re-delivers the token a few seconds later.
+            match crate::core::access_token::ensure_session_dir(&session.name) {
+                Ok(dir) => {
+                    bp.ro.push(dir.clone());
+                    bp.run_access_dir = Some(dir.clone());
+                    if !bp
+                        .env_allow
+                        .contains(&crate::core::access_token::SERVER_TOKEN_ENV.to_string())
+                    {
+                        bp.env_allow
+                            .push(crate::core::access_token::SERVER_TOKEN_ENV.to_string());
+                    }
+                    if session.access {
                         bp.env_allow
                             .push(crate::core::access_token::KUBECONFIG_ENV.to_string());
                     }
-                    Err(e) => {
-                        log_error(
-                            &session.name,
-                            "retry",
-                            &e.to_string(),
-                            "failed to prepare the access directory of the session",
-                        );
-                    }
+                }
+                Err(e) => {
+                    log_error(
+                        &session.name,
+                        "retry",
+                        &e.to_string(),
+                        "failed to prepare the access directory of the session",
+                    );
+                }
+            }
+            // The operator control plane, for the session's own CLI: the
+            // daemon exports the server URL and the namespace it runs in
+            // (both injected by the controller), so `kubeadp-cli` inside the
+            // session needs neither --server nor --namespace. The session
+            // authenticates with its own access token, never with a
+            // credential of the Agent.
+            for name in [
+                crate::core::access_token::SERVER_ENV,
+                crate::core::access_token::NAMESPACE_ENV,
+            ] {
+                if !bp.env_allow.contains(&name.to_string()) {
+                    bp.env_allow.push(name.to_string());
                 }
             }
             let sess_creds_dir = crate::core::run_creds::session_creds_dir(&session.name);
@@ -2180,13 +2211,21 @@ fn run_session_iteration(
     // `<A2A_SELF_PREFIX>/<session_name>`.
     crate::core::runner::apply_a2a_self_name(&mut cmd, &session.name);
 
-    // Per-run Kubernetes access credentials: point KUBECONFIG at the
-    // kubeconfig inside the session's access directory (sandboxed sessions
-    // reach it through the read-only directory mount granted above; trusted
-    // sessions read it directly). `tokenFile` makes every client re-read a
+    // Per-run credentials: point KUBEADP_TOKEN_FILE at the server token
+    // inside the session's access directory (every session) and KUBECONFIG
+    // at the kubeconfig (a session whose spec.access was granted). The
+    // variables follow the entitlement (session.access), not the token
+    // files: after a daemon restart the directory is empty and the operator
+    // re-delivers the token a few seconds later. Sandboxed sessions reach
+    // the files through the read-only directory mount granted above; trusted
+    // sessions read them directly. `tokenFile` makes every client re-read a
     // renewed token by itself.
-    if session.access {
-        if let Ok(dir) = crate::core::access_token::session_access_dir(&session.name) {
+    if let Ok(dir) = crate::core::access_token::session_access_dir(&session.name) {
+        cmd.env(
+            crate::core::access_token::SERVER_TOKEN_ENV,
+            dir.join(crate::core::access_token::SERVER_TOKEN_FILE),
+        );
+        if session.access {
             cmd.env(
                 crate::core::access_token::KUBECONFIG_ENV,
                 dir.join(crate::core::access_token::KUBECONFIG_FILE),
@@ -2201,6 +2240,19 @@ fn run_session_iteration(
     }
     for (k, v) in run_settings_env {
         cmd.env(k, v);
+    }
+    // Last, so user-provided environment cannot point the session's CLI at
+    // another server or namespace: the session's token is only valid on its
+    // own operator.
+    if let Ok(url) = std::env::var(crate::core::access_token::OPERATOR_URL_ENV) {
+        if !url.trim().is_empty() {
+            cmd.env(crate::core::access_token::SERVER_ENV, url);
+        }
+    }
+    if let Ok(ns) = std::env::var(crate::core::access_token::NAMESPACE_ENV) {
+        if !ns.trim().is_empty() {
+            cmd.env(crate::core::access_token::NAMESPACE_ENV, ns);
+        }
     }
 
     // phase 1 (a2a builds): name the session's durable A2A inbox for
