@@ -72,7 +72,7 @@ data:
       *--help*|plugin*) exit 0 ;;
       *--input-format*) sleep 120; exit 0 ;;
     esac
-    if [ -s "\$HOME/${_AGYS_REL}" ]; then echo ready; else echo "You are currently not signed in."; fi
+    if [ -s "\$HOME/${_AGYS_REL}" ]; then echo ready; else printf '%s\\n' "Welcome to the Antigravity CLI. You are currently not signed in." "Select login method:" "> 1. Continue with Google" "  2. Use enterprise SSO" "navigate, enter select"; fi
     while :; do sleep 5; done
 ---
 apiVersion: kubeadp.io/v1alpha1
