@@ -942,7 +942,11 @@ class FakeCluster:
         self.apply(obj)
         return obj
 
-    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any],
+                     wait_ready: bool = True) -> Dict[str, Any]:
+        # The fake never blocks on readiness; the parameter keeps the
+        # signature in sync with the real cluster client.
+        del wait_ready
         spec = dict(spec or {})
         spec.setdefault("teamRef", {"name": "journeys"})
         if not spec.get("projects"):

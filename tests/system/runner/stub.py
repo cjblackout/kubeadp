@@ -103,7 +103,9 @@ class StubCluster:
         return {"metadata": {"name": name, "namespace": namespace}, "spec": {},
                 "status": {"secrets": [], "agents": [], "conditions": []}}
 
-    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any],
+                     wait_ready: bool = True) -> Dict[str, Any]:
+        del wait_ready
         return {"metadata": {"name": name, "namespace": namespace}, "spec": {},
                 "status": {"conditions": []}}
 
