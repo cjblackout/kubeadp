@@ -618,7 +618,7 @@ mod tests {
         let workdirs = vec![Path::new("/workspace/custom")];
 
         // Custom formatting: minified single-line JSON, custom theme, custom onboarding version, extra keys
-        let custom_cfg = r#"{"extraKey":"val","theme":"my-solarized","hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true,"lastOnboardingVersion":"0.9.0","projects":{"/workspace/custom":{"hasTrustDialogAccepted":true,"customProjectMeta":123}}}"#;
+        let custom_cfg = r#"{"extraKey":"val","theme":"my-solarized","hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true,"hasSeenAutoDefaultNudge":true,"lastOnboardingVersion":"0.9.0","projects":{"/workspace/custom":{"hasTrustDialogAccepted":true,"customProjectMeta":123}}}"#;
         let custom_settings = r#"{"unrelated":true,"skipDangerousModePermissionPrompt":true,"permissions":{"defaultMode":"bypassPermissions","extra":1}}"#;
 
         fs::write(&cfg_path, custom_cfg).unwrap();
