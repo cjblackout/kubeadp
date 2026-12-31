@@ -1,139 +1,54 @@
 // Copyright Contributors to the kubeadp project
 
 import api, { type CronJob } from '../../api/client';
+import { PauseIcon, PlayIcon } from '../../components/ActionIconButtons';
 import CronJobForm from '../../components/CronJobForm';
 import { CronIcon } from '../../components/EmptyState';
-import StatusBadge from '../../components/StatusBadge';
-import TimeAgo from '../../components/TimeAgo';
-import { ageCol, monoLink, nameLink, none, nsCol, projectCell } from './columns';
+import { DeleteActionIcon } from '../../components/ResourceTable';
+import { ageCol, dateCol, linkCol, nameCol, nsCol, projectCol, stateCol, textCol } from './columns';
 import type { ResourceKindSpec } from './types';
 
-const STATUS_OPTIONS = [
-  { value: 'enabled', label: 'Enabled' },
-  { value: 'suspended', label: 'Suspended' },
-];
+const STATUS_OPTIONS = [{ value: 'enabled', label: 'Enabled' }, { value: 'suspended', label: 'Suspended' }];
 
 export const cronjobsKind: ResourceKindSpec<CronJob> = {
-  id: 'cronjobs',
-  label: 'Cron Job',
-  noun: 'cron job',
-  title: 'Cron Jobs',
-  subtitle: 'Recurring jobs on a schedule.',
-  filterPlaceholder: 'Filter cron jobs by name',
-  defaultSort: ['age', 'desc'],
-  queryKey: 'cronjobs',
+  id: 'cronjobs', label: 'Cron Job', noun: 'cron job', title: 'Cron Jobs', subtitle: 'Recurring jobs on a schedule.',
+  filterPlaceholder: 'Filter cron jobs by name', defaultSort: ['age', 'desc'], queryKey: 'cronjobs',
   source: {
     mode: 'all',
-    fetch: (ns, isAll, params) =>
-      (isAll ? api.listAllCronJobs(params) : api.listCronJobs(ns, params)).then((r) => ({
-        items: r.cronJobs,
-        total: r.total,
-      })),
+    fetch: (ns, isAll, params) => (isAll ? api.listAllCronJobs(params) : api.listCronJobs(ns, params)).then((r) => ({ items: r.cronJobs, total: r.total })),
     poll: () => 30000,
-    filters: [
-      {
-        param: 'status',
-        label: 'State',
-        value: (ct) => (ct.suspend ? 'suspended' : 'enabled'),
-        options: STATUS_OPTIONS,
-      },
-    ],
+    filters: [{ param: 'status', label: 'State', value: (ct) => (ct.suspend ? 'suspended' : 'enabled'), options: STATUS_OPTIONS }],
   },
   columns: (_rows, isAllNamespaces) => [
-    nameLink((ct) => `/cronjobs/${ct.namespace}/${ct.name}`, (ct) => ct.name, (ct) => ct.name),
+    nameCol((ct) => `/cronjobs/${ct.namespace}/${ct.name}`, (ct) => ct.name, (ct) => ct.name),
     ...nsCol<CronJob>(isAllNamespaces, (ct) => ct.namespace),
-    {
-      key: 'schedule',
-      label: 'Schedule',
-      mobileLabel: 'Schedule',
-      sortValue: (ct) => ct.schedule,
-      render: (ct) => <span className="text-xs font-mono text-stone-600">{ct.schedule}</span>,
-    },
-    {
-      key: 'source',
-      label: 'Agent',
-      mobileLabel: 'Agent',
-      sortValue: (ct) => ct.jobTemplate.agentRef?.name || '',
-      render: (ct) =>
-        ct.jobTemplate.agentRef
-          ? monoLink(`/agents/${ct.namespace}/${ct.jobTemplate.agentRef.name}`, ct.jobTemplate.agentRef.name)
-          : none,
-    },
-    {
-      key: 'project',
-      label: 'Project',
-      mobileLabel: 'Project',
-      hideBelow: 'md',
-      sortValue: (ct) => ct.jobTemplate.project || '',
-      render: (ct) => projectCell(ct.namespace, ct.jobTemplate.project, ct.jobTemplate.repository, true),
-    },
-    {
-      key: 'state',
-      label: 'State',
-      mobileRole: 'state',
-      sortValue: (ct) => (ct.suspend ? 'Suspended' : 'Enabled'),
-      render: (ct) => (
-        <StatusBadge phase={ct.suspend ? 'Suspended' : 'Enabled'} tone={ct.suspend ? 'neutral' : 'ok'} />
-      ),
-    },
-    {
-      key: 'lastRun',
-      label: 'Last Run',
-      hideBelow: 'lg',
-      mobileRole: 'hidden',
-      sortValue: (ct) => (ct.lastScheduleTime ? new Date(ct.lastScheduleTime).getTime() : 0),
-      render: (ct) => (
-        <span className="text-xs text-stone-500">
-          {ct.lastScheduleTime ? <TimeAgo date={ct.lastScheduleTime} /> : '—'}
-        </span>
-      ),
-    },
-    {
-      key: 'nextRun',
-      label: 'Next Run',
-      hideBelow: 'lg',
-      mobileRole: 'hidden',
-      sortValue: (ct) => (ct.nextScheduleTime ? new Date(ct.nextScheduleTime).getTime() : 0),
-      render: (ct) => (
-        <span className="text-xs text-stone-500">
-          {ct.nextScheduleTime ? <TimeAgo date={ct.nextScheduleTime} /> : '—'}
-        </span>
-      ),
-    },
+    textCol('schedule', 'Schedule', (ct) => ct.schedule, { mono: true }),
+    linkCol('source', 'Agent', (ct) => ct.jobTemplate.agentRef?.name, (ct, a) => `/agents/${ct.namespace}/${a}`),
+    projectCol((ct) => ct.namespace, (ct) => ct.jobTemplate.project, (ct) => ct.jobTemplate.repository, true),
+    stateCol((ct) => ({ phase: ct.suspend ? 'Suspended' : 'Enabled', tone: ct.suspend ? 'neutral' : 'ok' })),
+    dateCol('lastRun', 'Last Run', (ct) => ct.lastScheduleTime),
+    dateCol('nextRun', 'Next Run', (ct) => ct.nextScheduleTime),
     ageCol((ct) => ct.createdAt, 'age', true),
   ],
   getRowKey: (ct) => `${ct.namespace}/${ct.name}`,
   getName: (ct) => ct.name,
   editPath: (ct) => `/cronjobs/${ct.namespace}/${ct.name}/edit`,
-  toggleSuspend: {
-    isSuspended: (ct) => ct.suspend,
-    suspend: (ct) => api.suspendCronJob(ct.namespace, ct.name),
-    resume: (ct) => api.resumeCronJob(ct.namespace, ct.name),
-  },
-  deleteOne: (ct) => api.deleteCronJob(ct.namespace, ct.name),
-  deleteMessage: (ct) =>
-    `Are you sure you want to delete cron job "${ct.name}"? Its jobs are deleted as well. This action cannot be undone.`,
-  empty: {
-    icon: <CronIcon />,
-    title: 'No Cron Jobs Found',
-    description: 'Recurring jobs on a schedule.',
-  },
+  actions: [
+    {
+      id: 'toggle-suspend',
+      label: (ct) => (ct.suspend ? 'Resume' : 'Suspend'),
+      done: 'updated',
+      icon: (ct) => (ct.suspend ? <PlayIcon /> : <PauseIcon />),
+      variant: (ct) => (ct.suspend ? 'success' : 'warning'),
+      run: (ct) => (ct.suspend ? api.resumeCronJob(ct.namespace, ct.name) : api.suspendCronJob(ct.namespace, ct.name)),
+      toast: (_r, ct) => ({ text: `Cron job "${ct.name}" ${ct.suspend ? 'resumed' : 'suspended'}`, tone: 'success' }),
+    },
+    { id: 'delete', label: 'Delete', done: 'deleted', icon: <DeleteActionIcon />, variant: 'danger', run: (ct) => api.deleteCronJob(ct.namespace, ct.name), confirm: { effect: 'Its jobs are deleted as well. This action cannot be undone.' } },
+  ],
+  empty: { icon: <CronIcon />, title: 'No Cron Jobs Found', description: 'Recurring jobs on a schedule.' },
   form: {
-    renderCreate: ({ navigate }) => (
-      <CronJobForm
-        mode="create"
-        onSuccess={(cj) => navigate(`/cronjobs/${cj.namespace}/${cj.name}`)}
-        onCancel={() => navigate('/cronjobs')}
-      />
-    ),
-    renderEdit: (cj, { navigate }) => (
-      <CronJobForm
-        mode="edit"
-        initial={cj}
-        onSuccess={(u) => navigate(`/cronjobs/${u.namespace}/${u.name}`)}
-        onCancel={() => navigate(`/cronjobs/${cj.namespace}/${cj.name}`)}
-      />
-    ),
+    renderCreate: ({ navigate }) => <CronJobForm mode="create" onSuccess={(cj) => navigate(`/cronjobs/${cj.namespace}/${cj.name}`)} onCancel={() => navigate('/cronjobs')} />,
+    renderEdit: (cj, { navigate }) => <CronJobForm mode="edit" initial={cj} onSuccess={(u) => navigate(`/cronjobs/${u.namespace}/${u.name}`)} onCancel={() => navigate(`/cronjobs/${cj.namespace}/${cj.name}`)} />,
     edit: { fetchOne: (ns, name) => api.getCronJob(ns!, name) },
   },
 };

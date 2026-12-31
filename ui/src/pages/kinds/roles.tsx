@@ -3,186 +3,75 @@
 import { Link } from 'react-router-dom';
 import api, { type RoleItem } from '../../api/client';
 import { RoleIcon } from '../../components/EmptyState';
+import { DeleteActionIcon } from '../../components/ResourceTable';
 import RoleForm from '../../components/RoleForm';
 import { describeRoleDeletion } from '../../components/RoleRuleRows';
 import TimeAgo from '../../components/TimeAgo';
 import { KUBEADP_ROLE_LABEL_SELECTOR, roleDetailPath, roleEditPath } from '../../utils/roleRoutes';
 import type { ResourceKindSpec } from './types';
 
-function usedByText(item: RoleItem): string {
-  return (item.usedBy ?? [])
-    .map((u) => `${u.kind.toLowerCase()}/${u.name} (${u.namespace})`)
-    .join(', ');
-}
+const usedByText = (item: RoleItem) =>
+  (item.usedBy ?? []).map((u) => `${u.kind.toLowerCase()}/${u.name} (${u.namespace})`).join(', ');
 
 export const rolesKind: ResourceKindSpec<RoleItem> = {
-  id: 'roles',
-  label: 'Role',
-  noun: 'role',
-  title: 'Roles',
-  subtitle: 'Kubernetes roles for sessions, jobs and cron jobs.',
-  filterPlaceholder: 'Filter by role name',
-  defaultSort: ['name', 'asc'],
-  queryKey: 'roles',
-  invalidateKeys: ['roles', 'clusterroles'],
+  id: 'roles', label: 'Role', noun: 'role', title: 'Roles', subtitle: 'Kubernetes roles for sessions, jobs and cron jobs.',
+  filterPlaceholder: 'Filter by role name', defaultSort: ['name', 'asc'], queryKey: 'roles', invalidateKeys: ['roles', 'clusterroles'],
   source: {
     mode: 'single',
     fetch: (ns, isAll) => api.listAllRoles(isAll ? undefined : ns),
     search: (it) => [it.name],
-    filters: [
-      {
-        param: 'scope',
-        label: 'Scope',
-        value: (it) => it.scope,
-        options: [
-          { value: 'namespace', label: 'Namespace' },
-          { value: 'cluster', label: 'Cluster' },
-        ],
-      },
-    ],
+    filters: [{ param: 'scope', label: 'Scope', value: (it) => it.scope, options: [{ value: 'namespace', label: 'Namespace' }, { value: 'cluster', label: 'Cluster' }] }],
   },
   columns: () => [
     {
-      key: 'name',
-      label: 'Name',
-      sortValue: (it) => it.name,
-      mobileRole: 'name',
+      key: 'name', label: 'Name', sortValue: (it) => it.name, mobileRole: 'name',
       render: (it) => (
         <div className="min-w-0 flex items-center gap-2">
-          <Link
-            to={roleDetailPath(it)}
-            className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors truncate block"
-          >
-            {it.name}
-          </Link>
-          {it.system && (
-            <span className="text-xs text-amber-700 shrink-0" title="System role, read only">
-              System
-            </span>
-          )}
+          <Link to={roleDetailPath(it)} className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors truncate block">{it.name}</Link>
+          {it.system && <span className="text-xs text-amber-700 shrink-0" title="System role, read only">System</span>}
         </div>
       ),
     },
+    { key: 'scope', label: 'Scope', sortValue: (it) => (it.scope === 'cluster' ? 'Cluster' : it.namespace), mobileRole: 'meta', mobileLabel: 'Scope', render: (it) => (it.scope === 'cluster' ? 'Cluster' : it.namespace) },
+    { key: 'rules', label: 'Rules', sortValue: (it) => it.rules?.length ?? 0, align: 'right', mobileRole: 'meta', mobileLabel: 'Rules', render: (it) => <span className="tabular-nums">{it.rules?.length ?? 0}</span> },
     {
-      key: 'scope',
-      label: 'Scope',
-      sortValue: (it) => (it.scope === 'cluster' ? 'Cluster' : it.namespace),
-      mobileRole: 'meta',
-      mobileLabel: 'Scope',
-      render: (it) => (it.scope === 'cluster' ? 'Cluster' : it.namespace),
+      key: 'available', label: 'Available for Access', sortValue: (it) => (it.availableForAccess == null ? null : Number(it.availableForAccess)), mobileRole: 'meta', mobileLabel: 'Available',
+      render: (it) => <span className={it.availableForAccess === null ? 'text-stone-400' : it.availableForAccess ? 'text-emerald-700' : 'text-stone-500'} title={it.availableError || undefined}>{it.availableForAccess === null ? '—' : it.availableForAccess ? 'Yes' : 'No'}</span>,
     },
     {
-      key: 'rules',
-      label: 'Rules',
-      sortValue: (it) => it.rules?.length ?? 0,
-      align: 'right',
-      mobileRole: 'meta',
-      mobileLabel: 'Rules',
-      render: (it) => <span className="tabular-nums">{it.rules?.length ?? 0}</span>,
-    },
-    {
-      key: 'available',
-      label: 'Available for Access',
-      sortValue: (it) => (it.availableForAccess == null ? null : Number(it.availableForAccess)),
-      mobileRole: 'meta',
-      mobileLabel: 'Available',
+      key: 'usedBy', label: 'Used By', sortValue: (it) => it.usedBy?.length ?? 0, align: 'right', mobileRole: 'hidden',
       render: (it) => (
-        <span
-          className={
-            it.availableForAccess === null
-              ? 'text-stone-400'
-              : it.availableForAccess
-                ? 'text-emerald-700'
-                : 'text-stone-500'
-          }
-          title={it.availableError || undefined}
-        >
-          {it.availableForAccess === null ? '—' : it.availableForAccess ? 'Yes' : 'No'}
-        </span>
-      ),
-    },
-    {
-      key: 'usedBy',
-      label: 'Used By',
-      sortValue: (it) => it.usedBy?.length ?? 0,
-      align: 'right',
-      mobileRole: 'hidden',
-      render: (it) => (
-        <div
-          className="flex items-center justify-end gap-1"
-          title={it.usedByIncomplete ? 'The list of references is incomplete.' : undefined}
-        >
-          <span className="tabular-nums text-stone-600">
-            {it.usedBy?.length ?? 0}
-            {it.usedByIncomplete ? '+' : ''}
-          </span>
-          {it.usedBy && it.usedBy.length > 0 && (
-            <span
-              className="hidden xl:inline text-xs text-stone-400 truncate max-w-[180px]"
-              title={usedByText(it)}
-            >
-              {usedByText(it)}
-            </span>
-          )}
+        <div className="flex items-center justify-end gap-1" title={it.usedByIncomplete ? 'The list of references is incomplete.' : undefined}>
+          <span className="tabular-nums text-stone-600">{it.usedBy?.length ?? 0}{it.usedByIncomplete ? '+' : ''}</span>
+          {!!it.usedBy?.length && <span className="hidden xl:inline text-xs text-stone-400 truncate max-w-[180px]" title={usedByText(it)}>{usedByText(it)}</span>}
         </div>
       ),
     },
-    {
-      key: 'age',
-      label: 'Age',
-      sortValue: (it) => (it.creationTimestamp ? new Date(it.creationTimestamp).getTime() : null),
-      mobileRole: 'meta',
-      mobileLabel: 'Age',
-      render: (it) => <TimeAgo age date={it.creationTimestamp} />,
-    },
+    { key: 'age', label: 'Age', sortValue: (it) => (it.creationTimestamp ? new Date(it.creationTimestamp).getTime() : null), mobileRole: 'meta', mobileLabel: 'Age', render: (it) => <TimeAgo age date={it.creationTimestamp} /> },
   ],
   getRowKey: (it) => `${it.kind}:${it.namespace ?? ''}:${it.name}`,
   getName: (it) => it.name,
   editPath: roleEditPath,
   hideEdit: (it) => Boolean(it.system),
-  deleteOne: (it) =>
-    it.scope === 'cluster' ? api.deleteClusterRole(it.name) : api.deleteRole(it.namespace!, it.name),
-  deleteDisabled: (it) => Boolean(it.system),
-  deleteMessage: describeRoleDeletion,
+  actions: [
+    {
+      id: 'delete', label: 'Delete', done: 'deleted', icon: <DeleteActionIcon />, variant: 'danger',
+      disabled: (it) => Boolean(it.system),
+      run: (it) => (it.scope === 'cluster' ? api.deleteClusterRole(it.name) : api.deleteRole(it.namespace!, it.name)),
+      confirm: { message: describeRoleDeletion },
+    },
+  ],
   empty: {
-    icon: <RoleIcon />,
-    title: 'No Roles',
-    forbidden: 'You do not have permission to view roles.',
+    icon: <RoleIcon />, title: 'No Roles', forbidden: 'You do not have permission to view roles.',
     description: `Only Roles and ClusterRoles labelled ${KUBEADP_ROLE_LABEL_SELECTOR} are shown here. The label does not grant access.`,
-    children: (
-      <pre className="mt-4 text-left text-xs font-mono bg-stone-100 text-stone-700 rounded-lg p-3 overflow-x-auto max-w-xl mx-auto">
-        {`kubectl label role <name> -n <namespace> ${KUBEADP_ROLE_LABEL_SELECTOR}\nkubectl label clusterrole <name> ${KUBEADP_ROLE_LABEL_SELECTOR}`}
-      </pre>
-    ),
+    children: <pre className="mt-4 text-left text-xs font-mono bg-stone-100 text-stone-700 rounded-lg p-3 overflow-x-auto max-w-xl mx-auto">{`kubectl label role <name> -n <namespace> ${KUBEADP_ROLE_LABEL_SELECTOR}\nkubectl label clusterrole <name> ${KUBEADP_ROLE_LABEL_SELECTOR}`}</pre>,
   },
   form: {
-    renderCreate: ({ navigate, searchParams }) => (
-      <RoleForm
-        mode="create"
-        namespace={searchParams.get('namespace') || undefined}
-        onSuccess={(it) => navigate(roleDetailPath(it))}
-        onCancel={() => navigate('/roles')}
-      />
-    ),
+    renderCreate: ({ navigate, searchParams }) => <RoleForm mode="create" namespace={searchParams.get('namespace') || undefined} onSuccess={(it) => navigate(roleDetailPath(it))} onCancel={() => navigate('/roles')} />,
     renderEdit: (data, { navigate, namespace, name, isCluster, onConflict }) => {
       const backTo = isCluster ? `/roles/cluster/${name}` : `/roles/${namespace}/${name}`;
-      return (
-        <RoleForm
-          mode="edit"
-          initial={data}
-          key={data.resourceVersion}
-          onConflict={onConflict}
-          onSuccess={() => navigate(backTo)}
-          onCancel={() => navigate(backTo)}
-        />
-      );
+      return <RoleForm mode="edit" initial={data} key={data.resourceVersion} onConflict={onConflict} onSuccess={() => navigate(backTo)} onCancel={() => navigate(backTo)} />;
     },
-    edit: {
-      isCluster: true,
-      stickyConflict: true,
-      queryKey: (ns, name, isCluster) => ['role-edit', isCluster ? 'cluster' : ns, name],
-      fetchOne: (ns, name, isCluster, globalNs) =>
-        isCluster ? api.getClusterRole(name, globalNs) : api.getRole(ns!, name),
-    },
+    edit: { isCluster: true, stickyConflict: true, queryKey: (ns, name, isCluster) => ['role-edit', isCluster ? 'cluster' : ns, name], fetchOne: (ns, name, isCluster, gNs) => (isCluster ? api.getClusterRole(name, gNs) : api.getRole(ns!, name)) },
   },
 };
