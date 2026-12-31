@@ -876,8 +876,10 @@ class FakeCluster:
         # Strict CRD validation, mirroring the API server: an object that does
         # not conform to charts/kubeadp/crds is REJECTED (422) before it ever
         # reaches the controller, so nothing invalid is ever stored.
-        validate_cr(obj, self.repo_root)
+        # Defaulting happens BEFORE validation, exactly like on the API
+        # server (a required field with default is filled first).
         _apply_spec_defaults(obj)
+        validate_cr(obj, self.repo_root)
         rec = getattr(self, "surface_recorder", None)
         if rec is not None:
             rec.manifest(obj)
