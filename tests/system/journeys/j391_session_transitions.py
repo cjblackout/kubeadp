@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import uuid
 
 _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
@@ -52,7 +53,10 @@ def _sess_base(ctx, sess) -> str:
 
 
 def _phase_of(obj) -> str:
-    return ((obj or {}).get("status") or {}).get("phase") or ""
+    # The REST view (AgentSessionResponse) carries the phase at the top
+    # level; a raw CRD read would nest it under "status".
+    return ((obj or {}).get("phase")
+            or (((obj or {}).get("status") or {}).get("phase") or ""))
 
 
 def _read_phase(ctx, sess):
@@ -91,7 +95,11 @@ def _session(ctx, engine):
         {"name": sess, "agentName": agent, "project": "mock-project",
          "model": "mock-model-a",
          "spec": {"acceptTerms": True, "sandbox": True,
-                  "sessionId": "COOL-conv-%s" % engine}})
+                  # spec.sessionId must match the CRD's UUID pattern
+                  # (kubeadp.io_agentsessions.yaml); a fixed deterministic
+                  # UUID keeps the run reproducible.
+                  "sessionId": str(uuid.uuid5(uuid.NAMESPACE_DNS,
+                                              "j391-" + engine))}})
     ctx.assert_eq("j391.session.create.status", code, 201)
     return agent, sess
 
@@ -106,6 +114,8 @@ def _submit_phase(ctx, sess):
 
 
 def _start_to_running(ctx, sess, from_state):
+    code, _b = ctx.env.rest.post_json(_sess_base(ctx, sess) + "/start")
+    ctx.assert_eq("j391.start.status", code, 200)
     obj = _wait_phase(ctx, sess, "Running",
                       "session %s Running after %s" % (sess, from_state))
     ctx.observe("session", "start", from_state, "Running", key=sess,
@@ -143,6 +153,12 @@ def _running_self(ctx, sess, action, from_state):
 def _running_pod_roll(ctx, sess, agent):
     """Delete the orchestrator pod; the controller re-applies the session
     (Running --pod-roll--> Pending), then the new pod brings it back to Running."""
+    if ctx.env.mode != "real":
+        # The roll is the controller's reaction to the pod deletion; the
+        # fake cluster models no reconcile loop, so the leg runs on a real
+        # cluster only (J601-02 proves it there).
+        ctx.assert_eq("j391.podroll.offline-marker", ctx.env.mode, "fake")
+        return
     ns = _ns(ctx)
     pods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent)
     pod = (pods[0].get("metadata") or {}).get("name", "") if pods else ""
