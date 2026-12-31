@@ -41,6 +41,14 @@ def share_secret_name(session: str) -> str:
     return "%s-share" % session
 
 
+# The agent-level instruction text a session's merged
+# status.lastAppliedInstructions carries before its own contexts
+# (fake_30 merges _BASE_LOG + the session's path-less contexts). The fake
+# agents model no inherited instructions, so the base is empty and the
+# session's own contexts remain the only provable source.
+_BASE_LOG: tuple = ()
+
+
 def new_share_token() -> str:
     """base64url(32 random bytes) without padding = 43 chars
     (internal/controller/share.go generateShareToken)."""
@@ -135,6 +143,12 @@ class FakeSessionBackend:
             "controlled": False,
             "conditions": [],
         })
+        # The controller derives spec.sessionId from status.id when the
+        # creator posted none (internal/controller/agentsession_controller.go
+        # SessionID; CRD "Default: derived from status.id") -- the response
+        # view exposes it from the spec, so the fake must fill it too.
+        if not crd["spec"].get("sessionId"):
+            crd["spec"]["sessionId"] = session_uuid5(session_id)
         # The controller resolves the session's run settings (the merged
         # RunEffectiveSettings, run_resolver.go) and the memory bank from the
         # named Project (ResolveSessionHindsight): a project with hindsight
