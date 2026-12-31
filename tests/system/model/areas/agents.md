@@ -2,8 +2,11 @@
 
 This is the ledger for the **agents** area of the single stress test. A point counts
 only when a **case that passes on the deployed test cluster** proves it with
-`ctx.prove` / `ctx.observe`. This document lists, for every open point of the
-area, the journey + case + assertion that proves it. Present journeys come
+`ctx.prove` / `ctx.observe`. The full list of points and present tests is
+`tests/system/catalogue.py` (12,601 points, 1,527 present cases) — points come
+from the code (`coverage.py` universe) plus the "scenarios of use" of
+`tests/system/model/scenarios.py`. This document lists, for every open point of
+the area, the journey + case + assertion that proves it. Present journeys come
 first — most points are already carried by them and only have to run. Where no
 case exists yet, the point is marked **OPEN** and a new case is written in a
 later round.
@@ -123,12 +126,15 @@ or a direct `ctx.prove('event', ...)`. Mapping by family:
   agent-capacity and queue-state metrics and the queued/action transitions.
 - `journeys/j602_faults.py` + `tests/system/mocks/scenarios.py` — the model and
   provider **faults** switchable per job (`f_*`), used *during* load work: slow
-  model (5/20/40 s), silent (stall->JobStalled), 500/503/401, unknown model,
+  model (5/20/40 s), silent (`f_silent`, engine holds; outcome proven by the
+  stall journeys below, not by J602), 500/503/401, unknown model,
   empty answer, 429 with/without Retry-After, stream cut mid-turn, broken JSON,
   and a very large answer. Each is asserted to end in the documented terminal
   state (Failed / Incomplete / QuotaExhausted) with the provider cause on the
   Job object, in the REST job log, and (real) in kubeadp-cli; a slow model is
-  shown Running then Completed and never left running or re-run.
+  shown Running then Completed and never left running or re-run. The
+  silent/stall-to-JobStalled outcome is proven by `j466_stall_followups`,
+  `j588_stall_actions` and `j5_failures` (J5-03).
 
 ## 9. Gaps to close (next rounds)
 
@@ -154,3 +160,22 @@ The following are **OPEN** and need a new journey case (the fault encodings in
 
 These are iterative; the orchestrator runs each round and reports what remains
 open, and this ledger is updated so every point has one case+assertion.
+
+## 10. Scenarios of use of the area (tests/system/model/scenarios.py)
+
+The catalogue repeats each scenario line over its dimensions (engine, hosts,
+service, fault, part, moment, ...). The groups that belong to this area and the
+journey that proves each line (a line is proven by the effect a case asserts,
+not by a status code):
+
+| scenario group (points) | dimensions | carrier journey / case | notes |
+|---|---|---|---|
+| `agent` (126) | engine × hosts | agent journeys `j33`, `j369`, `j361`, `j441`, `j443`, `j523`, `j564`, `j75`, `j440`, `j444` (ready, template, standby, suspend/resume, update, delete, sign-in, projects); podSpec rows via `j520`, `j521`, `j451`, `j56` | covers all 15 lines × engine × hosts; each line needs one passing case per combination |
+| `fault of a part` (80) | part (controller/server/agent pod/repo-sync) × moment (idle/start/works/ends/deleted) | agent-pod moments by `j35_rough_handling`, `j65_agent_lost`, `j469_session_podroll_chain` + planned **J603** restarts; controller by planned J603; server by planned J603 (cli watch); repo-sync by planned j604 | rows 1-4 of §9; **OPEN** list in §9 |
+| `fault of a service` (90) | service (model/memory/git host/API server/identity provider/message server) × fault (slow/refuses/ends in the middle/wrong answer/returns after 5 min) | model service = **J602** (all five faults, cause in object + REST + cli); memory = **OPEN** (§9.6); git host = repo-sync journey (§9.4); API server = server restart (§9.3); identity provider = rights/sign-in journeys; message server = a2a journeys `j500`, `j504`, `j72` | model-service rows are the finished j602 batch |
+| `fault of the cluster` (14) | — | node drain/disappear, full workspace/db volume, wrong clock, namespace quota refusing a pod, image pull, deleted Secret/ConfigMap/ServiceAccount, finalizer, network policy, webhook cert (`j277_install`, `j54_cabundle`), leader change, agent db damaged, operator reinstall | largely real-cluster/e2e; ledger to name the carrier per row in later rounds |
+| `load` (13) | — | `j17_load` (numbers: 500-job day, 50/s, 20 agents at once, 1 GB log, 10k-file diff, 5k list <1 s, 30 viewers, flat memory/threads/disk, busy agent, limit refusal, and **faults in between** via j602) | all 13 lines carried by J17 + J602 |
+| `observation` (8) | — | metric value `j455`; event once `j76`, `j77`; audit naming who/what/when `j20`; no secret in log — **J602** "writes no secret" + `j77`; one failure one line with cause+advice — **J602**; health false when a part cannot work — `j590`, `j53_observability`; support bundle — dedicated; documented queries/alerts — dedicated | health-false, bundle and alert rows may need a new case (real-only) |
+
+The `load` group repeats the whole busy day "again while faults of the parts
+happen in between": that is the `J17` + `J602` combination this area owns.
