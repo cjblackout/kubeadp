@@ -18,6 +18,14 @@ them from what passing runs really did: the settings of the objects a
 case created (merged into one run view by `record.py`) and the states it
 observed on them.
 
+## The area files
+
+`areas/<area>.md` maps one area's points (from `tests/system/catalogue.py`)
+to the case that proves each: present journeys first, then the open items
+with their planned case and assertion, then the quirks and defects the
+mapping found. Written per area as the workflow work starts; the first is
+`areas/sessions.md`.
+
 ## The workflow journeys (proposal, not yet written)
 
 The journeys below are the target form of the stress test: one case is
