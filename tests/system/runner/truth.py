@@ -1346,6 +1346,28 @@ def job_worker(job: Dict[str, Any]) -> Dict[str, Any]:
     return status.get("worker") or {}
 
 
+def wait_worker_worktree(cluster: Any, name: str, namespace: str,
+                         timeout_s: float = 120.0) -> Dict[str, Any]:
+    """Re-read a Job CR until the worker has mirrored its worktree.
+
+    The controller copies the worker's worktree path into
+    status.worker.worktree on a syncWorkerJob reconcile that returns the
+    reachable worker's job, so it can still be empty on the first poll that
+    reaches the terminal phase. Callers that go on to read the worktree with
+    pod_fs must wait for it rather than trust the terminal-moment snapshot.
+    Returns the freshest Job CR (with a non-empty status.worker.worktree).
+    """
+    last: Dict[str, Any] = {}
+    def _ready() -> bool:
+        nonlocal last
+        last = (cluster.get("job", name, namespace) or {}) or {}
+        return bool(((last.get("status") or {}).get("worker") or {}).get("worktree"))
+    poll_until(_ready, timeout=timeout_s,
+               interval=2.0,
+               desc="worker worktree for job %s/%s" % (namespace, name))
+    return last
+
+
 def job_continued(job: Dict[str, Any]) -> bool:
     """Whether a job returned by `restart_worker_job` runs on in the new worker:
     a restarted worker continues the jobs the restart interrupted."""
