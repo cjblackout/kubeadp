@@ -31,6 +31,17 @@ import (
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
+// decodeJSON reads up to 1 MiB from r.Body and decodes JSON into dst.
+// On error it writes a 400 JSON error response with title and returns false.
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, title string) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, title, err.Error())
+		return false
+	}
+	return true
+}
+
 // writeJSON writes a JSON response
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")

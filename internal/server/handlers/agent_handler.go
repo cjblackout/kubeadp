@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -54,70 +54,15 @@ func (h *AgentHandler) getClient(ctx context.Context) client.Client {
 
 // ListAll returns all agents across all namespaces with filtering and pagination
 func (h *AgentHandler) ListAll(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	filterOpts, err := ParseFilterOptions(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid filter parameters", err.Error())
-		return
-	}
-
-	var agentList kubeadpv1alpha1.AgentList
-	listOpts := BuildListOptions("", filterOpts) // empty namespace = all namespaces
-
-	if err := k8sClient.List(ctx, &agentList, listOpts...); err != nil {
-		writeK8sError(w, "Failed to list agents", err)
-		return
-	}
-
-	// Filter by name (in-memory)
-	var filteredItems []kubeadpv1alpha1.Agent
-	for _, agent := range agentList.Items {
-		if MatchesNameFilter(agent.Name, filterOpts.Name) {
-			filteredItems = append(filteredItems, agent)
-		}
-	}
-
-	// Sort by CreationTimestamp
-	sort.Slice(filteredItems, func(i, j int) bool {
-		if filterOpts.SortOrder == "asc" {
-			return filteredItems[i].CreationTimestamp.Before(&filteredItems[j].CreationTimestamp)
-		}
-		return filteredItems[j].CreationTimestamp.Before(&filteredItems[i].CreationTimestamp)
-	})
-
-	totalCount := len(filteredItems)
-
-	// Apply pagination bounds
-	start := min(filterOpts.Offset, totalCount)
-	end := min(start+filterOpts.Limit, totalCount)
-
-	paginatedItems := filteredItems[start:end]
-	hasMore := end < totalCount
-
-	response := types.AgentListResponse{
-		Agents: make([]types.AgentResponse, 0, len(paginatedItems)),
-		Total:  totalCount,
-		Pagination: &types.Pagination{
-			Limit:      filterOpts.Limit,
-			Offset:     filterOpts.Offset,
-			TotalCount: totalCount,
-			HasMore:    hasMore,
-		},
-	}
-
-	for _, agent := range paginatedItems {
-		response.Agents = append(response.Agents, agentToResponse(&agent))
-	}
-	populateAgentCounts(ctx, k8sClient, "", response.Agents)
-
-	writeJSON(w, http.StatusOK, response)
+	h.listAgents(w, r, "")
 }
 
 // List returns all agents in a namespace with filtering and pagination
 func (h *AgentHandler) List(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
+	h.listAgents(w, r, chi.URLParam(r, "namespace"))
+}
+
+func (h *AgentHandler) listAgents(w http.ResponseWriter, r *http.Request, namespace string) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
@@ -128,54 +73,24 @@ func (h *AgentHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var agentList kubeadpv1alpha1.AgentList
-	listOpts := BuildListOptions(namespace, filterOpts)
-
-	if err := k8sClient.List(ctx, &agentList, listOpts...); err != nil {
+	if err := k8sClient.List(ctx, &agentList, BuildListOptions(namespace, filterOpts)...); err != nil {
 		writeK8sError(w, "Failed to list agents", err)
 		return
 	}
 
-	// Filter by name (in-memory)
-	var filteredItems []kubeadpv1alpha1.Agent
-	for _, agent := range agentList.Items {
-		if MatchesNameFilter(agent.Name, filterOpts.Name) {
-			filteredItems = append(filteredItems, agent)
-		}
-	}
-
-	// Sort by CreationTimestamp
-	sort.Slice(filteredItems, func(i, j int) bool {
-		if filterOpts.SortOrder == "asc" {
-			return filteredItems[i].CreationTimestamp.Before(&filteredItems[j].CreationTimestamp)
-		}
-		return filteredItems[j].CreationTimestamp.Before(&filteredItems[i].CreationTimestamp)
-	})
-
-	totalCount := len(filteredItems)
-
-	// Apply pagination bounds
-	start := min(filterOpts.Offset, totalCount)
-	end := min(start+filterOpts.Limit, totalCount)
-
-	paginatedItems := filteredItems[start:end]
-	hasMore := end < totalCount
+	page := filterSortPaginate(agentList.Items, filterOpts, func(a *kubeadpv1alpha1.Agent) (string, metav1.Time) {
+		return a.Name, a.CreationTimestamp
+	}, nil)
 
 	response := types.AgentListResponse{
-		Agents: make([]types.AgentResponse, 0, len(paginatedItems)),
-		Total:  totalCount,
-		Pagination: &types.Pagination{
-			Limit:      filterOpts.Limit,
-			Offset:     filterOpts.Offset,
-			TotalCount: totalCount,
-			HasMore:    hasMore,
-		},
+		Agents:     make([]types.AgentResponse, 0, len(page.Items)),
+		Total:      page.Total,
+		Pagination: page.Pagination,
 	}
-
-	for _, agent := range paginatedItems {
+	for _, agent := range page.Items {
 		response.Agents = append(response.Agents, agentToResponse(&agent))
 	}
 	populateAgentCounts(ctx, k8sClient, namespace, response.Agents)
-
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -242,20 +157,12 @@ func populateAgentCounts(ctx context.Context, k8sClient client.Client, namespace
 
 // Get returns a specific agent
 func (h *AgentHandler) Get(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
 	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		writeK8sError(w, "Failed to get Agent", err)
-		return
-	}
-
-	resp := agentToResponse(&agent)
-	resp.Spec = &agent.Spec
-	writeResourceOutput(w, r, http.StatusOK, &agent, resp)
+	getK8sObject(w, r, h.defaultClient, "Agent", &agent, func(_ context.Context, _ client.Client) any {
+		resp := agentToResponse(&agent)
+		resp.Spec = &agent.Spec
+		return resp
+	})
 }
 
 // agentToResponse converts an Agent CRD to an API response
@@ -435,27 +342,8 @@ func (h *AgentHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 // Delete deletes an agent
 func (h *AgentHandler) Delete(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
 	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to get agent", err)
-		return
-	}
-
-	if err := k8sClient.Delete(ctx, &agent); err != nil {
-		writeK8sError(w, "Failed to delete agent", err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
+	deleteK8sObject(w, r, h.defaultClient, "agent", &agent, nil)
 }
 
 // Patch changes the fields of the Agent spec that the request names.

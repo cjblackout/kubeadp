@@ -4,7 +4,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -286,9 +285,7 @@ func (h *ProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
 		kubeadpv1alpha1.ProjectSpec
 		Spec *kubeadpv1alpha1.ProjectSpec `json:"spec,omitempty"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	if !decodeJSON(w, r, &req, "invalid_request") {
 		return
 	}
 	if req.Name == "" {
@@ -319,9 +316,7 @@ func (h *ProjectHandler) Update(w http.ResponseWriter, r *http.Request) {
 	ns := chi.URLParam(r, "namespace")
 	name := chi.URLParam(r, "name")
 	var spec kubeadpv1alpha1.ProjectSpec
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	if !decodeJSON(w, r, &spec, "invalid_request") {
 		return
 	}
 	k8sClient := clientFromContext(r.Context(), h.defaultClient)
@@ -350,42 +345,30 @@ func (h *ProjectHandler) Patch(w http.ResponseWriter, r *http.Request) {
 // Delete handles DELETE /api/v1/namespaces/{namespace}/projects/{name}.
 // Deletion is blocked while any Agent or Team references the Project.
 func (h *ProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	k8sClient := clientFromContext(r.Context(), h.defaultClient)
-	ctx := r.Context()
-
-	var referencing []string
-	var agents kubeadpv1alpha1.AgentList
-	if err := k8sClient.List(ctx, &agents, client.InNamespace(ns)); err != nil {
-		writeK8sError(w, "Failed to check project references", err)
-		return
-	}
-	for i := range agents.Items {
-		for _, ref := range agents.Items[i].Spec.Projects {
-			if ref.Name == name {
-				referencing = append(referencing, "agent/"+agents.Items[i].Name)
-				break
+	var proj kubeadpv1alpha1.Project
+	deleteK8sObject(w, r, h.defaultClient, "Project", &proj, func(ctx context.Context, k8s client.Client) bool {
+		var referencing []string
+		var agents kubeadpv1alpha1.AgentList
+		if err := k8s.List(ctx, &agents, client.InNamespace(proj.Namespace)); err != nil {
+			writeK8sError(w, "Failed to check project references", err)
+			return false
+		}
+		for i := range agents.Items {
+			for _, ref := range agents.Items[i].Spec.Projects {
+				if ref.Name == proj.Name {
+					referencing = append(referencing, "agent/"+agents.Items[i].Name)
+					break
+				}
 			}
 		}
-	}
-	if len(referencing) > 0 {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"error":       "project_in_use",
-			"message":     fmt.Sprintf("Project %q is still referenced by %v", name, referencing),
-			"referencing": referencing,
-		})
-		return
-	}
-
-	var proj kubeadpv1alpha1.Project
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &proj); err != nil {
-		writeK8sError(w, "Project not found", err)
-		return
-	}
-	if err := k8sClient.Delete(ctx, &proj); err != nil {
-		writeK8sError(w, "Failed to delete project", err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+		if len(referencing) > 0 {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":       "project_in_use",
+				"message":     fmt.Sprintf("Project %q is still referenced by %v", proj.Name, referencing),
+				"referencing": referencing,
+			})
+			return false
+		}
+		return true
+	})
 }

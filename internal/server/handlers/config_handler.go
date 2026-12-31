@@ -4,12 +4,9 @@ package handlers
 
 import (
 	"context"
-	"io"
 	"net/http"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/server/types"
@@ -46,39 +43,12 @@ func (h *ConfigHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 // Update replaces the KubeadpConfig spec from a YAML body.
 func (h *ConfigHandler) Update(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "Failed to read request body", err.Error())
-		return
-	}
-
-	var submitted kubeadpv1alpha1.KubeadpConfig
-	if err := yaml.Unmarshal(body, &submitted); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid YAML", err.Error())
-		return
-	}
-
-	var existing kubeadpv1alpha1.KubeadpConfig
-	if err := k8sClient.Get(ctx, client.ObjectKey{Name: "cluster"}, &existing); err != nil {
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "Config not found", "Create a KubeadpConfig named 'cluster' first")
-			return
-		}
-		writeK8sError(w, "Failed to get the configuration", err)
-		return
-	}
-
-	if err := updateSpec(ctx, k8sClient, &existing, func() { existing.Spec = submitted.Spec }); err != nil {
-		writeK8sError(w, "Failed to update the configuration", err)
-		return
-	}
-
-	resp := configToResponse(&existing)
-	writeResourceOutput(w, r, http.StatusOK, &existing, resp)
+	var submitted, existing kubeadpv1alpha1.KubeadpConfig
+	updateManifestObject(w, r, h.defaultClient, "Config", "the configuration", client.ObjectKey{Name: "cluster"},
+		"Create a KubeadpConfig named 'cluster' first", &submitted, &existing,
+		func() { existing.Spec = submitted.Spec },
+		func() any { return configToResponse(&existing) },
+	)
 }
 
 // Patch changes the fields of the KubeadpConfig spec that the request names.
@@ -105,21 +75,8 @@ func configToResponse(config *kubeadpv1alpha1.KubeadpConfig) *types.ConfigRespon
 		}
 	}
 
-	if config.Spec.Cleanup != nil {
-		resp.Cleanup = &types.CleanupConfig{
-			TTLSecondsAfterFinished: config.Spec.Cleanup.TTLSecondsAfterFinished,
-			MaxRetainedJobs:         config.Spec.Cleanup.MaxRetainedJobs,
-		}
-	}
-
-	if config.Spec.Proxy != nil {
-		resp.Proxy = &types.ProxyConfigInfo{
-			HttpProxy:  config.Spec.Proxy.HttpProxy,
-			HttpsProxy: config.Spec.Proxy.HttpsProxy,
-			NoProxy:    config.Spec.Proxy.NoProxy,
-		}
-	}
-
+	resp.Cleanup = config.Spec.Cleanup
+	resp.Proxy = config.Spec.Proxy
 	resp.WorkerDefaults = config.Spec.WorkerDefaults
 	resp.JobDefaults = config.Spec.JobDefaults
 	resp.Generation = config.Generation

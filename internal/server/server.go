@@ -528,258 +528,195 @@ func (s *Server) setupRoutes() *chi.Mux {
 		// Register impersonation middleware that creates per-request clients
 		r.Use(s.impersonationMiddleware)
 
-		// Info endpoints. /info is authenticated-only metadata (the auth
-		// middleware 401s unauthenticated callers; no SAR gate so a namespaced
-		// user does not need cluster-scoped RBAC).
-		r.Get("/info", infoHandler.GetInfo)
-		r.With(s.authzMiddleware).Get("/namespaces", infoHandler.ListNamespaces)
-
-		// Job endpoints (all-namespaces)
-		r.With(s.authzMiddleware).Get("/jobs", jobHandler.ListAll)
-
-		// Job endpoints (namespace-scoped)
-		jobSessionHandler := handlers.NewJobSessionHandler(s.k8sClient, s.clusterDomain)
-		jobActionHandler := handlers.NewJobActionHandler(s.k8sClient, s.clientset, s.clusterDomain)
-		r.Route("/namespaces/{namespace}/jobs", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", jobHandler.List)
-			// No user-auth POST here: job creation is served by the
-			// self-authenticating top-level route above (runAwareJobCreate),
-			// which authorizes both runs and user callers.
-			// Server-side object-name preview for a display name (the naming
-			// rule lives on the server; clients never duplicate it).
-			r.With(s.authzMiddleware).Post("/name-preview", handlers.HandleNamePreview)
-			r.With(s.authzMiddleware).Get("/{name}", jobHandler.Get)
-			// Display-name-only patch: the object name is immutable, the display
-			// name is the only editable field after creation.
-			r.With(s.authzMiddleware).Patch("/{name}", jobHandler.PatchDisplayName)
-			r.With(s.authzMiddleware).Put("/{name}/access", jobHandler.UpdateAccess)
-			r.With(s.authzMiddleware).Delete("/{name}", jobHandler.Delete)
-			r.With(s.authzMiddleware).Post("/{name}/stop", jobHandler.Stop)
-			r.With(s.authzMiddleware).Get("/{name}/logs", jobHandler.GetLogs)
-
-			// Session proxy — forwards to Agent's OpenCode server
-			r.With(s.authzMiddleware).Get("/{name}/session", jobSessionHandler.GetSession)
-			r.With(s.authzMiddleware).Get("/{name}/session/messages", jobSessionHandler.GetSessionMessages)
-
-			// Imperative job actions
-			r.With(s.authzMiddleware).Post("/{name}/retry", jobActionHandler.Retry)
-			r.With(s.authzMiddleware).Post("/{name}/kill", jobActionHandler.Kill)
-			r.With(s.authzMiddleware).Post("/{name}/commit", jobActionHandler.Commit)
-			r.With(s.authzMiddleware).Post("/{name}/discard", jobActionHandler.Discard)
-			r.With(s.authzMiddleware).Post("/{name}/clean", jobActionHandler.Clean)
-			r.With(s.authzMiddleware).Post("/{name}/review", jobActionHandler.Review)
-			r.With(s.authzMiddleware).Post("/{name}/message", jobActionHandler.Message)
-			r.With(s.authzMiddleware).Post("/{name}/interrupt", jobActionHandler.Interrupt)
-			r.With(s.authzMiddleware).Post("/{name}/pause", jobActionHandler.Pause)
-			r.With(s.authzMiddleware).Post("/{name}/compact", jobActionHandler.Compact)
-			r.With(s.authzMiddleware).Post("/{name}/fork", jobActionHandler.Fork)
-			r.With(s.authzMiddleware).Post("/{name}/revert", jobActionHandler.Revert)
-			r.With(s.authzMiddleware).Post("/{name}/resume", jobActionHandler.Resume)
-			r.With(s.authzMiddleware).Post("/{name}/unrevert", jobActionHandler.Unrevert)
-			r.With(s.authzMiddleware).Post("/{name}/quota-override", jobActionHandler.QuotaOverride)
-			r.With(s.authzMiddleware).Get("/{name}/quota-override/right", jobActionHandler.QuotaOverrideRight)
-
-			// Job streams and inspections
-			r.With(s.authzMiddleware).Get("/{name}/export", jobActionHandler.Export)
-			r.With(s.authzMiddleware).Get("/{name}/diff", jobActionHandler.Diff)
-			r.With(s.authzMiddleware).Get("/{name}/files", jobActionHandler.Files)
-			r.With(s.authzMiddleware).Get("/{name}/cat", jobActionHandler.Cat)
-			r.With(s.authzMiddleware).Get("/{name}/job-log", jobActionHandler.Log)
-			r.With(s.authzMiddleware).Get("/{name}/report", jobActionHandler.Report)
-			r.With(s.authzMiddleware).Get("/{name}/events", jobActionHandler.Events)
-			r.With(s.authzMiddleware).Get("/{name}/todo", jobActionHandler.Todo)
-			r.With(s.authzMiddleware).Get("/{name}/permissions", jobActionHandler.Permissions)
-		})
-
-		// CronJob endpoints
-		cronJobHandler := handlers.NewCronJobHandler(s.k8sClient)
-		r.With(s.authzMiddleware).Get("/cronjobs", cronJobHandler.ListAll)
-		r.Route("/namespaces/{namespace}/cronjobs", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", cronJobHandler.List)
-			r.With(s.authzMiddleware).Post("/", cronJobHandler.Create)
-			r.With(s.authzMiddleware).Get("/{name}", cronJobHandler.Get)
-			r.With(s.authzMiddleware).Put("/{name}", cronJobHandler.Update)
-			r.With(s.authzMiddleware).Patch("/{name}", cronJobHandler.Patch)
-			r.With(s.authzMiddleware).Delete("/{name}", cronJobHandler.Delete)
-			r.With(s.authzMiddleware).Post("/{name}/suspend", cronJobHandler.Suspend)
-			r.With(s.authzMiddleware).Post("/{name}/resume", cronJobHandler.Resume)
-			r.With(s.authzMiddleware).Post("/{name}/trigger", cronJobHandler.Trigger)
-			r.With(s.authzMiddleware).Get("/{name}/history", cronJobHandler.History)
-		})
-
-		// AgentTemplate endpoints
-		agentTemplateHandler := handlers.NewAgentTemplateHandler(s.k8sClient)
-		r.With(s.authzMiddleware).Get("/agenttemplates", agentTemplateHandler.ListAll)
-		r.Route("/namespaces/{namespace}/agenttemplates", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", agentTemplateHandler.List)
-			r.With(s.authzMiddleware).Post("/", agentTemplateHandler.Create)
-			r.With(s.authzMiddleware).Get("/{name}", agentTemplateHandler.Get)
-			r.With(s.authzMiddleware).Put("/{name}", agentTemplateHandler.Update)
-			r.With(s.authzMiddleware).Patch("/{name}", agentTemplateHandler.Patch)
-			r.With(s.authzMiddleware).Delete("/{name}", agentTemplateHandler.Delete)
-		})
-
-		// AgentSession endpoints
-		agentSessionHandler := handlers.NewAgentSessionHandler(s.k8sClient, s.clientset, s.clusterDomain)
-		r.With(s.authzMiddleware).Get("/agentsessions", agentSessionHandler.ListAll)
-		r.Route("/namespaces/{namespace}/agentsessions", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", agentSessionHandler.List)
-			r.With(s.authzMiddleware).Post("/", agentSessionHandler.Create)
-			// Server-side object-name preview for a display name (the naming
-			// rule lives on the server; clients never duplicate it).
-			r.With(s.authzMiddleware).Post("/name-preview", handlers.HandleNamePreview)
-			r.With(s.authzMiddleware).Get("/{name}", agentSessionHandler.Get)
-			r.With(s.authzMiddleware).Patch("/{name}", agentSessionHandler.Patch)
-			r.With(s.authzMiddleware).Put("/{name}/access", agentSessionHandler.UpdateAccess)
-			r.With(s.authzMiddleware).Delete("/{name}", agentSessionHandler.Delete)
-			r.With(s.authzMiddleware).Post("/{name}/start", agentSessionHandler.Start)
-			r.With(s.authzMiddleware).Post("/{name}/stop", agentSessionHandler.Stop)
-			r.With(s.authzMiddleware).Post("/{name}/restart", agentSessionHandler.Restart)
-			r.With(s.authzMiddleware).Get("/{name}/log", agentSessionHandler.Log)
-			r.With(s.authzMiddleware).Get("/{name}/files", agentSessionHandler.Files)
-			r.With(s.authzMiddleware).Get("/{name}/cat", agentSessionHandler.Cat)
-			r.With(s.authzMiddleware).Post("/{name}/message", agentSessionHandler.Message)
-			r.With(s.authzMiddleware).Get("/{name}/terminal", agentSessionHandler.ServeSessionTerminal)
-			r.With(s.authzMiddleware).Get("/{name}/share", agentSessionHandler.GetShare)
-			r.With(s.authzMiddleware).Post("/{name}/share", agentSessionHandler.UpdateShare)
-			r.With(s.authzMiddleware).Delete("/{name}/share", agentSessionHandler.DeleteShare)
-		})
-
-		// Team endpoints
-		teamHandler := handlers.NewTeamHandler(s.k8sClient)
+		// Info endpoints. /info and /features are authenticated-only metadata
+		// (the auth middleware 401s unauthenticated callers; no SAR gate so a
+		// namespaced user does not need cluster-scoped RBAC). StorageClasses
+		// enforces create-or-update on agents inside the handler.
 		featuresHandler := handlers.NewFeaturesHandler(s.k8sClient)
-		referencesHandler := handlers.NewReferencesHandler(s.k8sClient)
 		storageClassesHandler := handlers.NewStorageClassesHandler(s.clientset)
+		r.Get("/info", infoHandler.GetInfo)
 		r.Get("/features", featuresHandler.Get)
-		r.With(s.authzMiddleware).Get("/schemas/{kind}", featuresHandler.Schema)
-		r.With(s.authzMiddleware).Get("/namespaces/{namespace}/references/{kind}", referencesHandler.List)
-		r.With(s.authzMiddleware).Get("/namespaces/{namespace}/references/{kind}/{name}/keys", referencesHandler.Keys)
-		// Authorization (create or update on agents in the namespace) is
-		// enforced inside the handler before reading with the server client.
 		r.Get("/namespaces/{namespace}/storageclasses", storageClassesHandler.List)
 
-		r.Route("/namespaces/{namespace}/teams", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", teamHandler.List)
-			r.With(s.authzMiddleware).Post("/", teamHandler.Create)
-			r.With(s.authzMiddleware).Get("/{group}", teamHandler.Get)
-			r.With(s.authzMiddleware).Put("/{group}", teamHandler.Update)
-			r.With(s.authzMiddleware).Delete("/{group}", teamHandler.Delete)
-			r.With(s.authzMiddleware).Post("/{group}/members/{agent}/move", teamHandler.MoveMember)
-		})
-
+		jobSessionHandler := handlers.NewJobSessionHandler(s.k8sClient, s.clusterDomain)
+		jobActionHandler := handlers.NewJobActionHandler(s.k8sClient, s.clientset, s.clusterDomain)
+		cronJobHandler := handlers.NewCronJobHandler(s.k8sClient)
+		agentTemplateHandler := handlers.NewAgentTemplateHandler(s.k8sClient)
+		agentSessionHandler := handlers.NewAgentSessionHandler(s.k8sClient, s.clientset, s.clusterDomain)
+		teamHandler := handlers.NewTeamHandler(s.k8sClient)
+		referencesHandler := handlers.NewReferencesHandler(s.k8sClient)
 		a2aPoliciesHandler := handlers.NewA2APoliciesHandler(s.k8sClient, s.opts.AuthEnabled)
-		r.Route("/namespaces/{namespace}/a2apolicies", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", a2aPoliciesHandler.List)
-			r.With(s.authzMiddleware).Post("/", a2aPoliciesHandler.Create)
-			r.With(s.authzMiddleware).Get("/{name}", a2aPoliciesHandler.Get)
-			r.With(s.authzMiddleware).Put("/{name}", a2aPoliciesHandler.Update)
-			r.With(s.authzMiddleware).Delete("/{name}", a2aPoliciesHandler.Delete)
-		})
-
 		a2aCanMessageHandler := handlers.NewA2ACanMessageHandler(a2aListReader, a2aStore)
-		r.Route("/namespaces/{namespace}/a2a", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/can-message", a2aCanMessageHandler.Get)
-		})
-
-		// Config endpoint (cluster-scoped singleton)
 		configHandler := handlers.NewConfigHandler(s.k8sClient)
-		r.With(s.authzMiddleware).Get("/config", configHandler.Get)
-		r.With(s.authzMiddleware).Put("/config", configHandler.Update)
-		r.With(s.authzMiddleware).Patch("/config", configHandler.Patch)
-
-		// System control-plane logs (this release's controller/server/tracker in
-		// the server namespace; administrators only)
 		systemLogsHandler := handlers.NewSystemLogsHandler(s.k8sClient, s.clientset, os.Getenv("POD_NAMESPACE"), os.Getenv("POD_NAME"))
-		r.With(s.authzMiddleware).Get("/system/logs", systemLogsHandler.ListSources)
-		r.With(s.authzMiddleware).Get("/system/logs/{pod}", systemLogsHandler.GetPodLogs)
-
-		// Agent endpoints
-		r.With(s.authzMiddleware).Get("/agents", agentHandler.ListAll)
-		r.Route("/namespaces/{namespace}/agents", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", agentHandler.List)
-			r.With(s.authzMiddleware).Post("/", agentHandler.Create)
-			r.With(s.authzMiddleware).Get("/{name}", agentHandler.Get)
-			r.With(s.authzMiddleware).Put("/{name}", agentHandler.Update)
-			r.With(s.authzMiddleware).Patch("/{name}", agentHandler.Patch)
-			r.With(s.authzMiddleware).Delete("/{name}", agentHandler.Delete)
-			r.With(s.authzMiddleware).Post("/{name}/suspend", agentHandler.Suspend)
-			r.With(s.authzMiddleware).Post("/{name}/resume", agentHandler.Resume)
-			r.With(s.authzMiddleware).Post("/{name}/update-now", agentHandler.UpdateNow)
-
-			// Agent terminal - WebSocket terminal to agent server pods
-			agentTerminalHandler := handlers.NewAgentTerminalHandler(s.k8sClient, s.clientset, s.restConfig)
-			r.With(s.authzMiddleware).Get("/{name}/terminal", agentTerminalHandler.ServeTerminal)
-			r.With(s.authzMiddleware).Get("/{name}/pods", agentHandler.ListPods)
-			r.With(s.authzMiddleware).Get("/{name}/pods/{pod}/logs", agentHandler.GetPodLogs)
-
-			// Agent provider quota v2 endpoints
-			agentWorkerHandler := handlers.NewAgentWorkerHandler(s.k8sClient, s.clusterDomain)
-			r.With(s.authzMiddleware).Get("/{name}/quota", agentWorkerHandler.QuotaV2)
-			r.With(s.authzMiddleware).Post("/{name}/quota/refresh", agentWorkerHandler.QuotaRefresh)
-
-			// Agent Worker endpoints
-			r.Route("/{name}/worker", func(wr chi.Router) {
-				wr.With(s.authzMiddleware).Get("/info", agentWorkerHandler.Info)
-				wr.With(s.authzMiddleware).Get("/capabilities", agentWorkerHandler.Capabilities)
-				wr.With(s.authzMiddleware).Get("/models", agentWorkerHandler.Models)
-				wr.With(s.authzMiddleware).Get("/quota", agentWorkerHandler.Quota)
-				wr.With(s.authzMiddleware).Get("/projects", agentWorkerHandler.Projects)
-				wr.With(s.authzMiddleware).Get("/jobs", agentWorkerHandler.Jobs)
-				wr.With(s.authzMiddleware).Post("/jobs", agentWorkerHandler.StartWorkerJob)
-				wr.With(s.authzMiddleware).Get("/auth/status", agentWorkerHandler.AuthStatus)
-				wr.With(s.authzMiddleware).Get("/auth/methods", agentWorkerHandler.AuthMethods)
-
-				wr.With(s.authzMiddleware).Post("/auth/start", agentWorkerHandler.AuthStart)
-				wr.With(s.authzMiddleware).Post("/auth/code", agentWorkerHandler.AuthCode)
-				wr.With(s.authzMiddleware).Post("/auth/cancel", agentWorkerHandler.AuthCancel)
-				wr.With(s.authzMiddleware).Put("/auth/credentials", agentWorkerHandler.AuthSetCredentials)
-				wr.With(s.authzMiddleware).Delete("/auth/credentials/{provider}", agentWorkerHandler.AuthDeleteCredentials)
-				wr.With(s.authzMiddleware).Post("/gc", agentWorkerHandler.GC)
-				wr.With(s.authzMiddleware).Post("/init", agentWorkerHandler.Init)
-				wr.With(s.authzMiddleware).Post("/jobs/repair", agentWorkerHandler.RepairJobs)
-			})
-		})
-
-		// Projects
+		agentTerminalHandler := handlers.NewAgentTerminalHandler(s.k8sClient, s.clientset, s.restConfig)
+		agentWorkerHandler := handlers.NewAgentWorkerHandler(s.k8sClient, s.clusterDomain)
 		projectHandler := handlers.NewProjectHandler(s.k8sClient, s.clusterDomain)
-		r.Route("/namespaces/{namespace}/projects", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", projectHandler.List)
-			r.With(s.authzMiddleware).Post("/", projectHandler.Create)
-			r.With(s.authzMiddleware).Get("/{name}", projectHandler.Get)
-			r.With(s.authzMiddleware).Get("/{name}/contexts/{context}", projectHandler.GetContext)
-			r.With(s.authzMiddleware).Put("/{name}", projectHandler.Update)
-			r.With(s.authzMiddleware).Patch("/{name}", projectHandler.Patch)
-			r.With(s.authzMiddleware).Delete("/{name}", projectHandler.Delete)
-			r.With(s.authzMiddleware).Get("/{name}/repos/{repo}/branches", projectHandler.Branches)
-		})
-
-		// Access roles and cluster discovery for authoring access rules.
 		accessHandler := handlers.NewAccessHandler(s.k8sClient, s.clientset, s.accessGrantAny, s.accessGrantRoles)
-		r.Route("/namespaces/{namespace}/access", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/roles", accessHandler.GetRoles)
-			r.With(s.authzMiddleware).Get("/discovery", accessHandler.GetDiscovery)
-		})
+		rolesHandler := handlers.NewRolesHandler(s.k8sClient, s.clientset, s.controllerServiceAccount, os.Getenv("POD_NAMESPACE"))
 
-		// Roles and ClusterRoles (rbac.authorization.k8s.io). Every read and
-		// write runs as the caller through the impersonated client, so the
-		// server never needs (and never has) rights on roles. The 'available'
-		// subresource toggles the operator's grant object for the role.
-		controllerSAName := s.controllerServiceAccount
-		rolesHandler := handlers.NewRolesHandler(s.k8sClient, s.clientset, controllerSAName, os.Getenv("POD_NAMESPACE"))
-		r.Route("/namespaces/{namespace}/roles", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", rolesHandler.ListRoles)
-			r.With(s.authzMiddleware).Post("/", rolesHandler.CreateRole)
-			r.With(s.authzMiddleware).Get("/{name}", rolesHandler.GetRole)
-			r.With(s.authzMiddleware).Put("/{name}", rolesHandler.UpdateRole)
-			r.With(s.authzMiddleware).Delete("/{name}", rolesHandler.DeleteRole)
-			r.With(s.authzMiddleware).Post("/{name}/available", rolesHandler.SetRoleAvailable)
-		})
-		r.With(s.authzMiddleware).Get("/clusterroles", rolesHandler.ListClusterRoles)
-		r.With(s.authzMiddleware).Post("/clusterroles", rolesHandler.CreateClusterRole)
-		r.With(s.authzMiddleware).Get("/clusterroles/{name}", rolesHandler.GetClusterRole)
-		r.With(s.authzMiddleware).Put("/clusterroles/{name}", rolesHandler.UpdateClusterRole)
-		r.With(s.authzMiddleware).Delete("/clusterroles/{name}", rolesHandler.DeleteClusterRole)
-		r.With(s.authzMiddleware).Post("/clusterroles/{name}/available", rolesHandler.SetClusterRoleAvailable)
+		routeHandlers := map[string]http.HandlerFunc{
+			"GET /api/v1/namespaces": infoHandler.ListNamespaces,
+
+			// Jobs
+			"GET /api/v1/jobs":                                                jobHandler.ListAll,
+			"GET /api/v1/namespaces/{namespace}/jobs/":                        jobHandler.List,
+			"POST /api/v1/namespaces/{namespace}/jobs/name-preview":           handlers.HandleNamePreview,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}":                  jobHandler.Get,
+			"PATCH /api/v1/namespaces/{namespace}/jobs/{name}":                jobHandler.PatchDisplayName,
+			"PUT /api/v1/namespaces/{namespace}/jobs/{name}/access":           jobHandler.UpdateAccess,
+			"DELETE /api/v1/namespaces/{namespace}/jobs/{name}":               jobHandler.Delete,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/stop":            jobHandler.Stop,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/logs":             jobHandler.GetLogs,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/session":          jobSessionHandler.GetSession,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/session/messages": jobSessionHandler.GetSessionMessages,
+
+			// Job actions & inspections
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/retry":               jobActionHandler.Retry,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/kill":                jobActionHandler.Kill,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/commit":              jobActionHandler.Commit,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/discard":             jobActionHandler.Discard,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/clean":               jobActionHandler.Clean,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/review":              jobActionHandler.Review,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/message":             jobActionHandler.Message,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/interrupt":           jobActionHandler.Interrupt,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/pause":               jobActionHandler.Pause,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/resume":              jobActionHandler.Resume,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/unrevert":            jobActionHandler.Unrevert,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/compact":             jobActionHandler.Compact,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/fork":                jobActionHandler.Fork,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/revert":              jobActionHandler.Revert,
+			"POST /api/v1/namespaces/{namespace}/jobs/{name}/quota-override":      jobActionHandler.QuotaOverride,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/quota-override/right": jobActionHandler.QuotaOverrideRight,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/export":               jobActionHandler.Export,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/diff":                 jobActionHandler.Diff,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/files":                jobActionHandler.Files,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/cat":                  jobActionHandler.Cat,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log":              jobActionHandler.Log,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/report":               jobActionHandler.Report,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/events":               jobActionHandler.Events,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/todo":                 jobActionHandler.Todo,
+			"GET /api/v1/namespaces/{namespace}/jobs/{name}/permissions":          jobActionHandler.Permissions,
+
+			// CronJobs
+			"GET /api/v1/cronjobs":                                        cronJobHandler.ListAll,
+			"GET /api/v1/namespaces/{namespace}/cronjobs/":                cronJobHandler.List,
+			"POST /api/v1/namespaces/{namespace}/cronjobs/":               cronJobHandler.Create,
+			"GET /api/v1/namespaces/{namespace}/cronjobs/{name}":          cronJobHandler.Get,
+			"PUT /api/v1/namespaces/{namespace}/cronjobs/{name}":          cronJobHandler.Update,
+			"PATCH /api/v1/namespaces/{namespace}/cronjobs/{name}":        cronJobHandler.Patch,
+			"DELETE /api/v1/namespaces/{namespace}/cronjobs/{name}":       cronJobHandler.Delete,
+			"POST /api/v1/namespaces/{namespace}/cronjobs/{name}/suspend": cronJobHandler.Suspend,
+			"POST /api/v1/namespaces/{namespace}/cronjobs/{name}/resume":  cronJobHandler.Resume,
+			"POST /api/v1/namespaces/{namespace}/cronjobs/{name}/trigger": cronJobHandler.Trigger,
+			"GET /api/v1/namespaces/{namespace}/cronjobs/{name}/history":  cronJobHandler.History,
+
+			// AgentTemplates
+			"GET /api/v1/agenttemplates":                                  agentTemplateHandler.ListAll,
+			"GET /api/v1/namespaces/{namespace}/agenttemplates/":          agentTemplateHandler.List,
+			"POST /api/v1/namespaces/{namespace}/agenttemplates/":         agentTemplateHandler.Create,
+			"GET /api/v1/namespaces/{namespace}/agenttemplates/{name}":    agentTemplateHandler.Get,
+			"PUT /api/v1/namespaces/{namespace}/agenttemplates/{name}":    agentTemplateHandler.Update,
+			"PATCH /api/v1/namespaces/{namespace}/agenttemplates/{name}":  agentTemplateHandler.Patch,
+			"DELETE /api/v1/namespaces/{namespace}/agenttemplates/{name}": agentTemplateHandler.Delete,
+
+			// AgentSessions
+			"GET /api/v1/agentsessions":                                        agentSessionHandler.ListAll,
+			"GET /api/v1/namespaces/{namespace}/agentsessions/":                agentSessionHandler.List,
+			"POST /api/v1/namespaces/{namespace}/agentsessions/":               agentSessionHandler.Create,
+			"POST /api/v1/namespaces/{namespace}/agentsessions/name-preview":   handlers.HandleNamePreview,
+			"GET /api/v1/namespaces/{namespace}/agentsessions/{name}":          agentSessionHandler.Get,
+			"PATCH /api/v1/namespaces/{namespace}/agentsessions/{name}":        agentSessionHandler.Patch,
+			"PUT /api/v1/namespaces/{namespace}/agentsessions/{name}/access":   agentSessionHandler.UpdateAccess,
+			"DELETE /api/v1/namespaces/{namespace}/agentsessions/{name}":       agentSessionHandler.Delete,
+			"POST /api/v1/namespaces/{namespace}/agentsessions/{name}/start":   agentSessionHandler.Start,
+			"POST /api/v1/namespaces/{namespace}/agentsessions/{name}/stop":    agentSessionHandler.Stop,
+			"POST /api/v1/namespaces/{namespace}/agentsessions/{name}/restart": agentSessionHandler.Restart,
+			"GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log":      agentSessionHandler.Log,
+			"GET /api/v1/namespaces/{namespace}/agentsessions/{name}/files":    agentSessionHandler.Files,
+			"GET /api/v1/namespaces/{namespace}/agentsessions/{name}/cat":      agentSessionHandler.Cat,
+			"POST /api/v1/namespaces/{namespace}/agentsessions/{name}/message": agentSessionHandler.Message,
+			"GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal": agentSessionHandler.ServeSessionTerminal,
+			"GET /api/v1/namespaces/{namespace}/agentsessions/{name}/share":    agentSessionHandler.GetShare,
+			"POST /api/v1/namespaces/{namespace}/agentsessions/{name}/share":   agentSessionHandler.UpdateShare,
+			"DELETE /api/v1/namespaces/{namespace}/agentsessions/{name}/share": agentSessionHandler.DeleteShare,
+
+			// Teams, Schemas, References, A2APolicies
+			"GET /api/v1/schemas/{kind}":                                             featuresHandler.Schema,
+			"GET /api/v1/namespaces/{namespace}/references/{kind}":                   referencesHandler.List,
+			"GET /api/v1/namespaces/{namespace}/references/{kind}/{name}/keys":       referencesHandler.Keys,
+			"GET /api/v1/namespaces/{namespace}/teams/":                              teamHandler.List,
+			"POST /api/v1/namespaces/{namespace}/teams":                              teamHandler.Create,
+			"GET /api/v1/namespaces/{namespace}/teams/{group}":                       teamHandler.Get,
+			"PUT /api/v1/namespaces/{namespace}/teams/{group}":                       teamHandler.Update,
+			"DELETE /api/v1/namespaces/{namespace}/teams/{group}":                    teamHandler.Delete,
+			"POST /api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move": teamHandler.MoveMember,
+			"GET /api/v1/namespaces/{namespace}/a2apolicies/":                        a2aPoliciesHandler.List,
+			"POST /api/v1/namespaces/{namespace}/a2apolicies":                        a2aPoliciesHandler.Create,
+			"GET /api/v1/namespaces/{namespace}/a2apolicies/{name}":                  a2aPoliciesHandler.Get,
+			"PUT /api/v1/namespaces/{namespace}/a2apolicies/{name}":                  a2aPoliciesHandler.Update,
+			"DELETE /api/v1/namespaces/{namespace}/a2apolicies/{name}":               a2aPoliciesHandler.Delete,
+			"GET /api/v1/namespaces/{namespace}/a2a/can-message":                     a2aCanMessageHandler.Get,
+
+			// Config & System Logs
+			"GET /api/v1/config":            configHandler.Get,
+			"PUT /api/v1/config":            configHandler.Update,
+			"PATCH /api/v1/config":          configHandler.Patch,
+			"GET /api/v1/system/logs":       systemLogsHandler.ListSources,
+			"GET /api/v1/system/logs/{pod}": systemLogsHandler.GetPodLogs,
+
+			// Agents & Worker
+			"GET /api/v1/agents":                                                                     agentHandler.ListAll,
+			"GET /api/v1/namespaces/{namespace}/agents/":                                             agentHandler.List,
+			"POST /api/v1/namespaces/{namespace}/agents/":                                            agentHandler.Create,
+			"GET /api/v1/namespaces/{namespace}/agents/{name}":                                       agentHandler.Get,
+			"PUT /api/v1/namespaces/{namespace}/agents/{name}":                                       agentHandler.Update,
+			"PATCH /api/v1/namespaces/{namespace}/agents/{name}":                                     agentHandler.Patch,
+			"DELETE /api/v1/namespaces/{namespace}/agents/{name}":                                    agentHandler.Delete,
+			"POST /api/v1/namespaces/{namespace}/agents/{name}/suspend":                              agentHandler.Suspend,
+			"POST /api/v1/namespaces/{namespace}/agents/{name}/resume":                               agentHandler.Resume,
+			"POST /api/v1/namespaces/{namespace}/agents/{name}/update-now":                           agentHandler.UpdateNow,
+			"GET /api/v1/namespaces/{namespace}/agents/{name}/terminal":                              agentTerminalHandler.ServeTerminal,
+			"GET /api/v1/namespaces/{namespace}/agents/{name}/pods":                                  agentHandler.ListPods,
+			"GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs":                       agentHandler.GetPodLogs,
+			"GET /api/v1/namespaces/{namespace}/agents/{name}/quota":                                 agentWorkerHandler.QuotaV2,
+			"POST /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh":                        agentWorkerHandler.QuotaRefresh,
+			"POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs":                          agentWorkerHandler.StartWorkerJob,
+			"POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start":                    agentWorkerHandler.AuthStart,
+			"POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code":                     agentWorkerHandler.AuthCode,
+			"PUT /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials":               agentWorkerHandler.AuthSetCredentials,
+			"DELETE /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}": agentWorkerHandler.AuthDeleteCredentials,
+			"POST /api/v1/namespaces/{namespace}/agents/{name}/worker/gc":                            agentWorkerHandler.GC,
+			"POST /api/v1/namespaces/{namespace}/agents/{name}/worker/init":                          agentWorkerHandler.Init,
+
+			// Projects
+			"GET /api/v1/namespaces/{namespace}/projects":                              projectHandler.List,
+			"POST /api/v1/namespaces/{namespace}/projects":                             projectHandler.Create,
+			"GET /api/v1/namespaces/{namespace}/projects/{name}":                       projectHandler.Get,
+			"GET /api/v1/namespaces/{namespace}/projects/{name}/contexts/{context}":    projectHandler.GetContext,
+			"PUT /api/v1/namespaces/{namespace}/projects/{name}":                       projectHandler.Update,
+			"PATCH /api/v1/namespaces/{namespace}/projects/{name}":                     projectHandler.Patch,
+			"DELETE /api/v1/namespaces/{namespace}/projects/{name}":                    projectHandler.Delete,
+			"GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches": projectHandler.Branches,
+
+			// Access & Roles
+			"GET /api/v1/namespaces/{namespace}/access/roles":            accessHandler.GetRoles,
+			"GET /api/v1/namespaces/{namespace}/access/discovery":        accessHandler.GetDiscovery,
+			"GET /api/v1/namespaces/{namespace}/roles/":                  rolesHandler.ListRoles,
+			"POST /api/v1/namespaces/{namespace}/roles/":                 rolesHandler.CreateRole,
+			"GET /api/v1/namespaces/{namespace}/roles/{name}":            rolesHandler.GetRole,
+			"PUT /api/v1/namespaces/{namespace}/roles/{name}":            rolesHandler.UpdateRole,
+			"DELETE /api/v1/namespaces/{namespace}/roles/{name}":         rolesHandler.DeleteRole,
+			"POST /api/v1/namespaces/{namespace}/roles/{name}/available": rolesHandler.SetRoleAvailable,
+			"GET /api/v1/clusterroles":                                   rolesHandler.ListClusterRoles,
+			"POST /api/v1/clusterroles":                                  rolesHandler.CreateClusterRole,
+			"GET /api/v1/clusterroles/{name}":                            rolesHandler.GetClusterRole,
+			"PUT /api/v1/clusterroles/{name}":                            rolesHandler.UpdateClusterRole,
+			"DELETE /api/v1/clusterroles/{name}":                         rolesHandler.DeleteClusterRole,
+			"POST /api/v1/clusterroles/{name}/available":                 rolesHandler.SetClusterRoleAvailable,
+		}
+		agentWorkerHandler.RegisterProxyRoutes(routeHandlers)
+		s.mountProtectedRoutes(r, routeHandlers)
 
 	})
 

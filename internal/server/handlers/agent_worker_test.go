@@ -55,15 +55,15 @@ func TestAgentWorkerHandler(t *testing.T) {
 	h := NewAgentWorkerHandler(cl, "cluster.local")
 
 	r := chi.NewRouter()
-	r.Get("/namespaces/{namespace}/agents/{name}/worker/info", h.Info)
-	r.Get("/namespaces/{namespace}/agents/{name}/worker/capabilities", h.Capabilities)
-	r.Get("/namespaces/{namespace}/agents/{name}/worker/models", h.Models)
-	r.Get("/namespaces/{namespace}/agents/{name}/worker/quota", h.Quota)
-	r.Get("/namespaces/{namespace}/agents/{name}/worker/projects", h.Projects)
-	r.Get("/namespaces/{namespace}/agents/{name}/worker/auth/status", h.AuthStatus)
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/info", h.ProxyHandler("GET /api/v1/namespaces/{namespace}/agents/{name}/worker/info"))
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/capabilities", h.ProxyHandler("GET /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities"))
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/models", h.ProxyHandler("GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models"))
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/quota", h.ProxyHandler("GET /api/v1/namespaces/{namespace}/agents/{name}/worker/quota"))
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/projects", h.ProxyHandler("GET /api/v1/namespaces/{namespace}/agents/{name}/worker/projects"))
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/auth/status", h.ProxyHandler("GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status"))
 	r.Post("/namespaces/{namespace}/agents/{name}/worker/gc", h.GC)
 	r.Post("/namespaces/{namespace}/agents/{name}/worker/init", h.Init)
-	r.Post("/namespaces/{namespace}/agents/{name}/worker/jobs/repair", h.RepairJobs)
+	r.Post("/namespaces/{namespace}/agents/{name}/worker/jobs/repair", h.ProxyHandler("POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair"))
 
 	// 1. Info
 	req := httptest.NewRequest(http.MethodGet, "/namespaces/default/agents/test-agent/worker/info", nil)
@@ -107,8 +107,8 @@ func TestAgentWorkerHandlerMissingAgentIs404(t *testing.T) {
 	h := NewAgentWorkerHandler(cl, "cluster.local")
 
 	r := chi.NewRouter()
-	r.Get("/namespaces/{namespace}/agents/{name}/worker/info", h.Info)
-	r.Get("/namespaces/{namespace}/agents/{name}/worker/projects", h.Projects)
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/info", h.ProxyHandler("GET /api/v1/namespaces/{namespace}/agents/{name}/worker/info"))
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/projects", h.ProxyHandler("GET /api/v1/namespaces/{namespace}/agents/{name}/worker/projects"))
 
 	// A missing Agent is a 404, not a 502: the resolution failed on the
 	// server's own API, there is no upstream to blame.
@@ -134,7 +134,7 @@ func TestAgentWorkerHandlerAuthRoutes(t *testing.T) {
 	h := NewAgentWorkerHandler(cl, "cluster.local")
 
 	r := chi.NewRouter()
-	r.Get("/namespaces/{namespace}/agents/{name}/worker/auth/methods", h.AuthMethods)
+	r.Get("/namespaces/{namespace}/agents/{name}/worker/auth/methods", h.ProxyHandler("GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods"))
 	r.Put("/namespaces/{namespace}/agents/{name}/worker/auth/credentials", h.AuthSetCredentials)
 	r.Delete("/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}", h.AuthDeleteCredentials)
 

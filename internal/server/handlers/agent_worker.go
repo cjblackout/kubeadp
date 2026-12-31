@@ -3,9 +3,12 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"strings"
@@ -29,6 +32,7 @@ var agentWorkerLog = ctrl.Log.WithName("agent-worker")
 type AgentWorkerHandler struct {
 	defaultClient client.Client
 	clusterDomain string
+	proxy         *WorkerProxy
 }
 
 // NewAgentWorkerHandler creates a new AgentWorkerHandler.
@@ -36,6 +40,7 @@ func NewAgentWorkerHandler(c client.Client, clusterDomain string) *AgentWorkerHa
 	return &AgentWorkerHandler{
 		defaultClient: c,
 		clusterDomain: clusterDomain,
+		proxy:         NewWorkerProxy(c, clusterDomain),
 	}
 }
 
@@ -121,89 +126,14 @@ func engineSurfaceSupported(agent *kubeadpv1alpha1.Agent, surface string) bool {
 }
 
 // Info handles GET .../agents/{name}/worker/info
-func (h *AgentWorkerHandler) Info(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	info, err := client.Info(r.Context())
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, info)
+// ProxyHandler returns the streaming handler for a pass-through worker route key.
+func (h *AgentWorkerHandler) ProxyHandler(key string) http.HandlerFunc {
+	return h.proxy.ProxyHandler(key)
 }
 
-// Capabilities handles GET .../agents/{name}/worker/capabilities
-func (h *AgentWorkerHandler) Capabilities(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	caps, err := client.Capabilities(r.Context())
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, caps)
-}
-
-// Models handles GET .../agents/{name}/worker/models
-func (h *AgentWorkerHandler) Models(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), antigravityQueryTimeout)
-	defer cancel()
-	models, err := client.Models(ctx)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, models)
-}
-
-// Quota handles GET .../agents/{name}/worker/quota
-func (h *AgentWorkerHandler) Quota(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	fresh := r.URL.Query().Get("fresh") == "true"
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), antigravityQueryTimeout)
-	defer cancel()
-	quota, err := client.Quota(ctx, fresh)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, quota)
+// RegisterProxyRoutes registers all declarative pass-through worker routes.
+func (h *AgentWorkerHandler) RegisterProxyRoutes(routeHandlers map[string]http.HandlerFunc) {
+	h.proxy.RegisterAgentProxyRoutes(routeHandlers)
 }
 
 // QuotaV2 handles GET .../agents/{name}/quota — the provider-backed quota view.
@@ -467,311 +397,77 @@ func quotaStatusFromRefresh(ref *kubeadp.QuotaRefreshResponse) *kubeadpv1alpha1.
 	return status
 }
 
-// Projects handles GET .../agents/{name}/worker/projects
-func (h *AgentWorkerHandler) Projects(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
+// StartWorkerJob proxies a worker job start request to the Agent's worker daemon.
+func (h *AgentWorkerHandler) StartWorkerJob(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
-		writeResolveError(w, err)
+		writeError(w, http.StatusBadRequest, "invalid_request", "failed to read request body")
 		return
 	}
-
-	projects, err := client.Projects(r.Context())
-	if err != nil {
-		writeWorkerError(w, err)
+	if len(body) == 0 {
+		body = []byte("{}")
+	}
+	if !json.Valid(body) {
+		writeError(w, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
 		return
 	}
-
-	writeJSON(w, http.StatusOK, projects)
-}
-
-// Jobs handles GET .../agents/{name}/worker/jobs
-func (h *AgentWorkerHandler) Jobs(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	filter := kubeadp.ListFilter{
-		Project: r.URL.Query().Get("project"),
-		Engine:  r.URL.Query().Get("engine"),
-	}
-	if st := r.URL.Query().Get("status"); st != "" {
-		filter.Status = strings.Split(st, ",")
-	}
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	jobs, err := client.List(r.Context(), filter)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, jobs)
-}
-
-// AuthStatus handles GET .../agents/{name}/worker/auth/status
-func (h *AgentWorkerHandler) AuthStatus(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-	if !engineSurfaceSupported(agent, "auth") {
-		writeEngineUnsupported(w, "auth", engineName(agent))
-		return
-	}
-
-	st, err := client.AuthStatus(r.Context())
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, st)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	h.proxy.streamAgent(w, r, streamOptions{Path: "/api/v1/jobs", RawUnreachableCode: "worker_unreachable"})
 }
 
 // AuthStart handles POST .../agents/{name}/worker/auth/start
 func (h *AgentWorkerHandler) AuthStart(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	var req kubeadp.AuthStartRequest
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-
-	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-	if !engineSurfaceSupported(agent, "auth") {
-		writeEngineUnsupported(w, "auth", engineName(agent))
-		return
-	}
-
-	startRes, err := client.AuthStart(r.Context(), req)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, startRes)
+	streamAgentWithBody[kubeadp.AuthStartRequest](h.proxy, w, r, streamOptions{Path: "/api/v1/auth", Surface: "auth", Normalize2xxTo200: true}, nil)
 }
 
 // AuthCode handles POST .../agents/{name}/worker/auth/code
 func (h *AgentWorkerHandler) AuthCode(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	var req struct {
+	type authCodeReq struct {
 		Code string `json:"code"`
 	}
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-	if strings.TrimSpace(req.Code) == "" {
-		writeError(w, http.StatusBadRequest, "Invalid request body", "code is required")
-		return
-	}
-
-	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-	if !engineSurfaceSupported(agent, "auth") {
-		writeEngineUnsupported(w, "auth", engineName(agent))
-		return
-	}
-
-	if err := client.AuthCode(r.Context(), req.Code); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-// AuthCancel handles POST .../agents/{name}/worker/auth/cancel
-func (h *AgentWorkerHandler) AuthCancel(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-	if !engineSurfaceSupported(agent, "auth") {
-		writeEngineUnsupported(w, "auth", engineName(agent))
-		return
-	}
-
-	if err := client.AuthCancel(r.Context()); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
-}
-
-// AuthMethods handles GET .../agents/{name}/worker/auth/methods
-func (h *AgentWorkerHandler) AuthMethods(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-	if !engineSurfaceSupported(agent, "auth") {
-		writeEngineUnsupported(w, "auth", engineName(agent))
-		return
-	}
-
-	res, err := client.AuthMethods(r.Context())
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
+	streamAgentWithBody[authCodeReq](h.proxy, w, r, streamOptions{
+		Path: "/api/v1/auth/code", Surface: "auth", Normalize2xxTo200: true,
+		StaticSuccessBody: []byte(`{"status":"ok"}`),
+	}, func(req *authCodeReq) string {
+		if strings.TrimSpace(req.Code) == "" {
+			return "code is required"
+		}
+		return ""
+	})
 }
 
 // AuthSetCredentials handles PUT .../agents/{name}/worker/auth/credentials
 func (h *AgentWorkerHandler) AuthSetCredentials(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	var req kubeadp.AuthCredentialsRequest
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-	if strings.TrimSpace(req.Provider) == "" || strings.TrimSpace(req.APIKey) == "" {
-		writeError(w, http.StatusBadRequest, "Invalid request body", "provider and api_key are required")
-		return
-	}
-
-	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-	if !engineSurfaceSupported(agent, "auth") {
-		writeEngineUnsupported(w, "auth", engineName(agent))
-		return
-	}
-
-	res, err := client.AuthSetCredentials(r.Context(), req)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
+	streamAgentWithBody[kubeadp.AuthCredentialsRequest](h.proxy, w, r, streamOptions{
+		Path: "/api/v1/auth/credentials", Surface: "auth", Normalize2xxTo200: true,
+	}, func(req *kubeadp.AuthCredentialsRequest) string {
+		if strings.TrimSpace(req.Provider) == "" || strings.TrimSpace(req.APIKey) == "" {
+			return "provider and api_key are required"
+		}
+		return ""
+	})
 }
 
 // AuthDeleteCredentials handles DELETE .../agents/{name}/worker/auth/credentials/{provider}
 func (h *AgentWorkerHandler) AuthDeleteCredentials(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
 	provider := strings.TrimSpace(chi.URLParam(r, "provider"))
 	if provider == "" {
 		writeError(w, http.StatusBadRequest, "Invalid request", "provider is required")
 		return
 	}
-
-	client, agent, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-	if !engineSurfaceSupported(agent, "auth") {
-		writeEngineUnsupported(w, "auth", engineName(agent))
-		return
-	}
-
-	res, err := client.AuthDeleteCredentials(r.Context(), provider)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
+	h.proxy.streamAgent(w, r, streamOptions{Path: "/api/v1/auth/credentials/" + provider, Surface: "auth", Normalize2xxTo200: true})
 }
 
 // GC handles POST .../agents/{name}/worker/gc
 func (h *AgentWorkerHandler) GC(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	var req kubeadp.GCRequest
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	res, err := client.GC(r.Context(), req)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, res)
+	streamAgentWithBody[kubeadp.GCRequest](h.proxy, w, r, streamOptions{Path: "/api/v1/gc", Normalize2xxTo200: true}, nil)
 }
 
 // Init handles POST .../agents/{name}/worker/init
 func (h *AgentWorkerHandler) Init(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	var req kubeadp.InitRequest
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	if err := client.Init(r.Context(), req); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "initialized"})
-}
-
-// RepairJobs handles POST .../agents/{name}/worker/jobs/repair
-func (h *AgentWorkerHandler) RepairJobs(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	if err := client.RepairAll(r.Context()); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "repaired"})
+	streamAgentWithBody[kubeadp.InitRequest](h.proxy, w, r, streamOptions{
+		Path: "/api/v1/init", Normalize2xxTo200: true,
+		StaticSuccessBody: []byte(`{"status":"initialized"}`),
+	}, nil)
 }

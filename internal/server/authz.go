@@ -351,3 +351,42 @@ func (s *Server) authzMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// selfMountedAuthzRoutes lists RouteAuthzTable entries whose handlers are
+// mounted outside the /api/v1 authzMiddleware chain because they authenticate
+// or authorize callers themselves (mesh tokens or dual-verb checks).
+var selfMountedAuthzRoutes = map[string]bool{
+	http.MethodPost + " /api/v1/namespaces/{namespace}/jobs/":         true,
+	http.MethodGet + " /api/v1/namespaces/{namespace}/storageclasses": true,
+	http.MethodGet + " /api/v1/a2a/v1/directory":                      true,
+	http.MethodGet + " /api/v1/a2a/v1/audit":                          true,
+}
+
+// mountProtectedRoutes registers every RouteAuthzTable entry (except
+// selfMountedAuthzRoutes) on the /api/v1 subrouter with s.authzMiddleware.
+// It panics if any table entry has no handler or if any handler is not in
+// RouteAuthzTable, making a protected route without an AuthzRule impossible.
+func (s *Server) mountProtectedRoutes(r chi.Router, routeHandlers map[string]http.HandlerFunc) {
+	seen := make(map[string]bool, len(routeHandlers))
+	for _, rule := range RouteAuthzTable {
+		key := rule.Method + " " + rule.Pattern
+		if selfMountedAuthzRoutes[key] {
+			continue
+		}
+		h, ok := routeHandlers[key]
+		if !ok {
+			panic("server: missing handler for RouteAuthzTable entry: " + key)
+		}
+		seen[key] = true
+		subPath := strings.TrimPrefix(rule.Pattern, "/api/v1")
+		r.With(s.authzMiddleware).Method(rule.Method, subPath, h)
+		if strings.HasSuffix(subPath, "/") && subPath != "/" {
+			r.With(s.authzMiddleware).Method(rule.Method, strings.TrimSuffix(subPath, "/"), h)
+		}
+	}
+	for key := range routeHandlers {
+		if !seen[key] {
+			panic("server: route registered without RouteAuthzTable entry: " + key)
+		}
+	}
+}

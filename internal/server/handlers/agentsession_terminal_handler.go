@@ -3,19 +3,12 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/gorilla/websocket"
 	authzv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -162,101 +155,17 @@ func (h *AgentSessionHandler) ServeSessionTerminal(w http.ResponseWriter, r *htt
 		return
 	}
 
-	wsURL := strings.TrimRight(strings.Replace(agent.Status.URL, "http://", "ws://", 1), "/") +
-		"/api/v1/sessions/" + url.PathEscape(name) + "/attach?mode=" + mode
-	hdr := http.Header{}
-	if token != "" {
-		hdr.Set("Authorization", "Bearer "+token)
+	caller := ""
+	if userInfo := authmiddleware.GetUserInfo(ctx); userInfo != nil {
+		caller = userInfo.Username
 	}
-	if userInfo := authmiddleware.GetUserInfo(ctx); userInfo != nil && userInfo.Username != "" {
-		hdr.Set("X-Kubeadp-Caller", userInfo.Username)
-	}
-
-	daemonConn, resp, err := websocket.DefaultDialer.DialContext(ctx, wsURL, hdr)
-	if err != nil {
-		if resp != nil {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-			_ = resp.Body.Close()
-			daemonErrorPassthrough(w, resp.StatusCode, body)
-			return
-		}
-		writeError(w, http.StatusBadGateway, "Failed to connect to orchestrator", err.Error())
-		return
-	}
-	if resp != nil && resp.Body != nil {
-		_ = resp.Body.Close()
-	}
-	defer func() { _ = daemonConn.Close() }()
-
-	ws, err := upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		return
-	}
-	defer func() { _ = ws.Close() }()
-
-	ws.SetReadLimit(sessionTerminalFrameLimit)
-	daemonConn.SetReadLimit(sessionTerminalFrameLimit)
-
-	var (
-		wg      sync.WaitGroup
-		writeMu sync.Mutex
-	)
-
-	// forwardPump relays frames from src to dst. When src ends, it mirrors a
-	// clean close frame onto dst (propagating the peer's close code) or a
-	// TCP close, then tears down dst so the other pump terminates (no
-	// goroutine leaks).
-	forwardPump := func(src, dst *websocket.Conn) {
-		defer wg.Done()
-		msgType, data, err := src.ReadMessage()
-		for err == nil {
-			if werr := dst.WriteMessage(msgType, data); werr != nil {
-				_ = src.Close()
-				return
-			}
-			msgType, data, err = src.ReadMessage()
-		}
-		var cErr *websocket.CloseError
-		if ok := errors.As(err, &cErr); ok {
-			if cErr.Code != websocket.CloseNormalClosure &&
-				cErr.Code != websocket.CloseInternalServerErr {
-				cErr.Code = websocket.CloseInternalServerErr
-			}
-			writeMu.Lock()
-			_ = dst.WriteControl(websocket.CloseMessage,
-				websocket.FormatCloseMessage(cErr.Code, cErr.Text),
-				time.Now().Add(2*time.Second))
-			writeMu.Unlock()
-		}
-		_ = dst.Close()
-	}
-
-	// Browser -> daemon: forward frames unchanged (input and resize).
-	wg.Add(1)
-	go forwardPump(ws, daemonConn)
-
-	// Daemon -> browser: forward frames unchanged (replay, live output,
-	// state and error messages all pass through).
-	wg.Add(1)
-	go forwardPump(daemonConn, ws)
-
-	wg.Wait()
-}
-
-// daemonErrorPassthrough forwards a pre-upgrade daemon error to the
-// dashboard caller: JSON bodies keep their status and shape, anything else
-// becomes a standard error response.
-func daemonErrorPassthrough(w http.ResponseWriter, status int, body []byte) {
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) > 0 && trimmed[0] == '{' {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = w.Write(trimmed)
-		return
-	}
-	msg := string(trimmed)
-	if msg == "" {
-		msg = http.StatusText(status)
-	}
-	writeError(w, status, "OrchestratorError", msg)
+	dialAndBridgeSessionTerminal(w, r, sessionBridgeOptions{
+		AgentURL:    agent.Status.URL,
+		SessionName: name,
+		Mode:        mode,
+		Token:       token,
+		Caller:      caller,
+		Upgrader:    &upgrader,
+		DialErrJSON: true,
+	})
 }

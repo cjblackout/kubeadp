@@ -37,6 +37,7 @@ type JobActionHandler struct {
 	defaultClient    client.Client
 	defaultClientset kubernetes.Interface
 	clusterDomain    string
+	proxy            *WorkerProxy
 }
 
 // NewJobActionHandler creates a new JobActionHandler.
@@ -45,6 +46,7 @@ func NewJobActionHandler(c client.Client, cs kubernetes.Interface, clusterDomain
 		defaultClient:    c,
 		defaultClientset: cs,
 		clusterDomain:    clusterDomain,
+		proxy:            NewWorkerProxy(c, clusterDomain),
 	}
 }
 
@@ -354,12 +356,49 @@ func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
+func (h *JobActionHandler) enqueueSimpleAction(w http.ResponseWriter, r *http.Request, typ, statusResp string) {
+	h.appendActionRequest(w, r, chi.URLParam(r, "namespace"), chi.URLParam(r, "name"), kubeadpv1alpha1.JobActionRequest{Type: typ}, statusResp)
+}
+
+// enqueueAction decodes an action-specific struct Req (so fields belonging to
+// other actions are rejected with 400 by decodeOptionalJSON) and appends the
+// resulting JobActionRequest.
+func enqueueAction[Req any](h *JobActionHandler, w http.ResponseWriter, r *http.Request, build func(Req) (kubeadpv1alpha1.JobActionRequest, string, string)) {
+	var p Req
+	if !decodeOptionalJSON(w, r, &p) {
+		return
+	}
+	req, statusResp, badMsg := build(p)
+	if badMsg != "" {
+		writeError(w, http.StatusBadRequest, "BadRequest", badMsg)
+		return
+	}
+	h.appendActionRequest(w, r, chi.URLParam(r, "namespace"), chi.URLParam(r, "name"), req, statusResp)
+}
+
+// Kill handles POST .../jobs/{name}/kill
+func (h *JobActionHandler) Kill(w http.ResponseWriter, r *http.Request) {
+	h.enqueueSimpleAction(w, r, "kill", "killed")
+}
+
+// Interrupt handles POST .../jobs/{name}/interrupt
+func (h *JobActionHandler) Interrupt(w http.ResponseWriter, r *http.Request) {
+	h.enqueueSimpleAction(w, r, "interrupt", "interrupted")
+}
+
+// Compact handles POST .../jobs/{name}/compact
+func (h *JobActionHandler) Compact(w http.ResponseWriter, r *http.Request) {
+	h.enqueueSimpleAction(w, r, "compact", "compacted")
+}
+
+// Unrevert handles POST .../jobs/{name}/unrevert
+func (h *JobActionHandler) Unrevert(w http.ResponseWriter, r *http.Request) {
+	h.enqueueSimpleAction(w, r, "unrevert", "unreverted")
+}
+
 // Retry handles POST .../jobs/{name}/retry
 func (h *JobActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	var req struct {
+	type retryReq struct {
 		Prompt         string `json:"prompt"`
 		Model          string `json:"model"`
 		Hindsight      string `json:"hindsight"`
@@ -367,220 +406,119 @@ func (h *JobActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 		TurnSync       *bool  `json:"hindsight_turn_sync"`
 		Compact        *bool  `json:"compact"`
 	}
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type:              "retry",
-		Prompt:            req.Prompt,
-		Model:             req.Model,
-		Hindsight:         req.Hindsight,
-		HindsightQuery:    req.HindsightQuery,
-		HindsightTurnSync: req.TurnSync,
-		Compact:           req.Compact,
-	}, "retried")
-}
-
-// Kill handles POST .../jobs/{name}/kill
-func (h *JobActionHandler) Kill(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type: "kill",
-	}, "killed")
+	enqueueAction(h, w, r, func(p retryReq) (kubeadpv1alpha1.JobActionRequest, string, string) {
+		return kubeadpv1alpha1.JobActionRequest{
+			Type: "retry", Prompt: p.Prompt, Model: p.Model,
+			Hindsight: p.Hindsight, HindsightQuery: p.HindsightQuery,
+			HindsightTurnSync: p.TurnSync, Compact: p.Compact,
+		}, "retried", ""
+	})
 }
 
 // Commit handles POST .../jobs/{name}/commit
 func (h *JobActionHandler) Commit(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	var req struct {
+	type commitReq struct {
 		Message string   `json:"message"`
 		Only    []string `json:"only"`
 		Exclude []string `json:"exclude"`
 	}
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type: "commit", Prompt: req.Message, Only: req.Only, Exclude: req.Exclude,
-	}, "committed")
+	enqueueAction(h, w, r, func(p commitReq) (kubeadpv1alpha1.JobActionRequest, string, string) {
+		return kubeadpv1alpha1.JobActionRequest{Type: "commit", Prompt: p.Message, Only: p.Only, Exclude: p.Exclude}, "committed", ""
+	})
 }
 
 // Discard handles POST .../jobs/{name}/discard
 func (h *JobActionHandler) Discard(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	var req struct {
+	type discardReq struct {
 		Files []string `json:"files"`
 	}
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-	if len(req.Files) == 0 {
-		writeError(w, http.StatusBadRequest, "BadRequest", "files is required: the untracked files to delete")
-		return
-	}
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type: "discard", Files: req.Files,
-	}, "discarded")
+	enqueueAction(h, w, r, func(p discardReq) (kubeadpv1alpha1.JobActionRequest, string, string) {
+		if len(p.Files) == 0 {
+			return kubeadpv1alpha1.JobActionRequest{}, "", "files is required: the untracked files to delete"
+		}
+		return kubeadpv1alpha1.JobActionRequest{Type: "discard", Files: p.Files}, "discarded", ""
+	})
 }
 
 // Clean handles POST .../jobs/{name}/clean
 func (h *JobActionHandler) Clean(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	var req struct {
+	type cleanReq struct {
 		Force    bool `json:"force"`
 		PurgeLog bool `json:"purge_log"`
 	}
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type: "clean", Force: req.Force, PurgeLog: req.PurgeLog,
-	}, "cleaned")
+	enqueueAction(h, w, r, func(p cleanReq) (kubeadpv1alpha1.JobActionRequest, string, string) {
+		return kubeadpv1alpha1.JobActionRequest{Type: "clean", Force: p.Force, PurgeLog: p.PurgeLog}, "cleaned", ""
+	})
 }
 
 // Review handles POST .../jobs/{name}/review
 func (h *JobActionHandler) Review(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	var req struct {
+	type reviewReq struct {
 		ReviewerModel string `json:"reviewer_model"`
 	}
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type: "review", Model: req.ReviewerModel,
-	}, "reviewed")
+	enqueueAction(h, w, r, func(p reviewReq) (kubeadpv1alpha1.JobActionRequest, string, string) {
+		return kubeadpv1alpha1.JobActionRequest{Type: "review", Model: p.ReviewerModel}, "reviewed", ""
+	})
 }
 
 // Message handles POST .../jobs/{name}/message
 func (h *JobActionHandler) Message(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	var req struct {
+	type messageReq struct {
 		Text string `json:"text"`
 	}
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-	if strings.TrimSpace(req.Text) == "" {
-		writeError(w, http.StatusBadRequest, "BadRequest", "text is required")
-		return
-	}
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type: "message", Prompt: req.Text,
-	}, "sent")
-}
-
-// Interrupt handles POST .../jobs/{name}/interrupt
-func (h *JobActionHandler) Interrupt(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "interrupt"}, "interrupted")
+	enqueueAction(h, w, r, func(p messageReq) (kubeadpv1alpha1.JobActionRequest, string, string) {
+		if strings.TrimSpace(p.Text) == "" {
+			return kubeadpv1alpha1.JobActionRequest{}, "", "text is required"
+		}
+		return kubeadpv1alpha1.JobActionRequest{Type: "message", Prompt: p.Text}, "sent", ""
+	})
 }
 
 // Pause handles POST .../jobs/{name}/pause
 func (h *JobActionHandler) Pause(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	var req struct {
+	type pauseReq struct {
 		Paused *bool `json:"paused"`
 	}
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-
-	// The route is named pause: only an explicit false resumes.
-	typ, resp := "pause", "paused"
-	if req.Paused != nil && !*req.Paused {
-		typ, resp = "resume", "resumed"
-	}
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: typ}, resp)
-}
-
-// Compact handles POST .../jobs/{name}/compact
-func (h *JobActionHandler) Compact(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "compact"}, "compacted")
+	enqueueAction(h, w, r, func(p pauseReq) (kubeadpv1alpha1.JobActionRequest, string, string) {
+		// The route is named pause: only an explicit false resumes.
+		typ, resp := "pause", "paused"
+		if p.Paused != nil && !*p.Paused {
+			typ, resp = "resume", "resumed"
+		}
+		return kubeadpv1alpha1.JobActionRequest{Type: typ}, resp, ""
+	})
 }
 
 // Fork handles POST .../jobs/{name}/fork. The controller creates the new Job; an
 // empty prompt or model keeps the one of this Job.
 func (h *JobActionHandler) Fork(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	var req struct {
+	type forkReq struct {
 		Prompt string `json:"prompt"`
 		Model  string `json:"model"`
 	}
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type: "fork", Prompt: req.Prompt, Model: req.Model,
-	}, "fork requested")
+	enqueueAction(h, w, r, func(p forkReq) (kubeadpv1alpha1.JobActionRequest, string, string) {
+		return kubeadpv1alpha1.JobActionRequest{Type: "fork", Prompt: p.Prompt, Model: p.Model}, "fork requested", ""
+	})
 }
 
 // Revert handles POST .../jobs/{name}/revert
 func (h *JobActionHandler) Revert(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	var req struct {
+	type revertReq struct {
 		Commit string `json:"commit"`
 	}
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type: "revert", Commit: req.Commit,
-	}, "reverted")
+	enqueueAction(h, w, r, func(p revertReq) (kubeadpv1alpha1.JobActionRequest, string, string) {
+		return kubeadpv1alpha1.JobActionRequest{Type: "revert", Commit: p.Commit}, "reverted", ""
+	})
 }
 
 // Resume handles POST .../jobs/{name}/resume
 func (h *JobActionHandler) Resume(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	var req struct {
+	type resumeReq struct {
 		Prompt string `json:"prompt"`
 	}
-	if !decodeOptionalJSON(w, r, &req) {
-		return
-	}
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "resume", Prompt: req.Prompt}, "resumed")
-}
-
-// Unrevert handles POST .../jobs/{name}/unrevert
-func (h *JobActionHandler) Unrevert(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "unrevert"}, "unreverted")
+	enqueueAction(h, w, r, func(p resumeReq) (kubeadpv1alpha1.JobActionRequest, string, string) {
+		return kubeadpv1alpha1.JobActionRequest{Type: "resume", Prompt: p.Prompt}, "resumed", ""
+	})
 }
 
 // QuotaOverride handles POST .../jobs/{name}/quota-override. A Job held by a
@@ -765,26 +703,11 @@ func (h *JobActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 
 // Diff handles GET .../jobs/{name}/diff
 func (h *JobActionHandler) Diff(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	stat := r.URL.Query().Get("stat") == "true"
-
-	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	diffStr, err := adpClient.Diff(r.Context(), jobID, stat)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(diffStr))
+	h.proxy.streamJob(w, r, func(jobID string) string { return "/api/v1/jobs/" + jobID + "/diff" }, streamOptions{
+		AllowedQuery:      []string{"stat"},
+		ForceContentType:  "text/plain; charset=utf-8",
+		Normalize2xxTo200: true,
+	})
 }
 
 // Files handles GET .../jobs/{name}/files
@@ -883,82 +806,15 @@ func (h *JobActionHandler) Log(w http.ResponseWriter, r *http.Request) {
 
 // Events handles GET .../jobs/{name}/events (SSE)
 func (h *JobActionHandler) Events(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	eventChan, err := adpClient.Events(r.Context(), jobID)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeError(w, http.StatusInternalServerError, "StreamingUnsupported", "Streaming unsupported")
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-
-	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case ev, open := <-eventChan:
-			if !open {
-				return
-			}
-			data, _ := json.Marshal(ev)
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Kind, string(data))
-			flusher.Flush()
-		}
-	}
+	h.proxy.streamJob(w, r, func(jobID string) string { return "/api/v1/jobs/" + jobID + "/events" }, streamOptions{Normalize2xxTo200: true})
 }
 
 // Todo handles GET .../jobs/{name}/todo
 func (h *JobActionHandler) Todo(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	items, err := adpClient.Todo(r.Context(), jobID)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, items)
+	h.proxy.streamJob(w, r, func(jobID string) string { return "/api/v1/jobs/" + jobID + "/todo" }, streamOptions{Normalize2xxTo200: true})
 }
 
 // Permissions handles GET .../jobs/{name}/permissions
 func (h *JobActionHandler) Permissions(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	jobName := chi.URLParam(r, "name")
-
-	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), namespace, jobName)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	perms, err := adpClient.Permissions(r.Context(), jobID)
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, perms)
+	h.proxy.streamJob(w, r, func(jobID string) string { return "/api/v1/jobs/" + jobID + "/permissions" }, streamOptions{Normalize2xxTo200: true})
 }

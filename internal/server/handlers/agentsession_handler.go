@@ -5,11 +5,9 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -19,9 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -70,84 +66,38 @@ func (h *AgentSessionHandler) listSessions(w http.ResponseWriter, r *http.Reques
 	}
 
 	var sessionList kubeadpv1alpha1.AgentSessionList
-	listOpts := BuildListOptions(namespace, filterOpts)
-	if err := k8sClient.List(ctx, &sessionList, listOpts...); err != nil {
+	if err := k8sClient.List(ctx, &sessionList, BuildListOptions(namespace, filterOpts)...); err != nil {
 		writeK8sError(w, "Failed to list sessions", err)
 		return
 	}
 
-	var filteredItems []kubeadpv1alpha1.AgentSession
-	for _, s := range sessionList.Items {
+	page := filterSortPaginate(sessionList.Items, filterOpts, func(s *kubeadpv1alpha1.AgentSession) (string, metav1.Time) {
+		return "", s.CreationTimestamp
+	}, func(s *kubeadpv1alpha1.AgentSession) bool {
 		dn := s.Spec.DisplayName
 		if dn == "" {
 			dn = s.Labels["kubeadp.io/session-name"]
 		}
-		if !MatchesResourceNameFilter(s.Name, dn, filterOpts.Name) {
-			continue
-		}
-		filteredItems = append(filteredItems, s)
-	}
-
-	sort.Slice(filteredItems, func(i, j int) bool {
-		if filterOpts.SortOrder == "asc" {
-			return filteredItems[i].CreationTimestamp.Before(&filteredItems[j].CreationTimestamp)
-		}
-		return filteredItems[j].CreationTimestamp.Before(&filteredItems[i].CreationTimestamp)
+		return MatchesResourceNameFilter(s.Name, dn, filterOpts.Name)
 	})
 
-	totalCount := len(filteredItems)
-	start := min(filterOpts.Offset, totalCount)
-	end := min(start+filterOpts.Limit, totalCount)
-	paginatedItems := filteredItems[start:end]
-
-	responses := make([]types.AgentSessionResponse, len(paginatedItems))
-	for i, s := range paginatedItems {
+	responses := make([]types.AgentSessionResponse, len(page.Items))
+	for i, s := range page.Items {
 		responses[i] = h.toResponse(&s)
 	}
-
 	writeJSON(w, http.StatusOK, types.AgentSessionListResponse{
-		Sessions: responses,
-		Total:    totalCount,
-		Pagination: &types.Pagination{
-			Limit:      filterOpts.Limit,
-			Offset:     filterOpts.Offset,
-			TotalCount: totalCount,
-			HasMore:    end < totalCount,
-		},
+		Sessions:   responses,
+		Total:      page.Total,
+		Pagination: page.Pagination,
 	})
 }
 
 // Get returns an AgentSession by name
 func (h *AgentSessionHandler) Get(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(r)
-
 	var session kubeadpv1alpha1.AgentSession
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &session); err != nil {
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "AgentSession not found", "")
-			return
-		}
-		writeK8sError(w, "Failed to get session", err)
-		return
-	}
-
-	if r.URL.Query().Get("output") == "yaml" {
-		session.SetManagedFields(nil)
-		yamlBytes, err := yaml.Marshal(session)
-		if err != nil {
-			writeK8sError(w, "Failed to marshal YAML", err)
-			return
-		}
-		w.Header().Set("Content-Type", "application/x-yaml")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(yamlBytes)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, h.toResponse(&session))
+	getK8sObject(w, r, h.defaultClient, "AgentSession", &session, func(_ context.Context, _ client.Client) any {
+		return h.toResponse(&session)
+	})
 }
 
 // Create creates a new AgentSession
@@ -388,46 +338,11 @@ func accessSpecsEqual(a, b *kubeadpv1alpha1.AccessSpec) bool {
 
 // UpdateAccess updates an AgentSession's access configuration with optimistic concurrency control.
 func (h *AgentSessionHandler) UpdateAccess(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(r)
-
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	var req types.UpdateAccessRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
-		return
-	}
-	if req.Generation == nil {
-		writeError(w, http.StatusBadRequest, "Missing generation", "The current generation is required to update access.")
-		return
-	}
-
 	var existing kubeadpv1alpha1.AgentSession
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
-			return err
-		}
-		if existing.Generation != *req.Generation {
-			return errGenerationConflict
-		}
-		existing.Spec.Access = normalizeAccessSpec(req.Access)
-		return k8sClient.Update(ctx, &existing)
-	})
-	if err != nil {
-		if errors.Is(err, errGenerationConflict) {
-			writeError(w, http.StatusConflict, "Conflict", "This session was modified by another user. Reload the page and repeat the change.")
-			return
-		}
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "Session not found", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to update session access", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, h.toResponse(&existing))
+	updateRunAccess(w, r, h.defaultClient, "Session", "session", &existing, nil,
+		func(a *kubeadpv1alpha1.AccessSpec) { existing.Spec.Access = a },
+		func() any { return h.toResponse(&existing) },
+	)
 }
 
 // Delete deletes an AgentSession

@@ -218,9 +218,8 @@ type NamespaceList struct {
 }
 
 // AgentReference represents a reference to an Agent
-type AgentReference struct {
-	Name string `json:"name"`
-}
+// AgentReference aliases the CRD AgentReference (identical JSON wire shape).
+type AgentReference = kubeadpv1alpha1.AgentReference
 
 // ContextItem represents a context item in the API. It carries the source of
 // the context exactly as configured: for a Git context the repository, ref,
@@ -897,18 +896,11 @@ type SystemImageConfig struct {
 	ImagePullPolicy string `json:"imagePullPolicy,omitempty"`
 }
 
-// CleanupConfig represents cleanup configuration
-type CleanupConfig struct {
-	TTLSecondsAfterFinished *int32 `json:"ttlSecondsAfterFinished,omitempty"`
-	MaxRetainedJobs         *int32 `json:"maxRetainedJobs,omitempty"`
-}
+// CleanupConfig aliases the CRD CleanupConfig (identical JSON wire shape).
+type CleanupConfig = kubeadpv1alpha1.CleanupConfig
 
-// ProxyConfigInfo represents proxy configuration in API responses
-type ProxyConfigInfo struct {
-	HttpProxy  string `json:"httpProxy,omitempty"`  //nolint:staticcheck,revive // JSON API field name convention
-	HttpsProxy string `json:"httpsProxy,omitempty"` //nolint:staticcheck,revive // JSON API field name convention
-	NoProxy    string `json:"noProxy,omitempty"`
-}
+// ProxyConfigInfo aliases the CRD ProxyConfig (identical JSON wire shape).
+type ProxyConfigInfo = kubeadpv1alpha1.ProxyConfig
 
 // CreateCronJobRequest represents a request to create a CronJob
 type CreateCronJobRequest struct {

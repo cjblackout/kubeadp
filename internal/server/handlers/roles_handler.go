@@ -755,53 +755,44 @@ func (h *RolesHandler) roleListItems(ctx context.Context, ru roleUsers, roles []
 // ListRoles handles GET /api/v1/namespaces/{namespace}/roles.
 func (h *RolesHandler) ListRoles(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
-	cs := h.impersonated(r)
-	list, err := cs.RbacV1().Roles(namespace).List(r.Context(), metav1.ListOptions{})
+	list, err := h.impersonated(r).RbacV1().Roles(namespace).List(r.Context(), metav1.ListOptions{})
 	if err != nil {
 		writeK8sError(w, "Failed to list roles", err)
 		return
 	}
-	ru := h.userLists(r, namespace)
-	grantFor := map[string]bool{}
-	var roles []pendingRole
-	for i := range list.Items {
-		role := &list.Items[i]
-		if isGrantObject(role) {
-			if v, ok := grantForValue(role); ok {
-				grantFor[v] = true
-			}
-			continue
-		}
-		raw, _ := json.Marshal(role)
-		roles = append(roles, pendingRole{kind: "Role", namespace: namespace, name: role.Name, scope: "namespace", obj: role, rules: role.Rules, raw: raw})
-	}
-	writeJSON(w, http.StatusOK, types.ListRolesResponse{Items: h.roleListItems(r.Context(), ru, roles, grantFor)})
+	h.writeRoleList(w, r, "Role", namespace, "namespace", namespace, len(list.Items), func(i int) (metav1.Object, []rbacv1.PolicyRule) {
+		return &list.Items[i], list.Items[i].Rules
+	})
 }
 
 // ListClusterRoles handles GET /api/v1/clusterroles. The console may send a
 // ?namespace= query parameter so Used By is scoped to one namespace the caller
 // can see.
 func (h *RolesHandler) ListClusterRoles(w http.ResponseWriter, r *http.Request) {
-	cs := h.impersonated(r)
-	list, err := cs.RbacV1().ClusterRoles().List(r.Context(), metav1.ListOptions{})
+	list, err := h.impersonated(r).RbacV1().ClusterRoles().List(r.Context(), metav1.ListOptions{})
 	if err != nil {
 		writeK8sError(w, "Failed to list cluster roles", err)
 		return
 	}
-	namespace := r.URL.Query().Get("namespace")
-	ru := h.userLists(r, namespace)
+	h.writeRoleList(w, r, "ClusterRole", "", "cluster", r.URL.Query().Get("namespace"), len(list.Items), func(i int) (metav1.Object, []rbacv1.PolicyRule) {
+		return &list.Items[i], list.Items[i].Rules
+	})
+}
+
+func (h *RolesHandler) writeRoleList(w http.ResponseWriter, r *http.Request, kind, namespace, scope, usedByNS string, count int, at func(int) (metav1.Object, []rbacv1.PolicyRule)) {
+	ru := h.userLists(r, usedByNS)
 	grantFor := map[string]bool{}
 	var roles []pendingRole
-	for i := range list.Items {
-		cr := &list.Items[i]
-		if isGrantObject(cr) {
-			if v, ok := grantForValue(cr); ok {
+	for i := range count {
+		obj, rules := at(i)
+		if isGrantObject(obj) {
+			if v, ok := grantForValue(obj); ok {
 				grantFor[v] = true
 			}
 			continue
 		}
-		raw, _ := json.Marshal(cr)
-		roles = append(roles, pendingRole{kind: "ClusterRole", name: cr.Name, scope: "cluster", obj: cr, rules: cr.Rules, raw: raw})
+		raw, _ := json.Marshal(obj)
+		roles = append(roles, pendingRole{kind: kind, namespace: namespace, name: obj.GetName(), scope: scope, obj: obj, rules: rules, raw: raw})
 	}
 	writeJSON(w, http.StatusOK, types.ListRolesResponse{Items: h.roleListItems(r.Context(), ru, roles, grantFor)})
 }

@@ -254,23 +254,7 @@ func readWorktree(ctx context.Context, worker *kubeadp.Client, jobID string, req
 
 // recordAudit writes one metadata-only audit row per read, never the content.
 func (h *A2AReadHandler) recordAudit(ctx context.Context, from, to a2a.Principal, req *types.A2AReadRequest, outcome, reason, rule string, size int64) {
-	ref := func(p a2a.Principal) types.A2ARunRef {
-		return types.A2ARunRef{Kind: string(p.Kind), Name: p.Name, Agent: p.Agent, Namespace: p.Namespace}
-	}
-	h.audit.appendAudit(ctx, types.A2AAuditEntry{
-		Timestamp:   h.now().Unix(),
-		FromAgentID: from.Agent,
-		ToAgentID:   to.Agent,
-		FromRun:     ref(from),
-		ToRun:       ref(to),
-		MessageID:   "read:" + req.Operation,
-		MessageSize: size,
-		Channel:     "server",
-		Outcome:     outcome,
-		Reason:      reason,
-		Rule:        rule,
-		Namespace:   from.Namespace,
-	}, from.Team, to.Team)
+	recordA2AAudit(ctx, h.audit, h.now().Unix(), from, to, "read:"+req.Operation, size, outcome, reason, rule)
 }
 
 // readError maps a failed read to the HTTP status, code and message the caller

@@ -18,6 +18,7 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/controller"
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -304,4 +305,56 @@ func resolveRunAccessToken(ctx context.Context, clientset kubernetes.Interface, 
 	}
 	a2a.RecordDenied("unknown_principal", saNS)
 	return nil, http.StatusForbidden, nil
+}
+
+// tokenReviewA2AUser authenticates a user bearer token (OIDC ID token when
+// configured and handled by the OIDC authenticator, otherwise a Kubernetes
+// TokenReview) and returns the user info, or nil if the token is invalid.
+func tokenReviewA2AUser(r *http.Request, clientset kubernetes.Interface, authConfig authmiddleware.AuthConfig, token string) (*authmiddleware.UserInfo, error) {
+	if authConfig.OIDC != nil && authConfig.OIDC.Handles(token) {
+		id, err := authConfig.OIDC.Authenticate(r.Context(), token)
+		if err != nil {
+			return nil, err
+		}
+		return &authmiddleware.UserInfo{
+			Username: id.Username,
+			Groups:   id.Groups,
+		}, nil
+	}
+	res, err := clientset.AuthenticationV1().TokenReviews().Create(r.Context(), &authv1.TokenReview{
+		Spec: authv1.TokenReviewSpec{Token: token},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if !res.Status.Authenticated {
+		return nil, nil
+	}
+	return &authmiddleware.UserInfo{
+		Username: res.Status.User.Username,
+		UID:      res.Status.User.UID,
+		Groups:   res.Status.User.Groups,
+	}, nil
+}
+
+// recordA2AAudit writes one metadata-only audit row for an A2A message or read,
+// never recording message text or file content.
+func recordA2AAudit(ctx context.Context, audit *A2AAuditHandler, ts int64, from, to a2a.Principal, msgID string, size int64, outcome, reason, rule string) {
+	ref := func(p a2a.Principal) types.A2ARunRef {
+		return types.A2ARunRef{Kind: string(p.Kind), Name: p.Name, Agent: p.Agent, Namespace: p.Namespace}
+	}
+	audit.appendAudit(ctx, types.A2AAuditEntry{
+		Timestamp:   ts,
+		FromAgentID: from.Agent,
+		ToAgentID:   to.Agent,
+		FromRun:     ref(from),
+		ToRun:       ref(to),
+		MessageID:   msgID,
+		MessageSize: size,
+		Channel:     "server",
+		Outcome:     outcome,
+		Reason:      reason,
+		Rule:        rule,
+		Namespace:   from.Namespace,
+	}, from.Team, to.Team)
 }

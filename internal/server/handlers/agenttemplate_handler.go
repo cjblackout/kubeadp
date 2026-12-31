@@ -5,10 +5,9 @@ package handlers
 import (
 	"context"
 	"net/http"
-	"sort"
 
 	"github.com/go-chi/chi/v5"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -32,74 +31,15 @@ func (h *AgentTemplateHandler) getClient(ctx context.Context) client.Client {
 
 // ListAll returns all agent templates across all namespaces with filtering and pagination
 func (h *AgentTemplateHandler) ListAll(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	filterOpts, err := ParseFilterOptions(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid filter parameters", err.Error())
-		return
-	}
-
-	var tmplList kubeadpv1alpha1.AgentTemplateList
-	listOpts := BuildListOptions("", filterOpts)
-
-	if err := k8sClient.List(ctx, &tmplList, listOpts...); err != nil {
-		writeK8sError(w, "Failed to list agent templates", err)
-		return
-	}
-
-	// Filter by name (in-memory)
-	var filteredItems []kubeadpv1alpha1.AgentTemplate
-	for _, tmpl := range tmplList.Items {
-		if MatchesNameFilter(tmpl.Name, filterOpts.Name) {
-			filteredItems = append(filteredItems, tmpl)
-		}
-	}
-
-	// Sort by CreationTimestamp
-	sort.Slice(filteredItems, func(i, j int) bool {
-		if filterOpts.SortOrder == "asc" {
-			return filteredItems[i].CreationTimestamp.Before(&filteredItems[j].CreationTimestamp)
-		}
-		return filteredItems[j].CreationTimestamp.Before(&filteredItems[i].CreationTimestamp)
-	})
-
-	totalCount := len(filteredItems)
-
-	// Apply pagination bounds
-	start := min(filterOpts.Offset, totalCount)
-	end := min(start+filterOpts.Limit, totalCount)
-
-	paginatedItems := filteredItems[start:end]
-	hasMore := end < totalCount
-
-	// Count referencing agents for each template
-	agentCounts := h.countReferencingAgents(ctx, k8sClient, paginatedItems)
-
-	response := types.AgentTemplateListResponse{
-		Templates: make([]types.AgentTemplateResponse, 0, len(paginatedItems)),
-		Total:     totalCount,
-		Pagination: &types.Pagination{
-			Limit:      filterOpts.Limit,
-			Offset:     filterOpts.Offset,
-			TotalCount: totalCount,
-			HasMore:    hasMore,
-		},
-	}
-
-	for i, tmpl := range paginatedItems {
-		resp := templateToResponse(&tmpl)
-		resp.AgentCount = agentCounts[i]
-		response.Templates = append(response.Templates, resp)
-	}
-
-	writeJSON(w, http.StatusOK, response)
+	h.listTemplates(w, r, "")
 }
 
 // List returns all agent templates in a namespace with filtering and pagination
 func (h *AgentTemplateHandler) List(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
+	h.listTemplates(w, r, chi.URLParam(r, "namespace"))
+}
+
+func (h *AgentTemplateHandler) listTemplates(w http.ResponseWriter, r *http.Request, namespace string) {
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
 
@@ -110,140 +50,58 @@ func (h *AgentTemplateHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var tmplList kubeadpv1alpha1.AgentTemplateList
-	listOpts := BuildListOptions(namespace, filterOpts)
-
-	if err := k8sClient.List(ctx, &tmplList, listOpts...); err != nil {
+	if err := k8sClient.List(ctx, &tmplList, BuildListOptions(namespace, filterOpts)...); err != nil {
 		writeK8sError(w, "Failed to list agent templates", err)
 		return
 	}
 
-	// Filter by name (in-memory)
-	var filteredItems []kubeadpv1alpha1.AgentTemplate
-	for _, tmpl := range tmplList.Items {
-		if MatchesNameFilter(tmpl.Name, filterOpts.Name) {
-			filteredItems = append(filteredItems, tmpl)
-		}
-	}
+	page := filterSortPaginate(tmplList.Items, filterOpts, func(t *kubeadpv1alpha1.AgentTemplate) (string, metav1.Time) {
+		return t.Name, t.CreationTimestamp
+	}, nil)
 
-	// Sort by CreationTimestamp
-	sort.Slice(filteredItems, func(i, j int) bool {
-		if filterOpts.SortOrder == "asc" {
-			return filteredItems[i].CreationTimestamp.Before(&filteredItems[j].CreationTimestamp)
-		}
-		return filteredItems[j].CreationTimestamp.Before(&filteredItems[i].CreationTimestamp)
-	})
-
-	totalCount := len(filteredItems)
-
-	// Apply pagination bounds
-	start := min(filterOpts.Offset, totalCount)
-	end := min(start+filterOpts.Limit, totalCount)
-
-	paginatedItems := filteredItems[start:end]
-	hasMore := end < totalCount
-
-	// Count referencing agents for each template
-	agentCounts := h.countReferencingAgents(ctx, k8sClient, paginatedItems)
-
+	agentCounts := h.countReferencingAgents(ctx, k8sClient, page.Items)
 	response := types.AgentTemplateListResponse{
-		Templates: make([]types.AgentTemplateResponse, 0, len(paginatedItems)),
-		Total:     totalCount,
-		Pagination: &types.Pagination{
-			Limit:      filterOpts.Limit,
-			Offset:     filterOpts.Offset,
-			TotalCount: totalCount,
-			HasMore:    hasMore,
-		},
+		Templates:  make([]types.AgentTemplateResponse, 0, len(page.Items)),
+		Total:      page.Total,
+		Pagination: page.Pagination,
 	}
-
-	for i, tmpl := range paginatedItems {
+	for i, tmpl := range page.Items {
 		resp := templateToResponse(&tmpl)
 		resp.AgentCount = agentCounts[i]
 		response.Templates = append(response.Templates, resp)
 	}
-
 	writeJSON(w, http.StatusOK, response)
 }
 
 // Get returns a specific agent template with referencing agents
 func (h *AgentTemplateHandler) Get(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
 	var tmpl kubeadpv1alpha1.AgentTemplate
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &tmpl); err != nil {
-		writeK8sError(w, "Failed to get AgentTemplate", err)
-		return
-	}
-
-	resp := templateToResponse(&tmpl)
-	resp.Spec = &tmpl.Spec
-
-	// Count referencing agents
-	var agentList kubeadpv1alpha1.AgentList
-	if err := k8sClient.List(ctx, &agentList,
-		client.InNamespace(namespace),
-		client.MatchingLabels{controller.LabelAgentTemplate: name},
-	); err == nil {
-		resp.AgentCount = len(agentList.Items)
-	}
-
-	writeResourceOutput(w, r, http.StatusOK, &tmpl, resp)
+	getK8sObject(w, r, h.defaultClient, "AgentTemplate", &tmpl, func(ctx context.Context, k8s client.Client) any {
+		resp := templateToResponse(&tmpl)
+		resp.Spec = &tmpl.Spec
+		var agentList kubeadpv1alpha1.AgentList
+		if err := k8s.List(ctx, &agentList,
+			client.InNamespace(tmpl.Namespace),
+			client.MatchingLabels{controller.LabelAgentTemplate: tmpl.Name},
+		); err == nil {
+			resp.AgentCount = len(agentList.Items)
+		}
+		return resp
+	})
 }
 
 // Create creates a new agent template
 func (h *AgentTemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
 	tmpl := &kubeadpv1alpha1.AgentTemplate{}
-	if !decodeManifest(w, r, tmpl) {
-		return
-	}
-	if tmpl.Name == "" {
-		writeError(w, http.StatusBadRequest, "metadata.name is required", "")
-		return
-	}
-	tmpl.Namespace = namespace
-
-	if err := k8sClient.Create(ctx, tmpl); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			writeError(w, http.StatusConflict, "AgentTemplate already exists", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to create agent template", err)
-		return
-	}
-
-	writeJSON(w, http.StatusCreated, templateToResponse(tmpl))
+	createManifestObject(w, r, h.defaultClient, "AgentTemplate", "agent template", tmpl, func() any {
+		return templateToResponse(tmpl)
+	})
 }
 
 // Delete deletes an agent template
 func (h *AgentTemplateHandler) Delete(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
 	var tmpl kubeadpv1alpha1.AgentTemplate
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &tmpl); err != nil {
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "AgentTemplate not found", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to get agent template", err)
-		return
-	}
-
-	if err := k8sClient.Delete(ctx, &tmpl); err != nil {
-		writeK8sError(w, "Failed to delete agent template", err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
+	deleteK8sObject(w, r, h.defaultClient, "agent template", &tmpl, nil)
 }
 
 // Patch changes the fields of the Agent Template spec that the request names.
@@ -259,32 +117,12 @@ func (h *AgentTemplateHandler) Patch(w http.ResponseWriter, r *http.Request) {
 
 // Update replaces the Agent Template spec from a manifest.
 func (h *AgentTemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	var submitted kubeadpv1alpha1.AgentTemplate
-	if !decodeManifest(w, r, &submitted) {
-		return
-	}
-
-	var existing kubeadpv1alpha1.AgentTemplate
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "AgentTemplate not found", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to get agent template", err)
-		return
-	}
-
-	if err := updateSpec(ctx, k8sClient, &existing, func() { existing.Spec = submitted.Spec }); err != nil {
-		writeK8sError(w, "Failed to update agent template", err)
-		return
-	}
-
-	writeResourceOutput(w, r, http.StatusOK, &existing, templateToResponse(&existing))
+	var submitted, existing kubeadpv1alpha1.AgentTemplate
+	key := client.ObjectKey{Namespace: chi.URLParam(r, "namespace"), Name: chi.URLParam(r, "name")}
+	updateManifestObject(w, r, h.defaultClient, "AgentTemplate", "agent template", key, "", &submitted, &existing,
+		func() { existing.Spec = submitted.Spec },
+		func() any { return templateToResponse(&existing) },
+	)
 }
 
 // templateToResponse converts an AgentTemplate CRD to an API response

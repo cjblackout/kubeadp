@@ -337,53 +337,17 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 // UpdateAccess updates a Job's access configuration with optimistic concurrency control.
 // Finished jobs (Completed or Failed) are read-only and return 409 Conflict.
 func (h *JobHandler) UpdateAccess(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	var req types.UpdateAccessRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
-		return
-	}
-	if req.Generation == nil {
-		writeError(w, http.StatusBadRequest, "Missing generation", "The current generation is required to update access.")
-		return
-	}
-
 	var existing kubeadpv1alpha1.Job
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
-			return err
-		}
-		if existing.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || existing.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
-			return errJobFinished
-		}
-		if existing.Generation != *req.Generation {
-			return errGenerationConflict
-		}
-		existing.Spec.Access = normalizeAccessSpec(req.Access)
-		return k8sClient.Update(ctx, &existing)
-	})
-	if err != nil {
-		if errors.Is(err, errJobFinished) {
-			writeError(w, http.StatusConflict, "Job is finished", "Access cannot be changed on a finished job.")
-			return
-		}
-		if errors.Is(err, errGenerationConflict) {
-			writeError(w, http.StatusConflict, "Conflict", "This job was modified by another user. Reload the page and repeat the change.")
-			return
-		}
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "Job not found", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to update job access", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, jobToResponse(&existing))
+	updateRunAccess(w, r, h.defaultClient, "Job", "job", &existing,
+		func() error {
+			if existing.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || existing.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
+				return errJobFinished
+			}
+			return nil
+		},
+		func(a *kubeadpv1alpha1.AccessSpec) { existing.Spec.Access = a },
+		func() any { return jobToResponse(&existing) },
+	)
 }
 
 // PatchDisplayName changes the display name of a Job. The display name is the

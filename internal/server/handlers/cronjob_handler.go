@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -60,66 +61,32 @@ func (h *CronJobHandler) listCronJobs(w http.ResponseWriter, r *http.Request, na
 	}
 
 	var cronJobList kubeadpv1alpha1.CronJobList
-	listOpts := BuildListOptions(namespace, filterOpts)
-
-	if err := k8sClient.List(ctx, &cronJobList, listOpts...); err != nil {
+	if err := k8sClient.List(ctx, &cronJobList, BuildListOptions(namespace, filterOpts)...); err != nil {
 		writeK8sError(w, "Failed to list CronJobs", err)
 		return
 	}
 
-	// Filter by name
-	var filteredItems []kubeadpv1alpha1.CronJob
-	for _, ct := range cronJobList.Items {
-		if !MatchesNameFilter(ct.Name, filterOpts.Name) {
-			continue
-		}
-		filteredItems = append(filteredItems, ct)
-	}
-
-	// Sort by CreationTimestamp
-	sort.Slice(filteredItems, func(i, j int) bool {
-		if filterOpts.SortOrder == "asc" {
-			return filteredItems[i].CreationTimestamp.Before(&filteredItems[j].CreationTimestamp)
-		}
-		return filteredItems[j].CreationTimestamp.Before(&filteredItems[i].CreationTimestamp)
-	})
-
-	totalCount := len(filteredItems)
-	start := min(filterOpts.Offset, totalCount)
-	end := min(start+filterOpts.Limit, totalCount)
-	paginatedItems := filteredItems[start:end]
+	page := filterSortPaginate(cronJobList.Items, filterOpts, func(ct *kubeadpv1alpha1.CronJob) (string, metav1.Time) {
+		return ct.Name, ct.CreationTimestamp
+	}, nil)
 
 	response := types.CronJobListResponse{
-		CronJobs: make([]types.CronJobResponse, 0, len(paginatedItems)),
-		Total:    totalCount,
-		Pagination: &types.Pagination{
-			Limit:      filterOpts.Limit,
-			Offset:     filterOpts.Offset,
-			TotalCount: totalCount,
-			HasMore:    end < totalCount,
-		},
+		CronJobs:   make([]types.CronJobResponse, 0, len(page.Items)),
+		Total:      page.Total,
+		Pagination: page.Pagination,
 	}
-
-	for _, ct := range paginatedItems {
+	for _, ct := range page.Items {
 		response.CronJobs = append(response.CronJobs, cronJobToResponse(&ct))
 	}
-
 	writeJSON(w, http.StatusOK, response)
 }
 
 // Get returns a specific CronJob
 func (h *CronJobHandler) Get(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	k8sClient := h.getClient(r)
-
 	var cronJob kubeadpv1alpha1.CronJob
-	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
-		writeK8sError(w, "Failed to get CronJob", err)
-		return
-	}
-
-	writeResourceOutput(w, r, http.StatusOK, &cronJob, cronJobToResponse(&cronJob))
+	getK8sObject(w, r, h.defaultClient, "CronJob", &cronJob, func(_ context.Context, _ client.Client) any {
+		return cronJobToResponse(&cronJob)
+	})
 }
 
 // Create creates a new CronJob
@@ -389,22 +356,8 @@ func validateCronJobProject(w http.ResponseWriter, r *http.Request, c client.Cli
 
 // Delete deletes a CronJob
 func (h *CronJobHandler) Delete(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	k8sClient := h.getClient(r)
-
 	var cronJob kubeadpv1alpha1.CronJob
-	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &cronJob); err != nil {
-		writeK8sError(w, "Failed to get CronJob", err)
-		return
-	}
-
-	if err := k8sClient.Delete(r.Context(), &cronJob); err != nil {
-		writeK8sError(w, "Failed to delete CronJob", err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
+	deleteK8sObject(w, r, h.defaultClient, "CronJob", &cronJob, nil)
 }
 
 // Suspend pauses the CronJob scheduling

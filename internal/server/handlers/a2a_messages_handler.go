@@ -357,23 +357,7 @@ func runKey(p a2a.Principal) string {
 
 // recordAudit writes one metadata-only audit row per message, never the text.
 func (h *A2AMessagesHandler) recordAudit(ctx context.Context, from, to a2a.Principal, req *types.A2APostMessageRequest, outcome, reason, rule string) {
-	ref := func(p a2a.Principal) types.A2ARunRef {
-		return types.A2ARunRef{Kind: string(p.Kind), Name: p.Name, Agent: p.Agent, Namespace: p.Namespace}
-	}
-	h.audit.appendAudit(ctx, types.A2AAuditEntry{
-		Timestamp:   h.now().Unix(),
-		FromAgentID: from.Agent,
-		ToAgentID:   to.Agent,
-		FromRun:     ref(from),
-		ToRun:       ref(to),
-		MessageID:   req.MessageID,
-		MessageSize: int64(len(req.Text)),
-		Channel:     "server",
-		Outcome:     outcome,
-		Reason:      reason,
-		Rule:        rule,
-		Namespace:   from.Namespace,
-	}, from.Team, to.Team)
+	recordA2AAudit(ctx, h.audit, h.now().Unix(), from, to, req.MessageID, int64(len(req.Text)), outcome, reason, rule)
 }
 
 // errDeliveryUnsupported means the receiving Agent cannot take messages.

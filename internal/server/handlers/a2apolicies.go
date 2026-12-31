@@ -3,7 +3,6 @@
 package handlers
 
 import (
-	"encoding/json"
 	"net/http"
 	"sort"
 	"time"
@@ -179,9 +178,7 @@ func (h *A2APoliciesHandler) Create(w http.ResponseWriter, r *http.Request) {
 	k8sClient := h.getClient(r)
 
 	var req A2APolicyCreateRequest
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+	if !decodeJSON(w, r, &req, "Invalid request body") {
 		return
 	}
 	if req.Name == "" {
@@ -215,9 +212,7 @@ func (h *A2APoliciesHandler) Update(w http.ResponseWriter, r *http.Request) {
 	k8sClient := h.getClient(r)
 
 	var req A2APolicyUpdateRequest
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+	if !decodeJSON(w, r, &req, "Invalid request body") {
 		return
 	}
 
@@ -250,20 +245,6 @@ func (h *A2APoliciesHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	if h.refuseEdit(w) {
 		return
 	}
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	k8sClient := h.getClient(r)
-
 	var policy kubeadpv1alpha1.A2APolicy
-	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &policy); err != nil {
-		writeK8sError(w, "Failed to get A2APolicy", err)
-		return
-	}
-
-	if err := k8sClient.Delete(r.Context(), &policy); err != nil {
-		writeK8sError(w, "Failed to delete A2APolicy", err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
+	deleteK8sObject(w, r, h.defaultClient, "A2APolicy", &policy, nil)
 }

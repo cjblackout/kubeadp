@@ -8,12 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -312,119 +309,26 @@ func (h *ShareHandler) ServeShareTerminal(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	wsURL := strings.TrimRight(strings.Replace(sc.agent.Status.URL, "http://", "ws://", 1), "/") +
-		"/api/v1/sessions/" + url.PathEscape(sc.session.Name) + "/attach?mode=" + mode
-	hdr := http.Header{}
-	hdr.Set("Authorization", "Bearer "+agentToken)
-	hdr.Set("X-Kubeadp-Caller", "share:"+sc.session.Name)
-
-	daemonConn, resp, err := websocket.DefaultDialer.DialContext(r.Context(), wsURL, hdr)
-	if err != nil {
-		if resp != nil {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-			_ = resp.Body.Close()
-			daemonErrorPassthrough(w, resp.StatusCode, body)
-			return
-		}
-		http.Error(w, "Failed to connect to orchestrator", http.StatusBadGateway)
-		return
-	}
-	if resp != nil && resp.Body != nil {
-		_ = resp.Body.Close()
-	}
-	defer func() { _ = daemonConn.Close() }()
-
-	ws, err := shareUpgrader.Upgrade(w, r, nil)
-	if err != nil {
-		logging.RequestFail(r, logging.LevelError, "upgrade the shared terminal to a websocket:"+sc.session.Namespace+"/"+sc.session.Name,
-			"upgrade the shared terminal to a websocket", err, logging.Object("AgentSession", sc.session.Namespace, sc.session.Name), logging.Action("gave-up"))
-		return
-	}
-	defer func() { _ = ws.Close() }()
-
-	ws.SetReadLimit(sessionTerminalFrameLimit)
-	daemonConn.SetReadLimit(sessionTerminalFrameLimit)
-
-	shareLog.Info("share terminal session starting",
-		"session", sc.session.Name, "agent", sc.agent.Name, "namespace", sc.session.Namespace,
-		"mode", mode, "clientIP", getClientIP(r))
-
-	sessionCtx, sessionCancel := context.WithCancel(context.WithoutCancel(r.Context()))
-	defer sessionCancel()
-
-	var (
-		wsMu      sync.Mutex
-		daemonMu  sync.Mutex
-		closeOnce sync.Once
-		done      = make(chan struct{})
-	)
-	shutdown := func() {
-		closeOnce.Do(func() {
-			sessionCancel()
-			close(done)
-			_ = ws.Close()
-			_ = daemonConn.Close()
-		})
-	}
-
-	// Re-validate share status periodically so revoking, pausing, expiring, or
-	// deleting the session disconnects active share viewers promptly.
-	go func() {
-		ticker := time.NewTicker(shareValidationInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-sessionCtx.Done():
-				return
-			case <-ticker.C:
-				if ok, msg := h.shareRevalidate(sessionCtx, r, token, sc.readOnly); !ok {
-					wsMu.Lock()
-					_ = ws.WriteMessage(websocket.CloseMessage,
-						websocket.FormatCloseMessage(websocket.ClosePolicyViolation, msg))
-					wsMu.Unlock()
-					shutdown()
-					return
-				}
-			}
-		}
-	}()
-
-	// daemon -> client
-	go func() {
-		defer shutdown()
-		for {
-			msgType, data, err := daemonConn.ReadMessage()
-			if err != nil {
-				return
-			}
-			wsMu.Lock()
-			err = ws.WriteMessage(msgType, data)
-			wsMu.Unlock()
-			if err != nil {
-				return
-			}
-		}
-	}()
-
-	// client -> daemon (enforce read-only in the bridge itself)
-	go func() {
-		defer shutdown()
-		for {
-			msgType, data, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			if sc.readOnly && !isAllowedReadOnlyControlFrame(msgType, data) {
-				continue
-			}
-			daemonMu.Lock()
-			err = daemonConn.WriteMessage(msgType, data)
-			daemonMu.Unlock()
-			if err != nil {
-				return
-			}
-		}
-	}()
-
-	<-done
+	dialAndBridgeSessionTerminal(w, r, sessionBridgeOptions{
+		AgentURL:        sc.agent.Status.URL,
+		SessionName:     sc.session.Name,
+		Mode:            mode,
+		Token:           agentToken,
+		Caller:          "share:" + sc.session.Name,
+		Upgrader:        &shareUpgrader,
+		ReadOnlyFilter:  sc.readOnly,
+		RevalidateEvery: shareValidationInterval,
+		Revalidate: func(ctx context.Context) (bool, string) {
+			return h.shareRevalidate(ctx, r, token, sc.readOnly)
+		},
+		OnUpgradeError: func(err error) {
+			logging.RequestFail(r, logging.LevelError, "upgrade the shared terminal to a websocket:"+sc.session.Namespace+"/"+sc.session.Name,
+				"upgrade the shared terminal to a websocket", err, logging.Object("AgentSession", sc.session.Namespace, sc.session.Name), logging.Action("gave-up"))
+		},
+		OnConnected: func() {
+			shareLog.Info("share terminal session starting",
+				"session", sc.session.Name, "agent", sc.agent.Name, "namespace", sc.session.Namespace,
+				"mode", mode, "clientIP", getClientIP(r))
+		},
+	})
 }
