@@ -1013,6 +1013,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
 
         forked_from: None,
         continuation_count: 0,
+        reason: None,
     };
 
     // 9a. Claim the `max_parallel` slot and write the `Running` row atomically
@@ -1311,6 +1312,7 @@ mod tests {
 
                 forked_from: None,
                 continuation_count: 0,
+                reason: None,
             };
             meta.save(&state_dir).unwrap();
         }
@@ -1394,6 +1396,7 @@ mod tests {
 
                         forked_from: None,
                         continuation_count: 0,
+                        reason: None,
                     };
                     meta.insert_new(&cfg.state_root, None)?;
                     Ok::<(), anyhow::Error>(())
@@ -1915,6 +1918,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
 
         // The claim INSERT must fail with an id-collision error rather than
@@ -2663,6 +2667,7 @@ mod tests {
             finished_at: Some(Utc::now()),
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         src_meta.insert_new(&state_root, None).unwrap();
         // The fork read path refuses when the source job's sandbox policy
@@ -2768,6 +2773,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         if let Some(key) = key {
             meta.insert_new(state_root, Some(key)).unwrap();
@@ -3265,6 +3271,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         seeded.insert_new(&state_root, Some("key-cap")).unwrap();
 

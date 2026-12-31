@@ -372,6 +372,16 @@ pub struct JobMetadata {
     /// continued again.
     #[serde(default)]
     pub continuation_count: u32,
+    /// The recorded cause of this job's non-done terminal outcome, one line,
+    /// redacted, at most 500 characters: the engine's error text (opencode
+    /// `type:"error"` event, claude error `result`, antigravity failing
+    /// result), `exit code N: last line` for plain process failures, or the
+    /// kill reason for stopped/timed-out jobs (`stopped by user`, `timed out
+    /// (max runtime reached)`). `None` for running/done jobs and rows written
+    /// before the column existed. Carried in the worker job JSON as `reason`
+    /// and surfaced in the Job CR's terminal condition message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Serde hook for [`JobMetadata::proxy`]: every JSON rendering carries the
@@ -506,6 +516,7 @@ pub(crate) fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobMetadata> {
         forked_from: row.get(34)?,
         continuation_count: row.get::<_, u32>(35)?,
         compact_before_retry: row.get::<_, Option<i64>>(36)?.map(|b| b != 0),
+        reason: row.get(37)?,
     })
 }
 
@@ -697,10 +708,19 @@ pub fn save_final_status_unless_killed(
 ///
 /// Returns `true` if the row was marked killed, `false` if it belongs to a
 /// different retry attempt, is gone, or finished successfully on its own
-/// (status `done`/`killed` or a recorded exit code of 0).
-pub fn mark_job_killed(state_root: &Path, job_id: &str, expected_retry_count: u32) -> Result<bool> {
+/// (status `done`/`killed` or a recorded exit code of 0). The `reason` is the
+/// cause of the kill (`stopped by user`, `timed out (max runtime reached)`),
+/// persisted on the row so the job's terminal state says why it ended.
+pub fn mark_job_killed(
+    state_root: &Path,
+    job_id: &str,
+    expected_retry_count: u32,
+    reason: Option<&str>,
+) -> Result<bool> {
     let db = crate::state::StateDb::open(state_root)?;
-    let marked = db.jobs().mark_job_killed(job_id, expected_retry_count)?;
+    let marked = db
+        .jobs()
+        .mark_job_killed(job_id, expected_retry_count, reason)?;
     if marked {
         let _ = db
             .runs_meta()
@@ -3472,6 +3492,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
 
         meta.save(temp_dir.path()).unwrap();
@@ -3493,6 +3514,103 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         assert_eq!(reloaded.job_id, "roundtrip");
         // Still exactly one row.
         assert_eq!(list_jobs(temp_dir.path(), None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_job_reason_round_trips() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let mut meta = make_test_metadata("reason1", "p", 0);
+        meta.status = Some(JobStatus::Failed);
+        meta.exit_code = Some(1);
+        meta.reason = Some("exit code 1: Model unavailable".to_string());
+        meta.save(temp_dir.path()).unwrap();
+
+        let loaded = JobMetadata::load(temp_dir.path(), "reason1").unwrap();
+        assert_eq!(
+            loaded.reason.as_deref(),
+            Some("exit code 1: Model unavailable"),
+            "the recorded cause must round-trip through the state db"
+        );
+
+        // list() carries it too (the worker job list JSON serializes it).
+        let all = list_jobs(temp_dir.path(), None).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            all[0].reason.as_deref(),
+            Some("exit code 1: Model unavailable")
+        );
+
+        // Re-saving without a reason must NOT clobber the recorded cause
+        // (save upserts the whole row; the in-memory meta carries the value).
+        let mut updated = loaded.clone();
+        updated.exit_code = Some(1);
+        updated.save(temp_dir.path()).unwrap();
+        assert_eq!(
+            JobMetadata::load(temp_dir.path(), "reason1")
+                .unwrap()
+                .reason
+                .as_deref(),
+            Some("exit code 1: Model unavailable")
+        );
+
+        // A job with no recorded cause stays None.
+        let bare = make_test_metadata("reason2", "p", 0);
+        bare.save(temp_dir.path()).unwrap();
+        assert_eq!(
+            JobMetadata::load(temp_dir.path(), "reason2")
+                .unwrap()
+                .reason,
+            None
+        );
+    }
+
+    #[test]
+    fn test_mark_job_killed_records_the_kill_reason() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let mut meta = make_test_metadata("kmkreason", "p", 0);
+        meta.status = Some(JobStatus::Running);
+        meta.pid = Some(999);
+        meta.save(temp_dir.path()).unwrap();
+
+        assert!(mark_job_killed(temp_dir.path(), "kmkreason", 0, Some("stopped by user")).unwrap());
+        let reloaded = JobMetadata::load(temp_dir.path(), "kmkreason").unwrap();
+        assert_eq!(reloaded.status, Some(JobStatus::Killed));
+        assert_eq!(reloaded.exit_code, Some(137));
+        assert_eq!(
+            reloaded.reason.as_deref(),
+            Some("stopped by user"),
+            "the kill reason must be persisted on the killed row"
+        );
+
+        // A kill without a reason leaves no cause behind.
+        let mut other = make_test_metadata("kmknoreason", "p", 0);
+        other.status = Some(JobStatus::Running);
+        other.pid = Some(998);
+        other.save(temp_dir.path()).unwrap();
+        assert!(mark_job_killed(temp_dir.path(), "kmknoreason", 0, None).unwrap());
+        let reloaded = JobMetadata::load(temp_dir.path(), "kmknoreason").unwrap();
+        assert_eq!(reloaded.status, Some(JobStatus::Killed));
+        assert_eq!(reloaded.reason, None);
+    }
+
+    #[test]
+    fn test_claim_retry_attempt_clears_the_recorded_reason() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let mut meta = make_test_metadata("retryreason", "p", 0);
+        meta.status = Some(JobStatus::Failed);
+        meta.exit_code = Some(1);
+        meta.reason = Some("exit code 1: old attempt's error".to_string());
+        meta.save(temp_dir.path()).unwrap();
+
+        let db = crate::state::StateDb::open(temp_dir.path()).unwrap();
+        db.jobs().claim_retry_attempt("retryreason", 0).unwrap();
+
+        let reloaded = JobMetadata::load(temp_dir.path(), "retryreason").unwrap();
+        assert_eq!(reloaded.retry_count, 1);
+        assert_eq!(
+            reloaded.reason, None,
+            "a retry starts a fresh attempt: the previous attempt's cause must not leak into it"
+        );
     }
 
     #[test]
@@ -3822,6 +3940,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         }
     }
 
@@ -4197,6 +4316,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
 
         let status = compute_status(&meta, temp_dir.path());
@@ -4277,7 +4397,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         meta.retry_prompt = Some("do it again".to_string());
         meta.save(temp_dir.path()).unwrap();
 
-        let applied = mark_job_killed(temp_dir.path(), "kmk01", 1).unwrap();
+        let applied = mark_job_killed(temp_dir.path(), "kmk01", 1, None).unwrap();
         assert!(applied, "helper must apply for the expected retry_count");
         let reloaded = JobMetadata::load(temp_dir.path(), "kmk01").unwrap();
         assert_eq!(reloaded.status, Some(JobStatus::Killed));
@@ -4297,7 +4417,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         other.retry_count = 5;
         other.conversation_id = Some("conv-7".to_string());
         other.save(temp_dir.path()).unwrap();
-        let applied = mark_job_killed(temp_dir.path(), "kmk02", 6).unwrap();
+        let applied = mark_job_killed(temp_dir.path(), "kmk02", 6, None).unwrap();
         assert!(!applied, "a newer retry_count must skip the kill update");
         let reloaded = JobMetadata::load(temp_dir.path(), "kmk02").unwrap();
         assert_eq!(reloaded.status, None);
@@ -4318,7 +4438,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         done.exit_code = Some(0);
         done.save(temp_dir.path()).unwrap();
 
-        let applied = mark_job_killed(temp_dir.path(), "kmkdone", 0).unwrap();
+        let applied = mark_job_killed(temp_dir.path(), "kmkdone", 0, None).unwrap();
         assert!(
             !applied,
             "mark_job_killed must refuse a row that is already done"
@@ -4342,7 +4462,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         signalled.exit_code = Some(143);
         signalled.save(temp_dir.path()).unwrap();
         assert!(
-            mark_job_killed(temp_dir.path(), "kmksig", 0).unwrap(),
+            mark_job_killed(temp_dir.path(), "kmksig", 0, None).unwrap(),
             "a row carrying our signal's exit 143 must become killed"
         );
         let reloaded = JobMetadata::load(temp_dir.path(), "kmksig").unwrap();
@@ -4353,7 +4473,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         bare.exit_code = Some(143);
         bare.save(temp_dir.path()).unwrap();
         assert!(
-            mark_job_killed(temp_dir.path(), "kmkbare", 0).unwrap(),
+            mark_job_killed(temp_dir.path(), "kmkbare", 0, None).unwrap(),
             "an exit-143 row with no status stamped must become killed"
         );
         let reloaded = JobMetadata::load(temp_dir.path(), "kmkbare").unwrap();
@@ -4365,7 +4485,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         killed.status = Some(JobStatus::Killed);
         killed.exit_code = Some(137);
         killed.save(temp_dir.path()).unwrap();
-        assert!(!mark_job_killed(temp_dir.path(), "kmkdone2", 0).unwrap());
+        assert!(!mark_job_killed(temp_dir.path(), "kmkdone2", 0, None).unwrap());
         let reloaded = JobMetadata::load(temp_dir.path(), "kmkdone2").unwrap();
         assert_eq!(reloaded.status, Some(JobStatus::Killed));
         assert_eq!(reloaded.exit_code, Some(137));
@@ -4376,7 +4496,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         running.status = Some(JobStatus::Running);
         running.pid = Some(999);
         running.save(temp_dir.path()).unwrap();
-        assert!(mark_job_killed(temp_dir.path(), "kmkrund", 0).unwrap());
+        assert!(mark_job_killed(temp_dir.path(), "kmkrund", 0, None).unwrap());
         let reloaded = JobMetadata::load(temp_dir.path(), "kmkrund").unwrap();
         assert_eq!(reloaded.status, Some(JobStatus::Killed));
         assert_eq!(reloaded.exit_code, Some(137));
@@ -4389,7 +4509,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         stale.status = Some(JobStatus::Running);
         stale.save(temp_dir.path()).unwrap();
         assert!(
-            !mark_job_killed(temp_dir.path(), "kmkstale", 2).unwrap(),
+            !mark_job_killed(temp_dir.path(), "kmkstale", 2, None).unwrap(),
             "a stale retry_count must skip the kill update"
         );
         let reloaded = JobMetadata::load(temp_dir.path(), "kmkstale").unwrap();
@@ -5897,6 +6017,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         dead_meta.save(state_root).unwrap();
 
@@ -5996,6 +6117,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(state_root).unwrap();
 

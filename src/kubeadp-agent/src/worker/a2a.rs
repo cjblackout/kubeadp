@@ -1173,6 +1173,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&config.state_root).unwrap();
 
@@ -1382,6 +1383,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         done.save(&config.state_root).unwrap();
 
@@ -1829,6 +1831,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_root).unwrap();
         let log_path = JobMetadata::log_path(&state_root, job_id);
@@ -1907,6 +1910,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_root).unwrap();
 
@@ -1978,6 +1982,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_root).unwrap();
 
@@ -2583,6 +2588,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&config.state_root).unwrap();
         let log_path = JobMetadata::log_path(&config.state_root, job_id);

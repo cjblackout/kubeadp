@@ -2237,6 +2237,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         }
     }
 

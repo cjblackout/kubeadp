@@ -3824,6 +3824,7 @@ exit 0
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         }
     }
 
@@ -4776,6 +4777,7 @@ exit 0
             forked_from: None,
             continuation_count: 0,
             compact_before_retry: None,
+            reason: None,
         }
     }
 

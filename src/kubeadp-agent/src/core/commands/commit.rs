@@ -282,6 +282,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -402,6 +403,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(state_dir).unwrap();
         meta.job_id

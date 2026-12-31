@@ -401,6 +401,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_dir).unwrap();
         // The run's sandbox policy file must exist for the sandboxed

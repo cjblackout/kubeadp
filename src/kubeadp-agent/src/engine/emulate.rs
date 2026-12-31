@@ -717,6 +717,7 @@ impl EmulatingEngine {
                     finished_at: Some(chrono::Utc::now()),
                     forked_from: Some(from.id.to_string()),
                     continuation_count: 0,
+                    reason: None,
                 };
                 if let Err(e) = fork.insert_new(state_root, None) {
                     tracing::error!(
@@ -1832,6 +1833,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         source.insert_new(&state_root, None).unwrap();
         // The fork reads the source's uncommitted state in the source's
@@ -2226,6 +2228,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         source.insert_new(&state_root, None).unwrap();
         // The fork must pass the source's policy-gone check to reach the
@@ -2366,6 +2369,7 @@ mod tests {
             finished_at: Some(chrono::Utc::now()),
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         job.insert_new(&state_root, None).unwrap();
 
@@ -2476,6 +2480,7 @@ mod tests {
                 finished_at: None,
                 forked_from: None,
                 continuation_count: 0,
+                reason: None,
             };
             job.insert_new(&state_root, None).unwrap();
 
@@ -2667,6 +2672,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         job.insert_new(&state_root, None).unwrap();
         crate::core::job::set_job_paused(&state_root, "kill-paused-job", true).unwrap();

@@ -208,6 +208,7 @@ pub fn run_with_idempotency(
 
         forked_from: None,
         continuation_count: 0,
+        reason: None,
     };
 
     // Enforce the same max-parallel limit `start` applies before
@@ -322,6 +323,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.insert_new(&dir, Some("job-uid-42")).unwrap();
 

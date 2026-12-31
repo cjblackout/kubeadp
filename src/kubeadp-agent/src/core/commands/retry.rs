@@ -1231,6 +1231,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(state_root).unwrap();
     }
@@ -1285,6 +1286,7 @@ mod tests {
             finished_at: None,
             forked_from: Some(source_id.to_string()),
             continuation_count: 0,
+            reason: None,
         };
         meta.save(state_root).unwrap();
     }

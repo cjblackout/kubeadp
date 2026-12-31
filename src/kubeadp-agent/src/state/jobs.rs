@@ -33,8 +33,8 @@ impl JobStore {
                 auto_recall, auto_retain, retry_prompt, read_only, external_worktree,
                 pid_start_time, hindsight_bank, proxy, max_runtime, started_at,
                 hindsight_query, sandbox_info, engine, forked_from, continuation_count,
-                compact_before_retry
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)
+                compact_before_retry, reason
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)
             ON CONFLICT(job_id) DO UPDATE SET
                 project = excluded.project,
                 prompt = excluded.prompt,
@@ -70,7 +70,8 @@ impl JobStore {
                 engine = excluded.engine,
                 forked_from = excluded.forked_from,
                 continuation_count = excluded.continuation_count,
-                compact_before_retry = excluded.compact_before_retry",
+                compact_before_retry = excluded.compact_before_retry,
+                reason = excluded.reason",
             params![
                 job.job_id,
                 job.project,
@@ -110,6 +111,7 @@ impl JobStore {
                 job.forked_from,
                 job.continuation_count,
                 job.compact_before_retry.map(|b| b as i64),
+                job.reason.clone(),
             ],
         )
         .with_context(|| {
@@ -142,8 +144,8 @@ impl JobStore {
                 auto_recall, auto_retain, retry_prompt, read_only, external_worktree,
                 pid_start_time, hindsight_bank, proxy, max_runtime, started_at,
                 hindsight_query, sandbox_info, engine, forked_from, idempotency_key,
-                continuation_count, compact_before_retry
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)",
+                continuation_count, compact_before_retry, reason
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)",
             params![
                 job.job_id,
                 job.project,
@@ -184,6 +186,7 @@ impl JobStore {
                 idempotency_key,
                 job.continuation_count,
                 job.compact_before_retry.map(|b| b as i64),
+                job.reason.clone(),
             ],
         )
         .map_err(|e| {
@@ -226,7 +229,7 @@ impl JobStore {
         let conn = self.db.connection()?;
         let state_root = self.db.state_root();
         let mut stmt = conn
-              .prepare("SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from, continuation_count, compact_before_retry FROM jobs WHERE job_id = ?1")
+              .prepare("SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from, continuation_count, compact_before_retry, reason FROM jobs WHERE job_id = ?1")
             .with_context(|| format!("Failed to read job metadata for '{}' from {}", job_id, StateDb::db_path(state_root).display()))?;
         let mut rows = stmt
             .query_map(params![job_id], row_to_job)
@@ -351,7 +354,7 @@ impl JobStore {
         let state_root = self.db.state_root();
         let mut stmt = conn
             .prepare(
-                "SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from, continuation_count, compact_before_retry \
+                "SELECT job_id, project, prompt, resolved_prompt, model, effort, sandbox, mode, add_dirs, print_timeout, created_at, worktree_path, branch, base_ref, conversation_id, retry_count, pid, exit_code, status, hindsight, auto_recall, auto_retain, retry_prompt, read_only, external_worktree, pid_start_time, hindsight_bank, proxy, max_runtime, started_at, hindsight_query, sandbox_info, engine, finished_at, forked_from, continuation_count, compact_before_retry, reason \
                   FROM jobs WHERE ?1 IS NULL OR project = ?1 ORDER BY created_at DESC, job_id DESC",
             )
             .with_context(|| format!("Failed to prepare job list query in {}", StateDb::db_path(state_root).display()))?;
@@ -482,19 +485,24 @@ impl JobStore {
         Ok(updated > 0)
     }
 
-    /// Marks a job killed.
-    pub fn mark_job_killed(&self, job_id: &str, expected_retry_count: u32) -> Result<bool> {
+    /// Marks a job killed, recording why (user stop, max runtime reached).
+    pub fn mark_job_killed(
+        &self,
+        job_id: &str,
+        expected_retry_count: u32,
+        reason: Option<&str>,
+    ) -> Result<bool> {
         let conn = self.db.connection()?;
         let state_root = self.db.state_root();
         let finished_nanos = chrono::Utc::now().timestamp_nanos_opt();
         let updated = conn
             .execute(
-                "UPDATE jobs SET status = 'killed', exit_code = 137, \
+                "UPDATE jobs SET status = 'killed', exit_code = 137, reason = ?4, \
                   finished_at = COALESCE(finished_at, ?3) \
                   WHERE job_id = ?1 AND retry_count = ?2 \
                   AND (status IS NULL OR status NOT IN ('done', 'killed')) \
                   AND (exit_code IS NULL OR exit_code != 0)",
-                params![job_id, expected_retry_count, finished_nanos],
+                params![job_id, expected_retry_count, finished_nanos, reason],
             )
             .with_context(|| {
                 format!(
@@ -556,7 +564,7 @@ impl JobStore {
         let state_root = self.db.state_root();
         let updated = conn
             .execute(
-                "UPDATE jobs SET retry_count = retry_count + 1, status = ?2, finished_at = NULL \
+                "UPDATE jobs SET retry_count = retry_count + 1, status = ?2, finished_at = NULL, reason = NULL \
                   WHERE job_id = ?1 AND retry_count = ?3",
                 params![
                     job_id,
