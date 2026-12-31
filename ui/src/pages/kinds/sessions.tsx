@@ -22,8 +22,8 @@ export const sessionsKind: ResourceKindSpec<AgentSession> = {
     poll: () => 5000,
     search: (s) => [s.name, s.displayName ?? ''],
     filters: [
-      { param: 'state', label: 'State', value: (s) => s.phase || 'Pending', options: (rows) => rows.map((s) => s.phase || 'Pending') },
-      { param: 'agent', label: 'Agent', value: (s) => s.agentName, options: (rows) => rows.map((s) => s.agentName) },
+      { param: 'state', label: 'State', value: (s) => s.phase || 'Pending', options: (rows: AgentSession[]) => rows.map((s) => s.phase || 'Pending') },
+      { param: 'agent', label: 'Agent', value: (s) => s.agentName, options: (rows: AgentSession[]) => rows.map((s) => s.agentName) },
     ],
   },
   columns: (_rows, isAllNamespaces) => [

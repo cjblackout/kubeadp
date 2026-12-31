@@ -91,7 +91,7 @@ export function useKindList<T>(
             limit: pageSize, offset: (page - 1) * pageSize, sortBy: source.sortKeys[sort.key],
             sortOrder: sort.order, name: filters.name || undefined, labelSelector, state: stateValue,
           })
-        : Promise.resolve({ items: [] as T[] }),
+        : Promise.resolve<{ items: T[]; pagination?: { totalCount: number; hasMore: boolean } }>({ items: [] }),
     enabled: source.mode === 'server',
     refetchInterval: (q) => (source.mode === 'server' && source.poll ? source.poll(q.state.data?.items ?? []) : false),
   });

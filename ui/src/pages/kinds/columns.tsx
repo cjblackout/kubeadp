@@ -54,7 +54,7 @@ export const engineCol = <T,>(get: (row: T) => string | undefined, key = 'engine
   render: (r) => { const e = get(r); return e ? <EngineLabel engine={e} className="text-xs font-mono text-stone-600" /> : none; },
 });
 
-export const stateCol = <T,>(get: (row: T) => { phase: string; tone?: 'ok' | 'warn' | 'neutral' }): ResourceColumn<T> => ({
+export const stateCol = <T,>(get: (row: T) => { phase: string; tone?: 'ok' | 'warn' | 'error' | 'neutral' }): ResourceColumn<T> => ({
   key: 'state', label: 'State', mobileRole: 'state', sortValue: (r) => get(r).phase,
   render: (r) => { const s = get(r); return <StatusBadge phase={s.phase} tone={s.tone} />; },
 });
