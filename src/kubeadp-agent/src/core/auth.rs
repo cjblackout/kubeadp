@@ -1391,28 +1391,33 @@ mod tests {
             env.get("no_proxy"),
             Some(&"corp.local,localhost,127.0.0.1,0.0.0.0,.cluster.local,.svc".to_string())
         );
+        // The engines never update themselves.
+        for k in crate::sandbox::policy::NO_AUTO_UPDATE_ENV {
+            assert_eq!(env.get(k), Some(&"1".to_string()), "{k}");
+        }
         // ...and nothing else beyond the minimal set + HOME.
         let unexpected = env
             .keys()
             .filter(|k| {
-                !matches!(
-                    k.as_str(),
-                    "HTTP_PROXY"
-                        | "http_proxy"
-                        | "HTTPS_PROXY"
-                        | "https_proxy"
-                        | "NO_PROXY"
-                        | "no_proxy"
-                        | "PATH"
-                        | "TERM"
-                        | "LANG"
-                        | "HOME"
-                )
+                !crate::sandbox::policy::NO_AUTO_UPDATE_ENV.contains(&k.as_str())
+                    && !matches!(
+                        k.as_str(),
+                        "HTTP_PROXY"
+                            | "http_proxy"
+                            | "HTTPS_PROXY"
+                            | "https_proxy"
+                            | "NO_PROXY"
+                            | "no_proxy"
+                            | "PATH"
+                            | "TERM"
+                            | "LANG"
+                            | "HOME"
+                    )
             })
             .count();
         assert_eq!(
             unexpected, 0,
-            "only PATH/TERM/LANG/HOME + proxy vars: {env:?}"
+            "only PATH/TERM/LANG/HOME, update switches and proxy vars: {env:?}"
         );
         assert_eq!(env.get("HOME"), Some(&"/home/server".to_string()));
 

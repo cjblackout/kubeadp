@@ -24,9 +24,9 @@ describe('SessionsPage', () => {
   });
 
   it('shows only the engine in the Engine column', async () => {
-    const list = await api.listSessions();
+    const list = await api.listAllAgentSessions();
     const session = { ...list.sessions[0], engine: 'antigravity', spec: { ...list.sessions[0].spec!, model: 'some-model' } };
-    vi.spyOn(api, 'listSessions').mockResolvedValue({ ...list, sessions: [session] });
+    vi.spyOn(api, 'listAllAgentSessions').mockResolvedValue({ sessions: [session], total: 1 });
     renderWithProviders(<SessionsPage />, { initialEntries: ['/sessions'] });
     const table = await screen.findByRole('table', { name: 'Sessions' });
     expect(await within(table).findByText('Antigravity')).toBeInTheDocument();
