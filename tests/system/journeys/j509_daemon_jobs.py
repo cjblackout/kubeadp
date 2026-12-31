@@ -37,7 +37,7 @@ def _api(ctx, agent, ns, method, path):
     pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
     secret = ctx.env.cluster.get("Secret", "%s-kubeadp" % agent, ns)
     token = base64.b64decode(secret["data"]["api-token"]).decode()
-    url = "http://127.0.0.1:4096/api/v1/" + path.lstrip("/")
+    url = "http://127.0.0.1:8002/api/v1/" + path.lstrip("/")
     return ctx.env.cluster.exec_in_pod(
         pod, ns, ["curl", "-s", "-m", "10", "-X", method,
                   "-H", "Authorization: Bearer %s" % token, url], container)
