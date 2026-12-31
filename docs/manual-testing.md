@@ -1,0 +1,220 @@
+# Manual Testing Guide
+
+This document records manual test cases that cannot be fully covered by automated tests. They require a running Kubernetes cluster (local-dev Kind), real user connections, or external dependencies like Git repositories.
+
+Run `make local-dev-reload` to deploy the latest code before testing.
+
+---
+
+## Connection-Aware Standby
+
+These tests verify that standby auto-suspend is deferred while users have active connections.
+
+### Test 1: CLI Attach Prevents Auto-Suspend
+
+**Precondition**: Agent with `standby.idleTimeout` configured, no active Jobs.
+
+```bash
+# 1. Create Team, Project and Agent
+kubectl apply -f - <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: platform
+  namespace: default
+spec: {}
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+  namespace: default
+spec:
+  displayName: Web App
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: test-heartbeat
+  namespace: default
+spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  kubeadpImage: "ghcr.io/cjblackout/kubeadp-agent:latest"
+  workspaceDir: /workspace
+  port: 4096
+  standby:
+    idleTimeout: "3m"
+EOF
+
+# 2. Wait for Agent ready
+kubectl wait agent test-heartbeat --for=jsonpath='{.status.ready}'=true --timeout=120s
+
+# 3. Attach via CLI (keep open)
+KUBEADP_KUBECONFIG=/tmp/kind-kubeadp-kubeconfig.yaml \
+  kubeadp-cli agent attach test-heartbeat -n default
+
+# 4. In another terminal, monitor:
+watch -n10 'kubectl get agent test-heartbeat -o jsonpath="heartbeat={.metadata.annotations.kubeadp\.io/last-connection-active} suspend={.spec.suspend} idleSince={.status.idleSince}" && echo'
+```
+
+**Verify (while attached)**:
+- `heartbeat` annotation updates every ~60 seconds
+- `suspend` stays `false` even after `idleTimeout` expires
+- `idleSince` stays empty
+
+**Verify (after Ctrl+C)**:
+- Heartbeat stops updating
+- ~2 minutes later: `idleSince` is set (staleness expired, idle timer starts)
+- ~3 minutes after that: `suspend` becomes `true` (auto-suspend)
+
+### Test 2: Web Terminal Prevents Auto-Suspend
+
+**Precondition**: Same Agent as Test 1, kubeadp-server accessible.
+
+```bash
+# 1. Port-forward to server
+kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
+
+# 2. Open browser: http://localhost:2746
+#    Navigate to Agent "test-heartbeat" → Terminal tab
+```
+
+**Verify (while terminal is open)**:
+- `heartbeat` annotation updates every ~60 seconds
+- Agent is not suspended despite idle timeout
+
+**Verify (after closing terminal tab)**:
+- Heartbeat stops updating immediately
+- ~2 minutes later: `idleSince` is set
+- ~3 minutes after that: `suspend` becomes `true`
+
+### Test 3: CLI Heartbeat Warning on Missing RBAC
+
+**Precondition**: A ServiceAccount with `get` but NOT `patch` permission on Agents.
+
+```bash
+# 1. Create limited ServiceAccount
+kubectl apply -f - <<EOF
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: test-limited-user
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: test-limited-access
+  namespace: default
+rules:
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: test-limited-binding
+  namespace: default
+subjects:
+- kind: ServiceAccount
+  name: test-limited-user
+  namespace: default
+roleRef:
+  kind: Role
+  name: test-limited-access
+  apiGroup: rbac.authorization.k8s.io
+EOF
+
+# 2. Generate kubeconfig for the SA
+TOKEN=$(kubectl create token test-limited-user -n default --duration=1h)
+CLUSTER_SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+CLUSTER_CA=$(kubectl config view --minify --flatten -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
+
+cat > /tmp/test-limited-kubeconfig.yaml <<KUBEEOF
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    certificate-authority-data: ${CLUSTER_CA}
+    server: ${CLUSTER_SERVER}
+  name: kind-kubeadp
+contexts:
+- context:
+    cluster: kind-kubeadp
+    user: test-limited-user
+    namespace: default
+  name: limited
+current-context: limited
+users:
+- name: test-limited-user
+  user:
+    token: ${TOKEN}
+KUBEEOF
+
+# 3. Attach with limited kubeconfig
+KUBEADP_KUBECONFIG=/tmp/test-limited-kubeconfig.yaml \
+  kubeadp-cli agent attach test-heartbeat -n default 2>&1
+```
+
+**Verify**: stderr outputs `Warning: connection heartbeat failed: ...Forbidden...`
+
+### Test 4: StandbyConfigWarning on Short Idle Timeout
+
+```bash
+# Create Agent with idleTimeout < 2 minutes
+kubectl apply -f - <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: test-short-timeout
+  namespace: default
+spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  kubeadpImage: "ghcr.io/cjblackout/kubeadp-agent:latest"
+  workspaceDir: /workspace
+  port: 4096
+  standby:
+    idleTimeout: "30s"
+EOF
+
+# Wait a few seconds, then check conditions
+sleep 10
+kubectl get agent test-short-timeout -o jsonpath='{.status.conditions}' | jq '.[] | select(.type == "StandbyConfigWarning")'
+```
+
+**Verify**: `StandbyConfigWarning` condition is `True` with reason `IdleTimeoutTooShort`.
+
+---
+
+## Git Auto-Sync
+
+The repo-sync sidecar keeps a Project's Git contexts current on a fixed interval (`sync.interval`, default 300 s, minimum 30 s). Sync is continuous: both `sync.policy` values (`HotReload`, `Rollout`) behave the same, and new commits do not roll the Agent pod or wait for running Jobs.
+
+### Test 5: Contexts Stay Current
+
+**Precondition**: Agent attached to a Project with a Git context pointing to a repo you can push to.
+
+1. Create the Agent and wait for the initial clone
+2. Push a new commit to the remote repo
+3. Wait for one sync interval
+4. **Verify**: the context checkout inside the pod contains the new commit (`kubectl exec` + `git log -1` in the workspace)
+5. **Verify**: `kubectl get agent <name> -o jsonpath='{.status.worker.projects}'` shows the updated `head` and `lastSync` for the project
+
+---
+
+## Cleanup
+
+```bash
+kubectl delete agent test-heartbeat test-short-timeout --ignore-not-found
+kubectl delete rolebinding test-limited-binding --ignore-not-found
+kubectl delete role test-limited-access --ignore-not-found
+kubectl delete sa test-limited-user --ignore-not-found
+rm -f /tmp/test-limited-kubeconfig.yaml
+```

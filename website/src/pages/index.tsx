@@ -1,0 +1,470 @@
+import type {ReactNode} from 'react';
+import {useEffect, useState} from 'react';
+import clsx from 'clsx';
+import Link from '@docusaurus/Link';
+import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
+import Layout from '@theme/Layout';
+import Heading from '@theme/Heading';
+import CodeBlock from '@theme/CodeBlock';
+
+import styles from './index.module.css';
+
+const GITHUB_REPO = 'cjblackout/kubeadp';
+
+const agentYaml = `apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: dev-agent
+spec:
+  profile: "Interactive development agent"
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  workspaceDir: /workspace
+  port: 4096
+  persistence:
+    sessions:
+      size: "2Gi"
+  standby:
+    idleTimeout: "30m"`;
+
+const jobYaml = `apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: update-dependencies
+spec:
+  agentRef:
+    name: dev-agent
+  project: web-app
+  model: opencode/big-pickle
+  description: |
+    Update all dependencies to latest versions.
+    Run tests and create a pull request.`;
+
+const helmInstallCmd = `kubectl create namespace kubeadp-system
+helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \\
+  --namespace kubeadp-system`;
+
+// Hook to fetch GitHub star count
+function useGitHubStars(): number | null {
+  const [stars, setStars] = useState<number | null>(null);
+  useEffect(() => {
+    fetch(`https://api.github.com/repos/${GITHUB_REPO}`)
+      .then(res => res.json())
+      .then(data => {
+        if (typeof data.stargazers_count === 'number') {
+          setStars(data.stargazers_count);
+        }
+      })
+      .catch(() => {});
+  }, []);
+  return stars;
+}
+
+function StarIcon({size = 16}: {size?: number}): ReactNode {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" style={{marginRight: '0.4rem', verticalAlign: 'text-bottom'}}>
+      <path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"/>
+    </svg>
+  );
+}
+
+// Section 1: Alpha Banner
+function AlphaBanner(): ReactNode {
+  return (
+    <div className={styles.alphaBanner}>
+      <div className="container">
+        This project is pre-1.0. Its API (v1alpha1) may change without backward compatibility; current releases are 2026.12.x.
+      </div>
+    </div>
+  );
+}
+
+// Section 2: Hero
+function HeroSection(): ReactNode {
+  const {siteConfig} = useDocusaurusContext();
+  const stars = useGitHubStars();
+  return (
+    <header className={clsx('hero hero--primary', styles.heroBanner)}>
+      <div className="container">
+        <Heading as="h1" className={styles.heroTitle}>
+          {siteConfig.title}
+        </Heading>
+        <p className={styles.heroTagline}>{siteConfig.tagline}</p>
+        <p className={styles.heroDescription}>
+          Deploy, manage, and scale AI coding agents on Kubernetes.
+          Runs OpenCode, Claude Code and Antigravity behind one console, command line and API.
+        </p>
+        <div className={styles.heroActions}>
+          <Link
+            className="button button--secondary button--lg"
+            to="/docs/quick-start">
+            Get Started
+          </Link>
+          <Link
+            className={styles.starBadge}
+            href={`https://github.com/${GITHUB_REPO}`}>
+            <span className={styles.starBadgeLeft}>
+              <StarIcon size={16} />
+              Star
+            </span>
+            {stars !== null && (
+              <span className={styles.starBadgeCount}>{stars}</span>
+            )}
+          </Link>
+        </div>
+        <div className={styles.installSnippet}>
+          <CodeBlock language="bash" title="Quick Install">
+            {helmInstallCmd}
+          </CodeBlock>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+// Section 3: Features
+type FeatureItem = {
+  title: string;
+  icon: string;
+  color: string;
+  description: string;
+};
+
+const features: FeatureItem[] = [
+  {
+    title: 'Agents',
+    icon: '\u26A1',
+    color: '#f59e0b',
+    description:
+      'Long-lived Deployments with shared project context across Jobs and persistent session history across restarts.',
+  },
+  {
+    title: 'Sessions',
+    icon: '\uD83C\uDF10',
+    color: '#3b82f6',
+    description:
+      'Work live with an Agent in the browser terminal or from kubeadp-cli, and share optional read-only or interactive links.',
+  },
+  {
+    title: 'Suspend and Standby',
+    icon: '\uD83D\uDCA4',
+    color: '#8b5cf6',
+    description:
+      'Scale idle Agents to zero automatically and resume them when a new Job arrives; active terminal sessions prevent suspension.',
+  },
+  {
+    title: 'Cron Jobs',
+    icon: '\u23F0',
+    color: '#ec4899',
+    description:
+      'Schedule recurring Jobs with time zones, concurrency policies (Forbid, Allow, Replace), manual Run Now, and retention limits.',
+  },
+  {
+    title: 'Project Repositories',
+    icon: '\uD83D\uDD04',
+    color: '#10b981',
+    description:
+      'Define Git repositories once per Project and keep them current in place with repo-sync without restarting Agents.',
+  },
+  {
+    title: 'Capacity and Quota',
+    icon: '\uD83D\uDCCA',
+    color: '#f97316',
+    description:
+      'Cap concurrent Jobs, smooth start bursts with rolling windows, and enforce provider quota limits across Agents.',
+  },
+  {
+    title: 'Skills and MCP Servers',
+    icon: '\uD83E\uDDE9',
+    color: '#6366f1',
+    description:
+      'Share SKILL.md directories from Git and local npm MCP servers across Projects, Jobs, and Sessions.',
+  },
+  {
+    title: 'Kubernetes-native API',
+    icon: '\u2638\uFE0F',
+    color: '#326ce5',
+    description:
+      'Manage every resource through the web console, kubeadp-cli, kubectl, Helm, or GitOps with Argo CD.',
+  },
+];
+
+function FeaturesSection(): ReactNode {
+  return (
+    <section id="features" className={clsx(styles.section, styles.sectionAlt)}>
+      <div className="container">
+        <div className={styles.sectionHeader}>
+          <Heading as="h2">Features</Heading>
+          <p className={styles.sectionSubtitle}>
+            Concrete capabilities shipped in recent releases.
+          </p>
+        </div>
+        <div className={styles.featuresGrid}>
+          {features.map((feature, idx) => (
+            <div key={idx} className={styles.featureCard}>
+              <div className={styles.featureIconArea} style={{backgroundColor: feature.color}}>
+                <span className={styles.featureIcon}>{feature.icon}</span>
+              </div>
+              <Heading as="h3" className={styles.featureTitle}>{feature.title}</Heading>
+              <p className={styles.featureDescription}>{feature.description}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// Section 4: How It Works (refactored QuickExample)
+function HowItWorksSection(): ReactNode {
+  return (
+    <section id="how-it-works" className={styles.section}>
+      <div className="container">
+        <div className={styles.sectionHeader}>
+          <Heading as="h2">How It Works</Heading>
+          <p className={styles.sectionSubtitle}>
+            An Agent runs the engine, a Job gives it one task.
+          </p>
+        </div>
+        <div className={styles.stepsContainer}>
+          <div className={styles.step}>
+            <div className={styles.stepNumber}>1</div>
+            <div className={styles.stepContent}>
+              <Heading as="h3">Define an Agent</Heading>
+              <p>
+                Deploy persistent AI agents your team can interact with in real time
+                &mdash; through the web terminal, CLI, or by submitting Jobs.
+              </p>
+              <ul className={styles.stepList}>
+                <li>Zero cold start &mdash; agent is always running</li>
+                <li>Interactive terminal access via CLI or web</li>
+                <li>Auto-suspend when idle, resume on demand</li>
+                <li>Session history persists across restarts</li>
+              </ul>
+            </div>
+            <div className={styles.stepCode}>
+              <CodeBlock language="yaml" title="agent.yaml">
+                {agentYaml}
+              </CodeBlock>
+            </div>
+          </div>
+          <div className={styles.step}>
+            <div className={styles.stepNumber}>2</div>
+            <div className={styles.stepContent}>
+              <Heading as="h3">Submit a Job</Heading>
+              <p>
+                Run stable, repeatable AI jobs on your Agents. Perfect for
+                CI/CD pipelines, batch operations, and automated workflows.
+              </p>
+              <ul className={styles.stepList}>
+                <li>No new tools to learn &mdash; just <code>kubectl apply</code></li>
+                <li>Works with any CI/CD pipeline</li>
+                <li>Scale with Helm templates for batch operations</li>
+                <li>Rate limiting and quota controls</li>
+              </ul>
+            </div>
+            <div className={styles.stepCode}>
+              <CodeBlock language="yaml" title="job.yaml">
+                {jobYaml}
+              </CodeBlock>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// Section 5: Architecture
+function ArchitectureSection(): ReactNode {
+  return (
+    <section id="architecture" className={clsx(styles.section, styles.sectionAlt)}>
+      <div className="container">
+        <div className={styles.sectionHeader}>
+          <Heading as="h2">Architecture</Heading>
+          <p className={styles.sectionSubtitle}>
+            A simple, Kubernetes-native design with no external dependencies.
+          </p>
+        </div>
+        <div className={styles.archFlow}>
+          <div className={styles.archNode}>
+            <div className={styles.archNodeIcon}>
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2l5 5h-5V4zM6 20V4h5v7h7v9H6z"/>
+              </svg>
+            </div>
+            <Heading as="h4">Job</Heading>
+            <p>WHAT to do</p>
+          </div>
+          <div className={styles.archArrow}>
+            <svg width="48" height="24" viewBox="0 0 48 24" fill="currentColor">
+              <path d="M0 11h40l-6-6 1.4-1.4L44 12l-8.6 8.4L34 19l6-6H0z"/>
+            </svg>
+          </div>
+          <div className={styles.archNode}>
+            <div className={styles.archNodeIcon}>
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
+              </svg>
+            </div>
+            <Heading as="h4">Agent</Heading>
+            <p>HOW to execute</p>
+          </div>
+          <div className={styles.archArrow}>
+            <svg width="48" height="24" viewBox="0 0 48 24" fill="currentColor">
+              <path d="M0 11h40l-6-6 1.4-1.4L44 12l-8.6 8.4L34 19l6-6H0z"/>
+            </svg>
+          </div>
+          <div className={styles.archNode}>
+            <div className={styles.archNodeIcon}>
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M20 3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H4V5h16v14zM6 15h2v2H6zm0-4h2v2H6zm0-4h2v2H6zm4 8h8v2h-8zm0-4h8v2h-8zm0-4h8v2h-8z"/>
+              </svg>
+            </div>
+            <Heading as="h4">Pod (kubeadp-agent)</Heading>
+            <p>WHERE it runs</p>
+          </div>
+        </div>
+        <div className={styles.archDetails}>
+          <div className={styles.archDetail}>
+            <strong>No external dependencies</strong>
+            <span>No PostgreSQL, no Redis &mdash; just Kubernetes (etcd for state, Pods for execution)</span>
+          </div>
+          <div className={styles.archDetail}>
+            <strong>Single container image</strong>
+            <span>Controller, init containers, and utilities all in one image</span>
+          </div>
+          <div className={styles.archDetail}>
+            <strong>Unified daemon</strong>
+            <span>The kubeadp-agent image bundles all three engines and runs jobs, sessions, or both based on spec.hosts</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// Section 6: FAQ
+type FaqItem = {
+  question: string;
+  answer: ReactNode;
+};
+
+const faqItems: FaqItem[] = [
+  {
+    question: 'Do I need my own Kubernetes cluster?',
+    answer:
+      'Yes. kubeadp runs on any standard Kubernetes cluster (v1.28+). You can use managed services like EKS, GKE, AKS, or a local cluster with Kind or minikube for development.',
+  },
+  {
+    question: 'What AI models and providers are supported?',
+    answer: (
+      <>
+        An Agent runs one of three engines: OpenCode, Claude Code or Antigravity. With <a href="https://opencode.ai">OpenCode</a> it supports every provider and model that OpenCode supports — including Anthropic, OpenAI, Google Gemini, Amazon Bedrock, Azure, Google Vertex, xAI, Mistral, Groq, OpenRouter, GitHub Copilot, and more. You can also use any OpenAI-compatible endpoint. See the <a href="https://opencode.ai/docs/providers">full list of 75+ supported providers</a>.
+      </>
+    ),
+  },
+  {
+    question: 'Do I need to pay?',
+    answer:
+      'kubeadp itself is free and open-source (MIT). You pay for your own infrastructure (Kubernetes cluster) and any AI model API keys you choose to use.',
+  },
+  {
+    question: 'Can I use it in production?',
+    answer:
+      'kubeadp is pre-1.0 and its API (v1alpha1) may change without backward compatibility. We recommend using it for development, testing, and evaluation while we work toward a stable release.',
+  },
+];
+
+function FaqSection(): ReactNode {
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
+
+  const toggleFaq = (index: number): void => {
+    setOpenIndex(openIndex === index ? null : index);
+  };
+
+  return (
+    <section id="faq" className={styles.section}>
+      <div className="container">
+        <div className={styles.sectionHeader}>
+          <Heading as="h2">Frequently Asked Questions</Heading>
+        </div>
+        <div className={styles.faqList}>
+          {faqItems.map((item, idx) => (
+            <div
+              key={idx}
+              className={clsx(styles.faqItem, openIndex === idx && styles.faqItemOpen)}
+            >
+              <button
+                className={styles.faqQuestion}
+                onClick={() => toggleFaq(idx)}
+                type="button"
+                aria-expanded={openIndex === idx}
+              >
+                <span>{item.question}</span>
+                <span className={styles.faqChevron}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/>
+                  </svg>
+                </span>
+              </button>
+              <div className={styles.faqAnswer}>
+                <p>{item.answer}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// Section 7: CTA
+function CtaSection(): ReactNode {
+  return (
+    <section className={clsx(styles.section, styles.ctaSection)}>
+      <div className="container">
+        <div className={styles.ctaContent}>
+          <Heading as="h2" className={styles.ctaTitle}>
+            Ready to run AI agents on Kubernetes?
+          </Heading>
+          <p className={styles.ctaDescription}>
+            Get started in minutes with Helm. Deploy your first agent today.
+          </p>
+          <div className={styles.ctaActions}>
+            <Link
+              className="button button--primary button--lg"
+              to="/docs/quick-start">
+              Get Started
+            </Link>
+            <Link
+              className="button button--outline button--lg"
+              href={`https://github.com/${GITHUB_REPO}`}>
+              View on GitHub
+            </Link>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export default function Home(): ReactNode {
+  return (
+    <Layout
+      title="Kubernetes-native Agent Platform for Teams and Enterprise"
+      description="Run AI coding agents (OpenCode, Claude Code, Antigravity) on Kubernetes behind one console, CLI, and API.">
+      <AlphaBanner />
+      <HeroSection />
+      <main>
+        <FeaturesSection />
+        <HowItWorksSection />
+        <ArchitectureSection />
+        <FaqSection />
+        <CtaSection />
+      </main>
+    </Layout>
+  );
+}

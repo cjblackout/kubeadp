@@ -1,0 +1,93 @@
+# In-cluster Job that runs the J1 dashboard suite (CONTRACT.md §6/§8).
+#
+# Prerequisites (created by the tests/system core job):
+#   1. The image below, built from this directory: node >= 18, `npm ci`,
+#      `npx playwright install --with-deps chromium`, and this suite baked in
+#      at /work/suite. Replace the `__SYSTEM_UI_IMAGE__` placeholder with the
+#      built image reference (value managed by the core job, never hardcoded
+#      here).
+#   2. manifests/ui-runner-rbac.yaml applied in $TEST_NAMESPACE.
+#   3. A Secret `kubeadp-ui-runner-token` in $TEST_NAMESPACE holding the
+#      ServiceAccount token as `token` (e.g.
+#      `kubectl create token kubeadp-ui-runner -n $TEST_NAMESPACE`).
+#   4. The J1 fixture manifest written to a ConfigMap/volume mounted at
+#      /work/fixture/j1.json (core job owns this volume).
+#
+# The Job runs `bash run.sh --cluster`:
+#   - BASE_URL defaults to KUBADP_SERVER_URL (browser and server share the
+#     cluster network)
+#   - FIXTURE_FILE defaults to /work/fixture/j1.json
+#   - if J1_RESTORE_CMD is set, all four projects run and the restore hook
+#     re-establishes the fixture between them (CONTRACT.md §8); otherwise
+#     only desktop-light runs
+
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kubeadp-ui-j1
+  namespace: kubeadp-ui-test
+  labels:
+    app.kubernetes.io/part-of: kubeadp-system-tests
+    app.kubernetes.io/component: ui
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: kubeadp-system-tests
+        app.kubernetes.io/component: ui
+    spec:
+      serviceAccountName: kubeadp-ui-runner
+      restartPolicy: Never
+      containers:
+        - name: playwright
+          # IMAGE PLACEHOLDER — the tests/system core job substitutes the
+          # built suite image. It must contain node >= 18, chromium with
+          # browser deps, and the suite at /work/suite.
+          image: __SYSTEM_UI_IMAGE__
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "/work/suite/run.sh", "--cluster"]
+          workingDir: /work/suite
+          env:
+            - name: TEST_NAMESPACE
+              value: "kubeadp-ui-test"
+            - name: KUBADP_SERVER_URL
+              # in-cluster server URL, e.g. http://kubeadp-server.kubeadp.svc:8080
+              value: "http://kubeadp-server.kubeadp.svc:8080"
+            # BASE_URL is derived from KUBADP_SERVER_URL by run.sh --cluster
+            - name: FIXTURE_FILE
+              value: "/work/fixture/j1.json"
+            - name: J1_JOB_NAME
+              value: "j1-job"
+            - name: J1_AGENT_NAME
+              value: "j1-agent"
+            - name: J1_WORKTREE
+              value: "/workspace"
+            # restore hook between projects (CONTRACT.md §8); empty here means
+            # the core job must set it, or the Job runs a single project
+            - name: J1_RESTORE_CMD
+              value: ""
+            - name: TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: kubeadp-ui-runner-token
+                  key: token
+          volumeMounts:
+            - name: fixture
+              mountPath: /work/fixture
+              readOnly: true
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+      volumes:
+        - name: fixture
+          configMap:
+            name: kubeadp-ui-j1-fixture
+            items:
+              - key: j1.json
+                path: j1.json

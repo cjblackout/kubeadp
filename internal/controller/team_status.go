@@ -1,0 +1,143 @@
+// Copyright Contributors to the kubeadp project
+
+package controller
+
+import (
+	"context"
+	"fmt"
+	"sort"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/teams"
+)
+
+// Team condition and reason constants.
+const (
+	// AgentConditionTeamValid reports whether the Agent belongs to a team. It is
+	// informational only and never gated.
+	AgentConditionTeamValid = "TeamValid"
+
+	// TeamReasonValid is the reason set when the team is valid.
+	TeamReasonValid = "Valid"
+	// TeamReasonListError is set when namespace Agents could not be listed.
+	TeamReasonListError = "TeamListError"
+	// TeamReasonNoAgents is set when zero Agents reference the team.
+	TeamReasonNoAgents = "NoAgents"
+	// TeamReasonNoTeam is set when the Agent has no teamRef.
+	TeamReasonNoTeam = "NoTeam"
+)
+
+// reconcileTeamStatus refreshes agent.Status.Team and the TeamValid condition from the
+// informer cache. It returns true when the in-memory status changed (the caller
+// persists it with the next Status update). It is intentionally cheap: it only
+// lists Agents of the same namespace, never the worker API.
+func (r *AgentReconciler) reconcileTeamStatus(ctx context.Context, agent *kubeadpv1alpha1.Agent) (bool, error) {
+	prevTeam := agent.Status.Team
+
+	teamName := ""
+	if agent.Spec.TeamRef != nil {
+		teamName = agent.Spec.TeamRef.Name
+	}
+	if teamName == "" {
+		agent.Status.Team = nil
+		setAgentCondition(agent, AgentConditionTeamValid, metav1.ConditionFalse, TeamReasonNoTeam,
+			"Agent has no teamRef")
+		return teamChanged(prevTeam, agent.Status.Team), nil
+	}
+
+	team, reason, message := r.computeTeam(ctx, agent)
+
+	agent.Status.Team = team
+	if reason == TeamReasonValid {
+		setAgentCondition(agent, AgentConditionTeamValid, metav1.ConditionTrue, reason, message)
+	} else {
+		setAgentCondition(agent, AgentConditionTeamValid, metav1.ConditionFalse, reason, message)
+	}
+
+	return teamChanged(prevTeam, agent.Status.Team), nil
+}
+
+// computeTeam builds the TeamStatus for the given agent from the cached list of Agents
+// in the namespace sharing the same teamRef, and derives the TeamValid verdict.
+func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha1.Agent) (*kubeadpv1alpha1.TeamStatus, string, string) {
+	teamName := ""
+	if agent.Spec.TeamRef != nil {
+		teamName = agent.Spec.TeamRef.Name
+	}
+	var all kubeadpv1alpha1.AgentList
+	if err := r.List(ctx, &all, client.InNamespace(agent.Namespace)); err != nil {
+		// A read error must not erase a previously computed team; degrade to
+		// informational False and keep the previous members when possible.
+		team := &kubeadpv1alpha1.TeamStatus{Group: teamName, SecretName: KubeadpSecretNameFor(agent)}
+		if agent.Status.Team != nil {
+			team.Members = append([]kubeadpv1alpha1.TeamMember(nil), agent.Status.Team.Members...)
+		}
+		return team, TeamReasonListError, fmt.Sprintf("failed to list namespace Agents: %v", err)
+	}
+
+	var members []kubeadpv1alpha1.TeamMember
+	sessionAgents, jobAgents := 0, 0
+	for i := range all.Items {
+		m := &all.Items[i]
+		if m.Spec.TeamRef == nil || m.Spec.TeamRef.Name != teamName {
+			continue
+		}
+		hosts := m.EffectiveHosts()
+		members = append(members, kubeadpv1alpha1.TeamMember{
+			Name:  m.Name,
+			Hosts: hosts,
+			Ready: m.Status.Ready,
+		})
+		if kubeadpv1alpha1.HostsContains(hosts, kubeadpv1alpha1.AgentHostSessions) {
+			sessionAgents++
+		}
+		if kubeadpv1alpha1.HostsContains(hosts, kubeadpv1alpha1.AgentHostJobs) {
+			jobAgents++
+		}
+	}
+
+	sort.Slice(members, func(i, j int) bool {
+		return members[i].Name < members[j].Name
+	})
+
+	team := &kubeadpv1alpha1.TeamStatus{
+		Group:      teamName,
+		SecretName: KubeadpSecretNameFor(agent),
+		Members:    members,
+	}
+
+	valid, reason, message := teams.TeamValidity(len(members))
+	if valid {
+		// Shape is correct; the controller does not gate on member readiness, so
+		// the team is valid. Keep the historical reason and message.
+		reason = TeamReasonValid
+		message = fmt.Sprintf("team %q has %d session host(s) and %d job host(s)", teamName, sessionAgents, jobAgents)
+	}
+	return team, reason, message
+}
+
+// teamChanged reports whether the previous and next TeamStatus differ.
+func teamChanged(prev, next *kubeadpv1alpha1.TeamStatus) bool {
+	if (prev == nil) != (next == nil) {
+		return true
+	}
+	if prev == nil {
+		return false
+	}
+	if prev.Group != next.Group || prev.SecretName != next.SecretName {
+		return true
+	}
+	if len(prev.Members) != len(next.Members) {
+		return true
+	}
+	for i := range prev.Members {
+		a, b := prev.Members[i], next.Members[i]
+		if a.Name != b.Name || !hostsEqual(a.Hosts, b.Hosts) || a.Ready != b.Ready {
+			return true
+		}
+	}
+	return false
+}

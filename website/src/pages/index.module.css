@@ -1,0 +1,500 @@
+/* Alpha banner */
+.alphaBanner {
+  background: #e8a838;
+  color: #1a1a1a;
+  text-align: center;
+  padding: 0.5rem 0;
+  font-size: 0.9rem;
+}
+
+/* Hero section */
+.heroBanner {
+  padding: 6rem 0 4rem;
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.heroTitle {
+  font-size: 3.5rem;
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+  letter-spacing: -2px;
+}
+
+.heroTagline {
+  font-size: 1.4rem;
+  opacity: 0.95;
+  margin-bottom: 1rem;
+}
+
+.heroDescription {
+  font-size: 1.15rem;
+  max-width: 640px;
+  margin: 0 auto 2rem;
+  opacity: 0.85;
+  line-height: 1.6;
+}
+
+.heroLink {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.heroLink:hover {
+  opacity: 0.8;
+}
+
+.heroActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  margin-bottom: 2.5rem;
+}
+
+.installSnippet {
+  max-width: 800px;
+  margin: 0 auto;
+  text-align: left;
+}
+
+/* Star badge */
+.starBadge {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  transition: border-color 0.2s;
+}
+
+.starBadge:hover {
+  text-decoration: none;
+  border-color: rgba(255, 255, 255, 0.8);
+}
+
+.starBadgeLeft {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.55rem 0.9rem;
+  color: white;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.starBadgeCount {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.55rem 0.75rem;
+  color: white;
+  background: rgba(255, 255, 255, 0.2);
+  border-left: 1px solid rgba(255, 255, 255, 0.3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Shared section styles */
+.section {
+  padding: 5rem 0;
+}
+
+.sectionAlt {
+  background: var(--ifm-background-surface-color);
+}
+
+.sectionHeader {
+  text-align: center;
+  margin-bottom: 3rem;
+}
+
+.sectionHeader h2 {
+  font-size: 2.2rem;
+  font-weight: 600;
+  margin-bottom: 0.75rem;
+  letter-spacing: -1.2px;
+}
+
+.sectionSubtitle {
+  font-size: 1.15rem;
+  color: var(--ifm-color-emphasis-600);
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+/* Features section */
+.featuresGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1.5rem;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+
+.featureCard {
+  background: var(--ifm-background-color);
+  border: none;
+  border-radius: 12px;
+  padding: 2rem 1.5rem;
+  text-align: center;
+  transition: box-shadow 0.2s ease;
+  box-shadow:
+    0px 0px 0px 1px rgba(0, 0, 0, 0.08),
+    0px 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.featureCard:hover {
+  box-shadow:
+    0px 0px 0px 1px rgba(0, 0, 0, 0.08),
+    0px 2px 4px rgba(0, 0, 0, 0.04),
+    0px 8px 16px rgba(0, 0, 0, 0.06);
+}
+
+[data-theme='dark'] .featureCard {
+  box-shadow:
+    0px 0px 0px 1px rgba(255, 255, 255, 0.08),
+    0px 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+[data-theme='dark'] .featureCard:hover {
+  box-shadow:
+    0px 0px 0px 1px rgba(255, 255, 255, 0.12),
+    0px 2px 4px rgba(0, 0, 0, 0.2),
+    0px 8px 16px rgba(0, 0, 0, 0.3);
+}
+
+.featureIconArea {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  margin-bottom: 1.25rem;
+}
+
+.featureIcon {
+  font-size: 2rem;
+  line-height: 1;
+  filter: grayscale(0);
+}
+
+.featureTitle {
+  font-size: 1.15rem;
+  margin-bottom: 0.75rem;
+  letter-spacing: -0.3px;
+  font-weight: 600;
+}
+
+.featureDescription {
+  font-size: 0.95rem;
+  color: var(--ifm-color-emphasis-700);
+  line-height: 1.6;
+  margin: 0;
+}
+
+/* How It Works section */
+.stepsContainer {
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3rem;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2rem;
+  align-items: start;
+}
+
+.stepNumber {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--ifm-color-primary);
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.stepContent h3 {
+  margin-top: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.stepList {
+  margin-top: 1rem;
+  line-height: 2;
+}
+
+.stepCode {
+  margin-top: 0;
+}
+
+/* Architecture section */
+.archFlow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5rem;
+  margin-bottom: 3rem;
+  flex-wrap: wrap;
+}
+
+.archNode {
+  text-align: center;
+  padding: 1.5rem 2rem;
+  background: var(--ifm-background-color);
+  border: none;
+  border-radius: 12px;
+  min-width: 160px;
+  transition: box-shadow 0.2s ease;
+  box-shadow:
+    0px 0px 0px 1.5px rgba(50, 108, 229, 0.25),
+    0px 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.archNode:hover {
+  box-shadow:
+    0px 0px 0px 1.5px rgba(50, 108, 229, 0.35),
+    0px 2px 4px rgba(0, 0, 0, 0.04),
+    0px 6px 12px rgba(0, 0, 0, 0.06);
+}
+
+[data-theme='dark'] .archNode {
+  box-shadow:
+    0px 0px 0px 1.5px rgba(91, 155, 245, 0.3),
+    0px 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+[data-theme='dark'] .archNode:hover {
+  box-shadow:
+    0px 0px 0px 1.5px rgba(91, 155, 245, 0.45),
+    0px 2px 4px rgba(0, 0, 0, 0.2),
+    0px 6px 12px rgba(0, 0, 0, 0.3);
+}
+
+.archNode h4 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 1.1rem;
+}
+
+.archNode p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ifm-color-emphasis-600);
+}
+
+.archNodeIcon {
+  color: var(--ifm-color-primary);
+}
+
+.archArrow {
+  color: var(--ifm-color-emphasis-400);
+  flex-shrink: 0;
+}
+
+.archDetails {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.5rem;
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+.archDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  text-align: center;
+  padding: 1rem;
+}
+
+.archDetail strong {
+  font-size: 1rem;
+}
+
+.archDetail span {
+  font-size: 0.9rem;
+  color: var(--ifm-color-emphasis-600);
+  line-height: 1.5;
+}
+
+/* FAQ section */
+.faqList {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.faqItem {
+  border-bottom: 1px solid var(--ifm-color-emphasis-200);
+}
+
+.faqQuestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 1.25rem 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--ifm-font-color-base);
+  text-align: left;
+  gap: 1rem;
+}
+
+.faqQuestion:hover {
+  color: var(--ifm-color-primary);
+}
+
+.faqChevron {
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.faqItemOpen .faqChevron {
+  transform: rotate(180deg);
+}
+
+.faqAnswer {
+  max-height: 0;
+  overflow: hidden;
+  transition: max-height 0.3s ease, padding 0.3s ease;
+}
+
+.faqItemOpen .faqAnswer {
+  max-height: 300px;
+  padding-bottom: 1.25rem;
+}
+
+.faqAnswer p {
+  margin: 0;
+  color: var(--ifm-color-emphasis-700);
+  line-height: 1.7;
+  font-size: 0.95rem;
+}
+
+/* CTA section */
+.ctaSection {
+  background: var(--ifm-color-primary);
+  color: white;
+}
+
+.ctaContent {
+  text-align: center;
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+.ctaTitle {
+  color: white;
+  font-size: 2rem;
+  margin-bottom: 1rem;
+  letter-spacing: -1px;
+  font-weight: 600;
+}
+
+.ctaDescription {
+  font-size: 1.15rem;
+  opacity: 0.9;
+  margin-bottom: 2rem;
+}
+
+.ctaActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+}
+
+.ctaActions .button--outline {
+  color: white;
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.ctaActions .button--outline:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: white;
+}
+
+/* Responsive */
+@media screen and (max-width: 996px) {
+  .heroBanner {
+    padding: 3rem 1.5rem;
+  }
+
+  .heroTitle {
+    font-size: 2.5rem;
+    letter-spacing: -1.5px;
+  }
+
+  .featuresGrid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .step {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .stepNumber {
+    margin-bottom: 0;
+  }
+
+  .archFlow {
+    flex-direction: column;
+  }
+
+  .archArrow {
+    transform: rotate(90deg);
+  }
+
+  .archDetails {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media screen and (max-width: 640px) {
+  .heroTitle {
+    font-size: 2rem;
+    letter-spacing: -1px;
+  }
+
+  .heroTagline {
+    font-size: 1.1rem;
+  }
+
+  .section {
+    padding: 3rem 0;
+  }
+
+  .sectionHeader h2 {
+    font-size: 1.75rem;
+    letter-spacing: -0.8px;
+  }
+
+  .featuresGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .heroActions {
+    flex-direction: column;
+  }
+
+  .ctaActions {
+    flex-direction: column;
+  }
+}

@@ -1,0 +1,175 @@
+{{- if .Values.server.enabled }}
+# ClusterRole for kubeadp Web UI users.
+# Bind this to users/groups per namespace via RoleBinding to grant
+# access to the web dashboard, job management, log viewing, and terminal.
+#
+# Example RoleBinding:
+#   apiVersion: rbac.authorization.k8s.io/v1
+#   kind: RoleBinding
+#   metadata:
+#     name: team-kubeadp-user
+#     namespace: team-namespace
+#   subjects:
+#     - kind: Group
+#       name: my-team
+#       apiGroup: rbac.authorization.k8s.io
+#   roleRef:
+#     kind: ClusterRole
+#     name: {{ include "kubeadp.fullname" . }}-web-user
+#     apiGroup: rbac.authorization.k8s.io
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-web-user
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web-user
+rules:
+# View jobs, cronjobs, agents, templates, projects, and teams
+- apiGroups: ["kubeadp.io"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "teams", "a2apolicies"]
+  verbs: ["get", "list", "watch"]
+# Manage A2A policies (create, update, delete)
+- apiGroups: ["kubeadp.io"]
+  resources: ["a2apolicies"]
+  verbs: ["create", "update", "delete"]
+# Manage teams (create, update, delete, move members)
+- apiGroups: ["kubeadp.io"]
+  resources: ["teams"]
+  verbs: ["create", "update", "delete"]
+# Create, update, stop, and delete jobs
+- apiGroups: ["kubeadp.io"]
+  resources: ["jobs"]
+  verbs: ["create", "update", "delete", "patch"]
+# Manage cronjobs (create, update, delete, trigger, suspend/resume)
+- apiGroups: ["kubeadp.io"]
+  resources: ["cronjobs"]
+  verbs: ["create", "update", "delete", "patch"]
+# Manage agents (create, delete, suspend/resume, connection heartbeat)
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents"]
+  verbs: ["create", "update", "patch", "delete"]
+# Manage agent templates (create, update YAML, delete)
+- apiGroups: ["kubeadp.io"]
+  resources: ["agenttemplates"]
+  verbs: ["create", "update", "delete"]
+# Manage agent sessions (create, delete, start, stop, message)
+- apiGroups: ["kubeadp.io"]
+  resources: ["agentsessions"]
+  verbs: ["create", "update", "delete", "patch"]
+# View cluster config
+- apiGroups: ["kubeadp.io"]
+  resources: ["kubeadpconfigs"]
+  verbs: ["get"]
+# List the Roles/ClusterRoles a caller may grant to a run and discover cluster resources
+- apiGroups: ["kubeadp.io"]
+  resources: ["access/roles", "access/discovery"]
+  verbs: ["list"]
+# Console Roles page: view Roles/ClusterRoles
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list"]
+# Console Roles page: create, edit and delete Roles/ClusterRoles
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["create", "update", "delete"]
+# Console Roles page: switch 'Available for Access'
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles/available", "clusterroles/available"]
+  verbs: ["update"]
+# Job subresources (actions and inspections)
+- apiGroups: ["kubeadp.io"]
+  resources:
+    - "jobs/logs"
+    - "jobs/session"
+    - "jobs/export"
+    - "jobs/diff"
+    - "jobs/files"
+    - "jobs/events"
+    - "jobs/todo"
+    - "jobs/permissions"
+  verbs: ["get"]
+- apiGroups: ["kubeadp.io"]
+  resources:
+    - "jobs/stop"
+    - "jobs/retry"
+    - "jobs/kill"
+    - "jobs/commit"
+    - "jobs/discard"
+    - "jobs/clean"
+    - "jobs/review"
+    - "jobs/message"
+    - "jobs/interrupt"
+    - "jobs/pause"
+    - "jobs/resume"
+    - "jobs/compact"
+    - "jobs/fork"
+    - "jobs/revert"
+    - "jobs/unrevert"
+    - "jobs/quota-override"
+  verbs: ["update"]
+# CronJob trigger
+- apiGroups: ["kubeadp.io"]
+  resources: ["cronjobs/trigger"]
+  verbs: ["create"]
+# View teams (computed from agents, sessions and jobs)
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/teams"]
+  verbs: ["get", "list"]
+# A2A mesh audit: the dashboard/CLI audit view reads the operator audit ring
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/a2a/audit"]
+  verbs: ["get"]
+# Agent subresources (share, terminal, worker proxy)
+- apiGroups: ["kubeadp.io"]
+  resources: ["agentsessions/share"]
+  verbs: ["get", "update"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/contexts", "agenttemplates/contexts", "projects/contexts"]
+  verbs: ["get"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/terminal"]
+  verbs: ["create"]
+- apiGroups: ["kubeadp.io"]
+  resources:
+    - "agents/worker/info"
+    - "agents/worker/capabilities"
+    - "agents/worker/models"
+    - "agents/pods"
+    - "agents/pods/log"
+    - "agents/worker/quota"
+    - "agents/worker/projects"
+    - "agents/worker/jobs"
+    - "agents/worker/auth"
+    - "agents/quota"
+  verbs: ["get"]
+- apiGroups: ["kubeadp.io"]
+  resources:
+    - "agents/worker/auth"
+    - "agents/worker/maintenance"
+    - "agents/worker/jobs"
+    - "agents/quota"
+  verbs: ["update"]
+# AgentSession subresources
+- apiGroups: ["kubeadp.io"]
+  resources: ["agentsessions/logs", "agentsessions/files"]
+  verbs: ["get"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["agentsessions/input"]
+  verbs: ["update"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["agentsessions/terminal"]
+  verbs: ["get", "update"]
+# View pod status (required by job detail page)
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+# Stream job logs (required by log viewer)
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
+# Web terminal access (required to exec into agent server pods)
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create"]
+{{- end }}

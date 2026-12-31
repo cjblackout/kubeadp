@@ -1,0 +1,63 @@
+version: 2
+updates:
+  # Dependabot automatically runs `go mod tidy` and `go mod vendor` when vendor directory exists
+  # See: https://github.blog/changelog/2020-10-19-dependabot-go-mod-tidy-and-vendor-support/
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Limit to 1 open PR at a time since we use AI to auto-review and merge these PRs sequentially
+    open-pull-requests-limit: 1
+    # Group all Go dependencies into a single PR for easier review and merging
+    groups:
+      go-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "docker"
+    directory: "/docker/kubeadp-agent"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "npm"
+    directory: "/ui"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    # Only scan production dependencies; devDependencies (vitest, webpack-dev-server, etc.)
+    # are false positives since they never enter the production bundle
+    allow:
+      - dependency-type: "production"
+    groups:
+      ui-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/website"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    # Only scan production dependencies; website is a standalone docs site
+    # and its devDependencies do not affect the kubeadp runtime
+    allow:
+      - dependency-type: "production"
+    groups:
+      website-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "helm"
+    directory: "/charts/kubeadp"
+    schedule:
+      interval: "weekly"

@@ -1,0 +1,38 @@
+FROM ghcr.io/cjblackout/kubeadp-agent:dev
+
+USER root
+
+# Install code-server
+RUN curl -fsSL https://code-server.dev/install.sh | sh
+
+# Create startup script
+RUN cat > /usr/local/bin/start-code-server.sh << 'EOF'
+#!/bin/bash
+# Start code-server in background if not already running
+if ! pgrep -x code-server > /dev/null 2>&1; then
+    code-server \
+        --bind-addr 0.0.0.0:8080 \
+        --auth none \
+        --disable-telemetry \
+        --disable-workspace-trust \
+        --user-data-dir /tmp/.vscode-server \
+        &>/tmp/code-server.log &
+    echo "code-server started on :8080" >&2
+fi
+EOF
+RUN chmod +x /usr/local/bin/start-code-server.sh
+
+# Ensure /tools is in PATH for all shell types:
+# - /etc/profile.d/ for login shells (bash --login, VS Code terminal)
+# - /etc/bash.bashrc for non-login interactive bash
+# /etc/profile hardcodes PATH and overrides container env vars,
+# so we must re-add /tools via profile.d (loaded after /etc/profile).
+RUN echo 'export PATH="/tools:$PATH"' > /etc/profile.d/tools-path.sh && \
+    echo 'export PATH="/tools:$PATH"' >> /etc/bash.bashrc
+
+# Auto-start code-server when interactive shells open
+RUN echo '/usr/local/bin/start-code-server.sh' >> /etc/bash.bashrc
+
+USER 1000:0
+WORKDIR /workspace
+CMD ["/bin/bash"]

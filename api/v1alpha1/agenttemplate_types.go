@@ -1,0 +1,195 @@
+// Copyright Contributors to the kubeadp project
+
+package v1alpha1
+
+import (
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+// +genclient
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:scope="Namespaced",shortName=agt
+// +kubebuilder:printcolumn:JSONPath=`.spec.kubeadpImage`,name="Image",type=string,priority=1
+// +kubebuilder:printcolumn:JSONPath=`.spec.workspaceDir`,name="WorkspaceDir",type=string,priority=1
+// +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
+
+// AgentTemplate is a type of Agent: an engine, a role and the settings that belong to
+// them. An Agent is an instance of it and sets only what is its own.
+//
+// +kubebuilder:validation:XValidation:rule="!(has(self.spec.sessions) && has(self.spec.orchestrator))",message="spec.sessions and deprecated spec.orchestrator cannot both be set"
+// +kubebuilder:validation:XValidation:rule="(!has(self.spec.sessions) && !has(self.spec.orchestrator)) || !has(self.spec.hosts) || size(self.spec.hosts) == 0 || 'sessions' in self.spec.hosts",message="spec.sessions requires sessions in spec.hosts"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.config) || !has(self.spec.configRef)",message="spec.config and spec.configRef are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.teamRef) || !has(self.spec.projectRef)",message="a template belongs to a team or to a project, not to both"
+type AgentTemplate struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	// Spec defines the template configuration
+	Spec AgentTemplateSpec `json:"spec"`
+
+	// Status represents the current status of the AgentTemplate
+	// +optional
+	Status AgentTemplateStatus `json:"status,omitempty"`
+}
+
+// AgentTemplateSpec defines the shareable agent configuration.
+//
+// Order of precedence: Agent, then template, then KubeadpConfig.spec.agentDefaults. A single
+// value of the Agent replaces the one of the template; lists with named entries (plugins,
+// credentials, extraPorts, imagePullSecrets) are combined, and the Agent's entry wins on the
+// same name (spec.templateRef.omit leaves entries out).
+type AgentTemplateSpec struct {
+	// TeamRef reserves the template for the Agents of one Team of the namespace.
+	// A template without teamRef and projectRef is for every Agent of the namespace.
+	// +optional
+	TeamRef *TeamReference `json:"teamRef,omitempty"`
+
+	// ProjectRef reserves the template for the Agents of one Project of the namespace.
+	// +optional
+	ProjectRef *ProjectReference `json:"projectRef,omitempty"`
+
+	// KubeadpImage specifies the kubeadp-agent image.
+	// This image contains the kubeadp-agent and kubeadp-cli binaries and the
+	// bundled CLI engines; it runs the worker or orchestrator directly as the
+	// main container.
+	// If not specified, defaults to the kubeadp-agent image pinned by the operator release.
+	// +optional
+	KubeadpImage string `json:"kubeadpImage,omitempty"`
+
+	// WorkspaceDir specifies the working directory inside the agent container.
+	// This is where projects and context files are placed.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^/.*`
+	// +kubebuilder:validation:MinLength=1
+	WorkspaceDir string `json:"workspaceDir,omitempty"`
+
+	// Plugins declares OpenCode plugins to load for Agents derived from this template.
+	// The controller merges these into the OpenCode configuration's plugin array.
+	// +optional
+	Plugins []PluginSpec `json:"plugins,omitempty"`
+
+	// Config provides OpenCode configuration as an inline object.
+	// Mutually exclusive with configRef.
+	// +optional
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:validation:Type=object
+	Config *runtime.RawExtension `json:"config,omitempty"`
+
+	// ConfigRef references an external source for the OpenCode configuration JSON.
+	// The controller reads the referenced resource and uses its content the same way as inline config.
+	// Mutually exclusive with config.
+	// +optional
+	ConfigRef *OpenCodeConfigSource `json:"configRef,omitempty"`
+
+	// Credentials defines secrets that should be available to the agent.
+	// +optional
+	Credentials []Credential `json:"credentials,omitempty"`
+
+	// PodSpec defines advanced Pod configuration for agent pods.
+	// +optional
+	PodSpec *AgentPodSpec `json:"podSpec,omitempty"`
+
+	// CABundle configures custom CA certificates for TLS verification.
+	// +optional
+	CABundle *CABundleConfig `json:"caBundle,omitempty"`
+
+	// Proxy configures HTTP/HTTPS proxy settings for all containers in generated Pods.
+	// +optional
+	Proxy *ProxyConfig `json:"proxy,omitempty"`
+
+	// ImagePullSecrets is a list of references to secrets for pulling container images
+	// from private registries.
+	// +optional
+	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+
+	// ExtraPorts defines additional ports to expose on the Agent's Service and Deployment.
+	// +optional
+	ExtraPorts []ExtraPort `json:"extraPorts,omitempty"`
+
+	// MaxConcurrentJobs provides a default concurrency limit for Agents derived from this template.
+	// Agents can override this value in their own spec. nil or 0 means unlimited.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	MaxConcurrentJobs *int32 `json:"maxConcurrentJobs,omitempty"`
+
+	// Quota provides default rate limiting for Agents derived from this template.
+	// Agents can override this value in their own spec.
+	// +optional
+	Quota *QuotaConfig `json:"quota,omitempty"`
+
+	// UpdatePolicy controls when the controller applies pending pod-template
+	// updates to the Deployment of Agents derived from this template.
+	// Agents can override this value in their own spec.
+	// +optional
+	UpdatePolicy *UpdatePolicy `json:"updatePolicy,omitempty"`
+
+	// Engine is the engine of every Agent of this template. An Agent that names another one is
+	// refused. Without it the template is for the default engine.
+	// +optional
+	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
+	Engine *AgentEngine `json:"engine,omitempty"`
+
+	// EngineTerms is the default data-sharing choice for Agents of this
+	// template. The Agent's own engineTerms wins.
+	// +optional
+	EngineTerms *EngineTermsConfig `json:"engineTerms,omitempty"`
+
+	// Worker configures default worker daemon settings for Agents using this template.
+	// +optional
+	Worker *WorkerConfig `json:"worker,omitempty"`
+
+	// Compaction provides default compaction settings for Agents using this template.
+	// An Agent's own compaction settings win per field.
+	// +optional
+	Compaction *CompactionConfig `json:"compaction,omitempty"`
+
+	// Persistence provides default persistent storage settings for Agents using this
+	// template. An Agent's own persistence settings win when set.
+	// +optional
+	Persistence *PersistenceConfig `json:"persistence,omitempty"`
+
+	// Hosts is the default host set for Agents using this template. An Agent's
+	// own spec.hosts overrides this default.
+	// +optional
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=2
+	// +listType=set
+	Hosts []AgentHost `json:"hosts,omitempty"`
+
+	// Sessions holds default session hosting settings, applied when the Agent
+	// hosts sessions.
+	// +optional
+	Sessions *OrchestratorConfig `json:"sessions,omitempty"`
+
+	// Orchestrator is the deprecated alias of Sessions. Read only when Sessions
+	// is unset so upgraded templates keep their settings. Cannot be set together
+	// with Sessions.
+	// +optional
+	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
+}
+
+// AgentTemplateStatus defines the observed state of AgentTemplate
+type AgentTemplateStatus struct {
+	// ObservedGeneration is the most recent generation observed by the controller.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// Conditions represent the latest available observations of the AgentTemplate's state.
+	// +optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+
+// AgentTemplateList contains a list of AgentTemplate
+type AgentTemplateList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []AgentTemplate `json:"items"`
+}

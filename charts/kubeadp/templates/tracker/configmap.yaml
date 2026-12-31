@@ -1,0 +1,44 @@
+{{- if .Values.tracker.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-tracker
+  namespace: {{ include "kubeadp.namespace" . }}
+  labels:
+    {{- include "kubeadp.tracker.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  config.yaml: |
+    tracker:
+      type: {{ required "tracker.config.tracker.type is required" .Values.tracker.config.tracker.type | quote }}
+      url: {{ required "tracker.config.tracker.url is required" .Values.tracker.config.tracker.url | quote }}
+    allowedAuthors:
+      {{- toYaml .Values.tracker.config.allowedAuthors | nindent 6 }}
+    agents:
+      {{- range .Values.tracker.config.agents }}
+      - user: {{ required "tracker.config.agents[].user is required" .user | quote }}
+        namespace: {{ required "tracker.config.agents[].namespace is required" .namespace | quote }}
+        agent: {{ required "tracker.config.agents[].agent is required" .agent | quote }}
+        model: {{ required "tracker.config.agents[].model is required" .model | quote }}
+        {{- if .project }}
+        project: {{ .project | quote }}
+        {{- end }}
+        tokenFile: {{ printf "/etc/kubeadp-tracker/secrets/%s" (required "tracker.config.agents[].tokenKey is required" .tokenKey) | quote }}
+      {{- end }}
+    {{- if .Values.tracker.config.labels }}
+    labels:
+      {{- with .Values.tracker.config.labels.inProgress }}
+      inProgress: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.tracker.config.labels.review }}
+      review: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.tracker.config.labels.failed }}
+      failed: {{ . | quote }}
+      {{- end }}
+    {{- end }}
+    webhookSecretFile: {{ printf "/etc/kubeadp-tracker/secrets/%s" .Values.tracker.webhookSecretKey | quote }}
+{{- end }}

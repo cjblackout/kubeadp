@@ -1,0 +1,212 @@
+name: build-kubeadp-agent
+
+# Builds the kubeadp-agent image (docker/kubeadp-agent/Dockerfile) when the
+# one agent package (src/kubeadp-agent) or its docker dir changes, versions
+# it, pushes it to GHCR (ghcr.io/cjblackout/kubeadp-agent) and, on
+# main, tags the release (kubeadp-agent-<version>). Nothing is committed to any
+# deployment repository: consumers (such as a cluster deployment) PIN a released version
+# explicitly, so a rollout is a deliberate change on their side.
+#
+# Runs on push to main and on pull_request (and workflow_dispatch) so PR CI
+# exercises the same image build/checks. Tag differences:
+#   push/dispatch (main) -> YYYY.MM.<X> stable version, image tag
+#                           ghcr.io/cjblackout/kubeadp-agent:YYYY.MM.<X>,
+#                           release git-tagged kubeadp-agent-YYYY.MM.<X>.
+#   pull_request         -> PR image tagged pr-<number>-<shortsha> (unique
+#                           per commit, matching build.yaml), pushed to GHCR,
+#                           but NO git tag is created.
+# PRs from forks (head repo != this repo) never get package write access: from
+# a fork the pipeline builds + checks the image but skips log in and push.
+#
+# Versioning: YYYY.MM.<X>, where X is the next number of the month.
+# Every build of main is git-tagged kubeadp-agent-<version>; X derives from
+# those tags, so the pipeline sequences itself. versions/versions.env is NOT
+# in the path filter, so the bump can never re-trigger this workflow. The
+# rationale is that a merge touching the workflow during a build cannot
+# invalidate the tag (tag creation via the REST API references the existing
+# commit).
+#
+# Runner notes:
+# - runs-on: ubuntu-latest, with the docker daemon of the runner. The build must
+#   not run on a cluster node that hosts agents: it takes their CPU and disk.
+# - Only GITHUB_TOKEN auth is used (contents + packages write).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/kubeadp-agent/**'   # one package compiled into the image
+      - 'docker/kubeadp-agent/**'
+      - '.github/workflows/build-kubeadp-agent.yml'
+      - '!src/kubeadp-agent/tests/**'
+      - '!**/*.md'
+  pull_request:
+    paths:
+      - 'src/kubeadp-agent/**'   # one package compiled into the image
+      - 'docker/kubeadp-agent/**'
+      - '.github/workflows/build-kubeadp-agent.yml'
+      - '!src/kubeadp-agent/tests/**'
+      - '!**/*.md'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: kubeadp-agent-${{ github.ref_name }}
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
+
+env:
+  # Same-repo PRs (and main push / workflow_dispatch) may push to GHCR; PRs from
+  # forks cannot (no package write), so they build without pushing.
+  CAN_PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.calc.outputs.version }}
+      opencode: ${{ steps.calc.outputs.opencode }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: calc
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          MONTH="$(date -u +%Y.%m)"
+          ESC_MONTH="${MONTH//./\\.}"
+          if [ "$EVENT" = "pull_request" ]; then
+            # PR builds create no git tag, so name the image by PR and commit
+            # instead of reusing an rc1 counter across commits.
+            if [ -n "${PR_NUMBER}" ]; then
+              VERSION="pr-${PR_NUMBER}-${SHA:0:8}"
+            else
+              VERSION="pr-${SHA:0:8}"
+            fi
+          else
+            # All kubeadp-agent-* tags on the remote (base names only, no ^{} peels)
+            # Fresh ARC runners can have transient DNS failures right at start: retry up to 6 times.
+            RAW_TAGS=""
+            for i in 1 2 3 4 5 6; do
+              if RAW_TAGS="$(git ls-remote --tags origin)"; then
+                break
+              fi
+              if [ "$i" -eq 6 ]; then
+                echo "::error::git ls-remote failed after 6 attempts"
+                exit 1
+              fi
+              echo "::warning::git ls-remote attempt $i failed, retrying in 10s..."
+              sleep 10
+            done
+            TAGS="$(printf '%s\n' "$RAW_TAGS" | awk -F'\t' '/refs\/tags\// { t = $2; sub(/^refs\/tags\//, "", t); if (t !~ /\^\{\}$/) print t }')"
+            # stable counter: any plain tag YYYY.MM.<X> in this month
+            MAX_STABLE="$(printf '%s\n' "$TAGS" | grep -oE "^kubeadp-agent-${ESC_MONTH}\.[0-9]+$" | grep -oE '[0-9]+$' | sort -n | tail -1 || true)"
+            MAX_STABLE="${MAX_STABLE:-0}"
+            VERSION="${MONTH}.$((MAX_STABLE + 1))"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          # The opencode engine version pinned in agents/Makefile, passed to the
+          # opencode-downloader stage of docker/kubeadp-agent/Dockerfile.
+          echo "opencode=$(grep '^OPENCODE_VERSION' agents/Makefile | head -1 | sed 's/.*?= *//')" >> "$GITHUB_OUTPUT"
+          echo "Computed kubeadp-agent version: ${VERSION}"
+
+  build:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        # The Rust stages need more than the space left on a fresh runner.
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Run CI checks (fmt, clippy, test via check stage)
+        run: |
+          set -euo pipefail
+          retry() { local n=0; until "$@"; do n=$((n+1)); if [ "$n" -ge 3 ]; then return 1; fi; echo "::warning::command failed (attempt $n), retrying in 20s: $*" >&2; sleep 20; done; }
+          echo "Running check stage (fmt, clippy x4 feature sets, test)..."
+          retry docker build --progress=plain --network=host --target check \
+            -f docker/kubeadp-agent/Dockerfile .
+      - uses: docker/login-action@v3
+        if: env.CAN_PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build + push image
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          CAN_PUSH: ${{ env.CAN_PUSH }}
+        run: |
+          set -euo pipefail
+          # Transient network blips (fresh-runner DNS, registry hiccups) used
+          # to kill whole builds; wrap each docker build/push in a retry.
+          # Cached layers make retries cheap (only the failed network step
+          # repeats). A final failure still fails the step (set -e).
+          retry() { local n=0; until "$@"; do n=$((n+1)); if [ "$n" -ge 3 ]; then return 1; fi; echo "::warning::command failed (attempt $n), retrying in 20s: $*" >&2; sleep 20; done; }
+          IMAGE="ghcr.io/cjblackout/kubeadp-agent:${VERSION}"
+          # --network=host: the RUN steps use the network of the runner.
+          # --progress=plain: explicit plain log stream for build diagnostics.
+          #
+          # The heavy stages are built ONE AT A TIME first, then the full image:
+          # it keeps the peak of memory and disk low.
+          # Stage names: cli-tools agent-builder tools-builder (the runtime
+          # stage is tiny and pulled last). The separate builds share this
+          # daemon's BuildKit cache, so the final build reuses every
+          # already-built stage step.
+          # Each temp tag is removed right after its stage build: tags hold no
+          # data of their own, but rmi drops the stage image reference so the
+          # extra tags cannot pin extra copies on the disk of the runner.
+          for STAGE in cli-tools agent-builder tools-builder; do
+            echo "Building stage ${STAGE} (isolated base-image pull/extract + RUN)..."
+            retry docker build --progress=plain --network=host --target "$STAGE" \
+              --build-arg BUILD_SHA=${{ github.sha }} \
+              --build-arg KUBEADP_VERSION=${VERSION} \
+              -t "kubeadp-agent-stage-${STAGE}" -f docker/kubeadp-agent/Dockerfile .
+            docker rmi "kubeadp-agent-stage-${STAGE}" || true
+          done
+          echo "Building final image (earlier stages served from BuildKit cache)..."
+          retry docker build --progress=plain --network=host \
+            --build-arg BUILD_SHA=${{ github.sha }} \
+            --build-arg KUBEADP_VERSION=${VERSION} \
+            --build-arg OPENCODE_VERSION=${{ needs.version.outputs.opencode }} \
+            -t "$IMAGE" -f docker/kubeadp-agent/Dockerfile .
+          # Smoke test BEFORE the push: runs every installed tool's --version
+          # once (plus a bogus-role exit-2 check and the ttyd serve test) and
+          # scans for dangling symlinks. Failing here aborts the step (set -e,
+          # and we are before `docker push`), so a broken image is never pushed.
+          # The script is MOUNTED, not copied into the image: an extra COPY/RUN
+          # layer would stay in the released image. --entrypoint bash: the image's ENTRYPOINT is tini ->
+          # kubeadp-agent (which would exit 2 on the missing KUBEADP_ROLE
+          # instead of running the smoke test).
+          docker run --rm --network=host \
+            -v "$PWD/docker/kubeadp-agent/smoke-test.sh:/smoke-test.sh:ro" \
+            --entrypoint bash "$IMAGE" /smoke-test.sh
+          if [ "${CAN_PUSH}" = "true" ]; then
+            retry docker push "$IMAGE"
+          else
+            echo "Fork PR: skipping push (no package write access)"
+          fi
+      - name: Tag release
+        if: github.ref == 'refs/heads/main'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Create the tag through the REST API instead of `git push`: the build
+          # job's checkout is a shallow clone of the pushed commit, and when main
+          # moved during the (long) build the push sends the old commit's trees
+          # and GitHub refuses it. The API call only references the existing
+          # commit. 422 = tag already exists (re-run): fine.
+          code=$(curl -sS -o /tmp/tag.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/git/refs" \
+            -d "{\"ref\":\"refs/tags/kubeadp-agent-${VERSION}\",\"sha\":\"${{ github.sha }}\"}")
+          if [ "$code" != 201 ] && [ "$code" != 422 ]; then cat /tmp/tag.json; echo "tag creation failed: HTTP $code" >&2; exit 1; fi

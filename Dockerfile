@@ -1,0 +1,60 @@
+# Stage 1: Build the kubeadp unified binary
+FROM golang:1.26-alpine AS builder
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
+ARG GIT_COMMIT=unknown
+ARG BUILD_TIME=unknown
+
+WORKDIR /workspace
+
+# Copy the Go Modules manifests
+COPY go.mod go.mod
+COPY go.sum go.sum
+
+# Copy the go source
+COPY cmd/ cmd/
+COPY api/ api/
+COPY internal/ internal/
+COPY vendor/ vendor/
+COPY ui/ ui/
+
+# Build using vendor directory (faster, no download needed)
+# Build the unified kubeadp binary with all subcommands
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build \
+    -mod=vendor \
+    -ldflags="-s -w -X main.Version=${VERSION} -X main.GitCommit=${GIT_COMMIT} -X main.BuildDate=${BUILD_TIME}" \
+    -a \
+    -o kubeadp \
+    ./cmd/kubeadp/
+
+# Runtime stage
+FROM alpine:3.24
+
+# Re-declare ARGs for this stage (ARGs don't persist across stages)
+ARG GIT_COMMIT=unknown
+ARG BUILD_TIME=unknown
+
+# nodejs, npm and git install the plugins of an Agent (plugin-init subcommand)
+RUN apk add --no-cache \
+    git \
+    tzdata \
+    nodejs \
+    npm \
+    && rm -rf /var/cache/apk/*
+
+# Add labels for traceability
+LABEL org.opencontainers.image.revision="${GIT_COMMIT}" \
+      org.opencontainers.image.created="${BUILD_TIME}" \
+      org.opencontainers.image.source="https://github.com/cjblackout/kubeadp" \
+      org.opencontainers.image.title="kubeadp" \
+      org.opencontainers.image.description="kubeadp - Kubernetes-native AI job execution"
+
+# Copy the binary from builder
+COPY --from=builder /workspace/kubeadp /kubeadp
+
+# Run as non-root user for security
+RUN adduser -D -u 65532 kubeadp
+USER 65532
+
+ENTRYPOINT ["/kubeadp"]
