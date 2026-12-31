@@ -497,9 +497,7 @@ func RenderOrchestratorConfigWithTerms(agent *kubeadpv1alpha1.Agent, sessions []
 	}
 	if !AgentHasFeature(agent, kubeadp.FeatureSessionsApply) {
 		for _, s := range sortedSessions(sessions) {
-			// The engine ties a conversation to the folder it starts in, so a
-			// session without a decided folder is left to its own controller.
-			if !sessionPlaced(&s) && s.Spec.Repo == nil {
+			if sessionWaitsForFolder(&s) {
 				continue
 			}
 			cfg.Sessions = append(cfg.Sessions, renderSupervisorSession(agent, &s, workspaceDir))
@@ -689,7 +687,8 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 	var clones []corev1.Container
 	for _, s := range sortedSessions(sessions) {
 		if s.Spec.Repo == nil {
-			if !liveApply {
+			// A folder that is decided later would restart the pod.
+			if !liveApply && !sessionWaitsForFolder(&s) {
 				bare = append(bare, SessionWorkDir(ws, &s))
 			}
 			continue

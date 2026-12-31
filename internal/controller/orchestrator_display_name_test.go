@@ -84,6 +84,26 @@ func TestApplyOrchestratorPodTemplateIgnoresDisplayName(t *testing.T) {
 	}
 }
 
+// TestApplyOrchestratorIgnoresSessionWithoutFolder verifies that a session
+// whose folder is not decided yet leaves the pod template alone: deciding it
+// would restart the pod of a new Agent.
+func TestApplyOrchestratorIgnoresSessionWithoutFolder(t *testing.T) {
+	agent := orchestratorEngineTestAgent(false)
+	template := func(sessions ...kubeadpv1alpha1.AgentSession) any {
+		dep := orchestratorEngineTestDeployment()
+		applyOrchestrator(dep, agent, agentConfig{}, sessions, "hash", "")
+		return dep.Spec.Template
+	}
+	waiting := *displayTestSession("")
+	if !reflect.DeepEqual(template(), template(waiting)) {
+		t.Fatal("a session without a folder changed the pod template")
+	}
+	waiting.Status.WorkDir = "/workspace/sessions/session-a"
+	if reflect.DeepEqual(template(), template(waiting)) {
+		t.Fatal("a session with a folder is missing in the pod template")
+	}
+}
+
 // TestLongSessionNamesDeriveValidObjects: a session or job whose object name is
 // already 63 characters must not produce an invalid name in any derived object
 // (the A2A service account and its bound secret, the repo-clone init container).
