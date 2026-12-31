@@ -1,0 +1,16 @@
+{{- if .Values.server.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-server
+  labels:
+    {{- include "kubeadp.server.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kubeadp.fullname" . }}-server
+subjects:
+- kind: ServiceAccount
+  name: {{ include "kubeadp.server.serviceAccountName" . }}
+  namespace: {{ include "kubeadp.namespace" . }}
+{{- end }}

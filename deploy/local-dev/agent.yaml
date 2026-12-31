@@ -1,0 +1,52 @@
+# Copyright Contributors to the kubeadp project
+# Team Agent — the primary agent for demo and local development
+#
+# Full-featured agent with persistence and standby.
+#
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: team-agent
+spec:
+  teamRef:
+    name: local
+  templateRef:
+    name: team-base
+  profile: "Team shared agent"
+  projects:
+  - name: team
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
+  workspaceDir: /workspace
+  port: 4096
+
+  # Persistence: session history + workspace files survive pod restarts
+  persistence:
+    sessions:
+      size: "1Gi"
+    workspace:
+      size: "5Gi"
+
+  # Standby: auto-suspend after 30min idle, auto-resume when new Job arrives
+  standby:
+    idleTimeout: "30m"
+
+  maxConcurrentJobs: 3
+
+  # OpenCode configuration (overrides template config)
+  # Controls model selection, credentials, and behavior.
+  # Using free opencode/big-pickle model — no API key required.
+  # To switch to paid models (e.g., Anthropic Claude):
+  #   1. Create a Secret with your API key (see secrets.yaml.example)
+  #   2. Update the model fields below
+  #   3. Uncomment the credentials section at the bottom
+  config:
+    model: opencode/big-pickle
+    small_model: opencode/big-pickle
+    share: disabled
+    autoupdate: false
+
+  # Optional: Mount API credentials for paid models (not needed for free big-pickle model)
+  # credentials:
+  #   - name: opencode
+  #     secretRef:
+  #       name: opencode-credentials

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'DRY-RUN helm %s\n' "$*" >> "${DRY_RUN_LOG:-/tmp/kubeadp-stress-dryrun.log}"
+exit 0

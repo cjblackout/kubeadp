@@ -1,0 +1,23 @@
+{{- if .Values.server.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kubeadp.server.serviceName" . }}
+  namespace: {{ include "kubeadp.namespace" . }}
+  labels:
+    {{- include "kubeadp.server.labels" . | nindent 4 }}
+  {{- $annotations := merge (dict) (default (dict) .Values.server.service.annotations) (default (dict) .Values.commonAnnotations) }}
+  {{- with $annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.server.service.type }}
+  ports:
+  - port: {{ .Values.server.service.port }}
+    targetPort: {{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}
+    protocol: TCP
+    name: {{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}
+  selector:
+    {{- include "kubeadp.server.selectorLabels" . | nindent 4 }}
+{{- end }}

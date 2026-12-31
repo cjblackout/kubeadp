@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'DRY-RUN curl %s\n' "$*" >> "${DRY_RUN_LOG:-/tmp/kubeadp-stress-dryrun.log}"
+if [[ "$*" == *"-w %{http_code}"* ]]; then
+  echo "200"
+else
+  echo '{"ok":true}'
+fi

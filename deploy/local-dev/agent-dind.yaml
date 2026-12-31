@@ -1,0 +1,38 @@
+# Copyright Contributors to the kubeadp project
+# Docker-in-Docker Agent — test agent for DinD use case (privileged mode)
+#
+# Uses a custom kubeadp-agent image with Docker daemon and lazy-init wrapper.
+# Requires privileged mode (dev/test only, never use in production).
+#
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: dind-agent
+  namespace: test
+spec:
+  teamRef:
+    name: local
+  templateRef:
+    name: team-base
+  profile: "Development agent with Docker-in-Docker support (privileged mode)"
+  projects:
+  - name: team
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent-dind:dev
+  workspaceDir: /workspace
+  port: 4096
+  podSpec:
+    securityContext:
+      privileged: true
+    podSecurityContext:
+      runAsUser: 0
+      runAsGroup: 0
+    resources:
+      requests:
+        memory: "1Gi"
+      limits:
+        memory: "8Gi"
+  config:
+    model: opencode/big-pickle
+    small_model: opencode/big-pickle
+    share: disabled
+    autoupdate: false

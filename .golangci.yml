@@ -1,0 +1,86 @@
+# golangci-lint configuration for kubeadp
+# Version is auto-detected by ci/lint/run-lint.sh based on go.mod
+# Reference: https://golangci-lint.run/docs/usage/configuration/
+
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  # Explicitly enable linters for reproducible builds
+  # Don't use "default: all" to avoid unexpected failures when new linters are added
+  enable:
+    # Default linters (enabled by default in golangci-lint v2)
+    - errcheck      # Check for unchecked errors
+    - govet         # Vet examines Go source code
+    - ineffassign   # Detect ineffectual assignments
+    - staticcheck   # Go static analysis (includes gosimple in v2)
+    - unused        # Check for unused code
+
+    # Additional useful linters for Kubernetes projects
+    - misspell      # Find commonly misspelled words
+    - revive        # Fast, configurable, extensible linter
+    - gosec         # Security-focused linter
+    - unconvert     # Remove unnecessary type conversions
+    - errname       # Check error naming conventions
+    - gocritic      # Comprehensive Go linter
+
+  # Per-linter settings (golangci-lint v2 format)
+  settings:
+    errcheck:
+      check-blank: false  # Allow using _ = to ignore errors
+      check-type-assertions: false
+
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment  # Disable field alignment checks (API types need stability)
+        - shadow          # Disable shadow checks (too noisy for Go patterns)
+
+    staticcheck:
+      checks: ["all"]
+
+    revive:
+      rules:
+        # Allow dot imports for ginkgo/gomega (standard BDD test pattern)
+        - name: dot-imports
+          arguments:
+            - allowedPackages:
+                - "github.com/onsi/ginkgo/v2"
+                - "github.com/onsi/gomega"
+
+# In golangci-lint v2, formatters are separate from linters
+formatters:
+  enable:
+    - gofmt         # Check code formatting
+    - goimports     # Check import formatting
+  settings:
+    gofmt:
+      simplify: true
+
+issues:
+  # Maximum issues count per linter
+  max-issues-per-linter: 0
+
+  # Maximum count of issues with the same text
+  max-same-issues: 0
+
+  # Excluding configuration per-path, per-linter, per-text and per-source
+  exclude-rules:
+    # Exclude some linters from running on tests files
+    - path: _test\.go
+      linters:
+        - errcheck
+        - gosec
+
+    # Exclude e2e test files from errcheck and gosec (cleanup code intentionally ignores errors)
+    - path: ^e2e/
+      linters:
+        - errcheck
+        - gosec
+
+    # Exclude generated files
+    - path: zz_generated\.deepcopy\.go
+      linters:
+        - all
