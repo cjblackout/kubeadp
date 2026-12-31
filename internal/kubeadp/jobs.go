@@ -395,11 +395,14 @@ type JobUsage struct {
 
 // JobResult represents the final structured result of a job.
 type JobResult struct {
-	JobID    string    `json:"job_id"`
-	Status   string    `json:"status"`
-	Response string    `json:"response"`
-	Error    string    `json:"error"`
-	Usage    *JobUsage `json:"usage,omitempty"`
+	JobID    string `json:"job_id"`
+	Status   string `json:"status"`
+	Response string `json:"response"`
+	Error    string `json:"error"`
+	// Reason is the worker's recorded cause of a non-done terminal outcome
+	// (engine error text, or the kill reason for stopped/timed-out jobs).
+	Reason string    `json:"reason,omitempty"`
+	Usage  *JobUsage `json:"usage,omitempty"`
 }
 
 // Event represents a Server-Sent Event emitted by GET /api/v1/jobs/{id}/events.
