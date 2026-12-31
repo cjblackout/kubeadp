@@ -541,6 +541,7 @@ CASES = [
              journey="W9",
              description="a running job and a talking session survive a controller restart, neither lost nor restarted",
              run=run_controller_restart,
+             shared=True,
              replaces=["case_operator_stability_01_no_restarts",
                        "case_liveness_01_three_busy_jobs_no_restart"]),
     CaseSpec(case_id="W9-04", title="agent pod kill keeps the job and the session",
@@ -558,5 +559,6 @@ CASES = [
              journey="W9",
              description="after controller+worker+pod restarts the same jobs exist with stable startTime and the agent spec is unchanged",
              run=run_nothing_twice,
+             shared=True,
              replaces=["case_resilience_01_mock_llm_outage_recovery"]),
 ]

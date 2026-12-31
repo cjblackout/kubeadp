@@ -48,6 +48,12 @@ class CaseSpec:
     # by the moving portions, consumed by tests/stress/gen-moved.py to
     # keep tests/stress/MOVED.md honest. Never maintained by hand there.
     replaces: List[str] = field(default_factory=list)
+    # True when the case changes the whole cluster (applies a KubeadpConfig,
+    # a CRD, a cluster role, or restarts the controller). Such cases must
+    # not run in parallel with the other lanes (the runner's --lanes mode
+    # runs them alone); rule R3-1 checks that a case that does any of these
+    # declares shared=True.
+    shared: bool = False
 
     @property
     def id(self) -> str:
@@ -121,7 +127,14 @@ class Context:
         out = r.stdout + r.stderr
         self.assert_eq("cli.%s.code" % command, r.returncode, code)
         self.assert_in("cli.%s.output" % command, expected, out)
-        self.surfaces.prove("cli", command)
+        # A non-zero exit is a refusal (or a fault), not a run of the
+        # command's work: the command stays open until a case proves it
+        # with a zero exit, so a refusal-only use never closes it.
+        if code == 0:
+            self.surfaces.success("cli", command)
+            self.surfaces.prove("cli", command)
+        else:
+            self.surfaces.refuse("cli", command)
         return out
 
     def prove_pattern(self, kind: str, surface: str, actual: Any,
@@ -168,6 +181,15 @@ class Context:
         self.assert_eq(base + ".status", obs.get("status"), status)
         self.assert_eq(base + ".reason", obs.get("reason"), reason)
         self.surfaces.prove_condition(kind, ctype, status, reason)
+
+    def pin_runtime(self) -> None:
+        """Declare that this case manages the pod runtime itself (it
+        asserts the runtimeClassName an Agent gets from its template or
+        from the KubeadpConfig agentDefaults). In the gvisor pass the
+        runner then does not inject its runtimeClassName onto the agents
+        the case creates, so the case under tests its own runtime value
+        instead of the pass's."""
+        self.surfaces.pin_runtime()
 
     def assert_eq(self, label: str, actual: Any, expected: Any,
                   detail: str = "") -> None:
@@ -227,10 +249,27 @@ class CaseResult:
     failures: List[str]
     error: str = ""
     surfaces: Dict[str, Any] = field(default_factory=dict)
+    # The pod runtime the case ran on ("default" or "gvisor"). The runner
+    # runs the real suite once per runtime; the reports name the case with
+    # the runtime appended ("/gvisor") so both passes stay distinguishable.
+    runtime: str = "default"
+    # Whether the case accepted a manifest that runs pods (see
+    # started_a_pod); a case that starts no pod is not re-run on the
+    # second runtime, there is nothing to observe there.
+    pods_started: bool = False
+
+    @property
+    def case_name(self) -> str:
+        """The name the reports use: the case id, with the runtime appended
+        when it is not the cluster default."""
+        if self.runtime and self.runtime != "default":
+            return "%s/%s" % (self.case_id, self.runtime)
+        return self.case_id
 
     def to_json(self) -> Dict[str, Any]:
         return {
-            "case": self.case_id,
+            "case": self.case_name,
+            "runtime": self.runtime or "default",
             "title": self.title,
             "engine": self.engine,
             "status": self.status,
@@ -260,6 +299,24 @@ def discover_cases(journey_modules: List[Any]) -> List[CaseSpec]:
     return cases
 
 
+# Kinds of accepted manifests that lead to pods running in the cluster.
+# The runner uses this (started_a_pod) to decide which cases to re-run on
+# the second pod runtime: a case that accepted none of these starts no pod,
+# so the runtime cannot change its result and it runs once.
+POD_STARTING_KINDS = frozenset({
+    "Pod", "Job", "Agent", "AgentSession", "CronJob",
+    "Deployment", "StatefulSet", "DaemonSet",
+})
+
+
+def started_a_pod(surfaces: "SurfaceRecorder") -> bool:
+    """True when the case accepted a manifest of a kind that runs pods.
+
+    The accepted manifests are the ones the API server accepted (the
+    recorder's manifest hook), so a refused apply does not count."""
+    return bool(POD_STARTING_KINDS & frozenset(surfaces.accepted_kinds()))
+
+
 def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
     ctx = Context(case, engine, env)
     # Recording hooks: the REST clients and the cluster helpers call back
@@ -282,6 +339,10 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             lambda rest=env.rest: (getattr(rest, "_role", "") or "admin"))
     else:
         ctx.surfaces.set_context(caller="rest", caller_role="admin")
+    # The pod runtime this case runs on: the runner sets it per pass on the
+    # real cluster (default pass, then the gvisor pass); stub and fake
+    # clusters keep the default.
+    runtime = getattr(getattr(env, "cluster", None), "runtime", "default") or "default"
     t0 = time.time()
     try:
         case.run(ctx, engine)
@@ -294,6 +355,8 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
                 duration=time.time() - t0,
                 checks=0,
                 failures=["case performed zero assertions (rule R1-7)"],
+                runtime=runtime,
+                pods_started=started_a_pod(ctx.surfaces),
             )
         failures = ctx.recorder.failures
         return CaseResult(
@@ -305,6 +368,8 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             checks=ctx.recorder.count,
             failures=failures,
             surfaces=ctx.surfaces.dump() if not failures else {},
+            runtime=runtime,
+            pods_started=started_a_pod(ctx.surfaces),
         )
     except CaseError as e:
         return CaseResult(
@@ -315,6 +380,8 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             duration=time.time() - t0,
             checks=ctx.recorder.count,
             failures=ctx.recorder.failures or [str(e)],
+            runtime=runtime,
+            pods_started=started_a_pod(ctx.surfaces),
         )
     except Exception as e:  # noqa: BLE001 - a crash is a failed case, not a skip
         return CaseResult(
@@ -326,6 +393,8 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             checks=ctx.recorder.count,
             failures=["unexpected exception: %s: %s" % (type(e).__name__, e)],
             error=traceback.format_exc(limit=8),
+            runtime=runtime,
+            pods_started=started_a_pod(ctx.surfaces),
         )
 
 
@@ -372,7 +441,7 @@ def write_junit_report(path: str, results: List[CaseResult], mode: str) -> None:
     for r in results:
         lines.append(
             '    <testcase classname="kubeadp.system.%s" name="%s" time="%.3f">'
-            % (sx.escape(r.case_id), sx.escape("%s [%s]" % (r.case_id, r.engine)), r.duration)
+            % (sx.escape(r.case_name), sx.escape("%s [%s]" % (r.case_name, r.engine)), r.duration)
         )
         if r.status != "pass":
             detail = "\n".join(r.failures)

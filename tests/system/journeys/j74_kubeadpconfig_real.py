@@ -636,6 +636,7 @@ CASES = [
         journey="J74",
         description="Sets jobDefaults on KubeadpConfig/cluster, runs a Job, and verifies inherited settings.",
         run=_case_job_defaults_effect,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -644,6 +645,7 @@ CASES = [
         journey="J74",
         description="Sets observability.openTelemetry, proxy, and systemImage and verifies Deployment env vars and plugin-init image.",
         run=_case_otel_proxy_system_image,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -652,6 +654,7 @@ CASES = [
         journey="J74",
         description="Sets workerDefaults.a2a fields and verifies [worker] a2a_* keys in worker-config ConfigMap.",
         run=_case_worker_defaults_a2a,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -660,6 +663,7 @@ CASES = [
         journey="J74",
         description="Verifies [worker]/[common] TOML keys and AGENT_RUN_HINDSIGHT_API_KEY on Deployment.",
         run=_case_worker_defaults_inline,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -668,6 +672,7 @@ CASES = [
         journey="J74",
         description="Verifies AGENT_RUN_{HTTP,HTTPS,NO}_PROXY secretKeyRefs on Agent Deployment.",
         run=_case_worker_defaults_proxy_secrets,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -676,6 +681,7 @@ CASES = [
         journey="J74",
         description="Sets workerDefaults.stallPolicy and runs a stalled Job to verify stall retry scheduling.",
         run=_case_worker_defaults_stall_policy,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -684,6 +690,7 @@ CASES = [
         journey="J74",
         description="Sets workerDefaults.stallPolicy with short threshold and maxRetries=1 and verifies abort on a stalled Job.",
         run=_case_worker_defaults_stall_policy_controls,
+        shared=True,
         engines=["antigravity"],
     ),
 ]

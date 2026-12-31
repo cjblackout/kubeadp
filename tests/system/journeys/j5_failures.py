@@ -390,7 +390,8 @@ CASES = [
     CaseSpec(case_id="J5-06", title="controller restart loses no state", journey="J5",
              description="the operator restarts and a mid-run job keeps Running with a live "
                          "worker (nothing marked lost)",
-             run=run_controller_restart),
+             run=run_controller_restart,
+             shared=True),
     CaseSpec(case_id="J5-07", title="lost job is marked lost, not stuck Running", journey="J5",
               description="a job whose worker row is removed (clean action) -> Failed/JobLost, "
                           "not left Running",

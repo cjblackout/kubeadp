@@ -107,16 +107,23 @@ def _bucket(kind_items: dict) -> dict[str, set[str]]:
 
 def load_records(paths: list[pathlib.Path], wanted_mode: str
                  ) -> tuple[dict[str, set[str]], dict[str, set[str]],
-                            dict[str, set[str]], int, int]:
-    """Merge record files into (covered, applied, used) per kind.
+                            dict[str, set[str]],
+                            dict[str, dict[str, int]], int, int]:
+    """Merge record files into (covered, applied, used, usage) per kind.
 
     Only records whose mode equals wanted_mode are counted; legacy records
     without a mode are skipped with one summary warning.  A record file
     that cannot be read or parsed is an ERROR (exit 1), not a warning.
+
+    `usage` counts, per kind and surface, the number of distinct record
+    files in which the surface appears in any of the covered, applied or
+    used buckets: how often the system cases actually touched it.  The
+    open-surface listing (--open) sorts by this count, most used first.
     """
     covered: dict[str, set[str]] = {}
     applied: dict[str, set[str]] = {}
     used: dict[str, set[str]] = {}
+    usage: dict[str, dict[str, int]] = {}
     files: list[pathlib.Path] = []
     for p in paths:
         if p.is_dir():
@@ -152,6 +159,14 @@ def load_records(paths: list[pathlib.Path], wanted_mode: str
             applied.setdefault(kind, set()).update(items)
         for kind, items in _bucket(data.get("used")).items():
             used.setdefault(kind, set()).update(items)
+        mentioned = {}
+        for key in ("covered", "applied", "used"):
+            for kind, items in _bucket(data.get(key)).items():
+                mentioned.setdefault(kind, set()).update(items)
+        for kind, items in mentioned.items():
+            per = usage.setdefault(kind, {})
+            for s in items:
+                per[s] = per.get(s, 0) + 1
     if skipped_legacy:
         print("note: skipped %d record file(s) without a mode (written "
               "before the recording hardening)" % skipped_legacy,
@@ -159,7 +174,7 @@ def load_records(paths: list[pathlib.Path], wanted_mode: str
     if skipped_other:
         print("note: skipped %d record file(s) of other modes (counted "
               "mode: %s)" % (skipped_other, wanted_mode), file=sys.stderr)
-    return covered, applied, used, counted, 0
+    return covered, applied, used, usage, counted, 0
 
 
 def load_exceptions(path: pathlib.Path) -> dict[str, dict[str, str]]:
@@ -210,7 +225,8 @@ def main() -> int:
         if not p.exists():
             raise SystemExit("record path %s does not exist" % p)
     uni = universe()
-    covered, applied, used, counted, _skipped = load_records(paths, wanted_mode)
+    covered, applied, used, usage, counted, _skipped = load_records(
+        paths, wanted_mode)
     exceptions = load_exceptions(pathlib.Path(args.exceptions))
 
     rows = []
@@ -224,9 +240,13 @@ def main() -> int:
         unknown = [s for s in exc if s not in surfaces_u]
         if unknown:
             unknown_exc.extend("%s: %s" % (kind, s) for s in unknown)
+        # Open surfaces, most used first: a surface exercised by many
+        # record files is the cheapest to close, so it tops the --open
+        # list; ties keep alphabetical order.
         open_list = sorted(
-            s for s in surfaces_u
-            if not covered_of(kind, s, have) and s not in exc)
+            (s for s in surfaces_u
+             if not covered_of(kind, s, have) and s not in exc),
+            key=lambda s: (-usage.get(kind, {}).get(s, 0), s))
         exc_used = sum(1 for s in surfaces_u if s in exc
                        and not covered_of(kind, s, have))
         n = len(surfaces_u)
