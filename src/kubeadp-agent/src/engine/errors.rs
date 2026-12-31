@@ -1,16 +1,10 @@
-//! Engine error classification (design section 2.6).
+//! Engine error classification and HTTP response mapping.
 //!
-//! [`EngineError`] is the trait's error type. The endpoint layer maps
-//! [`EngineError::Unsupported`] to HTTP 501 with the body
-//! `{"error": ..., "code": "unsupported", "engine": <id>}` via
-//! [`to_response`]; the other variants are internal plumbing that maps to the
-//! existing 500/404 shapes.
-//!
-//! 501 is reserved for genuinely-impossible cases only: a future engine that
-//! honestly reports a gap on the conformance suite can ship while answering
-//! this body for that one endpoint. During E1 nothing routes through the
-//! trait yet -- this module exists so the mapping is testable and the
-//! endpoint layer has the arm in place.
+//! [`EngineError`] is the error type returned by [`crate::engine::Engine`]
+//! operations. [`to_response`] maps each variant to its HTTP status and JSON
+//! error body: `Unsupported` -> 501 `{"error", "code": "unsupported", "engine"}`,
+//! `UnknownEngine` -> 400 `unknown_engine`, `NotFound` -> 404, `Conflict` -> 409,
+//! `NotReady` -> 503, `AgentRun` -> mapped core status/code, `Internal` -> 500.
 
 use crate::engine::capability::CapEndpointKey;
 use crate::engine::run::{EngineId, RunId};

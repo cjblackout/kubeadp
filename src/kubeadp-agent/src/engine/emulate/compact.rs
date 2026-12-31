@@ -115,6 +115,41 @@ pub fn build_summary(workdir: &Path, policy: Option<&Path>) -> Result<String> {
     Ok(lines.join("\n"))
 }
 
+/// How long a compaction may take before its outcome is judged.
+pub const COMPACTION_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Upper bound on joining a compaction stdout reader after the child exits:
+/// the reader drains the tail of the stream into the probe, so the outcome can
+/// be judged only once it has been joined; a bounded join keeps a stuck reader
+/// from blocking the caller.
+pub const READER_JOIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Common error outcomes of a compaction child process across engines.
+#[derive(Debug)]
+pub enum CompactError {
+    EngineFailure { text: String },
+    NonZero { code: Option<i32>, last: String },
+    Timeout,
+    Probe(String),
+}
+
+/// Formats the `/compact` prompt with optional user guidance.
+pub fn compact_prompt(instructions: Option<&str>) -> String {
+    match instructions {
+        Some(text) if !text.trim().is_empty() => format!("/compact {}", text.trim()),
+        _ => "/compact".to_string(),
+    }
+}
+
+/// Formats the last assistant output snippet for compaction error messages.
+pub fn compact_tail(last: &str) -> String {
+    if last.trim().is_empty() {
+        "no assistant text was emitted".to_string()
+    } else {
+        last.to_string()
+    }
+}
+
 /// The source summary of the worktree a fork job was copied from, used as the
 /// first-prompt context of a fork's first retry (SPEC 3.6). Returns `None`
 /// when the source worktree is gone or unreadable rather than failing: the

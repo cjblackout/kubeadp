@@ -45,7 +45,7 @@ use crate::core::a2a::{
 use crate::orchestrate::sessions_api;
 use a2a::TaskState;
 use axum::extract::State;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::{Json, Router};
 
 use crate::orchestrate::session_control::{set_paused, SessionControlRegistry};
@@ -683,56 +683,12 @@ async fn session_deliver(
     State(sink): State<Arc<SessionMessageSink>>,
     Json(req): Json<DeliverMessage>,
 ) -> Response {
-    // An orchestrator serves sessions, not jobs: a `to.kind != "session"`
-    // (e.g. "job") is an unknown target, never a 400.
-    if req.to.kind != "session" {
-        return (
-            axum::http::StatusCode::NOT_FOUND,
-            axum::Json(serde_json::json!({
-                "code": "unknown_target",
-                "message": format!("no such session (kind '{}' is not served by an orchestrator)", req.to.kind),
-            })),
-        )
-            .into_response();
-    }
-
-    let session = req.to.name.clone();
-    let sender = req.from.address();
-    let meta = crate::core::a2a::DeliveryMeta {
-        hop: req.hop,
-        interrupt: false,
-        ..Default::default()
-    };
-    match MessageSink::deliver_with_meta(
-        &*sink,
-        &session,
-        &sender,
-        &req.framed(),
-        &req.message_id,
-        meta,
-    ) {
-        Ok(()) => (
-            axum::http::StatusCode::OK,
-            axum::Json(serde_json::json!({ "delivered": true, "delivery": "queued" })),
-        )
-            .into_response(),
-        Err(e) if e.code == a2a::error_code::TASK_NOT_FOUND => (
-            axum::http::StatusCode::NOT_FOUND,
-            axum::Json(serde_json::json!({
-                "code": "unknown_target",
-                "message": "no such session",
-            })),
-        )
-            .into_response(),
-        Err(e) => (
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(serde_json::json!({
-                "code": "target_unreachable",
-                "message": e.message,
-            })),
-        )
-            .into_response(),
-    }
+    crate::core::a2a::deliver_message::deliver_to_sink(
+        sink.as_ref(),
+        "session",
+        "an orchestrator",
+        &req,
+    )
 }
 
 /// Builds the orchestrator's server-routed delivery router (`POST

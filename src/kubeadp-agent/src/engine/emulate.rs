@@ -548,7 +548,7 @@ impl EmulatingEngine {
         // source job row): derive it from the source run, falling back to the
         // attached worker config.
         let state_root =
-            find_state_root(from).or_else(|| self.config().map(|c| c.state_root.clone()));
+            queue::find_state_root(from).or_else(|| self.config().map(|c| c.state_root.clone()));
         // Read the source job row up front (if any): a fork of a real job is a
         // real job again, and the fork's worktree is built as a linked git
         // worktree of the project repository at the source HEAD, carrying the
@@ -1340,28 +1340,6 @@ impl Engine for EmulatingEngine {
     ) -> Option<Box<dyn crate::engine::RemoteControlObserver>> {
         self.inner.new_remote_control_observer(session, pid)
     }
-}
-
-fn find_state_root(run: &Run) -> Option<PathBuf> {
-    if let Some(root) = run.meta.get("state_root").and_then(|v| v.as_str()) {
-        if Path::new(root).join("state.sqlite").is_file() {
-            return Some(PathBuf::from(root));
-        }
-    }
-    if run.workdir.join("state.sqlite").exists() {
-        return Some(run.workdir.clone());
-    }
-    if let Some(parent) = run.workdir.parent() {
-        if parent.join("state.sqlite").exists() {
-            return Some(parent.to_path_buf());
-        }
-        if let Some(gp) = parent.parent() {
-            if gp.join("state.sqlite").exists() {
-                return Some(gp.to_path_buf());
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]

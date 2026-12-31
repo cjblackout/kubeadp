@@ -50,7 +50,7 @@ use async_trait::async_trait;
 use crate::core::config::Config;
 use crate::core::job::{compute_status, JobMetadata, JobStatus};
 
-use crate::engine::capability::{Capability, CapabilityTable};
+use crate::engine::capability::CapabilityTable;
 use crate::engine::claude_code::session_pty::ClaudePtyAdapter;
 use crate::engine::run::{
     Compaction, ContextId, EngineEvent, ExitInfo, Run, RunId, RunKind, RunStatus,
@@ -955,42 +955,9 @@ impl Engine for OpenCodeEngine {
     }
 
     fn extract_todos(&self, log: &str) -> Vec<crate::engine::run::TodoItem> {
-        let mut latest: Vec<crate::engine::run::TodoItem> = Vec::new();
-        for line in log.lines() {
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
-                continue;
-            };
-            if val.get("type").and_then(|v| v.as_str()) != Some("tool_use") {
-                continue;
-            }
-            let Some(part) = val.get("part") else {
-                continue;
-            };
-            if part.get("tool").and_then(|v| v.as_str()) != Some("todowrite") {
-                continue;
-            }
-            let Some(todos) = part
-                .get("state")
-                .and_then(|s| s.get("input"))
-                .and_then(|i| i.get("todos"))
-                .and_then(|t| t.as_array())
-            else {
-                continue;
-            };
-            let parsed: Vec<crate::engine::run::TodoItem> = todos
-                .iter()
-                .filter_map(|item| {
-                    let content = item.get("content")?.as_str()?.to_string();
-                    let status = item
-                        .get("status")
-                        .and_then(|s| s.as_str())
-                        .map(|s| s.to_string());
-                    Some(crate::engine::run::TodoItem { content, status })
-                })
-                .collect();
-            latest = parsed;
-        }
-        latest
+        crate::engine::derive::todos(&crate::engine::derive::parse_log(log, |l| {
+            events::parse_opencode_events(l, None)
+        }))
     }
 
     fn list_models(
@@ -1426,193 +1393,33 @@ impl Engine for OpenCodeEngine {
         conn: &rusqlite::Connection,
         account_key: &str,
     ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
-        let now = chrono::Utc::now();
-        // Configured budgets are enforced locally from the usage ledger; the
-        // native provider probe would otherwise shadow them.
-        if let Some(snap) = crate::core::quota::providers::ledger::ledger_snapshot_if_budgeted(
+        crate::engine::derive::refresh_quota_with_fallback(
+            OPENCODE_ENGINE_ID,
+            config,
             conn,
-            "opencode",
             account_key,
-            &config.quota.budgets,
-            now,
-        ) {
-            return Ok(vec![snap]);
-        }
-        if config.quota.probe_opencode {
-            crate::core::quota::providers::opencode::refresh_opencode(config, account_key)
-                .map_err(|e| EngineError::Internal(format!("{e:#}")))
-        } else {
-            crate::core::quota::providers::ledger::snapshot_from_ledger(
-                conn,
-                "opencode",
-                account_key,
-                &config.quota.budgets,
-                now,
-            )
-            .map(|s| vec![s])
-            .map_err(|e| EngineError::Internal(format!("{e:#}")))
-        }
+            |now| {
+                if config.quota.probe_opencode {
+                    crate::core::quota::providers::opencode::refresh_opencode(config, account_key)
+                } else {
+                    crate::core::quota::providers::ledger::snapshot_from_ledger(
+                        conn,
+                        OPENCODE_ENGINE_ID,
+                        account_key,
+                        &config.quota.budgets,
+                        now,
+                    )
+                    .map(|s| vec![s])
+                }
+            },
+        )
     }
 
     fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<crate::engine::logs::LogEntry> {
-        use crate::engine::logs::{
-            extract_ts, has_quota_marker, parse_plain_control_line, value_text, LogEntry, LogKind,
-            LogLevel, LogPlane,
-        };
-        let trimmed = line.trim();
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-            return vec![parse_plain_control_line(line, job_id)];
-        };
-        let Some(obj) = val.as_object() else {
-            return vec![parse_plain_control_line(line, job_id)];
-        };
-        let ts = extract_ts(&val);
-        let ev_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let entry = match ev_type {
-            "text" => {
-                let text = obj
-                    .get("part")
-                    .and_then(|p| p.get("text"))
-                    .or_else(|| obj.get("text"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                LogEntry::new(
-                    LogPlane::Data,
-                    LogKind::Assistant,
-                    LogLevel::Info,
-                    text,
-                    job_id,
-                )
-                .with_ts(ts)
-            }
-            "reasoning" => {
-                let text = obj
-                    .get("part")
-                    .and_then(|p| p.get("text"))
-                    .or_else(|| obj.get("text"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                LogEntry::new(
-                    LogPlane::Data,
-                    LogKind::Reasoning,
-                    LogLevel::Debug,
-                    text,
-                    job_id,
-                )
-                .with_ts(ts)
-            }
-            "tool_use" => {
-                let part = obj.get("part").unwrap_or(&val);
-                let tool = part
-                    .get("tool")
-                    .or_else(|| part.get("name"))
-                    .and_then(|v| v.as_str())
-                    .map(ToString::to_string);
-                let state = part.get("state").unwrap_or(part);
-                let status = state
-                    .get("status")
-                    .and_then(|v| v.as_str())
-                    .map(ToString::to_string);
-                let is_result = status.as_deref() == Some("completed")
-                    || status.as_deref() == Some("error")
-                    || state.get("output").is_some();
-                let kind = if is_result {
-                    LogKind::ToolResult
-                } else {
-                    LogKind::ToolCall
-                };
-                let level = if status.as_deref() == Some("error") {
-                    LogLevel::Error
-                } else {
-                    LogLevel::Info
-                };
-                let text = if is_result {
-                    state
-                        .get("output")
-                        .or_else(|| state.get("error"))
-                        .map(value_text)
-                        .unwrap_or_default()
-                } else {
-                    state
-                        .get("input")
-                        .map(|v| v.to_string())
-                        .unwrap_or_else(|| trimmed.to_string())
-                };
-                LogEntry::new(LogPlane::Data, kind, level, text, job_id)
-                    .with_ts(ts)
-                    .with_tool(tool)
-                    .with_status(status)
-                    .with_input(state.get("input").cloned())
-                    .with_step(
-                        part.get("callID")
-                            .or_else(|| part.get("id"))
-                            .and_then(|v| v.as_str())
-                            .map(ToString::to_string),
-                    )
-            }
-            "step_start" | "step_finish" => {
-                let reason = obj
-                    .get("part")
-                    .and_then(|p| p.get("reason"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(ev_type);
-                LogEntry::new(
-                    LogPlane::Data,
-                    LogKind::Status,
-                    LogLevel::Debug,
-                    reason,
-                    job_id,
-                )
-                .with_ts(ts)
-                .with_status(Some(ev_type.to_string()))
-            }
-            "error" => {
-                // Quota detection may inspect the raw message, but the
-                // control-plane entry carries a fixed label plus a safe
-                // numeric code, never message content.
-                let msg = obj
-                    .get("error")
-                    .and_then(|e| {
-                        e.get("data")
-                            .and_then(|d| d.get("message"))
-                            .or_else(|| e.get("message"))
-                    })
-                    .map(value_text)
-                    .unwrap_or_default();
-                let kind = if has_quota_marker(&msg) || has_quota_marker(trimmed) {
-                    LogKind::Quota
-                } else {
-                    LogKind::ProviderError
-                };
-                let code = obj
-                    .get("error")
-                    .and_then(|e| e.get("data"))
-                    .and_then(|d| d.get("statusCode"))
-                    .or_else(|| {
-                        obj.get("error")
-                            .and_then(|e| e.get("data"))
-                            .and_then(|d| d.get("code"))
-                    })
-                    .and_then(|c| {
-                        c.as_u64()
-                            .or_else(|| c.as_f64().map(|f| f as u64))
-                            .or_else(|| c.as_str().and_then(|s| s.parse::<u64>().ok()))
-                    });
-                let label = match kind {
-                    LogKind::Quota => "Quota error",
-                    _ => "Provider error",
-                };
-                let text = match code {
-                    Some(c) => format!("{label} (code {c})"),
-                    None => label.to_string(),
-                };
-                LogEntry::new(LogPlane::Control, kind, LogLevel::Error, text, job_id).with_ts(ts)
-            }
-            _ => LogEntry::unrecognized_event(Some(ev_type), job_id).with_ts(ts),
-        };
-        vec![entry]
+        crate::engine::derive::log_entries(
+            &events::parse_opencode_events(line, Some(job_id)),
+            job_id,
+        )
     }
 
     fn capabilities(&self) -> CapabilityTable {
@@ -1651,9 +1458,6 @@ impl Engine for OpenCodeEngine {
             "session.message",
             "a2a.send_message",
         ];
-        // `Emulated` wins over `Native` in the builder (see capability.rs), so
-        // the declared sets mirror the antigravity fixture exactly.
-        let _ = Capability::Emulated;
         CapabilityTable::builder(OPENCODE_ENGINE_ID)
             .native(native)
             .emulated(emulated)

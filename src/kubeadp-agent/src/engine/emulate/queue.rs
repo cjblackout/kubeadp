@@ -202,7 +202,7 @@ pub fn is_queue_path(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn find_state_root(run: &Run) -> Option<PathBuf> {
+pub(crate) fn find_state_root(run: &Run) -> Option<PathBuf> {
     // The daemon's global state root, when known (carried on the job view by
     // `Run::from_job`). This is where the authoritative `state.sqlite` lives,
     // so the send-message queue writes to the `a2a_message` table there and

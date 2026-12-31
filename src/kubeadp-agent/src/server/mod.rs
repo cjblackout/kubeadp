@@ -95,11 +95,8 @@ pub fn router(state: AppState, auth: Arc<AuthManager>) -> Router {
 /// [`obs::add_observability`] after the auth layer). With no bearer token
 /// configured (only the explicit `api_allow_unauthenticated` path) the layer
 /// passes requests through untouched.
-pub fn router_with_rc(state: AppState, auth: Arc<AuthManager>) -> Router {
-    // E1: the engine registry defaults to empty (no engines registered yet);
-    // the role entry points pass their configured registry through
-    // `router_with_engines` in E3/E5.
-    let api_v1 = Router::new()
+fn base_api_v1_router() -> Router<AppState> {
+    Router::new()
         // start (POST body) / list (GET query)
         .route(
             "/jobs",
@@ -155,13 +152,14 @@ pub fn router_with_rc(state: AppState, auth: Arc<AuthManager>) -> Router {
             "/auth/credentials/{provider}",
             delete(auth_delete_credentials),
         )
-        .fallback(api_v1_not_found)
-        .with_state(state.clone())
-        .layer(Extension(state.clone()))
-        .layer(Extension(auth.clone()));
+}
 
-    #[cfg(feature = "engine")]
-    let api_v1 = api_v1
+#[cfg(feature = "engine")]
+fn with_run_control_routes<S>(api_v1: Router<S>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    api_v1
         .route("/capabilities", get(capabilities::capabilities_handler))
         .route("/runs/{run_id}/interrupt", post(runs::interrupt_run))
         .route("/runs/{run_id}/pause", post(runs::pause_run))
@@ -170,6 +168,17 @@ pub fn router_with_rc(state: AppState, auth: Arc<AuthManager>) -> Router {
         .route("/runs/{run_id}/revert", post(runs::revert_run))
         .route("/runs/{run_id}/todo", get(runs::todo_run))
         .route("/runs/{run_id}/permissions", get(runs::permissions_run))
+}
+
+pub fn router_with_rc(state: AppState, auth: Arc<AuthManager>) -> Router {
+    let api_v1 = base_api_v1_router()
+        .fallback(api_v1_not_found)
+        .with_state(state.clone())
+        .layer(Extension(state.clone()))
+        .layer(Extension(auth.clone()));
+
+    #[cfg(feature = "engine")]
+    let api_v1 = with_run_control_routes(api_v1)
         .layer(Extension(Arc::new(crate::state::RunRegistry::lazy(
             &state.state_root,
         ))))
@@ -182,11 +191,7 @@ pub fn router_with_rc(state: AppState, auth: Arc<AuthManager>) -> Router {
 }
 
 /// Engine-aware variant of [`router_with_rc`]: the same `/api/v1` routes plus
-/// `GET /api/v1/capabilities` carrying the caller's [`EngineRegistry`] (the
-/// role entry points construct it from config in E3/E5).
-///
-/// When the crate builds without the `engine` feature this is behaviourally
-/// identical to [`router_with_rc`] except for the registry.
+/// `GET /api/v1/capabilities` carrying the caller's [`EngineRegistry`].
 #[cfg(feature = "engine")]
 pub fn router_with_engines(
     state: AppState,
@@ -220,77 +225,7 @@ pub fn router_with_engines_and_runs(
     engines: Arc<EngineRegistry>,
     runs: Arc<crate::state::RunRegistry>,
 ) -> Router {
-    let api_v1 = Router::new()
-        .route(
-            "/jobs",
-            post(start_job).get(list_jobs).layer(START_BODY_LIMIT),
-        )
-        .route("/jobs/wait", post(wait_jobs))
-        .route("/jobs/repair", post(repair_all))
-        .route("/jobs/{job_id}", get(job_status))
-        .route("/jobs/{job_id}/clean", delete(clean_job))
-        .route("/jobs/{job_id}/kill", post(kill_job))
-        .route(
-            "/jobs/{job_id}/access-token",
-            put(job_access_token_put).delete(job_access_token_delete),
-        )
-        .route(
-            "/jobs/{job_id}/credentials",
-            put(job_run_creds_put).delete(job_run_creds_delete).layer(
-                axum::extract::DefaultBodyLimit::max(crate::core::run_creds::MAX_CREDS_BODY_BYTES),
-            ),
-        )
-        .route("/jobs/{job_id}/retry", post(retry_job))
-        .route("/jobs/{job_id}/repair", post(repair_job))
-        .route("/jobs/{job_id}/commit", post(commit_job))
-        .route("/jobs/{job_id}/discard", post(discard_job))
-        .route("/jobs/{job_id}/export", get(export_job))
-        .route("/jobs/{job_id}/review", post(review_job))
-        .route("/jobs/{job_id}/log", get(log_job))
-        .route("/jobs/{job_id}/diff", get(diff_job))
-        .route("/jobs/{job_id}/files", get(files_job))
-        .route("/jobs/{job_id}/cat", get(cat_job))
-        .route("/jobs/{job_id}/archive", get(archive_job))
-        .route("/jobs/{job_id}/result", get(result_job))
-        .route("/jobs/{job_id}/events", get(events::events_job))
-        .route("/projects", get(projects_cmd))
-        .route("/projects/{name}/branches", get(project_branches_cmd))
-        .route("/gc", post(gc_job))
-        .route("/init", post(init_job))
-        .route("/auth/status", get(auth_status))
-        .route("/info", get(info_cmd))
-        .route("/models", get(models_cmd))
-        .route("/quota", get(quota_cmd))
-        .route("/quota/refresh", post(quota_refresh))
-        .route("/quota/decisions", get(quota_decisions))
-        .route("/auth", post(start_auth))
-        .route("/auth/code", post(submit_auth_code))
-        .route("/auth/cancel", post(cancel_auth))
-        .route("/auth/methods", get(auth_methods))
-        .route("/auth/credentials", put(auth_set_credentials))
-        .route(
-            "/auth/credentials/{provider}",
-            delete(auth_delete_credentials),
-        )
-        .route("/capabilities", get(capabilities::capabilities_handler))
-        // E4 run-control endpoints (design 2.5): interrupt/pause/compact/
-        // fork/revert/todo, addressed by run id through the shared run
-        // registry. In E4 the routes resolve no runs in production (the
-        // drivers that populate the registry land in E3/E5); contracts are
-        // exercised by tests that register runs directly.
-        .route("/runs/{run_id}/interrupt", post(runs::interrupt_run))
-        .route("/runs/{run_id}/pause", post(runs::pause_run))
-        .route("/runs/{run_id}/compact", post(runs::compact_run))
-        .route("/runs/{run_id}/fork", post(runs::fork_run))
-        .route("/runs/{run_id}/revert", post(runs::revert_run))
-        .route("/runs/{run_id}/todo", get(runs::todo_run))
-        .route("/runs/{run_id}/permissions", get(runs::permissions_run))
-        // S2: the job-scoped run-control surface (the production
-        // counterpart of the run routes -- the run registry resolves no runs
-        // in production, but a job row always resolves). Each endpoint gates
-        // on the job's recorded engine's reported capability and dispatches
-        // through the E4 emulation wrapper, so claude/antigravity jobs answer the
-        // control surface with real behaviour.
+    let api_v1 = with_run_control_routes(base_api_v1_router())
         .route("/jobs/{job_id}/interrupt", post(runs::interrupt_job))
         .route("/jobs/{job_id}/pause", post(runs::pause_job))
         .route("/jobs/{job_id}/message", post(runs::message_job))

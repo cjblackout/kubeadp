@@ -41,6 +41,24 @@ pub struct JobUsage {
     pub cost: Option<f64>,
 }
 
+impl JobUsage {
+    /// Adds another usage sample into `self`, preserving `None` for optional
+    /// fields when neither side reported them.
+    pub fn add(&mut self, other: &JobUsage) {
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        if let Some(r) = other.reasoning_tokens {
+            self.reasoning_tokens = Some(self.reasoning_tokens.unwrap_or(0).saturating_add(r));
+        }
+        if let Some(c) = other.cache_tokens {
+            self.cache_tokens = Some(self.cache_tokens.unwrap_or(0).saturating_add(c));
+        }
+        if let Some(cost) = other.cost {
+            self.cost = Some(self.cost.unwrap_or(0.0) + cost);
+        }
+    }
+}
+
 /// The harness's own context id for a run: the claude session id / antigravity
 /// conversation id. `None` until the engine has created one.
 pub type ContextId = String;

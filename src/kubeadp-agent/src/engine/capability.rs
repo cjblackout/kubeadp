@@ -67,14 +67,9 @@ impl InjectChannel {
     }
 }
 
-/// The injection channels each engine supports (design §7.14). All
-/// engines support `hook`, `tool_result` and `idle_turn` (the parity
-/// requirement: the antigravity hook channel is a native antigravity plugin `PreInvocation`
-/// hook, verified live; the Claude Code hook channel is the
-/// PostToolUse/UserPromptSubmit/Stop hooks; the opencode hook channel is the
-/// harness's `experimental.chat.messages.transform` plugin, which
-/// splices the queued framed text into the outgoing model messages). Unknown
-/// engines answer empty (no injection).
+/// The injection channels each engine supports (design §7.14). All engines
+/// support `hook`, `tool_result` and `idle_turn`. Unknown engines answer empty
+/// (no injection).
 ///
 /// `Interrupt` is not listed: it is the explicit last resort every engine
 /// already reaches through the existing kill-and-resume, never an advertised

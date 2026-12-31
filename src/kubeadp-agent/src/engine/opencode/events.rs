@@ -11,96 +11,229 @@
 //! Only the pure parts (line parse) are implemented here and unit tested; the
 //! engine reads the job's log file and maps each line through this parser.
 
-use crate::engine::run::{EngineEvent, Role, RunStatus};
+use crate::engine::derive::{self, parse_json_object_line, parse_todo_array, ParsedEvent};
+use crate::engine::logs::{extract_ts, has_quota_marker, value_text};
+use crate::engine::run::{EngineEvent, JobUsage};
 
-/// Parses one opencode JSON-event line into zero or more [`EngineEvent`]s.
-///
-/// The typed surface the engine's `events()` returns. Line types:
-/// - `step_start`: the harness started a step -> `Status(Running)`.
-/// - `text`: a visible assistant text (`part.text`) -> `MessageDelta`.
-/// - `tool_use`: a tool invocation (`part.tool`, `part.state.input`) ->
-///   `ToolCall`.
-/// - `step_finish`: a completed turn; only `reason:"stop"` finishes the run ->
-///   `Done`.
-/// - `synthetic`: an A2A synthetic message (its own kind, with its
-///   `description`) -> `Synthetic`. Never a user message.
-/// - `error`: the terminal opencode error -> `Error` then `Done(Failed)`.
-///
-/// Non-JSON and unknown-typed lines are skipped (the raw log also carries
-/// banner/progress text).
-pub fn parse_opencode_line(line: &str) -> Vec<EngineEvent> {
+/// Parses one opencode NDJSON (or plain control) line into canonical
+/// [`ParsedEvent`]s. When `job_id` is `Some`, non-JSON and unrecognized JSON
+/// lines produce control-plane events for the job log stream.
+pub fn parse_opencode_events(line: &str, job_id: Option<&str>) -> Vec<ParsedEvent> {
     let trimmed = line.trim();
-    if trimmed.is_empty() || !trimmed.starts_with('{') {
-        return Vec::new();
-    }
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-        return Vec::new();
+    let value = match parse_json_object_line(line, job_id) {
+        Ok(v) => v,
+        Err(fallback) => return fallback,
     };
+    let obj = value
+        .as_object()
+        .expect("parse_json_object_line returns object");
+    let ts = extract_ts(&value);
+    let ev_type = obj.get("type").and_then(|t| t.as_str()).unwrap_or("");
     let mut events = Vec::new();
-    match value.get("type").and_then(|t| t.as_str()) {
-        Some("step_start") => events.push(EngineEvent::Status(RunStatus::Running)),
-        Some("text") => {
-            let text = value
-                .get("part")
-                .and_then(|p| p.get("text"))
-                .and_then(|t| t.as_str())
-                .unwrap_or_default();
-            if !text.is_empty() {
-                events.push(EngineEvent::MessageDelta {
-                    role: Role::Assistant,
-                    text: text.to_string(),
-                });
-            }
-        }
-        Some("tool_use") => {
-            let part = value.get("part");
-            let name = part
-                .and_then(|p| p.get("tool"))
-                .and_then(|t| t.as_str())
-                .unwrap_or("tool")
-                .to_string();
-            let input = part
-                .and_then(|p| p.get("state"))
-                .and_then(|s| s.get("input"))
-                .cloned()
-                .unwrap_or(serde_json::Value::Null);
-            events.push(EngineEvent::ToolCall { name, input });
-        }
-        Some("synthetic") => {
-            // An A2A synthetic message: its own kind, shown with its
-            // description, never as a user message.
-            let description = synthetic_description(&value);
-            events.push(EngineEvent::Synthetic { description });
-        }
-        Some("step_finish") => {
-            // A completed turn (reason "stop") finishes the run.
-            let reason = value
-                .get("part")
+    match ev_type {
+        "step_start" | "step_finish" => {
+            let part = obj.get("part");
+            let reason = part
                 .and_then(|p| p.get("reason"))
                 .and_then(|r| r.as_str())
-                .unwrap_or("");
-            if reason == "stop" {
-                events.push(EngineEvent::Done {
-                    status: RunStatus::Done,
+                .unwrap_or(ev_type)
+                .to_string();
+            let is_start = ev_type == "step_start";
+            let is_stop = !is_start && reason == "stop";
+            events.push(ParsedEvent::Step {
+                ts,
+                status: Some(ev_type.to_string()),
+                reason,
+                step: None,
+                is_start,
+                is_stop,
+            });
+            if !is_start {
+                if let Some(part) = part {
+                    let tokens = part.get("tokens");
+                    let input_tokens = tokens
+                        .and_then(|t| t.get("input"))
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0);
+                    let output_tokens = tokens
+                        .and_then(|t| t.get("output"))
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0);
+                    let reasoning_tokens = tokens
+                        .and_then(|t| t.get("reasoning"))
+                        .and_then(|v| v.as_u64());
+                    let cache_tokens = tokens.and_then(|t| t.get("cache")).map(|cache| {
+                        let read = cache.get("read").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let write = cache.get("write").and_then(|v| v.as_u64()).unwrap_or(0);
+                        read.saturating_add(write)
+                    });
+                    let cost = part.get("cost").and_then(|v| v.as_f64());
+                    events.push(ParsedEvent::Usage {
+                        usage: JobUsage {
+                            input_tokens,
+                            output_tokens,
+                            reasoning_tokens,
+                            cache_tokens,
+                            cost,
+                        },
+                    });
+                }
+            }
+        }
+        "text" => {
+            let text = obj
+                .get("part")
+                .and_then(|p| p.get("text"))
+                .or_else(|| obj.get("text"))
+                .and_then(|t| t.as_str())
+                .unwrap_or("")
+                .to_string();
+            events.push(ParsedEvent::AssistantText {
+                ts,
+                text,
+                step: None,
+            });
+        }
+        "reasoning" => {
+            let text = obj
+                .get("part")
+                .and_then(|p| p.get("text"))
+                .or_else(|| obj.get("text"))
+                .and_then(|t| t.as_str())
+                .unwrap_or("")
+                .to_string();
+            events.push(ParsedEvent::Reasoning {
+                ts,
+                text,
+                step: None,
+            });
+        }
+        "tool_use" => {
+            let part = obj.get("part").unwrap_or(&value);
+            let tool = part
+                .get("tool")
+                .or_else(|| part.get("name"))
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            let state = part.get("state").unwrap_or(part);
+            let status = state
+                .get("status")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            let input = state.get("input").cloned();
+            let step = part
+                .get("callID")
+                .or_else(|| part.get("id"))
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            let is_result = status.as_deref() == Some("completed")
+                || status.as_deref() == Some("error")
+                || state.get("output").is_some();
+            if is_result {
+                let output = state
+                    .get("output")
+                    .or_else(|| state.get("error"))
+                    .map(value_text)
+                    .unwrap_or_default();
+                events.push(ParsedEvent::ToolResult {
+                    ts,
+                    name: tool.clone(),
+                    output,
+                    input: input.clone(),
+                    is_error: status.as_deref() == Some("error"),
+                    status,
+                    step,
+                    emit_event: true,
+                });
+            } else {
+                let text = input
+                    .as_ref()
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| trimmed.to_string());
+                events.push(ParsedEvent::ToolCall {
+                    ts,
+                    name: tool.clone(),
+                    text,
+                    input: input.clone(),
+                    status,
+                    step,
+                    emit_event: true,
+                });
+            }
+            if tool.as_deref() == Some("todowrite") {
+                if let Some(arr) = input
+                    .as_ref()
+                    .and_then(|i| i.get("todos"))
+                    .and_then(|t| t.as_array())
+                {
+                    events.push(ParsedEvent::Todo {
+                        items: parse_todo_array(arr),
+                    });
+                }
+            }
+        }
+        "synthetic" => {
+            let description = synthetic_description(&value);
+            events.push(ParsedEvent::Synthetic { description });
+        }
+        "error" => {
+            // Quota detection may inspect the raw message, but the
+            // control-plane entry carries a fixed label plus a safe
+            // numeric code, never message content.
+            let raw_msg = obj
+                .get("error")
+                .and_then(|e| {
+                    e.get("data")
+                        .and_then(|d| d.get("message"))
+                        .or_else(|| e.get("message"))
+                })
+                .map(value_text)
+                .unwrap_or_default();
+            let quota = has_quota_marker(&raw_msg) || has_quota_marker(trimmed);
+            let code = obj
+                .get("error")
+                .and_then(|e| e.get("data"))
+                .and_then(|d| d.get("statusCode").or_else(|| d.get("code")))
+                .and_then(|c| {
+                    c.as_u64()
+                        .or_else(|| c.as_f64().map(|f| f as u64))
+                        .or_else(|| c.as_str().and_then(|s| s.parse::<u64>().ok()))
+                });
+            let label = if quota {
+                "Quota error"
+            } else {
+                "Provider error"
+            };
+            let log_text = match code {
+                Some(c) => format!("{label} (code {c})"),
+                None => label.to_string(),
+            };
+            events.push(ParsedEvent::Error {
+                ts,
+                message: raw_msg,
+                response: None,
+                log_text,
+                status: None,
+                quota,
+                default_event_msg: Some("opencode error"),
+                emit_event: true,
+            });
+        }
+        _ => {
+            if job_id.is_some() {
+                events.push(ParsedEvent::Unrecognized {
+                    ts,
+                    event: Some(ev_type.to_string()),
                 });
             }
         }
-        Some("error") => {
-            let message = value
-                .get("error")
-                .and_then(|e| e.get("data"))
-                .and_then(|d| d.get("message"))
-                .and_then(|m| m.as_str())
-                .unwrap_or("opencode error")
-                .to_string();
-            events.push(EngineEvent::Error { message });
-            events.push(EngineEvent::Done {
-                status: RunStatus::Failed,
-            });
-        }
-        _ => {}
     }
     events
+}
+
+/// Parses one opencode JSON-event line into zero or more [`EngineEvent`]s.
+pub fn parse_opencode_line(line: &str) -> Vec<EngineEvent> {
+    derive::to_engine_events(&parse_opencode_events(line, None))
 }
 
 /// Extracts the description of a `synthetic` event line, tolerating the
@@ -131,6 +264,7 @@ fn synthetic_description(value: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::run::{Role, RunStatus};
 
     // Real opencode 1.19.4 `run --format json` event lines (captured live
     // in-cluster): every field the parser reads is present.

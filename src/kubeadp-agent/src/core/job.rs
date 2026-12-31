@@ -2132,251 +2132,57 @@ pub fn determine_status_from_opencode(exit_code: Option<i32>, log: &str) -> JobS
     }
 }
 
-/// True when `log` carries a completed opencode run: a `step_finish` event
-/// whose `part.reason` is `"stop"` (the model answered the turn). Scanning
-/// backwards so the outcome of the LAST attempt wins; a `step_finish` with
-/// `reason:"tool-calls"` does not complete the job (opencode would continue
-/// the session with the tool result).
-fn scan_opencode_completed(log: &str) -> bool {
-    for line in last_attempt_log(log).lines().rev() {
-        let Some(value) = json_object_line(line) else {
-            continue;
-        };
-        if value.get("type").and_then(|t| t.as_str()) != Some("step_finish") {
-            continue;
-        }
-        let reason = value
-            .get("part")
-            .and_then(|p| p.get("reason"))
-            .and_then(|r| r.as_str())
-            .unwrap_or("");
-        return reason == "stop";
-    }
-    false
-}
-
-/// True when `log` carries the terminal `error` event opencode emits before
-/// exiting non-zero (`{"type":"error",...,"error":{...}}`). Scanning the last
-/// attempt only, so a stale error from a superseded attempt never misclassifies
-/// a later attempt.
-fn scan_opencode_error(log: &str) -> bool {
-    for line in last_attempt_log(log).lines().rev() {
-        let Some(value) = json_object_line(line) else {
-            continue;
-        };
-        if value.get("type").and_then(|t| t.as_str()) == Some("error") {
-            return true;
-        }
-    }
-    false
-}
-
-/// Returns the opencode job's final response text: the concatenated `text`
-/// event parts from the LAST attempt whose run data (the last `step_finish`
-/// or `error` event) follows any retry marker, joined by newlines. opencode
-/// has no single SUCCESS payload like antigravity/claude; the surfaced "response" is
-/// the visible assistant text of the last completed turn.
-pub fn extract_opencode_response(log: &str) -> Option<String> {
-    let current = last_attempt_log(log);
-    let mut texts: Vec<String> = Vec::new();
-    for value in last_attempt_log(current)
-        .lines()
-        .rev()
-        .filter_map(json_object_line)
-    {
-        if value.get("type").and_then(|t| t.as_str()) == Some("text") {
-            let text = value
-                .get("part")
-                .and_then(|p| p.get("text"))
-                .and_then(|t| t.as_str())
-                .unwrap_or("");
-            if !text.trim().is_empty() {
-                texts.push(text.to_string());
-            }
-        }
-    }
-    if texts.is_empty() {
-        return None;
-    }
-    texts.reverse();
-    Some(texts.join("\n"))
-}
-
-/// Returns the opencode job's error text: the `error.data.message` of the
-/// terminal `error` event (present when opencode exits non-zero, e.g. an
-/// upstream provider rejection).
-pub fn extract_opencode_error(log: &str) -> Option<String> {
-    for line in last_attempt_log(log).lines().rev() {
-        let Some(value) = json_object_line(line) else {
-            continue;
-        };
-        if value.get("type").and_then(|t| t.as_str()) != Some("error") {
-            continue;
-        }
-        let message = value
-            .get("error")
-            .and_then(|e| e.get("data"))
-            .and_then(|d| d.get("message"))
-            .and_then(|m| m.as_str())
-            .unwrap_or("");
-        if !message.trim().is_empty() {
-            return Some(message.to_string());
-        }
-        return None;
-    }
-    None
-}
-
-/// Extracts token usage and cost accounting from an opencode job log.
-/// Inspects `step_finish` lines from the last attempt, summing tokens and cost.
-/// Returns `None` if no `step_finish` events exist in the last attempt.
-pub fn extract_opencode_usage(log: &str) -> Option<crate::engine::JobUsage> {
-    let mut found_any = false;
-    let mut input_tokens: u64 = 0;
-    let mut output_tokens: u64 = 0;
-    let mut reasoning_tokens: Option<u64> = None;
-    let mut cache_tokens: Option<u64> = None;
-    let mut cost: Option<f64> = None;
-
-    for line in last_attempt_log(log).lines() {
-        let Some(value) = json_object_line(line) else {
-            continue;
-        };
-        if value.get("type").and_then(|t| t.as_str()) != Some("step_finish") {
-            continue;
-        }
-        let Some(part) = value.get("part") else {
-            continue;
-        };
-        found_any = true;
-
-        if let Some(tokens) = part.get("tokens") {
-            if let Some(inp) = tokens.get("input").and_then(|v| v.as_u64()) {
-                input_tokens = input_tokens.saturating_add(inp);
-            }
-            if let Some(out) = tokens.get("output").and_then(|v| v.as_u64()) {
-                output_tokens = output_tokens.saturating_add(out);
-            }
-            if let Some(res) = tokens.get("reasoning").and_then(|v| v.as_u64()) {
-                reasoning_tokens = Some(reasoning_tokens.unwrap_or(0).saturating_add(res));
-            }
-            if let Some(cache) = tokens.get("cache") {
-                let read = cache.get("read").and_then(|v| v.as_u64()).unwrap_or(0);
-                let write = cache.get("write").and_then(|v| v.as_u64()).unwrap_or(0);
-                let sum = read.saturating_add(write);
-                cache_tokens = Some(cache_tokens.unwrap_or(0).saturating_add(sum));
-            }
-        }
-
-        if let Some(c) = part.get("cost").and_then(|v| v.as_f64()) {
-            cost = Some(cost.unwrap_or(0.0) + c);
-        }
-    }
-
-    if !found_any {
-        return None;
-    }
-
-    Some(crate::engine::JobUsage {
-        input_tokens,
-        output_tokens,
-        reasoning_tokens,
-        cache_tokens,
-        cost,
+fn parse_opencode_attempt(log: &str) -> Vec<crate::engine::derive::ParsedEvent> {
+    crate::engine::derive::parse_log(last_attempt_log(log), |l| {
+        crate::engine::opencode::events::parse_opencode_events(l, None)
     })
 }
 
-/// Extracts token usage from an antigravity job log.
-///
-/// antigravity's structured result object (in either the legacy whole-line shape or
-/// the stream `{"event":"result","result":{...}}` shape, both recognised by
-/// [`structured_value`]) carries a `usage` object with `input_tokens`,
-/// `output_tokens`, `thinking_tokens`, `cache_read_tokens` and
-/// `total_tokens`. The `usage` is the run TOTAL, so the LAST result line
-/// that carries a `usage` object wins (never summed across lines). Only the
-/// last attempt is considered ([`last_attempt_log`]). Returns `None` when no
-/// structured result with usage is found.
-pub fn extract_antigravity_usage(log: &str) -> Option<crate::engine::JobUsage> {
-    let mut found: Option<crate::engine::JobUsage> = None;
-    for line in last_attempt_log(log).lines() {
-        let Some((_, value)) = structured_value(line) else {
-            continue;
-        };
-        let Some(usage) = value.get("usage") else {
-            continue;
-        };
-        let input_tokens = usage
-            .get("input_tokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let output_tokens = usage
-            .get("output_tokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let reasoning_tokens = usage.get("thinking_tokens").and_then(|v| v.as_u64());
-        let cache_tokens = usage.get("cache_read_tokens").and_then(|v| v.as_u64());
-        found = Some(crate::engine::JobUsage {
-            input_tokens,
-            output_tokens,
-            reasoning_tokens,
-            cache_tokens,
-            cost: None,
-        });
-    }
-    found
+/// True when `log` carries a completed opencode run: a `step_finish` event
+/// whose `part.reason` is `"stop"`. Scanning backwards so the outcome of the
+/// last attempt wins; a `step_finish` with `reason:"tool-calls"` does not
+/// complete the job (opencode would continue the session with the tool result).
+fn scan_opencode_completed(log: &str) -> bool {
+    crate::engine::derive::last_step_stopped(&parse_opencode_attempt(log))
 }
 
-/// Extracts token usage and cost from a claude stream-json job log.
-///
-/// claude Code's final `{"type":"result","subtype":"success",...}` line (the
-/// last attempt only, [`last_attempt_log`]) carries the run's cumulative
-/// `usage` object (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`,
-/// `cache_read_input_tokens`) and a top-level `total_cost_usd`. The LAST
-/// result line that carries a `usage` object wins (claude reports run-total
-/// usage, never per-line increments). Returns `None` when no result line
-/// with usage is found.
+/// True when `log` carries a terminal `error` event in the last attempt only,
+/// so a stale error from a superseded attempt never misclassifies a later one.
+fn scan_opencode_error(log: &str) -> bool {
+    crate::engine::derive::has_error(&parse_opencode_attempt(log))
+}
+
+/// Returns the opencode job's final response text from the last attempt.
+pub fn extract_opencode_response(log: &str) -> Option<String> {
+    crate::engine::derive::final_response(&parse_opencode_attempt(log), "\n")
+}
+
+/// Returns the opencode job's error text from the last attempt.
+pub fn extract_opencode_error(log: &str) -> Option<String> {
+    crate::engine::derive::final_error(&parse_opencode_attempt(log))
+}
+
+/// Extracts token usage and cost accounting from an opencode job log.
+pub fn extract_opencode_usage(log: &str) -> Option<crate::engine::JobUsage> {
+    crate::engine::derive::usage(&parse_opencode_attempt(log))
+}
+
+/// Extracts token usage from an antigravity job log (last attempt, last result
+/// line with a `usage` object wins).
+pub fn extract_antigravity_usage(log: &str) -> Option<crate::engine::JobUsage> {
+    crate::engine::derive::last_usage(&crate::engine::derive::parse_log(
+        last_attempt_log(log),
+        |l| crate::engine::antigravity::parse_antigravity_events(l, None),
+    ))
+}
+
+/// Extracts token usage and cost from a claude stream-json job log (last
+/// attempt, last result line with a `usage` object wins).
 pub fn extract_claude_code_usage(log: &str) -> Option<crate::engine::JobUsage> {
-    let mut found: Option<crate::engine::JobUsage> = None;
-    for line in last_attempt_log(log).lines() {
-        let Some(value) = json_object_line(line) else {
-            continue;
-        };
-        if value.get("type").and_then(|t| t.as_str()) != Some("result") {
-            continue;
-        }
-        let Some(usage) = value.get("usage") else {
-            continue;
-        };
-        let input_tokens = usage
-            .get("input_tokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let output_tokens = usage
-            .get("output_tokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let cache_creation = usage
-            .get("cache_creation_input_tokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let cache_read = usage
-            .get("cache_read_input_tokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-        let cache_tokens = cache_creation.saturating_add(cache_read);
-        let cost = value
-            .get("total_cost_usd")
-            .and_then(|v| v.as_f64())
-            .or_else(|| usage.get("cost").and_then(|v| v.as_f64()));
-        found = Some(crate::engine::JobUsage {
-            input_tokens,
-            output_tokens,
-            reasoning_tokens: None,
-            cache_tokens: Some(cache_tokens),
-            cost,
-        });
-    }
-    found
+    crate::engine::derive::last_usage(&crate::engine::derive::parse_log(
+        last_attempt_log(log),
+        |l| crate::engine::claude_code::stream_json::parse_claude_events(l, None),
+    ))
 }
 
 /// Strips ANSI escape sequences (CSI codes like `\x1b[32m`, OSC codes, etc.) from `input`.

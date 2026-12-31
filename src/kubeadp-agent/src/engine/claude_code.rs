@@ -16,8 +16,8 @@ use crate::core::job::{compute_status, JobMetadata, JobStatus};
 use crate::engine::capability::CapabilityTable;
 use crate::engine::claude_code::session_pty::ClaudePtyAdapter;
 use crate::engine::claude_code::stream_json::{
-    parse_result_session_id, parse_stream_json_line, render_text_request, stream_events,
-    StreamJsonArgs, StreamJsonMode, StreamMessage,
+    parse_claude_events, parse_result_session_id, render_text_request, StreamJsonArgs,
+    StreamJsonMode,
 };
 use crate::engine::opencode::serve::ServeProcessGuard;
 use crate::engine::run::{
@@ -50,15 +50,9 @@ pub const ENGINE_ID: &str = "claude-code";
 /// accumulate an unbounded transcript for a long-lived job.
 const JOB_EVENT_BUFFER_CAP: usize = 10_000;
 
-/// Upper bound on how long a native `/compact` resume may take before the
-/// engine gives up and reports the compaction as failed.
-const COMPACTION_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
-
-/// Upper bound on joining the compaction reader after the child has exited:
-/// the reader drains the tail of the stream into the probe, so the outcome
-/// can be judged only once it has been joined (a fixed sleep would race the
-/// tail). A bounded join keeps a stuck reader from blocking the caller.
-const READER_JOIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+use crate::engine::emulate::compact::{
+    compact_prompt, compact_tail, CompactError, COMPACTION_LIMIT, READER_JOIN_LIMIT,
+};
 
 /// Upper bound on the number of in-memory `JobHandle`s the engine tracks.
 ///
@@ -1040,44 +1034,9 @@ impl Engine for ClaudeCodeEngine {
     }
 
     fn extract_todos(&self, log: &str) -> Vec<crate::engine::run::TodoItem> {
-        let mut latest: Vec<crate::engine::run::TodoItem> = Vec::new();
-        for line in log.lines() {
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
-                continue;
-            };
-            let Some(content_arr) = val
-                .get("message")
-                .and_then(|m| m.get("content"))
-                .and_then(|c| c.as_array())
-                .or_else(|| val.get("content").and_then(|c| c.as_array()))
-            else {
-                continue;
-            };
-            for block in content_arr {
-                if block.get("type").and_then(|v| v.as_str()) == Some("tool_use")
-                    && block.get("name").and_then(|v| v.as_str()) == Some("TodoWrite")
-                {
-                    if let Some(todos) = block
-                        .get("input")
-                        .and_then(|i| i.get("todos"))
-                        .and_then(|t| t.as_array())
-                    {
-                        latest = todos
-                            .iter()
-                            .filter_map(|item| {
-                                let content = item.get("content")?.as_str()?.to_string();
-                                let status = item
-                                    .get("status")
-                                    .and_then(|s| s.as_str())
-                                    .map(|s| s.to_string());
-                                Some(crate::engine::run::TodoItem { content, status })
-                            })
-                            .collect();
-                    }
-                }
-            }
-        }
-        latest
+        crate::engine::derive::todos(&crate::engine::derive::parse_log(log, |l| {
+            stream_json::parse_claude_events(l, None)
+        }))
     }
 
     /// Returns the stable model aliases accepted by the `claude` CLI (`--model`)
@@ -1570,217 +1529,23 @@ impl Engine for ClaudeCodeEngine {
         conn: &rusqlite::Connection,
         account_key: &str,
     ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
-        let now = chrono::Utc::now();
-        // Configured budgets are enforced locally from the usage ledger; the
-        // native provider probe would otherwise shadow them.
-        if let Some(snap) = crate::core::quota::providers::ledger::ledger_snapshot_if_budgeted(
+        crate::engine::derive::refresh_quota_with_fallback(
+            ENGINE_ID,
+            config,
             conn,
-            "claude-code",
             account_key,
-            &config.quota.budgets,
-            now,
-        ) {
-            return Ok(vec![snap]);
-        }
-        crate::core::quota::providers::claude::refresh_claude(config, account_key)
-            .map(|s| vec![s])
-            .map_err(|e| EngineError::Internal(format!("{e:#}")))
+            |_| {
+                crate::core::quota::providers::claude::refresh_claude(config, account_key)
+                    .map(|s| vec![s])
+            },
+        )
     }
 
     fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<crate::engine::logs::LogEntry> {
-        use crate::engine::logs::{
-            extract_ts, has_quota_marker, parse_plain_control_line, value_text, LogEntry, LogKind,
-            LogLevel, LogPlane,
-        };
-        let trimmed = line.trim();
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-            return vec![parse_plain_control_line(line, job_id)];
-        };
-        let Some(obj) = val.as_object() else {
-            return vec![parse_plain_control_line(line, job_id)];
-        };
-        let ts = extract_ts(&val);
-        let ev_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let entry = match ev_type {
-            "system" => {
-                let subtype = obj.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
-                if matches!(subtype, "api_retry" | "rate_limit_event") {
-                    let status = obj
-                        .get("status")
-                        .or_else(|| obj.get("rate_limit_info").and_then(|r| r.get("status")))
-                        .and_then(|v| v.as_str())
-                        .map(ToString::to_string);
-                    let rejected = status
-                        .as_deref()
-                        .is_some_and(|s| matches!(s, "rejected" | "exhausted" | "error"));
-                    if rejected || subtype == "api_retry" {
-                        let kind = if has_quota_marker(trimmed) || subtype == "rate_limit_event" {
-                            LogKind::Quota
-                        } else {
-                            LogKind::ProviderError
-                        };
-                        let level = if rejected {
-                            LogLevel::Error
-                        } else {
-                            LogLevel::Warn
-                        };
-                        let text = if subtype == "rate_limit_event" {
-                            "Rate limit event"
-                        } else {
-                            "API retry"
-                        };
-                        return vec![LogEntry::new(LogPlane::Control, kind, level, text, job_id)
-                            .with_ts(ts)
-                            .with_status(status)];
-                    }
-                }
-                LogEntry::new(
-                    LogPlane::Data,
-                    LogKind::Status,
-                    LogLevel::Info,
-                    subtype,
-                    job_id,
-                )
-                .with_ts(ts)
-                .with_status(Some(subtype.to_string()))
-            }
-            "rate_limit_event" => {
-                let status = obj
-                    .get("status")
-                    .or_else(|| obj.get("rate_limit_info").and_then(|r| r.get("status")))
-                    .and_then(|v| v.as_str())
-                    .map(ToString::to_string);
-                let rejected = status
-                    .as_deref()
-                    .is_some_and(|s| matches!(s, "rejected" | "exhausted" | "error"));
-                if rejected {
-                    LogEntry::new(
-                        LogPlane::Control,
-                        LogKind::Quota,
-                        LogLevel::Error,
-                        "Rate limit event",
-                        job_id,
-                    )
-                    .with_ts(ts)
-                    .with_status(status)
-                } else {
-                    LogEntry::new(
-                        LogPlane::Data,
-                        LogKind::Status,
-                        LogLevel::Debug,
-                        trimmed,
-                        job_id,
-                    )
-                    .with_ts(ts)
-                    .with_status(status)
-                }
-            }
-            "assistant" | "user" => {
-                let content = obj.get("message").and_then(|m| m.get("content"));
-                let Some(blocks) = content.and_then(|c| c.as_array()) else {
-                    let kind = if ev_type == "user" {
-                        LogKind::Prompt
-                    } else {
-                        LogKind::Assistant
-                    };
-                    let text = content.map(value_text).unwrap_or_default();
-                    return vec![
-                        LogEntry::new(LogPlane::Data, kind, LogLevel::Info, text, job_id)
-                            .with_ts(ts),
-                    ];
-                };
-                return blocks
-                    .iter()
-                    .filter_map(|block| {
-                        let field = |name: &str| block.get(name).and_then(|v| v.as_str());
-                        let entry = |kind, level, text: String| {
-                            LogEntry::new(LogPlane::Data, kind, level, text, job_id)
-                                .with_ts(ts.clone())
-                        };
-                        match field("type")? {
-                            "text" => {
-                                let kind = if ev_type == "user" {
-                                    LogKind::Prompt
-                                } else {
-                                    LogKind::Assistant
-                                };
-                                Some(entry(kind, LogLevel::Info, field("text")?.to_string()))
-                            }
-                            "thinking" => Some(entry(
-                                LogKind::Reasoning,
-                                LogLevel::Debug,
-                                field("thinking")?.to_string(),
-                            )),
-                            "tool_use" => {
-                                let input = block.get("input").cloned();
-                                let text = input.as_ref().map(value_text).unwrap_or_default();
-                                Some(
-                                    entry(LogKind::ToolCall, LogLevel::Info, text)
-                                        .with_tool(field("name").map(ToString::to_string))
-                                        .with_input(input)
-                                        .with_step(field("id").map(ToString::to_string)),
-                                )
-                            }
-                            "tool_result" => {
-                                let failed =
-                                    block.get("is_error").and_then(|v| v.as_bool()) == Some(true);
-                                let (level, status) = if failed {
-                                    (LogLevel::Error, "error")
-                                } else {
-                                    (LogLevel::Info, "ok")
-                                };
-                                let text = match block.get("content") {
-                                    Some(serde_json::Value::Array(parts)) => parts
-                                        .iter()
-                                        .filter_map(|p| p.get("text").and_then(|v| v.as_str()))
-                                        .collect::<Vec<_>>()
-                                        .join("\n"),
-                                    Some(other) => value_text(other),
-                                    None => String::new(),
-                                };
-                                Some(
-                                    entry(LogKind::ToolResult, level, text)
-                                        .with_status(Some(status.to_string()))
-                                        .with_step(field("tool_use_id").map(ToString::to_string)),
-                                )
-                            }
-                            _ => None,
-                        }
-                    })
-                    .collect();
-            }
-            "result" => {
-                let is_err = obj.get("is_error").and_then(|v| v.as_bool()) == Some(true);
-                let subtype = obj.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
-                if is_err || subtype.starts_with("error") {
-                    let kind = if has_quota_marker(trimmed) {
-                        LogKind::Quota
-                    } else {
-                        LogKind::ProviderError
-                    };
-                    LogEntry::new(
-                        LogPlane::Control,
-                        kind,
-                        LogLevel::Error,
-                        "Run ended with an error",
-                        job_id,
-                    )
-                    .with_ts(ts)
-                    .with_status(Some(subtype.to_string()))
-                } else {
-                    let text = obj
-                        .get("result")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(trimmed)
-                        .to_string();
-                    LogEntry::new(LogPlane::Data, LogKind::Final, LogLevel::Info, text, job_id)
-                        .with_ts(ts)
-                        .with_status(Some(subtype.to_string()))
-                }
-            }
-            _ => LogEntry::unrecognized_event(Some(ev_type), job_id).with_ts(ts),
-        };
-        vec![entry]
+        crate::engine::derive::log_entries(
+            &stream_json::parse_claude_events(line, Some(job_id)),
+            job_id,
+        )
     }
 
     fn capabilities(&self) -> CapabilityTable {
@@ -2061,13 +1826,11 @@ fn read_job_stream(
         }
         // A malformed line is skipped (the reader stays alive for the rest of
         // the stream), matching the parser's tolerant contract.
-        if let Ok(message) = parse_stream_json_line(&line) {
-            let mapped = stream_events(std::slice::from_ref(&message));
-            if !mapped.is_empty() {
-                if let Ok(mut buffer) = events.lock() {
-                    for event in mapped {
-                        buffer.push(event);
-                    }
+        let mapped = crate::engine::derive::to_engine_events(&parse_claude_events(&line, None));
+        if !mapped.is_empty() {
+            if let Ok(mut buffer) = events.lock() {
+                for event in mapped {
+                    buffer.push(event);
                 }
             }
         }
@@ -2112,20 +1875,6 @@ enum CompactResult {
     /// The program reported there was nothing to compact (not enough
     /// messages); this is a valid answer, not a failure.
     Nothing,
-}
-
-/// Why a compaction did not succeed.
-#[derive(Debug)]
-enum CompactError {
-    /// The program reported a failed compaction; `text` is its reason (or a
-    /// clear generic message when it gave none).
-    EngineFailure { text: String },
-    /// The program exited non-zero.
-    NonZero { code: Option<i32>, last: String },
-    /// The program neither confirmed nor exited within [`COMPACTION_LIMIT`].
-    Timeout,
-    /// Probing the child failed.
-    Probe(String),
 }
 
 /// The exact refusal text the claude program reports when a conversation has
@@ -2228,43 +1977,32 @@ fn read_compact_stream(stdout: ChildStdout, probe: std::sync::Arc<std::sync::Mut
         if line.trim().is_empty() {
             continue;
         }
-        let Ok(message) = parse_stream_json_line(&line) else {
-            continue;
-        };
+        let parsed = parse_claude_events(&line, None);
         let mut p = probe.lock().unwrap_or_else(|e| e.into_inner());
-        match message {
-            StreamMessage::CompactBoundary {
-                tokens_before,
-                tokens_after,
-            } => {
-                p.boundary = true;
-                p.tokens_before = tokens_before;
-                p.tokens_after = tokens_after;
-            }
-            StreamMessage::CompactStatus { result, error } => {
-                p.compact_result = result;
-                p.compact_error = error;
-            }
-            other => {
-                for ev in stream_events(std::slice::from_ref(&other)) {
-                    match ev {
-                        EngineEvent::MessageDelta { text, .. } => p.last_text = text,
-                        EngineEvent::Error { message } => p.last_text = message,
-                        _ => {}
-                    }
+        for ev in &parsed {
+            match ev {
+                crate::engine::derive::ParsedEvent::CompactBoundary {
+                    tokens_before,
+                    tokens_after,
+                } => {
+                    p.boundary = true;
+                    p.tokens_before = *tokens_before;
+                    p.tokens_after = *tokens_after;
                 }
+                crate::engine::derive::ParsedEvent::CompactStatus { result, error } => {
+                    p.compact_result = result.clone();
+                    p.compact_error = error.clone();
+                }
+                _ => {}
             }
         }
-    }
-}
-
-/// Presents a compaction failure's last-output text, or a clear placeholder
-/// when the program emitted nothing at all.
-fn compact_tail(last: &str) -> String {
-    if last.trim().is_empty() {
-        "no assistant text was emitted".to_string()
-    } else {
-        last.to_string()
+        for ev in crate::engine::derive::to_engine_events(&parsed) {
+            match ev {
+                EngineEvent::MessageDelta { text, .. } => p.last_text = text,
+                EngineEvent::Error { message } => p.last_text = message,
+                _ => {}
+            }
+        }
     }
 }
 
@@ -2397,10 +2135,7 @@ impl ClaudeCodeEngine {
         conversation_id: &ContextId,
         instructions: Option<&str>,
     ) -> Result<LaunchPlan, EngineError> {
-        let prompt = match instructions {
-            Some(text) if !text.trim().is_empty() => format!("/compact {}", text.trim()),
-            _ => "/compact".to_string(),
-        };
+        let prompt = compact_prompt(instructions);
         // A compaction resume is a retry turn in every respect: its resume
         // argv, its env (sign-in, model, effort, permission mode) and its
         // input channel, differing only in the prompt, which is `/compact`.
@@ -2436,10 +2171,7 @@ impl ClaudeCodeEngine {
         instructions: Option<&str>,
     ) -> Result<Compaction, EngineError> {
         let adapter = self.adapter("session.compact")?;
-        let input = match instructions {
-            Some(text) if !text.trim().is_empty() => format!("/compact {}", text.trim()),
-            _ => "/compact".to_string(),
-        };
+        let input = compact_prompt(instructions);
         let run_workdir = run.workdir.clone();
         let run_id = run.id.clone();
         let probe = Run::new(run_id.clone(), RunKind::Session, run_workdir);

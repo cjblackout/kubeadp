@@ -90,3 +90,54 @@ impl DeliverMessage {
         super::ingress::frame_delivery(&self.from.address(), self.hop, &self.text)
     }
 }
+
+/// Shared `POST /api/v1/a2a/deliver` handler logic for both worker (jobs) and
+/// orchestrator (sessions). Maps wrong `to.kind` or `TASK_NOT_FOUND` to
+/// `404 unknown_target` and any other sink error to `503 target_unreachable`.
+pub fn deliver_to_sink<S: super::MessageSink + ?Sized>(
+    sink: &S,
+    expected_kind: &str,
+    role_label: &str,
+    req: &DeliverMessage,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if req.to.kind != expected_kind {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "code": "unknown_target",
+                "message": format!("no such {expected_kind} (kind '{}' is not served by {role_label})", req.to.kind),
+            })),
+        )
+            .into_response();
+    }
+    let sender = req.from.address();
+    let meta = super::DeliveryMeta {
+        hop: req.hop,
+        interrupt: false,
+        ..Default::default()
+    };
+    match sink.deliver_with_meta(&req.to.name, &sender, &req.framed(), &req.message_id, meta) {
+        Ok(()) => (
+            axum::http::StatusCode::OK,
+            axum::Json(serde_json::json!({ "delivered": true, "delivery": "queued" })),
+        )
+            .into_response(),
+        Err(e) if e.code == a2a::error_code::TASK_NOT_FOUND => (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "code": "unknown_target",
+                "message": format!("no such {expected_kind}"),
+            })),
+        )
+            .into_response(),
+        Err(e) => (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({
+                "code": "target_unreachable",
+                "message": e.message,
+            })),
+        )
+            .into_response(),
+    }
+}

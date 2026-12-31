@@ -47,7 +47,7 @@ use crate::core::a2a::DeliveryMeta;
 use crate::engine::capability::InjectChannel;
 use a2a::A2AError as SdkA2AError;
 use axum::extract::State;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::{Json, Router};
 
 /// Bound on the sink's global idempotency cache of delivered message ids.
@@ -1044,64 +1044,7 @@ pub async fn deliver(
     State(sink): State<Arc<JobMessageSink>>,
     Json(req): Json<crate::core::a2a::deliver_message::DeliverMessage>,
 ) -> Response {
-    // A worker has no sessions: a `to.kind == "session"` (or anything other
-    // than a job) is an unknown target, never a 400.
-    if req.to.kind != "job" {
-        return (
-            axum::http::StatusCode::NOT_FOUND,
-            axum::Json(serde_json::json!({
-                "code": "unknown_target",
-                "message": format!("no such job (kind '{}' is not served by a worker)", req.to.kind),
-            })),
-        )
-            .into_response();
-    }
-
-    let task_id = &req.to.name;
-    let sender = req.from.address();
-    let meta = crate::core::a2a::DeliveryMeta {
-        hop: req.hop,
-        interrupt: false,
-        ..Default::default()
-    };
-    // `MessageSink::deliver_with_meta` returns the SDK's `a2a::A2AError`
-    // (`SdkA2AError`), whose `code` is the standard A2A numeric error code
-    // (e.g. `a2a::error_code::TASK_NOT_FOUND`). Map the terminal
-    // `taskNotFound` to a stable `404 unknown_target` for the kubeadp server;
-    // any OTHER failure inside the sink is an internal failure and answers
-    // `503 target_unreachable` (the review requires never 400 for a failure
-    // inside the agent).
-    match sink.deliver_with_meta(task_id, &sender, &req.framed(), &req.message_id, meta) {
-        Ok(()) => {
-            // The worker's `deliver_with_meta` (default path, no interrupt)
-            // always ENQUEUES into the job's durable inbox and lets the hook
-            // or escalation ladder deliver it at the next boundary, so the
-            // delivery is reported as `queued` (mirroring the mesh `send`:
-            // a fresh inbound message in the inbox maps the task to
-            // `submitted`/queued, never synchronously injected).
-            (
-                axum::http::StatusCode::OK,
-                axum::Json(serde_json::json!({ "delivered": true, "delivery": "queued" })),
-            )
-                .into_response()
-        }
-        Err(e) if e.code == a2a::error_code::TASK_NOT_FOUND => (
-            axum::http::StatusCode::NOT_FOUND,
-            axum::Json(serde_json::json!({
-                "code": "unknown_target",
-                "message": "no such job",
-            })),
-        )
-            .into_response(),
-        Err(e) => (
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(serde_json::json!({
-                "code": "target_unreachable",
-                "message": e.message,
-            })),
-        )
-            .into_response(),
-    }
+    crate::core::a2a::deliver_message::deliver_to_sink(sink.as_ref(), "job", "a worker", &req)
 }
 
 /// Builds the server-routed delivery router. The caller merges this onto the

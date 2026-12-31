@@ -1,38 +1,30 @@
-//! The pluggable engine layer (design section 2).
+//! The pluggable engine layer.
 //!
-//! [`Engine`] is the object-safe, async, `Send + Sync` trait every harness
-//! (claude, antigravity, later engines) implements. It has a job mode and a session
-//! mode plus the shared control surface whose E4 emulation layer fronts. The
-//! endpoint layer only ever talks to the trait (or to an emulation wrapper)
-//! -- no endpoint may name `antigravity`/`claude` after E1.
-//!
-//! E1 wires the module tree, the run model, the capability table and the 501
-//! plumbing. E3 adds the antigravity job engine ([`antigravity::AntigravityEngine`]) behind the trait
-//! (design migration step M2): a thin adapter that delegates to the exact
-//! `core::commands::*` / `core::runner` functions the job API already uses,
-//! so no behaviour moves and no existing endpoint changes. The registry and
-//! the selection precedence (request > config > per-role default) still
-//! exist; the worker role registers the antigravity engine at startup so `/api/v1`
-//! resolves and reports it. The claude engine and the emulation layer follow
-//! in E2/E4.
+//! [`Engine`] is the object-safe, async, `Send + Sync` trait implemented by
+//! every harness (`antigravity`, `claude-code`, `opencode`). It covers job
+//! mode, session mode, structured event/log derivation ([`derive`]), and the
+//! shared control surface fronted by [`emulate::EmulatingEngine`]. The
+//! endpoint layer talks only to [`Engine`] and [`EngineRegistry`] without
+//! branching on engine names.
 //!
 //! The module is behind the `server` feature so the pure `cli` build stays
 //! untouched.
 
 pub mod antigravity;
 pub mod capability;
+pub mod derive;
 pub mod emulate;
 pub mod errors;
 pub mod logs;
 pub mod run;
 pub mod setup;
 
-/// The claude engine (E2): stream-json job driver, transcript parser
-/// and the PTY session adapter over the supervisor machinery.
+/// The Claude Code engine: stream-json job driver, transcript parser,
+/// and PTY session adapter.
 pub mod claude_code;
 
-/// The opencode engine: a job driver over the opencode `run` CLI and a
-/// PTY session adapter mirroring the antigravity live mode.
+/// The OpenCode engine: job driver over the `opencode run` CLI and
+/// server-backed session adapter.
 pub mod opencode;
 
 mod agnostic;

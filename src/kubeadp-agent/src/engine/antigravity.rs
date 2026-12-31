@@ -31,11 +31,11 @@ use crate::core::config::Config;
 use crate::core::job::{compute_status, JobMetadata, JobStatus};
 use crate::core::runner::launch_background_job;
 
-use crate::engine::capability::{Capability, CapabilityTable};
+use crate::engine::capability::CapabilityTable;
 use crate::engine::claude_code::session_pty::ClaudePtyAdapter;
 use crate::engine::opencode::serve::ServeProcessGuard;
 use crate::engine::run::{
-    Compaction, ContextId, EngineEvent, ExitInfo, Role, Run, RunId, RunKind, RunStatus,
+    Compaction, ContextId, EngineEvent, ExitInfo, Run, RunId, RunKind, RunStatus,
 };
 use crate::engine::{
     Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, SessionDef, SessionSpec,
@@ -188,87 +188,199 @@ impl AntigravityEngine {
             Ok(bytes) => bytes,
             Err(_) => return Ok(Vec::new()),
         };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let mut events = Vec::new();
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || !trimmed.starts_with('{') {
-                continue;
-            }
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-                continue;
-            };
-            match value.get("event").and_then(|e| e.as_str()) {
-                Some("init") => events.push(EngineEvent::Status(RunStatus::Running)),
-                Some("step_update") => {
-                    let step = value.get("step_update");
-                    let text_delta = step
-                        .and_then(|s| s.get("text_delta"))
-                        .and_then(|t| t.as_str())
-                        .unwrap_or_default();
-                    if !text_delta.is_empty() {
-                        events.push(EngineEvent::MessageDelta {
-                            role: Role::Assistant,
-                            text: text_delta.to_string(),
+        let text = String::from_utf8_lossy(&bytes);
+        let parsed = crate::engine::derive::parse_log(&text, |l| parse_antigravity_events(l, None));
+        Ok(crate::engine::derive::to_engine_events(&parsed))
+    }
+}
+
+/// Parses one antigravity NDJSON (or plain control) line into canonical
+/// [`crate::engine::derive::ParsedEvent`]s.
+pub(crate) fn parse_antigravity_events(
+    line: &str,
+    job_id: Option<&str>,
+) -> Vec<crate::engine::derive::ParsedEvent> {
+    use crate::engine::derive::{parse_json_object_line, parse_todo_array, ParsedEvent};
+    use crate::engine::logs::{extract_ts, has_quota_marker, value_text};
+    let trimmed = line.trim();
+    let val = match parse_json_object_line(line, job_id) {
+        Ok(v) => v,
+        Err(fallback) => return fallback,
+    };
+    let obj = val
+        .as_object()
+        .expect("parse_json_object_line returns object");
+    let ts = extract_ts(&val);
+    let ev = obj.get("event").and_then(|v| v.as_str()).unwrap_or("");
+    let mut events = Vec::new();
+    match ev {
+        "init" => events.push(ParsedEvent::Step {
+            ts,
+            status: None,
+            reason: ev.to_string(),
+            step: None,
+            is_start: true,
+            is_stop: false,
+        }),
+        "step_update" => {
+            let step = obj.get("step_update").unwrap_or(&val);
+            let field = |name: &str| step.get(name).and_then(|v| v.as_str());
+            let step_type = field("step_type").unwrap_or("");
+            let step_id = step
+                .get("step_index")
+                .map(|index| format!("{}/{index}", field("conversation_id").unwrap_or("")));
+            match (step_type, field("text_delta")) {
+                ("tool", _) => {
+                    let info = step.get("tool_info");
+                    let input = info.and_then(|i| i.get("parameters")).cloned();
+                    let state = field("state").unwrap_or("ACTIVE");
+                    let tool = field("tool_name").map(ToString::to_string);
+                    let status = Some(state.to_ascii_lowercase());
+                    if state == "ACTIVE" {
+                        events.push(ParsedEvent::ToolCall {
+                            ts,
+                            name: tool,
+                            text: input.as_ref().map(value_text).unwrap_or_default(),
+                            input: input.clone(),
+                            status,
+                            step: step_id,
+                            emit_event: false,
+                        });
+                    } else {
+                        let output = info
+                            .and_then(|i| i.get("output"))
+                            .map(value_text)
+                            .unwrap_or_default();
+                        events.push(ParsedEvent::ToolResult {
+                            ts,
+                            name: tool,
+                            output,
+                            input: input.clone(),
+                            status,
+                            is_error: state == "ERROR",
+                            step: step_id,
+                            emit_event: false,
                         });
                     }
-                    // A `todo_write` tool step surfaces its `todos` array as
-                    // [`EngineEvent::Todo`] items, feeding the emulated todo
-                    // list the same way claude `TodoWrite` and opencode
-                    // `todowrite` do.
-                    if step
-                        .and_then(|s| s.get("step_type"))
-                        .and_then(|t| t.as_str())
-                        == Some("tool")
+                    if let Some(arr) = input
+                        .as_ref()
+                        .and_then(|p| p.get("todos"))
+                        .and_then(|t| t.as_array())
                     {
-                        if let Some(todos) = step
-                            .and_then(|s| s.get("tool_info"))
-                            .and_then(|ti| ti.get("parameters"))
-                            .and_then(|p| p.get("todos"))
-                            .and_then(|t| t.as_array())
-                        {
-                            for item in todos {
-                                if let Some(content) = item.get("content").and_then(|c| c.as_str())
-                                {
-                                    let status = item
-                                        .get("status")
-                                        .and_then(|s| s.as_str())
-                                        .map(|s| s.to_string());
-                                    events.push(EngineEvent::Todo(crate::engine::run::TodoItem {
-                                        content: content.to_string(),
-                                        status,
-                                    }));
-                                }
-                            }
+                        let items = parse_todo_array(arr);
+                        if !items.is_empty() {
+                            events.push(ParsedEvent::Todo { items });
                         }
                     }
                 }
-                Some("result") => {
-                    let inner = value.get("result");
-                    let ok = inner.and_then(|r| r.get("status")).and_then(|s| s.as_str())
-                        == Some("SUCCESS");
-                    let response = inner
-                        .and_then(|r| r.get("response"))
-                        .and_then(|r| r.as_str())
-                        .unwrap_or_default();
-                    let done = if ok {
-                        RunStatus::Done
-                    } else {
-                        RunStatus::Failed
-                    };
-                    if !response.is_empty() {
-                        events.push(EngineEvent::MessageDelta {
-                            role: Role::Assistant,
-                            text: response.to_string(),
-                        });
-                    }
-                    events.push(EngineEvent::Done { status: done });
-                }
-                _ => {}
+                ("agent_response" | "", Some(text)) => events.push(ParsedEvent::AssistantText {
+                    ts,
+                    text: text.to_string(),
+                    step: step_id,
+                }),
+                _ => events.push(ParsedEvent::Step {
+                    ts,
+                    status: None,
+                    reason: step_type.to_string(),
+                    step: step_id,
+                    is_start: false,
+                    is_stop: false,
+                }),
             }
         }
-        Ok(events)
+        "result" => {
+            let result = obj.get("result").unwrap_or(&val);
+            let field = |name: &str| result.get(name).and_then(|v| v.as_str());
+            let status = field("status").unwrap_or("SUCCESS");
+            let log_ok = status.eq_ignore_ascii_case("SUCCESS")
+                || status.eq_ignore_ascii_case("OK")
+                || status.eq_ignore_ascii_case("DONE");
+            let response = field("response").map(ToString::to_string);
+            if log_ok {
+                events.push(ParsedEvent::Completed {
+                    ts,
+                    log_text: response.clone().unwrap_or_else(|| trimmed.to_string()),
+                    response,
+                    status: Some(status.to_string()),
+                    done_ok: status == "SUCCESS",
+                    emit_event: true,
+                });
+            } else {
+                events.push(ParsedEvent::Error {
+                    ts,
+                    message: String::new(),
+                    response,
+                    log_text: "Run ended with an error".to_string(),
+                    status: Some(status.to_string()),
+                    quota: has_quota_marker(trimmed),
+                    default_event_msg: None,
+                    emit_event: true,
+                });
+            }
+            if let Some(u) = parse_antigravity_usage(result) {
+                events.push(ParsedEvent::Usage { usage: u });
+            }
+        }
+        "" => {
+            if let Some(status) = obj.get("status").and_then(|v| v.as_str()) {
+                let ok = status.eq_ignore_ascii_case("SUCCESS")
+                    || status.eq_ignore_ascii_case("OK")
+                    || status.eq_ignore_ascii_case("DONE");
+                if ok {
+                    events.push(ParsedEvent::Completed {
+                        ts,
+                        response: None,
+                        log_text: trimmed.to_string(),
+                        status: Some(status.to_string()),
+                        done_ok: false,
+                        emit_event: false,
+                    });
+                } else {
+                    events.push(ParsedEvent::Error {
+                        ts,
+                        message: String::new(),
+                        response: None,
+                        log_text: "Run ended with an error".to_string(),
+                        status: Some(status.to_string()),
+                        quota: has_quota_marker(trimmed),
+                        default_event_msg: None,
+                        emit_event: false,
+                    });
+                }
+                if let Some(u) = parse_antigravity_usage(&val) {
+                    events.push(ParsedEvent::Usage { usage: u });
+                }
+            } else if job_id.is_some() {
+                events.push(ParsedEvent::Unrecognized { ts, event: None });
+            }
+        }
+        _ => {
+            if job_id.is_some() {
+                events.push(ParsedEvent::Unrecognized {
+                    ts,
+                    event: Some(ev.to_string()),
+                });
+            }
+        }
     }
+    events
+}
+
+fn parse_antigravity_usage(val: &serde_json::Value) -> Option<crate::engine::run::JobUsage> {
+    let usage = val.get("usage")?;
+    Some(crate::engine::run::JobUsage {
+        input_tokens: usage
+            .get("input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+        output_tokens: usage
+            .get("output_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+        reasoning_tokens: usage.get("thinking_tokens").and_then(|v| v.as_u64()),
+        cache_tokens: usage.get("cache_read_tokens").and_then(|v| v.as_u64()),
+        cost: None,
+    })
 }
 
 /// Maps an `anyhow` error from the core auth flow to an [`EngineError`],
@@ -449,10 +561,7 @@ fn after_conversation_id(after: &str) -> bool {
     remainder.trim_start().starts_with("not found")
 }
 
-/// How long a compaction may take before its outcome is judged.
-const COMPACTION_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
-/// Upper bound on joining a compaction stdout reader after the child exits.
-const READER_JOIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+use crate::engine::emulate::compact::{CompactError, COMPACTION_LIMIT, READER_JOIN_LIMIT};
 
 /// The compaction evidence collected by the stdout reader: whether the child
 /// confirmed through a checkpoint step and the last assistant text seen.
@@ -460,15 +569,6 @@ const READER_JOIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5)
 struct AntigravityCompactProbe {
     confirmed: bool,
     last_text: String,
-}
-
-/// The error shape of an antigravity compaction child.
-#[derive(Debug)]
-enum CompactError {
-    EngineFailure { text: String },
-    NonZero { code: Option<i32>, last: String },
-    Timeout,
-    Probe(String),
 }
 
 /// Reads the antigravity `stream-json` compaction output and records whether a
@@ -1407,148 +1507,19 @@ impl Engine for AntigravityEngine {
         conn: &rusqlite::Connection,
         account_key: &str,
     ) -> Result<Vec<crate::core::quota::model::QuotaSnapshot>, EngineError> {
-        let now = chrono::Utc::now();
-        // Configured budgets are enforced locally from the usage ledger; the
-        // native provider probe would otherwise shadow them.
-        if let Some(snap) = crate::core::quota::providers::ledger::ledger_snapshot_if_budgeted(
+        crate::engine::derive::refresh_quota_with_fallback(
+            ANTIGRAVITY_ENGINE_ID,
+            config,
             conn,
-            "antigravity",
             account_key,
-            &config.quota.budgets,
-            now,
-        ) {
-            return Ok(vec![snap]);
-        }
-        crate::core::quota::providers::antigravity::refresh_antigravity(config, account_key)
-            .map_err(|e| EngineError::Internal(format!("{e:#}")))
+            |_| {
+                crate::core::quota::providers::antigravity::refresh_antigravity(config, account_key)
+            },
+        )
     }
 
     fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<crate::engine::logs::LogEntry> {
-        use crate::engine::logs::{
-            extract_ts, has_quota_marker, parse_plain_control_line, value_text, LogEntry, LogKind,
-            LogLevel, LogPlane,
-        };
-        let trimmed = line.trim();
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-            return vec![parse_plain_control_line(line, job_id)];
-        };
-        let Some(obj) = val.as_object() else {
-            return vec![parse_plain_control_line(line, job_id)];
-        };
-        let ts = extract_ts(&val);
-        let ev = obj.get("event").and_then(|v| v.as_str()).unwrap_or("");
-        let entry = match ev {
-            "init" => LogEntry::new(LogPlane::Data, LogKind::Status, LogLevel::Debug, ev, job_id)
-                .with_ts(ts),
-            "step_update" => {
-                let step = obj.get("step_update").unwrap_or(&val);
-                let field = |name: &str| step.get(name).and_then(|v| v.as_str());
-                let step_type = field("step_type").unwrap_or("");
-                let step_id = step
-                    .get("step_index")
-                    .map(|index| format!("{}/{index}", field("conversation_id").unwrap_or("")));
-                match (step_type, field("text_delta")) {
-                    ("tool", _) => {
-                        let info = step.get("tool_info");
-                        let input = info.and_then(|i| i.get("parameters")).cloned();
-                        let state = field("state").unwrap_or("ACTIVE");
-                        let level = if state == "ERROR" {
-                            LogLevel::Error
-                        } else {
-                            LogLevel::Info
-                        };
-                        let (kind, text) = if state == "ACTIVE" {
-                            (LogKind::ToolCall, input.as_ref().map(value_text))
-                        } else {
-                            let output = info.and_then(|i| i.get("output"));
-                            (LogKind::ToolResult, output.map(value_text))
-                        };
-                        let text = text.unwrap_or_default();
-                        LogEntry::new(LogPlane::Data, kind, level, text, job_id)
-                            .with_tool(field("tool_name").map(ToString::to_string))
-                            .with_status(Some(state.to_ascii_lowercase()))
-                            .with_input(input)
-                    }
-                    ("agent_response" | "", Some(text)) => LogEntry::new(
-                        LogPlane::Data,
-                        LogKind::Assistant,
-                        LogLevel::Info,
-                        text,
-                        job_id,
-                    ),
-                    // Usage counters and internal steps carry nothing to read.
-                    _ => LogEntry::new(
-                        LogPlane::Data,
-                        LogKind::Status,
-                        LogLevel::Debug,
-                        step_type,
-                        job_id,
-                    ),
-                }
-                .with_ts(ts)
-                .with_step(step_id)
-            }
-            "result" => {
-                let result = obj.get("result").unwrap_or(&val);
-                let field = |name: &str| result.get(name).and_then(|v| v.as_str());
-                let status = field("status").unwrap_or("SUCCESS");
-                let ok = status.eq_ignore_ascii_case("SUCCESS")
-                    || status.eq_ignore_ascii_case("OK")
-                    || status.eq_ignore_ascii_case("DONE");
-                let text = if ok {
-                    field("response").unwrap_or(trimmed).to_string()
-                } else {
-                    "Run ended with an error".to_string()
-                };
-                let (plane, kind, level) = if ok {
-                    (LogPlane::Data, LogKind::Final, LogLevel::Info)
-                } else if has_quota_marker(trimmed) {
-                    (LogPlane::Control, LogKind::Quota, LogLevel::Error)
-                } else {
-                    (LogPlane::Control, LogKind::ProviderError, LogLevel::Error)
-                };
-                LogEntry::new(plane, kind, level, text, job_id)
-                    .with_ts(ts)
-                    .with_status(Some(status.to_string()))
-            }
-            "" => {
-                // Legacy top-level `status` field
-                if let Some(status) = obj.get("status").and_then(|v| v.as_str()) {
-                    let ok = status.eq_ignore_ascii_case("SUCCESS")
-                        || status.eq_ignore_ascii_case("OK")
-                        || status.eq_ignore_ascii_case("DONE");
-                    if ok {
-                        return vec![LogEntry::new(
-                            LogPlane::Data,
-                            LogKind::Final,
-                            LogLevel::Info,
-                            trimmed,
-                            job_id,
-                        )
-                        .with_ts(ts)
-                        .with_status(Some(status.to_string()))];
-                    } else {
-                        let kind = if has_quota_marker(trimmed) {
-                            LogKind::Quota
-                        } else {
-                            LogKind::ProviderError
-                        };
-                        return vec![LogEntry::new(
-                            LogPlane::Control,
-                            kind,
-                            LogLevel::Error,
-                            "Run ended with an error",
-                            job_id,
-                        )
-                        .with_ts(ts)
-                        .with_status(Some(status.to_string()))];
-                    }
-                }
-                LogEntry::unrecognized_event(None, job_id).with_ts(ts)
-            }
-            _ => LogEntry::unrecognized_event(Some(ev), job_id).with_ts(ts),
-        };
-        vec![entry]
+        crate::engine::derive::log_entries(&parse_antigravity_events(line, Some(job_id)), job_id)
     }
 
     fn capabilities(&self) -> CapabilityTable {
@@ -1587,9 +1558,6 @@ impl Engine for AntigravityEngine {
             "session.message",
             "a2a.send_message",
         ];
-        // `Emulated` wins over `Native` in the builder (see capability.rs), so
-        // the declared sets mirror the E1 no-op fixture exactly.
-        let _ = Capability::Emulated;
         CapabilityTable::builder(ANTIGRAVITY_ENGINE_ID)
             .native(native)
             .emulated(emulated)
@@ -1609,49 +1577,9 @@ impl Engine for AntigravityEngine {
     }
 
     fn extract_todos(&self, log: &str) -> Vec<crate::engine::run::TodoItem> {
-        let mut latest: Vec<crate::engine::run::TodoItem> = Vec::new();
-        for line in log.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || !trimmed.starts_with('{') {
-                continue;
-            }
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-                continue;
-            };
-            if value.get("event").and_then(|e| e.as_str()) != Some("step_update") {
-                continue;
-            }
-            let Some(step) = value.get("step_update") else {
-                continue;
-            };
-            if step.get("step_type").and_then(|s| s.as_str()) != Some("tool") {
-                continue;
-            }
-            let Some(tool_info) = step.get("tool_info") else {
-                continue;
-            };
-            let Some(params) = tool_info.get("parameters") else {
-                continue;
-            };
-            let Some(todos) = params.get("todos").and_then(|t| t.as_array()) else {
-                continue;
-            };
-            let parsed: Vec<crate::engine::run::TodoItem> = todos
-                .iter()
-                .filter_map(|item| {
-                    let content = item.get("content")?.as_str()?.to_string();
-                    let status = item
-                        .get("status")
-                        .and_then(|s| s.as_str())
-                        .map(|s| s.to_string());
-                    Some(crate::engine::run::TodoItem { content, status })
-                })
-                .collect();
-            if !parsed.is_empty() {
-                latest = parsed;
-            }
-        }
-        latest
+        crate::engine::derive::todos(&crate::engine::derive::parse_log(log, |l| {
+            parse_antigravity_events(l, None)
+        }))
     }
 
     fn configured_program(&self, config: &crate::core::config::Config) -> PathBuf {
@@ -1824,6 +1752,7 @@ pub(crate) fn live_compaction_env() -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::capability::Capability;
     use chrono::Utc;
     use std::fs;
     #[cfg(feature = "test-hooks")]
