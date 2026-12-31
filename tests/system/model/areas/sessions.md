@@ -553,6 +553,12 @@ else is open. Each probe asserts by effect, never by status code alone.
 | `object: with a name at the longest length, and one longer, behaves as documented` | proven | J16 (name rules; the ID-lookalike rule `:1481` is J16-generated) |
 | `object: is listed, sorted, filtered and paged with 500 objects` | open (OPEN-26) | `probe_session_list_500` (load posture, load area owns the driver; the session-side row asserts the list/sort/filter) |
 
+### A line of the `agent` group this area carries
+
+| line | state | probe |
+|------|-------|-------|
+| `agent: is deleted while runs are active, and leaves nothing or what the policy keeps` | implemented (session side) | `agent_deletion_cascades_to_its_sessions` in `model/rows/sessions.py`: a dedicated agent (persistence `deletionPolicy: Retain`) with two sessions, one running and one stopped, each with share Secret, ServiceAccount (`kubeadp-session-<name>`) and an access binding (label `kubeadp.io/access-owner-uid`); the agent is deleted and every dependent is polled gone - an object a finalizer still holds would stay visible. The agent is created again under the same name, the retained volume (and the daemon's `applied_sessions` store on it, `orchestrate/entry.rs`) comes back with it, and the new rule says it starts none of them: the daemon list, read over the in-pod session API, holds neither session and no object reappears. **The last legs fail until the product follows the new rule** (today the daemon reloads the sessions without an object in the cluster) |
+
 ## Open items (cases to write or extend)
 
 | id | item | plan | binding |

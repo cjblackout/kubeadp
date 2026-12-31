@@ -21,6 +21,8 @@ model/areas/sessions.md.
 from __future__ import annotations
 
 import json
+import re
+import time
 from datetime import datetime, timezone
 
 import contract as c
@@ -566,3 +568,166 @@ def stop_session_cli(world):
                         ["session", "stop", world.names["AgentSession"],
                          "--server", rest.base, "--token", rest.token, "-n", ns],
                         world.names["AgentSession"])
+
+
+# --- scenarios -----------------------------------------------------------------
+
+# The session list of a daemon, read from inside its server container (the
+# bearer token never leaves the pod).
+_SESSION_LIST_SRC = (
+    "import json, os, urllib.request\n"
+    "port = (os.environ.get('AGENT_RUN_API_LISTEN') or '')"
+    ".rsplit(':', 1)[-1]\n"
+    "url = 'http://127.0.0.1:' + port + '/api/v1/sessions'\n"
+    "req = urllib.request.Request(\n"
+    "    url,\n"
+    "    headers={'Authorization': 'Bearer '\n"
+    "             + open('/etc/kubeadp/api-token').read().strip()})\n"
+    "data = json.loads(urllib.request.urlopen(req, timeout=10).read().decode())\n"
+    "items = data if isinstance(data, list) else (data.get('sessions') or [])\n"
+    "print(json.dumps([e.get('name') for e in items if isinstance(e, dict)]))\n")
+
+
+def _within(world, fn, timeout, interval=2.0):
+    """True once fn() is truthy inside the timeout, else False (the caller
+    asserts, so a timeout is a plain False and never an error)."""
+    try:
+        poll_until(fn, timeout=timeout, interval=interval, desc="the scenario")
+        return True
+    except TimeoutError:
+        return False
+
+
+@c.scenario("agent: is deleted while runs are active, and leaves nothing or what the policy keeps")
+def agent_deletion_cascades_to_its_sessions(world, **_):
+    """A session belongs to its agent: deleting the agent deletes its sessions.
+
+    Two sessions of a dedicated agent, one running and one stopped, each with
+    its share Secret, its ServiceAccount and an access binding. The agent is
+    deleted; both session objects, their Secrets, ServiceAccounts, bindings
+    and share links are gone and nothing hangs on a finalizer (an object a
+    finalizer still holds would stay visible here). An agent created again
+    under the same name - with a retained volume, so the daemon's
+    applied_sessions store (orchestrate/entry.rs) survives - starts none of
+    them.
+
+    The last legs carry a new rule: today the daemon loads such sessions
+    again at its next start without an object in the cluster, so they fail
+    until the product follows it.
+    """
+    ctx = world.ctx
+    cluster, rest, ns = ctx.env.cluster, ctx.env.rest, ctx.env.namespace
+    base = ctx.env.rest.base
+    stem = re.sub(r"[^a-z0-9-]", "-", world.names["Agent"].lower()).strip("-")
+    agent = ("%s-cascade" % stem)[:50].rstrip("-")
+    s1, s2 = "%s-run" % agent, "%s-halt" % agent
+    roles = [{"kind": "ClusterRole", "name": "view"}]
+    retain = {"sessions": {"size": "1Gi", "deletionPolicy": "Retain"},
+              "workspace": {"size": "1Gi", "deletionPolicy": "Retain"}}
+
+    def session_url(name):
+        return "/api/v1/namespaces/%s/agentsessions/%s" % (ns, name)
+
+    def make_session(name):
+        code, body = rest.post_json("/api/v1/namespaces/%s/agentsessions" % ns, {
+            "name": name, "agentName": agent, "project": "mock-project",
+            "model": "mock-model-a",
+            "spec": {"acceptTerms": True, "access": {"roles": roles}},
+        })
+        ctx.assert_eq("agent-cascade.create.%s" % name, 200 <= code < 300, True,
+                      detail=json.dumps(body or {})[:200])
+        return code
+
+    def phase_of(name):
+        return (cluster.get("agentsession", name, ns).get("status") or {}).get("phase")
+
+    def sweep():
+        """Best effort: the scenario never leaves its objects behind."""
+        for name in (s1, s2):
+            cluster.delete_kind("agentsession", name, ns, wait=False)
+        cluster.delete_kind("agent", agent, ns, wait=False)
+        for vol in ("-server-sessions", "-server-workspace"):
+            cluster.delete_kind("persistentvolumeclaim", agent + vol, ns)
+
+    cluster.create_agent(agent, ns, {"persistence": retain})
+    try:
+        # The running one and the stopped one, each with access (ServiceAccount
+        # and binding) and a share (Secret).
+        make_session(s1)
+        rest.post_json(session_url(s1) + "/start", {})
+        ctx.assert_eq("agent-cascade.first.running",
+                      _within(world, lambda: phase_of(s1) == "Running", 180.0), True)
+        make_session(s2)
+        rest.post_json(session_url(s2) + "/start", {})
+        ctx.assert_eq("agent-cascade.second.started",
+                      _within(world, lambda: phase_of(s2) == "Running", 180.0), True)
+        rest.post_json(session_url(s2) + "/stop", {})
+        ctx.assert_eq("agent-cascade.second.stopped",
+                      _within(world, lambda: phase_of(s2) == "Stopped", 120.0), True)
+
+        uids, sas = {}, {}
+        for name in (s1, s2):
+            obj = cluster.get("agentsession", name, ns) or {}
+            uids[name] = (obj.get("metadata") or {}).get("uid") or ""
+            sas[name] = (((obj.get("status") or {}).get("access") or {})
+                         .get("serviceAccountName")) or ("kubeadp-session-%s" % name)
+            rest.post_json(session_url(name) + "/share", {"enabled": True})
+            ctx.assert_eq(
+                "agent-cascade.share.%s" % name,
+                _within(world, lambda n=name: bool(cluster.get(
+                    "secret", "%s-share" % n, ns)), 120.0), True)
+
+        def everything_gone():
+            checks = [not cluster.get("agent", agent, ns)]
+            for name in (s1, s2):
+                checks += [not cluster.get("agentsession", name, ns),
+                           not cluster.get("secret", "%s-share" % name, ns),
+                           not cluster.get("serviceaccount", sas[name], ns)]
+                if uids[name]:
+                    checks.append(not cluster.list_labeled(
+                        "rolebinding", ns, "kubeadp.io/access-owner-uid", uids[name]))
+            return all(checks)
+
+        cluster.delete_kind("agent", agent, ns, wait=False)
+        ctx.assert_eq("agent-cascade.agent.gone",
+                      _within(world, lambda: not cluster.get("agent", agent, ns), 300.0), True)
+        # Objects a finalizer still holds would stay visible here: the assert
+        # below covers both the GC of every dependent and an unblocked delete.
+        ctx.assert_eq("agent-cascade.dependents.gone",
+                      _within(world, everything_gone, 240.0), True)
+
+        # The same name again, the retained volume (and the daemon's
+        # applied_sessions store on it) comes back with it.
+        cluster.create_agent(agent, ns, {"persistence": retain})
+        ctx.assert_eq("agent-cascade.recreated",
+                      _within(world, lambda: bool(cluster.get("agent", agent, ns)), 240.0), True)
+
+        def daemon_names():
+            """The session names the daemon holds, None while it does not answer."""
+            try:
+                pod, container = cluster.agent_server_pod(agent, ns)
+                out = cluster.exec_in_pod(
+                    pod, ns, ["python3", "-c", _SESSION_LIST_SRC], container)
+                return json.loads(out or "[]")
+            except Exception:
+                return None
+
+        seen, reads = [], 0
+        for _ in range(30):
+            names = daemon_names()
+            if names is not None:
+                reads += 1
+                seen = names
+                if not (set(names) & {s1, s2}):
+                    break
+            time.sleep(2.0)
+        ctx.assert_eq("agent-cascade.daemon.list.reads", reads > 0, True,
+                      "the daemon session list answered")
+        # New rule: none of the deleted sessions comes back - not as an
+        # object, not in the daemon list, on the retained volume either.
+        ctx.assert_eq("agent-cascade.restarted.none", sorted(set(seen) & {s1, s2}), [])
+        ctx.assert_eq("agent-cascade.objects.back",
+                      (cluster.get("agentsession", s1, ns),
+                       cluster.get("agentsession", s2, ns)), ({}, {}))
+    finally:
+        sweep()
