@@ -2798,7 +2798,7 @@ mod tests {
                         if reclen == 0 || off + reclen > r as usize {
                             break;
                         }
-                        let name = &buf[off + 19..reclen];
+                        let name = &buf[off + 19..off + reclen];
                         let mut pid = 0i32;
                         let mut nd = 0usize;
                         while nd < name.len() && name[nd].is_ascii_digit() {

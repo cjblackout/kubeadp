@@ -1120,6 +1120,7 @@ mod tests {
                 engine: None,
                 forked_from: None,
                 continuation_count: 0,
+                reason: None,
             };
             meta.insert_new(state, None).unwrap();
         }
