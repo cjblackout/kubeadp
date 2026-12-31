@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { AgentWorkerTabs } from '../AgentWorkerTabs';
+import ToastContainer from '../ToastContainer';
 import api, { ApiError, type Agent } from '../../api/client';
 
 vi.mock('../../api/client', async () => {
@@ -166,7 +167,12 @@ describe('AgentWorkerTabs', () => {
     vi.mocked(api.startAgentWorkerAuth).mockResolvedValueOnce({ authenticated: false, engine: 'antigravity', flow_type: 'code', url: 'https://example.org/auth' } as never);
     vi.mocked(api.submitAgentWorkerAuthCode).mockRejectedValueOnce(new Error('the code was refused'));
 
-    renderWithProviders(<AgentWorkerTabs agent={{ ...mockAgent, engine: 'antigravity' }} tab="auth" />);
+    renderWithProviders(
+      <>
+        <AgentWorkerTabs agent={{ ...mockAgent, engine: 'antigravity' }} tab="auth" />
+        <ToastContainer />
+      </>,
+    );
     fireEvent.click(await screen.findByRole('button', { name: 'Start OAuth Flow' }));
     fireEvent.change(await screen.findByPlaceholderText('Authorization code'), { target: { value: 'abc' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit Code' }));
