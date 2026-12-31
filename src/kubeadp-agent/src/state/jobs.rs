@@ -517,14 +517,21 @@ impl JobStore {
     /// Records the cause of a job's terminal outcome, unless the row already
     /// carries one: a targeted UPDATE that never overwrites (the kill paths
     /// write the kill reason, and the first recorder of a failed outcome wins
-    /// -- later status re-reads must not clobber it).
-    pub fn set_job_reason_if_unset(&self, job_id: &str, reason: &str) -> Result<bool> {
+    /// -- later status re-reads must not clobber it). The retry count keeps the
+    /// cause of an ended attempt off an attempt that started in the meantime.
+    pub fn set_job_reason_if_unset(
+        &self,
+        job_id: &str,
+        expected_retry_count: u32,
+        reason: &str,
+    ) -> Result<bool> {
         let conn = self.db.connection()?;
         let state_root = self.db.state_root();
         let updated = conn
             .execute(
-                "UPDATE jobs SET reason = ?2 WHERE job_id = ?1 AND reason IS NULL",
-                params![job_id, reason],
+                "UPDATE jobs SET reason = ?2 \
+                  WHERE job_id = ?1 AND retry_count = ?3 AND reason IS NULL",
+                params![job_id, reason, expected_retry_count],
             )
             .with_context(|| {
                 format!(

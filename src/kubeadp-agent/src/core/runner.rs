@@ -1770,9 +1770,12 @@ pub fn run_internal_runner(
             Some(exit_code),
         ) {
             meta.reason = Some(cause.clone());
-            if let Err(e) =
-                crate::core::job::record_job_reason(&config.state_root, &meta.job_id, &cause)
-            {
+            if let Err(e) = crate::core::job::record_job_reason(
+                &config.state_root,
+                &meta.job_id,
+                meta.retry_count,
+                &cause,
+            ) {
                 tracing::warn!(
                     component = "runner",
                     job = %meta.job_id,

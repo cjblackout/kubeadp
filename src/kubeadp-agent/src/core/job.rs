@@ -731,10 +731,17 @@ pub fn mark_job_killed(
 
 /// Records the cause of a job's terminal outcome on its row unless the row
 /// already carries one (the kill paths write the kill reason; the first
-/// recorder of a failed outcome wins). A no-op when the row is gone.
-pub fn record_job_reason(state_root: &Path, job_id: &str, reason: &str) -> Result<()> {
+/// recorder of a failed outcome wins). A no-op when the row is gone or a newer
+/// attempt owns it.
+pub fn record_job_reason(
+    state_root: &Path,
+    job_id: &str,
+    expected_retry_count: u32,
+    reason: &str,
+) -> Result<()> {
     let db = crate::state::StateDb::open(state_root)?;
-    db.jobs().set_job_reason_if_unset(job_id, reason)?;
+    db.jobs()
+        .set_job_reason_if_unset(job_id, expected_retry_count, reason)?;
     Ok(())
 }
 
@@ -1034,7 +1041,7 @@ pub fn compute_and_persist_status(meta: &mut JobMetadata, state_root: &Path) -> 
                     meta.exit_code,
                 ) {
                     meta.reason = Some(cause.clone());
-                    let _ = record_job_reason(state_root, &meta.job_id, &cause);
+                    let _ = record_job_reason(state_root, &meta.job_id, meta.retry_count, &cause);
                 }
             }
         }
@@ -3741,6 +3748,13 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             reloaded.reason, None,
             "a retry starts a fresh attempt: the previous attempt's cause must not leak into it"
         );
+
+        // The cause of the ended attempt arrives late: the new one keeps clear.
+        record_job_reason(temp_dir.path(), "retryreason", 0, "late").unwrap();
+        let reason = |id| JobMetadata::load(temp_dir.path(), id).unwrap().reason;
+        assert_eq!(reason("retryreason"), None);
+        record_job_reason(temp_dir.path(), "retryreason", 1, "own").unwrap();
+        assert_eq!(reason("retryreason").as_deref(), Some("own"));
     }
 
     #[test]
