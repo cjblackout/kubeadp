@@ -154,11 +154,10 @@ impl RunA2A {
     }
 
     fn resolve(&self, id: &str) -> Option<&Arc<dyn RunTarget>> {
-        self.targets.iter().find(|t| t.contains(id)).or_else(|| {
-            // Fall back to the last registered target only when single-target
-            // lookup should report target-specific errors (e.g. killed/missing).
-            self.targets.last().filter(|_| self.targets.len() > 1)
-        })
+        self.targets
+            .iter()
+            .find(|t| t.contains(id))
+            .or_else(|| self.targets.first().filter(|_| self.targets.len() == 1))
     }
 
     /// Sweeps expired retention rows and restarts ladder watchers across every
@@ -336,25 +335,6 @@ impl TaskBackend for RunA2A {
     }
 }
 
-impl MessageSink for Arc<RunA2A> {
-    fn deliver_with_meta(
-        &self,
-        id: &str,
-        sender: &str,
-        text: &str,
-        msg_id: &str,
-        meta: DeliveryMeta,
-    ) -> Result<(), SdkA2AError> {
-        let target = self
-            .targets
-            .iter()
-            .find(|t| t.contains(id))
-            .or_else(|| self.targets.first().filter(|_| self.targets.len() == 1))
-            .ok_or_else(|| SdkA2AError::task_not_found(id))?;
-        self.deliver_to(target, id, sender, text, msg_id, meta)
-    }
-}
-
 struct SinkHandle(Arc<RunA2A>);
 
 impl MessageSink for SinkHandle {
@@ -366,7 +346,11 @@ impl MessageSink for SinkHandle {
         msg_id: &str,
         meta: DeliveryMeta,
     ) -> Result<(), SdkA2AError> {
-        self.0.deliver_with_meta(id, sender, text, msg_id, meta)
+        let target = self
+            .0
+            .resolve(id)
+            .ok_or_else(|| SdkA2AError::task_not_found(id))?;
+        self.0.deliver_to(target, id, sender, text, msg_id, meta)
     }
 }
 
@@ -594,6 +578,29 @@ mod tests {
         );
     }
 
+    pub(crate) async fn post_json(
+        app: &Router,
+        uri: &str,
+        body: &str,
+    ) -> (StatusCode, serde_json::Value) {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+        (status, json)
+    }
+
     #[tokio::test]
     async fn deliver_status_mapping() {
         let tmp = TempDir::new().unwrap();
@@ -631,22 +638,9 @@ mod tests {
             let body = format!(
                 r#"{{"messageId":"m-{kind}-{name}","from":{{"kind":"alpha","name":"s"}},"to":{{"kind":"{kind}","name":"{name}"}},"text":"hi","hop":0}}"#
             );
-            let res = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .method("POST")
-                        .uri("/api/v1/a2a/deliver")
-                        .header("content-type", "application/json")
-                        .body(Body::from(body))
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(res.status(), want_st, "{kind}/{name}");
+            let (st, v) = post_json(&app, "/api/v1/a2a/deliver", &body).await;
+            assert_eq!(st, want_st, "{kind}/{name}");
             if let Some(code) = want_code {
-                let bytes = res.into_body().collect().await.unwrap().to_bytes();
-                let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
                 assert_eq!(v["code"].as_str(), Some(code));
             }
         }

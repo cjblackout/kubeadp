@@ -444,12 +444,11 @@ mod tests {
         WELL_KNOWN_AGENT_CARD_PATH,
     };
     use crate::core::job::{get_process_start_time, open_state_db};
+    use crate::run::a2a::tests::post_json;
     use crate::run::a2a::{deliver_router, RunA2A};
     use a2a::error_code;
     use axum::body::Body;
     use axum::http::{HeaderMap, Request, StatusCode};
-    use axum::Router;
-    use http_body_util::BodyExt;
     use tempfile::TempDir;
     use tower::ServiceExt;
 
@@ -617,27 +616,6 @@ mod tests {
             ).map_err(|e| e.to_string())?;
             Ok(())
         });
-    }
-
-    async fn post_json(app: &Router, uri: &str, body: &str) -> (StatusCode, serde_json::Value) {
-        let res = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri(uri)
-                    .header("content-type", "application/json")
-                    .body(Body::from(body.to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let status = res.status();
-        let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
-        )
     }
 
     #[test]
@@ -944,18 +922,21 @@ mod tests {
         save_job(&cfg, "ghost", JobStatus::Done, false);
         let (a2a, _) = job_a2a(Arc::new(cfg));
         assert_eq!(
-            a2a.deliver_with_meta("nope", "s", "hi", "m1", DeliveryMeta::default())
+            a2a.message_sink()
+                .deliver_with_meta("nope", "s", "hi", "m1", DeliveryMeta::default())
                 .unwrap_err()
                 .code,
             error_code::TASK_NOT_FOUND
         );
         let err = a2a
+            .message_sink()
             .deliver_with_meta("killed", "s", "hi", "m1", DeliveryMeta::default())
             .unwrap_err();
         assert_eq!(err.code, error_code::INVALID_PARAMS);
         assert!(err.message.contains("killed"));
         assert_eq!(
-            a2a.deliver_with_meta("ghost", "s", "hi", "m1", DeliveryMeta::default())
+            a2a.message_sink()
+                .deliver_with_meta("ghost", "s", "hi", "m1", DeliveryMeta::default())
                 .unwrap_err()
                 .code,
             error_code::TASK_NOT_FOUND
@@ -975,9 +956,11 @@ mod tests {
             ..Default::default()
         };
         assert!(a2a
+            .message_sink()
             .deliver_with_meta("ratelimit", "s", "first", "m1", int.clone())
             .is_ok());
         let err = a2a
+            .message_sink()
             .deliver_with_meta("ratelimit", "s", "second", "m2", int)
             .unwrap_err();
         assert_eq!(err.code, error_code::INVALID_PARAMS);
@@ -993,12 +976,15 @@ mod tests {
         let root = cfg.state_root.clone();
         let (a2a, _) = job_a2a(Arc::new(cfg));
         assert!(a2a
+            .message_sink()
             .deliver_with_meta("ghost", "s", "hi", "m1", DeliveryMeta::default())
             .is_err());
         assert!(a2a
+            .message_sink()
             .deliver_with_meta("idem", "s", "hi", "m1", DeliveryMeta::default())
             .is_ok());
         assert!(a2a
+            .message_sink()
             .deliver_with_meta("idem", "s", "hi", "m1", DeliveryMeta::default())
             .is_ok());
         assert_eq!(Inbox::new(inbox_dir_for(&root, "idem")).pending().len(), 1);
@@ -1039,14 +1025,15 @@ mod tests {
             let root = cfg.state_root.clone();
             let (a2a, target) = job_a2a(Arc::new(cfg));
             a2a.set_test_ladder_disabled(true);
-            a2a.deliver_with_meta(
-                id,
-                "other",
-                "please fix the flake",
-                "m1",
-                DeliveryMeta::default(),
-            )
-            .unwrap();
+            a2a.message_sink()
+                .deliver_with_meta(
+                    id,
+                    "other",
+                    "please fix the flake",
+                    "m1",
+                    DeliveryMeta::default(),
+                )
+                .unwrap();
             let inbox = Inbox::new(inbox_dir_for(&root, id));
             age_pending(&inbox, 301);
             assert_eq!(a2a.ladder_pass(&*target, id, false), LadderStep::IdleTurn);
@@ -1087,7 +1074,8 @@ mod tests {
             let root = cfg.state_root.clone();
             let (a2a, target) = job_a2a(Arc::new(cfg));
             a2a.set_test_ladder_disabled(true);
-            a2a.deliver_with_meta(&id, "selma", "fix flake", "cm1", DeliveryMeta::default())
+            a2a.message_sink()
+                .deliver_with_meta(&id, "selma", "fix flake", "cm1", DeliveryMeta::default())
                 .unwrap();
             age_pending(&Inbox::new(inbox_dir_for(&root, &id)), 301);
             let (a1, a2, t1_, t2_, j1, j2) = (
@@ -1123,7 +1111,8 @@ mod tests {
             .unwrap();
         let (a2a, target) = job_a2a(Arc::new(cfg.clone()));
         a2a.set_test_ladder_disabled(true);
-        a2a.deliver_with_meta("exp", "s", "first", "m1", DeliveryMeta::default())
+        a2a.message_sink()
+            .deliver_with_meta("exp", "s", "first", "m1", DeliveryMeta::default())
             .unwrap();
         age_pending(&Inbox::new(inbox_dir_for(&root, "exp")), 900);
         assert_eq!(a2a.ladder_pass(&*target, "exp", false), LadderStep::Queued);
@@ -1136,13 +1125,15 @@ mod tests {
             Inbox::new(inbox_dir_for(&root, "exp")).uninjected_count(),
             0
         );
-        a2a.deliver_with_meta("exp", "s", "second", "m2", DeliveryMeta::default())
+        a2a.message_sink()
+            .deliver_with_meta("exp", "s", "second", "m2", DeliveryMeta::default())
             .unwrap();
         assert_eq!(a2a.ladder_pass(&*target, "exp", false), LadderStep::Queued);
         test_meta("latekill", wt.clone(), JobStatus::Done)
             .save(&root)
             .unwrap();
-        a2a.deliver_with_meta("latekill", "s", "hi", "m1", DeliveryMeta::default())
+        a2a.message_sink()
+            .deliver_with_meta("latekill", "s", "hi", "m1", DeliveryMeta::default())
             .unwrap();
         test_meta("latekill", wt.clone(), JobStatus::Killed)
             .save(&root)
@@ -1219,14 +1210,15 @@ mod tests {
                 let root = cfg.state_root.clone();
                 let (a2a, target) = job_a2a(Arc::new(cfg));
                 a2a.set_test_ladder_disabled(true);
-                a2a.deliver_with_meta(
-                    id,
-                    "peer",
-                    "please live-deliver",
-                    "m1",
-                    DeliveryMeta::default(),
-                )
-                .unwrap();
+                a2a.message_sink()
+                    .deliver_with_meta(
+                        id,
+                        "peer",
+                        "please live-deliver",
+                        "m1",
+                        DeliveryMeta::default(),
+                    )
+                    .unwrap();
                 age_pending(&Inbox::new(inbox_dir_for(&root, id)), 301);
                 assert_eq!(a2a.ladder_pass(&*target, id, false), LadderStep::IdleTurn);
                 let needle = if claude {

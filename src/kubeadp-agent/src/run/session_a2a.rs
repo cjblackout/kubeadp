@@ -265,10 +265,10 @@ mod tests {
     use crate::orchestrate::session_log::SessionLogs;
     use crate::orchestrate::sessions_api;
     use crate::orchestrate::state::SupervisorState;
+    use crate::run::a2a::tests::post_json;
     use crate::run::a2a::{deliver_router, RunA2A};
     use axum::body::Body;
     use axum::http::{HeaderMap, Request, StatusCode};
-    use axum::Router;
     use http_body_util::BodyExt;
     use std::io::Write;
     use std::time::Duration;
@@ -314,23 +314,31 @@ mod tests {
         }
     }
 
-    fn make_session_a2a(
+    fn build_session_a2a(
         root: PathBuf,
+        rows: &[(&str, SessionStatus, Option<&str>, Option<&str>, bool)],
         ladder: LadderConfig,
-    ) -> (Arc<RunA2A>, Arc<SessionTarget>, Arc<SessionsApiState>) {
+    ) -> (
+        Arc<RunA2A>,
+        Arc<SessionTarget>,
+        Arc<SessionsApiState>,
+        Option<Arc<SessionControl>>,
+    ) {
         let mut st = SupervisorState::new(100);
-        for (name, status, reason) in [
-            ("sess-1", SessionStatus::Running, None),
-            ("sess-2", SessionStatus::Failed, Some("crashed")),
-            ("sess-3", SessionStatus::Stopped, None),
-        ] {
+        let controls = SessionControlRegistry::new();
+        let mut first_ctrl = None;
+        for &(name, status, reason, engine, with_ctrl) in rows {
             let mut s = SessionState::new(name.into());
             s.status = status;
             s.last_exit_reason = reason.map(str::to_string);
+            s.engine = engine.map(str::to_string);
             st.sessions.insert(name.into(), s);
+            if with_ctrl {
+                let c = Arc::new(SessionControl::new(test_session_cfg(name)));
+                controls.insert(Arc::clone(&c));
+                first_ctrl.get_or_insert(c);
+            }
         }
-        let controls = SessionControlRegistry::new();
-        controls.insert(Arc::new(SessionControl::new(test_session_cfg("sess-1"))));
         let api = SessionsApiState::new(
             Arc::new(Mutex::new(st)),
             controls,
@@ -341,6 +349,28 @@ mod tests {
             vec![Arc::clone(&t) as Arc<dyn RunTarget>],
             "an orchestrator",
         ));
+        (a2a, t, api, first_ctrl)
+    }
+
+    fn make_session_a2a(
+        root: PathBuf,
+        ladder: LadderConfig,
+    ) -> (Arc<RunA2A>, Arc<SessionTarget>, Arc<SessionsApiState>) {
+        let (a2a, t, api, _) = build_session_a2a(
+            root,
+            &[
+                ("sess-1", SessionStatus::Running, None, None, true),
+                (
+                    "sess-2",
+                    SessionStatus::Failed,
+                    Some("crashed"),
+                    None,
+                    false,
+                ),
+                ("sess-3", SessionStatus::Stopped, None, None, false),
+            ],
+            ladder,
+        );
         (a2a, t, api)
     }
 
@@ -356,52 +386,9 @@ mod tests {
         Arc<SessionsApiState>,
         Option<Arc<SessionControl>>,
     ) {
-        let mut st = SupervisorState::new(100);
-        let mut s = SessionState::new(name.into());
-        s.status = status;
-        s.engine = engine.map(str::to_string);
-        st.sessions.insert(name.into(), s);
-        let controls = SessionControlRegistry::new();
-        let ctrl = with_ctrl.then(|| {
-            let c = Arc::new(SessionControl::new(test_session_cfg(name)));
-            controls.insert(Arc::clone(&c));
-            c
-        });
-        let api = SessionsApiState::new(
-            Arc::new(Mutex::new(st)),
-            controls,
-            Arc::new(SessionLogs::from_env()),
-        );
-        let t = Arc::new(SessionTarget::new(Arc::clone(&api), root, ladder));
-        (
-            Arc::new(RunA2A::new(
-                vec![t as Arc<dyn RunTarget>],
-                "an orchestrator",
-            )),
-            api,
-            ctrl,
-        )
-    }
-
-    async fn post_json(app: &Router, uri: &str, body: &str) -> (StatusCode, serde_json::Value) {
-        let res = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri(uri)
-                    .header("content-type", "application/json")
-                    .body(Body::from(body.to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let status = res.status();
-        let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
-        )
+        let (a2a, _, api, ctrl) =
+            build_session_a2a(root, &[(name, status, None, engine, with_ctrl)], ladder);
+        (a2a, api, ctrl)
     }
 
     #[test]
@@ -629,7 +616,8 @@ mod tests {
                     false,
                     LadderConfig::default(),
                 );
-                a2a.deliver("project-a", "peer-agent", "hello from the sink", "msg-1")
+                a2a.message_sink()
+                    .deliver("project-a", "peer-agent", "hello from the sink", "msg-1")
                     .unwrap();
                 let dir = inbox_dir_for(&root, "project-a");
                 let inbox = Inbox::new(&dir);
@@ -664,7 +652,8 @@ mod tests {
             interrupt: true,
             ..Default::default()
         };
-        a2a.deliver_with_meta("project-a", "peer", "urgent", "msg-1", int.clone())
+        a2a.message_sink()
+            .deliver_with_meta("project-a", "peer", "urgent", "msg-1", int.clone())
             .unwrap();
         let inbox = Inbox::new(inbox_dir_for(&root, "project-a"));
         assert!(!inbox.injected("msg-1") && inbox.uninjected_count() == 1);
@@ -683,7 +672,8 @@ mod tests {
             true,
             ladder,
         );
-        a2a2.deliver_with_meta("project-a", "peer", "urgent-2", "msg-int-1", int)
+        a2a2.message_sink()
+            .deliver_with_meta("project-a", "peer", "urgent-2", "msg-int-1", int)
             .unwrap();
         let pty = crate::orchestrate::pty::Pty::open().unwrap();
         lock(&ctrl.as_ref().unwrap().pty_input).put(pty.master);
@@ -793,9 +783,11 @@ mod tests {
             interrupt: true,
             ..Default::default()
         };
-        a2a.deliver_with_meta("opencode-sess", "peer-a", "first", "m-1", int.clone())
+        a2a.message_sink()
+            .deliver_with_meta("opencode-sess", "peer-a", "first", "m-1", int.clone())
             .unwrap();
-        a2a.deliver_with_meta("opencode-sess", "peer-a", "second", "m-2", int.clone())
+        a2a.message_sink()
+            .deliver_with_meta("opencode-sess", "peer-a", "second", "m-2", int.clone())
             .unwrap();
         let inbox = Inbox::new(inbox_dir_for(&root, "opencode-sess"));
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -831,7 +823,8 @@ mod tests {
             true,
             ladder,
         );
-        cold.deliver_with_meta("opencode-cold", "peer-a", "cold", "m-cold-1", int)
+        cold.message_sink()
+            .deliver_with_meta("opencode-cold", "peer-a", "cold", "m-cold-1", int)
             .unwrap();
         std::thread::sleep(Duration::from_millis(150));
         let ci = Inbox::new(inbox_dir_for(&root, "opencode-cold"));
