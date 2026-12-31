@@ -257,7 +257,7 @@ mod tests {
     use super::*;
     use crate::core::a2a::inbox::{now_unix, Inbox};
     use crate::core::a2a::{
-        a2a_router, role_skills, A2aModel, AuthVerifier, DeliveryMeta, MessageSink, TaskBackend,
+        a2a_router, role_skills, A2aModel, AuthVerifier, DeliveryMeta, TaskBackend,
         ROLE_ORCHESTRATOR, WELL_KNOWN_AGENT_CARD_PATH,
     };
     use crate::orchestrate::config::SessionConfig;

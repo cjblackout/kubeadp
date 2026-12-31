@@ -413,7 +413,7 @@ pub fn deliver_router(a2a: Arc<RunA2A>) -> Router {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::core::a2a::delivery::{ApplyOutcome, LadderConfig};
     use crate::core::a2a::inbox::inbox_dir_for;

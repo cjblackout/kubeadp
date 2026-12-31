@@ -440,8 +440,7 @@ mod tests {
     use super::*;
     use crate::core::a2a::delivery::LadderStep;
     use crate::core::a2a::{
-        a2a_router, A2aModel, AuthVerifier, DeliveryMeta, MessageSink, TaskBackend,
-        WELL_KNOWN_AGENT_CARD_PATH,
+        a2a_router, A2aModel, AuthVerifier, DeliveryMeta, TaskBackend, WELL_KNOWN_AGENT_CARD_PATH,
     };
     use crate::core::job::{get_process_start_time, open_state_db};
     use crate::run::a2a::tests::post_json;
