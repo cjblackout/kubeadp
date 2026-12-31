@@ -9,6 +9,10 @@ optional remoteRef.property) copied across verbatim (project_external.go
 buildExternalSecret). The case reads the ExternalSecret the controller wrote
 (an effect), never the Project the case applied, and checks both a data item
 that sets ``property`` and one that does not.
+
+Real-only: the controller creates the CR on the cluster; the offline product
+has no controller to reconcile it, so the offline path records one honest
+marker.
 """
 
 from __future__ import annotations
@@ -22,6 +26,10 @@ if _SYSTEM_DIR not in sys.path:
 
 from framework import CaseSpec  # noqa: E402
 from lib.wait import poll_until  # noqa: E402
+
+
+def _offline_marker(ctx) -> None:
+    ctx.assert_eq("project-externalstore-data.carryable", ctx.env.mode, "fake")
 
 
 def _wait_object(ctx, kind, name, timeout_s=240.0):
@@ -43,6 +51,9 @@ def _wait_object(ctx, kind, name, timeout_s=240.0):
 
 
 def run_project_external_secret(ctx, engine):
+    if ctx.env.mode != "real":
+        _offline_marker(ctx)
+        return
     ns = ctx.env.namespace
     esuf = engine.lower().replace("-", "")
     proj = "j552-proj-%s" % esuf
@@ -79,19 +90,20 @@ def run_project_external_secret(ctx, engine):
         tok = by_key.get("kv/tok") or {}
         pass_ = by_key.get("kv/pass") or {}
 
+        detail = "ExternalSecret spec.data=%r" % (data,)
         ctx.prove("crd_field", "Project.spec.externalSecrets",
                   (tok.get("secretKey")), "tok",
-                  "a data entry becomes a remoteRef item of the ExternalSecret")
+                  "a data entry becomes a remoteRef item of the ExternalSecret; " + detail)
         ctx.prove("crd_field", "Project.spec.externalSecrets[].data",
                   ((tok.get("remoteRef") or {}).get("key")), "kv/tok",
-                  "data[].key is copied to the ExternalSecret remoteRef")
+                  "data[].key is copied to the ExternalSecret remoteRef; " + detail)
         ctx.prove("crd_field", "Project.spec.externalSecrets[].data[]",
                   ((tok.get("remoteRef") or {}).get("property")), "username",
-                  "data[].property is copied to the ExternalSecret remoteRef")
+                  "data[].property is copied to the ExternalSecret remoteRef; " + detail)
         ctx.prove("crd_field",
                   "Project.spec.externalSecrets[].data[].property",
                   ((tok.get("remoteRef") or {}).get("property")), "username",
-                  "field.project.externalSecrets.data.property")
+                  "field.project.externalSecrets.data.property; " + detail)
         # A data item without property renders no remoteRef.property.
         ctx.assert_true("j552.no.property",
                         "property" not in ((pass_.get("remoteRef") or {})),
@@ -110,7 +122,8 @@ CASES = [
                          "naming a remoteRef property, one not) yields a "
                          "controller-created ExternalSecret whose spec.data "
                          "copies each remoteRef.key and the optional "
-                         "remoteRef.property",
+                         "remoteRef.property (real-only: the offline product "
+                          "has no controller to create the CR)",
              run=run_project_external_secret,
              replaces=["case_project_external_data_property"]),
 ]
