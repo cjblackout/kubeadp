@@ -4,10 +4,12 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -385,5 +388,69 @@ func TestShouldFetchRunningMetaKeepsRecentEntries(t *testing.T) {
 	r.metaFetchMu.Unlock()
 	if !ok {
 		t.Errorf("recent entry was evicted: %+v", r.lastMetaFetch)
+	}
+}
+
+// The end of a run is found by the sync with the agent: it is logged like every
+// other phase, and the clean-up of the Job follows.
+func TestJobReconcile_EndOfTheRunIsLoggedAndFollowedUp(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	fw := fakeWorker.New("tok")
+	defer fw.Close()
+	fw.AddJob(&kubeadp.Job{JobID: "wj-end", Status: "done"})
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true, Worker: &kubeadpv1alpha1.WorkerStatus{Ready: true, BootID: "boot-1"}},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("a1"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "j-end", Namespace: "default", UID: "u-end", Finalizers: []string{kubeadpv1alpha1.WorkerJobFinalizer}},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a1"}},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:     kubeadpv1alpha1.JobPhaseRunning,
+			JobID:     "wj-end",
+			StartTime: &metav1.Time{Time: time.Now().Add(-time.Minute)},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).
+		WithStatusSubresource(&kubeadpv1alpha1.Job{}, &kubeadpv1alpha1.Agent{}).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme, Recorder: events.NewFakeRecorder(20)}
+
+	var lines []string
+	logger := funcr.New(func(_, args string) { lines = append(lines, args) }, funcr.Options{})
+	ctx := ctrllog.IntoContext(context.Background(), logger)
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "j-end"}}
+	ended := func() int {
+		n := 0
+		for _, l := range lines {
+			if strings.Contains(l, "phase changed") && strings.Contains(l, `"phase"="Completed"`) {
+				n++
+			}
+		}
+		return n
+	}
+	for i := 0; i < 5 && ended() == 0; i++ {
+		res, err := r.Reconcile(ctx, req)
+		if err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+		if ended() > 0 && res.RequeueAfter <= 0 {
+			t.Fatal("nothing follows the end of the job")
+		}
+	}
+	if phase := getTestJob(t, cl, "j-end").Status.Phase; phase != kubeadpv1alpha1.JobPhaseCompleted {
+		t.Fatalf("phase = %s, want Completed", phase)
+	}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("Reconcile after the end: %v", err)
+	}
+	if n := ended(); n != 1 {
+		t.Fatalf("the end of the job is logged %d times, want once: %v", n, lines)
 	}
 }

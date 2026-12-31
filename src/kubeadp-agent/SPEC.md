@@ -360,6 +360,7 @@ processes run at nice 10, so a busy job does not starve the worker.
   restart even if the state store survived.
 - Non-terminal jobs carry a `live` object in `/api/v1/info` and job JSON:
   `{pid_alive, pid_start_time_match, last_activity_at, child_count, busy_child, compacting}`.
+  A job that is starting has no process yet and reports `pid_alive: true`.
   The child scan counts non-zombie descendants of the job PID; `busy_child` is
   `true` when at least one exists or while `compacting` is `true`.
 - At startup, `startup_scan` recomputes non-terminal job rows with

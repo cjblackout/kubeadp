@@ -273,6 +273,11 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 				res.RequeueAfter = JobMaxRequeueInterval
 			}
 		}
+		// The end of a Job is followed by its clean-up, and a status change alone
+		// does not start another reconcile.
+		if err == nil && started && isJobFinished(job.Status.Phase) && !res.Requeue && res.RequeueAfter <= 0 {
+			res.RequeueAfter = JobDefaultPollInterval
+		}
 		return res, err
 	})
 }

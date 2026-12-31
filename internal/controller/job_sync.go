@@ -207,7 +207,6 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 	now := r.now()
 	nowMeta := metav1.NewTime(now)
 	orig := job.DeepCopy()
-	job = job.DeepCopy()
 
 	var agentBootID string
 	if agent.Status.Worker != nil {
