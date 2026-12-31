@@ -1059,3 +1059,1469 @@ pub fn deliver_router(a2a: Arc<RunA2A>) -> Router {
         .route("/api/v1/a2a/deliver", axum::routing::post(deliver))
         .with_state(a2a)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::a2a::{a2a_router, AuthVerifier, WELL_KNOWN_AGENT_CARD_PATH};
+    use crate::core::job::{get_process_start_time, open_state_db};
+    use crate::orchestrate::config::SessionConfig;
+    use crate::orchestrate::session_control::{SessionControl, SessionControlRegistry};
+    use crate::orchestrate::session_log::SessionLogs;
+    use crate::orchestrate::state::SupervisorState;
+    use axum::body::Body;
+    use axum::http::{HeaderMap, Request};
+    use http_body_util::BodyExt;
+    use tempfile::TempDir;
+    use tower::ServiceExt;
+
+    const CONV: &str = "550e8400-e29b-41d4-a716-446655440000";
+
+    fn test_config(dir: &TempDir) -> Config {
+        Config {
+            state_root: dir.path().to_path_buf(),
+            workspace_root: dir.path().to_path_buf(),
+            ..Default::default()
+        }
+    }
+
+    fn test_job_meta(id: &str, wt: PathBuf, status: JobStatus) -> JobMetadata {
+        JobMetadata {
+            job_id: id.into(),
+            project: "test-proj".into(),
+            prompt: "p".into(),
+            resolved_prompt: "p".into(),
+            model: Some("test-model".into()),
+            effort: None,
+            sandbox: false,
+            mode: "accept-edits".into(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: wt,
+            branch: format!("job/{id}"),
+            base_ref: "main".into(),
+            conversation_id: Some(CONV.into()),
+            retry_count: 0,
+            pid: (status == JobStatus::Running).then(std::process::id),
+            pid_start_time: (status == JobStatus::Running)
+                .then(|| get_process_start_time(std::process::id()))
+                .flatten(),
+            exit_code: match status {
+                JobStatus::Done => Some(0),
+                JobStatus::Running => None,
+                JobStatus::Killed => Some(137),
+                _ => Some(1),
+            },
+            status: Some(status),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            compact_before_retry: Some(false),
+            sandbox_info: None,
+            engine: None,
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+        }
+    }
+
+    fn save_job(cfg: &Config, id: &str, status: JobStatus, make_wt: bool) -> JobMetadata {
+        let wt = cfg.workspace_root.join(id);
+        if make_wt {
+            fs::create_dir_all(&wt).unwrap();
+        }
+        let m = test_job_meta(id, wt, status);
+        m.save(&cfg.state_root).unwrap();
+        let log = JobMetadata::log_path(&cfg.state_root, id);
+        if let Some(p) = log.parent() {
+            let _ = fs::create_dir_all(p);
+        }
+        match status {
+            JobStatus::Done => {
+                let _ = fs::write(&log, r#"{"status":"SUCCESS","response":"Success result"}"#);
+            }
+            JobStatus::Failed => {
+                let _ = fs::write(&log, r#"{"status":"ERROR","error":"Failed error"}"#);
+            }
+            _ => {}
+        }
+        m
+    }
+
+    fn resumable_done_job(tmp: &TempDir, id: &str, min_secs: u64) -> (Config, PathBuf) {
+        let state_root = tmp.path().join("state");
+        let wt = tmp.path().join("wt");
+        let home = tmp.path().join("home");
+        let cache = home.join(".gemini/antigravity-cli/cache");
+        fs::create_dir_all(&wt).unwrap();
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(
+            cache.join("onboarding.json"),
+            r#"{"onboardingComplete":true}"#,
+        )
+        .unwrap();
+        let cfg = Config {
+            state_root: state_root.clone(),
+            home,
+            workspace_root: tmp.path().join("ws"),
+            repos_root: tmp.path().join("ws/.agent-repos"),
+            antigravity_path: tmp.path().join("fake-antigravity"),
+            claude_code_path: PathBuf::from("/usr/local/bin/claude"),
+            opencode_path: PathBuf::from("opencode"),
+            a2a_interrupt_min_secs: min_secs,
+            ..Default::default()
+        };
+        crate::core::job::ensure_state_store(&state_root).unwrap();
+        let m = test_job_meta(id, wt.clone(), JobStatus::Done);
+        m.save(&state_root).unwrap();
+        let log = JobMetadata::log_path(&state_root, id);
+        fs::create_dir_all(log.parent().unwrap()).unwrap();
+        fs::write(&log, "{\"status\":\"SUCCESS\",\"response\":\"done ok\"}\n").unwrap();
+        (cfg, wt)
+    }
+
+    fn write_fake_engine(bin: &Path, wt: &Path) {
+        let script = format!(
+            "#!/bin/sh\n{{ printf '%s\\n' \"$@\" > {argv}; head -n 1 > {stdin} 2>/dev/null; cat >/dev/null 2>&1; echo '{{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n}}\n",
+            argv = wt.join("argv.txt").display(),
+            stdin = wt.join("stdin.txt").display(),
+        );
+        crate::core::spawn::write_executable_script(bin, &script).unwrap();
+    }
+
+    fn first_stdin_json(wt: &Path) -> Option<serde_json::Value> {
+        let raw = fs::read_to_string(wt.join("stdin.txt")).unwrap_or_default();
+        (!raw.trim().is_empty()).then(|| serde_json::from_str(raw.trim_end()).unwrap())
+    }
+
+    fn wait_for_log_and_stdin(log: &Path, wt: &Path) -> serde_json::Value {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if fs::read_to_string(log)
+                .unwrap_or_default()
+                .contains("SUCCESS")
+            {
+                if let Some(v) = first_stdin_json(wt) {
+                    return v;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "resumed turn never reached fake engine"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn age_pending(inbox: &Inbox, secs: u64) {
+        let now = now_unix();
+        let _ = inbox.with_conn(|c| {
+            c.execute(
+                "UPDATE a2a_message SET queued_at=?1 WHERE run_id=?2 AND fake=?3 AND injected_at IS NULL",
+                rusqlite::params![now.saturating_sub(secs), inbox.run_id(), i64::from(inbox.fake())],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        });
+    }
+
+    fn register_live_reader(
+        cfg: &Config,
+        id: &str,
+        m: &JobMetadata,
+        wt: &Path,
+        frame: a2a_live::LiveFrame,
+    ) -> std::process::Child {
+        let out = wt.join("received.txt");
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("cat >> {}", out.display()))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        a2a_live::register(
+            id,
+            std::process::id(),
+            m.pid_start_time,
+            stdin,
+            JobMetadata::log_path(&cfg.state_root, id),
+            frame,
+        );
+        child
+    }
+
+    fn test_session_cfg(name: &str) -> SessionConfig {
+        SessionConfig {
+            name: name.into(),
+            workdir: PathBuf::from("/tmp"),
+            session_id: "s1".into(),
+            claude_code_binary: PathBuf::from("/bin/true"),
+            claude_args: vec![],
+            antigravity_binary: PathBuf::from("antigravity"),
+            env: Default::default(),
+            session_file: None,
+            memory_file: None,
+            instructions_file: None,
+            readiness_poll_secs: 1.0,
+            hang_timeout_secs: 0.0,
+            kill_grace_secs: 1.0,
+            pty_eof_grace_secs: 1.0,
+            kill_wait_secs: 2.0,
+            sandbox: true,
+            grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            accept_terms: None,
+            model: None,
+            base_backoff_secs: 1.0,
+            max_backoff_secs: 10.0,
+            healthy_run_secs: 30.0,
+            max_crashes: 3,
+            crash_window_secs: 60.0,
+            prefix_output: true,
+            transcript_path: None,
+            failed_cooldown_secs: 1.0,
+            backoff_window_secs: 60.0,
+            resume_fail_quarantine_after: 3,
+            resume_fail_uptime_secs: 60.0,
+            repository: None,
+        }
+    }
+
+    fn make_session_a2a(
+        root: PathBuf,
+        ladder: LadderConfig,
+    ) -> (Arc<RunA2A>, Arc<SessionsApiState>) {
+        let mut st = SupervisorState::new(100);
+        for (name, status, reason) in [
+            ("sess-1", SessionStatus::Running, None),
+            ("sess-2", SessionStatus::Failed, Some("crashed")),
+            ("sess-3", SessionStatus::Stopped, None),
+        ] {
+            let mut s = SessionState::new(name.into());
+            s.status = status;
+            s.last_exit_reason = reason.map(str::to_string);
+            st.sessions.insert(name.into(), s);
+        }
+        let controls = SessionControlRegistry::new();
+        controls.insert(Arc::new(SessionControl::new(test_session_cfg("sess-1"))));
+        let api = SessionsApiState::new(
+            Arc::new(Mutex::new(st)),
+            controls,
+            Arc::new(SessionLogs::from_env()),
+        );
+        let a2a = Arc::new(RunA2A::new(
+            Arc::new(Config::default()),
+            Hosts::SESSIONS,
+            root,
+            ladder,
+            Some(Arc::clone(&api)),
+        ));
+        (a2a, api)
+    }
+
+    fn single_session_a2a(
+        root: PathBuf,
+        name: &str,
+        status: SessionStatus,
+        engine: Option<&str>,
+        with_ctrl: bool,
+        ladder: LadderConfig,
+    ) -> (
+        Arc<RunA2A>,
+        Arc<SessionsApiState>,
+        Option<Arc<SessionControl>>,
+    ) {
+        let mut st = SupervisorState::new(100);
+        let mut s = SessionState::new(name.into());
+        s.status = status;
+        s.engine = engine.map(str::to_string);
+        st.sessions.insert(name.into(), s);
+        let controls = SessionControlRegistry::new();
+        let ctrl = with_ctrl.then(|| {
+            let c = Arc::new(SessionControl::new(test_session_cfg(name)));
+            controls.insert(Arc::clone(&c));
+            c
+        });
+        let api = SessionsApiState::new(
+            Arc::new(Mutex::new(st)),
+            controls,
+            Arc::new(SessionLogs::from_env()),
+        );
+        let a2a = Arc::new(RunA2A::new(
+            Arc::new(Config::default()),
+            Hosts::SESSIONS,
+            root,
+            ladder,
+            Some(Arc::clone(&api)),
+        ));
+        (a2a, api, ctrl)
+    }
+
+    async fn post_json(app: &Router, uri: &str, body: &str) -> (StatusCode, serde_json::Value) {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+        (status, json)
+    }
+
+    fn job_inbox(root: &Path, id: &str) -> Inbox {
+        Inbox::new(inbox_dir_for(root, id))
+    }
+
+    // ---- Job backend tests ----------------------------------------------
+
+    #[test]
+    fn test_unknown_task_returns_not_found() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = Arc::new(test_config(&tmp));
+        open_state_db(&cfg.state_root).unwrap();
+        let a2a = RunA2A::for_jobs(cfg);
+        assert_eq!(
+            a2a.get_task("nonexistent").unwrap_err().code,
+            "taskNotFound"
+        );
+    }
+
+    #[test]
+    fn test_state_mapping_and_get_task() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = Arc::new(test_config(&tmp));
+        open_state_db(&cfg.state_root).unwrap();
+        let a2a = RunA2A::for_jobs(cfg.clone());
+        for (id, st, want, has_err) in [
+            ("job-done", JobStatus::Done, TaskState::Completed, false),
+            ("job-failed", JobStatus::Failed, TaskState::Failed, true),
+            ("job-killed", JobStatus::Killed, TaskState::Canceled, false),
+        ] {
+            save_job(&cfg, id, st, false);
+            let t = a2a.get_task(id).unwrap();
+            assert_eq!(
+                (
+                    t.id.as_str(),
+                    t.context_id.as_deref(),
+                    t.state,
+                    t.error.is_some()
+                ),
+                (id, Some(id), want, has_err)
+            );
+        }
+    }
+
+    #[test]
+    fn test_list_tasks_and_filtering() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = Arc::new(test_config(&tmp));
+        open_state_db(&cfg.state_root).unwrap();
+        let a2a = RunA2A::for_jobs(cfg.clone());
+        save_job(&cfg, "job1", JobStatus::Done, false);
+        save_job(&cfg, "job2", JobStatus::Failed, false);
+        assert_eq!(a2a.list_tasks(None, None).unwrap().len(), 2);
+        assert_eq!(a2a.list_tasks(Some("job1"), None).unwrap()[0].id, "job1");
+        assert_eq!(
+            a2a.list_tasks(None, Some(&TaskState::Failed)).unwrap()[0].id,
+            "job2"
+        );
+    }
+
+    #[test]
+    fn test_cancel_terminal_task_returns_not_cancelable() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = Arc::new(test_config(&tmp));
+        open_state_db(&cfg.state_root).unwrap();
+        save_job(&cfg, "term-job", JobStatus::Done, false);
+        assert_eq!(
+            RunA2A::for_jobs(cfg)
+                .cancel_task("term-job")
+                .unwrap_err()
+                .code,
+            "taskNotCancelable"
+        );
+    }
+
+    #[test]
+    fn test_cancel_task_exact_match_only() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = Arc::new(test_config(&tmp));
+        open_state_db(&cfg.state_root).unwrap();
+        let a2a = RunA2A::for_jobs(cfg.clone());
+        for id in ["job-prefix", "job-prefix-extra", "job%1", "job_1"] {
+            save_job(&cfg, id, JobStatus::Done, false);
+        }
+        for (id, want) in [
+            ("job-pre", "taskNotFound"),
+            ("job-prefix", "taskNotCancelable"),
+            ("job%", "taskNotFound"),
+            ("job_", "taskNotFound"),
+            ("job%1", "taskNotCancelable"),
+            ("job_1", "taskNotCancelable"),
+        ] {
+            assert_eq!(a2a.cancel_task(id).unwrap_err().code, want, "{id}");
+        }
+    }
+
+    #[test]
+    fn test_artifacts_from_job_log() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = Arc::new(test_config(&tmp));
+        open_state_db(&cfg.state_root).unwrap();
+        let m = save_job(&cfg, "job-with-res", JobStatus::Done, false);
+        fs::write(
+            JobMetadata::log_path(&cfg.state_root, &m.job_id),
+            r#"{"status":"SUCCESS","response":"Found the bug in file.rs"}"#,
+        )
+        .unwrap();
+        let t = RunA2A::for_jobs(cfg).get_task("job-with-res").unwrap();
+        assert_eq!(
+            t.status_message.as_deref(),
+            Some("Found the bug in file.rs")
+        );
+        let arts = t.artifacts.unwrap();
+        assert_eq!(
+            (
+                arts.len(),
+                arts[0].name.as_deref(),
+                arts[0].parts[0].as_text()
+            ),
+            (1, Some("result.txt"), Some("Found the bug in file.rs"))
+        );
+    }
+
+    #[test]
+    fn test_artifact_of_an_opencode_job() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = Arc::new(test_config(&tmp));
+        open_state_db(&cfg.state_root).unwrap();
+        let mut m = save_job(&cfg, "job-opencode", JobStatus::Done, false);
+        m.engine = Some("opencode".into());
+        m.save(&cfg.state_root).unwrap();
+        fs::write(
+            JobMetadata::log_path(&cfg.state_root, &m.job_id),
+            r#"{"type":"text","part":{"type":"text","text":"Found the bug"}}"#,
+        )
+        .unwrap();
+        let t = RunA2A::for_jobs(cfg).get_task("job-opencode").unwrap();
+        assert_eq!(t.status_message.as_deref(), Some("Found the bug"));
+        assert_eq!(t.artifacts.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_diff_cache_skips_finished_jobs_and_refreshes_active() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = Arc::new(test_config(&tmp));
+        open_state_db(&cfg.state_root).unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        for args in [
+            vec!["init", "-b", "main"],
+            vec!["config", "user.name", "Test"],
+            vec!["config", "user.email", "test@test.com"],
+        ] {
+            assert!(std::process::Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        }
+        fs::write(repo.join("tracked.txt"), "v1\n").unwrap();
+        assert!(std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(["add", "tracked.txt"])
+            .status()
+            .unwrap()
+            .success());
+        assert!(std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(["commit", "-m", "initial"])
+            .status()
+            .unwrap()
+            .success());
+        fs::write(repo.join("untracked.txt"), "new\n").unwrap();
+
+        let done = test_job_meta("done-job", repo.clone(), JobStatus::Done);
+        done.save(&cfg.state_root).unwrap();
+        fs::create_dir_all(JobMetadata::log_dir(&cfg.state_root)).unwrap();
+        let policy =
+            crate::sandbox::SandboxPolicy::for_job("done-job", &repo, None, None, Some(vec![]));
+        crate::sandbox::SandboxPolicy::write_policy_file(
+            &policy,
+            &git::job_policy_path(&cfg.state_root, "done-job"),
+        )
+        .unwrap();
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            git::test_support::agent_binary_for_tests(),
+        );
+
+        let a2a = RunA2A::for_jobs(cfg);
+        assert_eq!(
+            a2a.list_tasks(None, None)
+                .unwrap()
+                .iter()
+                .find(|t| t.id == "done-job")
+                .unwrap()
+                .artifacts,
+            None
+        );
+        let arts = a2a
+            .get_task("done-job")
+            .unwrap()
+            .artifacts
+            .expect("explicit request attaches diff");
+        assert!(arts
+            .iter()
+            .any(|a| a.name.as_deref() == Some("changes.diff")));
+    }
+
+    #[tokio::test]
+    async fn test_http_a2a_endpoints() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = Arc::new(test_config(&tmp));
+        open_state_db(&cfg.state_root).unwrap();
+        save_job(&cfg, "job-http-1", JobStatus::Done, false);
+        let model = A2aModel {
+            name: "kubeadp-agent-worker-http-1".into(),
+            description: "Test".into(),
+            version: "0.1.0".into(),
+            skills: vec![],
+            url: "http://localhost:8002".into(),
+        };
+        let auth: AuthVerifier = Arc::new(|h: &HeaderMap| {
+            h.get(axum::http::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                == Some("Bearer http-token")
+        });
+        let app = a2a_router(model, Arc::new(RunA2A::for_jobs(cfg)), None, Some(auth));
+        for (method, uri, auth_hdr, body, want) in [
+            ("GET", WELL_KNOWN_AGENT_CARD_PATH, false, "", StatusCode::OK),
+            ("GET", "/tasks/job-http-1", true, "", StatusCode::OK),
+            ("GET", "/tasks/nonexistent", true, "", StatusCode::NOT_FOUND),
+            ("POST", "/rpc", false, "{}", StatusCode::UNAUTHORIZED),
+            (
+                "POST",
+                "/message:send",
+                false,
+                "{}",
+                StatusCode::UNAUTHORIZED,
+            ),
+            ("POST", "/message:send", true, "{}", StatusCode::BAD_REQUEST),
+        ] {
+            let mut b = Request::builder().method(method).uri(uri);
+            if auth_hdr {
+                b = b.header("authorization", "Bearer http-token");
+            }
+            if !body.is_empty() {
+                b = b.header("content-type", "application/json");
+            }
+            let res = app
+                .clone()
+                .oneshot(b.body(Body::from(body)).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), want, "{method} {uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_server_routed_deliver() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = Arc::new(test_config(&tmp));
+        open_state_db(&cfg.state_root).unwrap();
+        save_job(&cfg, "job-rcv", JobStatus::Running, true);
+        let a2a = Arc::new(RunA2A::for_jobs(cfg));
+        a2a.set_test_ladder_disabled(true);
+        let app = deliver_router(a2a);
+        let m1 = r#"{"messageId":"m-1","from":{"namespace":"default","agent":"ag-1","kind":"session","name":"s-1"},"to":{"namespace":"default","agent":"worker-a","kind":"job","name":"job-rcv"},"contextId":"ctx-1","text":"hello","hop":0}"#;
+        let (st, body) = post_json(&app, "/api/v1/a2a/deliver", m1).await;
+        assert_eq!(
+            (st, body["delivered"].as_bool(), body["delivery"].as_str()),
+            (StatusCode::OK, Some(true), Some("queued"))
+        );
+        let inbox = job_inbox(tmp.path(), "job-rcv");
+        let pending = inbox.pending();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].sender, "default/ag-1/session/s-1");
+        assert!(pending[0]
+            .framed
+            .contains(") ---\nhello\n--- END CONTENT ("));
+        let (st, _) = post_json(&app, "/api/v1/a2a/deliver", m1).await;
+        assert_eq!((st, inbox.pending().len()), (StatusCode::OK, 1));
+        for payload in [
+            r#"{"messageId":"m-miss","from":{"kind":"session","name":"s-1"},"to":{"kind":"job","name":"no-such-job"},"text":"hi","hop":0}"#,
+            r#"{"messageId":"m-sess","from":{"kind":"job","name":"job-1"},"to":{"kind":"session","name":"s-1"},"text":"hi","hop":0}"#,
+        ] {
+            let (st, body) = post_json(&app, "/api/v1/a2a/deliver", payload).await;
+            assert_eq!(
+                (st, body["code"].as_str()),
+                (StatusCode::NOT_FOUND, Some("unknown_target"))
+            );
+        }
+    }
+
+    // ---- Job sink & ladder tests ----------------------------------------
+
+    #[test]
+    fn sink_validation_guards() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = Config {
+            state_root: tmp.path().join("state"),
+            workspace_root: tmp.path().join("ws"),
+            ..Default::default()
+        };
+        crate::core::job::ensure_state_store(&cfg.state_root).unwrap();
+        save_job(&cfg, "killed", JobStatus::Killed, true);
+        save_job(&cfg, "ghost", JobStatus::Done, false);
+        let a2a = Arc::new(RunA2A::for_jobs(Arc::new(cfg)));
+        // sink_unknown_job_returns_task_not_found
+        assert_eq!(
+            a2a.deliver_with_meta("nope", "s", "hi", "m1", DeliveryMeta::default())
+                .unwrap_err()
+                .code,
+            error_code::TASK_NOT_FOUND
+        );
+        // sink_killed_job_is_never_woken
+        let err = a2a
+            .deliver_with_meta("killed", "s", "hi", "m1", DeliveryMeta::default())
+            .unwrap_err();
+        assert_eq!(err.code, error_code::INVALID_PARAMS);
+        assert!(err.message.contains("killed"));
+        // sink_worktree_gone_returns_task_not_found
+        assert_eq!(
+            a2a.deliver_with_meta("ghost", "s", "hi", "m1", DeliveryMeta::default())
+                .unwrap_err()
+                .code,
+            error_code::TASK_NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn sink_rate_limits_second_interrupt_within_interval() {
+        let _lock = crate::core::reaper::lock_proc_child_tests();
+        let tmp = TempDir::new().unwrap();
+        let (cfg, wt) = resumable_done_job(&tmp, "ratelimit", 3600);
+        write_fake_engine(&cfg.antigravity_path, &wt);
+        let a2a = Arc::new(RunA2A::for_jobs(Arc::new(cfg)));
+        let int = DeliveryMeta {
+            hop: 1,
+            interrupt: true,
+            ..Default::default()
+        };
+        assert!(a2a
+            .deliver_with_meta("ratelimit", "s", "first", "m1", int.clone())
+            .is_ok());
+        let err = a2a
+            .deliver_with_meta("ratelimit", "s", "second", "m2", int)
+            .unwrap_err();
+        assert_eq!(err.code, error_code::INVALID_PARAMS);
+        assert!(err.message.contains("rate limit"));
+        assert!(!a2a.is_seen("ratelimit", "m2"));
+    }
+
+    #[test]
+    fn sink_applies_a_message_id_only_once_and_rejected_stays_retryable() {
+        let tmp = TempDir::new().unwrap();
+        let (cfg, wt) = resumable_done_job(&tmp, "idem", 0);
+        write_fake_engine(&cfg.antigravity_path, &wt);
+        let root = cfg.state_root.clone();
+        let a2a = Arc::new(RunA2A::for_jobs(Arc::new(cfg)));
+        // rejected_delivery_stays_retryable_under_the_same_message_id
+        assert!(a2a
+            .deliver_with_meta("ghost", "s", "hi", "m1", DeliveryMeta::default())
+            .is_err());
+        // sink_applies_a_message_id_only_once
+        assert!(a2a
+            .deliver_with_meta("idem", "s", "hi", "m1", DeliveryMeta::default())
+            .is_ok());
+        assert!(a2a
+            .deliver_with_meta("idem", "s", "hi", "m1", DeliveryMeta::default())
+            .is_ok());
+        assert_eq!(job_inbox(&root, "idem").pending().len(), 1);
+        assert_eq!(JobMetadata::load(&root, "idem").unwrap().retry_count, 0);
+    }
+
+    #[test]
+    fn only_antigravity_is_woken_without_the_message() {
+        let tmp = TempDir::new().unwrap();
+        let mut m = test_job_meta("woken", tmp.path().into(), JobStatus::Done);
+        for (eng, woken) in [
+            (None, true),
+            (Some("antigravity"), true),
+            (Some("claude-code"), false),
+            (Some("opencode"), false),
+        ] {
+            m.engine = eng.map(str::to_string);
+            assert_eq!(JobTarget::is_woken_by_hook(&m), woken, "{eng:?}");
+        }
+    }
+
+    #[test]
+    fn ladder_resumes_done_antigravity_and_claude_jobs() {
+        let _lock = crate::core::reaper::lock_proc_child_tests();
+        // sink_deliver_queues_and_the_ladder_resumes_done_job_at_the_idle_turn
+        // the_ladder_resumes_a_done_antigravity_job_with_a_wake_line
+        for (id, claude) in [("agy-e2e", false), ("claude-e2e", true)] {
+            let tmp = TempDir::new().unwrap();
+            let (mut cfg, wt) = resumable_done_job(&tmp, id, 0);
+            cfg.a2a_ack_secs = 300;
+            if claude {
+                cfg.claude_code_path = tmp.path().join("fake-claude");
+                write_fake_engine(&cfg.claude_code_path, &wt);
+                let mut m = JobMetadata::load(&cfg.state_root, id).unwrap();
+                m.engine = Some("claude-code".into());
+                m.save(&cfg.state_root).unwrap();
+            } else {
+                write_fake_engine(&cfg.antigravity_path, &wt);
+            }
+            let root = cfg.state_root.clone();
+            let a2a = Arc::new(RunA2A::for_jobs(Arc::new(cfg)));
+            a2a.set_test_ladder_disabled(true);
+            a2a.deliver_with_meta(
+                id,
+                "other",
+                "please fix the flake",
+                "m1",
+                DeliveryMeta::default(),
+            )
+            .unwrap();
+            let inbox = job_inbox(&root, id);
+            age_pending(&inbox, 301);
+            assert_eq!(
+                a2a.ladder_pass(id, RunKind::Job, false),
+                LadderStep::IdleTurn
+            );
+            let after = JobMetadata::load(&root, id).unwrap();
+            assert_eq!(after.retry_count, 1);
+            assert_eq!(after.conversation_id.as_deref(), Some(CONV));
+            let v = wait_for_log_and_stdin(&JobMetadata::log_path(&root, id), &wt);
+            if claude {
+                assert!(inbox.pending().is_empty());
+                assert_eq!(v["type"], "user");
+                assert_eq!(v["isSynthetic"], true);
+                assert_eq!(v["parent_tool_use_id"], serde_json::Value::Null);
+                assert!(v["message"]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("please fix the flake"));
+            } else {
+                assert_eq!(inbox.uninjected_count(), 1);
+                assert_eq!(v["event"], "user");
+                let c = v["message"]["content"].as_str().unwrap();
+                assert!(c.starts_with(WAKE_LINE) && !c.contains("fix the flake"));
+                assert_eq!(a2a.ladder_pass(id, RunKind::Job, false), LadderStep::Queued);
+            }
+        }
+    }
+
+    #[test]
+    fn concurrent_ladder_passes_resume_exactly_once() {
+        let _lock = crate::core::reaper::lock_proc_child_tests();
+        for i in 0..20 {
+            let tmp = TempDir::new().unwrap();
+            let id = format!("concur-{i}");
+            let (mut cfg, wt) = resumable_done_job(&tmp, &id, 0);
+            cfg.a2a_ack_secs = 300;
+            write_fake_engine(&cfg.antigravity_path, &wt);
+            let root = cfg.state_root.clone();
+            let a2a = Arc::new(RunA2A::for_jobs(Arc::new(cfg)));
+            a2a.set_test_ladder_disabled(true);
+            a2a.deliver_with_meta(&id, "selma", "fix flake", "cm1", DeliveryMeta::default())
+                .unwrap();
+            age_pending(&job_inbox(&root, &id), 301);
+            let (a1, a2, j1, j2) = (Arc::clone(&a2a), Arc::clone(&a2a), id.clone(), id.clone());
+            let t1 = std::thread::spawn(move || a1.ladder_pass(&j1, RunKind::Job, false));
+            let t2 = std::thread::spawn(move || a2.ladder_pass(&j2, RunKind::Job, false));
+            let _ = (t1.join().unwrap(), t2.join().unwrap());
+            let after = JobMetadata::load(&root, &id).unwrap();
+            assert_eq!(after.retry_count, 1, "iteration {i}");
+            assert!(after
+                .retry_prompt
+                .as_deref()
+                .is_some_and(|p| p.starts_with(WAKE_LINE)));
+            assert_eq!(job_inbox(&root, &id).pending().len(), 1);
+        }
+    }
+
+    #[test]
+    fn ladder_expiry_late_kill_unblock_and_recover() {
+        let tmp = TempDir::new().unwrap();
+        let (mut cfg, wt) = resumable_done_job(&tmp, "exp", 0);
+        cfg.a2a_ack_secs = 300;
+        cfg.a2a_inbox_ttl_secs = 3600;
+        write_fake_engine(&cfg.antigravity_path, &wt);
+        let root = cfg.state_root.clone();
+        test_job_meta("exp", wt.clone(), JobStatus::Running)
+            .save(&root)
+            .unwrap();
+        let a2a = Arc::new(RunA2A::for_jobs(Arc::new(cfg.clone())));
+        a2a.set_test_ladder_disabled(true);
+        // ladder_expires_the_sender_task_after_the_ttl & an_expired_message_is_removed_and_does_not_block_the_next_one
+        a2a.deliver_with_meta("exp", "s", "first", "m1", DeliveryMeta::default())
+            .unwrap();
+        age_pending(&job_inbox(&root, "exp"), 900);
+        assert_eq!(
+            a2a.ladder_pass("exp", RunKind::Job, false),
+            LadderStep::Queued
+        );
+        age_pending(&job_inbox(&root, "exp"), 3601);
+        assert!(matches!(
+            a2a.ladder_pass("exp", RunKind::Job, false),
+            LadderStep::Expired { .. }
+        ));
+        assert_eq!(job_inbox(&root, "exp").uninjected_count(), 0);
+        a2a.deliver_with_meta("exp", "s", "second", "m2", DeliveryMeta::default())
+            .unwrap();
+        assert_eq!(
+            a2a.ladder_pass("exp", RunKind::Job, false),
+            LadderStep::Queued
+        );
+        // ladder_never_wakes_a_job_killed_after_the_enqueue
+        test_job_meta("latekill", wt.clone(), JobStatus::Done)
+            .save(&root)
+            .unwrap();
+        a2a.deliver_with_meta("latekill", "s", "hi", "m1", DeliveryMeta::default())
+            .unwrap();
+        test_job_meta("latekill", wt.clone(), JobStatus::Killed)
+            .save(&root)
+            .unwrap();
+        age_pending(&job_inbox(&root, "latekill"), 100);
+        assert!(matches!(
+            a2a.ladder_pass("latekill", RunKind::Job, false),
+            LadderStep::Expired { .. }
+        ));
+        assert_eq!(JobMetadata::load(&root, "latekill").unwrap().retry_count, 0);
+        // recover_pending_starts_a_watcher_for_messages_queued_before_a_restart
+        test_job_meta("recover", wt, JobStatus::Running)
+            .save(&root)
+            .unwrap();
+        job_inbox(&root, "recover")
+            .enqueue(QueuedMessage {
+                message_id: "m1".into(),
+                sender: "s".into(),
+                hop: 0,
+                context_id: None,
+                task_id: None,
+                framed: "left over".into(),
+                queued_at: now_unix(),
+            })
+            .unwrap();
+        let rec = Arc::new(RunA2A::for_jobs(Arc::new(cfg)));
+        assert!(!rec.ladders.is_active("recover"));
+        rec.recover_pending();
+        assert!(rec.ladders.is_active("recover"));
+    }
+
+    #[test]
+    fn sink_live_delivery_claude_and_antigravity() {
+        let _lock = crate::core::reaper::lock_proc_child_tests();
+        a2a_live::with_isolated_live(|| {
+            // sink_live_delivery_writes_to_running_stdin, _synthetic_line_for_a_claude_job, _wake_line_for_an_antigravity_job
+            for (id, claude, frame) in [
+                ("live-agy", false, a2a_live::LiveFrame::Antigravity),
+                ("live-cc", true, a2a_live::LiveFrame::Claude),
+            ] {
+                let tmp = TempDir::new().unwrap();
+                let wt = tmp.path().join("wt");
+                fs::create_dir_all(&wt).unwrap();
+                let cfg = Config {
+                    state_root: tmp.path().join("state"),
+                    workspace_root: tmp.path().join("ws"),
+                    a2a_live_stdin: true,
+                    a2a_ack_secs: 300,
+                    ..Default::default()
+                };
+                crate::core::job::ensure_state_store(&cfg.state_root).unwrap();
+                let mut m = test_job_meta(id, wt.clone(), JobStatus::Running);
+                if claude {
+                    m.engine = Some("claude-code".into());
+                }
+                m.save(&cfg.state_root).unwrap();
+                let mut reader = register_live_reader(&cfg, id, &m, &wt, frame);
+                let root = cfg.state_root.clone();
+                let a2a = Arc::new(RunA2A::for_jobs(Arc::new(cfg)));
+                a2a.set_test_ladder_disabled(true);
+                a2a.deliver_with_meta(
+                    id,
+                    "peer",
+                    "please live-deliver",
+                    "m1",
+                    DeliveryMeta::default(),
+                )
+                .unwrap();
+                age_pending(&job_inbox(&root, id), 301);
+                assert_eq!(
+                    a2a.ladder_pass(id, RunKind::Job, false),
+                    LadderStep::IdleTurn
+                );
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let needle = if claude {
+                    "please live-deliver"
+                } else {
+                    WAKE_LINE
+                };
+                let out = loop {
+                    let c = fs::read_to_string(wt.join("received.txt")).unwrap_or_default();
+                    if c.contains(needle) {
+                        break c;
+                    }
+                    assert!(Instant::now() < deadline, "live output missing: {c:?}");
+                    std::thread::sleep(Duration::from_millis(50));
+                };
+                let v: serde_json::Value =
+                    serde_json::from_str(out.lines().find(|l| l.contains(needle)).unwrap())
+                        .unwrap();
+                if claude {
+                    assert_eq!(v["type"], "user");
+                    assert_eq!(v["isSynthetic"], true);
+                    assert_eq!(
+                        v["message"]["content"].as_str(),
+                        Some("please live-deliver")
+                    );
+                    assert!(job_inbox(&root, id).pending().is_empty());
+                } else {
+                    assert_eq!(v["event"], "user");
+                    assert_eq!(v["message"]["content"].as_str(), Some(WAKE_LINE));
+                    assert!(!out.contains("please live-deliver"));
+                    assert_eq!(job_inbox(&root, id).uninjected_count(), 1);
+                }
+                assert_eq!(JobMetadata::load(&root, id).unwrap().retry_count, 0);
+                let _ = reader.kill();
+                let _ = reader.wait();
+                a2a_live::close_for(id);
+            }
+        });
+    }
+
+    #[test]
+    fn slot_bounds_and_enqueue_metadata() {
+        let tmp = TempDir::new().unwrap();
+        let a2a = RunA2A::for_jobs(Arc::new(test_config(&tmp)));
+        // test_enqueue_preserves_context_and_task_ids
+        let meta = DeliveryMeta {
+            hop: 1,
+            interrupt: false,
+            context_id: Some("ctx-42".into()),
+            task_id: Some("task-99".into()),
+        };
+        a2a.enqueue(RunKind::Job, "job1", "peer-a", "hello", "m-ctx", meta)
+            .unwrap();
+        let p = job_inbox(tmp.path(), "job1").pending();
+        assert_eq!(
+            (p.len(), p[0].context_id.as_deref(), p[0].task_id.as_deref()),
+            (1, Some("ctx-42"), Some("task-99"))
+        );
+        // test_slot_map_does_not_evict_held_slot & slot_map_is_bounded_and_evicts_oldest_first
+        let held = a2a.slot("held-job");
+        for i in 0..(MAX_SLOTS + 50) {
+            a2a.slot(&format!("j{i}"));
+        }
+        assert!(lock(&a2a.slots).len() <= MAX_SLOTS);
+        assert!(!lock(&a2a.slots).contains_key("j0"));
+        assert!(Arc::ptr_eq(&held, &a2a.slot("held-job")));
+    }
+
+    // ---- Session backend & ladder tests ---------------------------------
+
+    #[test]
+    fn test_map_session_status() {
+        for (st, paused, want) in [
+            (SessionStatus::Starting, false, TaskState::Working),
+            (SessionStatus::Restarting, false, TaskState::Working),
+            (SessionStatus::Running, false, TaskState::Working),
+            (SessionStatus::Backoff, false, TaskState::Working),
+            (SessionStatus::Stopped, false, TaskState::Completed),
+            (SessionStatus::Stopped, true, TaskState::Canceled),
+            (SessionStatus::Failed, false, TaskState::Failed),
+            (SessionStatus::Failed, true, TaskState::Failed),
+            (SessionStatus::StartBlocked, false, TaskState::Failed),
+        ] {
+            assert_eq!(map_session_status(st, paused), want, "{st:?}/{paused}");
+        }
+    }
+
+    #[test]
+    fn session_backend_get_list_cancel_and_claude_idle() {
+        let tmp = TempDir::new().unwrap();
+        let (a2a, api) = make_session_a2a(tmp.path().to_path_buf(), LadderConfig::default());
+        // test_get_task_success_and_unknown
+        assert_eq!(a2a.get_task("sess-1").unwrap().state, TaskState::Working);
+        let t2 = a2a.get_task("sess-2").unwrap();
+        assert_eq!(
+            (t2.state, t2.error.as_deref()),
+            (TaskState::Failed, Some("crashed"))
+        );
+        assert_eq!(
+            a2a.get_task("nonexistent").unwrap_err().code,
+            "taskNotFound"
+        );
+        // test_list_tasks_and_filtering
+        let all = a2a.list_tasks(None, None).unwrap();
+        assert_eq!(
+            all.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            vec!["sess-1", "sess-2", "sess-3"]
+        );
+        assert_eq!(a2a.list_tasks(Some("sess-1"), None).unwrap().len(), 1);
+        assert_eq!(
+            a2a.list_tasks(None, Some(&TaskState::Working))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            a2a.list_tasks(None, Some(&TaskState::Failed)).unwrap()[0].id,
+            "sess-2"
+        );
+        // test_session_ladder_claude_idle_keeps_queued_for_the_waiter
+        let mut cs = SessionState::new("sess-claude".into());
+        cs.status = SessionStatus::Running;
+        cs.engine = Some("claude-code".into());
+        lock(&api.supervisor_state)
+            .sessions
+            .insert("sess-claude".into(), cs);
+        let st_target = a2a.session.as_ref().unwrap();
+        let claimed = [QueuedMessage {
+            message_id: "m-c".into(),
+            sender: "peer".into(),
+            hop: 1,
+            context_id: None,
+            task_id: None,
+            framed: "hi".into(),
+            queued_at: now_unix(),
+        }];
+        assert!(st_target.is_idle("sess-claude"));
+        assert_eq!(
+            st_target.apply_idle_turn("sess-claude", &claimed),
+            ApplyOutcome::Held
+        );
+        // test_cancel_task_success_and_unknown
+        assert_eq!(a2a.cancel_task("unknown").unwrap_err().code, "taskNotFound");
+        let cancelled = a2a.cancel_task("sess-1").unwrap();
+        assert_eq!(cancelled.state, TaskState::Canceled);
+        assert!(api
+            .controls
+            .get("sess-1")
+            .unwrap()
+            .paused
+            .load(Ordering::SeqCst));
+        assert_eq!(
+            lock(&api.supervisor_state).sessions["sess-1"].status,
+            SessionStatus::Stopped
+        );
+    }
+
+    #[tokio::test]
+    async fn session_http_card_auth_and_shared_rate_limiter() {
+        let tmp = TempDir::new().unwrap();
+        let (a2a, api) = make_session_a2a(tmp.path().to_path_buf(), LadderConfig::default());
+        let pty = crate::orchestrate::pty::Pty::open().unwrap();
+        lock(&api.controls.get("sess-1").unwrap().pty_input).put(pty.master);
+        let model = crate::core::a2a::testenv::with_env(
+            &[
+                ("KUBEADP_A2A_NAME", None),
+                ("A2A_SELF_NAME", Some("kubeadp-agent-orchestrator-test-1")),
+                ("POD_NAME", None),
+                ("HOSTNAME", None),
+                ("KUBEADP_A2A_URL", None),
+            ],
+            || a2a.card_model("127.0.0.1:8002"),
+        );
+        // test_http_a2a_card_and_tasks
+        let app = a2a_router(
+            model.clone(),
+            Arc::clone(&a2a),
+            Some(Arc::clone(&a2a)),
+            None,
+        );
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(WELL_KNOWN_AGENT_CARD_PATH)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let card: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(card["name"], "kubeadp-agent-orchestrator-test-1");
+        assert_eq!(card["skills"][0]["id"], "session-message");
+        assert_eq!(
+            post_json(&app, "/tasks/sess-1:cancel", "{}").await.1["status"]["state"],
+            "TASK_STATE_CANCELED"
+        );
+        // test_a2a_router_shares_rest_rate_limiter
+        let send = |id: u32| {
+            format!(
+                r#"{{"message":{{"messageId":"m{id}","taskId":"sess-1","role":"ROLE_USER","parts":[{{"text":"hello"}}],"metadata":{{"a2a.sender":"noisy","a2a.hop":1}}}}}}"#
+            )
+        };
+        assert_eq!(
+            post_json(&app, "/message:send", &send(1)).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(lock(&api.message_limits).uses("sess-1", "noisy"), 1);
+        {
+            let mut lim = lock(&api.message_limits);
+            while lim.uses("sess-1", "noisy") < sessions_api::MESSAGE_RATE_MAX {
+                lim.record("sess-1", "noisy", Instant::now());
+            }
+        }
+        let (st, body) = post_json(&app, "/message:send", &send(2)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(body.to_string().contains("budget exhausted"));
+        // test_http_a2a_auth_enforced
+        let auth: AuthVerifier = Arc::new(|h: &HeaderMap| {
+            h.get(axum::http::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                == Some("Bearer test-secret")
+        });
+        let authed = a2a_router(model, Arc::clone(&a2a), Some(a2a), Some(auth));
+        assert_eq!(
+            authed
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(WELL_KNOWN_AGENT_CARD_PATH)
+                        .body(Body::empty())
+                        .unwrap()
+                )
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        let unauth = authed
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/tasks")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            unauth
+                .headers()
+                .get(axum::http::header::WWW_AUTHENTICATE)
+                .and_then(|v| v.to_str().ok()),
+            Some("Bearer")
+        );
+        assert_eq!(
+            authed
+                .oneshot(
+                    Request::builder()
+                        .uri("/tasks")
+                        .header("authorization", "Bearer test-secret")
+                        .body(Body::empty())
+                        .unwrap()
+                )
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+    }
+
+    #[test]
+    fn sink_backend_to_session_hook_sees_the_message() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("state-root");
+        let root_s = root.to_string_lossy().into_owned();
+        let (inbox, dir) =
+            crate::core::a2a::testenv::with_env(&[("AGENT_RUN_STATE_ROOT", Some(&root_s))], || {
+                let (a2a, _, _) = single_session_a2a(
+                    root.clone(),
+                    "project-a",
+                    SessionStatus::Running,
+                    None,
+                    false,
+                    LadderConfig::default(),
+                );
+                a2a.deliver("project-a", "peer-agent", "hello from the sink", "msg-1")
+                    .unwrap();
+                let dir = inbox_dir_for(&root, "project-a");
+                let inbox = Inbox::new(&dir);
+                assert_eq!(inbox.pending().len(), 1);
+                (inbox, dir)
+            });
+        let dir_s = dir.to_string_lossy().into_owned();
+        let rc = crate::core::a2a::testenv::with_env(
+            &[(crate::core::a2a::inbox::INBOX_ENV, Some(&dir_s))],
+            || crate::core::a2a::inject::run_a2a_hook(&["PostToolUse".into()]),
+        );
+        assert_eq!(
+            (rc, inbox.injected("msg-1"), inbox.pending().is_empty()),
+            (0, true, true)
+        );
+    }
+
+    #[test]
+    fn interrupt_stays_queued_and_delivers_when_session_ready() {
+        // interrupt_delivery_that_cannot_be_written_stays_queued
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("state-root");
+        let (a2a, _, _) = single_session_a2a(
+            root.clone(),
+            "project-a",
+            SessionStatus::Running,
+            None,
+            false,
+            LadderConfig::default(),
+        );
+        let int = DeliveryMeta {
+            hop: 0,
+            interrupt: true,
+            ..Default::default()
+        };
+        a2a.deliver_with_meta("project-a", "peer", "urgent", "msg-1", int.clone())
+            .unwrap();
+        let inbox = job_inbox(&root, "project-a");
+        assert!(!inbox.injected("msg-1") && inbox.uninjected_count() == 1);
+        assert!(
+            a2a.ladders.is_active("project-a")
+                && lock(&a2a.interrupt_pending).contains("project-a")
+        );
+
+        // interrupt_queued_during_starting_delivers_on_interrupt_channel_when_ready
+        let tmp2 = TempDir::new().unwrap();
+        let root2 = tmp2.path().join("state-root");
+        let ladder = LadderConfig {
+            ack_secs: 3600,
+            force_secs: 7200,
+            ttl_secs: 14400,
+        };
+        let (a2a2, api2, ctrl) = single_session_a2a(
+            root2.clone(),
+            "project-a",
+            SessionStatus::Starting,
+            None,
+            true,
+            ladder,
+        );
+        a2a2.deliver_with_meta("project-a", "peer", "urgent-2", "msg-int-1", int)
+            .unwrap();
+        assert!(lock(&a2a2.interrupt_pending).contains("project-a"));
+        let pty = crate::orchestrate::pty::Pty::open().unwrap();
+        lock(&ctrl.as_ref().unwrap().pty_input).put(pty.master);
+        lock(&api2.supervisor_state)
+            .sessions
+            .get_mut("project-a")
+            .unwrap()
+            .status = SessionStatus::Running;
+        let inbox2 = job_inbox(&root2, "project-a");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !inbox2.injected("msg-int-1") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        lock(&ctrl.unwrap().pty_input).take();
+        assert!(inbox2.injected("msg-int-1"));
+    }
+
+    #[test]
+    fn sanitize_synthetic_id_keeps_safe_chars_and_never_yields_empty() {
+        assert_eq!(sanitize_synthetic_id("abc-123_XYZ"), "abc-123_XYZ");
+        assert_eq!(sanitize_synthetic_id("a b/c:dé"), "abcd");
+        assert_eq!(sanitize_synthetic_id("///"), "a2a");
+    }
+
+    struct MockServe {
+        port: u16,
+        seen: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    impl MockServe {
+        fn new() -> Self {
+            let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let seen_c = Arc::clone(&seen);
+            std::thread::spawn(move || {
+                use std::io::{BufRead, Read};
+                for stream in listener.incoming().flatten() {
+                    let mut r = std::io::BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    let _ = r.read_line(&mut line);
+                    let mut len = 0usize;
+                    loop {
+                        let mut h = String::new();
+                        if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                            break;
+                        }
+                        if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                            len = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    let mut body = vec![0u8; len];
+                    let _ = r.read_exact(&mut body);
+                    let body = String::from_utf8_lossy(&body).into_owned();
+                    lock(&seen_c).push((line.clone(), body.clone()));
+                    let path = line.split_whitespace().nth(1).unwrap_or("");
+                    let resp = if path.ends_with("/synthetic") {
+                        format!(r#"{{"data":{{"type":"synthetic","payload":{body}}}}}"#)
+                    } else if path == "/api/session/active" {
+                        "{}".into()
+                    } else {
+                        r#"{"data":{"id":"ses_test1"}}"#.into()
+                    };
+                    let mut w = stream;
+                    let _ = write!(w, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}", resp.len());
+                }
+            });
+            Self { port, seen }
+        }
+    }
+
+    #[test]
+    fn opencode_session_synthetic_and_cold_serve_cases() {
+        // opencode_session_delivers_each_message_as_its_own_synthetic_not_a_user_message
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("state-root");
+        let mock = MockServe::new();
+        crate::engine::opencode::serve::write_state(
+            &crate::engine::opencode::serve::state_path(&root, "opencode-sess"),
+            &crate::engine::opencode::serve::ServeState {
+                port: mock.port,
+                session_id: Some("ses_test1".into()),
+                ready: true,
+                password: None,
+            },
+        )
+        .unwrap();
+        let root_s = root.to_string_lossy().into_owned();
+        let _env = crate::core::a2a::testenv::Guard::set(&[
+            ("AGENT_RUN_STATE_ROOT", Some(&root_s)),
+            ("AGENT_RUN_WORKSPACE_ROOT", Some(&root_s)),
+        ]);
+        let ladder = LadderConfig {
+            ack_secs: 3600,
+            force_secs: 7200,
+            ttl_secs: 14400,
+        };
+        let (a2a, _, ctrl) = single_session_a2a(
+            root.clone(),
+            "opencode-sess",
+            SessionStatus::Running,
+            Some("opencode"),
+            true,
+            ladder,
+        );
+        lock(&ctrl.unwrap().pty_input).put(3);
+        let int = DeliveryMeta {
+            hop: 1,
+            interrupt: true,
+            ..Default::default()
+        };
+        a2a.deliver_with_meta("opencode-sess", "peer-a", "first", "m-1", int.clone())
+            .unwrap();
+        a2a.deliver_with_meta("opencode-sess", "peer-a", "second", "m-2", int.clone())
+            .unwrap();
+        let inbox = job_inbox(&root, "opencode-sess");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while (!inbox.injected("m-1") || !inbox.injected("m-2")) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(inbox.injected("m-1") && inbox.injected("m-2"));
+        let reqs = lock(&mock.seen).clone();
+        assert!(!reqs.iter().any(|(l, _)| l.contains("/prompt")));
+        let syn: Vec<_> = reqs
+            .iter()
+            .filter(|(l, _)| l.contains("/synthetic"))
+            .collect();
+        assert_eq!(syn.len(), 2);
+        let v1: serde_json::Value = serde_json::from_str(&syn[0].1).unwrap();
+        assert_eq!(
+            (
+                v1["id"].as_str(),
+                v1["description"].as_str(),
+                v1["text"].as_str()
+            ),
+            (
+                Some("msg_m-1"),
+                Some("A2A from peer-a (hop 1)"),
+                Some("first")
+            )
+        );
+        // opencode_session_with_no_serve_state_keeps_the_message_queued_not_user
+        let (cold, _, _) = single_session_a2a(
+            root.clone(),
+            "opencode-cold",
+            SessionStatus::Running,
+            Some("opencode"),
+            true,
+            ladder,
+        );
+        cold.deliver_with_meta("opencode-cold", "peer-a", "cold", "m-cold-1", int)
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        let ci = job_inbox(&root, "opencode-cold");
+        assert!(!ci.injected("m-cold-1") && ci.uninjected_count() == 1);
+    }
+
+    #[tokio::test]
+    async fn test_session_server_routed_deliver() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("state-root");
+        let (a2a, _, _) = single_session_a2a(
+            root.clone(),
+            "sess-1",
+            SessionStatus::Running,
+            None,
+            false,
+            LadderConfig::default(),
+        );
+        let app = deliver_router(a2a);
+        let m1 = r#"{"messageId":"m-1","from":{"namespace":"default","agent":"ag-1","kind":"job","name":"job-1"},"to":{"namespace":"default","agent":"orch-a","kind":"session","name":"sess-1"},"contextId":"ctx-1","text":"hello","hop":0}"#;
+        let (st, body) = post_json(&app, "/api/v1/a2a/deliver", m1).await;
+        assert_eq!(
+            (st, body["delivered"].as_bool()),
+            (StatusCode::OK, Some(true))
+        );
+        let inbox = job_inbox(&root, "sess-1");
+        assert_eq!(inbox.pending().len(), 1);
+        assert_eq!(inbox.pending()[0].sender, "default/ag-1/job/job-1");
+        assert_eq!(
+            post_json(&app, "/api/v1/a2a/deliver", m1).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(inbox.pending().len(), 1);
+        for payload in [
+            r#"{"messageId":"m-miss","from":{"kind":"job","name":"job-1"},"to":{"kind":"session","name":"no-such-session"},"text":"hi","hop":0}"#,
+            r#"{"messageId":"m-job","from":{"kind":"session","name":"s-1"},"to":{"kind":"job","name":"job-1"},"text":"hi","hop":0}"#,
+        ] {
+            let (st, body) = post_json(&app, "/api/v1/a2a/deliver", payload).await;
+            assert_eq!(
+                (st, body["code"].as_str()),
+                (StatusCode::NOT_FOUND, Some("unknown_target"))
+            );
+        }
+    }
+}
