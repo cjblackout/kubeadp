@@ -85,6 +85,9 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		if controllerutil.ContainsFinalizer(&team, TeamFinalizer) {
 			controllerutil.RemoveFinalizer(&team, TeamFinalizer)
 			if err := r.Update(ctx, &team); err != nil {
+				if isWriteConflict(err) {
+					return ctrl.Result{Requeue: true}, nil
+				}
 				return ctrl.Result{}, err
 			}
 		}
@@ -239,6 +242,9 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	}
 
 	if err := r.Status().Update(ctx, &team); err != nil {
+		if isWriteConflict(err) {
+			return ctrl.Result{Requeue: true}, nil
+		}
 		return ctrl.Result{}, err
 	}
 
