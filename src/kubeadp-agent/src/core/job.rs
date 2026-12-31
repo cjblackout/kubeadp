@@ -302,7 +302,7 @@ pub struct JobMetadata {
     /// Started with `--plan`: a read-only investigation where the agent must
     /// not modify files. Jobs are never removed by `result`; they are
     /// reclaimed only by an explicit `kubeadp-cli job clean <id>` or
-    /// `kubeadp-cli worker gc`.
+    /// `kubeadp-cli agent gc <agent>`.
     pub read_only: bool,
     /// The worktree was supplied externally via `--from-worktree`: cleanup
     /// must not remove the worktree or its pre-existing branch.
@@ -622,7 +622,7 @@ pub fn set_job_paused(state_root: &Path, job_id: &str, paused: bool) -> Result<(
 /// but only if the row's stored status is not already `killed`.
 ///
 /// This exists for the background runner's final-status save, which races
-/// `kubeadp-cli job kill` (a separate process) writing `status = 'killed'` to the
+/// `kubeadp-cli job stop` (a separate process) writing `status = 'killed'` to the
 /// same row while the runner is still handling the child's exit. An
 /// unconditional save there could land after kill's write and clobber
 /// `killed` with a status computed from the raw SIGKILL exit code. The

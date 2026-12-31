@@ -3828,13 +3828,13 @@ mod tests {
         assert_typed(
             "job_running",
             ErrorKind::Invalid,
-            "Cannot retry job 'x': job is currently running (PID 123). Terminate it first using 'kubeadp-cli job kill x'.",
+            "Cannot retry job 'x': job is currently running (PID 123). Terminate it first using 'kubeadp-cli job stop x'.",
             400,
         );
         assert_typed(
             "job_running",
             ErrorKind::Invalid,
-            "Job 'x' is still running (PID 123). Use 'kubeadp-cli job wait x' or 'kubeadp-cli job tail x' first.",
+            "Job 'x' is still running (PID 123). Use 'kubeadp-cli job wait x' or 'kubeadp-cli job logs x' first.",
             400,
         );
         assert_typed(

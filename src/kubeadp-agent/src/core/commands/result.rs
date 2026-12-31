@@ -11,7 +11,7 @@ use crate::core::job::{
 use crate::core::output::CommandOutput;
 
 // NOTE: result is strictly read-only. Jobs, logs, worktrees and branches are
-// removed ONLY by an explicit `kubeadp-cli job clean <id>` or `kubeadp-cli worker gc`.
+// removed ONLY by an explicit `kubeadp-cli job clean <id>` or `kubeadp-cli agent gc <agent>`.
 
 pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     let mut meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;

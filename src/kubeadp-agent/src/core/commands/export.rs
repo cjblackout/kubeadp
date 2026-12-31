@@ -253,7 +253,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
         return Err(crate::core::error::AgentRunError::invalid(
             "job_running",
             format!(
-                "Cannot export job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job kill {}'.",
+                "Cannot export job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job stop {}'.",
                 args.job_id, pid, args.job_id
             ),
         )

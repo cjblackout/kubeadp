@@ -261,7 +261,7 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
             return Err(crate::core::error::AgentRunError::invalid(
                 "job_running",
                 format!(
-                    "Cannot retry job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job kill {}'.",
+                    "Cannot retry job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job stop {}'.",
                     args.job_id,
                     pid_str,
                     args.job_id
@@ -445,7 +445,7 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
                 "Cannot retry job '{}': no conversation ID was captured from the previous run \
                   (also searched antigravity's conversation files), and \
                   kubeadp-agent currently requires an explicit conversation ID to resume a session headlessly. \
-                  This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job log {}' and \
+                  This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job logs {}' and \
                   start a fresh job with 'kubeadp-cli job start' instead.",
                 args.job_id,
                 args.job_id
@@ -454,7 +454,7 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
             format!(
                 "Cannot retry job '{}': no conversation ID was captured from the previous run, and \
                   kubeadp-agent currently requires an explicit conversation ID to resume a session headlessly. \
-                  This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job log {}' and \
+                  This job cannot be resumed automatically; inspect its log with 'kubeadp-cli job logs {}' and \
                   start a fresh job with 'kubeadp-cli job start' instead.",
                 args.job_id,
                 args.job_id
@@ -964,7 +964,7 @@ fn finalize_and_launch(
         args.job_id, pid
     ));
     output.push_out(format!(
-        "Run 'kubeadp-cli job status {}' or 'kubeadp-cli job tail {}' to monitor.",
+        "Run 'kubeadp-cli job get {}' or 'kubeadp-cli job logs {}' to monitor.",
         args.job_id, args.job_id
     ));
 

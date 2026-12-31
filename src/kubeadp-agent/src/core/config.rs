@@ -86,7 +86,7 @@ pub const DEFAULT_HINDSIGHT_PATH: &str = "hindsight";
 /// Serialized representation of `agent-run` configuration file (e.g. `config.toml`).
 ///
 /// Lives on the agent-run-api server (default `<state_root>/config.toml`, overridable via
-/// `AGENT_RUN_CONFIG`). Managed via `kubeadp-cli worker init` / env vars on the deployment.
+/// `AGENT_RUN_CONFIG`). Managed via `kubeadp-cli agent init <agent>` / env vars on the deployment.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct ConfigFile {
     #[serde(skip_serializing_if = "Option::is_none")]

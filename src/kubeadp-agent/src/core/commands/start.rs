@@ -1134,7 +1134,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         JobMetadata::log_path(&config.state_root, &job_id).display()
     ));
     output.push_out(format!(
-        "Run 'kubeadp-cli job status {}' or 'kubeadp-cli job tail {}' to monitor.",
+        "Run 'kubeadp-cli job get {}' or 'kubeadp-cli job logs {}' to monitor.",
         job_id, job_id
     ));
 

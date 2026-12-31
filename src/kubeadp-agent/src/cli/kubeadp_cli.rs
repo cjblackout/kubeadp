@@ -3442,4 +3442,155 @@ mod tests {
             }
         }
     }
+
+    /// The (group, subcommand) pairs the binary really offers, from the clap
+    /// tree. A message that names a real group may only follow it with a
+    /// subcommand that group actually has.
+    fn cli_ref_allowed() -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+        let mut allowed = std::collections::HashMap::new();
+        for top in KubeadpCli::command().get_subcommands() {
+            let top_name = top.get_name().to_string();
+            if top_name == "help" {
+                continue;
+            }
+            let subs: std::collections::HashSet<String> = top
+                .get_subcommands()
+                .map(|sub| sub.get_name().to_string())
+                .filter(|name| name != "help")
+                .collect();
+            allowed.insert(top_name, subs);
+        }
+        allowed
+    }
+
+    fn is_cli_word(token: &str) -> bool {
+        let mut chars = token.chars();
+        match chars.next() {
+            Some(c) if c.is_ascii_lowercase() => {}
+            _ => return false,
+        }
+        chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    }
+
+    /// The `kubeadp-cli <group> <command>` references a text makes that the
+    /// clap tree does not offer. Only real groups are checked, so prose that
+    /// merely mentions the binary is never a violation.
+    fn cli_ref_violations(
+        text: &str,
+        allowed: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+    ) -> Vec<String> {
+        let mut violations = Vec::new();
+        for line in text.lines() {
+            let mut from = 0usize;
+            while let Some(rel) = line[from..].find("kubeadp-cli") {
+                let at = from + rel;
+                let bounded = line[..at]
+                    .chars()
+                    .next_back()
+                    .map_or(true, |c| !c.is_alphanumeric() && c != '-' && c != '_');
+                if bounded {
+                    let tokens: Vec<&str> = line[at + "kubeadp-cli".len()..]
+                        .split_whitespace()
+                        .take(2)
+                        .collect();
+                    if tokens.len() == 2 && is_cli_word(tokens[0]) && is_cli_word(tokens[1]) {
+                        if let Some(subs) = allowed.get(tokens[0]) {
+                            if !subs.contains(tokens[1]) {
+                                violations.push(format!("kubeadp-cli {} {}", tokens[0], tokens[1]));
+                            }
+                        }
+                    }
+                }
+                from = at + "kubeadp-cli".len();
+            }
+        }
+        violations
+    }
+
+    /// Every `kubeadp-cli <group> <command>` reference in the repository's
+    /// Rust and Go sources, checked against the clap tree.
+    fn walk_repo_cli_refs(
+        root: &std::path::Path,
+        allowed: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+    ) -> Vec<String> {
+        let mut bad = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if path.is_dir() {
+                    let skip = matches!(
+                        name.as_str(),
+                        "target" | "vendor" | "node_modules" | ".git" | ".worktree"
+                    );
+                    if !skip {
+                        stack.push(path);
+                    }
+                    continue;
+                }
+                let is_source = matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("rs") | Some("go")
+                );
+                if !is_source {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let rel = path.strip_prefix(root).unwrap_or(&path);
+                for (i, line) in text.lines().enumerate() {
+                    for pair in cli_ref_violations(line, allowed) {
+                        bad.push(format!("{}:{}: {}", rel.display(), i + 1, pair));
+                    }
+                }
+            }
+        }
+        bad
+    }
+
+    /// Help and error messages may only name commands the CLI really has: a
+    /// real group followed by one of its real subcommands.
+    #[test]
+    fn cli_references_name_only_real_commands() {
+        let allowed = cli_ref_allowed();
+
+        // The detector flags a real group followed by a subcommand it does
+        // not have, and accepts a real pair. The fake name is built at run
+        // time so this file does not carry a violation itself.
+        assert!(
+            !cli_ref_violations(
+                &format!("stop it with kubeadp-cli job {}", "tail x"),
+                &allowed
+            )
+            .is_empty(),
+            "a reference to a removed command must be flagged"
+        );
+        assert!(
+            cli_ref_violations(
+                &format!("stop it with kubeadp-cli job {}", "stop x"),
+                &allowed
+            )
+            .is_empty(),
+            "a reference to a real command must not be flagged"
+        );
+        // Prose that is not a command reference is not checked.
+        assert!(cli_ref_violations("the kubeadp-cli and the bundled engines", &allowed).is_empty());
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .canonicalize()
+            .expect("repo root");
+        let bad = walk_repo_cli_refs(&root, &allowed);
+        assert!(
+            bad.is_empty(),
+            "messages must only name real kubeadp-cli commands:\n{}",
+            bad.join("\n")
+        );
+    }
 }

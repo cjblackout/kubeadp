@@ -23,7 +23,7 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
             return Err(crate::core::error::AgentRunError::invalid(
                 "job_running",
                 format!(
-                    "Job '{}' is currently running{}. Terminate it first using 'kubeadp-cli job kill {}', or pass --force.",
+                    "Job '{}' is currently running{}. Terminate it first using 'kubeadp-cli job stop {}', or pass --force.",
                     args.job_id,
                     pid_str,
                     args.job_id
@@ -91,7 +91,7 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
     }
     if fresh_status == JobStatus::Running && status != JobStatus::Running {
         bail!(
-            "Job '{}' started running after this clean began (a concurrent retry may have launched); aborting - terminate it with 'kubeadp-cli job kill {}' first.",
+            "Job '{}' started running after this clean began (a concurrent retry may have launched); aborting - terminate it with 'kubeadp-cli job stop {}' first.",
             args.job_id,
             args.job_id
         );
