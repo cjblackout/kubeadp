@@ -16,8 +16,9 @@ j410/j456/j469/j502/j510/j517/j528/j565/j576):
            list, and (real only) the missing-model refusal.
 - J601-02  the agent pod is replaced: files, cat, log and the conversation
            survive the roll (real only; offline fake has no pod to roll).
-- J601-03  two sessions on one agent: distinct ids, ServiceAccounts, run
-           tokens, workdirs and engine processes (fake: identity only).
+- J601-03  two sessions on one agent: distinct ids, ServiceAccounts,
+           per-session server tokens (SPEC 6.6a), workdirs and engine
+           processes (fake: identity only).
 - J601-04  the change matrix: displayName/grants/access land live, model
            restarts the session without a pod roll, instructions roll the
            pod, and the documented refusal of a repository change (doc
@@ -25,20 +26,23 @@ j410/j456/j469/j502/j510/j517/j528/j565/j576):
            silent -- the case keeps the doc's expectation and so fails while
            the code accepts the change; the doc-vs-code contradiction is
            reported with the round results.
-- J601-05  condition truth: Memory NotEnabled/Configured, the shared
-           Credentials condition, per-engine remoteControl defaults, and the
-           same truth through kubeadp-cli (real only).
+- J601-05  condition truth: Memory NotEnabled/Configured, the Credentials
+           condition absent without and Delivered with an attached
+           spec.credentials secret, per-engine remoteControl defaults, and
+           the same truth through kubeadp-cli (real only).
 - J601-06  a job started from inside a session: A2APolicy Allow, the
-           session's run token, 201 on POST /jobs, origin labels (real only;
-           offline proves the stored policy).
+           session's own server token (SPEC 6.6a) POSTing the job, 201,
+           origin labels (real only; offline proves the stored policy).
 - J601-07  deletion in every posture: Running, Pending, agent suspended,
            with share Secret, ServiceAccount, workdir, process and identity
            all gone, and a same-name recreate starting empty.
 
 Covered by their owners and not repeated here: message/answer, files/cat and
-stop/restart/start basics (j7), the share lifecycle details (j32, j73-10),
-the WebSocket terminal (j502), the suspended-host lifecycle (j33-02) and
-crash handling (j456).
+stop/restart/start basics (j7), a create carrying every spec field at once
+(j73-07, with j73-01/03/04/05 for the single fields), the share link's
+writable mode and its end and removal (j73-10, j32), the terminal read-only
+and with write access (j502-01/02/03), the suspended-host lifecycle (j33-02)
+and crash handling (j456).
 
 Surfaces proven: REST /agentsessions (create, list, patch, access, share,
 message, files, cat, log, delete), the AgentSession CRD fields and
@@ -62,7 +66,7 @@ from runner.truth import DEFAULT_MODEL, DEFAULT_PROJECT  # noqa: E402
 from lib.wait import poll_until  # noqa: E402
 
 # A session that may start jobs: the SubjectAccessReview the server runs for
-# a run-token POST /jobs checks this rule against the session's own
+# the run's POST /jobs checks this rule against the session's own
 # ServiceAccount (internal/server/handlers/job_handler.go authorizeRunJobStart).
 JOBS_RULE = {"apiGroups": ["kubeadp.io"], "resources": ["jobs"],
              "verbs": ["create"]}
@@ -204,6 +208,19 @@ def _write_session_file(ctx, pod, ns, container, workdir, rel, text) -> None:
         container)
 
 
+def _send(ctx, method, path, body=None, headers=None):
+    """PATCH/PUT through the raw request call (a 3-tuple of status, headers
+    and bytes), collapsed to (status, parsed json body)."""
+    status, _h, data = ctx.env.rest.request(method, path, body=body,
+                                            headers=headers)
+    if not data:
+        return status, None
+    try:
+        return status, json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return status, None
+
+
 def _is_absent(ctx, getter, timeout_s=60.0) -> bool:
     try:
         poll_until(lambda: not getter(), timeout=_t(ctx, timeout_s),
@@ -257,13 +274,19 @@ def run_least_fields(ctx, engine) -> None:
                       "the session is listed")
             return
 
-        # The create route demands a model (requireModel, common.go).
+        # The create route demands a model (requireModel, common.go); the
+        # refusal is machine-checkable by its error code, not its wording.
         code, resp = ctx.env.rest.post_json(_base(ctx), {
             "name": probe, "agentName": agent,
             "project": DEFAULT_PROJECT})
         ctx.assert_eq("j601-01.model-required.code", code, 400)
-        ctx.assert_in("j601-01.model-required.detail", "model is required",
-                      json.dumps(resp or {}))
+        ctx.assert_eq("j601-01.model-required.error-code",
+                      (resp or {}).get("code"), "model_required",
+                      "the refusal carries the documented error code")
+        ctx.prove_in("rest", "POST /agentsessions (no model)",
+                     "model_required", json.dumps(resp or {}),
+                     "the create without a model is refused with code "
+                     "model_required")
         # ...and accepts the least that satisfies it.
         code, resp = _create(ctx, name, engine, agent=agent)
         ctx.assert_eq("j601-01.create.code", code, 201,
@@ -356,9 +379,15 @@ def run_pod_roll_survival(ctx, engine) -> None:
         fcode, files = ctx.env.rest.get_json(
             "%s/%s/files" % (_base(ctx), name))
         ctx.assert_eq("j601-02.files.code", fcode, 200)
-        ctx.prove_in("rest", "GET /agentsessions/{name}/files", "roll.md",
+        ctx.prove_in("rest", "GET /agentsessions/{name}/files", "notes",
                      json.dumps(files or []),
-                     "the written file survives the roll")
+                     "the written folder survives the roll at the top level")
+        fcode2, sub = ctx.env.rest.get_json(
+            "%s/%s/files" % (_base(ctx), name), params={"path": "notes"})
+        ctx.assert_eq("j601-02.files.folder.code", fcode2, 200)
+        ctx.prove_in("rest", "GET /agentsessions/{name}/files?path=notes",
+                     "roll.md", json.dumps(sub or []),
+                     "the written file survives the roll inside its folder")
         ccode, cat = ctx.env.rest.get_text(
             "%s/%s/cat" % (_base(ctx), name), params={"path": "notes/roll.md"})
         ctx.assert_eq("j601-02.cat.code", ccode, 200)
@@ -390,8 +419,9 @@ def run_pod_roll_survival(ctx, engine) -> None:
 
 def run_two_sessions_isolation(ctx, engine) -> None:
     """Two sessions on one agent carry distinct conversation identities; on a
-    real cluster they also get distinct ServiceAccounts, distinct run tokens
-    and two engine processes, each pinned to its own workdir."""
+    real cluster they also get distinct ServiceAccounts, distinct per-session
+    server tokens (SPEC 6.6a) and two engine processes, each pinned to its
+    own workdir."""
     ns = ctx.env.namespace
     esuf = _esuf(engine)
     agent = "j601-a3-%s" % esuf
@@ -459,8 +489,8 @@ def run_two_sessions_isolation(ctx, engine) -> None:
                 return ctx.env.cluster.exec_in_pod(
                     pod, ns,
                     ["sh", "-c",
-                     "cat /run/kubeadp-agent/sessions/%s/token 2>/dev/null; true"
-                     % s], container).strip()
+                     "cat /run/kubeadp-agent/sessions/%s/server-token "
+                     "2>/dev/null; true" % s], container).strip()
 
             tok[s] = _wait_field(
                 ctx, s, lambda: (_read(s) if len(_read(s)) > 20 else None),
@@ -468,7 +498,8 @@ def run_two_sessions_isolation(ctx, engine) -> None:
         ctx.assert_eq(
             "j601-03.tokens",
             len(tok[s1]) > 20 and len(tok[s2]) > 20 and tok[s1] != tok[s2],
-            True, "each session holds its own run token (contents not printed)")
+            True, "each session holds its own server token in its private "
+                  "run directory (SPEC 6.6a; contents not printed)")
 
         cwds = _proc_cwds(ctx, pod, ns, container)
         ctx.prove("podfs", "session engine processes (per-session cwd)",
@@ -527,9 +558,8 @@ def run_change_matrix(ctx, engine) -> None:
                       "the agent has a pod")
 
         # displayName: may change at any time without restarting.
-        pcode, _ = ctx.env.rest.request(
-            "PATCH", "%s/%s" % (_base(ctx), s1),
-            {"displayName": s1 + "-renamed"})
+        pcode, _ = _send(ctx, "PATCH", "%s/%s" % (_base(ctx), s1),
+                         {"displayName": s1 + "-renamed"})
         ctx.assert_eq("j601-04.patch.displayName.code", pcode, 200)
         ctx.prove("crd_field", "spec.displayName",
                   _spec(ctx, s1).get("displayName"), s1 + "-renamed",
@@ -538,9 +568,8 @@ def run_change_matrix(ctx, engine) -> None:
                       _status(ctx, s1).get("restartCount") or 0, rc0)
 
         # grants: a live change, echoed in the object.
-        pcode, _ = ctx.env.rest.request(
-            "PATCH", "%s/%s" % (_base(ctx), s1),
-            {"spec": {"grants": {"roPaths": ["/etc/hostname"]}}})
+        pcode, _ = _send(ctx, "PATCH", "%s/%s" % (_base(ctx), s1),
+                         {"spec": {"grants": {"roPaths": ["/etc/hostname"]}}})
         ctx.assert_eq("j601-04.patch.grants.code", pcode, 200)
         ctx.prove("crd_field", "spec.grants.roPaths",
                   (_spec(ctx, s1).get("grants") or {}).get("roPaths"),
@@ -550,9 +579,9 @@ def run_change_matrix(ctx, engine) -> None:
 
         # access: PUT /access with the generation the client last saw.
         gen = (_crd(ctx, s1).get("metadata") or {}).get("generation")
-        acode, abody = ctx.env.rest.put(
-            "%s/%s/access" % (_base(ctx), s1),
-            {"generation": gen, "access": {"rules": [READ_RULE]}})
+        acode, abody = _send(ctx, "PUT", "%s/%s/access" % (_base(ctx), s1),
+                             {"generation": gen,
+                              "access": {"rules": [READ_RULE]}})
         ctx.assert_eq("j601-04.access.code", acode, 200,
                       detail=json.dumps(abody or {}))
         ctx.prove("crd_field", "spec.access.rules",
@@ -560,9 +589,8 @@ def run_change_matrix(ctx, engine) -> None:
                   [READ_RULE], "PUT /access writes the rules")
 
         # model: restarts the session, but the pod stays.
-        pcode, _ = ctx.env.rest.request(
-            "PATCH", "%s/%s" % (_base(ctx), s1),
-            {"spec": {"model": "mock-model-b"}})
+        pcode, _ = _send(ctx, "PATCH", "%s/%s" % (_base(ctx), s1),
+                         {"spec": {"model": "mock-model-b"}})
         ctx.assert_eq("j601-04.patch.model.code", pcode, 200)
         rc = _wait_field(
             ctx, s1,
@@ -579,9 +607,8 @@ def run_change_matrix(ctx, engine) -> None:
                       _agent_pods(ctx, agent, ns), pods0)
 
         # repository: the doc calls it immutable; the change must be refused.
-        pcode, pbody = ctx.env.rest.request(
-            "PATCH", "%s/%s" % (_base(ctx), s1),
-            {"spec": {"repository": "j601-other"}})
+        pcode, pbody = _send(ctx, "PATCH", "%s/%s" % (_base(ctx), s1),
+                             {"spec": {"repository": "j601-other"}})
         ctx.assert_eq("j601-04.repository.refused", 400 <= pcode < 500, True,
                       "doc sessions.md: repository is immutable (got %s: %s)"
                       % (pcode, json.dumps(pbody or {})[:200]))
@@ -593,9 +620,9 @@ def run_change_matrix(ctx, engine) -> None:
             "apiVersion": "v1", "kind": "ConfigMap",
             "metadata": {"name": cm, "namespace": ns},
             "data": {"session.md": "# j601 instructions\nbe brief\n"}})
-        pcode, _ = ctx.env.rest.request(
-            "PATCH", "%s/%s" % (_base(ctx), s1),
-            {"spec": {"instructions": {"name": cm, "key": "session.md"}}})
+        pcode, _ = _send(ctx, "PATCH", "%s/%s" % (_base(ctx), s1),
+                         {"spec": {"instructions": {"name": cm,
+                                                    "key": "session.md"}}})
         ctx.assert_eq("j601-04.patch.instructions.code", pcode, 200)
         pods_now = _wait_field(
             ctx, s1,
@@ -624,8 +651,9 @@ def run_change_matrix(ctx, engine) -> None:
 # ---------------------------------------------------------------------------
 
 def run_condition_truth(ctx, engine) -> None:
-    """A plain session reports Memory=NotEnabled and carries the shared
-    Credentials condition; with hindsight configured the Memory condition
+    """A plain session reports Memory=NotEnabled and carries no Credentials
+    condition (nothing to deliver); an attached spec.credentials secret is
+    reported Delivered; with hindsight configured the Memory condition
     flips to Configured; remoteControl reads NotSupported for opencode and
     Pending (default on, awaiting the daemon's pairing report) for the other
     engines; and kubeadp-cli session get shows the same truth."""
@@ -656,14 +684,52 @@ def run_condition_truth(ctx, engine) -> None:
                             (mem or {}).get("status"), "NotEnabled", mem,
                             "session.memory_not_enabled")
 
+        # Without spec.credentials there is nothing to deliver, so the
+        # Credentials condition is absent (conditions-and-reasons.md: the
+        # delivery state of per-run spec.credentials).
         cred = _cond(_crd(ctx, s1), "Credentials")
-        ctx.assert_eq("j601-05.credentials.present",
-                      (cred or {}).get("type"), "Credentials",
-                      "the session reports its shared sign-in")
-        ctx.prove_condition("agentsession", "Credentials",
-                            (cred or {}).get("status"),
-                            (cred or {}).get("reason"), cred,
-                            "session.credentials_shared_sign_in")
+        ctx.assert_eq("j601-05.credentials.absent", cred, None,
+                      "a plain session carries no Credentials condition")
+        # With a credential attached the delivery is reported.
+        s3 = "j601-cred-%s" % esuf
+        secret = s3 + "-cred"
+        ctx.env.cluster.apply({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {"name": secret, "namespace": ns},
+            "stringData": {"token": "j601-credential-payload"}})
+        try:
+            code, resp = _create(ctx, s3, engine, agent=agent, spec={
+                "credentials": [{"name": "ci",
+                                 "secretRef": {"name": secret,
+                                               "key": "token"},
+                                 "env": "J601_CREDENTIAL"}]})
+            ctx.assert_eq("j601-05.create.cred.code", code, 201,
+                          detail=(resp or {}).get("detail"))
+            _start(ctx, s3)
+            _wait_running(ctx, s3, "j601-05.phase.cred", 120)
+            cred2 = _wait_cond_reason(ctx, s3, "Credentials",
+                                      want_status="True", timeout_s=120)
+            ctx.assert_eq("j601-05.credentials.delivered",
+                          (cred2 or {}).get("reason"), "Delivered",
+                          "the attached credential is reported delivered")
+            ctx.prove_condition("agentsession", "Credentials",
+                                (cred2 or {}).get("status"),
+                                (cred2 or {}).get("reason"), cred2,
+                                "session.credentials_delivered")
+            stcred = _wait_field(
+                ctx, s3,
+                lambda: (_status(ctx, s3).get("credentials")
+                         if _status(ctx, s3).get("credentials") else None),
+                60)
+            ctx.prove_in("crd_field", "status.credentials", "J601_CREDENTIAL",
+                         json.dumps(stcred or []),
+                         "the delivered credential is reported with its env")
+            ctx.prove_cli("session get",
+                          ["session", "get", s3] + _server_flags(ctx),
+                          "Credentials")
+        finally:
+            ctx.env.cluster.delete_kind("agentsession", s3, ns)
+            ctx.env.cluster.delete_kind("secret", secret, ns)
 
         rc = (_status(ctx, s1).get("remoteControl") or {})
         state = _wait_field(ctx, s1,
@@ -720,7 +786,8 @@ def _server_flags(ctx) -> list:
 
 def run_job_from_session(ctx, engine) -> None:
     """A session with the create-on-jobs grant and an A2APolicy that allows
-    its principal to start jobs holds a run token, and a POST /jobs bearing
+    its principal to start jobs holds its own server token (SPEC 6.6a, the
+    run's credential for the operator REST API), and a POST /jobs bearing
     that token creates a job that carries the session's origin labels and
     project (real only; offline proves the stored policy)."""
     ns = ctx.env.namespace
@@ -773,19 +840,19 @@ def run_job_from_session(ctx, engine) -> None:
             return ctx.env.cluster.exec_in_pod(
                 pod, ns,
                 ["sh", "-c",
-                 "cat /run/kubeadp-agent/sessions/%s/token 2>/dev/null; true"
-                 % name], container).strip()
+                 "cat /run/kubeadp-agent/sessions/%s/server-token "
+                 "2>/dev/null; true" % name], container).strip()
 
         token = _wait_field(
             ctx, name,
             lambda: (_token_of() if len(_token_of()) > 20 else None),
             120) or ""
         ctx.assert_eq("j601-06.token-file", len(token) > 20, True,
-                      "the run token is mounted in the agent pod (contents "
-                      "not printed)")
+                      "the run's server token is mounted in the agent pod "
+                      "(contents not printed)")
 
-        jcode, jbody = ctx.env.rest.request(
-            "POST", "/api/v1/namespaces/%s/jobs" % ns,
+        jcode, jbody = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/jobs" % ns,
             {"agentRef": {"name": agent}, "project": DEFAULT_PROJECT,
              "model": DEFAULT_MODEL,
              "description": "j601: started from inside the session"},
@@ -848,7 +915,7 @@ def run_delete_matrix(ctx, engine) -> None:
             _start(ctx, s1)
             _wait_running(ctx, s1, "j601-07.phase", 30)
             id1 = _status(ctx, s1).get("id") or ""
-            dcode, _ = ctx.env.rest.delete("%s/%s" % (_base(ctx), s1))
+            dcode, _h, _b = ctx.env.rest.delete("%s/%s" % (_base(ctx), s1))
             ctx.assert_eq("j601-07.delete.running", dcode, 204)
             gcode, _ = ctx.env.rest.get_json("%s/%s" % (_base(ctx), s1))
             ctx.assert_eq("j601-07.get-after.code", gcode, 404)
@@ -856,14 +923,14 @@ def run_delete_matrix(ctx, engine) -> None:
             # while Pending
             code, resp = _create(ctx, s2, engine, agent=agent)
             ctx.assert_eq("j601-07.create.pending", code, 201)
-            dcode, _ = ctx.env.rest.delete("%s/%s" % (_base(ctx), s2))
+            dcode, _h, _b = ctx.env.rest.delete("%s/%s" % (_base(ctx), s2))
             ctx.assert_eq("j601-07.delete.pending", dcode, 204)
             ctx.assert_eq("j601-07.pending.gone", _crd(ctx, s2) == {}, True)
             # a suspended session is deletable as well
             code, resp = _create(ctx, s3, engine, agent=agent,
                                  spec={"suspended": True})
             ctx.assert_eq("j601-07.create.suspended", code, 201)
-            dcode, _ = ctx.env.rest.delete("%s/%s" % (_base(ctx), s3))
+            dcode, _h, _b = ctx.env.rest.delete("%s/%s" % (_base(ctx), s3))
             ctx.assert_eq("j601-07.delete.suspended", dcode, 204)
             # a session recreated under the same name starts a new life
             code, resp = _create(ctx, s1, engine, agent=agent)
@@ -905,7 +972,7 @@ def run_delete_matrix(ctx, engine) -> None:
         _write_session_file(ctx, pod, ns, container, workdir,
                             "notes/del.md", "j601-doomed")
 
-        dcode, _ = ctx.env.rest.delete("%s/%s" % (_base(ctx), s1))
+        dcode, _h, _b = ctx.env.rest.delete("%s/%s" % (_base(ctx), s1))
         ctx.assert_eq("j601-07.delete.running", dcode, 204)
         gcode, _ = ctx.env.rest.get_json("%s/%s" % (_base(ctx), s1))
         ctx.assert_eq("j601-07.get-after.code", gcode, 404)
@@ -959,7 +1026,7 @@ def run_delete_matrix(ctx, engine) -> None:
             suc, _ = ctx.env.rest.post_json(
                 "/api/v1/namespaces/%s/agents/%s/suspend" % (ns, agent2), {})
             ctx.assert_eq("j601-07.suspend.code", suc, 200)
-            dcode, _ = ctx.env.rest.delete("%s/%s" % (_base(ctx), s4))
+            dcode, _h, _b = ctx.env.rest.delete("%s/%s" % (_base(ctx), s4))
             ctx.assert_eq("j601-07.delete.away", dcode, 204)
             ctx.assert_eq("j601-07.away.gone", _crd(ctx, s4) == {}, True)
         finally:
@@ -999,9 +1066,9 @@ CASES = [
              journey="J601",
              description="two sessions on one agent carry distinct "
                          "conversation identities, run under distinct "
-                         "ServiceAccounts with distinct run tokens, and "
-                         "show up as two engine processes pinned to their "
-                         "own workdirs",
+                         "ServiceAccounts with distinct per-session tokens, "
+                         "and show up as two engine processes pinned to "
+                         "their own workdirs",
              run=run_two_sessions_isolation),
     CaseSpec(case_id="J601-04",
              title="changing a live session's fields",
@@ -1017,17 +1084,19 @@ CASES = [
              title="session conditions tell the truth",
              journey="J601",
              description="Memory reads NotEnabled without and Configured "
-                         "with hindsight, the shared Credentials condition "
-                         "is present, remoteControl reads NotSupported for "
-                         "opencode and Pending for the other engines, and "
-                         "kubeadp-cli session get shows the same conditions",
+                         "with hindsight, the Credentials condition absent "
+                         "without and Delivered with an attached "
+                         "spec.credentials secret, remoteControl reads "
+                         "NotSupported for opencode and Pending for the "
+                         "other engines, and kubeadp-cli session get shows "
+                         "the same conditions",
              run=run_condition_truth),
     CaseSpec(case_id="J601-06",
              title="a job started from inside a session",
              journey="J601",
              description="with the create-on-jobs grant and an A2APolicy "
-                         "allowing the session principal, the session's run "
-                         "token POSTs a job that carries the "
+                         "allowing the session principal, the session's own "
+                         "server token POSTs a job that carries the "
                          "kubeadp.io/origin-session label and the session's "
                          "project",
              run=run_job_from_session),
