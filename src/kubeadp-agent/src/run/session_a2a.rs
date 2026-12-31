@@ -321,22 +321,30 @@ mod tests {
         Option<Arc<SessionControl>>,
     );
 
+    struct SessionSeed<'a> {
+        name: &'a str,
+        status: SessionStatus,
+        reason: Option<&'a str>,
+        engine: Option<&'a str>,
+        with_ctrl: bool,
+    }
+
     fn build_session_a2a(
         root: PathBuf,
-        rows: &[(&str, SessionStatus, Option<&str>, Option<&str>, bool)],
+        rows: &[SessionSeed<'_>],
         ladder: LadderConfig,
     ) -> SessionFixture {
         let mut st = SupervisorState::new(100);
         let controls = SessionControlRegistry::new();
         let mut first_ctrl = None;
-        for &(name, status, reason, engine, with_ctrl) in rows {
-            let mut s = SessionState::new(name.into());
-            s.status = status;
-            s.last_exit_reason = reason.map(str::to_string);
-            s.engine = engine.map(str::to_string);
-            st.sessions.insert(name.into(), s);
-            if with_ctrl {
-                let c = Arc::new(SessionControl::new(test_session_cfg(name)));
+        for row in rows {
+            let mut s = SessionState::new(row.name.into());
+            s.status = row.status;
+            s.last_exit_reason = row.reason.map(str::to_string);
+            s.engine = row.engine.map(str::to_string);
+            st.sessions.insert(row.name.into(), s);
+            if row.with_ctrl {
+                let c = Arc::new(SessionControl::new(test_session_cfg(row.name)));
                 controls.insert(Arc::clone(&c));
                 first_ctrl.get_or_insert(c);
             }
@@ -361,15 +369,27 @@ mod tests {
         let (a2a, t, api, _) = build_session_a2a(
             root,
             &[
-                ("sess-1", SessionStatus::Running, None, None, true),
-                (
-                    "sess-2",
-                    SessionStatus::Failed,
-                    Some("crashed"),
-                    None,
-                    false,
-                ),
-                ("sess-3", SessionStatus::Stopped, None, None, false),
+                SessionSeed {
+                    name: "sess-1",
+                    status: SessionStatus::Running,
+                    reason: None,
+                    engine: None,
+                    with_ctrl: true,
+                },
+                SessionSeed {
+                    name: "sess-2",
+                    status: SessionStatus::Failed,
+                    reason: Some("crashed"),
+                    engine: None,
+                    with_ctrl: false,
+                },
+                SessionSeed {
+                    name: "sess-3",
+                    status: SessionStatus::Stopped,
+                    reason: None,
+                    engine: None,
+                    with_ctrl: false,
+                },
             ],
             ladder,
         );
@@ -388,8 +408,17 @@ mod tests {
         Arc<SessionsApiState>,
         Option<Arc<SessionControl>>,
     ) {
-        let (a2a, _, api, ctrl) =
-            build_session_a2a(root, &[(name, status, None, engine, with_ctrl)], ladder);
+        let (a2a, _, api, ctrl) = build_session_a2a(
+            root,
+            &[SessionSeed {
+                name,
+                status,
+                reason: None,
+                engine,
+                with_ctrl,
+            }],
+            ladder,
+        );
         (a2a, api, ctrl)
     }
 
