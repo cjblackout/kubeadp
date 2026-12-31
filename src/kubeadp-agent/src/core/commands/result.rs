@@ -5,7 +5,8 @@ use std::fs;
 use crate::core::args::ResultArgs;
 use crate::core::config::Config;
 use crate::core::job::{
-    compute_and_persist_status, extract_final_response, structured_value, JobMetadata, JobStatus,
+    compute_and_persist_status, extract_final_response, final_error_text, structured_value,
+    JobMetadata, JobStatus,
 };
 use crate::core::output::CommandOutput;
 
@@ -142,52 +143,6 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     }
 
     Ok(output)
-}
-
-/// Returns the `error` field of the last recognized structured result
-/// (terminal status: SUCCESS / ERROR / FAILED / FAILURE, case-insensitive),
-/// if that result carries one.
-pub fn final_error_text(log: &str) -> Option<String> {
-    let mut last: Option<Option<String>> = None;
-    for line in log.lines() {
-        // A claude stream-json terminal line (`result`/`system` with
-        // `type`), which `structured_value`'s antigravity status-field recognition
-        // would skip: its error text is the `error`/`message` payload.
-        if let Some((st, text)) = crate::core::job::claude_structured_text(line) {
-            last = Some(if matches!(st, crate::core::job::StructuredStatus::Error) {
-                Some(text)
-            } else {
-                None
-            });
-            continue;
-        }
-        let Some((status, v)) = structured_value(line) else {
-            continue;
-        };
-        // Terminal structured statuses: the success token plus the failure
-        // spellings (case-insensitive). Anything else is skipped, keeping
-        // the scan running at earlier lines.
-        match status.to_ascii_uppercase().as_str() {
-            "SUCCESS" | "ERROR" | "FAILED" | "FAILURE" => {}
-            _ => continue,
-        }
-        last = Some(
-            v.get("error")
-                .and_then(|e| e.as_str())
-                .map(|s| s.to_string()),
-        );
-    }
-    let Some(err) = last.and_then(|e| e) else {
-        // Defect 2 fallback (_HL-71 S1_): no terminal error line was found, but
-        // a failed claude job may still carry its reason text in a synthetic
-        // `assistant` message (`model:"<synthetic>"`) or in the plain-text
-        // stderr tail of the log. Surface that instead of an empty `error`.
-        return crate::core::job::claude_fallback_error_text(log);
-    };
-    if err.trim().is_empty() {
-        return crate::core::job::claude_fallback_error_text(log);
-    }
-    Some(err)
 }
 
 #[cfg(test)]

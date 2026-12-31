@@ -729,6 +729,15 @@ pub fn mark_job_killed(
     Ok(marked)
 }
 
+/// Records the cause of a job's terminal outcome on its row unless the row
+/// already carries one (the kill paths write the kill reason; the first
+/// recorder of a failed outcome wins). A no-op when the row is gone.
+pub fn record_job_reason(state_root: &Path, job_id: &str, reason: &str) -> Result<()> {
+    let db = crate::state::StateDb::open(state_root)?;
+    db.jobs().set_job_reason_if_unset(job_id, reason)?;
+    Ok(())
+}
+
 /// Records a recovered `conversation_id` on a job row that has none.
 ///
 /// Mirrors `mark_job_killed`: a single targeted UPDATE instead of a full-row
@@ -1013,6 +1022,21 @@ pub fn compute_and_persist_status(meta: &mut JobMetadata, state_root: &Path) -> 
                 meta,
                 &JobMetadata::log_path(state_root, &meta.job_id),
             );
+            // Record WHY a non-done job ended: the engine's error text, or
+            // `exit code N: last line` for a plain process failure. A killed
+            // row already carries its kill reason (written by the kill
+            // paths), and `record_job_reason` never overwrites it.
+            if status != JobStatus::Done && meta.reason.is_none() {
+                let log_path = JobMetadata::log_path(state_root, &meta.job_id);
+                if let Some(cause) = extract_failure_cause(
+                    meta.engine.as_deref(),
+                    &read_log_tail_pub(&log_path),
+                    meta.exit_code,
+                ) {
+                    meta.reason = Some(cause.clone());
+                    let _ = record_job_reason(state_root, &meta.job_id, &cause);
+                }
+            }
         }
     }
     status
@@ -2023,6 +2047,112 @@ pub(crate) fn claude_fallback_error_text(log: &str) -> Option<String> {
         }
     }
     last_non_json_line(last_attempt)
+}
+
+/// The maximum length (characters) of the cause recorded on a job row (and
+/// thus carried in the Job CR's terminal condition message): long enough for
+/// a meaningful engine error, short enough to stay one readable line.
+pub const FAILURE_CAUSE_MAX_LEN: usize = 500;
+
+/// Returns the `error` field of the last recognized structured result
+/// (terminal status: SUCCESS / ERROR / FAILED / FAILURE, case-insensitive),
+/// if that result carries one.
+pub fn final_error_text(log: &str) -> Option<String> {
+    let mut last: Option<Option<String>> = None;
+    for line in log.lines() {
+        // A claude stream-json terminal line (`result`/`system` with
+        // `type`), which `structured_value`'s antigravity status-field recognition
+        // would skip: its error text is the `error`/`message` payload.
+        if let Some((st, text)) = claude_structured_text(line) {
+            last = Some(if matches!(st, StructuredStatus::Error) {
+                Some(text)
+            } else {
+                None
+            });
+            continue;
+        }
+        let Some((status, v)) = structured_value(line) else {
+            continue;
+        };
+        // Terminal structured statuses: the success token plus the failure
+        // spellings (case-insensitive). Anything else is skipped, keeping
+        // the scan running at earlier lines.
+        match status.to_ascii_uppercase().as_str() {
+            "SUCCESS" | "ERROR" | "FAILED" | "FAILURE" => {}
+            _ => continue,
+        }
+        last = Some(
+            v.get("error")
+                .and_then(|e| e.as_str())
+                .map(|s| s.to_string()),
+        );
+    }
+    let Some(err) = last.and_then(|e| e) else {
+        // Defect 2 fallback (_HL-71 S1_): no terminal error line was found, but
+        // a failed claude job may still carry its reason text in a synthetic
+        // `assistant` message (`model:"<synthetic>"`) or in the plain-text
+        // stderr tail of the log. Surface that instead of an empty `error`.
+        return claude_fallback_error_text(log);
+    };
+    if err.trim().is_empty() {
+        return claude_fallback_error_text(log);
+    }
+    Some(err)
+}
+
+/// The last plain-text line of the most recent attempt: not blank, not a
+/// JSON-object event line, and not a worker control line
+/// (`[agent-run:ctl] ...`) -- the stderr tail of a process that died
+/// without a structured result.
+fn last_plain_failure_line(log: &str) -> Option<String> {
+    last_attempt_log(log)
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| {
+            !l.is_empty() && json_object_line(l).is_none() && !l.starts_with(WORKER_CONTROL_PREFIX)
+        })
+        .map(ToOwned::to_owned)
+}
+
+/// Extracts the cause of a job's failed outcome from its log, for recording
+/// on the job row: the engine's error text for structured engines (the last
+/// `type:"error"` event for opencode; the last terminal structured result
+/// for claude-code and antigravity), or -- for a plain process failure --
+/// the last plain log line, prefixed with the exit code when it is known.
+/// The result is one line with secrets redacted, at most
+/// [`FAILURE_CAUSE_MAX_LEN`] characters; `None` when nothing usable was
+/// found.
+pub fn extract_failure_cause(
+    engine: Option<&str>,
+    log: &str,
+    exit_code: Option<i32>,
+) -> Option<String> {
+    let raw = match engine {
+        Some("opencode") => extract_opencode_error(log).or_else(|| final_error_text(log)),
+        _ => final_error_text(log),
+    }
+    .or_else(|| {
+        last_plain_failure_line(log).map(|line| match exit_code {
+            Some(code) => format!("exit code {code}: {line}"),
+            None => line,
+        })
+    });
+    normalize_failure_cause(raw)
+}
+
+/// Collapses `raw` to a single line, redacts secrets and truncates it to
+/// [`FAILURE_CAUSE_MAX_LEN`] characters. `None` when the result is empty.
+fn normalize_failure_cause(raw: Option<String>) -> Option<String> {
+    let one_line = raw?.split_whitespace().collect::<Vec<_>>().join(" ");
+    let redacted = crate::core::redact::redact_secrets(one_line.as_bytes());
+    let redacted = String::from_utf8_lossy(&redacted);
+    let truncated = crate::core::hindsight::truncate_chars(&redacted, FAILURE_CAUSE_MAX_LEN);
+    if truncated.trim().is_empty() {
+        None
+    } else {
+        Some(truncated)
+    }
 }
 
 /// Status classification for a claude stream-json job log (E5).
@@ -3611,6 +3741,111 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             reloaded.reason, None,
             "a retry starts a fresh attempt: the previous attempt's cause must not leak into it"
         );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_opencode_error_event() {
+        let log = r#"{"type":"step_start"}
+{"type":"error","error":{"data":{"message":"Model unavailable: provider/no-such-model"}}}
+"#;
+        assert_eq!(
+            extract_failure_cause(Some("opencode"), log, Some(1)).as_deref(),
+            Some("Model unavailable: provider/no-such-model")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_claude_error_result() {
+        let log = r#"{"type":"system","subtype":"init","session_id":"s1"}
+{"type":"result","subtype":"error_during_execution","is_error":true,"error":"API Error: 404 model not found"}
+"#;
+        assert_eq!(
+            extract_failure_cause(Some("claude-code"), log, Some(1)).as_deref(),
+            Some("API Error: 404 model not found")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_antigravity_failing_result() {
+        let log = r#"{"conversation_id":"c1","status":"FAILED","response":"","error":"build broke"}
+"#;
+        assert_eq!(
+            extract_failure_cause(Some("antigravity"), log, Some(1)).as_deref(),
+            Some("build broke")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_plain_stderr_fallback() {
+        let log = "starting engine\npanic in provider: no such host\n";
+        assert_eq!(
+            extract_failure_cause(Some("opencode"), log, Some(101)).as_deref(),
+            Some("exit code 101: panic in provider: no such host")
+        );
+        // Without a known exit code the bare line is the cause.
+        assert_eq!(
+            extract_failure_cause(None, log, None).as_deref(),
+            Some("panic in provider: no such host")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_skips_json_and_control_lines() {
+        let log = "starting\n[agent-run:ctl] process started pid 123\n";
+        assert_eq!(
+            extract_failure_cause(None, log, Some(1)).as_deref(),
+            Some("exit code 1: starting")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_scopes_to_latest_attempt() {
+        let log = r#"{"type":"error","error":{"data":{"message":"first attempt died"}}}
+==================== RETRY AT 2026-12-31T00:00:00Z
+====================
+plain line from attempt two
+"#;
+        assert_eq!(
+            extract_failure_cause(Some("opencode"), log, Some(1)).as_deref(),
+            Some("exit code 1: plain line from attempt two")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_redacts_secrets() {
+        let log = "fatal: API_KEY=supersecretpassword123 leaked in stderr\n";
+        let cause = extract_failure_cause(None, log, Some(1)).unwrap();
+        assert!(
+            !cause.contains("supersecretpassword123"),
+            "secret values must be redacted from the recorded cause: {cause}"
+        );
+        assert!(
+            cause.contains("exit code 1: fatal"),
+            "line must survive: {cause}"
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_is_one_line_and_bounded() {
+        // Multi-line input collapses to one line.
+        let cause = extract_failure_cause(None, "multi\nline\nerror\n", Some(3)).unwrap();
+        assert!(!cause.contains('\n'), "cause must be one line: {cause:?}");
+        assert_eq!(cause, "exit code 3: multi line error");
+
+        // Long input is truncated to the bound.
+        let long = "x".repeat(900);
+        let cause = extract_failure_cause(None, &format!("boom {long}\n"), Some(2)).unwrap();
+        assert!(
+            cause.chars().count() <= FAILURE_CAUSE_MAX_LEN,
+            "cause must stay within the bound, got {} chars",
+            cause.chars().count()
+        );
+
+        // Nothing usable -> None.
+        assert_eq!(extract_failure_cause(None, "", Some(1)), None);
+        assert_eq!(extract_failure_cause(None, "\n  \n", Some(1)), None);
+        let only_json = "{\"type\":\"step_start\"}\n";
+        assert_eq!(extract_failure_cause(None, only_json, Some(1)), None);
     }
 
     #[test]

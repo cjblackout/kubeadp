@@ -514,6 +514,29 @@ impl JobStore {
         Ok(updated > 0)
     }
 
+    /// Records the cause of a job's terminal outcome, unless the row already
+    /// carries one: a targeted UPDATE that never overwrites (the kill paths
+    /// write the kill reason, and the first recorder of a failed outcome wins
+    /// -- later status re-reads must not clobber it).
+    pub fn set_job_reason_if_unset(&self, job_id: &str, reason: &str) -> Result<bool> {
+        let conn = self.db.connection()?;
+        let state_root = self.db.state_root();
+        let updated = conn
+            .execute(
+                "UPDATE jobs SET reason = ?2 WHERE job_id = ?1 AND reason IS NULL",
+                params![job_id, reason],
+            )
+            .with_context(|| {
+                format!(
+                    "Failed to record the cause '{}' for job '{}' in {}",
+                    reason,
+                    job_id,
+                    StateDb::db_path(state_root).display()
+                )
+            })?;
+        Ok(updated > 0)
+    }
+
     /// Updates sandbox_info for a job.
     pub fn set_job_sandbox(
         &self,

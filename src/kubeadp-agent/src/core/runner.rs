@@ -1756,6 +1756,32 @@ pub fn run_internal_runner(
     // persisted `exit_code` so readers never observe an untracked child with
     // `exit_code == None`.
     crate::core::reaper::untrack_child(pid);
+    // Record WHY a non-done job ended: the engine's error text, or
+    // `exit code N: last line` for a plain process failure. The recorded
+    // cause travels to the Job CR's terminal condition message (the worker
+    // reports it as the job's `reason`) and is printed by
+    // `kubeadp-cli job result`. A skipped save means the row already carries
+    // `killed` (its reason records the kill) or a newer attempt owns it: in
+    // both cases there is nothing to record.
+    if applied && computed_status != crate::core::job::JobStatus::Done {
+        if let Some(cause) = crate::core::job::extract_failure_cause(
+            meta.engine.as_deref(),
+            &crate::core::job::read_log_tail_pub(&log_path),
+            Some(exit_code),
+        ) {
+            meta.reason = Some(cause.clone());
+            if let Err(e) =
+                crate::core::job::record_job_reason(&config.state_root, &meta.job_id, &cause)
+            {
+                tracing::warn!(
+                    component = "runner",
+                    job = %meta.job_id,
+                    error = %format!("{e:#}"),
+                    "the recorded cause of the failed job was not saved"
+                );
+            }
+        }
+    }
     // If the update was skipped, the row already carries `killed` (or a newer
     // retry attempt owns it) -- keep the in-memory status consistent with
     // what is on disk for the code below (retain gating, log messages). A
