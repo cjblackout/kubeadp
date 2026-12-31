@@ -118,12 +118,15 @@ def run_project(ctx, engine):
             "externalSecrets": [{
                 "name": "j445-ext",
                 "storeRef": {"name": "j445-store", "kind": "ClusterSecretStore"},
-                "data": [{"secretKey": "tok", "remoteRef": {"key": "tok"}}],
+                # The Project entry maps store key to Secret key flat
+                # (ExternalSecretData); the controller renders remoteRef
+                # into the created ExternalSecret (project_external.go:59).
+                "data": [{"secretKey": "tok", "key": "tok"}],
             }],
             "repos": [{
                 "name": "j445-repo",
-                "repository": "https://example.test/r.git",
-                "git": {"ref": "main", "depth": 2},
+                "git": {"repository": "https://example.test/r.git",
+                        "ref": "main", "depth": 2},
             }],
         },
     })

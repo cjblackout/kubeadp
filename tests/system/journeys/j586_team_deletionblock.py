@@ -65,8 +65,10 @@ def run_team_deletion_blocked(ctx, engine) -> None:
          "teamRef": {"name": team}})
     try:
         # A member references the Team, so deleting it is blocked: the
-        # controller reports Ready=False/MembersExist.
-        ctx.env.cluster.delete_kind("team", team, ns)
+        # controller reports Ready=False/MembersExist.  The deletion the
+        # finalizer blocks must not make the call wait for it to finish
+        # (wait=False sets the deletionTimestamp and returns).
+        ctx.env.cluster.delete_kind("team", team, ns, wait=False)
         c = _wait_condition(ctx, "team", team, "Ready",
                             "False", "MembersExist", timeout_s=150.0)
         ctx.prove_condition("team", "Ready", "False", "MembersExist", c,

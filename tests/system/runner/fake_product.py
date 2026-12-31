@@ -876,8 +876,10 @@ class FakeCluster:
         # Strict CRD validation, mirroring the API server: an object that does
         # not conform to charts/kubeadp/crds is REJECTED (422) before it ever
         # reaches the controller, so nothing invalid is ever stored.
-        validate_cr(obj, self.repo_root)
+        # Defaulting happens BEFORE validation, exactly like on the API
+        # server (a required field with default is filled first).
         _apply_spec_defaults(obj)
+        validate_cr(obj, self.repo_root)
         rec = getattr(self, "surface_recorder", None)
         if rec is not None:
             rec.manifest(obj)
@@ -914,7 +916,11 @@ class FakeCluster:
             return 1, str(e)
         return 0, ""
 
-    def delete_kind(self, kind: str, name: str, namespace: str) -> None:
+    def delete_kind(self, kind: str, name: str, namespace: str,
+                    wait: bool = True) -> None:
+        # The fake deletes immediately and never blocks, so `wait` only keeps
+        # the signature in sync with the real cluster client.
+        del wait
         self.objects.pop((kind.lower(), namespace, name), None)
 
     def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:
@@ -940,7 +946,11 @@ class FakeCluster:
         self.apply(obj)
         return obj
 
-    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any],
+                     wait_ready: bool = True) -> Dict[str, Any]:
+        # The fake never blocks on readiness; the parameter keeps the
+        # signature in sync with the real cluster client.
+        del wait_ready
         spec = dict(spec or {})
         spec.setdefault("teamRef", {"name": "journeys"})
         if not spec.get("projects"):

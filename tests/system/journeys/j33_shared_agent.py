@@ -382,6 +382,25 @@ def run_hosts_and_suspend(ctx, engine):
         ctx.assert_eq("suspend.status.suspended",
                       (ag.get("status") or {}).get("suspended"), True)
         _wait_phase(ctx, "j33-both-s", "Stopped", timeout_s=120)
+        # The suspended agent is reported on its session too: AgentReady
+        # False/AgentSuspended (reportSessionOfSuspendedAgent,
+        # agentsession_controller.go) until the agent resumes.
+        susp_cond = poll_until(
+            lambda: next(
+                (c for c in ((ctx.env.cluster.get("agentsession",
+                                               "j33-both-s", ns) or {})
+                             .get("status") or {}).get("conditions") or []
+                 if c.get("type") == "AgentReady"
+                 and c.get("reason") == "AgentSuspended"),
+                None),
+            timeout=60.0, interval=2.0)
+        ctx.assert_eq("suspend.session.agentready",
+                      (susp_cond or {}).get("reason"), "AgentSuspended",
+                      "the session of a suspended agent reports "
+                      "AgentReady False/AgentSuspended")
+        ctx.prove_condition("agentsession", "AgentReady",
+                            (susp_cond or {}).get("status"), "AgentSuspended",
+                            susp_cond, "agentsession.agent_suspended")
         ctx.observe("agent", "suspend", "Ready", "Suspended", key="agent/" + BOTH)
         rs_code, _ = _retry_transient(ctx.env.rest.post_json,
                                       "/api/v1/namespaces/%s/agents/%s/resume"

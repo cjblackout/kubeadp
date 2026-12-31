@@ -59,13 +59,15 @@ def run_team_members_not_ready(ctx, engine) -> None:
     ag = "j585-ag-%s" % engine
     # The name of a Project that does not exist: the Agent is a member of the
     # Team but never becomes Ready (ConfigValid=False/InvalidProjects), so its
-    # Team reports MembersReady=False/MembersNotReady.
+    # Team reports MembersReady=False/MembersNotReady.  The case wants a
+    # not-ready Agent, so it does not wait for one (wait_ready=False).
     missing = "j585-missing-%s" % engine
     ctx.env.cluster.create_agent(
         ag, ns,
         {"engine": engine, "workspaceDir": "/workspace",
          "projects": [{"name": missing}],
-         "teamRef": {"name": team}})
+         "teamRef": {"name": team}},
+        wait_ready=False)
     try:
         c = _wait_condition(ctx, "team", team, "MembersReady",
                             "False", "MembersNotReady", timeout_s=150.0)

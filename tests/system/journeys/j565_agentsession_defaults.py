@@ -53,8 +53,13 @@ def _ns(ctx) -> str:
     return ctx.env.namespace
 
 
-def _obj(kind, name):
-    return json.loads(_GC._build_manifest(kind, name, []))
+def _obj(kind, name, ns):
+    m = json.loads(json.dumps(json.loads(_GC._build_manifest(kind, name, [])))
+                   .replace("${STRESS_NS}", ns))
+    # The gen-cases manifests carry a ${STRESS_NS} namespace placeholder;
+    # kubectl never substitutes it, so set the namespace explicitly.
+    m["metadata"]["namespace"] = ns
+    return m
 
 
 def _git_ctx(name):
@@ -119,7 +124,7 @@ def _case_session(ctx, engine) -> None:
         # 1. acceptTerms omitted, share without readOnly, skills without depth/ref
         n1 = "%s-base-%s" % (BASE, engine)
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agentsession", n1, ns), "session " + n1)
-        man = _obj(KIND, n1)
+        man = _obj(KIND, n1, ns)
         man["spec"].pop("acceptTerms", None)  # required-with-default: the API server fills it
         man["spec"]["share"] = {"enabled": True}  # readOnly omitted
         man["spec"]["skills"] = [_skill_src("%s-src-%s" % (BASE, engine))]  # depth/ref omitted
@@ -136,7 +141,7 @@ def _case_session(ctx, engine) -> None:
         # 2. one Git context: depth/ref/sync.policy omitted (sync block present)
         n2 = "%s-git-%s" % (BASE, engine)
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agentsession", n2, ns), "session " + n2)
-        man = _obj(KIND, n2)
+        man = _obj(KIND, n2, ns)
         man["spec"]["contexts"] = [_git_ctx("%s-git" % BASE)]
         ctx.env.cluster.apply(man)
         stored = _stored(ctx, ns, n2)
@@ -151,7 +156,7 @@ def _case_session(ctx, engine) -> None:
         # 3. one Skill context: depth/ref omitted
         n3 = "%s-skill-%s" % (BASE, engine)
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agentsession", n3, ns), "session " + n3)
-        man = _obj(KIND, n3)
+        man = _obj(KIND, n3, ns)
         man["spec"]["contexts"] = [_skill_ctx("%s-skill" % BASE)]
         ctx.env.cluster.apply(man)
         stored = _stored(ctx, ns, n3)
@@ -163,7 +168,7 @@ def _case_session(ctx, engine) -> None:
         # 4. one URL context: timeout omitted
         n4 = "%s-url-%s" % (BASE, engine)
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agentsession", n4, ns), "session " + n4)
-        man = _obj(KIND, n4)
+        man = _obj(KIND, n4, ns)
         man["spec"]["contexts"] = [_url_ctx("%s-url" % BASE)]
         ctx.env.cluster.apply(man)
         stored = _stored(ctx, ns, n4)

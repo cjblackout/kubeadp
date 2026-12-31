@@ -87,8 +87,9 @@ def _agent_terminal_real(ctx, engine) -> None:
     marker = "j502mk%s" % uuid.uuid4().hex[:8]
 
     with CleanupStack() as cleanup:
-        cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns),
-                    "delete the terminal agent")
+        # The agent is run infrastructure provisioned once per run: deleting it
+        # here would break the next case's create (the runner caches the
+        # provisioning), so the agent is left to the runner's cleanup.
         cleanup.add(lambda: ctx.env.cluster.delete_kind("job", jobname, ns),
                     "delete the held job")
         cleanup.add(lambda: rest.post_json(
@@ -160,8 +161,9 @@ def _session_terminal_real(ctx, engine, share: bool) -> None:
     agent = (job.get("spec") or {}).get("agentRef", {}).get("name")
 
     with CleanupStack() as cleanup:
-        cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns),
-                    "delete the session agent")
+        # The agent is run infrastructure provisioned once per run: deleting it
+        # here would break the next case's create (the runner caches the
+        # provisioning), so the agent is left to the runner's cleanup.
         cleanup.add(lambda: ctx.env.cluster.delete_kind("job", jobname, ns),
                     "delete the held job")
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agentsession", sess, ns),
