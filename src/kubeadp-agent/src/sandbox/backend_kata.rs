@@ -593,11 +593,10 @@ pub fn execute_kata(
     policy.ensure_writable_dirs(private_tmp.as_ref().map(|g| g.path.as_path()))?;
 
     // Relay pre-flight, in the launcher process: the private socket dir, the
-    // outer proxy (one thread per connection) and the launcher exe path the
-    // child needs. This MUST happen before the fork: the proxy itself must
-    // run in the pod's network namespace (which this launcher process keeps
-    // -- only the forked child unshares into the agent's private network
-    // namespace below).
+    // outer proxy (a forked child process) and the launcher exe path the child
+    // needs. This MUST happen before the fork: the proxy must run in the pod's
+    // network namespace (which this launcher process keeps -- only the forked
+    // child unshares into the agent's private network namespace below).
     let relay_setup = if relay {
         Some(relay_lib::setup_relay_launcher(policy)?)
     } else {
@@ -686,6 +685,7 @@ pub fn execute_kata(
                     g.cleanup();
                 }
                 if let Some(setup) = &relay_setup {
+                    setup.stop_proxy();
                     let _ = fs::remove_dir_all(&setup.dir);
                 }
                 if let Some(stage) = &ssh_stage {
@@ -708,6 +708,7 @@ pub fn execute_kata(
                     g.cleanup();
                 }
                 if let Some(setup) = &relay_setup {
+                    setup.stop_proxy();
                     let _ = fs::remove_dir_all(&setup.dir);
                 }
                 if let Some(stage) = &ssh_stage {

@@ -106,17 +106,36 @@ pub fn execute_gvisor(
             ))
         }
     };
-    // 1. Prepare secret if configured: read secret bytes before unsharing if fd is inherited
+    // 1. Capture outer uid/gid before unsharing.
+    let uid = unsafe { libc::getuid() };
+    let gid = unsafe { libc::getgid() };
+
+    // 1b. Relay pre-flight, in the launcher process: the private socket dir,
+    // the outer proxy and the launcher exe path the shim needs. The proxy MUST
+    // be started HERE, before the first unshare and before the secret is read:
+    // it runs in a child process forked before any unshare, so it keeps the
+    // pod's network namespace and can create connection threads -- a process
+    // that has unshared CLONE_NEWPID cannot (that was the EINVAL here), and a
+    // process that will unshare CLONE_NEWUSER must still be single-threaded
+    // (the proxy is a separate process, so the launcher stays single-threaded).
+    // Forking before the secret is read also means the proxy never holds the
+    // run secret.
+    let relay_setup = if relay {
+        Some(relay_lib::setup_relay_launcher(policy)?)
+    } else {
+        None
+    };
+
+    // 2. Read the secret bytes: after the proxy fork above (so the proxy does
+    //    not carry them) and before unsharing (if the fd is inherited).
     let mut secret_bytes = if let Some(ref sec) = policy.secret {
         read_secret_fd(sec.fd)?
     } else {
         Vec::new()
     };
 
-    // 2. Unshare user namespace first (capture outer uid/gid before unsharing)
-    let uid = unsafe { libc::getuid() };
-    let gid = unsafe { libc::getgid() };
-
+    // 3. Unshare user namespace first (the launcher is single-threaded here:
+    //    the proxy runs in its own process).
     unsafe {
         if libc::unshare(libc::CLONE_NEWUSER) != 0 {
             let err = std::io::Error::last_os_error();
@@ -132,7 +151,7 @@ pub fn execute_gvisor(
     fs::write("/proc/self/gid_map", format!("{gid} {gid} 1\n"))
         .map_err(|e| format!("write gid_map failed: {e}"))?;
 
-    // 3. Unshare PID, IPC, UTS namespaces. The mount namespace is unshared by
+    // 4. Unshare PID, IPC, UTS namespaces. The mount namespace is unshared by
     //    the shim: this process removes the directories of the run at the end
     //    and must see the shared /tmp, not the one of the sandbox.
     unsafe {
@@ -143,20 +162,7 @@ pub fn execute_gvisor(
         }
     }
 
-    // 3b. Relay pre-flight, in the launcher process: the private socket dir,
-    // the outer proxy (one thread per connection) and the launcher exe path
-    // the shim needs. This MUST happen after the unshares above and before
-    // the PID 1 fork: the proxy threads would make this process
-    // multithreaded, and unshare(CLONE_NEWUSER) fails on a multithreaded
-    // process, while the proxy itself must run in the pod's network namespace
-    // (which this launcher process keeps -- only the shim below unshares
-    // CLONE_NEWNET for the sandbox side).
     block_shim_signals();
-    let relay_setup = if relay {
-        Some(relay_lib::setup_relay_launcher(policy)?)
-    } else {
-        None
-    };
 
     // 3c. Resolve the mount spec HERE, in the launcher, while this process
     // still has the pod's environment (MountSpec::from_policy reads the AGENT_RUN_* variables).
@@ -177,9 +183,12 @@ pub fn execute_gvisor(
     if pid1 > 0 {
         // Parent outside PID ns: wait for PID 1 to exit with signal forwarding.
         let code = super::init_shim::wait_with_signal_forwarding(pid1);
-        // Remove the relay socket dir (best-effort): a crashed launcher leaves
-        // a stale dir behind, which the next launch reuses (owner-checked).
+        // Stop and reap the outer proxy (a separate child process), then remove
+        // the relay socket dir (best-effort): a crashed launcher leaves a stale
+        // dir behind, which the next launch reuses (owner-checked). The proxy
+        // would otherwise live forever holding the socket.
         if let Some(setup) = &relay_setup {
+            setup.stop_proxy();
             let _ = fs::remove_dir_all(&setup.dir);
         }
         // `ensure_writable_dirs` creates the private tmp in the shared /tmp too;
