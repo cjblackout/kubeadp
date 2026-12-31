@@ -40,6 +40,8 @@ pub mod logging;
 pub mod mcp_a2a;
 #[cfg(feature = "server")]
 pub mod orchestrate;
+#[cfg(feature = "server")]
+pub mod run;
 pub mod sandbox;
 #[cfg(feature = "server")]
 pub mod server;

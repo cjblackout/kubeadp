@@ -8,6 +8,3 @@ pub mod mcp_servers;
 pub mod opencode_config;
 pub mod recovery;
 pub mod server;
-
-#[cfg(feature = "a2a")]
-pub mod a2a;

@@ -72,8 +72,6 @@ fn build_router_for(
     hosts: Hosts,
 ) -> Result<Router> {
     let state = api_state.supervisor_state.clone();
-    #[cfg(feature = "a2a")]
-    let controls = api_state.controls.clone();
     let auth = Arc::new(crate::core::auth::AuthManager::new());
     #[cfg(feature = "a2a")]
     let state_root = core_config.state_root.clone();
@@ -125,50 +123,21 @@ fn build_router_for(
 
     #[cfg(feature = "a2a")]
     let (a2a_routes, a2a_session_deliver) = {
-        // One `SessionMessageSink` shared by the mesh router AND the
-        // server-routed deliver endpoint (both enqueue into the same session
-        // inboxes through the same ladder), built once from `orchestrator_parts`.
-        let (model, backend, session_sink) = crate::orchestrate::a2a::orchestrator_parts(
-            state.clone(),
-            controls.clone(),
-            api_state.clone(),
+        let a2a = Arc::new(crate::run::a2a::RunA2A::new(
+            core_config.clone(),
+            hosts,
             crate::core::a2a::inbox::inbox_state_root(),
             a2a_ladder,
-            hosts,
-        );
-        // The server-routed session delivery endpoint sits behind the SAME
-        // operator bearer layer that guards `/api/v1`: the kubeadp server
-        // holds each agent's credential and POSTs with it (matching the
-        // worker role, entry.rs). It carries its own layer because the A2A
-        // REST routes carry their own operator-bearer verifier and must not
-        // be wrapped in it.
-        let (backend, sink, deliver) = if hosts.jobs {
-            let job_sink = Arc::new(crate::worker::a2a::JobMessageSink::new(core_config.clone()));
-            let runs = Arc::new(crate::orchestrate::a2a::AgentRuns {
-                state: api_state.clone(),
-                session_backend: backend,
-                session_sink,
-                job_backend: crate::worker::a2a::JobTaskBackend::new(core_config.clone()),
-                job_sink: Arc::clone(&job_sink),
-            });
-            job_sink.recover_pending_where(|run| !runs.is_session(run));
-            (
-                Arc::clone(&runs) as Arc<dyn crate::core::a2a::TaskBackend>,
-                Arc::clone(&runs) as Arc<dyn crate::core::a2a::MessageSink>,
-                crate::orchestrate::a2a::deliver_router(runs),
-            )
-        } else {
-            (
-                backend as Arc<dyn crate::core::a2a::TaskBackend>,
-                Arc::clone(&session_sink) as Arc<dyn crate::core::a2a::MessageSink>,
-                crate::orchestrate::a2a::session_deliver_router(session_sink),
-            )
-        };
+            Some(api_state.clone()),
+        ));
+        let model = a2a.card_model(&listen_addr_from_env());
+        a2a.recover_pending();
+        let deliver = crate::run::a2a::deliver_router(Arc::clone(&a2a));
         (
             crate::core::a2a::a2a_router(
                 model,
-                backend,
-                Some(sink),
+                Arc::clone(&a2a),
+                Some(a2a),
                 crate::server::auth::auth_verifier_from_state(&auth_state),
             ),
             deliver.layer(crate::server::auth::BearerAuthLayer::new(&auth_state)),
