@@ -45,7 +45,6 @@ const memberColumns = (namespace: string): ResourceColumn<TeamMember>[] => [
       return (
         <span className="font-mono text-xs text-stone-500">
           {engine ? <EngineLabel engine={engine} /> : '—'}
-          {m.engineSource === 'default' && <span className="text-stone-400 ml-1">(default)</span>}
         </span>
       );
     },

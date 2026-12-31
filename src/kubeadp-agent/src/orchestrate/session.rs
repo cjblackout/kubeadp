@@ -1386,6 +1386,26 @@ pub(crate) fn should_restart_for_sign_in(
     true
 }
 
+/// The sign-in an Antigravity session works with, as a stamp that changes with
+/// every new one: a key in its environment, the key or the sign-in of the agent.
+fn antigravity_sign_in_generation(
+    home: &Path,
+    env: &std::collections::HashMap<String, String>,
+) -> Option<SignInGen> {
+    let from_env = ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+        .iter()
+        .any(|k| env.get(*k).is_some_and(|v| !v.trim().is_empty()));
+    if from_env {
+        return Some((None, 0, 0));
+    }
+    if let Some(key) = crate::engine::antigravity::read_antigravity_api_key(home) {
+        return Some((None, 0, key.len()));
+    }
+    crate::core::run_home::ANTIGRAVITY_SIGN_IN
+        .iter()
+        .find_map(|rel| crate::core::run_home::sign_in_generation(home, rel))
+}
+
 /// Tells the log of a session why it has not started yet.
 fn record_waiting(events: &SessionEvents, session: &str, reason: &str) {
     if reason == "not-logged-in" {
@@ -1775,8 +1795,12 @@ fn run_session_iteration(
     let mut session_for_cmd = session.clone();
     let is_antigravity = eng.id() == "antigravity";
     let session_home = session_base_home(session);
-    let sign_in_started_gen =
-        crate::core::run_home::sign_in_generation(&session_home, ".claude/.credentials.json");
+    let sign_in_started_gen = if is_antigravity {
+        antigravity_sign_in_generation(&session_home, &session.env)
+    } else {
+        crate::core::run_home::sign_in_generation(&session_home, ".claude/.credentials.json")
+    };
+    let mut antigravity_signed_out = false;
     let mut sign_in_prev_has_file =
         crate::core::run_home::has_agent_sign_in(&session_home, ".claude/.credentials.json");
     let mut sign_in_auth_without_file = ready;
@@ -2780,6 +2804,7 @@ fn run_session_iteration(
     let mut startup_checked: Option<Instant> = None;
     let mut past_start = false;
     let mut reported_start_blocked = false;
+    let mut blocked_at_sign_in = false;
     let mut exit_reason = None;
     let mut captured_status = None;
     let mut child_is_unkillable = false;
@@ -3164,6 +3189,7 @@ fn run_session_iteration(
                         crate::engine::setup::StartupGateTransition::Wait => {}
                         crate::engine::setup::StartupGateTransition::Passed => {
                             past_start = true;
+                            blocked_at_sign_in = false;
                             if reported_start_blocked {
                                 crate::engine::setup::record_engine_setup_for(
                                     &session.name,
@@ -3184,6 +3210,10 @@ fn run_session_iteration(
                             reason,
                         } => {
                             reported_start_blocked = true;
+                            blocked_at_sign_in = is_antigravity
+                                && lines
+                                    .iter()
+                                    .any(|l| l.to_lowercase().contains("not signed in"));
                             crate::engine::setup::record_engine_setup_for(
                                 &session.name,
                                 crate::engine::setup::EngineSetupState::Blocked,
@@ -3227,17 +3257,30 @@ fn run_session_iteration(
 
                 // File exchange across all sessions and jobs runs once per
                 // agent in `daemon::spawn_shared_timers`.
-                if is_claude_session && sign_in_checked.elapsed() >= sign_in_check_interval() {
+                if (is_claude_session || is_antigravity)
+                    && sign_in_checked.elapsed() >= sign_in_check_interval()
+                {
                     sign_in_checked = Instant::now();
-                    let agent_has_sign_in = crate::core::run_home::has_agent_sign_in(
-                        &agent_home,
-                        ".claude/.credentials.json",
-                    );
+                    let antigravity_gen = is_antigravity
+                        .then(|| antigravity_sign_in_generation(&agent_home, &session.env))
+                        .flatten();
+                    let agent_has_sign_in = if is_antigravity {
+                        antigravity_gen.is_some()
+                    } else {
+                        crate::core::run_home::has_agent_sign_in(
+                            &agent_home,
+                            ".claude/.credentials.json",
+                        )
+                    };
                     // Only launch a single-shot auth probe on a background thread
                     // when `.credentials.json` disappears (never every 3 s and
                     // never blocking the supervision loop). A session using an
                     // API key, env token, or cloud provider works without it.
-                    if !agent_has_sign_in && sign_in_prev_has_file && auth_probe_rx.is_none() {
+                    if is_claude_session
+                        && !agent_has_sign_in
+                        && sign_in_prev_has_file
+                        && auth_probe_rx.is_none()
+                    {
                         let (tx, rx) = std::sync::mpsc::channel();
                         let bin = session.claude_code_binary.clone();
                         let env_map = session.env.clone();
@@ -3266,7 +3309,9 @@ fn run_session_iteration(
                         sign_in_auth_without_file = true;
                     }
                     sign_in_prev_has_file = agent_has_sign_in;
-                    let agent_gen = if agent_has_sign_in {
+                    let agent_gen = if is_antigravity {
+                        antigravity_gen
+                    } else if agent_has_sign_in {
                         crate::core::run_home::sign_in_generation(
                             &agent_home,
                             ".claude/.credentials.json",
@@ -3275,44 +3320,57 @@ fn run_session_iteration(
                         None
                     };
                     // Follow the active main transcript after /clear or fork.
-                    match crate::engine::claude_code::transcript::discover_active_transcript(
-                        &active_session_file,
-                        sign_in_process_start,
-                        &previous_transcripts,
-                    ) {
-                        crate::engine::claude_code::transcript::ActiveTranscript::Unchanged => {}
-                        crate::engine::claude_code::transcript::ActiveTranscript::Switched {
-                            path,
-                            session_id: new_sid,
-                        } => {
-                            previous_transcripts.insert(active_session_file.clone());
-                            active_session_file = path.clone();
-                            transcript_ambiguous = false;
-                            let _ = sign_in_tracker.switch_to(&active_session_file);
-                            let mut cfg = config_slot.lock().unwrap_or_else(|e| e.into_inner());
-                            cfg.session_id = new_sid;
-                            if cfg.transcript_path.is_some() {
-                                cfg.transcript_path = Some(path);
+                    if is_claude_session {
+                        use crate::engine::claude_code::transcript::{
+                            discover_active_transcript, ActiveTranscript,
+                        };
+                        match discover_active_transcript(
+                            &active_session_file,
+                            sign_in_process_start,
+                            &previous_transcripts,
+                        ) {
+                            ActiveTranscript::Unchanged => {}
+                            ActiveTranscript::Switched {
+                                path,
+                                session_id: new_sid,
+                            } => {
+                                previous_transcripts.insert(active_session_file.clone());
+                                active_session_file = path.clone();
+                                transcript_ambiguous = false;
+                                let _ = sign_in_tracker.switch_to(&active_session_file);
+                                let mut cfg = config_slot.lock().unwrap_or_else(|e| e.into_inner());
+                                cfg.session_id = new_sid;
+                                if cfg.transcript_path.is_some() {
+                                    cfg.transcript_path = Some(path);
+                                }
+                                *force_resume = true;
                             }
-                            *force_resume = true;
+                            ActiveTranscript::Ambiguous => {
+                                transcript_ambiguous = true;
+                            }
                         }
-                        crate::engine::claude_code::transcript::ActiveTranscript::Ambiguous => {
-                            transcript_ambiguous = true;
-                        }
+                        let _ = sign_in_tracker.poll(&active_session_file);
                     }
-                    let _ = sign_in_tracker.poll(&active_session_file);
 
                     // A quiet session writes no error into its transcript when
                     // its sign-in is lost; only its Remote Control goes off.
-                    let remote_off = rc_observer.as_deref().is_some_and(|o| {
-                        o.current().state == crate::orchestrate::remote_control::STATE_OFF
-                    });
+                    let remote_off = is_claude_session
+                        && rc_observer.as_deref().is_some_and(|o| {
+                            o.current().state == crate::orchestrate::remote_control::STATE_OFF
+                        });
                     remote_off_since =
                         remote_off.then(|| remote_off_since.unwrap_or_else(Instant::now));
                     let remote_dropped =
                         remote_off_since.is_some_and(|t| t.elapsed() >= remote_off_grace());
-                    let is_signed_out_now = sign_in_tracker.auth_error
-                        || (!agent_has_sign_in && !sign_in_auth_without_file);
+                    // Antigravity asks for the sign-in on its start screen and
+                    // does not read a new one while it waits there.
+                    let is_signed_out_now = if is_antigravity {
+                        blocked_at_sign_in || (!agent_has_sign_in && sign_in_started_gen.is_some())
+                    } else {
+                        sign_in_tracker.auth_error
+                            || (!agent_has_sign_in && !sign_in_auth_without_file)
+                    };
+                    antigravity_signed_out |= is_antigravity && is_signed_out_now;
                     let health_changed = {
                         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                         match st.sessions.get_mut(&session.name) {
@@ -3354,11 +3412,11 @@ fn run_session_iteration(
                     if !transcript_ambiguous
                         && should_restart_for_sign_in(
                             true,
-                            sign_in_tracker.auth_error || remote_dropped,
+                            sign_in_tracker.auth_error || remote_dropped || antigravity_signed_out,
                             sign_in_started_gen,
                             agent_gen,
                             already_restarted,
-                            is_quiet(rc_observer.as_deref()),
+                            blocked_at_sign_in || is_quiet(rc_observer.as_deref()),
                         )
                     {
                         if let Some(cur) = agent_gen {
@@ -3372,6 +3430,8 @@ fn run_session_iteration(
                             session = %session.name,
                             reason = if sign_in_tracker.auth_error {
                                 "structured authentication error followed by a newer agent sign-in"
+                            } else if antigravity_signed_out {
+                                "the session was signed out and the agent has a new sign-in"
                             } else {
                                 "Remote Control went off and the agent has a newer sign-in"
                             },

@@ -157,18 +157,7 @@ export default function SessionsPage() {
         mobileRole: 'hidden',
         sortValue: (s) => s.engine || '',
         render: (s) =>
-          s.engine ? (
-            <div className="flex flex-col gap-0.5">
-              <EngineLabel engine={s.engine} className="text-xs font-mono text-stone-600" />
-              {s.spec?.model && (
-                <span className="text-[11px] text-stone-500 font-mono max-w-[160px] truncate" title={s.spec.model}>
-                  {s.spec.model}
-                </span>
-              )}
-            </div>
-          ) : (
-            none
-          ),
+          s.engine ? <EngineLabel engine={s.engine} className="text-xs font-mono text-stone-600" /> : none,
       },
       {
         key: 'agent',

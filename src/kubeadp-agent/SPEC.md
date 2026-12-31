@@ -1365,8 +1365,8 @@ on mesh identity.
 
 Per engine:
 - **antigravity** — the OAuth device flow manager (`core/auth.rs`): spawns
-  `<antigravity> --print "agent-run auth"` (the antigravity print-mode argument,
-  which makes it print its HTTPS URL to stdout), waits for that URL, accepts the
+  `<antigravity> login --no-browser` (prints its HTTPS URL to stdout and reads
+  the code from stdin), waits for that URL, accepts the
   pasted code on the child PTY, and records the provider credentials
   (`~/.gemini/oauth_creds.json` etc.). `auth_status` reports whether valid
   credentials already exist in the home; `auth_start` answers
@@ -1880,6 +1880,10 @@ older copy can never overwrite a newer one:
   `authentication_error` / `invalid_api_key` or status `401`) is appended to
   the main conversation transcript after process start with no later non-error
   assistant answer. Terminal output is never matched.
+- An Antigravity session is marked signed out while it waits at the sign-in
+  screen of the program, or when the sign-in of the agent it started with is
+  gone; it restarts under the same rule. A key (`GEMINI_API_KEY`, or the one
+  stored on the agent) counts as a sign-in.
 - When a structured authentication error is active, or the Remote Control of
   the process has been off for 30 s after it was on (a quiet session writes no
   error when its sign-in is lost), a valid sign-in that

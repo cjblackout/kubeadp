@@ -107,7 +107,7 @@ export default function AgentJobsTable({
     { key: 'status', label: 'Status', mobileRole: 'state', render: (row) => <StatusBadge phase={runStatusLabel(row.status)} /> },
     {
       key: 'engine',
-      label: 'Model / Engine',
+      label: 'Engine',
       mobileRole: 'hidden',
       render: (row) => <span className="font-mono text-xs text-stone-600">{row.engine ? <EngineLabel engine={row.engine} /> : '—'}</span>,
     },

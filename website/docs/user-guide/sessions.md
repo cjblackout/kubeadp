@@ -62,7 +62,7 @@ The output of the terminal is not part of the log; it is on the **Terminal** tab
 
 ## Sign-in
 
-A Session uses the engine sign-in of its Agent and has none of its own. One sign-in on the **Auth** tab of the Agent is enough for all its Sessions and Jobs; a running Antigravity Session needs a restart to use a new one. A Claude Code Session that lost its sign-in restarts by itself once the Agent has a new one, and continues its conversation. See [When credentials expire](../operator-guide/engines-and-models.md#when-credentials-expire).
+A Session uses the engine sign-in of its Agent and has none of its own. One sign-in on the **Auth** tab of the Agent reaches every Session and Job. A Claude Code or Antigravity Session that is signed out restarts by itself once the Agent has a new sign-in, and continues its conversation. See [When credentials expire](../operator-guide/engines-and-models.md#when-credentials-expire).
 
 ## Session memory
 

@@ -342,6 +342,9 @@ func TestAgentSessionResponseCarriesRemoteControlStatus(t *testing.T) {
 	if !strings.Contains(string(out), want) {
 		t.Fatalf("remote control status not passed through:\nwant %s\n got %s", want, out)
 	}
+	if got := h.toResponse(s).Project; got != "web" {
+		t.Fatalf("project = %q, want web", got)
+	}
 
 	// Without a status the field is omitted from the answer.
 	s.Status.RemoteControl = nil

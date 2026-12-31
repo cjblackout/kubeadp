@@ -33,7 +33,7 @@ When the command prints `Ready=True`, check the controller and server logs below
 | Job fails with `QuotaDenied` (`ProviderQuotaDenied`) | `QuotaOK` condition and admission message | Quota enforcement is `Strict`; wait for reset or raise account capacity. |
 | Job fails with worker status `lost` | Agent pod restart count and `spec.persistence` | Enable `spec.persistence.sessions` and `workspace` so job records survive restarts. |
 | Job fails with `JobStalled` | `Job.status.stall` | Check model or tool latency; raise `stallPolicy.threshold` or `maxRetries` on the Job, Agent, or `KubeadpConfig`. |
-| Session shows **Signed out** (`EngineSignedOut=True`) | **Auth** tab of the Agent | Sign in there once. Claude Code Sessions return by themselves with their conversation; see [When credentials expire](./engines-and-models.md#when-credentials-expire). |
+| Session shows **Signed out** (`EngineSignedOut=True`) | **Auth** tab of the Agent | Sign in there once. Sessions return by themselves with their conversation; see [When credentials expire](./engines-and-models.md#when-credentials-expire). |
 | Claude Code Session is `Running`, but its Remote Control is off and it is missing in the app of the engine | `status.remoteControl.state` of the Session and the **Auth** tab of the Agent | Sign in on the **Auth** tab if the Agent is signed out. If the Agent is signed in, restart the Session. |
 | OIDC login returns `403` | `server.auth.oidc.requiredGroups` and `requiredClaims` | Confirm the user holds the required raw group or claim at the identity provider. |
 | Dashboard API calls return `401` or `403` | Server logs and `kubectl auth can-i` | Check bearer token validity, `oidc:` prefix on RBAC bindings, and required subresource rules. |

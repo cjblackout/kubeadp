@@ -298,7 +298,7 @@ Agents exchange messages over the A2A mesh (full rules in [src/kubeadp-agent/SPE
 
 - Antigravity, Claude Code and OpenCode all support native interactive login through the worker (`/api/v1/auth/*` routes and `kubeadp-cli job auth`); one flow per engine at a time.
 - The sign-in belongs to the Agent, one per engine; sessions and jobs hold copies. A sign-in or a renewal, wherever it happens, reaches the Agent and all its runs within seconds; the newest valid one wins, and an empty, expired or older copy never replaces it.
-- A signed-out session reports `EngineSignedOut`. A Claude Code session that lost its sign-in (an authentication error, or Remote Control off for 30 s after it was on) restarts once when it is idle and the Agent has a newer sign-in, and continues its conversation. A running Antigravity session takes over a new sign-in at its next start.
+- A signed-out session reports `EngineSignedOut`. A Claude Code session that lost its sign-in (an authentication error, or Remote Control off for 30 s after it was on) restarts once when it is idle and the Agent has a newer sign-in, and continues its conversation. An Antigravity session that waits at the sign-in screen, or whose Agent was signed out, restarts the same way.
 - Signing out on the Agent removes the sign-in from all its runs.
 
 ### 8.4 Sandbox

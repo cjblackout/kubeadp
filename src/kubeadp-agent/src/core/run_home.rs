@@ -204,6 +204,19 @@ pub fn parse_complete_sign_in(rel: &str, content: &[u8]) -> Option<SignInMeta> {
                 if obj.is_empty() {
                     return None;
                 }
+                // The program keeps its credentials nested under `token`, with
+                // the expiry as an RFC 3339 time.
+                if let Some(token) = val.get("token").filter(|t| t.is_object()) {
+                    if non_empty_str(token, "access_token").is_none()
+                        && non_empty_str(token, "refresh_token").is_none()
+                    {
+                        return None;
+                    }
+                    let expires_at_ms = non_empty_str(token, "expiry")
+                        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                        .and_then(|t| u64::try_from(t.timestamp_millis()).ok());
+                    return Some(SignInMeta { expires_at_ms });
+                }
                 // A JSON token blob must hold a credential field, never an
                 // error payload or unrelated JSON object.
                 let has_token = non_empty_str(&val, "access_token").is_some()
@@ -1781,6 +1794,62 @@ mod tests {
         assert!(parse_complete_sign_in(rel, br#"{"error":"invalid_grant"}"#).is_none());
         assert!(parse_complete_sign_in(rel, br#"{"unrelated":true}"#).is_none());
         assert!(parse_complete_sign_in(rel, b"<html>502 Bad Gateway</html>").is_none());
+    }
+
+    #[test]
+    fn antigravity_sign_in_in_the_form_of_the_program_is_shared() {
+        let rel = ".gemini/antigravity-cli/antigravity-oauth-token";
+        let blob = |access: &str, refresh: &str, expiry: &str| {
+            serde_json::json!({
+                "token": {
+                    "access_token": access, "token_type": "Bearer",
+                    "refresh_token": refresh, "expiry": expiry, "expires_in": 3599,
+                },
+                "auth_method": "consumer", "id_token_email": "a@example.org",
+            })
+            .to_string()
+        };
+        let first = blob("at-1", "rt", "2099-01-01T10:00:00.533575271Z");
+        let renewed = blob("at-2", "rt", "2099-01-01T11:00:00.1Z");
+        assert_eq!(
+            parse_complete_sign_in(rel, first.as_bytes()).and_then(|m| m.expires_at_ms),
+            Some(4_070_944_800_533)
+        );
+        let blank = blob("", "", "2099-01-01T12:00:00Z");
+        assert!(parse_complete_sign_in(rel, blank.as_bytes()).is_none());
+
+        let tmp = tempfile::tempdir().unwrap();
+        let agent = agent_home(tmp.path());
+        let state_root = tmp.path().join("state");
+        let states: Vec<PathBuf> = ["s1", "s2"]
+            .iter()
+            .map(|s| crate::core::antigravity_home::session_state_home(&state_root, s))
+            .collect();
+        for state in &states {
+            fs::create_dir_all(state.join(rel).parent().unwrap()).unwrap();
+        }
+        let read = |home: &Path| fs::read_to_string(home.join(rel)).unwrap();
+        let mut watcher = SignInWatcher::new();
+        let mut sync = || {
+            watcher
+                .sync_if_changed(&agent, &state_root, SIGN_IN)
+                .unwrap()
+        };
+
+        // A sign-in on the agent reaches the running sessions.
+        write(agent.join(rel), &first);
+        sync();
+        assert!(states.iter().all(|s| read(s) == first));
+        // A renewal in one session reaches the agent and the other session.
+        fs::write(states[0].join(rel), &renewed).unwrap();
+        sync();
+        assert_eq!(read(&agent), renewed);
+        assert_eq!(read(&states[1]), renewed);
+        // An empty copy is refilled and never taken over.
+        fs::write(states[1].join(rel), &blank).unwrap();
+        sync();
+        assert_eq!(read(&agent), renewed);
+        assert_eq!(read(&states[1]), renewed);
     }
 
     #[test]

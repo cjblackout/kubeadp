@@ -17,8 +17,8 @@
 //! 1. [`AuthManager::start`] first checks the server's own
 //!    `$HOME/.gemini/oauth_creds.json` (valid `refresh_token` =>
 //!    [`AuthStart::AlreadyAuthenticated`], no antigravity spawn). Otherwise it
-//!    spawns `agy --print "agent-run auth"` (print mode triggers the
-//!    interactive OAuth flow) with the server's real home as `HOME` and
+//!    spawns `agy login --no-browser` (prints the URL and reads the code
+//!    from stdin) with the server's real home as `HOME` and
 //!    working directory, a minimal environment (PATH/HOME/TERM/LANG plus
 //!    the resolved proxy variables, if configured -- deliberately no git
 //!    credentials, no hindsight), and its own
@@ -362,7 +362,7 @@ impl AuthManager {
         )?;
         let mut cmd =
             crate::core::program::engine_program(&config.antigravity_path, &home_path, &[])?;
-        cmd.args(["--print", "agent-run auth"])
+        cmd.args(["login", "--no-browser"])
             .env_clear()
             .envs(auth_env(&home_path, config))
             .current_dir(&home_path)

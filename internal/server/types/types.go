@@ -27,6 +27,7 @@ type AgentSessionResponse struct {
 	DisplayName       string                                `json:"displayName"`
 	Namespace         string                                `json:"namespace"`
 	AgentName         string                                `json:"agentName"`
+	Project           string                                `json:"project,omitempty"`
 	Engine            string                                `json:"engine,omitempty"`
 	Phase             string                                `json:"phase"`
 	PID               *int                                  `json:"pid,omitempty"`

@@ -712,6 +712,7 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 		DisplayName:       displayName,
 		Namespace:         s.Namespace,
 		AgentName:         s.Spec.AgentRef.Name,
+		Project:           s.Spec.Project,
 		Engine:            s.Status.Engine,
 		Phase:             phase,
 		PID:               s.Status.PID,
