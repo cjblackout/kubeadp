@@ -158,6 +158,133 @@ J365-01..04; `no right` rows come from the generic CLI role matrix
 the same fields through the console are the console suites' rows; the REST
 side of "changed on a live object" is J601-04 + J73-01/03.
 
+## Field rows — AgentSession.spec (every field: valid, second, invalid, when a change takes effect)
+
+The change channels in the code (`ClassifySessionChange`
+`internal/controller/orchestrator.go:360-371`, the supervisor entry
+`renderSupervisorSession` `internal/controller/orchestrator.go:248-314`,
+the run payload `runPayloadHash` `internal/controller/run_creds.go:615-640`):
+
+- **live** — the field is in the supervisor entry and a change is re-applied
+  by `PUT /api/v1/sessions/{name}` on the next reconcile; `status.appliedAt`
+  moves, `Applied=True/Applied`, no restart of the pod (the engine child may
+  restart, e.g. model).
+- **payload** — the field travels in the run-credentials payload and a change
+  re-delivers it (hash over grants/skills/mcp_servers/instructions/credentials,
+  `run_creds.go:615-640`); live, no restart.
+- **pod-roll** — `spec.repo` and `spec.instructions` (`orchestrator.go:366-369`);
+  `Applied=False/RequiresPodRoll` until the orchestrator pod has rolled
+  (`agentsession_apply.go:166,410-460`), then applied live.
+- **status** — stored on the object or in status only; no effect on the run.
+- **rest-side** — handled by the server/controller alone, never reaches the
+  daemon (share, suspended, access bindings).
+- **immutable** — the CRD refuses any change (`self == oldSelf`).
+
+"second" is the second valid value a probe flips to; an invalid value cell
+names the CRD rule or handler refusal that refuses it (the rule cases are
+J16-generated, one per rule). A `-` means no invalid value exists (any value
+is accepted). "probe" names the case that proves the row today; `plan:` names
+the probe still to write.
+
+### core identity
+
+| field | valid | second | invalid | change takes effect | probe |
+|-------|-------|--------|---------|---------------------|-------|
+| `metadata.name` | `j7-sess-<engine>` | another name per case | 8 or 12 hex chars, e.g. `a1b2c3d4` — root rule "session names must not look like an ID" (CRD `kubeadp.io_agentsessions.yaml:1481`) | create-only | J7-03 (deterministic ids), J16 |
+| `agentRef.name` | the case agent | - | any change — CRD `agentRef is immutable` `self == oldSelf` (:180) | immutable | J601-01, J16 |
+| `project` | the attached project | - | any change — CRD `project is immutable` `self == oldSelf` (:789); unknown project → handler 4xx | immutable | J601-01, J16 |
+| `displayName` | `Terminal Check` | `Renamed in place` | - | status echo only (no daemon field) | J73-01 (derivation, validation, no restart) |
+| `acceptTerms` | `true` (defaulted) | `false` → the refusal is rendered (`orchestrator.go:286-290`) and the engine must refuse the terms | - | live | J565-01 (default); plan: `probe_session_terms_refused` (false → start refused) |
+| `model` | `mock-model` | `mock-model-2` | unknown model → 400 `model_required` at create (J601-01) | live, engine child restarts, pod stays | J601-01 (refusal), J601-04 (change), J161-01 (effort), plan: `probe_run_unknown_model_reason` (run-side, OPEN-21) |
+| `spec.sessionId` | a resumable id | another id | non-UUID — pattern `^[0-9a-f]{8}-...-{12}$` (:859) | live (`SessionID` in the entry, :251) | J163-01, J601-03 (empty stays empty) |
+| `remoteName` | derived (`SessionRemoteName`, :111) | - | name pattern (CRD) | live (`:264`) | J601-05, J161-01 (asserted) |
+| `sandbox` | `true` | `false` | `grants` with `sandbox: false` — CEL "grants require sandbox=true" (:1013) | live (:256) | J36-01/03, J16 |
+| `suspended` | `false` | `true` → session paused (`agentsession_controller.go:69,255-262`), terminal gated, `ShareReady=False/SessionPaused` | - | rest-side | J7-09, J33-02; plan: `probe_share_paused` (OPEN-2) |
+
+### repository
+
+| field | valid | second | invalid | change takes effect | probe |
+|-------|-------|--------|---------|---------------------|-------|
+| `repository` | a project repository URL | another URL | - | documented immutable, code accepts silently (Q5) — `ClassifySessionChange` compares only `Spec.Repo` | J601-04 (keeps the doc expectation, expected fail), J32-01 (checkout) |
+| `baseBranch` | `main` | `develop` | - | status only at placement (`session_place.go:81`) | J32-01 |
+| `repo.url` | `https://git.local/org/repo.git` | another URL | pattern-violating value — CRD url/ssh/file pattern (:838) | pod-roll | J32-01, J601-04 |
+| `repo.ref` | a pinned ref | another ref | - | pod-roll | J163-01 |
+| `repo.secretRef.name` | an existing Secret | another Secret | missing Secret → clone fails with its name | pod-roll | J32-01 (asserted) |
+
+### instructions, engine args, tuning
+
+| field | valid | second | invalid | change takes effect | probe |
+|-------|-------|--------|---------|---------------------|-------|
+| `instructions.name`/`instructions.key` | an existing ConfigMap key | different text | missing key → apply fails, `ConfigValid=False/InvalidConfig` (`agentsession_apply.go:264-271`) | pod-roll (change), live (first apply) | J32-01, J601-04, J456-02 (roll), plan: OPEN-1 (RequiresPodRoll read), OPEN-8 (InvalidConfig) |
+| `claudeArgs[]` | `["--flag-a"]` | `["--flag-a", "--flag-b"]` | - | live (:285) | J59-01 |
+| `readinessPollSecs` | `2` | `5` | `0` — `minimum: 1` | live (:253) | J161-01, J73 (echo) |
+| `hangTimeoutSecs` | `0` (disabled) | `30` | negative — `minimum: 0` | live | J161-01 |
+| `killGraceSecs` | `5` | `10` | `0` — `minimum: 1` | live | J161-01, J16 |
+| `maxCrashes` | `2` | `3` | negative — `minimum: 0`; `0` = unlimited | live; drives the Failed budget with `crashWindowSecs` | J456-01 (budget), J161-01 |
+| `crashWindowSecs` | `60` | `120` | `0` — `minimum: 1` | live | J456-01, J161-01 |
+| `failedCooldownSecs` | `10` | `30` | `0` — `minimum: 1`; backoff after instant engine end | live | J161-01, plan: `probe_session_backoff` (OPEN-18) |
+
+### grants (live in the entry `:304-309` and re-delivered in the payload)
+
+| field | valid | second | invalid | change takes effect | probe |
+|-------|-------|--------|---------|---------------------|-------|
+| `grants.roPaths[]` | `["/data"]` | `["/data", "/notes"]` | relative path, `..`, `/proc`, `/dev` — CEL `:625` | live + payload | J36-02 (ro refuses writes), J73-03 (CEL), J16 |
+| `grants.rwPaths[]` | `["/work"]` | `["/work", "/out"]` | same CEL rule `:639` | live + payload | J36-02 (rw allows), J73-03, J16 |
+| `grants.env[]` | `["EXTRA=1"]` | second entry | name pattern `^[A-Za-z_][A-Za-z0-9_]*\*?$` (:609) | live + payload | J36-03 (visible inside sandbox only), J16 |
+
+### access (rest-side bindings + live `Access` flag `:300`)
+
+| field | valid | second | invalid | change takes effect | probe |
+|-------|-------|--------|---------|---------------------|-------|
+| `access.roles[].kind` | `Role` | `ClusterRole` | other kind — enum `:1033-1035` | bindings by the controller; `AccessToken` reacts | J57-01, J601-06, J16 |
+| `access.roles[].name` | `view` | another role | empty/too long — `minLength: 1`, `maxLength: 253` | as above | J57-01, J16 |
+| `access.roles[].namespace` | the session namespace | another namespace | - | as above | J57-01 (asserted) |
+| `access.rules[].apiGroups/resources/verbs` | full sub-field set | a narrower set | verb pattern `^[A-Za-z_][A-Za-z0-9_]*\*?$` (:1247) | bindings; refused own rule → `AccessToken=False/AccessRefused` | J57-01, J601-06, J31-02, J16 |
+| `access.rules[].resourceNames`/`namespace` | a named resource | another | - | as above | J57-01 |
+
+### credentials, mcpServers, skills, contexts (payload re-delivery)
+
+| field | valid | second | invalid | change takes effect | probe |
+|-------|-------|--------|---------|---------------------|-------|
+| `credentials[].name` | `cred-a` | `cred-b` | - | payload re-delivery | J601-05 (Delivered, env in status.credentials), J162-01 |
+| `credentials[].secretRef.name`/`.key` | existing Secret+key | another key | missing key — `required` (:1114) | payload | J601-05, J16 |
+| `credentials[].env`/`mountPath`/`fileMode` | `TOKEN_CRED` / path / `0400` | the other form | env name pattern (:1114 pattern `^[A-Za-z]...`) | payload | J601-05 (env vs file) |
+| `mcpServers[].name`/`package` | `echo` / a real package | second server | empty — required | payload | J162-01 (tool call answered) |
+| `mcpServers[].args[]`/`env` | `["--stdio"]` / `KEY=v` | another | env name pattern | payload | J162-01 (asserted) |
+| `skills[].name` | `repo-skill` | second skill | empty — required | payload | J164-01 |
+| `skills[].git.repository` | an https URL | another | url pattern (:965) | payload | J164-01, J16 |
+| `skills[].git.ref`/`depth`/`secretRef.name` | ref / 1 / Secret | other | depth `minimum: 0`; missing secret → materialise fails | payload; depth/ref defaults (J565-01, Q3 offline) | J164-01, J565-01 |
+| `contexts[].type` | `Text` | `ConfigMap`, `Git`, `Runtime`, `Secret`, `URL` | other string — enum `:428` | payload (sessionContexts → applied record) | J58-01, J160-01, J59-01, J528-01, J16 |
+| `contexts[].name`/`description` | `ctx-a` / text | another | - | payload; description never merges | J58-01 (asserted) |
+| `contexts[].text` | body text | changed text | `Text` without text — rule `:495` | payload | J58-01, J16 |
+| `contexts[].configMap.name`/`key`/`optional` | existing CM+key / `false` | another | `ConfigMap` without configMap — rule `:497` | payload | J58-01, J16 |
+| `contexts[].mountPath`/`fileMode` | `notes/x.md` / `0644` | absolute path | `Git` without mountPath — rule `:505` | payload | J58-01 (mounted as files), J16 |
+| `contexts[].runtime` | a Runtime item | - | - | payload; injects its system prompt | J528-01 |
+| `contexts[].git.repository`/`path`/`ref`/`depth`/`recurseSubmodules` | repo / `sub` / ref / 1 / `false` | other | repo url pattern (:400) | payload | J59-01 |
+| `contexts[].git.secretRef.name` | a Secret | another | missing secret → checkout fails | payload | J59-01 (asserted) |
+| `contexts[].git.sync.enabled`/`interval`/`policy` | `true` / `30s` / policy | the other policy | interval pattern (:307, min 30s) | payload | J59-01 (sync applied) |
+| `contexts[].skill.*` | names/path/depth/ref | another | - | payload | J164-01, J59-01 |
+| `contexts[].url.source` | `https://...` | another | non-http(s) — pattern `^https?://` (:477) | payload | J160-01, J16 |
+| `contexts[].url.headers`/`secretRef.name` | one header / Secret | another | - | payload | J160-01 (headers honoured) |
+| `contexts[].url.insecureSkipTLSVerify`/`timeout` | `true` / `5` | the other | timeout `< 1` — `minimum: 1` (:485) | payload; timeout default (J565-01) | J160-01 (TLS, timeout), J565-01 |
+
+### hindsight, remoteControl (live env/flag)
+
+| field | valid | second | invalid | change takes effect | probe |
+|-------|-------|--------|---------|---------------------|-------|
+| `hindsight.enabled` | `true` | `false` → `Memory=True/NotEnabled` | - | live (`hindsight.env()` :310-312) | J162-01, J601-05 (NotEnabled) |
+| `hindsight.tag`/`autoRetain`/`turnSync` | a tag / `true` / `true` | other | - | live | J162-01 (asserted) |
+| `remoteControl` | `true` | `false` → status reports off, no pairing (plan: OPEN-16) | - | live (:258-284, feature-gated; older daemons get it in the args) | J161-01 (on), J601-05 (NotSupported on opencode), plan: `probe_session_rc_off` |
+
+## Share-link rows (spec.share — rest-side, `agentsession_share_handler.go:116-134`)
+
+| field | valid | second | invalid | change takes effect | probe |
+|-------|-------|--------|---------|---------------------|-------|
+| `share.enabled` | `true` → Secret `<name>-share`, `/s/<token>`, `ShareReady=True/Active` | `false` / `DELETE .../share` → Secret removed, viewers lost at once | agent hosts only jobs — forbidden pair `hosts=jobs`+`session-share=on` (`dimensions.py` FORBIDDEN_PAIRS) | rest-side, at once | J73-10, J32-01 (withdraw), J365-04; plan: `probe_share_ready` (condition read, OPEN-2) |
+| `share.readOnly` | unset → `true` (default) | `false` → viewers may write | - | rest-side at share time | J565-01 (default), J73-10, J502-03 (writable viewer) |
+| `share.expiresAt` | a future time | a past time → `ShareReady=False/Expired`, viewers lost | - | rest-side at once | J73-10 (future), J32-01 (expiry), plan: `probe_share_expired` (condition read, OPEN-2) |
+| `share.allowedIPs[]` | `["10.0.0.1"]` | a second IP | a request from an unlisted IP is refused | rest-side at once | J73-10 (allowlist enforced) |
+
 ## CRD defaults — 10
 
 J565-01 proves the stored object after create-only: `acceptTerms`,
@@ -299,6 +426,77 @@ keeps their conversations`, `load: 30 viewers follow one session`,
 `fault of the cluster: a node is drained while jobs and sessions run`) are
 owned by their areas (j34, upgrade suite, load suite, resilience); the
 session-side hooks they need are the sessions journeys above.
+
+## Scenario rows and probes (`model/scenarios.py`, my groups)
+
+One row per scenario line of the groups this area owns, each with the probe
+that proves it — the case and assertion when proven, or the probe function
+still to write (the `probe_*` names below are the functions the workflow
+walker calls; their bindings name the journey that carries them). Lines the
+life journeys or the fault suites already prove are marked so; everything
+else is open. Each probe asserts by effect, never by status code alone.
+
+### `session` group (x engine)
+
+| line | state | probe |
+|------|-------|-------|
+| `is opened in the terminal of the console, takes keys, sizes and paste` | open | `probe_terminal_input` (J502-02 extension): type keys, resize, paste into the read-only stream; the log/session reflects the input; console side = console suites |
+| `shows two viewers the same terminal` | proven | J502-03: two viewers, one stream, same content |
+| `is shared by a link read-only, and by a link that may write` | proven | J73-10 + J502-03: readOnly default true, writable viewer writes |
+| `loses its viewers at once when the link is withdrawn or runs out` | proven + open leg | J32-01 (withdrawal, expiry); `probe_share_expired` adds the `ShareReady=False/Expired` condition read (OPEN-2) |
+| `takes a changed model, name, instruction and grant as documented` | proven | J601-04 (change matrix) |
+| `restarts alone; the other sessions of the agent go on` | partially proven | J601-02/J456 (one session survives its roll); `probe_restart_isolation` (J601-04 extension): roll one of the two sessions, the other stays `Running` untouched |
+| `is suspended and resumed with its conversation` | proven | J33-02, J7-09 |
+| `starts subagents and shows them` | open (OPEN-19) | `probe_session_subagents` (J32-01 extension): engine stub starts a subagent; the session reports it |
+| `opens a second repository only with a grant` | open (OPEN-15) | `probe_session_second_repo` (J36-01 posture, session): second repo read refused, with `roPaths` grant read |
+| `reports remote control as on, off, waiting and not supported` | on + not supported proven | J161-01 (on), J601-05 (NotSupported, opencode); `probe_session_rc_off` (J601-05, OPEN-16): disabled → status off, no pairing; `waiting` = console pairing flow (console area) |
+| `accepts the terms of the engine as its spec says` | default proven | J565-01 (`acceptTerms` defaulted true, Q3 offline note); `probe_session_terms_refused` (J565 posture): `acceptTerms: false` → the session does not start, the reason names the terms |
+| `uses a renewed sign-in without a restart` | open (OPEN-17) | `probe_session_renewed_signin` (J33 posture): rotate the sign-in Secret, the session keeps running and uses the new sign-in |
+| `reports an expired sign-in and names the way to renew it` | open (OPEN-5) | `probe_session_expired_signin` (J33-03 posture): expire the sign-in, the session's condition/message names the renewal |
+| `falls back to backoff when the engine ends at once, and recovers` | open (OPEN-18) | `probe_session_backoff` (J456 posture): engine stub exits at once → `failedCooldownSecs` backoff, then recovers to `Running` |
+
+### `life of a run` session rows (x engine)
+
+| line (run=session) | state | probe |
+|------|-------|-------|
+| `starts, answers and shows the answer in console, command line and REST alike` | proven | J601-01 + J365-03 + J380-01 (console side = console suites) |
+| `keeps its conversation over a restart of the agent pod` | proven | J601-02 |
+| `keeps its files over a restart of the agent pod` | proven | J601-02 (files/log) |
+| `keeps its conversation over an update of the agent image` | open (OPEN-24) | `probe_conversation_over_image_update` (J33 posture): rollout restart of the agent deployment with a new tag, the conversation continues |
+| `stops on request and leaves no process behind` | proven | J7-05 (phase Stopped, no engine child) |
+| `can be stopped while it starts` | open (OPEN-20) | `probe_stop_while_starting` (J32-01 extension): stop issued between create and Running → ends Stopped, no stuck phase |
+| `can be stopped twice without an error` | open (OPEN-20) | `probe_stop_twice` (J32-01 extension): second stop answers without a server error |
+| `takes a message while the model answers` | open (OPEN-20) | `probe_message_while_answering` (J32-01 extension): engine stub holds the turn; the message is queued and answered in order |
+| `takes a message while a tool runs` | open (OPEN-20) | `probe_message_while_tool_runs` (J32-01 extension): stub runs a long tool; the message waits for the turn's end |
+| `takes three messages in a row, in their order, each once` | open (OPEN-20) | `probe_three_messages_in_order` (J32-01 extension): three messages, log shows each exactly once in order |
+| `takes a message of 100 KB and one with umlauts, quotes and line breaks` | open (OPEN-20) | `probe_message_100kb_umlauts` (J32-01 extension): both messages land intact in the log |
+| `continues after the context limit by compaction and still knows an early fact` | open (OPEN-22) | `probe_compaction_continues` (J456 posture, session side; J36-04 is the job side) |
+| `reports the reason when the model refuses the key` | open (OPEN-21) | `probe_key_refused` (J601/J456 posture): stub reports the key refusal; phase/message name it |
+| `reports the reason when the model is unknown` | create refusal proven | J601-01 (400 `model_required`); `probe_unknown_model_reason` adds the run-side reason (OPEN-21) |
+| `reports the reason when the quota is used up` | open (OPEN-6) | `probe_quota_used_up` (429ing provider posture, QuotaKindSession): `QuotaDenied=True/ProviderQuotaDenied` |
+| `uses exactly the model that its spec names` | proven | J601-01/J161-01 (model echoed, run uses it) |
+| `uses the effort that its spec names` | proven | J161-01 |
+| `sees the instructions of agent, project and run in the documented order` | partially proven | J32-01 proves the session's own; `probe_instructions_order` (J32-01 extension): agent + project + session instructions, merged order asserted (OPEN-23) |
+| `sees a changed instruction as documented` | proven | J601-04, J456-02 (pod roll), J32-01 (appliedAt) |
+| `calls a tool of an MCP server and uses its answer` | proven | J162-01 |
+| `loads a skill and uses it` | proven | J164-01, J59-01 |
+| `saves a fact to the memory and another run of the project finds it` | proven | J162-01 |
+| `writes no secret into log, event, status or export` | proven | J601-03/J601-06 (token never printed); the security area's row |
+| `disappears after deletion with folder, branch, account, Secrets and memory rows of its own` | proven | J601-07 (artifacts gone) |
+| `with the same name after a deletion starts empty` | proven | J601-07 (recreate empty) |
+
+### `clean-up` and `object` session rows
+
+| line | state | probe |
+|------|-------|-------|
+| `clean-up: removes only what is older than the rule says` / `never touches active or kept` / `removes worktree, branch, log, database rows and account together` / `reports what it removed` / `works after months` | open (OPEN-25) | `probe_cleanup_rows` (KubeadpConfig cleanup driver, cleanup area) with the session rows bound to J601-07's artifact inventory |
+| `object: is created with the least and with all fields, and reads back equal` | proven | J601-01 (least), J73 (all fields echo), J16 (all-fields rules) |
+| `object: is changed, and the change is in the cluster` | proven | J601-04, J73-01/03 |
+| `object: changed by two at once refuses the second with a clear text` | partially proven | J57-01 (PUT /access generation conflict); `probe_two_writers` (J601-04 extension): two PATCHes race, the second is refused with the resourceVersion text (OPEN-26) |
+| `object: with a wrong value names the field` | proven | J16, J31-01 |
+| `object: is deleted, asks before in the console, and names what depends on it` | proven (REST) | J601-07 (delete, artifacts named); console ask = console suites |
+| `object: with a name at the longest length, and one longer, behaves as documented` | proven | J16 (name rules; the ID-lookalike rule `:1481` is J16-generated) |
+| `object: is listed, sorted, filtered and paged with 500 objects` | open (OPEN-26) | `probe_session_list_500` (load posture, load area owns the driver; the session-side row asserts the list/sort/filter) |
 
 ## Open items (cases to write or extend)
 
