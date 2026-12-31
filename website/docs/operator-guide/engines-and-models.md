@@ -78,7 +78,7 @@ When a Session records a structured authentication error (or the Agent has no si
 - It recorded an authentication error.
 - Its Remote Control went off after it was on and stayed off for 30 seconds. A Session nobody writes to records no error when it loses its sign-in, so its state can stay healthy until then.
 
-A Session restarts at most once per new sign-in. Healthy Sessions and Sessions that renewed themselves are not restarted. An Antigravity Session receives the new sign-in too, but is not restarted: restart it on the **Sessions** page if it does not continue.
+A Session restarts at most once per new sign-in. Healthy Sessions and Sessions that renewed themselves are not restarted. A running Antigravity Session does not take over a new sign-in: restart it on the **Sessions** page. New Sessions and Jobs start with the current sign-in.
 
 Signing out on the **Auth** tab removes the sign-in from the Agent and from all of its Session and Job copies.
 
