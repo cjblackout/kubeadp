@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkwebsite=self.webpackChunkwebsite||[]).push([["1668"],{2166(e,s,r){r.r(s),r.d(s,{default:()=>l});var a=r(1684);r(2888);var t=r(3526),u=r(3338),c=r(6053),n=r(8849),i=r(2435);function l(e){return(0,a.jsx)(u.e3,{className:(0,t.A)(c.G.wrapper.docsPages),children:(0,a.jsx)(i.A,{children:(0,n.v)(e.route.routes)})})}}}]);
