@@ -45,7 +45,7 @@ def _api(c, agent, ns, method, path):
     token = base64.b64decode(secret["data"]["api-token"]).decode()
     cmd = ["curl", "-s", "-X", method,
            "-H", "Authorization: Bearer %s" % token,
-           "http://127.0.0.1:4096/api/v1/" + path.lstrip("/")]
+           "http://127.0.0.1:8002/api/v1/" + path.lstrip("/")]
     return c.env.cluster.exec_in_pod(pod, ns, cmd, container)
 
 
