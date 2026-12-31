@@ -23,8 +23,6 @@ import (
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
-// --- Agent ---
-
 type AgentHandler struct {
 	ObjectHandler[kubeadpv1alpha1.Agent, kubeadpv1alpha1.AgentList, *kubeadpv1alpha1.Agent]
 	defaultClientset kubernetes.Interface
@@ -33,7 +31,7 @@ type AgentHandler struct {
 func NewAgentHandler(c client.Client) *AgentHandler { return NewAgentHandlerWithClientset(c, nil) }
 
 func NewAgentHandlerWithClientset(c client.Client, cs kubernetes.Interface) *AgentHandler {
-	requireProject := func(w http.ResponseWriter, a *kubeadpv1alpha1.Agent) bool {
+	requireProj := func(w http.ResponseWriter, a *kubeadpv1alpha1.Agent) bool {
 		if len(a.Spec.Projects) == 0 {
 			writeProjectError(w, "project_required", "project is required: every Agent belongs to at least one Project")
 			return false
@@ -43,8 +41,7 @@ func NewAgentHandlerWithClientset(c client.Client, cs kubernetes.Interface) *Age
 	return &AgentHandler{
 		defaultClientset: cs,
 		ObjectHandler: newObj(c, KindSpec[kubeadpv1alpha1.Agent, kubeadpv1alpha1.AgentList, *kubeadpv1alpha1.Agent]{
-			Kind: "Agent", PatchKind: "agent", FilterPaginate: true, ResourceOutput: true,
-			ExplicitNotFound: true, CheckGen: true,
+			Kind: "Agent", PatchKind: "agent", FilterPaginate: true, ResourceOutput: true, ExplicitNotFound: true, CheckGen: true,
 			Items: func(l *kubeadpv1alpha1.AgentList) []kubeadpv1alpha1.Agent { return l.Items },
 			ToResp: func(a *kubeadpv1alpha1.Agent, withSpec bool) any {
 				r := agentToResponse(a)
@@ -56,23 +53,18 @@ func NewAgentHandlerWithClientset(c client.Client, cs kubernetes.Interface) *Age
 			WrapList: func(items []any, total int, p *types.Pagination) any {
 				return types.AgentListResponse{Agents: derefSlice[types.AgentResponse](items), Total: total, Pagination: p}
 			},
-			EnrichList:    populateAgentCounts,
-			SetSuspend:    func(a *kubeadpv1alpha1.Agent, s bool) { a.Spec.Suspend = s },
-			BeforeSuspend: checkAgentIdle,
-			AfterSuspend: func(resp any, suspend bool) {
+			EnrichList: populateAgentCounts, SetSuspend: func(a *kubeadpv1alpha1.Agent, s bool) { a.Spec.Suspend = s }, BeforeSuspend: checkAgentIdle,
+			AfterSuspend: func(resp any, s bool) {
 				if r := resp.(*types.AgentResponse); r.ServerStatus != nil {
-					r.ServerStatus.Suspended = suspend
-					if suspend {
-						r.ServerStatus.Ready = false
-					}
+					r.ServerStatus.Suspended, r.ServerStatus.Ready = s, r.ServerStatus.Ready && !s
 				}
 			},
 			ValidateCreate: func(w http.ResponseWriter, a *kubeadpv1alpha1.Agent) bool {
 				a.Status = kubeadpv1alpha1.AgentStatus{}
-				return requireProject(w, a)
+				return requireProj(w, a)
 			},
 			ValidateUpdate: func(w http.ResponseWriter, _ *http.Request, _ client.Client, a *kubeadpv1alpha1.Agent) bool {
-				return requireProject(w, a)
+				return requireProj(w, a)
 			},
 		}),
 	}
@@ -82,14 +74,13 @@ func checkAgentIdle(ctx context.Context, k8s client.Client, w http.ResponseWrite
 	if !suspend {
 		return true
 	}
-	var jobList kubeadpv1alpha1.JobList
-	if err := k8s.List(ctx, &jobList, client.InNamespace(ns), client.MatchingLabels{controller.AgentLabelKey: name}); err != nil {
+	var jobs kubeadpv1alpha1.JobList
+	if err := k8s.List(ctx, &jobs, client.InNamespace(ns), client.MatchingLabels{controller.AgentLabelKey: name}); err != nil {
 		writeK8sError(w, "Failed to list jobs", err)
 		return false
 	}
-	for i := range jobList.Items {
-		switch jobList.Items[i].Status.Phase {
-		case kubeadpv1alpha1.JobPhaseRunning, kubeadpv1alpha1.JobPhasePending, "":
+	for i := range jobs.Items {
+		if p := jobs.Items[i].Status.Phase; p == kubeadpv1alpha1.JobPhaseRunning || p == kubeadpv1alpha1.JobPhasePending || p == "" {
 			writeError(w, http.StatusConflict, "Cannot suspend agent", "Agent has active jobs")
 			return false
 		}
@@ -129,16 +120,12 @@ func (h *AgentHandler) ListPods(w http.ResponseWriter, r *http.Request) {
 	}
 	pods := make([]types.AgentPodResponse, 0, len(podList.Items))
 	for i := range podList.Items {
-		pod := &podList.Items[i]
-		cs := make([]string, 0, len(pod.Spec.Containers))
+		pod, cs, restarts, ready := &podList.Items[i], []string{}, int32(0), false
 		for _, c := range pod.Spec.Containers {
 			cs = append(cs, c.Name)
 		}
-		var restarts int32
-		ready := false
 		for _, st := range pod.Status.ContainerStatuses {
-			restarts += st.RestartCount
-			ready = ready || st.Ready
+			restarts, ready = restarts+st.RestartCount, ready || st.Ready
 		}
 		pods = append(pods, types.AgentPodResponse{Name: pod.Name, Phase: string(pod.Status.Phase), Containers: cs, Ready: ready, Restarts: restarts})
 	}
@@ -151,24 +138,22 @@ func (h *AgentHandler) GetPodLogs(w http.ResponseWriter, r *http.Request) {
 	if err := h.getClient(r.Context()).Get(r.Context(), client.ObjectKey{Namespace: ns, Name: podName}, &pod); err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "Pod not found", err.Error())
-			return
+		} else {
+			writeK8sError(w, "Failed to get pod", err)
 		}
-		writeK8sError(w, "Failed to get pod", err)
 		return
 	}
 	if pod.Labels[controller.AgentLabelKey] != name {
 		writeError(w, http.StatusNotFound, "Pod not found", fmt.Sprintf("Pod %q does not belong to agent %q", podName, name))
 		return
 	}
-	clientset := clientsetFromContext(r.Context(), h.defaultClientset)
-	if clientset == nil {
+	cs := clientsetFromContext(r.Context(), h.defaultClientset)
+	if cs == nil {
 		writeError(w, http.StatusInternalServerError, "Clientset not configured", "")
 		return
 	}
 	q := r.URL.Query()
-	streamPodLogs(w, r, clientset, &pod, &corev1.PodLogOptions{
-		Container: q.Get("container"), Follow: q.Get("follow") == "true", Previous: q.Get("previous") == "true", TailLines: parseTailLines(q),
-	})
+	streamPodLogs(w, r, cs, &pod, &corev1.PodLogOptions{Container: q.Get("container"), Follow: q.Get("follow") == "true", Previous: q.Get("previous") == "true", TailLines: parseTailLines(q)})
 }
 
 func derefSlice[R any](items []any) []R {
@@ -185,11 +170,12 @@ func populateAgentCounts(ctx context.Context, k8s client.Client, ns string, _ []
 	}
 	var opts []client.ListOption
 	if ns != "" {
-		opts = append(opts, client.InNamespace(ns))
+		opts = []client.ListOption{client.InNamespace(ns)}
 	}
 	var jobs kubeadpv1alpha1.JobList
-	jobsOK := k8s.List(ctx, &jobs, opts...) == nil
-	running := map[string]int{}
+	var sess kubeadpv1alpha1.AgentSessionList
+	jobsOK, sessOK := k8s.List(ctx, &jobs, opts...) == nil, k8s.List(ctx, &sess, opts...) == nil
+	running, sessions := map[string]int{}, map[string]int{}
 	for i := range jobs.Items {
 		j := &jobs.Items[i]
 		if j.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
@@ -203,9 +189,6 @@ func populateAgentCounts(ctx context.Context, k8s client.Client, ns string, _ []
 			running[j.Namespace+"/"+ag]++
 		}
 	}
-	var sess kubeadpv1alpha1.AgentSessionList
-	sessOK := k8s.List(ctx, &sess, opts...) == nil
-	sessions := map[string]int{}
 	for i := range sess.Items {
 		if s := &sess.Items[i]; s.Spec.AgentRef.Name != "" {
 			sessions[s.Namespace+"/"+s.Spec.AgentRef.Name]++
@@ -239,11 +222,10 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		ServerStatus: &types.ServerStatusInfo{
 			DeploymentName: agent.Status.DeploymentName, ServiceName: agent.Status.ServiceName, URL: agent.Status.URL,
 			Ready: agent.Status.Ready && agent.DeletionTimestamp.IsZero(), Port: controller.GetServerPort(agent),
-			Suspended: agent.Status.Suspended, Deleting: !agent.DeletionTimestamp.IsZero(),
+			Suspended: agent.Status.Suspended, Deleting: !agent.DeletionTimestamp.IsZero(), IdleSince: metaTime(agent.Status.IdleSince),
 		},
 		Features: features.Compute(features.ScopeInput{Agent: agent}),
 	}
-	resp.ServerStatus.IdleSince = metaTime(agent.Status.IdleSince)
 	if agent.Spec.TemplateRef != nil {
 		resp.TemplateRef = &types.AgentReference{Name: agent.Spec.TemplateRef.Name}
 	}
@@ -256,21 +238,19 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	if agent.Spec.Standby != nil {
 		resp.Standby = &types.StandbyInfo{IdleTimeout: agent.Spec.Standby.IdleTimeout.Duration.String()}
 	}
-	switch {
-	case agent.Spec.Engine != nil && *agent.Spec.Engine != "":
+	if agent.Spec.Engine != nil && *agent.Spec.Engine != "" {
 		resp.Engine, resp.EngineSource = agent.Spec.Engine, "spec"
-	case agent.Status.Engine != "":
+	} else {
 		e := agent.Status.Engine
-		resp.Engine, resp.EngineSource = &e, "default"
-	default:
-		e := controller.ResolveEffectiveEngine(agent, nil, nil)
+		if e == "" {
+			e = controller.ResolveEffectiveEngine(agent, nil, nil)
+		}
 		resp.Engine, resp.EngineSource = &e, "default"
 	}
 	if agent.Status.Quota != nil || (agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil) {
 		qs := &types.AgentQuotaSummary{Enforcement: kubeadpv1alpha1.QuotaEnforcementOff}
 		if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
-			qs.Enforcement = agent.Spec.Quota.Provider.Enforcement
-			if qs.Enforcement == "" {
+			if qs.Enforcement = agent.Spec.Quota.Provider.Enforcement; qs.Enforcement == "" {
 				qs.Enforcement = kubeadpv1alpha1.QuotaEnforcementWarn
 			}
 		}
@@ -279,15 +259,12 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 				qs.Enforcement = q.Enforcement
 			}
 			v := q.CanUsePercent
-			qs.CanUsePercent, qs.Violation = &v, q.LastDecision != nil && q.LastDecision.WouldDeny
-			qs.Blocked, qs.BlockedMessage = q.Blocked, q.BlockedMessage
+			qs.CanUsePercent, qs.Violation, qs.Blocked, qs.BlockedMessage = &v, q.LastDecision != nil && q.LastDecision.WouldDeny, q.Blocked, q.BlockedMessage
 		}
 		resp.QuotaStatus = qs
 	}
 	return resp
 }
-
-// --- AgentTemplate ---
 
 type AgentTemplateHandler struct {
 	ObjectHandler[kubeadpv1alpha1.AgentTemplate, kubeadpv1alpha1.AgentTemplateList, *kubeadpv1alpha1.AgentTemplate]
@@ -298,7 +275,14 @@ func NewAgentTemplateHandler(c client.Client) *AgentTemplateHandler {
 		Kind: "AgentTemplate", PatchKind: "agent template", FilterPaginate: true, ResourceOutput: true, ExplicitNotFound: true,
 		Items: func(l *kubeadpv1alpha1.AgentTemplateList) []kubeadpv1alpha1.AgentTemplate { return l.Items },
 		ToResp: func(t *kubeadpv1alpha1.AgentTemplate, withSpec bool) any {
-			r := templateToResponse(t)
+			r := types.AgentTemplateResponse{
+				Name: t.Name, Namespace: t.Namespace, KubeadpImage: t.Spec.KubeadpImage, WorkspaceDir: t.Spec.WorkspaceDir,
+				CredentialsCount: len(t.Spec.Credentials), PluginsCount: len(t.Spec.Plugins), Plugins: pluginsToInfo(t.Spec.Plugins),
+				Config: rawExtensionToMap(t.Spec.Config), CreatedAt: t.CreationTimestamp.Time, Labels: t.Labels,
+				Conditions: conditionsToResponse(t.Status.Conditions), Credentials: credentialsToInfo(t.Spec.Credentials),
+				Engine: t.Spec.Engine, Hosts: t.Spec.Hosts, Worker: t.Spec.Worker, Generation: t.Generation,
+				TeamRef: t.Spec.TeamRef, ProjectRef: t.Spec.ProjectRef, PodSpec: t.Spec.PodSpec, UpdatePolicy: updatePolicyToInfo(t.Spec.UpdatePolicy),
+			}
 			if withSpec {
 				r.Spec = &t.Spec
 			}
@@ -316,17 +300,6 @@ func NewAgentTemplateHandler(c client.Client) *AgentTemplateHandler {
 			resp.(*types.AgentTemplateResponse).AgentCount = countReferencingAgents(ctx, k8s, []kubeadpv1alpha1.AgentTemplate{*t})[0]
 		},
 	})}
-}
-
-func templateToResponse(t *kubeadpv1alpha1.AgentTemplate) types.AgentTemplateResponse {
-	return types.AgentTemplateResponse{
-		Name: t.Name, Namespace: t.Namespace, KubeadpImage: t.Spec.KubeadpImage, WorkspaceDir: t.Spec.WorkspaceDir,
-		CredentialsCount: len(t.Spec.Credentials), PluginsCount: len(t.Spec.Plugins), Plugins: pluginsToInfo(t.Spec.Plugins),
-		Config: rawExtensionToMap(t.Spec.Config), CreatedAt: t.CreationTimestamp.Time, Labels: t.Labels,
-		Conditions: conditionsToResponse(t.Status.Conditions), Credentials: credentialsToInfo(t.Spec.Credentials),
-		Engine: t.Spec.Engine, Hosts: t.Spec.Hosts, Worker: t.Spec.Worker, Generation: t.Generation,
-		TeamRef: t.Spec.TeamRef, ProjectRef: t.Spec.ProjectRef, PodSpec: t.Spec.PodSpec, UpdatePolicy: updatePolicyToInfo(t.Spec.UpdatePolicy),
-	}
 }
 
 func countReferencingAgents(ctx context.Context, k8s client.Client, templates []kubeadpv1alpha1.AgentTemplate) []int {
@@ -352,8 +325,6 @@ func countReferencingAgents(ctx context.Context, k8s client.Client, templates []
 	return counts
 }
 
-// --- Project ---
-
 type ProjectHandler struct {
 	ObjectHandler[kubeadpv1alpha1.Project, kubeadpv1alpha1.ProjectList, *kubeadpv1alpha1.Project]
 	clusterDomain  string
@@ -364,8 +335,14 @@ func NewProjectHandler(c client.Client, clusterDomain string) *ProjectHandler {
 	return &ProjectHandler{
 		clusterDomain: clusterDomain,
 		ObjectHandler: newObj(c, KindSpec[kubeadpv1alpha1.Project, kubeadpv1alpha1.ProjectList, *kubeadpv1alpha1.Project]{
-			Kind:   "Project",
-			GetErr: projectGetErr,
+			Kind: "Project",
+			GetErr: func(w http.ResponseWriter, name string, err error) bool {
+				if apierrors.IsNotFound(err) {
+					writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("Project %q not found", name))
+					return true
+				}
+				return false
+			},
 			Items:  func(l *kubeadpv1alpha1.ProjectList) []kubeadpv1alpha1.Project { return l.Items },
 			ToResp: func(p *kubeadpv1alpha1.Project, _ bool) any { return projectToResponse(p) },
 			WrapList: func(items []any, _ int, _ *types.Pagination) any {
@@ -395,36 +372,20 @@ func NewProjectHandler(c client.Client, clusterDomain string) *ProjectHandler {
 			},
 			BeforeDelete: func(ctx context.Context, k8s client.Client, w http.ResponseWriter, ns, name string) bool {
 				names, ok := referencingAgents(ctx, k8s, w, ns, "Failed to check project references", func(ag *kubeadpv1alpha1.Agent) bool {
-					for _, ref := range ag.Spec.Projects {
-						if ref.Name == name {
-							return true
-						}
-					}
-					return false
+					return agentHasProjectName(ag, name)
 				})
-				if !ok {
-					return false
+				if !ok || len(names) == 0 {
+					return ok
 				}
-				if len(names) > 0 {
-					refs := make([]string, len(names))
-					for i, n := range names {
-						refs[i] = "agent/" + n
-					}
-					writeJSON(w, http.StatusConflict, map[string]any{"error": "project_in_use", "message": fmt.Sprintf("Project %q is still referenced by %v", name, refs), "referencing": refs})
-					return false
+				refs := make([]string, len(names))
+				for i, n := range names {
+					refs[i] = "agent/" + n
 				}
-				return true
+				writeJSON(w, http.StatusConflict, map[string]any{"error": "project_in_use", "message": fmt.Sprintf("Project %q is still referenced by %v", name, refs), "referencing": refs})
+				return false
 			},
 		}),
 	}
-}
-
-func projectGetErr(w http.ResponseWriter, name string, err error) bool {
-	if apierrors.IsNotFound(err) {
-		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("Project %q not found", name))
-		return true
-	}
-	return false
 }
 
 func projectContextsFor(p *kubeadpv1alpha1.Project) []types.ContextItem {
@@ -436,15 +397,11 @@ func projectToResponse(p *kubeadpv1alpha1.Project) types.ProjectResponse {
 	for _, r := range p.Spec.Repos {
 		repos = append(repos, types.ProjectRepoResponse{Name: r.Name, URL: redactAddress(r.Git.Repository), DefaultBranch: r.Git.Ref})
 	}
-	var conds []types.Condition
-	for _, c := range p.Status.Conditions {
-		conds = append(conds, types.Condition{Type: c.Type, Status: string(c.Status), Reason: c.Reason, Message: c.Message})
-	}
 	resp := types.ProjectResponse{
 		Name: p.Name, Namespace: p.Namespace, Generation: p.Generation, DisplayName: p.Spec.DisplayName, Description: p.Spec.Description,
 		Repos: repos, Agents: append([]string{}, p.Status.Agents...), Contexts: projectContextsFor(p),
 		Valid: meta.IsStatusConditionTrue(p.Status.Conditions, "Valid"), Spec: p.Spec.DeepCopy(),
-		Secrets: append([]kubeadpv1alpha1.ProjectSecretStatus(nil), p.Status.Secrets...), HindsightBank: p.Status.HindsightBank, Conditions: conds,
+		Secrets: append([]kubeadpv1alpha1.ProjectSecretStatus(nil), p.Status.Secrets...), HindsightBank: p.Status.HindsightBank, Conditions: conditionsToResponse(p.Status.Conditions),
 	}
 	if !p.CreationTimestamp.IsZero() {
 		t := p.CreationTimestamp.Time
@@ -465,12 +422,11 @@ func (h *ProjectHandler) GetContext(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "ContextNotFound", "context not found on the project")
 		return
 	}
-	resp, err := resolveContextContent(r.Context(), k8s, ns, *found)
-	if err != nil {
+	if resp, err := resolveContextContent(r.Context(), k8s, ns, *found); err != nil {
 		writeK8sError(w, "Failed to read context content", err)
-		return
+	} else {
+		writeJSON(w, http.StatusOK, resp)
 	}
-	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *ProjectHandler) Branches(w http.ResponseWriter, r *http.Request) {
@@ -538,8 +494,6 @@ func findReadyProjectAgent(ctx context.Context, k8s client.Client, ns string, pr
 	return nil
 }
 
-// --- A2APolicy (CRUD) ---
-
 type (
 	A2APolicyItem struct {
 		Name               string                        `json:"name"`
@@ -571,6 +525,9 @@ type (
 	}
 	A2APoliciesHandler struct {
 		ObjectHandler[kubeadpv1alpha1.A2APolicy, kubeadpv1alpha1.A2APolicyList, *kubeadpv1alpha1.A2APolicy]
+	}
+	ConfigHandler struct {
+		ObjectHandler[kubeadpv1alpha1.KubeadpConfig, kubeadpv1alpha1.KubeadpConfigList, *kubeadpv1alpha1.KubeadpConfig]
 	}
 )
 
@@ -627,18 +584,26 @@ func toA2APolicyItem(p kubeadpv1alpha1.A2APolicy) A2APolicyItem {
 	}
 }
 
-// --- KubeadpConfig ---
-
-type ConfigHandler struct {
-	ObjectHandler[kubeadpv1alpha1.KubeadpConfig, kubeadpv1alpha1.KubeadpConfigList, *kubeadpv1alpha1.KubeadpConfig]
-}
-
 func NewConfigHandler(c client.Client) *ConfigHandler {
 	key := client.ObjectKey{Name: "cluster"}
 	return &ConfigHandler{newObj(c, KindSpec[kubeadpv1alpha1.KubeadpConfig, kubeadpv1alpha1.KubeadpConfigList, *kubeadpv1alpha1.KubeadpConfig]{
-		Kind: "Config", FixedKey: &key, ResourceOutput: true, ExplicitNotFound: true,
-		NotFoundDetail: "Create a KubeadpConfig named 'cluster' first",
-		ToResp:         func(cfg *kubeadpv1alpha1.KubeadpConfig, _ bool) any { return configToResponse(cfg) },
+		Kind: "Config", FixedKey: &key, ResourceOutput: true, ExplicitNotFound: true, NotFoundDetail: "Create a KubeadpConfig named 'cluster' first",
+		ToResp: func(cfg *kubeadpv1alpha1.KubeadpConfig, _ bool) any {
+			resp := &types.ConfigResponse{
+				Name: cfg.Name, CreatedAt: cfg.CreationTimestamp.Time, Labels: cfg.Labels,
+				WorkerDefaults: cfg.Spec.WorkerDefaults, JobDefaults: cfg.Spec.JobDefaults, Generation: cfg.Generation, RawSpec: &cfg.Spec,
+			}
+			if si := cfg.Spec.SystemImage; si != nil {
+				resp.SystemImage = &types.SystemImageConfig{Image: si.Image, ImagePullPolicy: string(si.ImagePullPolicy)}
+			}
+			if cl := cfg.Spec.Cleanup; cl != nil {
+				resp.Cleanup = &types.CleanupConfig{TTLSecondsAfterFinished: cl.TTLSecondsAfterFinished, MaxRetainedJobs: cl.MaxRetainedJobs}
+			}
+			if px := cfg.Spec.Proxy; px != nil {
+				resp.Proxy = &types.ProxyConfigInfo{HttpProxy: px.HttpProxy, HttpsProxy: px.HttpsProxy, NoProxy: px.NoProxy}
+			}
+			return resp
+		},
 		DecodeUpdate: func(w http.ResponseWriter, r *http.Request, existing *kubeadpv1alpha1.KubeadpConfig) (func(), bool) {
 			var submitted kubeadpv1alpha1.KubeadpConfig
 			if !decodeBody(w, r, &submitted, false) {
@@ -647,21 +612,4 @@ func NewConfigHandler(c client.Client) *ConfigHandler {
 			return func() { existing.Spec = submitted.Spec }, true
 		},
 	})}
-}
-
-func configToResponse(cfg *kubeadpv1alpha1.KubeadpConfig) *types.ConfigResponse {
-	resp := &types.ConfigResponse{
-		Name: cfg.Name, CreatedAt: cfg.CreationTimestamp.Time, Labels: cfg.Labels,
-		WorkerDefaults: cfg.Spec.WorkerDefaults, JobDefaults: cfg.Spec.JobDefaults, Generation: cfg.Generation, RawSpec: &cfg.Spec,
-	}
-	if si := cfg.Spec.SystemImage; si != nil {
-		resp.SystemImage = &types.SystemImageConfig{Image: si.Image, ImagePullPolicy: string(si.ImagePullPolicy)}
-	}
-	if cl := cfg.Spec.Cleanup; cl != nil {
-		resp.Cleanup = &types.CleanupConfig{TTLSecondsAfterFinished: cl.TTLSecondsAfterFinished, MaxRetainedJobs: cl.MaxRetainedJobs}
-	}
-	if px := cfg.Spec.Proxy; px != nil {
-		resp.Proxy = &types.ProxyConfigInfo{HttpProxy: px.HttpProxy, HttpsProxy: px.HttpsProxy, NoProxy: px.NoProxy}
-	}
-	return resp
 }

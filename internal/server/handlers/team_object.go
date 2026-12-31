@@ -159,10 +159,7 @@ func applyTeamCR(tr *types.TeamResponse, cr *kubeadpv1alpha1.Team) {
 }
 
 func teamCRToResponse(cr *kubeadpv1alpha1.Team) types.TeamResponse {
-	conds := make([]types.Condition, 0, len(cr.Status.Conditions))
-	for _, c := range cr.Status.Conditions {
-		conds = append(conds, types.Condition{Type: c.Type, Status: string(c.Status), Reason: c.Reason, Message: c.Message})
-	}
+	conds := conditionsToResponse(cr.Status.Conditions)
 	if len(conds) == 0 {
 		conds = []types.Condition{{Type: "TeamValid", Status: "True", Reason: "EmptyTeam"}}
 	}

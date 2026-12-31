@@ -75,6 +75,11 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Spec: kubeadpv1alpha1.CronJobSpec{
 			Schedule: req.Schedule, ConcurrencyPolicy: kubeadpv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy),
 			SkipOnFailure: req.SkipOnFailure, StartingDeadlineSeconds: req.StartingDeadlineSeconds, MaxRetainedJobs: req.MaxRetainedJobs,
+			JobTemplate: kubeadpv1alpha1.JobTemplateSpec{Spec: kubeadpv1alpha1.JobSpec{
+				DisplayName: req.DisplayName, AgentRef: &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name},
+				Access: normalizeAccessSpec(req.Access), Contexts: req.Contexts, Grants: req.Grants,
+				Skills: req.Skills, MCPServers: req.MCPServers, Credentials: req.Credentials, Instructions: req.Instructions,
+			}},
 		},
 	}
 	if cj.Name == "" && req.DisplayName != "" {
@@ -93,15 +98,11 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if req.Suspend {
 		cj.Spec.Suspend = &req.Suspend
 	}
-	js := kubeadpv1alpha1.JobSpec{
-		DisplayName: req.DisplayName, AgentRef: &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name},
-		Access: normalizeAccessSpec(req.Access), Contexts: req.Contexts, Grants: req.Grants,
-		Skills: req.Skills, MCPServers: req.MCPServers, Credentials: req.Credentials, Instructions: req.Instructions,
-	}
+	js := &cj.Spec.JobTemplate.Spec
 	if req.Description != "" {
 		js.Description = &req.Description
 	}
-	if err := applyJobOptions(&js, req.JobStartOptions); err != nil {
+	if err := applyJobOptions(js, req.JobStartOptions); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid job options", err.Error())
 		return
 	}
@@ -113,9 +114,8 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 		js.Timeout = &metav1.Duration{Duration: d}
 	}
-	cj.Spec.JobTemplate = kubeadpv1alpha1.JobTemplateSpec{Spec: js}
 	if len(req.JobTemplateAnnotations) > 0 {
-		cj.Spec.JobTemplate.Metadata = kubeadpv1alpha1.JobTemplateMeta{Annotations: req.JobTemplateAnnotations}
+		cj.Spec.JobTemplate.Metadata.Annotations = req.JobTemplateAnnotations
 	}
 	if err := k8s.Create(r.Context(), cj); err != nil {
 		writeK8sError(w, "Failed to create CronJob", err)
