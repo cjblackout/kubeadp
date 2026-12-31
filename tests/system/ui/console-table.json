@@ -1,0 +1,4766 @@
+{
+  "pages": [
+    {
+      "route": "/s/:token",
+      "component": "ShareTerminalPage",
+      "sidebar": false
+    },
+    {
+      "route": "/jobs",
+      "component": "JobsPage",
+      "sidebar": true
+    },
+    {
+      "route": "/jobs/create",
+      "component": "JobCreatePage",
+      "sidebar": false
+    },
+    {
+      "route": "/jobs/:namespace/:name",
+      "component": "JobDetailPage",
+      "sidebar": false
+    },
+    {
+      "route": "/cronjobs",
+      "component": "CronJobsPage",
+      "sidebar": true
+    },
+    {
+      "route": "/cronjobs/create",
+      "component": "CronJobCreatePage",
+      "sidebar": false
+    },
+    {
+      "route": "/cronjobs/:namespace/:name",
+      "component": "CronJobDetailPage",
+      "sidebar": false
+    },
+    {
+      "route": "/cronjobs/:namespace/:name/edit",
+      "component": "CronJobEditPage",
+      "sidebar": false
+    },
+    {
+      "route": "/agents",
+      "component": "AgentsPage",
+      "sidebar": true
+    },
+    {
+      "route": "/agents/create",
+      "component": "AgentCreatePage",
+      "sidebar": false
+    },
+    {
+      "route": "/agents/:namespace/:name",
+      "component": "AgentDetailPage",
+      "sidebar": false
+    },
+    {
+      "route": "/agents/:namespace/:name/edit",
+      "component": "AgentEditPage",
+      "sidebar": false
+    },
+    {
+      "route": "/service-accounts",
+      "component": "Navigate",
+      "sidebar": false
+    },
+    {
+      "route": "/teams",
+      "component": "TeamsPage",
+      "sidebar": true
+    },
+    {
+      "route": "/messaging",
+      "component": "AgentMessagingPage",
+      "sidebar": true
+    },
+    {
+      "route": "/a2a",
+      "component": "Navigate",
+      "sidebar": false
+    },
+    {
+      "route": "/teams/create",
+      "component": "TeamCreatePage",
+      "sidebar": false
+    },
+    {
+      "route": "/teams/:namespace/:group",
+      "component": "TeamDetailPage",
+      "sidebar": false
+    },
+    {
+      "route": "/teams/:namespace/:group/edit",
+      "component": "TeamEditPage",
+      "sidebar": false
+    },
+    {
+      "route": "/projects",
+      "component": "ProjectsPage",
+      "sidebar": true
+    },
+    {
+      "route": "/projects/create",
+      "component": "ProjectCreatePage",
+      "sidebar": false
+    },
+    {
+      "route": "/projects/:namespace/:name",
+      "component": "ProjectDetailPage",
+      "sidebar": false
+    },
+    {
+      "route": "/projects/:namespace/:name/edit",
+      "component": "ProjectEditPage",
+      "sidebar": false
+    },
+    {
+      "route": "/templates",
+      "component": "AgentTemplatesPage",
+      "sidebar": true
+    },
+    {
+      "route": "/templates/create",
+      "component": "AgentTemplateCreatePage",
+      "sidebar": false
+    },
+    {
+      "route": "/templates/:namespace/:name",
+      "component": "AgentTemplateDetailPage",
+      "sidebar": false
+    },
+    {
+      "route": "/templates/:namespace/:name/edit",
+      "component": "AgentTemplateEditPage",
+      "sidebar": false
+    },
+    {
+      "route": "/sessions",
+      "component": "SessionsPage",
+      "sidebar": true
+    },
+    {
+      "route": "/sessions/create",
+      "component": "SessionCreatePage",
+      "sidebar": false
+    },
+    {
+      "route": "/sessions/:namespace/:name/edit",
+      "component": "SessionEditPage",
+      "sidebar": false
+    },
+    {
+      "route": "/sessions/:namespace/:name",
+      "component": "SessionsRedirectPage",
+      "sidebar": false
+    },
+    {
+      "route": "/config",
+      "component": "ConfigPage",
+      "sidebar": true
+    },
+    {
+      "route": "/logs",
+      "component": "LogsPage",
+      "sidebar": true
+    },
+    {
+      "route": "/roles",
+      "component": "RolesPage",
+      "sidebar": true
+    },
+    {
+      "route": "/roles/create",
+      "component": "RoleCreatePage",
+      "sidebar": false
+    },
+    {
+      "route": "/roles/cluster/:name",
+      "component": "RoleDetailPage",
+      "sidebar": false
+    },
+    {
+      "route": "/roles/cluster/:name/edit",
+      "component": "RoleEditPage",
+      "sidebar": false
+    },
+    {
+      "route": "/roles/:namespace/:name",
+      "component": "RoleDetailPage",
+      "sidebar": false
+    },
+    {
+      "route": "/roles/:namespace/:name/edit",
+      "component": "RoleEditPage",
+      "sidebar": false
+    },
+    {
+      "route": "/*",
+      "component": "NotFoundPage",
+      "sidebar": false
+    },
+    {
+      "route": "/",
+      "component": "DashboardPage",
+      "sidebar": true
+    }
+  ],
+  "kinds": [
+    {
+      "kind": "a2apolicy",
+      "create": [],
+      "edit": [],
+      "coveredSubtrees": [],
+      "gaps": []
+    },
+    {
+      "kind": "agent",
+      "create": [],
+      "edit": [],
+      "coveredSubtrees": [
+        "spec.podSpec"
+      ],
+      "gaps": []
+    },
+    {
+      "kind": "agentsession",
+      "create": [],
+      "edit": [],
+      "coveredSubtrees": [],
+      "gaps": []
+    },
+    {
+      "kind": "agenttemplate",
+      "create": [],
+      "edit": [],
+      "coveredSubtrees": [
+        "spec.podSpec"
+      ],
+      "gaps": []
+    },
+    {
+      "kind": "cronjob",
+      "create": [
+        "spec.concurrencyPolicy"
+      ],
+      "edit": [
+        "spec.concurrencyPolicy"
+      ],
+      "coveredSubtrees": [],
+      "gaps": []
+    },
+    {
+      "kind": "job",
+      "create": [],
+      "edit": [],
+      "coveredSubtrees": [],
+      "gaps": []
+    },
+    {
+      "kind": "kubeadpconfig",
+      "create": [],
+      "edit": [],
+      "coveredSubtrees": [
+        "spec.agentDefaults.podSpec"
+      ],
+      "gaps": []
+    },
+    {
+      "kind": "project",
+      "create": [],
+      "edit": [],
+      "coveredSubtrees": [],
+      "gaps": []
+    },
+    {
+      "kind": "team",
+      "create": [
+        "spec.a2a.enabled",
+        "spec.description",
+        "spec.displayName"
+      ],
+      "edit": [
+        "spec.a2a.enabled",
+        "spec.description",
+        "spec.displayName"
+      ],
+      "coveredSubtrees": [],
+      "gaps": []
+    }
+  ],
+  "controls": [
+    {
+      "file": "components/AccessEditor.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/AccessEditor.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AccessEditor.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/AccessEditor.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AccessEditor.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/AccessEditor.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AccessFormSection.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "components/AccessFormSection.tsx ConfirmDialog#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AccessTab.tsx",
+      "tag": "CopyButton",
+      "n": 1,
+      "id": "components/AccessTab.tsx CopyButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AccessTab.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/AccessTab.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AccessTab.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/AccessTab.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AccessTab.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/AccessTab.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AccessTab.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "components/AccessTab.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AccessTab.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "components/AccessTab.tsx ConfirmDialog#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ActionIconButtons.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/ActionIconButtons.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ActionIconButtons.tsx",
+      "tag": "ActionIconButton",
+      "n": 1,
+      "id": "components/ActionIconButtons.tsx ActionIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ActionIconButtons.tsx",
+      "tag": "ActionIconButton",
+      "n": 2,
+      "id": "components/ActionIconButtons.tsx ActionIconButton#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ActionIconButtons.tsx",
+      "tag": "ActionIconButton",
+      "n": 3,
+      "id": "components/ActionIconButtons.tsx ActionIconButton#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ActionIconButtons.tsx",
+      "tag": "ActionIconButton",
+      "n": 4,
+      "id": "components/ActionIconButtons.tsx ActionIconButton#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentForm.tsx",
+      "tag": "AgentSpecInput",
+      "n": 1,
+      "id": "components/AgentForm.tsx AgentSpecInput#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentForm.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/AgentForm.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentForm.tsx",
+      "tag": "MultiSelect",
+      "n": 1,
+      "id": "components/AgentForm.tsx MultiSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentForm.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/AgentForm.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentForm.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/AgentForm.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentForm.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/AgentForm.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentForm.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/AgentForm.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentForm.tsx",
+      "tag": "Checkbox",
+      "n": 2,
+      "id": "components/AgentForm.tsx Checkbox#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentPicker.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/AgentPicker.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentSettings.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/AgentSettings.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentSettings.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/AgentSettings.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentSettings.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/AgentSettings.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentSettings.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/AgentSettings.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentSettings.tsx",
+      "tag": "textarea",
+      "n": 1,
+      "id": "components/AgentSettings.tsx textarea#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentTemplateForm.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/AgentTemplateForm.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentTemplateForm.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/AgentTemplateForm.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentTemplateForm.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/AgentTemplateForm.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentTemplateForm.tsx",
+      "tag": "Select",
+      "n": 3,
+      "id": "components/AgentTemplateForm.tsx Select#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentTemplateForm.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/AgentTemplateForm.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/AgentWorkerTabs.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/AgentWorkerTabs.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/AgentWorkerTabs.tsx Select#1",
+      "label": "Filter by engine",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/AgentWorkerTabs.tsx Select#2",
+      "label": "Filter by status",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/AgentWorkerTabs.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "components/AgentWorkerTabs.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "Select",
+      "n": 3,
+      "id": "components/AgentWorkerTabs.tsx Select#3",
+      "label": "Provider",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "Select",
+      "n": 4,
+      "id": "components/AgentWorkerTabs.tsx Select#4",
+      "label": "Auth Method",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "components/AgentWorkerTabs.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/AgentWorkerTabs.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 5,
+      "id": "components/AgentWorkerTabs.tsx button#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 6,
+      "id": "components/AgentWorkerTabs.tsx button#6",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 7,
+      "id": "components/AgentWorkerTabs.tsx button#7",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/AgentWorkerTabs.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 8,
+      "id": "components/AgentWorkerTabs.tsx button#8",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 9,
+      "id": "components/AgentWorkerTabs.tsx button#9",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "components/AgentWorkerTabs.tsx ConfirmDialog#1",
+      "label": "Remove Credentials",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 10,
+      "id": "components/AgentWorkerTabs.tsx button#10",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 11,
+      "id": "components/AgentWorkerTabs.tsx button#11",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 12,
+      "id": "components/AgentWorkerTabs.tsx button#12",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "button",
+      "n": 13,
+      "id": "components/AgentWorkerTabs.tsx button#13",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "ConfirmDialog",
+      "n": 2,
+      "id": "components/AgentWorkerTabs.tsx ConfirmDialog#2",
+      "label": "Repair Jobs",
+      "route": ""
+    },
+    {
+      "file": "components/AgentWorkerTabs.tsx",
+      "tag": "ConfirmDialog",
+      "n": 3,
+      "id": "components/AgentWorkerTabs.tsx ConfirmDialog#3",
+      "label": "Run Garbage Collection",
+      "route": ""
+    },
+    {
+      "file": "components/BatchSelection.tsx",
+      "tag": "ActionIconButton",
+      "n": 1,
+      "id": "components/BatchSelection.tsx ActionIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/BatchSelection.tsx",
+      "tag": "DropdownMenu",
+      "n": 1,
+      "id": "components/BatchSelection.tsx DropdownMenu#1",
+      "label": "Actions",
+      "route": ""
+    },
+    {
+      "file": "components/BatchSelection.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "components/BatchSelection.tsx ConfirmDialog#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Checkbox.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/Checkbox.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Choice.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/Choice.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Choice.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/Choice.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Choice.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/Choice.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CollapsibleSection.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/CollapsibleSection.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ConditionsSection.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/ConditionsSection.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ConditionsSection.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/ConditionsSection.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ConfigForm.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/ConfigForm.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ConfigForm.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/ConfigForm.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ConfigForm.tsx",
+      "tag": "input",
+      "n": 3,
+      "id": "components/ConfigForm.tsx input#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ConfirmDialog.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/ConfirmDialog.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ConfirmDialog.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/ConfirmDialog.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ContextList.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/ContextList.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ContextList.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/ContextList.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ContextList.tsx",
+      "tag": "CopyButton",
+      "n": 1,
+      "id": "components/ContextList.tsx CopyButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ContextList.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/ContextList.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ContextsEditor.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/ContextsEditor.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CopyButton.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/CopyButton.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CreateButton.tsx",
+      "tag": "DropdownMenu",
+      "n": 1,
+      "id": "components/CreateButton.tsx DropdownMenu#1",
+      "label": "Create",
+      "route": ""
+    },
+    {
+      "file": "components/CreateButton.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/CreateButton.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CreateMenu.tsx",
+      "tag": "DropdownMenu",
+      "n": 1,
+      "id": "components/CreateMenu.tsx DropdownMenu#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CredentialsEditor.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/CredentialsEditor.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CredentialsEditor.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/CredentialsEditor.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CredentialsEditor.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/CredentialsEditor.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CredentialsEditor.tsx",
+      "tag": "FileModeSelect",
+      "n": 1,
+      "id": "components/CredentialsEditor.tsx FileModeSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CronJobForm.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/CronJobForm.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CronJobForm.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/CronJobForm.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CronJobForm.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/CronJobForm.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CronJobForm.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/CronJobForm.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CronJobForm.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/CronJobForm.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CronJobForm.tsx",
+      "tag": "DurationInput",
+      "n": 1,
+      "id": "components/CronJobForm.tsx DurationInput#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CronJobForm.tsx",
+      "tag": "input",
+      "n": 3,
+      "id": "components/CronJobForm.tsx input#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CronJobForm.tsx",
+      "tag": "Checkbox",
+      "n": 2,
+      "id": "components/CronJobForm.tsx Checkbox#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CronScheduleEditor.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/CronScheduleEditor.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/CronScheduleEditor.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/CronScheduleEditor.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Dialog.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/Dialog.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Dialog.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/Dialog.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/DropdownMenu.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/DropdownMenu.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/DropdownMenu.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/DropdownMenu.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/DurationInput.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/DurationInput.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/DurationInput.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/DurationInput.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/DurationInput.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/DurationInput.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/EditIconButton.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/EditIconButton.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/EffortSelect.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/EffortSelect.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/EngineTermsFields.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/EngineTermsFields.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ErrorState.tsx",
+      "tag": "CopyButton",
+      "n": 1,
+      "id": "components/ErrorState.tsx CopyButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ErrorState.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/ErrorState.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ErrorState.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/ErrorState.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ExternalSecretFields.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/ExternalSecretFields.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/FilesViewer.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/FilesViewer.tsx button#1",
+      "label": "Up one directory",
+      "route": ""
+    },
+    {
+      "file": "components/FilesViewer.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/FilesViewer.tsx button#2",
+      "label": "Retry",
+      "route": ""
+    },
+    {
+      "file": "components/FilesViewer.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/FilesViewer.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/FormShell.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/FormShell.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/FormShell.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/FormShell.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/FormShell.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/FormShell.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/FormShell.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "components/FormShell.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/FormShell.tsx",
+      "tag": "button",
+      "n": 5,
+      "id": "components/FormShell.tsx button#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/FormShell.tsx",
+      "tag": "button",
+      "n": 6,
+      "id": "components/FormShell.tsx button#6",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/FormShell.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "components/FormShell.tsx ConfirmDialog#1",
+      "label": "Discard Changes",
+      "route": ""
+    },
+    {
+      "file": "components/IdentityFields.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/IdentityFields.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/IdentityFields.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/IdentityFields.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/IdentityFields.tsx",
+      "tag": "textarea",
+      "n": 1,
+      "id": "components/IdentityFields.tsx textarea#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/InstructionsEditor.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/InstructionsEditor.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ItemEditorTable.tsx",
+      "tag": "EditIconButton",
+      "n": 1,
+      "id": "components/ItemEditorTable.tsx EditIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ItemEditorTable.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/ItemEditorTable.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ItemEditorTable.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/ItemEditorTable.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ItemEditorTable.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "components/ItemEditorTable.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ItemEditorTable.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/ItemEditorTable.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ItemEditorTable.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "components/ItemEditorTable.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ItemEditorTable.tsx",
+      "tag": "button",
+      "n": 5,
+      "id": "components/ItemEditorTable.tsx button#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobActionBar.tsx",
+      "tag": "TextDialog",
+      "n": 1,
+      "id": "components/JobActionBar.tsx TextDialog#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobActionBar.tsx",
+      "tag": "TextDialog",
+      "n": 2,
+      "id": "components/JobActionBar.tsx TextDialog#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobActionBar.tsx",
+      "tag": "DropdownMenu",
+      "n": 1,
+      "id": "components/JobActionBar.tsx DropdownMenu#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobActionBar.tsx",
+      "tag": "textarea",
+      "n": 1,
+      "id": "components/JobActionBar.tsx textarea#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobActionBar.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/JobActionBar.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobActionBar.tsx",
+      "tag": "Checkbox",
+      "n": 2,
+      "id": "components/JobActionBar.tsx Checkbox#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobActionBar.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "components/JobActionBar.tsx ConfirmDialog#1",
+      "label": "Kill Job",
+      "route": ""
+    },
+    {
+      "file": "components/JobActionBar.tsx",
+      "tag": "ConfirmDialog",
+      "n": 2,
+      "id": "components/JobActionBar.tsx ConfirmDialog#2",
+      "label": "Clean Job",
+      "route": ""
+    },
+    {
+      "file": "components/JobDiffViewer.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/JobDiffViewer.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobDiffViewer.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/JobDiffViewer.tsx button#1",
+      "label": "Retry",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "EffortSelect",
+      "n": 1,
+      "id": "components/JobOptionsForm.tsx EffortSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/JobOptionsForm.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "textarea",
+      "n": 1,
+      "id": "components/JobOptionsForm.tsx textarea#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/JobOptionsForm.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "DurationInput",
+      "n": 1,
+      "id": "components/JobOptionsForm.tsx DurationInput#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "TriSelect",
+      "n": 1,
+      "id": "components/JobOptionsForm.tsx TriSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "TriSelect",
+      "n": 2,
+      "id": "components/JobOptionsForm.tsx TriSelect#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/JobOptionsForm.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "TriSelect",
+      "n": 3,
+      "id": "components/JobOptionsForm.tsx TriSelect#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/JobOptionsForm.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "TriSelect",
+      "n": 4,
+      "id": "components/JobOptionsForm.tsx TriSelect#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "TriSelect",
+      "n": 5,
+      "id": "components/JobOptionsForm.tsx TriSelect#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobOptionsForm.tsx",
+      "tag": "input",
+      "n": 3,
+      "id": "components/JobOptionsForm.tsx input#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobSpecForm.tsx",
+      "tag": "textarea",
+      "n": 1,
+      "id": "components/JobSpecForm.tsx textarea#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobSpecForm.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/JobSpecForm.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobTodoViewer.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/JobTodoViewer.tsx button#1",
+      "label": "Retry",
+      "route": ""
+    },
+    {
+      "file": "components/JobTranscriptViewer.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/JobTranscriptViewer.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/JobTranscriptViewer.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/JobTranscriptViewer.tsx button#2",
+      "label": "Retry",
+      "route": ""
+    },
+    {
+      "file": "components/JobTranscriptViewer.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/JobTranscriptViewer.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Layout.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/Layout.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Layout.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/Layout.tsx button#2",
+      "label": "Collapse sidebar",
+      "route": ""
+    },
+    {
+      "file": "components/Layout.tsx",
+      "tag": "CreateMenu",
+      "n": 1,
+      "id": "components/Layout.tsx CreateMenu#1",
+      "label": "Main navigation",
+      "route": ""
+    },
+    {
+      "file": "components/Layout.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/Layout.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Layout.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "components/Layout.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Layout.tsx",
+      "tag": "button",
+      "n": 5,
+      "id": "components/Layout.tsx button#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Layout.tsx",
+      "tag": "CreateMenu",
+      "n": 2,
+      "id": "components/Layout.tsx CreateMenu#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Layout.tsx",
+      "tag": "button",
+      "n": 6,
+      "id": "components/Layout.tsx button#6",
+      "label": "Open navigation menu",
+      "route": ""
+    },
+    {
+      "file": "components/Layout.tsx",
+      "tag": "SearchDialog",
+      "n": 1,
+      "id": "components/Layout.tsx SearchDialog#1",
+      "label": "${runningCount} running",
+      "route": ""
+    },
+    {
+      "file": "components/ListEditor.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/ListEditor.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ListEditor.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/ListEditor.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ListEditor.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/ListEditor.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ListEditor.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/ListEditor.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ListEditor.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/ListEditor.tsx button#2",
+      "label": "Remove ${entry.value}",
+      "route": ""
+    },
+    {
+      "file": "components/ListEditor.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/ListEditor.tsx button#3",
+      "label": "Remove ${item}",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/LogFilterBar.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "MultiSelect",
+      "n": 1,
+      "id": "components/LogFilterBar.tsx MultiSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/LogFilterBar.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/LogFilterBar.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "Select",
+      "n": 3,
+      "id": "components/LogFilterBar.tsx Select#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "Select",
+      "n": 4,
+      "id": "components/LogFilterBar.tsx Select#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/LogFilterBar.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/LogFilterBar.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/LogFilterBar.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "input",
+      "n": 3,
+      "id": "components/LogFilterBar.tsx input#3",
+      "label": "Field value",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "Checkbox",
+      "n": 2,
+      "id": "components/LogFilterBar.tsx Checkbox#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/LogFilterBar.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogFilterBar.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/LogFilterBar.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogScreen.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/LogScreen.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogScreen.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/LogScreen.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogScreen.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/LogScreen.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogScreen.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/LogScreen.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogScreen.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "components/LogScreen.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogScreen.tsx",
+      "tag": "button",
+      "n": 5,
+      "id": "components/LogScreen.tsx button#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogScreen.tsx",
+      "tag": "button",
+      "n": 6,
+      "id": "components/LogScreen.tsx button#6",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogScreen.tsx",
+      "tag": "button",
+      "n": 7,
+      "id": "components/LogScreen.tsx button#7",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogScreen.tsx",
+      "tag": "button",
+      "n": 8,
+      "id": "components/LogScreen.tsx button#8",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogScreen.tsx",
+      "tag": "button",
+      "n": 9,
+      "id": "components/LogScreen.tsx button#9",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogViewer.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/LogViewer.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogViewer.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/LogViewer.tsx button#2",
+      "label": "Download logs",
+      "route": ""
+    },
+    {
+      "file": "components/LogViewer.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/LogViewer.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogViewer.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/LogViewer.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogViewer.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "components/LogViewer.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogViewer.tsx",
+      "tag": "button",
+      "n": 5,
+      "id": "components/LogViewer.tsx button#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/LogViewer.tsx",
+      "tag": "button",
+      "n": 6,
+      "id": "components/LogViewer.tsx button#6",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ModelPicker.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/ModelPicker.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ModelPicker.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/ModelPicker.tsx input#1",
+      "label": "Model name",
+      "route": ""
+    },
+    {
+      "file": "components/MultiSelect.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/MultiSelect.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/MultiSelect.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/MultiSelect.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/MultiSelect.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/MultiSelect.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/MultiSelect.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/MultiSelect.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/NameField.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/NameField.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/NameField.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/NameField.tsx input#2",
+      "label": "Name",
+      "route": ""
+    },
+    {
+      "file": "components/NameField.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/NameField.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/NameField.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/NameField.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/NamespaceField.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/NamespaceField.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/NamespaceSelector.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/NamespaceSelector.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/NamespaceSelector.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/NamespaceSelector.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/NamespaceSelector.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/NamespaceSelector.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/NamespaceSelector.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/NamespaceSelector.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/NamespaceSelector.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "components/NamespaceSelector.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/PluginsEditor.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/PluginsEditor.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/PluginsEditor.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/PluginsEditor.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/PluginsEditor.tsx",
+      "tag": "textarea",
+      "n": 1,
+      "id": "components/PluginsEditor.tsx textarea#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ProjectPicker.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/ProjectPicker.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ProjectPicker.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/ProjectPicker.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ProviderDownBanner.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/ProviderDownBanner.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/QuotaPanel.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/QuotaPanel.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RawButton.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/RawButton.tsx button#1",
+      "label": "Raw",
+      "route": ""
+    },
+    {
+      "file": "components/RawButton.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/RawButton.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RawButton.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/RawButton.tsx button#3",
+      "label": "Close",
+      "route": ""
+    },
+    {
+      "file": "components/ReferencePicker.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/ReferencePicker.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ReferencePicker.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/ReferencePicker.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceFilter.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/ResourceFilter.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceFilter.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/ResourceFilter.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceFilter.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/ResourceFilter.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceFilter.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/ResourceFilter.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceFilter.tsx",
+      "tag": "MultiSelect",
+      "n": 1,
+      "id": "components/ResourceFilter.tsx MultiSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceFilter.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/ResourceFilter.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/ResourceTable.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/ResourceTable.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/ResourceTable.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "Checkbox",
+      "n": 2,
+      "id": "components/ResourceTable.tsx Checkbox#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/ResourceTable.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "Checkbox",
+      "n": 3,
+      "id": "components/ResourceTable.tsx Checkbox#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "components/ResourceTable.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "button",
+      "n": 5,
+      "id": "components/ResourceTable.tsx button#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "button",
+      "n": 6,
+      "id": "components/ResourceTable.tsx button#6",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/ResourceTable.tsx Select#1",
+      "label": "Page size",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "button",
+      "n": 7,
+      "id": "components/ResourceTable.tsx button#7",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "button",
+      "n": 8,
+      "id": "components/ResourceTable.tsx button#8",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/ResourceTable.tsx",
+      "tag": "button",
+      "n": 9,
+      "id": "components/ResourceTable.tsx button#9",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RoleForm.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/RoleForm.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RoleForm.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/RoleForm.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RoleForm.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/RoleForm.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RoleForm.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/RoleForm.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RoleForm.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "components/RoleForm.tsx ConfirmDialog#1",
+      "label": "Confirm Privileged Rules",
+      "route": ""
+    },
+    {
+      "file": "components/RulesEditor.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/RulesEditor.tsx button#1",
+      "label": "Remove ${formatOption(val)}",
+      "route": ""
+    },
+    {
+      "file": "components/RulesEditor.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/RulesEditor.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RulesEditor.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/RulesEditor.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RulesEditor.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/RulesEditor.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RulesEditor.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/RulesEditor.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RulesEditor.tsx",
+      "tag": "ChipMultiSelect",
+      "n": 1,
+      "id": "components/RulesEditor.tsx ChipMultiSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RulesEditor.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/RulesEditor.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/RulesEditor.tsx",
+      "tag": "ChipMultiSelect",
+      "n": 2,
+      "id": "components/RulesEditor.tsx ChipMultiSelect#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SearchDialog.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/SearchDialog.tsx button#1",
+      "label": "Search",
+      "route": ""
+    },
+    {
+      "file": "components/SearchDialog.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/SearchDialog.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SecretOrValueField.tsx",
+      "tag": "ValueOrSecretRefInput",
+      "n": 1,
+      "id": "components/SecretOrValueField.tsx ValueOrSecretRefInput#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SecretOrValueField.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/SecretOrValueField.tsx Select#1",
+      "label": "${label} Source",
+      "route": ""
+    },
+    {
+      "file": "components/SecretOrValueField.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/SecretOrValueField.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SecretOrValueField.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/SecretOrValueField.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Select.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/Select.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Select.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/Select.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Select.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/Select.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/Select.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/Select.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/SessionDrawer.tsx button#1",
+      "label": "${phaseL",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "ActionIconButton",
+      "n": 1,
+      "id": "components/SessionDrawer.tsx ActionIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "ActionIconButton",
+      "n": 2,
+      "id": "components/SessionDrawer.tsx ActionIconButton#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "ShareIconButton",
+      "n": 1,
+      "id": "components/SessionDrawer.tsx ShareIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "ActionIconButton",
+      "n": 3,
+      "id": "components/SessionDrawer.tsx ActionIconButton#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "RawButton",
+      "n": 1,
+      "id": "components/SessionDrawer.tsx RawButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "EditIconButton",
+      "n": 1,
+      "id": "components/SessionDrawer.tsx EditIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "components/SessionDrawer.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/SessionDrawer.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/SessionDrawer.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/SessionDrawer.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "AccessTab",
+      "n": 1,
+      "id": "components/SessionDrawer.tsx AccessTab#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "SessionShareDialog",
+      "n": 1,
+      "id": "components/SessionDrawer.tsx SessionShareDialog#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "components/SessionDrawer.tsx ConfirmDialog#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionDrawer.tsx",
+      "tag": "ConfirmDialog",
+      "n": 2,
+      "id": "components/SessionDrawer.tsx ConfirmDialog#2",
+      "label": "Delete Session",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "DurationInput",
+      "n": 1,
+      "id": "components/SessionForm.tsx DurationInput#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/SessionForm.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/SessionForm.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/SessionForm.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "input",
+      "n": 3,
+      "id": "components/SessionForm.tsx input#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "Checkbox",
+      "n": 2,
+      "id": "components/SessionForm.tsx Checkbox#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "TriSelect",
+      "n": 1,
+      "id": "components/SessionForm.tsx TriSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "input",
+      "n": 4,
+      "id": "components/SessionForm.tsx input#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "input",
+      "n": 5,
+      "id": "components/SessionForm.tsx input#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "TriSelect",
+      "n": 2,
+      "id": "components/SessionForm.tsx TriSelect#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "TriSelect",
+      "n": 3,
+      "id": "components/SessionForm.tsx TriSelect#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "TriSelect",
+      "n": 4,
+      "id": "components/SessionForm.tsx TriSelect#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "input",
+      "n": 6,
+      "id": "components/SessionForm.tsx input#6",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "Checkbox",
+      "n": 3,
+      "id": "components/SessionForm.tsx Checkbox#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionForm.tsx",
+      "tag": "input",
+      "n": 7,
+      "id": "components/SessionForm.tsx input#7",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionShareDialog.tsx",
+      "tag": "OpenShareDialog",
+      "n": 1,
+      "id": "components/SessionShareDialog.tsx OpenShareDialog#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionShareDialog.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/SessionShareDialog.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionShareDialog.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/SessionShareDialog.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionShareDialog.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/SessionShareDialog.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionShareDialog.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/SessionShareDialog.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionShareDialog.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/SessionShareDialog.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionShareDialog.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "components/SessionShareDialog.tsx ConfirmDialog#1",
+      "label": "Allow Input",
+      "route": ""
+    },
+    {
+      "file": "components/SessionShareDialog.tsx",
+      "tag": "ConfirmDialog",
+      "n": 2,
+      "id": "components/SessionShareDialog.tsx ConfirmDialog#2",
+      "label": "Delete Link",
+      "route": ""
+    },
+    {
+      "file": "components/SessionTerminal.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/SessionTerminal.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionTerminal.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/SessionTerminal.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionTerminal.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/SessionTerminal.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionTerminal.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "components/SessionTerminal.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SessionTerminal.tsx",
+      "tag": "button",
+      "n": 5,
+      "id": "components/SessionTerminal.tsx button#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SkillsEditor.tsx",
+      "tag": "AssemblySkillInput",
+      "n": 1,
+      "id": "components/SkillsEditor.tsx AssemblySkillInput#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/SourcePicker.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/SourcePicker.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/StorageSection.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/StorageSection.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/StorageSection.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/StorageSection.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/StorageSection.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/StorageSection.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/StorageSection.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/StorageSection.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/TeamForm.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/TeamForm.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/TerminalPanel.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/TerminalPanel.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/TerminalPanel.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/TerminalPanel.tsx button#2",
+      "label": "Close",
+      "route": ""
+    },
+    {
+      "file": "components/ToastContainer.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/ToastContainer.tsx button#1",
+      "label": "Dismiss",
+      "route": ""
+    },
+    {
+      "file": "components/TriSelect.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/TriSelect.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleDetail.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/messaging/RuleDetail.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleDetail.tsx",
+      "tag": "RawButton",
+      "n": 1,
+      "id": "components/messaging/RuleDetail.tsx RawButton#1",
+      "label": "${policy.namespace}/${policy.name}",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/messaging/RuleForm.tsx Select#1",
+      "label": "${side}: attribute ${index + 1} type",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/messaging/RuleForm.tsx Select#2",
+      "label": "${side}: role ${index + 1}",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "Select",
+      "n": 3,
+      "id": "components/messaging/RuleForm.tsx Select#3",
+      "label": "${side}: type ${index + 1}",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/messaging/RuleForm.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/messaging/RuleForm.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "components/messaging/RuleForm.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/messaging/RuleForm.tsx button#1",
+      "label": "Restrict ${side}",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "input",
+      "n": 3,
+      "id": "components/messaging/RuleForm.tsx input#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "Select",
+      "n": 4,
+      "id": "components/messaging/RuleForm.tsx Select#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/messaging/RuleForm.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/messaging/RuleForm.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "Checkbox",
+      "n": 2,
+      "id": "components/messaging/RuleForm.tsx Checkbox#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "input",
+      "n": 4,
+      "id": "components/messaging/RuleForm.tsx input#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/messaging/RuleForm.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/RuleForm.tsx",
+      "tag": "DurationInput",
+      "n": 1,
+      "id": "components/messaging/RuleForm.tsx DurationInput#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/TestAccessPanel.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/messaging/TestAccessPanel.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/TestAccessPanel.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/messaging/TestAccessPanel.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/TestAccessPanel.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/messaging/TestAccessPanel.tsx button#2",
+      "label": "Close",
+      "route": ""
+    },
+    {
+      "file": "components/messaging/TestAccessPanel.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/messaging/TestAccessPanel.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/EnvVarsSection.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/pod/EnvVarsSection.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/EnvVarsSection.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/pod/EnvVarsSection.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/EnvVarsSection.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/pod/EnvVarsSection.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/EnvVarsSection.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "components/pod/EnvVarsSection.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/EnvVarsSection.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/pod/EnvVarsSection.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/EnvVarsSection.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/pod/EnvVarsSection.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/EnvVarsSection.tsx",
+      "tag": "Checkbox",
+      "n": 2,
+      "id": "components/pod/EnvVarsSection.tsx Checkbox#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/EnvVarsSection.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/pod/EnvVarsSection.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/EnvVarsSection.tsx",
+      "tag": "input",
+      "n": 3,
+      "id": "components/pod/EnvVarsSection.tsx input#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/KeyValueRows.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/pod/KeyValueRows.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/KeyValueRows.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/pod/KeyValueRows.tsx input#1",
+      "label": "${label} Key ${idx + 1}",
+      "route": ""
+    },
+    {
+      "file": "components/pod/KeyValueRows.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/pod/KeyValueRows.tsx input#2",
+      "label": "${label} Value ${id",
+      "route": ""
+    },
+    {
+      "file": "components/pod/KeyValueRows.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "components/pod/KeyValueRows.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/QuantityInput.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/pod/QuantityInput.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/QuantityInput.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/pod/QuantityInput.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/QuantityInput.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/pod/QuantityInput.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/ResourcesSection.tsx",
+      "tag": "QuantityInput",
+      "n": 1,
+      "id": "components/pod/ResourcesSection.tsx QuantityInput#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/ResourcesSection.tsx",
+      "tag": "QuantityInput",
+      "n": 2,
+      "id": "components/pod/ResourcesSection.tsx QuantityInput#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/ResourcesSection.tsx",
+      "tag": "QuantityInput",
+      "n": 3,
+      "id": "components/pod/ResourcesSection.tsx QuantityInput#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/ResourcesSection.tsx",
+      "tag": "QuantityInput",
+      "n": 4,
+      "id": "components/pod/ResourcesSection.tsx QuantityInput#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SchedulingSection.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/pod/SchedulingSection.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SchedulingSection.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/pod/SchedulingSection.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SchedulingSection.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/pod/SchedulingSection.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SchedulingSection.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/pod/SchedulingSection.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SchedulingSection.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/pod/SchedulingSection.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SchedulingSection.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "components/pod/SchedulingSection.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SchedulingSection.tsx",
+      "tag": "input",
+      "n": 3,
+      "id": "components/pod/SchedulingSection.tsx input#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/pod/SecuritySection.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/pod/SecuritySection.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "input",
+      "n": 3,
+      "id": "components/pod/SecuritySection.tsx input#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/pod/SecuritySection.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/pod/SecuritySection.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "input",
+      "n": 4,
+      "id": "components/pod/SecuritySection.tsx input#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/pod/SecuritySection.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "input",
+      "n": 5,
+      "id": "components/pod/SecuritySection.tsx input#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "input",
+      "n": 6,
+      "id": "components/pod/SecuritySection.tsx input#6",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "Checkbox",
+      "n": 2,
+      "id": "components/pod/SecuritySection.tsx Checkbox#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "Checkbox",
+      "n": 3,
+      "id": "components/pod/SecuritySection.tsx Checkbox#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "Checkbox",
+      "n": 4,
+      "id": "components/pod/SecuritySection.tsx Checkbox#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "Checkbox",
+      "n": 5,
+      "id": "components/pod/SecuritySection.tsx Checkbox#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/SecuritySection.tsx",
+      "tag": "Select",
+      "n": 3,
+      "id": "components/pod/SecuritySection.tsx Select#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/StructuredField.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/pod/StructuredField.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/StructuredField.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/pod/StructuredField.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/StructuredField.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "components/pod/StructuredField.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "components/pod/VolumesSection.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "components/pod/VolumesSection.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "components/pod/VolumesSection.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "input",
+      "n": 2,
+      "id": "components/pod/VolumesSection.tsx input#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "components/pod/VolumesSection.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "input",
+      "n": 3,
+      "id": "components/pod/VolumesSection.tsx input#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "input",
+      "n": 4,
+      "id": "components/pod/VolumesSection.tsx input#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "components/pod/VolumesSection.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Select",
+      "n": 3,
+      "id": "components/pod/VolumesSection.tsx Select#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "components/pod/VolumesSection.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "components/pod/VolumesSection.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "input",
+      "n": 5,
+      "id": "components/pod/VolumesSection.tsx input#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Select",
+      "n": 4,
+      "id": "components/pod/VolumesSection.tsx Select#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "DeleteIconButton",
+      "n": 2,
+      "id": "components/pod/VolumesSection.tsx DeleteIconButton#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "FileModeSelect",
+      "n": 1,
+      "id": "components/pod/VolumesSection.tsx FileModeSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Checkbox",
+      "n": 2,
+      "id": "components/pod/VolumesSection.tsx Checkbox#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "FileModeSelect",
+      "n": 2,
+      "id": "components/pod/VolumesSection.tsx FileModeSelect#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Checkbox",
+      "n": 3,
+      "id": "components/pod/VolumesSection.tsx Checkbox#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Select",
+      "n": 5,
+      "id": "components/pod/VolumesSection.tsx Select#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "input",
+      "n": 6,
+      "id": "components/pod/VolumesSection.tsx input#6",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Checkbox",
+      "n": 4,
+      "id": "components/pod/VolumesSection.tsx Checkbox#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "input",
+      "n": 7,
+      "id": "components/pod/VolumesSection.tsx input#7",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Select",
+      "n": 6,
+      "id": "components/pod/VolumesSection.tsx Select#6",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "input",
+      "n": 8,
+      "id": "components/pod/VolumesSection.tsx input#8",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "input",
+      "n": 9,
+      "id": "components/pod/VolumesSection.tsx input#9",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Checkbox",
+      "n": 5,
+      "id": "components/pod/VolumesSection.tsx Checkbox#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "Checkbox",
+      "n": 6,
+      "id": "components/pod/VolumesSection.tsx Checkbox#6",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "components/pod/VolumesSection.tsx",
+      "tag": "input",
+      "n": 10,
+      "id": "components/pod/VolumesSection.tsx input#10",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "forms/specFields.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "forms/specFields.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "forms/specFields.tsx",
+      "tag": "textarea",
+      "n": 1,
+      "id": "forms/specFields.tsx textarea#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "forms/specFields.tsx",
+      "tag": "DurationInput",
+      "n": 1,
+      "id": "forms/specFields.tsx DurationInput#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "forms/specFields.tsx",
+      "tag": "TriSelect",
+      "n": 1,
+      "id": "forms/specFields.tsx TriSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "forms/specFields.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "forms/specFields.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "forms/specFields.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "forms/specFields.tsx Select#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "forms/specFields.tsx",
+      "tag": "EffortSelect",
+      "n": 1,
+      "id": "forms/specFields.tsx EffortSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "forms/specFields.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "forms/specFields.tsx Select#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "SuspendIconButton",
+      "n": 1,
+      "id": "pages/AgentDetailPage.tsx SuspendIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "CopyButton",
+      "n": 1,
+      "id": "pages/AgentDetailPage.tsx CopyButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "pages/AgentDetailPage.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/AgentDetailPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "SuspendResumeButton",
+      "n": 1,
+      "id": "pages/AgentDetailPage.tsx SuspendResumeButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "RawButton",
+      "n": 1,
+      "id": "pages/AgentDetailPage.tsx RawButton#1",
+      "label": "${namespace}/${name}",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "EditIconButton",
+      "n": 1,
+      "id": "pages/AgentDetailPage.tsx EditIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "pages/AgentDetailPage.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "pages/AgentDetailPage.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "CopyButton",
+      "n": 2,
+      "id": "pages/AgentDetailPage.tsx CopyButton#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "AgentWorkerTabs",
+      "n": 1,
+      "id": "pages/AgentDetailPage.tsx AgentWorkerTabs#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/AgentDetailPage.tsx ConfirmDialog#1",
+      "label": "Delete Agent",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 2,
+      "id": "pages/AgentDetailPage.tsx ConfirmDialog#2",
+      "label": "Update Now",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "pages/AgentDetailPage.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "MultiSelect",
+      "n": 1,
+      "id": "pages/AgentDetailPage.tsx MultiSelect#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "pages/AgentDetailPage.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentDetailPage.tsx",
+      "tag": "button",
+      "n": 5,
+      "id": "pages/AgentDetailPage.tsx button#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "CopyButton",
+      "n": 1,
+      "id": "pages/AgentMessagingPage.tsx CopyButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/AgentMessagingPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "pages/AgentMessagingPage.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "pages/AgentMessagingPage.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "SearchInput",
+      "n": 1,
+      "id": "pages/AgentMessagingPage.tsx SearchInput#1",
+      "label": "Effect",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "Select",
+      "n": 1,
+      "id": "pages/AgentMessagingPage.tsx Select#1",
+      "label": "Effect",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "Select",
+      "n": 2,
+      "id": "pages/AgentMessagingPage.tsx Select#2",
+      "label": "Action",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "Select",
+      "n": 3,
+      "id": "pages/AgentMessagingPage.tsx Select#3",
+      "label": "Team",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "Select",
+      "n": 4,
+      "id": "pages/AgentMessagingPage.tsx Select#4",
+      "label": "Origin",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "Select",
+      "n": 5,
+      "id": "pages/AgentMessagingPage.tsx Select#5",
+      "label": "Namespace",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "Checkbox",
+      "n": 1,
+      "id": "pages/AgentMessagingPage.tsx Checkbox#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "RowActionButton",
+      "n": 1,
+      "id": "pages/AgentMessagingPage.tsx RowActionButton#1",
+      "label": "Edit rule",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "RowActionButton",
+      "n": 2,
+      "id": "pages/AgentMessagingPage.tsx RowActionButton#2",
+      "label": "Delete rule",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "SearchInput",
+      "n": 2,
+      "id": "pages/AgentMessagingPage.tsx SearchInput#2",
+      "label": "Type",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "Select",
+      "n": 6,
+      "id": "pages/AgentMessagingPage.tsx Select#6",
+      "label": "Type",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "Select",
+      "n": 7,
+      "id": "pages/AgentMessagingPage.tsx Select#7",
+      "label": "Team",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "Select",
+      "n": 8,
+      "id": "pages/AgentMessagingPage.tsx Select#8",
+      "label": "State",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "RowActionButton",
+      "n": 3,
+      "id": "pages/AgentMessagingPage.tsx RowActionButton#3",
+      "label": "Test Access",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "SearchInput",
+      "n": 3,
+      "id": "pages/AgentMessagingPage.tsx SearchInput#3",
+      "label": "Result",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "Select",
+      "n": 9,
+      "id": "pages/AgentMessagingPage.tsx Select#9",
+      "label": "Result",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "SearchInput",
+      "n": 4,
+      "id": "pages/AgentMessagingPage.tsx SearchInput#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "SearchInput",
+      "n": 5,
+      "id": "pages/AgentMessagingPage.tsx SearchInput#5",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/AgentMessagingPage.tsx ConfirmDialog#1",
+      "label": "Delete Rule",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentMessagingPage.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "pages/AgentMessagingPage.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentTemplateDetailPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/AgentTemplateDetailPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentTemplateDetailPage.tsx",
+      "tag": "RawButton",
+      "n": 1,
+      "id": "pages/AgentTemplateDetailPage.tsx RawButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentTemplateDetailPage.tsx",
+      "tag": "EditIconButton",
+      "n": 1,
+      "id": "pages/AgentTemplateDetailPage.tsx EditIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentTemplateDetailPage.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "pages/AgentTemplateDetailPage.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentTemplateDetailPage.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "pages/AgentTemplateDetailPage.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentTemplateDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/AgentTemplateDetailPage.tsx ConfirmDialog#1",
+      "label": "Delete Template",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentTemplatesPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/AgentTemplatesPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentTemplatesPage.tsx",
+      "tag": "RowActionButton",
+      "n": 1,
+      "id": "pages/AgentTemplatesPage.tsx RowActionButton#1",
+      "label": "Delete ${t.name}",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentTemplatesPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/AgentTemplatesPage.tsx ConfirmDialog#1",
+      "label": "Delete Template",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentsPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/AgentsPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentsPage.tsx",
+      "tag": "RowActionButton",
+      "n": 1,
+      "id": "pages/AgentsPage.tsx RowActionButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentsPage.tsx",
+      "tag": "RowActionButton",
+      "n": 2,
+      "id": "pages/AgentsPage.tsx RowActionButton#2",
+      "label": "Delete ${a.name}",
+      "route": ""
+    },
+    {
+      "file": "pages/AgentsPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/AgentsPage.tsx ConfirmDialog#1",
+      "label": "Delete Agent",
+      "route": ""
+    },
+    {
+      "file": "pages/ConfigPage.tsx",
+      "tag": "CopyButton",
+      "n": 1,
+      "id": "pages/ConfigPage.tsx CopyButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ConfigPage.tsx",
+      "tag": "RawButton",
+      "n": 1,
+      "id": "pages/ConfigPage.tsx RawButton#1",
+      "label": "cluster",
+      "route": ""
+    },
+    {
+      "file": "pages/ConfigPage.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "pages/ConfigPage.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobDetailPage.tsx",
+      "tag": "PlayIconButton",
+      "n": 1,
+      "id": "pages/CronJobDetailPage.tsx PlayIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobDetailPage.tsx",
+      "tag": "SuspendIconButton",
+      "n": 1,
+      "id": "pages/CronJobDetailPage.tsx SuspendIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobDetailPage.tsx",
+      "tag": "RawButton",
+      "n": 1,
+      "id": "pages/CronJobDetailPage.tsx RawButton#1",
+      "label": "${namespace}/${na",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobDetailPage.tsx",
+      "tag": "EditIconButton",
+      "n": 1,
+      "id": "pages/CronJobDetailPage.tsx EditIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobDetailPage.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "pages/CronJobDetailPage.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobDetailPage.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "pages/CronJobDetailPage.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobDetailPage.tsx",
+      "tag": "RowActionButton",
+      "n": 1,
+      "id": "pages/CronJobDetailPage.tsx RowActionButton#1",
+      "label": "Delete job",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/CronJobDetailPage.tsx ConfirmDialog#1",
+      "label": "Delete Cron Job",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 2,
+      "id": "pages/CronJobDetailPage.tsx ConfirmDialog#2",
+      "label": "Delete Job",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobsPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/CronJobsPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobsPage.tsx",
+      "tag": "RowActionButton",
+      "n": 1,
+      "id": "pages/CronJobsPage.tsx RowActionButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobsPage.tsx",
+      "tag": "RowActionButton",
+      "n": 2,
+      "id": "pages/CronJobsPage.tsx RowActionButton#2",
+      "label": "Delete ${ct.name}",
+      "route": ""
+    },
+    {
+      "file": "pages/CronJobsPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/CronJobsPage.tsx ConfirmDialog#1",
+      "label": "Delete Cron Job",
+      "route": ""
+    },
+    {
+      "file": "pages/DashboardPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/DashboardPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/DashboardPage.tsx",
+      "tag": "CreateButton",
+      "n": 2,
+      "id": "pages/DashboardPage.tsx CreateButton#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/DashboardPage.tsx",
+      "tag": "CreateButton",
+      "n": 3,
+      "id": "pages/DashboardPage.tsx CreateButton#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "ActionIconButton",
+      "n": 1,
+      "id": "pages/JobDetailPage.tsx ActionIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "ActionIconButton",
+      "n": 2,
+      "id": "pages/JobDetailPage.tsx ActionIconButton#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "RawButton",
+      "n": 1,
+      "id": "pages/JobDetailPage.tsx RawButton#1",
+      "label": "${namespace}/${name}",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "EditIconButton",
+      "n": 1,
+      "id": "pages/JobDetailPage.tsx EditIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "pages/JobDetailPage.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "pages/JobDetailPage.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "pages/JobDetailPage.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "CopyButton",
+      "n": 1,
+      "id": "pages/JobDetailPage.tsx CopyButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "AccessTab",
+      "n": 1,
+      "id": "pages/JobDetailPage.tsx AccessTab#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/JobDetailPage.tsx ConfirmDialog#1",
+      "label": "Stop Job",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 2,
+      "id": "pages/JobDetailPage.tsx ConfirmDialog#2",
+      "label": "Delete Job",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 3,
+      "id": "pages/JobDetailPage.tsx ConfirmDialog#3",
+      "label": "Edit Display Name",
+      "route": ""
+    },
+    {
+      "file": "pages/JobDetailPage.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "pages/JobDetailPage.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/JobsPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/JobsPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/JobsPage.tsx",
+      "tag": "RowActionButton",
+      "n": 1,
+      "id": "pages/JobsPage.tsx RowActionButton#1",
+      "label": "Delete ${job.name}",
+      "route": ""
+    },
+    {
+      "file": "pages/JobsPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/JobsPage.tsx ConfirmDialog#1",
+      "label": "Delete Job",
+      "route": ""
+    },
+    {
+      "file": "pages/LoginPage.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "pages/LoginPage.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/LoginPage.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "pages/LoginPage.tsx button#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/LoginPage.tsx",
+      "tag": "button",
+      "n": 3,
+      "id": "pages/LoginPage.tsx button#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/LoginPage.tsx",
+      "tag": "input",
+      "n": 1,
+      "id": "pages/LoginPage.tsx input#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/LoginPage.tsx",
+      "tag": "button",
+      "n": 4,
+      "id": "pages/LoginPage.tsx button#4",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectDetailPage.tsx",
+      "tag": "RawButton",
+      "n": 1,
+      "id": "pages/ProjectDetailPage.tsx RawButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectDetailPage.tsx",
+      "tag": "EditIconButton",
+      "n": 1,
+      "id": "pages/ProjectDetailPage.tsx EditIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectDetailPage.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "pages/ProjectDetailPage.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectDetailPage.tsx",
+      "tag": "EditIconButton",
+      "n": 2,
+      "id": "pages/ProjectDetailPage.tsx EditIconButton#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectDetailPage.tsx",
+      "tag": "EditIconButton",
+      "n": 3,
+      "id": "pages/ProjectDetailPage.tsx EditIconButton#3",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectDetailPage.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "pages/ProjectDetailPage.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectDetailPage.tsx",
+      "tag": "DeleteIconButton",
+      "n": 2,
+      "id": "pages/ProjectDetailPage.tsx DeleteIconButton#2",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/ProjectDetailPage.tsx ConfirmDialog#1",
+      "label": "Remove Agent",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 2,
+      "id": "pages/ProjectDetailPage.tsx ConfirmDialog#2",
+      "label": "Delete Project",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectsPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/ProjectsPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectsPage.tsx",
+      "tag": "RowActionButton",
+      "n": 1,
+      "id": "pages/ProjectsPage.tsx RowActionButton#1",
+      "label": "Delete ${r.project.name}",
+      "route": ""
+    },
+    {
+      "file": "pages/ProjectsPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/ProjectsPage.tsx ConfirmDialog#1",
+      "label": "Delete Project",
+      "route": ""
+    },
+    {
+      "file": "pages/RoleDetailPage.tsx",
+      "tag": "ActionIconButton",
+      "n": 1,
+      "id": "pages/RoleDetailPage.tsx ActionIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/RoleDetailPage.tsx",
+      "tag": "RawButton",
+      "n": 1,
+      "id": "pages/RoleDetailPage.tsx RawButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/RoleDetailPage.tsx",
+      "tag": "EditIconButton",
+      "n": 1,
+      "id": "pages/RoleDetailPage.tsx EditIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/RoleDetailPage.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "pages/RoleDetailPage.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/RoleDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/RoleDetailPage.tsx ConfirmDialog#1",
+      "label": "Delete Role",
+      "route": ""
+    },
+    {
+      "file": "pages/RoleEditPage.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "pages/RoleEditPage.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/RolesPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/RolesPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/RolesPage.tsx",
+      "tag": "RowActionButton",
+      "n": 1,
+      "id": "pages/RolesPage.tsx RowActionButton#1",
+      "label": "Delete role",
+      "route": ""
+    },
+    {
+      "file": "pages/RolesPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/RolesPage.tsx ConfirmDialog#1",
+      "label": "Delete Role",
+      "route": ""
+    },
+    {
+      "file": "pages/SessionsPage.tsx",
+      "tag": "RowActionButton",
+      "n": 1,
+      "id": "pages/SessionsPage.tsx RowActionButton#1",
+      "label": "${title} ${s.name}",
+      "route": ""
+    },
+    {
+      "file": "pages/SessionsPage.tsx",
+      "tag": "RowActionButton",
+      "n": 2,
+      "id": "pages/SessionsPage.tsx RowActionButton#2",
+      "label": "Delete ${s.name}",
+      "route": ""
+    },
+    {
+      "file": "pages/SessionsPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/SessionsPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/SessionsPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/SessionsPage.tsx ConfirmDialog#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ShareTerminalPage.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "pages/ShareTerminalPage.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/ShareTerminalPage.tsx",
+      "tag": "button",
+      "n": 2,
+      "id": "pages/ShareTerminalPage.tsx button#2",
+      "label": "Restore",
+      "route": ""
+    },
+    {
+      "file": "pages/TeamDetailPage.tsx",
+      "tag": "ActionIconButton",
+      "n": 1,
+      "id": "pages/TeamDetailPage.tsx ActionIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/TeamDetailPage.tsx",
+      "tag": "RawButton",
+      "n": 1,
+      "id": "pages/TeamDetailPage.tsx RawButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/TeamDetailPage.tsx",
+      "tag": "EditIconButton",
+      "n": 1,
+      "id": "pages/TeamDetailPage.tsx EditIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/TeamDetailPage.tsx",
+      "tag": "DeleteIconButton",
+      "n": 1,
+      "id": "pages/TeamDetailPage.tsx DeleteIconButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/TeamDetailPage.tsx",
+      "tag": "button",
+      "n": 1,
+      "id": "pages/TeamDetailPage.tsx button#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/TeamDetailPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/TeamDetailPage.tsx ConfirmDialog#1",
+      "label": "Delete Team",
+      "route": ""
+    },
+    {
+      "file": "pages/TeamsPage.tsx",
+      "tag": "CreateButton",
+      "n": 1,
+      "id": "pages/TeamsPage.tsx CreateButton#1",
+      "label": "",
+      "route": ""
+    },
+    {
+      "file": "pages/TeamsPage.tsx",
+      "tag": "RowActionButton",
+      "n": 1,
+      "id": "pages/TeamsPage.tsx RowActionButton#1",
+      "label": "Delete ${r.team.group}",
+      "route": ""
+    },
+    {
+      "file": "pages/TeamsPage.tsx",
+      "tag": "ConfirmDialog",
+      "n": 1,
+      "id": "pages/TeamsPage.tsx ConfirmDialog#1",
+      "label": "Delete Team",
+      "route": ""
+    }
+  ]
+}
