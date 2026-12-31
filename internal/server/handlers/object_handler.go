@@ -37,14 +37,14 @@ type objPtr[T any] interface {
 }
 
 // Kind is the minimal contract every resource served by ObjectHandler implements.
-type Kind[T, L any, P objPtr[T], R any] interface {
+type Kind[T any, P objPtr[T], R any] interface {
 	KindName() string
 	ToResp(obj P, withSpec bool) R
 }
 
 // ListKind is implemented by resources that support List and ListAll.
-type ListKind[T, L any, R any] interface {
-	Items(list *L) []T
+type ListKind[T, R any] interface {
+	NewList() (client.ObjectList, func() []T)
 	WrapList(items []R, total int, page *types.Pagination) any
 }
 
@@ -138,9 +138,9 @@ type SuspendHook[R any] interface {
 }
 
 // ObjectHandler implements standard CRUD and suspend endpoints for a resource kind.
-type ObjectHandler[T, L any, P objPtr[T], R any] struct {
+type ObjectHandler[T any, P objPtr[T], R any] struct {
 	defaultClient client.Client
-	kind          Kind[T, L, P, R]
+	kind          Kind[T, P, R]
 }
 
 type specPatchRequest struct {
@@ -153,15 +153,15 @@ const maxManifestBytes = 1 << 20
 // conflictBackoff spans ~2s so a reread after conflict sees a fresh cache.
 var conflictBackoff = wait.Backoff{Steps: 6, Duration: 20 * time.Millisecond, Factor: 3, Jitter: 0.1}
 
-func newObjectHandler[T, L any, P objPtr[T], R any](c client.Client, k Kind[T, L, P, R]) ObjectHandler[T, L, P, R] {
-	return ObjectHandler[T, L, P, R]{defaultClient: c, kind: k}
+func newObjectHandler[T any, P objPtr[T], R any](c client.Client, k Kind[T, P, R]) ObjectHandler[T, P, R] {
+	return ObjectHandler[T, P, R]{defaultClient: c, kind: k}
 }
 
-func (h *ObjectHandler[T, L, P, R]) getClient(ctx context.Context) client.Client {
+func (h *ObjectHandler[T, P, R]) getClient(ctx context.Context) client.Client {
 	return clientFromContext(ctx, h.defaultClient)
 }
 
-func (h *ObjectHandler[T, L, P, R]) key(r *http.Request) (string, string, client.ObjectKey) {
+func (h *ObjectHandler[T, P, R]) key(r *http.Request) (string, string, client.ObjectKey) {
 	if kk, ok := h.kind.(KeyKind); ok {
 		return kk.ObjectKey(r)
 	}
@@ -170,7 +170,7 @@ func (h *ObjectHandler[T, L, P, R]) key(r *http.Request) (string, string, client
 	return ns, name, client.ObjectKey{Namespace: ns, Name: name}
 }
 
-func (h *ObjectHandler[T, L, P, R]) get(w http.ResponseWriter, r *http.Request, k8s client.Client, key client.ObjectKey) (P, bool) {
+func (h *ObjectHandler[T, P, R]) get(w http.ResponseWriter, r *http.Request, k8s client.Client, key client.ObjectKey) (P, bool) {
 	obj := P(new(T))
 	if err := k8s.Get(r.Context(), key, obj); err != nil {
 		if nf, ok := h.kind.(NotFoundFormatter); ok && nf.WriteNotFound(w, key.Name, err) {
@@ -186,7 +186,7 @@ func (h *ObjectHandler[T, L, P, R]) get(w http.ResponseWriter, r *http.Request, 
 	return obj, true
 }
 
-func (h *ObjectHandler[T, L, P, R]) writeOut(w http.ResponseWriter, r *http.Request, obj P, resp R) {
+func (h *ObjectHandler[T, P, R]) writeOut(w http.ResponseWriter, r *http.Request, obj P, resp R) {
 	if ro, ok := h.kind.(ResourceOutputter); ok && ro.UseResourceOutput() {
 		writeResourceOutput(w, r, http.StatusOK, obj, resp)
 		return
@@ -194,31 +194,30 @@ func (h *ObjectHandler[T, L, P, R]) writeOut(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *ObjectHandler[T, L, P, R]) ListAll(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, P, R]) ListAll(w http.ResponseWriter, r *http.Request) {
 	h.list(w, r, "")
 }
 
-func (h *ObjectHandler[T, L, P, R]) List(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, P, R]) List(w http.ResponseWriter, r *http.Request) {
 	h.list(w, r, chi.URLParam(r, "namespace"))
 }
 
-func (h *ObjectHandler[T, L, P, R]) Suspend(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, P, R]) Suspend(w http.ResponseWriter, r *http.Request) {
 	h.setSuspend(w, r, true)
 }
 
-func (h *ObjectHandler[T, L, P, R]) Resume(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, P, R]) Resume(w http.ResponseWriter, r *http.Request) {
 	h.setSuspend(w, r, false)
 }
 
-func (h *ObjectHandler[T, L, P, R]) list(w http.ResponseWriter, r *http.Request, ns string) {
-	lk, ok := h.kind.(ListKind[T, L, R])
+func (h *ObjectHandler[T, P, R]) list(w http.ResponseWriter, r *http.Request, ns string) {
+	lk, ok := h.kind.(ListKind[T, R])
 	if !ok {
 		writeError(w, http.StatusMethodNotAllowed, "List not supported", h.kind.KindName()+" cannot be listed")
 		return
 	}
 	ctx := r.Context()
 	k8s := h.getClient(ctx)
-	var list L
 	var opts *FilterOptions
 	var page *types.Pagination
 	var listOpts []client.ListOption
@@ -234,11 +233,12 @@ func (h *ObjectHandler[T, L, P, R]) list(w http.ResponseWriter, r *http.Request,
 	} else if ns != "" {
 		listOpts = []client.ListOption{client.InNamespace(ns)}
 	}
-	if err := k8s.List(ctx, any(&list).(client.ObjectList), listOpts...); err != nil {
+	listObj, getItems := lk.NewList()
+	if err := k8s.List(ctx, listObj, listOpts...); err != nil {
 		writeK8sError(w, "Failed to list "+h.kind.KindName(), err)
 		return
 	}
-	items := lk.Items(&list)
+	items := getItems()
 	total := len(items)
 	if useFP {
 		filtered := items[:0]
@@ -271,7 +271,7 @@ func (h *ObjectHandler[T, L, P, R]) list(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, lk.WrapList(out, total, page))
 }
 
-func (h *ObjectHandler[T, L, P, R]) Get(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, P, R]) Get(w http.ResponseWriter, r *http.Request) {
 	_, _, key := h.key(r)
 	k8s := h.getClient(r.Context())
 	obj, ok := h.get(w, r, k8s, key)
@@ -285,7 +285,7 @@ func (h *ObjectHandler[T, L, P, R]) Get(w http.ResponseWriter, r *http.Request) 
 	h.writeOut(w, r, obj, resp)
 }
 
-func (h *ObjectHandler[T, L, P, R]) Create(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, P, R]) Create(w http.ResponseWriter, r *http.Request) {
 	if g, ok := h.kind.(EditGuard); ok && g.RefuseEdit(w) {
 		return
 	}
@@ -321,7 +321,7 @@ func (h *ObjectHandler[T, L, P, R]) Create(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusCreated, h.kind.ToResp(obj, false))
 }
 
-func (h *ObjectHandler[T, L, P, R]) Update(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, P, R]) Update(w http.ResponseWriter, r *http.Request) {
 	if g, ok := h.kind.(EditGuard); ok && g.RefuseEdit(w) {
 		return
 	}
@@ -363,7 +363,7 @@ func (h *ObjectHandler[T, L, P, R]) Update(w http.ResponseWriter, r *http.Reques
 	h.writeOut(w, r, existing, h.kind.ToResp(existing, false))
 }
 
-func (h *ObjectHandler[T, L, P, R]) Patch(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, P, R]) Patch(w http.ResponseWriter, r *http.Request) {
 	_, _, key := h.key(r)
 	pk := h.kind.KindName()
 	if pkn, ok := h.kind.(PatchKindNamed); ok {
@@ -378,7 +378,7 @@ func (h *ObjectHandler[T, L, P, R]) Patch(w http.ResponseWriter, r *http.Request
 	}
 }
 
-func (h *ObjectHandler[T, L, P, R]) Delete(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, P, R]) Delete(w http.ResponseWriter, r *http.Request) {
 	if g, ok := h.kind.(EditGuard); ok && g.RefuseEdit(w) {
 		return
 	}
@@ -398,7 +398,7 @@ func (h *ObjectHandler[T, L, P, R]) Delete(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *ObjectHandler[T, L, P, R]) setSuspend(w http.ResponseWriter, r *http.Request, suspend bool) {
+func (h *ObjectHandler[T, P, R]) setSuspend(w http.ResponseWriter, r *http.Request, suspend bool) {
 	sp, ok := h.kind.(Suspendable[P])
 	if !ok {
 		writeError(w, http.StatusMethodNotAllowed, "Suspend not supported", h.kind.KindName()+" cannot be suspended")

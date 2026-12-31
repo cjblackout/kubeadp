@@ -13,7 +13,7 @@ import (
 )
 
 type AgentTemplateHandler struct {
-	ObjectHandler[kubeadpv1alpha1.AgentTemplate, kubeadpv1alpha1.AgentTemplateList, *kubeadpv1alpha1.AgentTemplate, types.AgentTemplateResponse]
+	ObjectHandler[kubeadpv1alpha1.AgentTemplate, *kubeadpv1alpha1.AgentTemplate, types.AgentTemplateResponse]
 }
 
 type agentTemplateKind struct{}
@@ -23,8 +23,9 @@ func (agentTemplateKind) PatchKind() string       { return "agent template" }
 func (agentTemplateKind) FilterAndPaginate() bool { return true }
 func (agentTemplateKind) UseResourceOutput() bool { return true }
 
-func (agentTemplateKind) Items(l *kubeadpv1alpha1.AgentTemplateList) []kubeadpv1alpha1.AgentTemplate {
-	return l.Items
+func (agentTemplateKind) NewList() (client.ObjectList, func() []kubeadpv1alpha1.AgentTemplate) {
+	l := &kubeadpv1alpha1.AgentTemplateList{}
+	return l, func() []kubeadpv1alpha1.AgentTemplate { return l.Items }
 }
 
 func (agentTemplateKind) ToResp(t *kubeadpv1alpha1.AgentTemplate, withSpec bool) types.AgentTemplateResponse {

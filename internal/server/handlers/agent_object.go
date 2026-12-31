@@ -21,7 +21,7 @@ import (
 )
 
 type AgentHandler struct {
-	ObjectHandler[kubeadpv1alpha1.Agent, kubeadpv1alpha1.AgentList, *kubeadpv1alpha1.Agent, types.AgentResponse]
+	ObjectHandler[kubeadpv1alpha1.Agent, *kubeadpv1alpha1.Agent, types.AgentResponse]
 	defaultClientset kubernetes.Interface
 }
 
@@ -32,7 +32,10 @@ func (agentKind) PatchKind() string       { return "agent" }
 func (agentKind) FilterAndPaginate() bool { return true }
 func (agentKind) UseResourceOutput() bool { return true }
 
-func (agentKind) Items(l *kubeadpv1alpha1.AgentList) []kubeadpv1alpha1.Agent { return l.Items }
+func (agentKind) NewList() (client.ObjectList, func() []kubeadpv1alpha1.Agent) {
+	l := &kubeadpv1alpha1.AgentList{}
+	return l, func() []kubeadpv1alpha1.Agent { return l.Items }
+}
 
 func (agentKind) ToResp(a *kubeadpv1alpha1.Agent, withSpec bool) types.AgentResponse {
 	r := agentToResponse(a)

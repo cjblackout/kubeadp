@@ -88,7 +88,10 @@ func (fakeWidgetKind) KindName() string        { return "Widget" }
 func (fakeWidgetKind) FilterAndPaginate() bool { return true }
 func (fakeWidgetKind) UseResourceOutput() bool { return true }
 
-func (fakeWidgetKind) Items(l *fakeWidgetList) []fakeWidget { return l.Items }
+func (fakeWidgetKind) NewList() (client.ObjectList, func() []fakeWidget) {
+	l := &fakeWidgetList{}
+	return l, func() []fakeWidget { return l.Items }
+}
 
 func (fakeWidgetKind) ToResp(w *fakeWidget, withSpec bool) fakeWidgetResp {
 	r := fakeWidgetResp{

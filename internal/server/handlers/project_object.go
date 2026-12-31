@@ -20,7 +20,7 @@ import (
 )
 
 type ProjectHandler struct {
-	ObjectHandler[kubeadpv1alpha1.Project, kubeadpv1alpha1.ProjectList, *kubeadpv1alpha1.Project, types.ProjectResponse]
+	ObjectHandler[kubeadpv1alpha1.Project, *kubeadpv1alpha1.Project, types.ProjectResponse]
 	clusterDomain  string
 	workerClientFn func(context.Context, string, string) (*kubeadp.Client, error)
 }
@@ -37,7 +37,10 @@ func (projectKind) WriteNotFound(w http.ResponseWriter, name string, err error) 
 	return false
 }
 
-func (projectKind) Items(l *kubeadpv1alpha1.ProjectList) []kubeadpv1alpha1.Project { return l.Items }
+func (projectKind) NewList() (client.ObjectList, func() []kubeadpv1alpha1.Project) {
+	l := &kubeadpv1alpha1.ProjectList{}
+	return l, func() []kubeadpv1alpha1.Project { return l.Items }
+}
 
 func (projectKind) ToResp(p *kubeadpv1alpha1.Project, _ bool) types.ProjectResponse {
 	return projectToResponse(p)

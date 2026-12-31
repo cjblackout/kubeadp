@@ -47,7 +47,7 @@ type A2APolicyUpdateRequest struct {
 }
 
 type A2APoliciesHandler struct {
-	ObjectHandler[kubeadpv1alpha1.A2APolicy, kubeadpv1alpha1.A2APolicyList, *kubeadpv1alpha1.A2APolicy, A2APolicyItem]
+	ObjectHandler[kubeadpv1alpha1.A2APolicy, *kubeadpv1alpha1.A2APolicy, A2APolicyItem]
 }
 
 type a2aPolicyKind struct {
@@ -64,8 +64,9 @@ func (k a2aPolicyKind) RefuseEdit(w http.ResponseWriter) bool {
 	return !k.authEnabled
 }
 
-func (a2aPolicyKind) Items(l *kubeadpv1alpha1.A2APolicyList) []kubeadpv1alpha1.A2APolicy {
-	return l.Items
+func (a2aPolicyKind) NewList() (client.ObjectList, func() []kubeadpv1alpha1.A2APolicy) {
+	l := &kubeadpv1alpha1.A2APolicyList{}
+	return l, func() []kubeadpv1alpha1.A2APolicy { return l.Items }
 }
 
 func (a2aPolicyKind) ToResp(p *kubeadpv1alpha1.A2APolicy, _ bool) A2APolicyItem {

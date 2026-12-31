@@ -18,7 +18,7 @@ import (
 )
 
 type TeamHandler struct {
-	ObjectHandler[kubeadpv1alpha1.Team, kubeadpv1alpha1.TeamList, *kubeadpv1alpha1.Team, *kubeadpv1alpha1.Team]
+	ObjectHandler[kubeadpv1alpha1.Team, *kubeadpv1alpha1.Team, *kubeadpv1alpha1.Team]
 }
 
 type teamKind struct{}

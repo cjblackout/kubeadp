@@ -20,7 +20,7 @@ import (
 )
 
 type CronJobHandler struct {
-	ObjectHandler[kubeadpv1alpha1.CronJob, kubeadpv1alpha1.CronJobList, *kubeadpv1alpha1.CronJob, types.CronJobResponse]
+	ObjectHandler[kubeadpv1alpha1.CronJob, *kubeadpv1alpha1.CronJob, types.CronJobResponse]
 }
 
 type cronJobKind struct {
@@ -31,7 +31,10 @@ func (cronJobKind) KindName() string        { return "CronJob" }
 func (cronJobKind) FilterAndPaginate() bool { return true }
 func (cronJobKind) UseResourceOutput() bool { return true }
 
-func (cronJobKind) Items(l *kubeadpv1alpha1.CronJobList) []kubeadpv1alpha1.CronJob { return l.Items }
+func (cronJobKind) NewList() (client.ObjectList, func() []kubeadpv1alpha1.CronJob) {
+	l := &kubeadpv1alpha1.CronJobList{}
+	return l, func() []kubeadpv1alpha1.CronJob { return l.Items }
+}
 
 func (cronJobKind) ToResp(ct *kubeadpv1alpha1.CronJob, _ bool) types.CronJobResponse {
 	return cronJobToResponse(ct)

@@ -13,7 +13,7 @@ import (
 )
 
 type ConfigHandler struct {
-	ObjectHandler[kubeadpv1alpha1.KubeadpConfig, kubeadpv1alpha1.KubeadpConfigList, *kubeadpv1alpha1.KubeadpConfig, *types.ConfigResponse]
+	ObjectHandler[kubeadpv1alpha1.KubeadpConfig, *kubeadpv1alpha1.KubeadpConfig, *types.ConfigResponse]
 }
 
 type configKind struct{}
