@@ -20,22 +20,40 @@ import (
 )
 
 type CronJobHandler struct {
-	ObjectHandler[kubeadpv1alpha1.CronJob, kubeadpv1alpha1.CronJobList, *kubeadpv1alpha1.CronJob]
+	ObjectHandler[kubeadpv1alpha1.CronJob, kubeadpv1alpha1.CronJobList, *kubeadpv1alpha1.CronJob, types.CronJobResponse]
+}
+
+type cronJobKind struct {
+	handler *CronJobHandler
+}
+
+func (cronJobKind) KindName() string        { return "CronJob" }
+func (cronJobKind) FilterAndPaginate() bool { return true }
+func (cronJobKind) UseResourceOutput() bool { return true }
+
+func (cronJobKind) Items(l *kubeadpv1alpha1.CronJobList) []kubeadpv1alpha1.CronJob { return l.Items }
+
+func (cronJobKind) ToResp(ct *kubeadpv1alpha1.CronJob, _ bool) types.CronJobResponse {
+	return cronJobToResponse(ct)
+}
+
+func (cronJobKind) WrapList(items []types.CronJobResponse, total int, p *types.Pagination) any {
+	return types.CronJobListResponse{CronJobs: items, Total: total, Pagination: p}
+}
+
+func (cronJobKind) ValidateUpdate(w http.ResponseWriter, r *http.Request, c client.Client, cj *kubeadpv1alpha1.CronJob) bool {
+	return validateCronJobProject(w, r, c, cj)
+}
+
+func (cronJobKind) SetSuspend(ct *kubeadpv1alpha1.CronJob, s bool) { ct.Spec.Suspend = &s }
+
+func (k cronJobKind) DecodeUpdate(w http.ResponseWriter, r *http.Request, existing *kubeadpv1alpha1.CronJob) (func(), bool) {
+	return k.handler.decodeUpdate(w, r, existing)
 }
 
 func NewCronJobHandler(c client.Client) *CronJobHandler {
 	h := &CronJobHandler{}
-	h.ObjectHandler = newObj(c, KindSpec[kubeadpv1alpha1.CronJob, kubeadpv1alpha1.CronJobList, *kubeadpv1alpha1.CronJob]{
-		Kind: "CronJob", FilterPaginate: true, ResourceOutput: true,
-		Items:          func(l *kubeadpv1alpha1.CronJobList) []kubeadpv1alpha1.CronJob { return l.Items },
-		ToResp:         func(ct *kubeadpv1alpha1.CronJob, _ bool) any { return cronJobToResponse(ct) },
-		ValidateUpdate: validateCronJobProject,
-		SetSuspend:     func(ct *kubeadpv1alpha1.CronJob, s bool) { ct.Spec.Suspend = &s },
-		WrapList: func(items []any, total int, p *types.Pagination) any {
-			return types.CronJobListResponse{CronJobs: castSlice[types.CronJobResponse](items), Total: total, Pagination: p}
-		},
-		DecodeUpdate: h.decodeUpdate,
-	})
+	h.ObjectHandler = newObjectHandler(c, cronJobKind{handler: h})
 	return h
 }
 
@@ -73,12 +91,21 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	cj := &kubeadpv1alpha1.CronJob{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: req.Name},
 		Spec: kubeadpv1alpha1.CronJobSpec{
-			Schedule: req.Schedule, ConcurrencyPolicy: kubeadpv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy),
-			SkipOnFailure: req.SkipOnFailure, StartingDeadlineSeconds: req.StartingDeadlineSeconds, MaxRetainedJobs: req.MaxRetainedJobs,
+			Schedule:                req.Schedule,
+			ConcurrencyPolicy:       kubeadpv1alpha1.ConcurrencyPolicy(req.ConcurrencyPolicy),
+			SkipOnFailure:           req.SkipOnFailure,
+			StartingDeadlineSeconds: req.StartingDeadlineSeconds,
+			MaxRetainedJobs:         req.MaxRetainedJobs,
 			JobTemplate: kubeadpv1alpha1.JobTemplateSpec{Spec: kubeadpv1alpha1.JobSpec{
-				DisplayName: req.DisplayName, AgentRef: &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name},
-				Access: normalizeAccessSpec(req.Access), Contexts: req.Contexts, Grants: req.Grants,
-				Skills: req.Skills, MCPServers: req.MCPServers, Credentials: req.Credentials, Instructions: req.Instructions,
+				DisplayName:  req.DisplayName,
+				AgentRef:     &kubeadpv1alpha1.AgentReference{Name: req.AgentRef.Name},
+				Access:       normalizeAccessSpec(req.Access),
+				Contexts:     req.Contexts,
+				Grants:       req.Grants,
+				Skills:       req.Skills,
+				MCPServers:   req.MCPServers,
+				Credentials:  req.Credentials,
+				Instructions: req.Instructions,
 			}},
 		},
 	}
@@ -217,7 +244,9 @@ func (h *CronJobHandler) History(w http.ResponseWriter, r *http.Request) {
 		writeK8sError(w, "Failed to list child Jobs", err)
 		return
 	}
-	sort.Slice(list.Items, func(i, j int) bool { return list.Items[j].CreationTimestamp.Before(&list.Items[i].CreationTimestamp) })
+	sort.Slice(list.Items, func(i, j int) bool {
+		return list.Items[j].CreationTimestamp.Before(&list.Items[i].CreationTimestamp)
+	})
 	pageItems, total, page := paginateSlice(list.Items, opts)
 	jobs := make([]types.JobResponse, 0, len(pageItems))
 	for _, job := range pageItems {
@@ -228,13 +257,24 @@ func (h *CronJobHandler) History(w http.ResponseWriter, r *http.Request) {
 
 func cronJobToResponse(ct *kubeadpv1alpha1.CronJob) types.CronJobResponse {
 	resp := types.CronJobResponse{
-		Name: ct.Name, Namespace: ct.Namespace, Schedule: ct.Spec.Schedule, ConcurrencyPolicy: string(ct.Spec.ConcurrencyPolicy),
-		Active: ct.Status.Active, TotalExecutions: ct.Status.TotalExecutions, CreatedAt: ct.CreationTimestamp.Time,
-		Labels: ct.Labels, Conditions: conditionsToResponse(ct.Status.Conditions), ResourceVersion: ct.ResourceVersion,
-		Generation: ct.Generation, Spec: &ct.Spec, StartingDeadlineSeconds: ct.Spec.StartingDeadlineSeconds,
+		Name:                    ct.Name,
+		Namespace:               ct.Namespace,
+		Schedule:                ct.Spec.Schedule,
+		ConcurrencyPolicy:       string(ct.Spec.ConcurrencyPolicy),
+		Active:                  ct.Status.Active,
+		TotalExecutions:         ct.Status.TotalExecutions,
+		CreatedAt:               ct.CreationTimestamp.Time,
+		Labels:                  ct.Labels,
+		Conditions:              conditionsToResponse(ct.Status.Conditions),
+		ResourceVersion:         ct.ResourceVersion,
+		Generation:              ct.Generation,
+		Spec:                    &ct.Spec,
+		StartingDeadlineSeconds: ct.Spec.StartingDeadlineSeconds,
 		JobTemplate: types.CronJobTemplateInfo{
-			Project: ct.Spec.JobTemplate.Spec.Project, Repository: ct.Spec.JobTemplate.Spec.Repository,
-			Access: ct.Spec.JobTemplate.Spec.Access, Spec: &ct.Spec.JobTemplate.Spec,
+			Project:    ct.Spec.JobTemplate.Spec.Project,
+			Repository: ct.Spec.JobTemplate.Spec.Repository,
+			Access:     ct.Spec.JobTemplate.Spec.Access,
+			Spec:       &ct.Spec.JobTemplate.Spec,
 		},
 	}
 	if ct.Spec.TimeZone != nil {

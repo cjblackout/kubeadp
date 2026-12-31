@@ -10,135 +10,221 @@ import (
 	"net/http"
 	"reflect"
 	"sort"
-	"strings"
 	"time"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
 	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
-type (
-	ClientContextKey    struct{} // context key for the impersonated controller-runtime client
-	ClientsetContextKey struct{} // context key for the impersonated Kubernetes clientset
-	objPtr[T any]       interface {
-		*T
-		client.Object
-	}
-	// KindSpec describes one Kubernetes resource served by ObjectHandler.
-	KindSpec[T, L any, P objPtr[T]] struct {
-		Kind, PatchKind, NameParam, NotFoundDetail string
-		FixedKey                                   *client.ObjectKey
-		FilterPaginate, SortByName, ResourceOutput bool
-		CheckGen, ExplicitNotFound                 bool
-		RefuseEdit                                 func(http.ResponseWriter) bool
-		Items                                      func(*L) []T
-		ToResp                                     func(P, bool) any
-		WrapList                                   func([]any, int, *types.Pagination) any
-		EnrichList                                 func(context.Context, client.Client, string, []T, []any)
-		EnrichGet                                  func(context.Context, client.Client, P, any)
-		GetErr                                     func(http.ResponseWriter, string, error) bool
-		ValidateCreate                             func(http.ResponseWriter, P) bool
-		ValidateUpdate                             func(http.ResponseWriter, *http.Request, client.Client, P) bool
-		BeforeDelete                               func(context.Context, client.Client, http.ResponseWriter, string, string) bool
-		DecodeCreate                               func(http.ResponseWriter, *http.Request, string) (P, bool)
-		DecodeUpdate                               func(http.ResponseWriter, *http.Request, P) (func(), bool)
-		SetSuspend                                 func(P, bool)
-		BeforeSuspend                              func(context.Context, client.Client, http.ResponseWriter, string, string, bool) bool
-		AfterSuspend                               func(any, bool)
-	}
-	// ObjectHandler implements standard CRUD and suspend endpoints for a resource kind.
-	ObjectHandler[T, L any, P objPtr[T]] struct {
-		defaultClient client.Client
-		spec          KindSpec[T, L, P]
-	}
-	specPatchRequest struct {
-		Generation int64          `json:"generation,omitempty"`
-		Spec       map[string]any `json:"spec"`
-	}
-)
+// ClientContextKey is the context key for the impersonated controller-runtime client.
+type ClientContextKey struct{}
+
+// ClientsetContextKey is the context key for the impersonated Kubernetes clientset.
+type ClientsetContextKey struct{}
+
+type objPtr[T any] interface {
+	*T
+	client.Object
+}
+
+// Kind is the minimal contract every resource served by ObjectHandler implements.
+type Kind[T, L any, P objPtr[T], R any] interface {
+	KindName() string
+	ToResp(obj P, withSpec bool) R
+}
+
+// ListKind is implemented by resources that support List and ListAll.
+type ListKind[T, L any, R any] interface {
+	Items(list *L) []T
+	WrapList(items []R, total int, page *types.Pagination) any
+}
+
+// FilterPaginated marks a list that parses FilterOptions, filters by name,
+// sorts by CreationTimestamp, and paginates.
+type FilterPaginated interface {
+	FilterAndPaginate() bool
+}
+
+// NameSorted marks a list that sorts items ascending by metadata.name.
+type NameSorted interface {
+	SortByName() bool
+}
+
+// ListEnricher adds derived fields to converted list responses.
+type ListEnricher[T, R any] interface {
+	EnrichList(ctx context.Context, k8s client.Client, ns string, items []T, out []R)
+}
+
+// GetEnricher adds derived fields to a single converted response.
+type GetEnricher[P, R any] interface {
+	EnrichGet(ctx context.Context, k8s client.Client, obj P, resp *R)
+}
+
+// KeyKind overrides URL parameter lookup (e.g. singleton config or {group} param).
+type KeyKind interface {
+	ObjectKey(r *http.Request) (ns, name string, key client.ObjectKey)
+}
+
+// NotFoundFormatter overrides the default 404 "<Kind> not found" response.
+type NotFoundFormatter interface {
+	WriteNotFound(w http.ResponseWriter, name string, err error) bool
+}
+
+// ResourceOutputter writes Get/Update/Patch responses via writeResourceOutput
+// so callers can request YAML output. Resources without it always return JSON.
+type ResourceOutputter interface {
+	UseResourceOutput() bool
+}
+
+// PatchKindNamed overrides the kind noun used in Patch error messages.
+type PatchKindNamed interface {
+	PatchKind() string
+}
+
+// EditGuard refuses mutating requests (Create, Update, Delete).
+type EditGuard interface {
+	RefuseEdit(w http.ResponseWriter) bool
+}
+
+// CreateDecoder decodes a Create request body into a new object.
+// Default: strict YAML/JSON manifest decode requiring metadata.name.
+type CreateDecoder[P any] interface {
+	DecodeCreate(w http.ResponseWriter, r *http.Request, ns string) (P, bool)
+}
+
+// CreateValidator validates or defaults a new object before Create.
+type CreateValidator[P any] interface {
+	ValidateCreate(w http.ResponseWriter, obj P) bool
+}
+
+// UpdateDecoder decodes an Update request body and returns a mutator applied on retry.
+// Default: strict YAML/JSON manifest decode, generation check, and Spec copy.
+type UpdateDecoder[P any] interface {
+	DecodeUpdate(w http.ResponseWriter, r *http.Request, existing P) (func(), bool)
+}
+
+// UpdateValidator validates an object on Update and Patch.
+type UpdateValidator[P any] interface {
+	ValidateUpdate(w http.ResponseWriter, r *http.Request, k8s client.Client, obj P) bool
+}
+
+// DeleteGuard checks preconditions before deleting an object.
+type DeleteGuard interface {
+	BeforeDelete(ctx context.Context, k8s client.Client, w http.ResponseWriter, ns, name string) bool
+}
+
+// Suspendable enables Suspend and Resume routes.
+type Suspendable[P any] interface {
+	SetSuspend(obj P, suspend bool)
+}
+
+// SuspendGuard checks preconditions before Suspend or Resume.
+type SuspendGuard interface {
+	BeforeSuspend(ctx context.Context, k8s client.Client, w http.ResponseWriter, ns, name string, suspend bool) bool
+}
+
+// SuspendHook updates the response DTO immediately after Suspend or Resume.
+type SuspendHook[R any] interface {
+	AfterSuspend(resp *R, suspend bool)
+}
+
+// ObjectHandler implements standard CRUD and suspend endpoints for a resource kind.
+type ObjectHandler[T, L any, P objPtr[T], R any] struct {
+	defaultClient client.Client
+	kind          Kind[T, L, P, R]
+}
+
+type specPatchRequest struct {
+	Generation int64          `json:"generation,omitempty"`
+	Spec       map[string]any `json:"spec"`
+}
 
 const maxManifestBytes = 1 << 20
 
 // conflictBackoff spans ~2s so a reread after conflict sees a fresh cache.
 var conflictBackoff = wait.Backoff{Steps: 6, Duration: 20 * time.Millisecond, Factor: 3, Jitter: 0.1}
 
-func newObj[T, L any, P objPtr[T]](c client.Client, spec KindSpec[T, L, P]) ObjectHandler[T, L, P] {
-	return ObjectHandler[T, L, P]{defaultClient: c, spec: spec}
+func newObjectHandler[T, L any, P objPtr[T], R any](c client.Client, k Kind[T, L, P, R]) ObjectHandler[T, L, P, R] {
+	return ObjectHandler[T, L, P, R]{defaultClient: c, kind: k}
 }
 
-func (h *ObjectHandler[T, L, P]) getClient(ctx context.Context) client.Client {
+func (h *ObjectHandler[T, L, P, R]) getClient(ctx context.Context) client.Client {
 	return clientFromContext(ctx, h.defaultClient)
 }
 
-func (h *ObjectHandler[T, L, P]) key(r *http.Request) (string, string, client.ObjectKey) {
-	if h.spec.FixedKey != nil {
-		return h.spec.FixedKey.Namespace, h.spec.FixedKey.Name, *h.spec.FixedKey
+func (h *ObjectHandler[T, L, P, R]) key(r *http.Request) (string, string, client.ObjectKey) {
+	if kk, ok := h.kind.(KeyKind); ok {
+		return kk.ObjectKey(r)
 	}
-	param := h.spec.NameParam
-	if param == "" {
-		param = "name"
-	}
-	ns, name := chi.URLParam(r, "namespace"), chi.URLParam(r, param)
+	ns := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
 	return ns, name, client.ObjectKey{Namespace: ns, Name: name}
 }
 
-func (h *ObjectHandler[T, L, P]) get(w http.ResponseWriter, r *http.Request, k8s client.Client, key client.ObjectKey) (P, bool) {
+func (h *ObjectHandler[T, L, P, R]) get(w http.ResponseWriter, r *http.Request, k8s client.Client, key client.ObjectKey) (P, bool) {
 	obj := P(new(T))
 	if err := k8s.Get(r.Context(), key, obj); err != nil {
-		if h.spec.GetErr != nil && h.spec.GetErr(w, key.Name, err) {
+		if nf, ok := h.kind.(NotFoundFormatter); ok && nf.WriteNotFound(w, key.Name, err) {
 			return nil, false
 		}
-		if h.spec.ExplicitNotFound && apierrors.IsNotFound(err) {
-			detail := h.spec.NotFoundDetail
-			if detail == "" {
-				detail = err.Error()
-			}
-			writeError(w, http.StatusNotFound, h.spec.Kind+" not found", detail)
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, h.kind.KindName()+" not found", err.Error())
 			return nil, false
 		}
-		writeK8sError(w, "Failed to get "+h.spec.Kind, err)
+		writeK8sError(w, "Failed to get "+h.kind.KindName(), err)
 		return nil, false
 	}
 	return obj, true
 }
 
-func (h *ObjectHandler[T, L, P]) writeOut(w http.ResponseWriter, r *http.Request, obj P, resp any) {
-	if h.spec.ResourceOutput {
+func (h *ObjectHandler[T, L, P, R]) writeOut(w http.ResponseWriter, r *http.Request, obj P, resp R) {
+	if ro, ok := h.kind.(ResourceOutputter); ok && ro.UseResourceOutput() {
 		writeResourceOutput(w, r, http.StatusOK, obj, resp)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *ObjectHandler[T, L, P]) ListAll(w http.ResponseWriter, r *http.Request) { h.list(w, r, "") }
-func (h *ObjectHandler[T, L, P]) List(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, L, P, R]) ListAll(w http.ResponseWriter, r *http.Request) {
+	h.list(w, r, "")
+}
+
+func (h *ObjectHandler[T, L, P, R]) List(w http.ResponseWriter, r *http.Request) {
 	h.list(w, r, chi.URLParam(r, "namespace"))
 }
-func (h *ObjectHandler[T, L, P]) Suspend(w http.ResponseWriter, r *http.Request) {
+
+func (h *ObjectHandler[T, L, P, R]) Suspend(w http.ResponseWriter, r *http.Request) {
 	h.setSuspend(w, r, true)
 }
-func (h *ObjectHandler[T, L, P]) Resume(w http.ResponseWriter, r *http.Request) {
+
+func (h *ObjectHandler[T, L, P, R]) Resume(w http.ResponseWriter, r *http.Request) {
 	h.setSuspend(w, r, false)
 }
 
-func (h *ObjectHandler[T, L, P]) list(w http.ResponseWriter, r *http.Request, ns string) {
-	ctx, k8s := r.Context(), h.getClient(r.Context())
+func (h *ObjectHandler[T, L, P, R]) list(w http.ResponseWriter, r *http.Request, ns string) {
+	lk, ok := h.kind.(ListKind[T, L, R])
+	if !ok {
+		writeError(w, http.StatusMethodNotAllowed, "List not supported", h.kind.KindName()+" cannot be listed")
+		return
+	}
+	ctx := r.Context()
+	k8s := h.getClient(ctx)
 	var list L
 	var opts *FilterOptions
 	var page *types.Pagination
 	var listOpts []client.ListOption
-	if h.spec.FilterPaginate {
+	fp, hasFP := h.kind.(FilterPaginated)
+	useFP := hasFP && fp.FilterAndPaginate()
+	if useFP {
 		var err error
 		if opts, err = ParseFilterOptions(r); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid filter parameters", err.Error())
@@ -149,12 +235,12 @@ func (h *ObjectHandler[T, L, P]) list(w http.ResponseWriter, r *http.Request, ns
 		listOpts = []client.ListOption{client.InNamespace(ns)}
 	}
 	if err := k8s.List(ctx, any(&list).(client.ObjectList), listOpts...); err != nil {
-		writeK8sError(w, "Failed to list "+h.spec.Kind, err)
+		writeK8sError(w, "Failed to list "+h.kind.KindName(), err)
 		return
 	}
-	items := h.spec.Items(&list)
+	items := lk.Items(&list)
 	total := len(items)
-	if h.spec.FilterPaginate {
+	if useFP {
 		filtered := items[:0]
 		for _, it := range items {
 			if MatchesNameFilter(P(&it).GetName(), opts.Name) {
@@ -162,49 +248,52 @@ func (h *ObjectHandler[T, L, P]) list(w http.ResponseWriter, r *http.Request, ns
 			}
 		}
 		sort.Slice(filtered, func(i, j int) bool {
-			ti, tj := P(&filtered[i]).GetCreationTimestamp(), P(&filtered[j]).GetCreationTimestamp()
+			ti := P(&filtered[i]).GetCreationTimestamp()
+			tj := P(&filtered[j]).GetCreationTimestamp()
 			if opts.SortOrder == "asc" {
 				return ti.Before(&tj)
 			}
 			return tj.Before(&ti)
 		})
 		items, total, page = paginateSlice(filtered, opts)
-	} else if h.spec.SortByName {
-		sort.Slice(items, func(i, j int) bool { return P(&items[i]).GetName() < P(&items[j]).GetName() })
+	} else if sn, ok := h.kind.(NameSorted); ok && sn.SortByName() {
+		sort.Slice(items, func(i, j int) bool {
+			return P(&items[i]).GetName() < P(&items[j]).GetName()
+		})
 	}
-	out := make([]any, 0, len(items))
+	out := make([]R, 0, len(items))
 	for i := range items {
-		out = append(out, h.spec.ToResp(P(&items[i]), false))
+		out = append(out, h.kind.ToResp(P(&items[i]), false))
 	}
-	if h.spec.EnrichList != nil {
-		h.spec.EnrichList(ctx, k8s, ns, items, out)
+	if le, ok := h.kind.(ListEnricher[T, R]); ok {
+		le.EnrichList(ctx, k8s, ns, items, out)
 	}
-	writeJSON(w, http.StatusOK, h.spec.WrapList(out, total, page))
+	writeJSON(w, http.StatusOK, lk.WrapList(out, total, page))
 }
 
-func (h *ObjectHandler[T, L, P]) Get(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, L, P, R]) Get(w http.ResponseWriter, r *http.Request) {
 	_, _, key := h.key(r)
 	k8s := h.getClient(r.Context())
 	obj, ok := h.get(w, r, k8s, key)
 	if !ok {
 		return
 	}
-	resp := h.spec.ToResp(obj, true)
-	if h.spec.EnrichGet != nil {
-		h.spec.EnrichGet(r.Context(), k8s, obj, resp)
+	resp := h.kind.ToResp(obj, true)
+	if ge, ok := h.kind.(GetEnricher[P, R]); ok {
+		ge.EnrichGet(r.Context(), k8s, obj, &resp)
 	}
 	h.writeOut(w, r, obj, resp)
 }
 
-func (h *ObjectHandler[T, L, P]) Create(w http.ResponseWriter, r *http.Request) {
-	if h.spec.RefuseEdit != nil && h.spec.RefuseEdit(w) {
+func (h *ObjectHandler[T, L, P, R]) Create(w http.ResponseWriter, r *http.Request) {
+	if g, ok := h.kind.(EditGuard); ok && g.RefuseEdit(w) {
 		return
 	}
 	ns := chi.URLParam(r, "namespace")
 	var obj P
 	var ok bool
-	if h.spec.DecodeCreate != nil {
-		if obj, ok = h.spec.DecodeCreate(w, r, ns); !ok {
+	if cd, hasCD := h.kind.(CreateDecoder[P]); hasCD {
+		if obj, ok = cd.DecodeCreate(w, r, ns); !ok {
 			return
 		}
 	} else {
@@ -218,22 +307,22 @@ func (h *ObjectHandler[T, L, P]) Create(w http.ResponseWriter, r *http.Request) 
 		}
 		obj.SetNamespace(ns)
 	}
-	if h.spec.ValidateCreate != nil && !h.spec.ValidateCreate(w, obj) {
+	if cv, ok := h.kind.(CreateValidator[P]); ok && !cv.ValidateCreate(w, obj) {
 		return
 	}
 	if err := h.getClient(r.Context()).Create(r.Context(), obj); err != nil {
-		if h.spec.ExplicitNotFound && apierrors.IsAlreadyExists(err) {
-			writeError(w, http.StatusConflict, h.spec.Kind+" already exists", err.Error())
+		if apierrors.IsAlreadyExists(err) {
+			writeError(w, http.StatusConflict, h.kind.KindName()+" already exists", err.Error())
 			return
 		}
-		writeK8sError(w, "Failed to create "+h.spec.Kind, err)
+		writeK8sError(w, "Failed to create "+h.kind.KindName(), err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, h.spec.ToResp(obj, false))
+	writeJSON(w, http.StatusCreated, h.kind.ToResp(obj, false))
 }
 
-func (h *ObjectHandler[T, L, P]) Update(w http.ResponseWriter, r *http.Request) {
-	if h.spec.RefuseEdit != nil && h.spec.RefuseEdit(w) {
+func (h *ObjectHandler[T, L, P, R]) Update(w http.ResponseWriter, r *http.Request) {
+	if g, ok := h.kind.(EditGuard); ok && g.RefuseEdit(w) {
 		return
 	}
 	_, _, key := h.key(r)
@@ -241,11 +330,11 @@ func (h *ObjectHandler[T, L, P]) Update(w http.ResponseWriter, r *http.Request) 
 	var existing P
 	var apply func()
 	var ok bool
-	if h.spec.DecodeUpdate != nil {
+	if ud, hasUD := h.kind.(UpdateDecoder[P]); hasUD {
 		if existing, ok = h.get(w, r, k8s, key); !ok {
 			return
 		}
-		if apply, ok = h.spec.DecodeUpdate(w, r, existing); !ok {
+		if apply, ok = ud.DecodeUpdate(w, r, existing); !ok {
 			return
 		}
 	} else {
@@ -256,40 +345,46 @@ func (h *ObjectHandler[T, L, P]) Update(w http.ResponseWriter, r *http.Request) 
 		if existing, ok = h.get(w, r, k8s, key); !ok {
 			return
 		}
-		if h.spec.CheckGen && checkConflict(w, submitted.GetGeneration(), existing.GetGeneration(), strings.ToLower(h.spec.Kind)) {
+		if checkConflict(w, submitted.GetGeneration(), existing.GetGeneration(), h.kind.KindName()) {
 			return
 		}
-		if h.spec.ValidateUpdate != nil && !h.spec.ValidateUpdate(w, r, k8s, submitted) {
+		if uv, ok := h.kind.(UpdateValidator[P]); ok && !uv.ValidateUpdate(w, r, k8s, submitted) {
 			return
 		}
 		specField := reflect.ValueOf(submitted).Elem().FieldByName("Spec")
-		apply = func() { reflect.ValueOf(existing).Elem().FieldByName("Spec").Set(specField) }
+		apply = func() {
+			reflect.ValueOf(existing).Elem().FieldByName("Spec").Set(specField)
+		}
 	}
 	if err := updateSpec(r.Context(), k8s, existing, apply); err != nil {
-		writeK8sError(w, "Failed to update "+h.spec.Kind, err)
+		writeK8sError(w, "Failed to update "+h.kind.KindName(), err)
 		return
 	}
-	h.writeOut(w, r, existing, h.spec.ToResp(existing, false))
+	h.writeOut(w, r, existing, h.kind.ToResp(existing, false))
 }
 
-func (h *ObjectHandler[T, L, P]) Patch(w http.ResponseWriter, r *http.Request) {
+func (h *ObjectHandler[T, L, P, R]) Patch(w http.ResponseWriter, r *http.Request) {
 	_, _, key := h.key(r)
-	pk := h.spec.PatchKind
-	if pk == "" {
-		pk = h.spec.Kind
+	pk := h.kind.KindName()
+	if pkn, ok := h.kind.(PatchKindNamed); ok {
+		pk = pkn.PatchKind()
 	}
-	if obj, ok := applySpecPatch[T, P](w, r, h.getClient(r.Context()), pk, key, h.spec.ValidateUpdate); ok {
-		h.writeOut(w, r, obj, h.spec.ToResp(obj, true))
+	var validate func(http.ResponseWriter, *http.Request, client.Client, P) bool
+	if uv, ok := h.kind.(UpdateValidator[P]); ok {
+		validate = uv.ValidateUpdate
+	}
+	if obj, ok := applySpecPatch[T, P](w, r, h.getClient(r.Context()), pk, key, validate); ok {
+		h.writeOut(w, r, obj, h.kind.ToResp(obj, true))
 	}
 }
 
-func (h *ObjectHandler[T, L, P]) Delete(w http.ResponseWriter, r *http.Request) {
-	if h.spec.RefuseEdit != nil && h.spec.RefuseEdit(w) {
+func (h *ObjectHandler[T, L, P, R]) Delete(w http.ResponseWriter, r *http.Request) {
+	if g, ok := h.kind.(EditGuard); ok && g.RefuseEdit(w) {
 		return
 	}
 	ns, name, key := h.key(r)
 	k8s := h.getClient(r.Context())
-	if h.spec.BeforeDelete != nil && !h.spec.BeforeDelete(r.Context(), k8s, w, ns, name) {
+	if dg, ok := h.kind.(DeleteGuard); ok && !dg.BeforeDelete(r.Context(), k8s, w, ns, name) {
 		return
 	}
 	obj, ok := h.get(w, r, k8s, key)
@@ -297,26 +392,34 @@ func (h *ObjectHandler[T, L, P]) Delete(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := k8s.Delete(r.Context(), obj); err != nil {
-		writeK8sError(w, "Failed to delete "+h.spec.Kind, err)
+		writeK8sError(w, "Failed to delete "+h.kind.KindName(), err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *ObjectHandler[T, L, P]) setSuspend(w http.ResponseWriter, r *http.Request, suspend bool) {
+func (h *ObjectHandler[T, L, P, R]) setSuspend(w http.ResponseWriter, r *http.Request, suspend bool) {
+	sp, ok := h.kind.(Suspendable[P])
+	if !ok {
+		writeError(w, http.StatusMethodNotAllowed, "Suspend not supported", h.kind.KindName()+" cannot be suspended")
+		return
+	}
 	ns, name, key := h.key(r)
 	k8s := h.getClient(r.Context())
 	obj, ok := h.get(w, r, k8s, key)
-	if !ok || (h.spec.BeforeSuspend != nil && !h.spec.BeforeSuspend(r.Context(), k8s, w, ns, name, suspend)) {
+	if !ok {
 		return
 	}
-	if err := updateField(r.Context(), k8s, obj, func() { h.spec.SetSuspend(obj, suspend) }); err != nil {
-		writeK8sError(w, "Failed to update "+h.spec.Kind, err)
+	if sg, ok := h.kind.(SuspendGuard); ok && !sg.BeforeSuspend(r.Context(), k8s, w, ns, name, suspend) {
 		return
 	}
-	resp := h.spec.ToResp(obj, false)
-	if h.spec.AfterSuspend != nil {
-		h.spec.AfterSuspend(resp, suspend)
+	if err := updateField(r.Context(), k8s, obj, func() { sp.SetSuspend(obj, suspend) }); err != nil {
+		writeK8sError(w, "Failed to update "+h.kind.KindName(), err)
+		return
+	}
+	resp := h.kind.ToResp(obj, false)
+	if sh, ok := h.kind.(SuspendHook[R]); ok {
+		sh.AfterSuspend(&resp, suspend)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -337,21 +440,6 @@ func requireName(w http.ResponseWriter, name, code string) bool {
 	return true
 }
 
-func referencingAgents(ctx context.Context, k8s client.Client, w http.ResponseWriter, ns, errMsg string, match func(*kubeadpv1alpha1.Agent) bool) ([]string, bool) {
-	var agents kubeadpv1alpha1.AgentList
-	if err := k8s.List(ctx, &agents, client.InNamespace(ns)); err != nil {
-		writeK8sError(w, errMsg, err)
-		return nil, false
-	}
-	var names []string
-	for i := range agents.Items {
-		if match(&agents.Items[i]) {
-			names = append(names, agents.Items[i].Name)
-		}
-	}
-	return names, true
-}
-
 func metaTime(t *metav1.Time) *time.Time {
 	if t == nil || t.IsZero() {
 		return nil
@@ -365,25 +453,23 @@ func setIf[V any](dst **V, src *V) {
 		*dst = src
 	}
 }
+
 func setVal[V any](dst, src *V) {
 	if src != nil {
 		*dst = *src
 	}
 }
 
-func castSlice[R any](items []any) []R {
-	out := make([]R, 0, len(items))
-	for _, it := range items {
-		out = append(out, it.(R))
-	}
-	return out
-}
-
 func paginateSlice[T any](items []T, opts *FilterOptions) ([]T, int, *types.Pagination) {
 	total := len(items)
 	start := min(opts.Offset, total)
 	end := min(start+opts.Limit, total)
-	return items[start:end], total, &types.Pagination{Limit: opts.Limit, Offset: opts.Offset, TotalCount: total, HasMore: end < total}
+	return items[start:end], total, &types.Pagination{
+		Limit:      opts.Limit,
+		Offset:     opts.Offset,
+		TotalCount: total,
+		HasMore:    end < total,
+	}
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, obj any, strict bool) bool {
@@ -426,7 +512,8 @@ func patchSpec[T any, P objPtr[T]](w http.ResponseWriter, r *http.Request, c cli
 }
 
 func patchSpecValidated[T any, P objPtr[T]](w http.ResponseWriter, r *http.Request, c client.Client, kind string, validate func(http.ResponseWriter, *http.Request, client.Client, P) bool) (P, bool) {
-	return applySpecPatch[T, P](w, r, c, kind, client.ObjectKey{Namespace: chi.URLParam(r, "namespace"), Name: chi.URLParam(r, "name")}, validate)
+	key := client.ObjectKey{Namespace: chi.URLParam(r, "namespace"), Name: chi.URLParam(r, "name")}
+	return applySpecPatch[T, P](w, r, c, kind, key, validate)
 }
 
 func applySpecPatch[T any, P objPtr[T]](w http.ResponseWriter, r *http.Request, c client.Client, kind string, key client.ObjectKey, validate func(http.ResponseWriter, *http.Request, client.Client, P) bool) (P, bool) {
@@ -462,7 +549,9 @@ func applySpecPatch[T any, P objPtr[T]](w http.ResponseWriter, r *http.Request, 
 	spec := reflect.ValueOf(next).Elem().FieldByName("Spec")
 	changed := reflect.New(spec.Type()).Elem()
 	changed.Set(spec)
-	if err := updateSpec(r.Context(), c, next, func() { reflect.ValueOf(next).Elem().FieldByName("Spec").Set(changed) }); err != nil {
+	if err := updateSpec(r.Context(), c, next, func() {
+		reflect.ValueOf(next).Elem().FieldByName("Spec").Set(changed)
+	}); err != nil {
 		writeK8sError(w, "Failed to update "+kind, err)
 		return nil, false
 	}
@@ -484,12 +573,15 @@ func mergeSpec(current client.Object, spec map[string]any) ([]byte, error) {
 func updateField(ctx context.Context, c client.Client, obj client.Object, set func()) error {
 	return updateObject(ctx, c, obj, false, set)
 }
+
 func updateSpec(ctx context.Context, c client.Client, obj client.Object, set func()) error {
 	return updateObject(ctx, c, obj, true, set)
 }
 
 func updateObject(ctx context.Context, c client.Client, obj client.Object, sameSpec bool, set func()) error {
-	key, gen, reread := client.ObjectKeyFromObject(obj), obj.GetGeneration(), false
+	key := client.ObjectKeyFromObject(obj)
+	gen := obj.GetGeneration()
+	reread := false
 	var changed error
 	err := retry.RetryOnConflict(conflictBackoff, func() error {
 		if reread {
@@ -510,37 +602,4 @@ func updateObject(ctx context.Context, c client.Client, obj client.Object, sameS
 		err = changed
 	}
 	return err
-}
-
-func rawExtensionToMap(raw *runtime.RawExtension) map[string]interface{} {
-	if raw == nil || len(raw.Raw) == 0 {
-		return nil
-	}
-	var m map[string]interface{}
-	if json.Unmarshal(raw.Raw, &m) != nil {
-		return nil
-	}
-	return m
-}
-
-func pluginsToInfo(plugins []kubeadpv1alpha1.PluginSpec) []types.PluginInfo {
-	if len(plugins) == 0 {
-		return nil
-	}
-	out := make([]types.PluginInfo, 0, len(plugins))
-	for _, p := range plugins {
-		out = append(out, types.PluginInfo{Name: p.Name, Target: string(p.Target), Options: rawExtensionToMap(p.Options)})
-	}
-	return out
-}
-
-func updatePolicyToInfo(policy *kubeadpv1alpha1.UpdatePolicy) *types.UpdatePolicyInfo {
-	if policy == nil {
-		return nil
-	}
-	info := &types.UpdatePolicyInfo{}
-	if policy.MaxWait != nil {
-		info.MaxWait = policy.MaxWait.Duration.String()
-	}
-	return info
 }
