@@ -1308,7 +1308,7 @@ pub fn run_internal_runner(
     // ended before its engine started a conversation.
     let turn_input = if meta.retry_count > 0 && meta.conversation_id.is_some() {
         // Consume the synthetic-resume marker (set by the A2A resume path in
-        // `worker/a2a.rs`): when it is present for this attempt, the resume's
+        // `run/job_a2a.rs`): when it is present for this attempt, the resume's
         // first line is an A2A message and must reach the engine as a synthetic
         // (non-user) line, never as a user prompt. A plain operator retry does
         // not set the marker, so its resume stays an ordinary user turn.

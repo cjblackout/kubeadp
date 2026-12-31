@@ -734,7 +734,7 @@ impl SupervisorConfig {
     /// The shared root every session's A2A inbox lives under
     /// (`<root>/a2a-inbox/<session>/`), resolved exactly like the sink's
     /// `state_root` (design §7.14). This is the ONE definition both
-    /// sides of a session's inbox use -- the A2A sink (`orchestrate/a2a.rs`
+    /// sides of a session's inbox use -- the A2A sink (`run/session_a2a.rs`
     /// / `http_server.rs`, which route each session's deliveries through
     /// [`crate::core::a2a::inbox::inbox_dir_for`] on this root) and the
     /// session launcher that names the inbox in `KUBEADP_A2A_INBOX_DIR` and
