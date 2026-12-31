@@ -3487,7 +3487,7 @@ mod tests {
                 let bounded = line[..at]
                     .chars()
                     .next_back()
-                    .map_or(true, |c| !c.is_alphanumeric() && c != '-' && c != '_');
+                    .is_none_or(|c| !c.is_alphanumeric() && c != '-' && c != '_');
                 if bounded {
                     let tokens: Vec<&str> = line[at + "kubeadp-cli".len()..]
                         .split_whitespace()
