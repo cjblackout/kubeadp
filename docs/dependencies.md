@@ -24,11 +24,17 @@ When updating base images:
 2. **debian**: Use dated tags (e.g., `bookworm-20260713-slim`) instead of `bookworm-slim`. Check [Docker Hub debian tags](https://hub.docker.com/_/debian/tags) for latest dated tags.
 3. **alpine**: Pin to minor version (e.g., `3.24`). Patch updates within a minor are generally safe.
 
-## OpenCode Versions
+## Engine Versions
+
+The three engines are pinned, and their automatic updates are switched off in the image and in every run.
 
 | Component | Version | Location | Purpose |
 |-----------|---------|----------|---------|
 | OpenCode CLI | `2.6.7` | `agents/Makefile` (`OPENCODE_VERSION`, single source of truth) | AI agent binary; passed as a build arg to `docker/kubeadp-agent/Dockerfile` by `.github/workflows/build-kubeadp-agent.yml` |
+| Claude Code | `2.1.358` | `docker/kubeadp-agent/Dockerfile` (`CLAUDE_CODE_VERSION`) | npm package `@anthropic-ai/claude-code` |
+| Antigravity CLI (`agy`) | `1.6.7` | `docker/kubeadp-agent/Dockerfile` (`AGY_RELEASE`, `AGY_SHA512_AMD64`, `AGY_SHA512_ARM64`) | AI agent binary |
+
+A new `agy` version: read `url` (its release folder) and `sha512` for both architectures from `<DOWNLOAD_BASE_URL>/manifests/linux_amd64.json` and `linux_arm64.json`; `DOWNLOAD_BASE_URL` stands in `https://antigravity.google/cli/install.sh`. The image check fails when the sign-in command of the new version prints no link.
 
 ## Go Toolchain
 

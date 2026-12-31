@@ -295,20 +295,6 @@ pub fn prepare_opencode_home(home: &Path) -> Result<EngineSetupOutcome, String> 
     Ok(EngineSetupOutcome::Ready)
 }
 
-/// Returns environment defaults that suppress interactive update/telemetry
-/// prompts without overriding values the user already set.
-pub fn non_interactive_env_defaults(engine_id: &str) -> &'static [(&'static str, &'static str)] {
-    match engine_id {
-        "claude-code" => &[
-            ("DISABLE_AUTOUPDATER", "1"),
-            ("DISABLE_TELEMETRY", "1"),
-            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-        ],
-        "opencode" => &[("OPENCODE_DISABLE_AUTOUPDATE", "1")],
-        _ => &[],
-    }
-}
-
 /// Redacts common secret patterns from a single line of terminal output using
 /// the crate's shared [`crate::logging::mask_secrets`] helper.
 pub fn redact_terminal_line(line: &str) -> String {
@@ -597,7 +583,7 @@ mod tests {
     }
 
     #[test]
-    fn engine_setup_info_round_trips_and_env_defaults_are_non_interactive() {
+    fn engine_setup_info_round_trips() {
         clear_engine_setup();
         assert!(current_engine_setup().is_none());
 
@@ -614,12 +600,6 @@ mod tests {
         assert_eq!(encoded["state"], "required");
         assert_eq!(encoded["reason"], "Accept engine terms first.");
 
-        assert!(non_interactive_env_defaults("claude-code")
-            .iter()
-            .any(|(k, v)| *k == "DISABLE_AUTOUPDATER" && *v == "1"));
-        assert!(non_interactive_env_defaults("opencode")
-            .iter()
-            .any(|(k, v)| *k == "OPENCODE_DISABLE_AUTOUPDATE" && *v == "1"));
         clear_engine_setup();
     }
 

@@ -121,6 +121,7 @@ RUN for i in 1 2 3 4 5 6; do \
 # staged as a /payload root so the final stage picks up claude + node + the
 # npm tree in one root-merge COPY.
 FROM node:26.11.1-bookworm-slim AS tools-builder
+ARG CLAUDE_CODE_VERSION=2.1.358
 # apt + claude + payload staging all in ONE layer (vfs runners: an extra RUN
 # layer is a full on-disk re-copy of this stage rootfs).
 RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update && [ -n "$(ls /var/lib/apt/lists/*_Packages* /var/lib/apt/lists/*_Packages.* 2>/dev/null)" ] && return 0; echo "apt update retry $i" >&2; sleep 10; done; return 1; }; \
@@ -128,7 +129,7 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
       curl \
       ca-certificates \
       && rm -rf /var/lib/apt/lists/* \
-      && npm install -g --fetch-retries=5 --fetch-retry-mintimeout=5000 @anthropic-ai/claude-code \
+      && npm install -g --fetch-retries=5 --fetch-retry-mintimeout=5000 "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
       && npm cache clean --force \
       && claude --version \
       && mkdir -p /payload/usr/local/bin /payload/usr/local/libexec /payload/usr/local/lib \
@@ -228,11 +229,29 @@ RUN groupadd -g 1000 agent && useradd -m -u 1000 -g 1000 -s /bin/bash agent
 # the mount points there, whatever user the pod runs as.
 RUN install -d -m 1777 /etc/kubeadp-run
 
-# agy (Antigravity CLI), at the default antigravity_path of kubeadp-agent.
-RUN mkdir -p /usr/local/libexec \
-    && curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/libexec \
-    && chmod 755 /usr/local/libexec/agy
+# agy (Antigravity CLI), at the default antigravity_path of kubeadp-agent. The
+# release name and the checksums come from the manifest the official installer
+# reads (docs/dependencies.md).
+ARG AGY_RELEASE=1.6.7-6098544143237120
+ARG AGY_SHA512_AMD64=2de21550d8eebf98b21e7c5bbb430dadece3dc66a1ae021cab3feeab2fe42b76fc5729f446f4d7158f645225034b78465dcbdbcda4b7cab20500744de58fba6b
+ARG AGY_SHA512_ARM64=07912ba513449f8804faf28dccf258482a104121f1c661f517f61dba1518533abcccef3451ef7b0463648a7260745ef2f088964a1c2de82d9727aacbab57eddd
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) file=linux-x64/cli_linux_x64.tar.gz sum="$AGY_SHA512_AMD64" ;; \
+      arm64) file=linux-arm/cli_linux_arm64.tar.gz sum="$AGY_SHA512_ARM64" ;; \
+      *) echo "no agy for this architecture" >&2; exit 1 ;; \
+    esac \
+    && mkdir -p /usr/local/libexec /tmp/agy \
+    && curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/agy/agy.tar.gz \
+      "https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_RELEASE}/${file}" \
+    && echo "${sum}  /tmp/agy/agy.tar.gz" | sha512sum -c - \
+    && tar -xzf /tmp/agy/agy.tar.gz -C /tmp/agy \
+    && install -m 755 /tmp/agy/antigravity /usr/local/libexec/agy \
+    && rm -rf /tmp/agy
 
+# The engines stay at the versions of the image.
+ENV DISABLE_AUTOUPDATER=1
+ENV OPENCODE_DISABLE_AUTOUPDATE=1
+ENV AGY_CLI_DISABLE_AUTO_UPDATE=1
 
 # Pods mount their persistent home and workspace volumes over these paths.
 ENV HOME=/home/agent

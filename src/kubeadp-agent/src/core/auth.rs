@@ -745,7 +745,11 @@ pub fn auth_flow_env(
     home: &Path,
     config: &Config,
 ) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    let mut env = Vec::new();
+    let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> =
+        crate::sandbox::policy::NO_AUTO_UPDATE_ENV
+            .iter()
+            .map(|key| (key.into(), "1".into()))
+            .collect();
     for var in ["PATH", "TERM", "LANG"] {
         if let Ok(value) = std::env::var(var) {
             env.push((

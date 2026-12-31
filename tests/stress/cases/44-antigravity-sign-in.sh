@@ -192,3 +192,29 @@ case_agysignin_03_signed_out_session_is_reported() {
   }
   poll_until 60 3 "the session started again with the sign-in" _agys_back
 }
+
+# No engine updates itself: the image switches it off and a job sees the same.
+case_agysignin_04_engines_do_not_update_themselves() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  local job="stress-no-update" names="DISABLE_AUTOUPDATER OPENCODE_DISABLE_AUTOUPDATE AGY_CLI_DISABLE_AUTO_UPDATE" n
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  require_agent_ready stress-worker || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<YAML || return 1
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata: { name: ${job}, namespace: ${STRESS_NS} }
+spec:
+  agentRef: { name: stress-worker }
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: env | grep -cE "UPDATER?=1" > update-switches.txt'
+YAML
+  wait_job_phase "$job" Completed 180 || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff"
+  assert_contains "$REST_BODY" "+3" "the job sees all three switches" || return 1
+  for n in $names; do
+    assert_eq "1" "$(kctl -n "$STRESS_NS" exec deploy/stress-worker-server -c kubeadp-agent -- printenv "$n")" "$n on the agent" || return 1
+  done
+}
