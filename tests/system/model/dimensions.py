@@ -558,6 +558,26 @@ SETTABLE = {
     "runtime": ("gvisor",),
 }
 
+# The settings that change how a run is built; the catalogue takes all
+# allowed triples of their values (the "triples of core settings" points).
+# One place: the universe (coverage.py) and the recorder (a run proves the
+# triples it carried) both build on this tuple.
+CORE = ("engine", "hosts", "persistence", "sandbox", "sandbox-access",
+        "access-of-run", "settings-source", "memory", "repository")
+
+
+def triples_of(dims):
+    """The core-setting triples a set of dimension values carries: every
+    three of CORE that are present, 'name=value' joined by ' + ' in CORE
+    order -- the same strings the catalogue's 'triples of core settings'
+    universe is built from, so a run proves exactly the points it carried.
+    """
+    from itertools import combinations
+
+    return [" + ".join("%s=%s" % (n, dims[n]) for n in names)
+            for names in combinations(CORE, 3) if all(n in dims for n in names)]
+
+
 _TEMPLATE_NAME = "__TEMPLATE__"
 
 

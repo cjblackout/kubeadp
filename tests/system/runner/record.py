@@ -302,6 +302,11 @@ class SurfaceRecorder:
         case, the surface may be covered."""
         self._succeeded.setdefault(kind, set()).add(surface)
 
+    def option(self, flag: str) -> None:
+        """A command-line option a zero-exit run passed (prove_cli):
+        covers the 'option of the command line' point for that flag."""
+        self._covered.setdefault("cli_option", set()).add(flag)
+
     def accepted_kinds(self) -> set:
         """Kinds of the manifests the API server accepted in this case."""
         return set(self._kinds)
@@ -332,13 +337,18 @@ class SurfaceRecorder:
         self._record_pairs(obj or {})
 
     def _record_pairs(self, obj: Dict[str, Any]) -> None:
-        """Record '<a>+<b>' pairs of the dimension values ONE run carried.
+        """Record what ONE run carried: the '<a>+<b>' pairs of its
+        dimension values and the triples of core settings.
 
         The settings of a run belong together: a Job/AgentSession is merged
         with its Agent and the Agent's Project (model merge_run) and the
         pairs are recorded for the run, not for a single object. Objects
         without a run context (Agent, Project, CronJob) record their own
-        dimensions."""
+        dimensions.
+
+        They go to 'covered', not 'applied': the case configured the run
+        and asserted its result, and record files are written for passing
+        cases only, so a pair counts only when the run it rode passed."""
         kind = obj.get("kind")
         name = str(((obj.get("metadata") or {}).get("name")) or "")
         self._objects[(kind, name)] = obj
@@ -397,7 +407,9 @@ class SurfaceRecorder:
                 if da == db:
                     continue
                 a, b = sorted(("%s=%s" % (da, va), "%s=%s" % (db, vb)))
-                self._applied.setdefault("pair", set()).add("%s+%s" % (a, b))
+                self._covered.setdefault("pair", set()).add("%s+%s" % (a, b))
+        for t in _dimensions_triples_of(dims):
+            self._covered.setdefault("triple", set()).add(t)
 
     def observe(self, resource: str, action: str, from_state: str,
                 to_state: str, key: str = "", observed: str = "") -> None:
@@ -460,6 +472,16 @@ class SurfaceRecorder:
                 for worker_route in WORKER_MAP.get(rec, ()):
                     self._applied.setdefault("worker", set()).add(worker_route)
         self._covered.setdefault(kind, set()).add(surface)
+        if kind == "rest" and self._role_provider is not None:
+            try:
+                role = self._role_provider()
+            except Exception:
+                role = ""
+            if role:
+                # The route answered under the role the run carried: the
+                # 'route x role' point is proven by the same assertion.
+                self._covered.setdefault(
+                    "rest_role", set()).add("%s as %s" % (surface, role))
 
     # -- internal walkers ---------------------------------------------------
 
@@ -599,6 +621,18 @@ def _dimensions_merge_run(workload: Dict[str, Any], agent: Optional[Dict[str, An
     import dimensions as _dimensions
 
     return _dimensions.merge_run(workload, agent, project)
+
+
+def _dimensions_triples_of(dims: Dict[str, str]) -> list:
+    """The core-setting triples the run carried (model dimensions)."""
+    import sys
+
+    mp = _model_path()
+    if mp not in sys.path:
+        sys.path.insert(0, mp)
+    import dimensions as _dimensions
+
+    return _dimensions.triples_of(dims)
 
 
 def _transitions_module():
