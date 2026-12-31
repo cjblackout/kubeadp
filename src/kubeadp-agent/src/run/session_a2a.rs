@@ -314,16 +314,18 @@ mod tests {
         }
     }
 
-    fn build_session_a2a(
-        root: PathBuf,
-        rows: &[(&str, SessionStatus, Option<&str>, Option<&str>, bool)],
-        ladder: LadderConfig,
-    ) -> (
+    type SessionFixture = (
         Arc<RunA2A>,
         Arc<SessionTarget>,
         Arc<SessionsApiState>,
         Option<Arc<SessionControl>>,
-    ) {
+    );
+
+    fn build_session_a2a(
+        root: PathBuf,
+        rows: &[(&str, SessionStatus, Option<&str>, Option<&str>, bool)],
+        ladder: LadderConfig,
+    ) -> SessionFixture {
         let mut st = SupervisorState::new(100);
         let controls = SessionControlRegistry::new();
         let mut first_ctrl = None;
