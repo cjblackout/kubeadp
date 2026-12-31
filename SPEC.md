@@ -208,6 +208,7 @@ Controller-managed hashes, timestamps and boot ID annotations are internal and a
 
 Rules that must always hold:
 
+- A Job that was submitted to the worker but whose start has not answered yet (for example because the Agent is still preparing it — memory recall, worktree — longer than the operator's submit timeout) stays `Pending` with `Ready` reason `AgentPreparing`, and the operator re-checks it quickly (every 2 s) instead of the bounded backoff of other transient submit errors (`SubmitRetrying`). The repeated start request carries the same idempotency key, and the Agent answers it at once — idempotent when the job was already launched or reached a final state, `409 start_in_progress` while it is still preparing.
 - A non-terminal Job whose worker is unreachable is re-checked with bounded backoff (max 30 s), never dropped.
 - A stalled job (no progress for the stall threshold — default 20 m — and no busy child) is retried with backoff (default 2 retries); after the last retry it fails with reason `JobStalled`. Policy precedence: Job > Agent/template > KubeadpConfig `workerDefaults` > built-in defaults.
 - A Job the worker no longer knows fails with worker status `lost` (condition `JobLost`). A job or retry that is still starting its engine counts as alive.
