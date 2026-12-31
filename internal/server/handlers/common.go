@@ -648,6 +648,19 @@ func parseSinceSeconds(q url.Values) *int64 {
 	return &n
 }
 
+// podLogError maps a refused log request to the answer of this API.
+func podLogError(err error) (int, string) {
+	switch {
+	case apierrors.IsForbidden(err):
+		return http.StatusForbidden, "Forbidden"
+	case apierrors.IsBadRequest(err):
+		// The container does not exist, has not started yet or has no previous run.
+		return http.StatusConflict, "Logs are not available"
+	default:
+		return http.StatusBadGateway, "Failed to get logs"
+	}
+}
+
 // streamPodLogs writes the logs of a pod to the response using the options
 // supplied by the caller. When follow is false it returns the tail as plain
 // text; when follow is true it streams the tail and then live output as
@@ -677,16 +690,8 @@ func streamPodLogs(w http.ResponseWriter, r *http.Request, clientset kubernetes.
 	}
 	stream, err := clientset.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, logOptions).Stream(r.Context())
 	if err != nil {
-		// The container does not exist, has not started yet or has no previous run.
-		if apierrors.IsBadRequest(err) {
-			writeError(w, http.StatusConflict, "Logs are not available", err.Error())
-			return
-		}
-		if apierrors.IsForbidden(err) {
-			writeError(w, http.StatusForbidden, "Forbidden", err.Error())
-			return
-		}
-		writeError(w, http.StatusBadGateway, "Failed to get logs", err.Error())
+		status, title := podLogError(err)
+		writeError(w, status, title, err.Error())
 		return
 	}
 	defer func() { _ = stream.Close() }()

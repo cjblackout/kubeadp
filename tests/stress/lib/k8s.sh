@@ -355,7 +355,8 @@ spec:
       size: 256Mi
     workspace:
       size: 1Gi
-  podSpec:
+  podSpec:${STRESS_RUNTIME_CLASS:+
+    runtimeClassName: ${STRESS_RUNTIME_CLASS}}
     resources:
       requests:
         cpu: ${STRESS_POD_CPU_REQUEST}
@@ -408,7 +409,8 @@ spec:
       size: 1Gi
   teamRef:
     name: ${peer_group}
-  podSpec:
+  podSpec:${STRESS_RUNTIME_CLASS:+
+    runtimeClassName: ${STRESS_RUNTIME_CLASS}}
     resources:
       requests:
         cpu: ${STRESS_POD_CPU_REQUEST}

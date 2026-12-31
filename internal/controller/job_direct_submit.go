@@ -537,7 +537,7 @@ func (r *JobReconciler) submitJobToWorker(
 		if req.Access.Token != "" || req.Access.ServerToken != "" {
 			run.setIssued(withAccess)
 		}
-		if err := run.record(ctx, r.Client, req.Access, withAccess, agentBootID(agent)); err != nil {
+		if err := run.record(ctx, r.Client, req.Access, withAccess, agentBootID(agent)); err != nil && !isHarmlessWriteError(err) {
 			logging.Fail(logger, logging.LevelWarn, "job-access-token-record:"+job.Namespace+"/"+job.Name, "record the access token annotations", err,
 				logging.Object("Job", job.Namespace, job.Name), logging.Action("degraded"), logging.Hint("the token is delivered; its issuance is recorded on the next reconcile"))
 		}
@@ -545,7 +545,7 @@ func (r *JobReconciler) submitJobToWorker(
 	if req.Credentials != nil {
 		run := jobRunCredsRun(job)
 		run.setCondition(metav1.ConditionTrue, runCredsReasonDelivered, "Per-run credentials were delivered")
-		if err := run.record(ctx, r.Client, runCredsHash, agentBootID(agent)); err != nil {
+		if err := run.record(ctx, r.Client, runCredsHash, agentBootID(agent)); err != nil && !isHarmlessWriteError(err) {
 			logging.Fail(logger, logging.LevelWarn, "job-run-creds-record:"+job.Namespace+"/"+job.Name, "record the per-run credential annotations", err,
 				logging.Object("Job", job.Namespace, job.Name), logging.Action("degraded"), logging.Hint("the credentials were delivered; their fingerprint is recorded on the next reconcile"))
 		}

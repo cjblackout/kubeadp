@@ -37,7 +37,7 @@ spec:
       - ServerSideApply=true
 ```
 
-Pin `targetRevision` to the release chart version you deploy. For a **breaking release** (such as `2026.12.1` to `2026.12.2`):
+Pin `targetRevision` to the release chart version you deploy. Leave `controller.image.tag`, `server.image.tag` and `agent.image` unset: the chart names the images of its release. A tag set in the values can reach the cluster before the new chart does, and then the `preflight` hook of the new image runs with the permissions of the old chart and fails. For a **breaking release** (such as `2026.12.1` to `2026.12.2`):
 
 1. Pause auto-sync on the kubeadp `Application` so Argo CD does not apply the new CRDs before you migrate objects.
 2. Complete every pre-upgrade step in the release guide (back up objects and move removed fields).
