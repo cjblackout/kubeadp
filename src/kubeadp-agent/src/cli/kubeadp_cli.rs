@@ -1097,7 +1097,10 @@ fn run_job_command(
             let body =
                 operator_start_job_body(agent_name, &args.start, args.repository.as_deref(), &cwd)?;
             if args.dry_run {
-                println!("{}", render_item_value(&body, eff_output(args.output))?);
+                println!(
+                    "{}",
+                    render_item_value(&body, eff_output(args.output), Some(ResourceKind::Jobs))?
+                );
                 return Ok(());
             }
             let v = client.post_json(&format!("/api/v1/namespaces/{}/jobs", ns), Some(&body))?;
@@ -1106,7 +1109,10 @@ fn run_job_command(
                 .or_else(|| v.get("metadata").and_then(|m| m.get("name")))
                 .and_then(Value::as_str)
                 .map(ToString::to_string);
-            println!("{}", render_item_value(&v, eff_output(args.output))?);
+            println!(
+                "{}",
+                render_item_value(&v, eff_output(args.output), Some(ResourceKind::Jobs))?
+            );
             if args.wait {
                 let name = created_name.ok_or_else(|| {
                     anyhow::anyhow!("server response did not include the created Job name")
@@ -1129,15 +1135,30 @@ fn run_job_command(
             )?;
         }
         JobCommand::Get(args) => {
+            let output = eff_output(args.output);
             crate::cli::cluster::run_get(
                 client,
                 ResourceKind::Jobs,
                 Some(&args.name),
                 ns,
                 false,
-                eff_output(args.output),
+                output,
                 false,
             )?;
+            // A job that did not complete says why: the terminal condition
+            // message carries the recorded cause (the worker reports it as
+            // the job's reason). JSON/YAML output already carries it.
+            if !matches!(output, OutputFormat::Json | OutputFormat::Yaml) {
+                let val = client.get_json(&ClusterClient::get_path(
+                    ResourceKind::Jobs,
+                    ns,
+                    &args.name,
+                ))?;
+                if let Some(message) = crate::cli::cluster::job_terminal_cause(&val) {
+                    println!("Reason: {message}");
+                    return Err(CliExit(1).into());
+                }
+            }
         }
         JobCommand::Logs(args) => {
             if args.follow {
@@ -1178,9 +1199,40 @@ fn run_job_command(
             if global_json {
                 println!("{}", serde_json::to_string_pretty(&v)?);
             } else if let Some(report) = v.get("report").and_then(Value::as_str) {
-                println!("{}", report);
+                if !report.is_empty() {
+                    println!("{}", report);
+                }
             } else {
                 println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+            // A job that did not complete is a non-zero exit and says why:
+            // the recorded cause (reason), or the agent's error text.
+            if !global_json {
+                let failed = v.get("status").and_then(Value::as_str).is_some_and(|s| {
+                    matches!(
+                        s,
+                        "failed" | "incomplete" | "quota-exhausted" | "self-terminated" | "killed"
+                    )
+                });
+                if failed {
+                    let cause = ["reason", "error"]
+                        .iter()
+                        .find_map(|k| v.get(*k).and_then(Value::as_str))
+                        .filter(|s| !s.trim().is_empty());
+                    match (v.get("status").and_then(Value::as_str), cause) {
+                        (Some("killed"), Some(reason)) => {
+                            // Same line the local worker prints: the kill
+                            // reason, not an agent error.
+                            eprintln!("Job ended: {reason}");
+                        }
+                        (Some("killed"), None) => {}
+                        (_, Some(cause)) => {
+                            eprintln!("Error reported by agent: {cause}");
+                        }
+                        (_, None) => {}
+                    }
+                    return Err(CliExit(1).into());
+                }
             }
         }
         JobCommand::Files(args) => {
@@ -2525,20 +2577,20 @@ fn run_a2a_command(
         A2aCommand::Directory { output } => {
             let path = format!("/api/v1/a2a/v1/directory?namespace={namespace}");
             let val = client.get_json(&path)?;
-            println!("{}", render_list_value(&val, "entries", eff(output))?);
+            println!("{}", render_list_value(&val, "entries", eff(output), None)?);
             Ok(())
         }
         A2aCommand::Policies { command } => match command {
             A2aPoliciesCommand::List { output } => {
                 let path = format!("/api/v1/namespaces/{namespace}/a2apolicies");
                 let val = client.get_json(&path)?;
-                println!("{}", render_list_value(&val, "items", eff(output))?);
+                println!("{}", render_list_value(&val, "items", eff(output), None)?);
                 Ok(())
             }
             A2aPoliciesCommand::Get { name, output } => {
                 let path = format!("/api/v1/namespaces/{namespace}/a2apolicies/{name}");
                 let val = client.get_json(&path)?;
-                println!("{}", render_item_value(&val, eff(output))?);
+                println!("{}", render_item_value(&val, eff(output), None)?);
                 Ok(())
             }
             A2aPoliciesCommand::Delete { name } => {
@@ -2557,7 +2609,7 @@ fn run_a2a_command(
                 println!("Audit is off (no A2A audit events recorded).");
                 return Ok(());
             }
-            println!("{}", render_list_value(&val, "rows", output)?);
+            println!("{}", render_list_value(&val, "rows", output, None)?);
             Ok(())
         }
     }
