@@ -85,6 +85,9 @@ fn check_cfg_satisfied(map: &serde_json::Map<String, Value>, workdirs: &[&Path])
     if map.get("bypassPermissionsModeAccepted") != Some(&Value::Bool(true)) {
         return false;
     }
+    if map.get("hasSeenAutoDefaultNudge") != Some(&Value::Bool(true)) {
+        return false;
+    }
     if let Some(Value::Object(ref projects)) = map.get("projects") {
         for dir in workdirs {
             let dir_key = dir.to_string_lossy().to_string();
@@ -114,6 +117,11 @@ fn update_cfg_map(map: &mut serde_json::Map<String, Value>, workdirs: &[&Path]) 
     }
     if map.get("bypassPermissionsModeAccepted") != Some(&Value::Bool(true)) {
         map.insert("bypassPermissionsModeAccepted".to_string(), json!(true));
+    }
+    // The question for another default permission mode, which a start without a
+    // valid sign-in shows, takes every message until somebody answers it.
+    if map.get("hasSeenAutoDefaultNudge") != Some(&Value::Bool(true)) {
+        map.insert("hasSeenAutoDefaultNudge".to_string(), json!(true));
     }
     if !map.contains_key("projects") || !map["projects"].is_object() {
         map.insert("projects".to_string(), json!({}));
@@ -332,6 +340,7 @@ fn update_a2a_hooks(map: &mut serde_json::Map<String, Value>) {
 ///   - hasCompletedOnboarding=true
 ///   - theme (present with any value)
 ///   - bypassPermissionsModeAccepted=true
+///   - hasSeenAutoDefaultNudge=true
 ///   - projects[<each workdir>].hasTrustDialogAccepted=true
 ///   - settings: skipDangerousModePermissionPrompt=true
 ///   - settings: permissions.defaultMode="bypassPermissions"
@@ -450,6 +459,7 @@ mod tests {
         assert_eq!(cfg_json["theme"], "dark");
         assert_eq!(cfg_json["lastOnboardingVersion"], "2.1.278");
         assert_eq!(cfg_json["bypassPermissionsModeAccepted"], true);
+        assert_eq!(cfg_json["hasSeenAutoDefaultNudge"], true);
         assert_eq!(
             cfg_json["projects"]["/home/coder"]["hasTrustDialogAccepted"],
             true
