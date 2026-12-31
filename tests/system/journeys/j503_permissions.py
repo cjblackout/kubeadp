@@ -75,12 +75,15 @@ def _perms_real(ctx, engine) -> None:
             code, body = rest.get_json(
                 "%s/jobs/%s/permissions" % (base, jobname))
             last["code"], last["body"] = code, body
-            return body if code == 200 else None
+            # Readiness is the 200, not a truthy body: the documented answer
+            # for a run without permissions is the empty list.
+            return [body] if code == 200 else None
 
         def _state():
             return "HTTP %s, body %s" % (last["code"], str(last["body"])[:120])
 
-        body = _poll(ctx, "j503.perms.answer", _answer, _state, 180.0, 3.0)
+        answered = _poll(ctx, "j503.perms.answer", _answer, _state, 180.0, 3.0)
+        body = answered[0]
         ctx.prove("rest",
                   "GET /api/v1/namespaces/{namespace}/jobs/{name}/permissions",
                   isinstance(body, list), True,

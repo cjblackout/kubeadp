@@ -148,8 +148,11 @@ def _case_session_delete_timeout(ctx, engine):
                 "j591-01 agent suspended", False,
                 "timed out waiting for the agent's pods to go away; last pods: %r"
                 % (last[0],))
-        resp = ctx.env.rest.delete("/api/v1/namespaces/%s/agentsessions/%s" % (ns, sess))
-        ctx.assert_eq("j591-01 session delete", resp.status_code, 204, resp.text)
+        # rest.delete returns the raw tuple (status, headers, body-bytes).
+        code, _headers, body = ctx.env.rest.delete(
+            "/api/v1/namespaces/%s/agentsessions/%s" % (ns, sess))
+        ctx.assert_eq("j591-01 session delete", code, 204,
+                      body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else str(body))
         # The deletion cannot reach the worker and gives up after its timeout,
         # recording why before the session is deleted anyway.
         _wait_event(ctx, "agentsession", sess, "DeleteSessionTimeout", 300,
@@ -189,8 +192,10 @@ def _case_worker_job_not_cleaned(ctx, engine):
             pod, ns,
             ["bash", "-c", "chmod 555 %s/%s/jobs/%s" % (workspace, project, worker_id)],
             container)
-        resp = ctx.env.rest.delete("/api/v1/namespaces/%s/jobs/%s" % (ns, name))
-        ctx.assert_eq("j591-02 job delete", resp.status_code, 204, resp.text)
+        code, _headers, body = ctx.env.rest.delete(
+            "/api/v1/namespaces/%s/jobs/%s" % (ns, name))
+        ctx.assert_eq("j591-02 job delete", code, 204,
+                      body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else str(body))
         # The kill succeeds, the clean fails, and the controller records it
         # before deleting the job anyway (a worker that is down does not
         # block the deletion).

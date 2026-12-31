@@ -916,7 +916,11 @@ class FakeCluster:
             return 1, str(e)
         return 0, ""
 
-    def delete_kind(self, kind: str, name: str, namespace: str) -> None:
+    def delete_kind(self, kind: str, name: str, namespace: str,
+                    wait: bool = True) -> None:
+        # The fake deletes immediately and never blocks, so `wait` only keeps
+        # the signature in sync with the real cluster client.
+        del wait
         self.objects.pop((kind.lower(), namespace, name), None)
 
     def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:
@@ -942,7 +946,11 @@ class FakeCluster:
         self.apply(obj)
         return obj
 
-    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any],
+                     wait_ready: bool = True) -> Dict[str, Any]:
+        # The fake never blocks on readiness; the parameter keeps the
+        # signature in sync with the real cluster client.
+        del wait_ready
         spec = dict(spec or {})
         spec.setdefault("teamRef", {"name": "journeys"})
         if not spec.get("projects"):

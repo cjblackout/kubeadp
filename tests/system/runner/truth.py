@@ -210,10 +210,15 @@ class Cluster:
         )
         return proc.returncode, (proc.stderr + proc.stdout).decode("utf-8", "replace")
 
-    def delete_kind(self, kind: str, name: str, namespace: str) -> None:
+    def delete_kind(self, kind: str, name: str, namespace: str,
+                    wait: bool = True) -> None:
+        # wait=False issues the delete (setting the deletionTimestamp) and
+        # returns without waiting for the object to disappear: a deletion a
+        # finalizer blocks would hang the call otherwise.
+        extra = [] if wait else ["--wait=false"]
         self._run(
             "kubectl", "delete", resource(kind), name, "-n", namespace,
-            "--ignore-not-found", allow_fail=True,
+            "--ignore-not-found", *extra, allow_fail=True,
         )
 
     def exec_in_pod(self, pod: str, namespace: str, command: List[str],
@@ -570,11 +575,14 @@ class Cluster:
         obj = self.get(kind, name, namespace) or {}
         return bool((obj.get("metadata") or {}).get("deletionTimestamp"))
 
-    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any],
+                     wait_ready: bool = True) -> Dict[str, Any]:
         """Provision (or re-configure) an Agent the case names by its literal
         name, self-contained like provision_agent: the mock-engine delivery
         (ConfigMap, RBAC) is ensured and the Agent runs the mock binaries.
         A Job on this Agent must name it; the Job's engine picks the mock.
+        wait_ready=False leaves a deliberately not-ready Agent as it is and
+        returns right after the apply (a case that wants a broken Agent).
 
         The case's spec (engine, role, maxConcurrentJobs, quota, persistence,
         projects, podSpec, ...) is merged with the mock wiring and the per-run
@@ -657,7 +665,8 @@ class Cluster:
             self._run("kubectl", "wait", "--for=delete", resource("agent") + "/" + name, "-n", namespace,
                       "--timeout=110s", allow_fail=True)
         self.apply(agent)
-        self.wait_agent_ready(name, namespace)
+        if wait_ready:
+            self.wait_agent_ready(name, namespace)
         self._agents.setdefault(namespace, [])
         if name not in self._agents[namespace]:
             self._agents[namespace].append(name)

@@ -18,6 +18,15 @@ them from what passing runs really did: the settings of the objects a
 case created (merged into one run view by `record.py`) and the states it
 observed on them.
 
+## The contract of the tables
+
+`contract.py` says how an area supplies rows, probes, drivers, observers,
+invariants and scenario functions; `rows/<area>.py` holds them, and
+`rows/examples.py` shows one of each. The program makes and runs the cases:
+no area writes its own runner. `python3 tests/system/runner/test_contract.py`
+checks that every row fits the catalogue and has a probe. A probe reads the
+effect in the product, never the field that was just written.
+
 ## The area files
 
 `areas/<area>.md` maps one area's points (from `tests/system/catalogue.py`)
