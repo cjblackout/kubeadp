@@ -4,10 +4,12 @@
 # the same reason shows on the object condition.
 
 # _errlog_line prints the newest controller log line matching a message and
-# object name; controller log lines are one JSON object each.
+# object name; controller log lines are one JSON object each. A line about the
+# object a controller works on names it as controllerKind and name; it is read
+# like a line about any other object.
 _errlog_line() { # msg objectName
   kctl -n "$STRESS_OPERATOR_NS" logs deploy/"$STRESS_CONTROLLER_DEPLOY" --since=8m 2>/dev/null \
-    | jq -c --arg m "$1" --arg n "$2" 'select(.msg == $m and .objectName == $n)' 2>/dev/null \
+    | jq -c --arg m "$1" --arg n "$2" '.objectKind //= .controllerKind | .objectName //= .name | select(.msg == $m and .objectName == $n)' 2>/dev/null \
     | tail -1
 }
 
