@@ -252,6 +252,14 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		var retryCredsHash string
 		var retryAgent *kubeadpv1alpha1.Agent
 		if req.Type == "retry" {
+			// Carry the Job's CURRENT compaction.beforeRetry with the retry. The
+			// value is read at retry time, not only at start: a change made to a
+			// finished Job is honoured on the next retry. An explicit request or
+			// the kubeadp.io/retry-compact annotation still wins over the spec.
+			if req.Compact == nil && job.Spec.Compaction != nil && job.Spec.Compaction.BeforeRetry != nil {
+				v := *job.Spec.Compaction.BeforeRetry
+				req.Compact = &v
+			}
 			if err := r.restoreJobAccess(ctx, job); err != nil {
 				record(req, "", err)
 				r.recordActionFailure(job, req, err)
