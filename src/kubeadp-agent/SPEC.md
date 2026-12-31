@@ -1658,7 +1658,13 @@ runtime is always auto-detected, never user-overridable.
 worktree, an engine program the agent asks something, a stream-json attach. The
 private tmp and the relay directory are named after `agent_id` and removed by
 the launcher that ends, so a helper uses `<agent_id>-helper-<pid>` for both. The
-next helper removes the directories of helpers that were killed.
+next helper removes the directories of helpers that were killed. The helper
+policy also leaves out what only the run needs: the run's message-socket folder
+(`<state_root>/a2a-sock/<run>`) and its per-run access/credentials folder
+(`run_access_dir`) are dropped before anything is mounted, because the job may
+end while the helper runs and a bind of a vanished directory would fail. The
+worktree, the repository and the hardened environment the helper does need are
+untouched.
 
 ### 6.2 Detection and backends
 Detection order: (1) `/proc/version` contains `gvisor` (case-insensitive) →
@@ -2027,9 +2033,12 @@ NetworkPolicies (pod level), not from the sandbox; the only sandbox-level
 network restriction is the opt-in `relay` mode.
 - `host`/`shared`: agent retains the pod netns.
 - `relay`: loopback-only netns; no direct external/pod-local connectivity.
-  - Outer proxy runs in the pod netns before fork, on a per-agent Unix socket dir
-    `/tmp/kubeadp-relay-<agent_id|agent>` (0700, owner-checked), socket
-    `<dir>/proxy.sock`; bind failure aborts.
+  - Outer proxy runs in the pod netns as a child process forked before the first
+    unshare (so it keeps the pod netns, may create connection threads, and never
+    holds the run secret or inherited descriptors), on a per-agent Unix socket
+    dir `/tmp/kubeadp-relay-<agent_id|agent>` (0700, owner-checked), socket
+    `<dir>/proxy.sock`; bind/start failure aborts (fail closed), and the proxy
+    dies with the launcher.
   - Inner relay `relay-inner <socket-path>` binds `127.0.0.1:3128` and forwards
     across the Unix socket (gvisor: socket bind-mounted into private tmp; kata/
     runc-Landlock: path used directly).
@@ -2071,9 +2080,12 @@ command verbatim; empty element = `.`; fallback
   and outside the sandbox, for all backends, so no special mount is needed.
   Its in-sandbox path is exported as `KUBEADP_A2A_LOCAL_SOCKET`. The socket
   serves the delivery API of §7.14 for that one run and nothing else; it is
-  removed when the run's process exits. It is the same in `host` and `relay`
-  mode, so the destination filter of §6.7 has no exception: the pod's TCP
-  listener is never reachable through the relay.
+  removed when the run's process exits. Should that process die without
+  cleanup, the daemon sweeps leftover `<state_root>/a2a-sock/<run_id>` folders
+  at startup and periodically (like the credential sweeps), removing only those
+  of runs that are no longer live and never the one of a running job or session.
+  It is the same in `host` and `relay` mode, so the destination filter of §6.7
+  has no exception: the pod's TCP listener is never reachable through the relay.
 - A supervised session launcher exiting `125` records the session's last exit
   reason as `sandbox-setup-failed (rc=125): <reason>` (first non-empty launcher
   output line, capped 200 chars).
