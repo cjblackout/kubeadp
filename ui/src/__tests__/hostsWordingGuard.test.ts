@@ -3,9 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const UI_FILES = [
-  'src/pages/AgentsPage.tsx',
+  'src/pages/resourceKinds.tsx',
   'src/pages/AgentDetailPage.tsx',
-  'src/pages/TeamsPage.tsx',
   'src/pages/TeamDetailPage.tsx',
   'src/components/AgentForm.tsx',
   'src/components/AgentTemplateForm.tsx',

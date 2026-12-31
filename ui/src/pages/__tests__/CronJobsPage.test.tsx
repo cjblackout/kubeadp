@@ -4,7 +4,8 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import api from '../../api/client';
-import CronJobsPage from '../CronJobsPage';
+import ResourceListPage from '../ResourceListPage';
+const CronJobsPage = () => <ResourceListPage kind="cronjobs" />;
 
 describe('CronJobsPage', () => {
   beforeEach(() => {

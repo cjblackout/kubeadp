@@ -3,7 +3,8 @@ import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { Route, Routes } from 'react-router-dom';
 import api from '../../api/client';
 import { renderWithProviders } from '../../test/utils';
-import AgentEditPage from '../AgentEditPage';
+import ResourceFormPage from '../ResourceFormPage';
+const AgentEditPage = () => <ResourceFormPage kind="agents" mode="edit" />;
 
 describe('AgentEditPage', () => {
   beforeEach(() => {

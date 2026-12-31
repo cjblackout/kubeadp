@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
-import AgentCreatePage from '../AgentCreatePage';
+import ResourceFormPage from '../ResourceFormPage';
+const AgentCreatePage = () => <ResourceFormPage kind="agents" mode="create" />;
 import api from '../../api/client';
 
 // Mock TimeAgo to avoid timing issues

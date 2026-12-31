@@ -5,7 +5,8 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import api from '../../api/client';
-import AgentsPage from '../AgentsPage';
+import ResourceListPage from '../ResourceListPage';
+const AgentsPage = () => <ResourceListPage kind="agents" />;
 
 describe('AgentsPage', () => {
   beforeEach(() => {

@@ -6,7 +6,8 @@ import { Routes, Route } from 'react-router-dom';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import api from '../../api/client';
-import TeamsPage from '../TeamsPage';
+import ResourceListPage from '../ResourceListPage';
+const TeamsPage = () => <ResourceListPage kind="teams" />;
 import TeamDetailPage from '../TeamDetailPage';
 
 function setNs(ns: string) {

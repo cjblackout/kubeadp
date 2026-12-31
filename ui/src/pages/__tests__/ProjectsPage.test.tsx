@@ -3,7 +3,8 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../../test/utils';
 import api, { ApiError } from '../../api/client';
-import { ProjectsPage } from '../ProjectsPage';
+import ResourceListPage from '../ResourceListPage';
+const ProjectsPage = () => <ResourceListPage kind="projects" />;
 
 function setNs(ns: string) {
   document.cookie = `kubeadp_namespace=${encodeURIComponent(ns)};path=/`;
