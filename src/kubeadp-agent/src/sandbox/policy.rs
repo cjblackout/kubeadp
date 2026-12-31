@@ -489,7 +489,7 @@ impl SandboxPolicy {
     /// or in `grants.env` if grants are configured.
     /// Patterns support simple trailing `*` wildcard (e.g. `A2A_*`, `EXAMPLE_*`).
     /// Sensitive operator credentials and secret file paths are hard-denied regardless of allow patterns.
-    pub fn is_env_allowed(&self, var_name: &str) -> bool {
+    pub fn is_env_allowed(&self, var_name: &str, value: &str) -> bool {
         // Hard deny check: operator tokens, root keys, git credentials, and operator secret files.
         // Exception: supervised session processes (`PolicyRole::Session`) may receive
         // `OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD` when explicitly granted so
@@ -501,7 +501,7 @@ impl SandboxPolicy {
             return true;
         }
         let session_opencode_pw = self.role == PolicyRole::Session && opencode_pw;
-        if !session_opencode_pw && is_env_denied(var_name, self.run_access_dir.as_deref()) {
+        if !session_opencode_pw && is_env_denied(var_name, value, self.run_access_dir.as_deref()) {
             return false;
         }
 
@@ -537,7 +537,7 @@ impl SandboxPolicy {
     {
         env_iter
             .into_iter()
-            .filter(|(k, _)| self.is_env_allowed(k))
+            .filter(|(k, v)| self.is_env_allowed(k, v))
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
     }
@@ -880,7 +880,10 @@ pub fn expand_hidden_path(path: &Path) -> Vec<PathBuf> {
 /// authenticate against the pod-local inbox HTTP API, so it must reach the
 /// sandbox (it is in the default `env_allow`). It is not an operator or
 /// root-key secret.
-pub fn is_env_denied(var_name: &str, run_access_dir: Option<&Path>) -> bool {
+///
+/// `value` is the value the run would receive. It is never read from the
+/// environment of this process, which a backend may have cleared already.
+pub fn is_env_denied(var_name: &str, value: &str, run_access_dir: Option<&Path>) -> bool {
     if var_name.starts_with("KUBEADP_API_TOKEN")
         || var_name.starts_with("KUBEADP_JOBSET_ROOT_KEY")
         || var_name.starts_with("KUBEADP_GIT_")
@@ -889,39 +892,28 @@ pub fn is_env_denied(var_name: &str, run_access_dir: Option<&Path>) -> bool {
         || var_name == "OPENCODE_PASSWORD"
         || var_name == "OPENCODE_SERVER_PASSWORD"
         || var_name == "KUBEADP_REPO_SYNC_TOKEN"
-        || (var_name.ends_with("_TOKEN_FILE") && !is_run_token_file(var_name, run_access_dir))
+        || (var_name.ends_with("_TOKEN_FILE")
+            && !is_run_token_file(var_name, value, run_access_dir))
         || var_name.ends_with("_ROOT_KEY_FILE")
     {
         return true;
     }
-    // Also check if the variable's value in the current environment names the operator token or root key file
-    if let Ok(val) = std::env::var(var_name) {
-        let val_trimmed = val.trim();
-        if !val_trimmed.is_empty() {
-            let p = Path::new(val_trimmed);
-            if let Some(token_p) = operator_token_file_path() {
-                if p == token_p
-                    || matches!(
-                        (std::fs::canonicalize(p), std::fs::canonicalize(&token_p)),
-                        (Ok(a), Ok(b)) if a == b
-                    )
-                {
-                    return true;
-                }
-            }
-            if let Some(root_p) = jobset_root_key_file_path() {
-                if p == root_p
-                    || matches!(
-                        (std::fs::canonicalize(p), std::fs::canonicalize(&root_p)),
-                        (Ok(a), Ok(b)) if a == b
-                    )
-                {
-                    return true;
-                }
-            }
-        }
+    // Also check if the value names the operator token or root key file.
+    let value = value.trim();
+    if value.is_empty() {
+        return false;
     }
-    false
+    let p = Path::new(value);
+    [operator_token_file_path(), jobset_root_key_file_path()]
+        .into_iter()
+        .flatten()
+        .any(|secret| {
+            p == secret
+                || matches!(
+                    (std::fs::canonicalize(p), std::fs::canonicalize(&secret)),
+                    (Ok(a), Ok(b)) if a == b
+                )
+        })
 }
 
 /// Whether `var_name` is the run's own server token file pointer: the name is
@@ -937,14 +929,11 @@ pub fn is_env_denied(var_name: &str, run_access_dir: Option<&Path>) -> bool {
 /// restart the directory is recreated but the token file arrives a few
 /// seconds later, and the variable must pass in the meantime. Fails closed:
 /// a missing or unresolvable directory is denied.
-fn is_run_token_file(var_name: &str, run_access_dir: Option<&Path>) -> bool {
+fn is_run_token_file(var_name: &str, value: &str, run_access_dir: Option<&Path>) -> bool {
     if var_name != SERVER_TOKEN_FILE_ENV {
         return false;
     }
     let Some(dir) = run_access_dir else {
-        return false;
-    };
-    let Ok(value) = std::env::var(var_name) else {
         return false;
     };
     let value = value.trim();
@@ -1268,10 +1257,10 @@ mod tests {
             })
         );
         assert_eq!(policy.net, "shared");
-        assert!(policy.is_env_allowed("PATH"));
-        assert!(policy.is_env_allowed("A2A_SOMETHING"));
-        assert!(policy.is_env_allowed("KUBEADP_ROLE"));
-        assert!(!policy.is_env_allowed("EXAMPLE_API_TOKEN"));
+        assert!(policy.is_env_allowed("PATH", "value"));
+        assert!(policy.is_env_allowed("A2A_SOMETHING", "value"));
+        assert!(policy.is_env_allowed("KUBEADP_ROLE", "value"));
+        assert!(!policy.is_env_allowed("EXAMPLE_API_TOKEN", "value"));
     }
 
     #[test]
@@ -1286,13 +1275,13 @@ mod tests {
             None,
             None,
         );
-        assert!(!base.is_env_allowed(CLAUDE_OAUTH_TOKEN_ENV));
+        assert!(!base.is_env_allowed(CLAUDE_OAUTH_TOKEN_ENV, "value"));
 
         // The claude-job policy adds the NAME to `env_allow` so the pod's
         // CLAUDE_CODE_OAUTH_TOKEN value passes the sandbox-exec env filter
         // into the agent process.
         let policy = base.clone().allow_claude_oauth_env();
-        assert!(policy.is_env_allowed(CLAUDE_OAUTH_TOKEN_ENV));
+        assert!(policy.is_env_allowed(CLAUDE_OAUTH_TOKEN_ENV, "value"));
 
         // Idempotent: a second call does not duplicate the entry.
         let policy = policy.allow_claude_oauth_env();
@@ -1361,7 +1350,10 @@ mod tests {
         // parent directory: after a daemon restart the directory is recreated
         // but the token file arrives later, so the file must NOT exist. The
         // Agent's own token file and every other run's directory stay denied.
+        // The value comes from the caller: the gVisor backend clears the
+        // environment of its process, so nothing here sets the variable.
         let _guard = crate::test_env_lock();
+        std::env::remove_var(SERVER_TOKEN_FILE_ENV);
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("runtime");
         // The run's directory exists but is EMPTY (restart, token pending).
@@ -1383,33 +1375,33 @@ mod tests {
         policy.run_access_dir = Some(dir.clone());
 
         // Own directory, file not there yet: allowed (it arrives later).
-        std::env::set_var(SERVER_TOKEN_FILE_ENV, dir.join("server-token"));
+        let value = dir.join("server-token").display().to_string();
         assert!(
-            policy.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            policy.is_env_allowed(SERVER_TOKEN_FILE_ENV, &value),
             "the run's own (not yet delivered) server token file passes the sandbox"
         );
         // Own directory, file delivered: still allowed.
         std::fs::write(dir.join("server-token"), b"tok\n").unwrap();
         assert!(
-            policy.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            policy.is_env_allowed(SERVER_TOKEN_FILE_ENV, &value),
             "the run's own delivered server token file passes the sandbox"
         );
         // Another run's directory: denied.
-        std::env::set_var(SERVER_TOKEN_FILE_ENV, other_dir.join("server-token"));
+        let value = other_dir.join("server-token").display().to_string();
         assert!(
-            !policy.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            !policy.is_env_allowed(SERVER_TOKEN_FILE_ENV, &value),
             "another run's server token file stays denied"
         );
         // The Agent's own token file (another directory): denied.
-        std::env::set_var(SERVER_TOKEN_FILE_ENV, agent_dir.join("server-token"));
+        let value = agent_dir.join("server-token").display().to_string();
         assert!(
-            !policy.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            !policy.is_env_allowed(SERVER_TOKEN_FILE_ENV, &value),
             "the agent's own token file stays denied"
         );
         // A non-file value fails closed.
-        std::env::set_var(SERVER_TOKEN_FILE_ENV, tmp.path());
+        let value = tmp.path().display().to_string();
         assert!(
-            !policy.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            !policy.is_env_allowed(SERVER_TOKEN_FILE_ENV, &value),
             "an unresolvable (non-file) value fails closed"
         );
         // Without a run access directory the deny never lifts.
@@ -1421,14 +1413,13 @@ mod tests {
             None,
         );
         bare.env_allow.push(SERVER_TOKEN_FILE_ENV.to_string());
-        std::env::set_var(SERVER_TOKEN_FILE_ENV, dir.join("server-token"));
+        let value = dir.join("server-token").display().to_string();
         assert!(
-            !bare.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            !bare.is_env_allowed(SERVER_TOKEN_FILE_ENV, &value),
             "without the run's access directory the deny is never lifted"
         );
-        std::env::remove_var(SERVER_TOKEN_FILE_ENV);
         assert!(
-            !policy.is_env_allowed("KUBEADP_SOME_OTHER_TOKEN_FILE"),
+            !policy.is_env_allowed("KUBEADP_SOME_OTHER_TOKEN_FILE", "value"),
             "other _TOKEN_FILE names stay denied by name"
         );
     }
@@ -1843,9 +1834,9 @@ mod tests {
             env: vec!["EXAMPLE_*".to_string(), "GH_TOKEN".to_string()],
         });
         assert!(policy.validate().is_ok());
-        assert!(policy.is_env_allowed("EXAMPLE_API_TOKEN"));
-        assert!(policy.is_env_allowed("GH_TOKEN"));
-        assert!(!policy.is_env_allowed("OTHER_SECRET"));
+        assert!(policy.is_env_allowed("EXAMPLE_API_TOKEN", "value"));
+        assert!(policy.is_env_allowed("GH_TOKEN", "value"));
+        assert!(!policy.is_env_allowed("OTHER_SECRET", "value"));
     }
 
     // The secret destination is written under the private tmp: an absolute or
@@ -2165,31 +2156,31 @@ mod tests {
     fn test_env_allow_and_deny_list() {
         let policy = SandboxPolicy::default();
         // Allowed by default
-        assert!(policy.is_env_allowed("PATH"));
-        assert!(policy.is_env_allowed("HOME"));
-        assert!(policy.is_env_allowed("A2A_INBOX_URL"));
-        assert!(policy.is_env_allowed("KUBEADP_JOBSET_ID"));
-        assert!(policy.is_env_allowed("KUBEADP_SANDBOX_HOME"));
+        assert!(policy.is_env_allowed("PATH", "value"));
+        assert!(policy.is_env_allowed("HOME", "value"));
+        assert!(policy.is_env_allowed("A2A_INBOX_URL", "value"));
+        assert!(policy.is_env_allowed("KUBEADP_JOBSET_ID", "value"));
+        assert!(policy.is_env_allowed("KUBEADP_SANDBOX_HOME", "value"));
         // The operator server CA file: allowed so a run's CLI can trust the
         // operator TLS certificate (the file is readable via the default
         // read-only /etc mount).
-        assert!(policy.is_env_allowed("KUBEADP_SERVER_CA_FILE"));
+        assert!(policy.is_env_allowed("KUBEADP_SERVER_CA_FILE", "value"));
 
         // Strictly denied operator tokens, root keys, and git credentials
-        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN_FILE"));
-        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN"));
-        assert!(!policy.is_env_allowed("KUBEADP_JOBSET_ROOT_KEY_FILE"));
-        assert!(!policy.is_env_allowed("KUBEADP_JOBSET_ROOT_KEY"));
-        assert!(!policy.is_env_allowed("KUBEADP_GIT_TOKEN"));
-        assert!(!policy.is_env_allowed("MY_OPERATOR_TOKEN_FILE"));
-        assert!(!policy.is_env_allowed("SOME_ROOT_KEY_FILE"));
+        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN_FILE", "value"));
+        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN", "value"));
+        assert!(!policy.is_env_allowed("KUBEADP_JOBSET_ROOT_KEY_FILE", "value"));
+        assert!(!policy.is_env_allowed("KUBEADP_JOBSET_ROOT_KEY", "value"));
+        assert!(!policy.is_env_allowed("KUBEADP_GIT_TOKEN", "value"));
+        assert!(!policy.is_env_allowed("MY_OPERATOR_TOKEN_FILE", "value"));
+        assert!(!policy.is_env_allowed("SOME_ROOT_KEY_FILE", "value"));
 
         // Wildcard in grants or extra env cannot override hard deny
         let with_wildcard =
             policy.with_extra_env_allow(&["KUBEADP_*".to_string(), "*_TOKEN_FILE".to_string()]);
-        assert!(!with_wildcard.is_env_allowed("KUBEADP_API_TOKEN_FILE"));
-        assert!(!with_wildcard.is_env_allowed("KUBEADP_GIT_CREDENTIALS"));
-        assert!(!with_wildcard.is_env_allowed("FOO_TOKEN_FILE"));
+        assert!(!with_wildcard.is_env_allowed("KUBEADP_API_TOKEN_FILE", "value"));
+        assert!(!with_wildcard.is_env_allowed("KUBEADP_GIT_CREDENTIALS", "value"));
+        assert!(!with_wildcard.is_env_allowed("FOO_TOKEN_FILE", "value"));
     }
 
     #[test]
@@ -2199,17 +2190,17 @@ mod tests {
         // receive side needs to reach the pod-local inbox HTTP API; it must
         // reach the sandbox (it is in the default env_allow and is NOT
         // hard-denied). The socket/dir/url siblings share the same fate.
-        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_TOKEN"));
-        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_DIR"));
-        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_URL"));
-        assert!(policy.is_env_allowed("KUBEADP_A2A_LOCAL_SOCKET"));
+        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_TOKEN", "value"));
+        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_DIR", "value"));
+        assert!(policy.is_env_allowed("KUBEADP_A2A_INBOX_URL", "value"));
+        assert!(policy.is_env_allowed("KUBEADP_A2A_LOCAL_SOCKET", "value"));
         // The operator / root-key / git secrets must stay hard-denied, even
         // though they look similar (token-shaped names).
-        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN"));
-        assert!(!policy.is_env_allowed("KUBEADP_JOBSET_ROOT_KEY"));
-        assert!(!policy.is_env_allowed("KUBEADP_GIT_TOKEN"));
-        assert!(!policy.is_env_allowed("KUBEADP_REPO_SYNC_TOKEN"));
-        assert!(!policy.is_env_allowed("AGENT_RUN_HINDSIGHT_API_KEY"));
+        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN", "value"));
+        assert!(!policy.is_env_allowed("KUBEADP_JOBSET_ROOT_KEY", "value"));
+        assert!(!policy.is_env_allowed("KUBEADP_GIT_TOKEN", "value"));
+        assert!(!policy.is_env_allowed("KUBEADP_REPO_SYNC_TOKEN", "value"));
+        assert!(!policy.is_env_allowed("AGENT_RUN_HINDSIGHT_API_KEY", "value"));
     }
 
     #[test]
@@ -2223,17 +2214,17 @@ mod tests {
         let with_wildcard =
             SandboxPolicy::for_session("sess-1", Path::new("/tmp/workdir"), Some(grants));
         assert!(
-            !with_wildcard.is_env_allowed("AGENT_RUN_HINDSIGHT_API_KEY"),
+            !with_wildcard.is_env_allowed("AGENT_RUN_HINDSIGHT_API_KEY", "value"),
             "AGENT_RUN_HINDSIGHT_API_KEY must be hard-denied even under AGENT_RUN_* grant"
         );
 
         let default_session = SandboxPolicy::for_session("sess-2", Path::new("/tmp/workdir"), None);
         assert!(
-            !default_session.is_env_allowed("AGENT_RUN_HINDSIGHT_URL"),
+            !default_session.is_env_allowed("AGENT_RUN_HINDSIGHT_URL", "value"),
             "AGENT_RUN_HINDSIGHT_URL must not be in the default session allow list"
         );
         assert!(
-            !default_session.is_env_allowed("AGENT_RUN_STATE_ROOT"),
+            !default_session.is_env_allowed("AGENT_RUN_STATE_ROOT", "value"),
             "AGENT_RUN_STATE_ROOT must not be in the default session allow list"
         );
     }

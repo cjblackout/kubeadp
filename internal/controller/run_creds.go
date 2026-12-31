@@ -589,7 +589,7 @@ func clearRunCredsKeepOnFailure(ctx context.Context, c client.Client, run runCre
 			}
 		}
 	}
-	if err := run.record(ctx, c, "", ""); err != nil && !apierrors.IsNotFound(err) {
+	if err := run.record(ctx, c, "", ""); err != nil && !apierrors.IsNotFound(err) && !isHarmlessWriteError(err) {
 		logging.Fail(logger, logging.LevelWarn, "run-creds-record-clear:"+run.obj.GetNamespace()+"/"+run.obj.GetName(),
 			"clear per-run credential annotations", err,
 			logging.Object(string(run.origin), run.obj.GetNamespace(), run.obj.GetName()),

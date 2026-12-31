@@ -4,15 +4,19 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -35,7 +39,7 @@ func TestAgentPodsAndLogs(t *testing.T) {
 			Labels:    map[string]string{controller.AgentLabelKey: "agent-a"},
 		},
 		Spec: corev1.PodSpec{
-			Containers: []corev1.Container{{Name: "kubeadp-agent"}},
+			Containers: []corev1.Container{{Name: "kubeadp-agent"}, {Name: "repo-sync"}},
 		},
 		Status: corev1.PodStatus{
 			Phase: corev1.PodRunning,
@@ -85,6 +89,24 @@ func TestAgentPodsAndLogs(t *testing.T) {
 		}
 	})
 
+	t.Run("without a container the main one is read", func(t *testing.T) {
+		cs := k8sfake.NewSimpleClientset(pod)
+		var asked []string
+		cs.PrependReactor("get", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if action.GetSubresource() == "log" {
+				asked = append(asked, action.(k8stesting.GenericAction).GetValue().(*corev1.PodLogOptions).Container)
+			}
+			return false, nil, nil
+		})
+		r := chi.NewRouter()
+		r.Get("/api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs", NewAgentHandlerWithClientset(k8sClient, cs).GetPodLogs)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/default/agents/agent-a/pods/agent-a-0/logs", nil))
+		if rec.Code != http.StatusOK || !slices.Equal(asked, []string{"kubeadp-agent"}) {
+			t.Fatalf("code %d, containers %q", rec.Code, asked)
+		}
+	})
+
 	t.Run("get pod logs plain text", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/default/agents/agent-a/pods/agent-a-0/logs?tail=50", nil)
 		rec := httptest.NewRecorder()
@@ -93,4 +115,16 @@ func TestAgentPodsAndLogs(t *testing.T) {
 			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+func TestPodLogError(t *testing.T) {
+	for want, err := range map[int]error{
+		http.StatusConflict:   apierrors.NewBadRequest("container is waiting to start: PodInitializing"),
+		http.StatusForbidden:  apierrors.NewForbidden(corev1.Resource("pods/log"), "agent-a-0", nil),
+		http.StatusBadGateway: errors.New("connection refused"),
+	} {
+		if got, _ := podLogError(err); got != want {
+			t.Errorf("podLogError(%v) = %d, want %d", err, got, want)
+		}
+	}
 }

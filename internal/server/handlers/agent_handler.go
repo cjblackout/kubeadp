@@ -692,5 +692,5 @@ func (h *AgentHandler) GetPodLogs(w http.ResponseWriter, r *http.Request) {
 		TailLines: parseTailLines(q),
 	}
 
-	streamPodLogs(w, r, clientset, ns, podName, logOptions)
+	streamPodLogs(w, r, clientset, &pod, logOptions)
 }

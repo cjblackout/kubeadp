@@ -2160,13 +2160,16 @@ mod tests {
         let policy: crate::sandbox::SandboxPolicy =
             serde_json::from_str(&std::fs::read_to_string(&policy).unwrap()).unwrap();
         for name in ["OPENCODE_SERVER_PASSWORD", "OPENCODE_PASSWORD"] {
-            assert!(policy.is_env_allowed(name), "{name} is filtered out");
+            assert!(
+                policy.is_env_allowed(name, "value"),
+                "{name} is filtered out"
+            );
         }
         let job = crate::sandbox::SandboxPolicy {
             serve_password: false,
             ..policy
         };
-        assert!(!job.is_env_allowed("OPENCODE_SERVER_PASSWORD"));
+        assert!(!job.is_env_allowed("OPENCODE_SERVER_PASSWORD", "value"));
 
         let mut keys: Vec<String> = cmd
             .get_envs()

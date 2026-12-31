@@ -207,7 +207,7 @@ mod tests {
             .unwrap();
             let policy = std::fs::read_to_string(cmd.get_args().nth(2).unwrap()).unwrap();
             let policy = SandboxPolicy::parse_json(&policy).unwrap();
-            assert_eq!(policy.is_env_allowed(name), allowed);
+            assert_eq!(policy.is_env_allowed(name, "value"), allowed);
         }
     }
 
@@ -218,7 +218,7 @@ mod tests {
         let home = dir.path().join("home");
         let opencode = program_policy(&config, Path::new("/usr/bin/opencode"), &home, &[]);
         for name in PROXY_ENV.iter().chain(&["PATH", "HOME"]) {
-            assert!(opencode.is_env_allowed(name), "{name}");
+            assert!(opencode.is_env_allowed(name, "value"), "{name}");
         }
         for name in [
             "GH_TOKEN",
@@ -227,10 +227,10 @@ mod tests {
             "KUBEADP_REPO_SYNC_TOKEN",
             crate::sandbox::policy::CLAUDE_OAUTH_TOKEN_ENV,
         ] {
-            assert!(!opencode.is_env_allowed(name), "{name}");
+            assert!(!opencode.is_env_allowed(name, "value"), "{name}");
         }
         let claude = program_policy(&config, Path::new("/usr/bin/claude"), &home, &[]);
-        assert!(claude.is_env_allowed(crate::sandbox::policy::CLAUDE_OAUTH_TOKEN_ENV));
+        assert!(claude.is_env_allowed(crate::sandbox::policy::CLAUDE_OAUTH_TOKEN_ENV, "value"));
     }
 
     #[test]
@@ -251,8 +251,8 @@ mod tests {
         .unwrap();
         let file = cmd.get_args().nth(2).unwrap();
         let policy = SandboxPolicy::parse_json(&std::fs::read_to_string(file).unwrap()).unwrap();
-        assert!(policy.is_env_allowed("CLAUDE_CONFIG_DIR"));
-        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN"));
+        assert!(policy.is_env_allowed("CLAUDE_CONFIG_DIR", "value"));
+        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN", "value"));
         assert!(cmd
             .get_envs()
             .any(|(k, v)| k == "CLAUDE_CONFIG_DIR" && v == Some("/data/claude".as_ref())));

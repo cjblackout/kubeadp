@@ -186,5 +186,5 @@ func (h *SystemLogsHandler) GetPodLogs(w http.ResponseWriter, r *http.Request) {
 		TailLines: clampTailLines(parseTailLines(q), systemLogTailDefault, systemLogTailMax),
 	}
 
-	streamPodLogs(w, r, clientset, h.namespace, podName, logOptions)
+	streamPodLogs(w, r, clientset, &pod, logOptions)
 }

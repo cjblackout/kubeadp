@@ -36,6 +36,47 @@ EOF
   return 0
 }
 
+# The same on an Agent in gVisor: its sandbox clears the environment of its
+# process before the run starts, the variables of the run must survive that.
+case_inrun_03_cli_in_a_gvisor_job() {
+  local name="stress-inrun-gvisor" agent="stress-gvisor"
+  if [[ "$STRESS_DRY_RUN" != "1" ]] && ! kctl get runtimeclass gvisor >/dev/null 2>&1; then
+    fail_case "RuntimeClass gvisor" "missing" "get runtimeclass gvisor"; return 1
+  fi
+  cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "$agent" "$STRESS_NS"
+  ensure_worker_agent "stress-worker" || return $?
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o json |
+      jq --arg n "$agent" '{apiVersion, kind, metadata: {name: $n, namespace: .metadata.namespace}, spec: (.spec | .podSpec.runtimeClassName = "gvisor")}' |
+      kctl apply -f - >/dev/null || { fail_case "gVisor agent" "refused" "apply agent"; return 1; }
+  fi
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${agent}
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: { kubeadp-cli auth whoami > whoami.out 2>&1; echo "rc=\$?" >> whoami.out; }'
+EOF
+  wait_job_phase "$name" "Completed" 300 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local wid out
+    wid=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.jobId}' 2>/dev/null || true)
+    out=$(kctl -n "$STRESS_NS" exec "deploy/${agent}-server" -c kubeadp-agent -- cat "/workspace/stress-worker/jobs/${wid}/whoami.out" 2>/dev/null || true)
+    assert_contains "$out" "User: system:serviceaccount:${STRESS_NS}:kubeadp-job-${name}" "the in-run CLI is signed in as the job's own ServiceAccount" || return 1
+    assert_contains "$out" "rc=0" "whoami exited 0" || return 1
+  fi
+  cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "$agent" "$STRESS_NS"
+  return 0
+}
+
 # A session without spec.access gets the same: the daemon exports the variables
 # into the session environment and the whoami output names the session's own
 # ServiceAccount.

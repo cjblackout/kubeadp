@@ -357,8 +357,8 @@ func setSessionMemoryCondition(logger logr.Logger, session *kubeadpv1alpha1.Agen
 		cond.Status, cond.Reason = metav1.ConditionFalse, kubeadpv1alpha1.ReasonMemorySavesFailing
 		cond.Message = "Turns are not saved; status.hindsightMemory.lastError names the cause"
 	case resolved.Address == "" && saved == "":
-		cond.Status, cond.Reason = metav1.ConditionUnknown, "AddressMissing"
-		cond.Message = fmt.Sprintf("No memory address is configured and nothing has been saved yet; the agent tries its built-in address. To use another one, set %s", field)
+		cond.Status, cond.Reason = metav1.ConditionUnknown, "NothingSavedYet"
+		cond.Message = "Nothing has been saved yet: the first turn of this session is still to come. No memory address is configured, so the agent uses its built-in one"
 	default:
 		cond.Reason, cond.Message = "Configured", "The turns of this session are saved to the memory"
 	}

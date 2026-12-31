@@ -38,7 +38,7 @@ func TestSessionMemoryConditionFollowsTheObservedSaves(t *testing.T) {
 		"address, nothing saved yet":      {address: url, want: "True/Configured"},
 		"address, saves fail":             {address: url, saved: old, err: "refused", want: "False/SavesFailing"},
 		"address, one failure":            {address: url, saved: now, err: "refused", want: "True/Configured"},
-		"no address, nothing saved yet":   {want: "Unknown/AddressMissing", field: true},
+		"no address, nothing saved yet":   {want: "Unknown/NothingSavedYet"},
 		"no address, built-in one works":  {saved: old, want: "True/Configured"},
 		"no address, built-in one fails":  {err: "refused", want: "False/AddressMissing", field: true},
 		"no address, built-in one failed": {saved: old, err: "refused", want: "False/AddressMissing", field: true},

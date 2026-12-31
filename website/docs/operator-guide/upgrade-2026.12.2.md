@@ -7,7 +7,7 @@ description: "Step-by-step operator checklist to upgrade kubeadp from 2026.12.1 
 
 This checklist walks through upgrading an existing kubeadp `2026.12.1` cluster to `2026.12.2` in the exact order required so removed fields are copied before the new CRDs drop them. `2026.12.1` is the oldest supported starting version; upgrade older installations to `2026.12.1` first. For full old-vs-new details on every topic, see [Changes in 2026.12.2](./upgrade-2026.12.2-changes.md).
 
-The commands install `2026.12.3`, the first hotfix of `2026.12.2`: upgrade from `2026.12.1` directly to it. `2026.12.3` needs one more step: the console lists only roles with the label `kubeadp.io/role=true`, so label the existing ones that belong there ([Run access](./run-access.md)).
+The commands install `2026.12.4`, the latest hotfix of `2026.12.2`: upgrade from `2026.12.1` directly to it. The hotfix needs one more step: the console lists only roles with the label `kubeadp.io/role=true`, so label the existing ones that belong there ([Run access](./run-access.md)).
 
 > **Warning:** Contexts, skills, and MCP servers on Agents and templates, `worker.sandbox` allow-lists, and `worker.defaultEngine` are dropped by the API server when the object is written after applying the new CRDs. Complete **Before the CRDs** first.
 
@@ -16,7 +16,7 @@ The commands install `2026.12.3`, the first hotfix of `2026.12.2`: upgrade from 
 Run the preflight check of the new version first. It only reads, and it lists each object that needs one of the steps below with the field, the consequence and the remedy. Errors stop the upgrade, warnings do not.
 
 ```bash
-docker run --rm -u "$(id -u)" -v "$HOME/.kube/config:/kubeconfig:ro" -e KUBECONFIG=/kubeconfig ghcr.io/cjblackout/kubeadp:2026.12.3 preflight
+docker run --rm -u "$(id -u)" -v "$HOME/.kube/config:/kubeconfig:ro" -e KUBECONFIG=/kubeconfig ghcr.io/cjblackout/kubeadp:2026.12.4 preflight
 ```
 
 The chart runs the same check as a hook on every `helm upgrade`. By then the new CRDs are applied and most removed fields are no longer readable, so do not rely on the hook alone. The check does not cover steps 1, 2, 9, 10 (except reserved Project names) and 12.
@@ -45,7 +45,7 @@ The chart runs the same check as a hook on every `helm upgrade`. By then the new
 
    Copy `contexts`, `skills`, and `credentials` that are not the sign-in of the engine to the `Project` now; `2026.12.1` already has these fields there. Note the allow-lists of `worker.sandbox` and the MCP servers of `spec.config`: their new fields exist only after the CRDs are applied (step 3).
 
-6. **Find `Project` objects with a Git context that has `sync` or `secretRef`.** Only `Project.spec.repos` is sent to the Agent pod's `repo-sync`. After upgrading to `2026.12.3`, a `Project` with a Git context whose `secretRef` no repository under `spec.repos` uses for the same host reports `Valid=False` with reason `GitSecretUnresolved`; `sync` on such a context gives `GitSyncIgnored`. On `2026.12.2` without the hotfix it reports `Valid=True`, and every run fails with `the Agent has no Git repository on this host with Secret "<name>"; a job uses only credentials of its Agent`.
+6. **Find `Project` objects with a Git context that has `sync` or `secretRef`.** Only `Project.spec.repos` is sent to the Agent pod's `repo-sync`. After upgrading to `2026.12.4`, a `Project` with a Git context whose `secretRef` no repository under `spec.repos` uses for the same host reports `Valid=False` with reason `GitSecretUnresolved`; `sync` on such a context gives `GitSyncIgnored`. On `2026.12.2` without the hotfix it reports `Valid=True`, and every run fails with `the Agent has no Git repository on this host with Secret "<name>"; a job uses only credentials of its Agent`.
 
    ```bash
    kubectl get projects.kubeadp.io -A -o json | jq -r '.items[] | . as $p | (.spec.contexts // [])[] | select(.type == "Git" and (.git.sync.enabled == true or .git.secretRef != null)) | "\($p.metadata.namespace)/\($p.metadata.name)\t\(.name)\t\(.git.repository)"'
@@ -84,7 +84,7 @@ The chart runs the same check as a hook on every `helm upgrade`. By then the new
 Helm does not upgrade CRDs automatically. `--force-conflicts` is required because the initial Helm install owns the CRDs.
 
 ```bash
-helm show crds oci://ghcr.io/cjblackout/helm-charts/kubeadp --version 2026.12.3 \
+helm show crds oci://ghcr.io/cjblackout/helm-charts/kubeadp --version 2026.12.4 \
   | kubectl apply --server-side --force-conflicts -f -
 ```
 
@@ -112,7 +112,7 @@ Do the first two before `helm upgrade`, so that no Agent starts with the wrong e
 
 ```bash
 helm upgrade kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-  --version 2026.12.3 \
+  --version 2026.12.4 \
   --namespace kubeadp-system \
   --skip-crds -f values.yaml
 ```

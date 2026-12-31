@@ -162,6 +162,11 @@ pub fn execute_gvisor(
     // still has the pod's environment (MountSpec::from_policy reads the AGENT_RUN_* variables).
     let mount_spec = MountSpec::from_policy(policy.clone());
 
+    // 3d. Filter the environment of the agent here for the same reason: the
+    // filter compares values with the credential paths of the pod, which are
+    // named by the environment that the shim clears.
+    let agent_env = build_agent_env(policy, env, policy.private_tmp_path().as_deref());
+
     // 4. Fork child process which will be PID 1 in the new PID namespace
     let pid1 = unsafe { libc::fork() };
     if pid1 < 0 {
@@ -390,7 +395,7 @@ pub fn execute_gvisor(
         // the host mode, which keeps the filtered set byte-for-byte).
         let final_env = relay_lib::apply_relay_env(
             policy,
-            build_agent_env(policy, env, private_tmp.as_deref()),
+            agent_env,
             relay_setup.as_ref().map(|s| s.exe.as_path()),
         );
         // Verify post-condition that no hidden files remain readable

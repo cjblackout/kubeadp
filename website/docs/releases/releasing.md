@@ -5,7 +5,7 @@ description: "Cut a kubeadp release, verify published container images and Helm 
 
 # Releasing
 
-Releases are built and published from `main` using calendar versioning (`YYYY.MM.N`, for example `2026.12.3`). Each release publishes the `kubeadp` operator/server image, the `kubeadp-agent` image, the OCI Helm chart (`oci://ghcr.io/cjblackout/helm-charts/kubeadp`), `kubeadp-cli` binaries, and checksums.
+Releases are built and published from `main` using calendar versioning (`YYYY.MM.N`, for example `2026.12.4`). Each release publishes the `kubeadp` operator/server image, the `kubeadp-agent` image, the OCI Helm chart (`oci://ghcr.io/cjblackout/helm-charts/kubeadp`), `kubeadp-cli` binaries, and checksums.
 
 ## Prerequisites
 
