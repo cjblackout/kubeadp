@@ -1,0 +1,2242 @@
+{
+  "agent/create/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "Invalid request body",
+      "message": "error converting YAML to JSON: yaml: line 1: did not find expected ',' or '}'"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "agent/create/exists": {
+    "body": {
+      "code": 409,
+      "error": "Agent already exists",
+      "message": "agents.kubeadp.io \"ag-1\" already exists"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "agent/create/invalid": {
+    "body": {
+      "code": 422,
+      "error": "Failed to create agent",
+      "message": "Thing.kubeadp.io \"x\" is invalid"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 422
+  },
+  "agent/create/no_name": {
+    "body": {
+      "code": 400,
+      "error": "metadata.name is required"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "agent/create/no_project": {
+    "body": {
+      "code": "project_required",
+      "error": "InvalidProject",
+      "message": "project is required: every Agent belongs to at least one Project"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "agent/create/ok": {
+    "body": {
+      "createdAt": "0001-01-01T00:00:00Z",
+      "credentialsCount": 0,
+      "engine": "opencode",
+      "engineSource": "default",
+      "features": {
+        "agent.auth": {
+          "enabled": true
+        },
+        "agent.createJob": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts jobs in a Team"
+        },
+        "agent.createSession": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts sessions"
+        },
+        "agent.models": {
+          "enabled": false
+        },
+        "agent.persistence": {
+          "configFlow": "enable-persistence",
+          "enabled": false
+        },
+        "agent.quota": {
+          "configFlow": "enable-quota",
+          "enabled": false
+        },
+        "agent.standby": {
+          "configFlow": "enable-standby",
+          "enabled": false
+        },
+        "agent.terminal": {
+          "configFlow": "enable-terminal",
+          "enabled": false
+        }
+      },
+      "hosts": [
+        "jobs",
+        "sessions"
+      ],
+      "name": "ag-2",
+      "namespace": "ns-a",
+      "pluginsCount": 0,
+      "projects": [
+        {
+          "name": "proj-1"
+        }
+      ],
+      "resourceVersion": "1",
+      "serverStatus": {
+        "port": 8002,
+        "ready": false,
+        "suspended": false
+      }
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 201
+  },
+  "agent/delete/missing": {
+    "body": {
+      "code": 404,
+      "error": "Agent not found",
+      "message": "agents.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "agent/delete/ok": {
+    "status": 204
+  },
+  "agent/get/forbidden": {
+    "body": {
+      "code": 403,
+      "error": "Failed to get Agent",
+      "message": "things.kubeadp.io \"x\" is forbidden: denied"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 403
+  },
+  "agent/get/missing": {
+    "body": {
+      "code": 404,
+      "error": "Failed to get Agent",
+      "message": "agents.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "agent/get/ok": {
+    "body": {
+      "createdAt": "2026-01-02T03:04:05Z",
+      "credentialsCount": 0,
+      "engine": "opencode",
+      "engineSource": "default",
+      "features": {
+        "agent.auth": {
+          "enabled": true
+        },
+        "agent.createJob": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts jobs in a Team"
+        },
+        "agent.createSession": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts sessions"
+        },
+        "agent.models": {
+          "enabled": false
+        },
+        "agent.persistence": {
+          "configFlow": "enable-persistence",
+          "enabled": false
+        },
+        "agent.quota": {
+          "configFlow": "enable-quota",
+          "enabled": false
+        },
+        "agent.standby": {
+          "configFlow": "enable-standby",
+          "enabled": false
+        },
+        "agent.terminal": {
+          "configFlow": "enable-terminal",
+          "enabled": false
+        }
+      },
+      "generation": 3,
+      "hosts": [
+        "jobs",
+        "sessions"
+      ],
+      "name": "ag-1",
+      "namespace": "ns-a",
+      "pluginsCount": 0,
+      "projects": [
+        {
+          "name": "proj-1"
+        }
+      ],
+      "resourceVersion": "999",
+      "serverStatus": {
+        "port": 8002,
+        "ready": false,
+        "suspended": false
+      },
+      "spec": {
+        "projects": [
+          {
+            "name": "proj-1"
+          }
+        ],
+        "teamRef": {
+          "name": "team-1"
+        }
+      },
+      "teamRef": {
+        "name": "team-1"
+      }
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "agent/list/bad_filter": {
+    "body": {
+      "code": 400,
+      "error": "Invalid filter parameters",
+      "message": "invalid limit \"abc\""
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "agent/list/ok": {
+    "body": {
+      "agents": [
+        {
+          "createdAt": "2026-01-02T03:04:05Z",
+          "credentialsCount": 0,
+          "engine": "opencode",
+          "engineSource": "default",
+          "features": {
+            "agent.auth": {
+              "enabled": true
+            },
+            "agent.createJob": {
+              "enabled": false,
+              "reason": "Requires ready Agent that hosts jobs in a Team"
+            },
+            "agent.createSession": {
+              "enabled": false,
+              "reason": "Requires ready Agent that hosts sessions"
+            },
+            "agent.models": {
+              "enabled": false
+            },
+            "agent.persistence": {
+              "configFlow": "enable-persistence",
+              "enabled": false
+            },
+            "agent.quota": {
+              "configFlow": "enable-quota",
+              "enabled": false
+            },
+            "agent.standby": {
+              "configFlow": "enable-standby",
+              "enabled": false
+            },
+            "agent.terminal": {
+              "configFlow": "enable-terminal",
+              "enabled": false
+            }
+          },
+          "generation": 3,
+          "hosts": [
+            "jobs",
+            "sessions"
+          ],
+          "name": "ag-1",
+          "namespace": "ns-a",
+          "pluginsCount": 0,
+          "projects": [
+            {
+              "name": "proj-1"
+            }
+          ],
+          "resourceVersion": "999",
+          "runningJobs": 0,
+          "serverStatus": {
+            "port": 8002,
+            "ready": false,
+            "suspended": false
+          },
+          "sessionsCount": 0,
+          "teamRef": {
+            "name": "team-1"
+          }
+        }
+      ],
+      "pagination": {
+        "hasMore": false,
+        "limit": 20,
+        "offset": 0,
+        "totalCount": 1
+      },
+      "total": 1
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "agent/list_all/forbidden": {
+    "body": {
+      "code": 403,
+      "error": "Failed to list agents",
+      "message": "things.kubeadp.io \"x\" is forbidden: denied"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 403
+  },
+  "agent/list_all/ok": {
+    "body": {
+      "agents": [
+        {
+          "createdAt": "2026-01-02T03:04:05Z",
+          "credentialsCount": 0,
+          "engine": "opencode",
+          "engineSource": "default",
+          "features": {
+            "agent.auth": {
+              "enabled": true
+            },
+            "agent.createJob": {
+              "enabled": false,
+              "reason": "Requires ready Agent that hosts jobs in a Team"
+            },
+            "agent.createSession": {
+              "enabled": false,
+              "reason": "Requires ready Agent that hosts sessions"
+            },
+            "agent.models": {
+              "enabled": false
+            },
+            "agent.persistence": {
+              "configFlow": "enable-persistence",
+              "enabled": false
+            },
+            "agent.quota": {
+              "configFlow": "enable-quota",
+              "enabled": false
+            },
+            "agent.standby": {
+              "configFlow": "enable-standby",
+              "enabled": false
+            },
+            "agent.terminal": {
+              "configFlow": "enable-terminal",
+              "enabled": false
+            }
+          },
+          "generation": 3,
+          "hosts": [
+            "jobs",
+            "sessions"
+          ],
+          "name": "ag-1",
+          "namespace": "ns-a",
+          "pluginsCount": 0,
+          "projects": [
+            {
+              "name": "proj-1"
+            }
+          ],
+          "resourceVersion": "999",
+          "runningJobs": 0,
+          "serverStatus": {
+            "port": 8002,
+            "ready": false,
+            "suspended": false
+          },
+          "sessionsCount": 0,
+          "teamRef": {
+            "name": "team-1"
+          }
+        }
+      ],
+      "pagination": {
+        "hasMore": false,
+        "limit": 20,
+        "offset": 0,
+        "totalCount": 1
+      },
+      "total": 1
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "agent/list_all/server": {
+    "body": {
+      "code": 500,
+      "error": "Failed to list agents",
+      "message": "Internal error occurred: boom"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 500
+  },
+  "agent/patch/conflict": {
+    "body": {
+      "code": 409,
+      "error": "Conflict",
+      "message": "The agent was modified by another user. Reload the page and repeat the change."
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "agent/patch/missing": {
+    "body": {
+      "code": 404,
+      "error": "agent not found",
+      "message": "agents.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "agent/patch/ok": {
+    "body": {
+      "createdAt": "2026-01-02T03:04:05Z",
+      "credentialsCount": 0,
+      "engine": "opencode",
+      "engineSource": "default",
+      "features": {
+        "agent.auth": {
+          "enabled": true
+        },
+        "agent.createJob": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts jobs in a Team"
+        },
+        "agent.createSession": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts sessions"
+        },
+        "agent.models": {
+          "enabled": false
+        },
+        "agent.persistence": {
+          "configFlow": "enable-persistence",
+          "enabled": false
+        },
+        "agent.quota": {
+          "configFlow": "enable-quota",
+          "enabled": false
+        },
+        "agent.standby": {
+          "configFlow": "enable-standby",
+          "enabled": false
+        },
+        "agent.terminal": {
+          "configFlow": "enable-terminal",
+          "enabled": false
+        }
+      },
+      "generation": 3,
+      "hosts": [
+        "jobs",
+        "sessions"
+      ],
+      "name": "ag-1",
+      "namespace": "ns-a",
+      "pluginsCount": 0,
+      "projects": [
+        {
+          "name": "proj-1"
+        }
+      ],
+      "resourceVersion": "1000",
+      "serverStatus": {
+        "port": 8002,
+        "ready": false,
+        "suspended": false
+      },
+      "spec": {
+        "projects": [
+          {
+            "name": "proj-1"
+          }
+        ],
+        "teamRef": {
+          "name": "team-1"
+        },
+        "workspaceDir": "/new"
+      },
+      "teamRef": {
+        "name": "team-1"
+      },
+      "workspaceDir": "/new"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "agent/resume/ok": {
+    "body": {
+      "createdAt": "2026-01-02T03:04:05Z",
+      "credentialsCount": 0,
+      "engine": "opencode",
+      "engineSource": "default",
+      "features": {
+        "agent.auth": {
+          "enabled": true
+        },
+        "agent.createJob": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts jobs in a Team"
+        },
+        "agent.createSession": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts sessions"
+        },
+        "agent.models": {
+          "enabled": false
+        },
+        "agent.persistence": {
+          "configFlow": "enable-persistence",
+          "enabled": false
+        },
+        "agent.quota": {
+          "configFlow": "enable-quota",
+          "enabled": false
+        },
+        "agent.standby": {
+          "configFlow": "enable-standby",
+          "enabled": false
+        },
+        "agent.terminal": {
+          "configFlow": "enable-terminal",
+          "enabled": false
+        }
+      },
+      "generation": 3,
+      "hosts": [
+        "jobs",
+        "sessions"
+      ],
+      "name": "ag-1",
+      "namespace": "ns-a",
+      "pluginsCount": 0,
+      "projects": [
+        {
+          "name": "proj-1"
+        }
+      ],
+      "resourceVersion": "1000",
+      "serverStatus": {
+        "port": 8002,
+        "ready": false,
+        "suspended": false
+      },
+      "teamRef": {
+        "name": "team-1"
+      }
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "agent/suspend/missing": {
+    "body": {
+      "code": 404,
+      "error": "Agent not found",
+      "message": "agents.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "agent/suspend/ok": {
+    "body": {
+      "createdAt": "2026-01-02T03:04:05Z",
+      "credentialsCount": 0,
+      "engine": "opencode",
+      "engineSource": "default",
+      "features": {
+        "agent.auth": {
+          "enabled": true
+        },
+        "agent.createJob": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts jobs in a Team"
+        },
+        "agent.createSession": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts sessions"
+        },
+        "agent.models": {
+          "enabled": false
+        },
+        "agent.persistence": {
+          "configFlow": "enable-persistence",
+          "enabled": false
+        },
+        "agent.quota": {
+          "configFlow": "enable-quota",
+          "enabled": false
+        },
+        "agent.standby": {
+          "configFlow": "enable-standby",
+          "enabled": false
+        },
+        "agent.terminal": {
+          "configFlow": "enable-terminal",
+          "enabled": false
+        }
+      },
+      "generation": 3,
+      "hosts": [
+        "jobs",
+        "sessions"
+      ],
+      "name": "ag-1",
+      "namespace": "ns-a",
+      "pluginsCount": 0,
+      "projects": [
+        {
+          "name": "proj-1"
+        }
+      ],
+      "resourceVersion": "1000",
+      "serverStatus": {
+        "port": 8002,
+        "ready": false,
+        "suspended": true
+      },
+      "teamRef": {
+        "name": "team-1"
+      }
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "agent/update/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "Invalid request body",
+      "message": "error converting YAML to JSON: yaml: line 1: did not find expected ',' or '}'"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "agent/update/conflict": {
+    "body": {
+      "code": 409,
+      "error": "Conflict",
+      "message": "This agent was modified by another user. Reload the page and repeat the change."
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "agent/update/missing": {
+    "body": {
+      "code": 404,
+      "error": "Agent not found",
+      "message": "agents.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "agent/update/ok": {
+    "body": {
+      "createdAt": "2026-01-02T03:04:05Z",
+      "credentialsCount": 0,
+      "engine": "opencode",
+      "engineSource": "default",
+      "features": {
+        "agent.auth": {
+          "enabled": true
+        },
+        "agent.createJob": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts jobs in a Team"
+        },
+        "agent.createSession": {
+          "enabled": false,
+          "reason": "Requires ready Agent that hosts sessions"
+        },
+        "agent.models": {
+          "enabled": false
+        },
+        "agent.persistence": {
+          "configFlow": "enable-persistence",
+          "enabled": false
+        },
+        "agent.quota": {
+          "configFlow": "enable-quota",
+          "enabled": false
+        },
+        "agent.standby": {
+          "configFlow": "enable-standby",
+          "enabled": false
+        },
+        "agent.terminal": {
+          "configFlow": "enable-terminal",
+          "enabled": false
+        }
+      },
+      "generation": 3,
+      "hosts": [
+        "jobs",
+        "sessions"
+      ],
+      "name": "ag-1",
+      "namespace": "ns-a",
+      "pluginsCount": 0,
+      "projects": [
+        {
+          "name": "proj-1"
+        }
+      ],
+      "resourceVersion": "1000",
+      "serverStatus": {
+        "port": 8002,
+        "ready": false,
+        "suspended": false
+      }
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "cfg/get/missing": {
+    "body": {
+      "code": 404,
+      "error": "Failed to get the configuration",
+      "message": "kubeadpconfigs.kubeadp.io \"cluster\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "cfg/get/ok": {
+    "body": {
+      "createdAt": "2026-01-02T03:04:05Z",
+      "generation": 2,
+      "name": "cluster",
+      "rawSpec": {}
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "cfg/get/server": {
+    "body": {
+      "code": 500,
+      "error": "Failed to get the configuration",
+      "message": "Internal error occurred: boom"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 500
+  },
+  "cfg/patch/conflict": {
+    "body": {
+      "code": 409,
+      "error": "Conflict",
+      "message": "The Config was modified by another user. Reload the page and repeat the change."
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "cfg/patch/missing": {
+    "body": {
+      "code": 404,
+      "error": "Config not found",
+      "message": "kubeadpconfigs.kubeadp.io \"cluster\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "cfg/patch/ok": {
+    "body": {
+      "createdAt": "2026-01-02T03:04:05Z",
+      "generation": 2,
+      "name": "cluster",
+      "rawSpec": {}
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "cfg/update/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "Invalid YAML",
+      "message": "error converting YAML to JSON: yaml: did not find expected key"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "cfg/update/missing": {
+    "body": {
+      "code": 404,
+      "error": "Config not found",
+      "message": "Create a KubeadpConfig named 'cluster' first"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "cfg/update/ok": {
+    "body": {
+      "createdAt": "2026-01-02T03:04:05Z",
+      "generation": 2,
+      "name": "cluster",
+      "rawSpec": {}
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "cfg/update/server": {
+    "body": {
+      "code": 500,
+      "error": "Failed to get the configuration",
+      "message": "Internal error occurred: boom"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 500
+  },
+  "cron/create/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "Invalid request body",
+      "message": "invalid character 'b' looking for beginning of object key string"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "cron/create/exists": {
+    "body": {
+      "code": 409,
+      "error": "Failed to create CronJob",
+      "message": "cronjobs.kubeadp.io \"cj-1\" already exists"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "cron/create/no_schedule": {
+    "body": {
+      "code": 400,
+      "error": "Schedule is required"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "cron/create/ok": {
+    "body": {
+      "active": 0,
+      "concurrencyPolicy": "",
+      "createdAt": "0001-01-01T00:00:00Z",
+      "jobTemplate": {
+        "agentRef": {
+          "name": "ag-1"
+        },
+        "project": "proj-1",
+        "spec": {
+          "agentRef": {
+            "name": "ag-1"
+          },
+          "model": "m1",
+          "project": "proj-1"
+        }
+      },
+      "name": "cj-2",
+      "namespace": "ns-a",
+      "resourceVersion": "1",
+      "schedule": "*/5 * * * *",
+      "spec": {
+        "jobTemplate": {
+          "metadata": {},
+          "spec": {
+            "agentRef": {
+              "name": "ag-1"
+            },
+            "model": "m1",
+            "project": "proj-1"
+          }
+        },
+        "schedule": "*/5 * * * *"
+      },
+      "suspend": false,
+      "totalExecutions": 0
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 201
+  },
+  "cron/delete/missing": {
+    "body": {
+      "code": 404,
+      "error": "Failed to get CronJob",
+      "message": "cronjobs.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "cron/delete/ok": {
+    "status": 204
+  },
+  "cron/get/missing": {
+    "body": {
+      "code": 404,
+      "error": "Failed to get CronJob",
+      "message": "cronjobs.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "cron/get/ok": {
+    "body": {
+      "active": 0,
+      "concurrencyPolicy": "",
+      "createdAt": "2026-01-02T03:04:05Z",
+      "generation": 2,
+      "jobTemplate": {
+        "agentRef": {
+          "name": "ag-1"
+        },
+        "project": "proj-1",
+        "spec": {
+          "agentRef": {
+            "name": "ag-1"
+          },
+          "project": "proj-1"
+        }
+      },
+      "name": "cj-1",
+      "namespace": "ns-a",
+      "resourceVersion": "999",
+      "schedule": "*/5 * * * *",
+      "spec": {
+        "jobTemplate": {
+          "metadata": {},
+          "spec": {
+            "agentRef": {
+              "name": "ag-1"
+            },
+            "project": "proj-1"
+          }
+        },
+        "schedule": "*/5 * * * *",
+        "suspend": false
+      },
+      "suspend": false,
+      "totalExecutions": 0
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "cron/list/ok": {
+    "body": {
+      "cronJobs": [
+        {
+          "active": 0,
+          "concurrencyPolicy": "",
+          "createdAt": "2026-01-02T03:04:05Z",
+          "generation": 2,
+          "jobTemplate": {
+            "agentRef": {
+              "name": "ag-1"
+            },
+            "project": "proj-1",
+            "spec": {
+              "agentRef": {
+                "name": "ag-1"
+              },
+              "project": "proj-1"
+            }
+          },
+          "name": "cj-1",
+          "namespace": "ns-a",
+          "resourceVersion": "999",
+          "schedule": "*/5 * * * *",
+          "spec": {
+            "jobTemplate": {
+              "metadata": {},
+              "spec": {
+                "agentRef": {
+                  "name": "ag-1"
+                },
+                "project": "proj-1"
+              }
+            },
+            "schedule": "*/5 * * * *",
+            "suspend": false
+          },
+          "suspend": false,
+          "totalExecutions": 0
+        }
+      ],
+      "pagination": {
+        "hasMore": false,
+        "limit": 20,
+        "offset": 0,
+        "totalCount": 1
+      },
+      "total": 1
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "cron/list_all/forbidden": {
+    "body": {
+      "code": 403,
+      "error": "Failed to list CronJobs",
+      "message": "things.kubeadp.io \"x\" is forbidden: denied"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 403
+  },
+  "cron/list_all/ok": {
+    "body": {
+      "cronJobs": [
+        {
+          "active": 0,
+          "concurrencyPolicy": "",
+          "createdAt": "2026-01-02T03:04:05Z",
+          "generation": 2,
+          "jobTemplate": {
+            "agentRef": {
+              "name": "ag-1"
+            },
+            "project": "proj-1",
+            "spec": {
+              "agentRef": {
+                "name": "ag-1"
+              },
+              "project": "proj-1"
+            }
+          },
+          "name": "cj-1",
+          "namespace": "ns-a",
+          "resourceVersion": "999",
+          "schedule": "*/5 * * * *",
+          "spec": {
+            "jobTemplate": {
+              "metadata": {},
+              "spec": {
+                "agentRef": {
+                  "name": "ag-1"
+                },
+                "project": "proj-1"
+              }
+            },
+            "schedule": "*/5 * * * *",
+            "suspend": false
+          },
+          "suspend": false,
+          "totalExecutions": 0
+        }
+      ],
+      "pagination": {
+        "hasMore": false,
+        "limit": 20,
+        "offset": 0,
+        "totalCount": 1
+      },
+      "total": 1
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "cron/patch/missing": {
+    "body": {
+      "code": 404,
+      "error": "CronJob not found",
+      "message": "cronjobs.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "cron/patch/ok": {
+    "body": {
+      "active": 0,
+      "concurrencyPolicy": "",
+      "createdAt": "2026-01-02T03:04:05Z",
+      "generation": 2,
+      "jobTemplate": {
+        "agentRef": {
+          "name": "ag-1"
+        },
+        "project": "proj-1",
+        "spec": {
+          "agentRef": {
+            "name": "ag-1"
+          },
+          "project": "proj-1"
+        }
+      },
+      "name": "cj-1",
+      "namespace": "ns-a",
+      "resourceVersion": "1000",
+      "schedule": "0 * * * *",
+      "spec": {
+        "jobTemplate": {
+          "metadata": {},
+          "spec": {
+            "agentRef": {
+              "name": "ag-1"
+            },
+            "project": "proj-1"
+          }
+        },
+        "schedule": "0 * * * *",
+        "suspend": false
+      },
+      "suspend": false,
+      "totalExecutions": 0
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "cron/resume/ok": {
+    "body": {
+      "active": 0,
+      "concurrencyPolicy": "",
+      "createdAt": "2026-01-02T03:04:05Z",
+      "generation": 2,
+      "jobTemplate": {
+        "agentRef": {
+          "name": "ag-1"
+        },
+        "project": "proj-1",
+        "spec": {
+          "agentRef": {
+            "name": "ag-1"
+          },
+          "project": "proj-1"
+        }
+      },
+      "name": "cj-1",
+      "namespace": "ns-a",
+      "resourceVersion": "1000",
+      "schedule": "*/5 * * * *",
+      "spec": {
+        "jobTemplate": {
+          "metadata": {},
+          "spec": {
+            "agentRef": {
+              "name": "ag-1"
+            },
+            "project": "proj-1"
+          }
+        },
+        "schedule": "*/5 * * * *",
+        "suspend": false
+      },
+      "suspend": false,
+      "totalExecutions": 0
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "cron/suspend/missing": {
+    "body": {
+      "code": 404,
+      "error": "Failed to get CronJob",
+      "message": "cronjobs.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "cron/suspend/ok": {
+    "body": {
+      "active": 0,
+      "concurrencyPolicy": "",
+      "createdAt": "2026-01-02T03:04:05Z",
+      "generation": 2,
+      "jobTemplate": {
+        "agentRef": {
+          "name": "ag-1"
+        },
+        "project": "proj-1",
+        "spec": {
+          "agentRef": {
+            "name": "ag-1"
+          },
+          "project": "proj-1"
+        }
+      },
+      "name": "cj-1",
+      "namespace": "ns-a",
+      "resourceVersion": "1000",
+      "schedule": "*/5 * * * *",
+      "spec": {
+        "jobTemplate": {
+          "metadata": {},
+          "spec": {
+            "agentRef": {
+              "name": "ag-1"
+            },
+            "project": "proj-1"
+          }
+        },
+        "schedule": "*/5 * * * *",
+        "suspend": true
+      },
+      "suspend": true,
+      "totalExecutions": 0
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "cron/update/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "Invalid request body",
+      "message": "invalid character 'b' looking for beginning of object key string"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "cron/update/json_conflict": {
+    "body": {
+      "code": 409,
+      "error": "Conflict",
+      "message": "This cron job was modified by another user. Reload the page and repeat the change."
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "cron/update/json_ok": {
+    "body": {
+      "active": 0,
+      "concurrencyPolicy": "",
+      "createdAt": "2026-01-02T03:04:05Z",
+      "generation": 2,
+      "jobTemplate": {
+        "agentRef": {
+          "name": "ag-1"
+        },
+        "project": "proj-1",
+        "spec": {
+          "agentRef": {
+            "name": "ag-1"
+          },
+          "project": "proj-1"
+        }
+      },
+      "name": "cj-1",
+      "namespace": "ns-a",
+      "resourceVersion": "1000",
+      "schedule": "0 * * * *",
+      "spec": {
+        "jobTemplate": {
+          "metadata": {},
+          "spec": {
+            "agentRef": {
+              "name": "ag-1"
+            },
+            "project": "proj-1"
+          }
+        },
+        "schedule": "0 * * * *",
+        "suspend": false
+      },
+      "suspend": false,
+      "totalExecutions": 0
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "cron/update/missing": {
+    "body": {
+      "code": 404,
+      "error": "Failed to get CronJob",
+      "message": "cronjobs.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "pol/create/auth_off": {
+    "headers": {
+      "Content-Type": "text/plain; charset=utf-8"
+    },
+    "rawBody": "Editing A2A policies is disabled: the server runs with authentication switched off",
+    "status": 403
+  },
+  "pol/create/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "Invalid request body",
+      "message": "invalid character 'b' looking for beginning of object key string"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "pol/create/exists": {
+    "body": {
+      "code": 409,
+      "error": "Failed to create A2APolicy",
+      "message": "a2apolicies.kubeadp.io \"pol-1\" already exists"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "pol/create/no_name": {
+    "body": {
+      "code": 400,
+      "error": "Invalid request",
+      "message": "name is required"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "pol/create/ok": {
+    "body": {
+      "name": "pol-2",
+      "namespace": "ns-a",
+      "ready": false,
+      "spec": {
+        "rules": null
+      }
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 201
+  },
+  "pol/delete/auth_off": {
+    "headers": {
+      "Content-Type": "text/plain; charset=utf-8"
+    },
+    "rawBody": "Editing A2A policies is disabled: the server runs with authentication switched off",
+    "status": 403
+  },
+  "pol/delete/missing": {
+    "body": {
+      "code": 404,
+      "error": "Failed to get A2APolicy",
+      "message": "a2apolicies.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "pol/delete/ok": {
+    "status": 204
+  },
+  "pol/get/missing": {
+    "body": {
+      "code": 404,
+      "error": "Failed to get A2APolicy",
+      "message": "a2apolicies.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "pol/get/ok": {
+    "body": {
+      "createdAt": "2026-01-02T03:04:05Z",
+      "generation": 2,
+      "name": "pol-1",
+      "namespace": "ns-a",
+      "ready": false,
+      "spec": {
+        "rules": null
+      }
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "pol/list/forbidden": {
+    "body": {
+      "code": 403,
+      "error": "Failed to list A2APolicies",
+      "message": "things.kubeadp.io \"x\" is forbidden: denied"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 403
+  },
+  "pol/list/ok": {
+    "body": {
+      "items": [
+        {
+          "createdAt": "2026-01-02T03:04:05Z",
+          "generation": 2,
+          "name": "pol-1",
+          "namespace": "ns-a",
+          "ready": false,
+          "spec": {
+            "rules": null
+          }
+        }
+      ],
+      "total": 1
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "pol/update/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "Invalid request body",
+      "message": "invalid character 'b' looking for beginning of object key string"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "pol/update/conflict": {
+    "body": {
+      "code": 409,
+      "error": "Conflict",
+      "message": "The A2APolicy was modified by another user. Reload the page and repeat the change."
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "pol/update/missing": {
+    "body": {
+      "code": 404,
+      "error": "Failed to get A2APolicy",
+      "message": "a2apolicies.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "pol/update/ok": {
+    "body": {
+      "createdAt": "2026-01-02T03:04:05Z",
+      "generation": 2,
+      "name": "pol-1",
+      "namespace": "ns-a",
+      "ready": false,
+      "spec": {
+        "rules": null
+      }
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "proj/create/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "invalid_request",
+      "message": "invalid character 'b' looking for beginning of object key string"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "proj/create/exists": {
+    "body": {
+      "code": 409,
+      "error": "Failed to create project",
+      "message": "projects.kubeadp.io \"proj-1\" already exists"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "proj/create/no_name": {
+    "body": {
+      "code": 400,
+      "error": "invalid_request",
+      "message": "name is required"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "proj/create/ok": {
+    "body": {
+      "agents": [],
+      "displayName": "Two",
+      "name": "proj-2",
+      "namespace": "ns-a",
+      "repos": [],
+      "spec": {
+        "displayName": "Two"
+      },
+      "valid": false
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 201
+  },
+  "proj/delete/in_use": {
+    "body": {
+      "error": "project_in_use",
+      "message": "Project \"proj-1\" is still referenced by [agent/ag-1]",
+      "referencing": [
+        "agent/ag-1"
+      ]
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "proj/delete/missing": {
+    "body": {
+      "code": 404,
+      "error": "Project not found",
+      "message": "projects.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "proj/delete/ok": {
+    "status": 204
+  },
+  "proj/get/missing": {
+    "body": {
+      "code": 404,
+      "error": "not_found",
+      "message": "Project \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "proj/get/ok": {
+    "body": {
+      "agents": [],
+      "createdAt": "2026-01-02T03:04:05Z",
+      "displayName": "Project One",
+      "generation": 2,
+      "name": "proj-1",
+      "namespace": "ns-a",
+      "repos": [],
+      "spec": {
+        "displayName": "Project One"
+      },
+      "valid": false
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "proj/list/forbidden": {
+    "body": {
+      "code": 403,
+      "error": "Failed to list projects",
+      "message": "things.kubeadp.io \"x\" is forbidden: denied"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 403
+  },
+  "proj/list/ok": {
+    "body": {
+      "projects": [
+        {
+          "agents": [],
+          "createdAt": "2026-01-02T03:04:05Z",
+          "displayName": "Project One",
+          "generation": 2,
+          "name": "proj-1",
+          "namespace": "ns-a",
+          "repos": [],
+          "spec": {
+            "displayName": "Project One"
+          },
+          "valid": false
+        },
+        {
+          "agents": [],
+          "createdAt": "2026-01-02T03:04:05Z",
+          "displayName": "Free Project",
+          "generation": 1,
+          "name": "proj-free",
+          "namespace": "ns-a",
+          "repos": [],
+          "spec": {
+            "displayName": "Free Project"
+          },
+          "valid": false
+        }
+      ]
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "proj/patch/missing": {
+    "body": {
+      "code": 404,
+      "error": "Project not found",
+      "message": "projects.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "proj/patch/ok": {
+    "body": {
+      "agents": [],
+      "createdAt": "2026-01-02T03:04:05Z",
+      "displayName": "Patched",
+      "generation": 2,
+      "name": "proj-1",
+      "namespace": "ns-a",
+      "repos": [],
+      "spec": {
+        "displayName": "Patched"
+      },
+      "valid": false
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "proj/update/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "invalid_request",
+      "message": "invalid character 'b' looking for beginning of object key string"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "proj/update/missing": {
+    "body": {
+      "code": 404,
+      "error": "Project not found",
+      "message": "projects.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "proj/update/ok": {
+    "body": {
+      "agents": [],
+      "createdAt": "2026-01-02T03:04:05Z",
+      "displayName": "Updated",
+      "generation": 2,
+      "name": "proj-1",
+      "namespace": "ns-a",
+      "repos": [],
+      "spec": {
+        "displayName": "Updated"
+      },
+      "valid": false
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "team/create/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "invalid_request",
+      "message": "invalid character 'b' looking for beginning of object key string"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "team/create/exists": {
+    "body": {
+      "code": 409,
+      "error": "Failed to create team",
+      "message": "teams.kubeadp.io \"team-1\" already exists"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "team/create/no_name": {
+    "body": {
+      "code": 400,
+      "error": "invalid_request",
+      "message": "name is required"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "team/create/ok": {
+    "body": {
+      "metadata": {
+        "name": "team-2",
+        "namespace": "ns-a",
+        "resourceVersion": "1"
+      },
+      "spec": {
+        "displayName": "Two"
+      },
+      "status": {}
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 201
+  },
+  "team/delete/has_members": {
+    "body": {
+      "code": 409,
+      "error": "team_has_members",
+      "message": "Cannot delete team \"team-1\": 1 member agent(s) still belong to it ([ag-1])"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "team/delete/missing": {
+    "body": {
+      "code": 404,
+      "error": "Team not found",
+      "message": "teams.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "team/delete/ok": {
+    "status": 204
+  },
+  "team/get/missing": {
+    "body": {
+      "code": 404,
+      "error": "Team not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "team/get/ok": {
+    "body": {
+      "conditions": [
+        {
+          "message": "One or more team members are not ready",
+          "reason": "SomeMembersNotReady",
+          "status": "False",
+          "type": "TeamValid"
+        }
+      ],
+      "createdAt": "2026-01-02T03:04:05Z",
+      "displayName": "Team One",
+      "group": "team-1",
+      "jobs": {
+        "queued": 0,
+        "running": 0
+      },
+      "members": [
+        {
+          "activeJobs": 0,
+          "engine": "opencode",
+          "engineSource": "default",
+          "hosts": [
+            "jobs",
+            "sessions"
+          ],
+          "name": "ag-1",
+          "ready": false,
+          "suspended": false
+        }
+      ],
+      "namespace": "ns-a",
+      "spec": {
+        "displayName": "Team One"
+      },
+      "valid": false
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "team/list/ok": {
+    "body": {
+      "teams": [
+        {
+          "conditions": [
+            {
+              "message": "One or more team members are not ready",
+              "reason": "SomeMembersNotReady",
+              "status": "False",
+              "type": "TeamValid"
+            }
+          ],
+          "createdAt": "2026-01-02T03:04:05Z",
+          "displayName": "Team One",
+          "group": "team-1",
+          "jobs": {
+            "queued": 0,
+            "running": 0
+          },
+          "members": [
+            {
+              "activeJobs": 0,
+              "engine": "opencode",
+              "engineSource": "default",
+              "hosts": [
+                "jobs",
+                "sessions"
+              ],
+              "name": "ag-1",
+              "ready": false,
+              "suspended": false
+            }
+          ],
+          "namespace": "ns-a",
+          "spec": {
+            "displayName": "Team One"
+          },
+          "valid": false
+        },
+        {
+          "conditions": [
+            {
+              "reason": "EmptyTeam",
+              "status": "True",
+              "type": "TeamValid"
+            }
+          ],
+          "createdAt": "2026-01-02T03:04:05Z",
+          "displayName": "Free Team",
+          "group": "team-free",
+          "jobs": {
+            "queued": 0,
+            "running": 0
+          },
+          "members": [],
+          "namespace": "ns-a",
+          "spec": {
+            "displayName": "Free Team"
+          },
+          "valid": true
+        }
+      ],
+      "total": 2
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "team/list/server": {
+    "body": {
+      "code": 500,
+      "error": "Failed to list teams",
+      "message": "list agents in namespace \"ns-a\": Internal error occurred: boom"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 500
+  },
+  "team/update/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "invalid_request",
+      "message": "invalid character 'b' looking for beginning of object key string"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "team/update/missing": {
+    "body": {
+      "code": 404,
+      "error": "Team not found",
+      "message": "teams.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "team/update/ok": {
+    "body": {
+      "metadata": {
+        "creationTimestamp": "2026-01-02T03:04:05Z",
+        "generation": 2,
+        "name": "team-1",
+        "namespace": "ns-a",
+        "resourceVersion": "1000"
+      },
+      "spec": {
+        "displayName": "Updated"
+      },
+      "status": {}
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "tmpl/create/bad_body": {
+    "body": {
+      "code": 400,
+      "error": "Invalid request body",
+      "message": "error converting YAML to JSON: yaml: line 1: did not find expected ',' or '}'"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "tmpl/create/exists": {
+    "body": {
+      "code": 409,
+      "error": "AgentTemplate already exists",
+      "message": "agenttemplates.kubeadp.io \"tmpl-1\" already exists"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "tmpl/create/no_name": {
+    "body": {
+      "code": 400,
+      "error": "metadata.name is required"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 400
+  },
+  "tmpl/create/ok": {
+    "body": {
+      "agentCount": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "credentialsCount": 0,
+      "name": "tmpl-2",
+      "namespace": "ns-a",
+      "pluginsCount": 0,
+      "workspaceDir": "/ws"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 201
+  },
+  "tmpl/delete/missing": {
+    "body": {
+      "code": 404,
+      "error": "AgentTemplate not found",
+      "message": "agenttemplates.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "tmpl/delete/ok": {
+    "status": 204
+  },
+  "tmpl/get/missing": {
+    "body": {
+      "code": 404,
+      "error": "Failed to get AgentTemplate",
+      "message": "agenttemplates.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "tmpl/get/ok": {
+    "body": {
+      "agentCount": 0,
+      "createdAt": "2026-01-02T03:04:05Z",
+      "credentialsCount": 0,
+      "generation": 2,
+      "name": "tmpl-1",
+      "namespace": "ns-a",
+      "pluginsCount": 0,
+      "spec": {
+        "workspaceDir": "/ws"
+      },
+      "workspaceDir": "/ws"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "tmpl/list/ok": {
+    "body": {
+      "pagination": {
+        "hasMore": false,
+        "limit": 20,
+        "offset": 0,
+        "totalCount": 1
+      },
+      "templates": [
+        {
+          "agentCount": 0,
+          "createdAt": "2026-01-02T03:04:05Z",
+          "credentialsCount": 0,
+          "generation": 2,
+          "name": "tmpl-1",
+          "namespace": "ns-a",
+          "pluginsCount": 0,
+          "workspaceDir": "/ws"
+        }
+      ],
+      "total": 1
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "tmpl/list_all/ok": {
+    "body": {
+      "pagination": {
+        "hasMore": false,
+        "limit": 20,
+        "offset": 0,
+        "totalCount": 1
+      },
+      "templates": [
+        {
+          "agentCount": 0,
+          "createdAt": "2026-01-02T03:04:05Z",
+          "credentialsCount": 0,
+          "generation": 2,
+          "name": "tmpl-1",
+          "namespace": "ns-a",
+          "pluginsCount": 0,
+          "workspaceDir": "/ws"
+        }
+      ],
+      "total": 1
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "tmpl/list_all/server": {
+    "body": {
+      "code": 500,
+      "error": "Failed to list agent templates",
+      "message": "Internal error occurred: boom"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 500
+  },
+  "tmpl/patch/conflict": {
+    "body": {
+      "code": 409,
+      "error": "Conflict",
+      "message": "The agent template was modified by another user. Reload the page and repeat the change."
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 409
+  },
+  "tmpl/patch/missing": {
+    "body": {
+      "code": 404,
+      "error": "agent template not found",
+      "message": "agenttemplates.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "tmpl/patch/ok": {
+    "body": {
+      "agentCount": 0,
+      "createdAt": "2026-01-02T03:04:05Z",
+      "credentialsCount": 0,
+      "generation": 2,
+      "name": "tmpl-1",
+      "namespace": "ns-a",
+      "pluginsCount": 0,
+      "spec": {
+        "workspaceDir": "/p"
+      },
+      "workspaceDir": "/p"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "tmpl/update/missing": {
+    "body": {
+      "code": 404,
+      "error": "AgentTemplate not found",
+      "message": "agenttemplates.kubeadp.io \"nope\" not found"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 404
+  },
+  "tmpl/update/ok": {
+    "body": {
+      "agentCount": 0,
+      "createdAt": "2026-01-02T03:04:05Z",
+      "credentialsCount": 0,
+      "generation": 2,
+      "name": "tmpl-1",
+      "namespace": "ns-a",
+      "pluginsCount": 0,
+      "workspaceDir": "/ws2"
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  }
+}
