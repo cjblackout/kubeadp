@@ -1,0 +1,35 @@
+# Copyright Contributors to the kubeadp project
+# VS Code in Browser Agent — test agent for vscode-in-browser use case
+#
+# Uses a custom kubeadp-agent image with code-server pre-installed.
+# Exposes port 8080 for VS Code web UI via extraPorts.
+#
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: vscode-agent
+  namespace: test
+spec:
+  teamRef:
+    name: local
+  templateRef:
+    name: team-base
+  profile: "Development agent with VS Code in browser"
+  projects:
+  - name: team
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent-vscode:dev
+  workspaceDir: /workspace
+  port: 4096
+  extraPorts:
+    - name: vscode
+      port: 8080
+  podSpec:
+    lifecycle:
+      postStart:
+        exec:
+          command: ["/usr/local/bin/start-code-server.sh"]
+  config:
+    model: opencode/big-pickle
+    small_model: opencode/big-pickle
+    share: disabled
+    autoupdate: false

@@ -1,0 +1,154 @@
+{{- if (dig "rbac" "examples" "enabled" false .Values.AsMap) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-viewer
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rbac-example
+rules:
+- apiGroups: ["kubeadp.io"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "teams", "a2apolicies", "kubeadpconfigs"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list"]
+- apiGroups: ["kubeadp.io"]
+  resources:
+    - "jobs/logs"
+    - "jobs/session"
+    - "jobs/export"
+    - "jobs/diff"
+    - "jobs/files"
+    - "jobs/events"
+    - "jobs/todo"
+    - "jobs/permissions"
+    - "agentsessions/share"
+    - "agents/worker/info"
+    - "agents/worker/capabilities"
+    - "agents/worker/models"
+    - "agents/pods"
+    - "agents/pods/log"
+    - "agents/worker/quota"
+    - "agents/worker/projects"
+    - "agents/worker/jobs"
+    - "agents/worker/auth"
+    - "agents/quota"
+    - "agents/a2a/audit"
+    - "agentsessions/logs"
+    - "agentsessions/files"
+    - "agentsessions/terminal"
+  verbs: ["get"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/teams"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-operator
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rbac-example
+rules:
+- apiGroups: ["kubeadp.io"]
+  resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "teams", "a2apolicies", "kubeadpconfigs"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["jobs", "agentsessions"]
+  verbs: ["create", "update", "patch", "delete"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list", "create", "update", "delete"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles/available", "clusterroles/available"]
+  verbs: ["update"]
+- apiGroups: ["kubeadp.io"]
+  resources:
+    - "jobs/logs"
+    - "jobs/session"
+    - "jobs/export"
+    - "jobs/diff"
+    - "jobs/files"
+    - "jobs/events"
+    - "jobs/todo"
+    - "jobs/permissions"
+    - "agentsessions/share"
+    - "agents/worker/info"
+    - "agents/worker/capabilities"
+    - "agents/worker/models"
+    - "agents/pods"
+    - "agents/pods/log"
+    - "agents/worker/quota"
+    - "agents/worker/projects"
+    - "agents/worker/jobs"
+    - "agents/worker/auth"
+    - "agents/quota"
+    - "agents/a2a/audit"
+    - "agentsessions/logs"
+    - "agentsessions/files"
+    - "agentsessions/terminal"
+  verbs: ["get"]
+- apiGroups: ["kubeadp.io"]
+  resources:
+    - "jobs/stop"
+    - "jobs/retry"
+    - "jobs/kill"
+    - "jobs/commit"
+    - "jobs/discard"
+    - "jobs/clean"
+    - "jobs/review"
+    - "jobs/message"
+    - "jobs/interrupt"
+    - "jobs/pause"
+    - "jobs/resume"
+    - "jobs/compact"
+    - "jobs/fork"
+    - "jobs/revert"
+    - "jobs/unrevert"
+    - "jobs/quota-override"
+    - "agentsessions/input"
+    - "agentsessions/terminal"
+    - "agents/quota"
+  verbs: ["update"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/teams"]
+  verbs: ["get", "list"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["cronjobs/trigger"]
+  verbs: ["create"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["agents/terminal"]
+  verbs: ["create"]
+- apiGroups: [""]
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-admin
+  labels:
+    {{- include "kubeadp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rbac-example
+rules:
+- apiGroups: ["kubeadp.io"]
+  resources: ["*"]
+  verbs: ["*"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["kubeadpconfigs/logs"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create"]
+{{- end }}

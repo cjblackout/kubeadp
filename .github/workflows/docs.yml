@@ -1,0 +1,43 @@
+name: docs
+
+# Checks the YAML examples against the CRD schemas and builds the website. A push to main publishes it to the gh-pages branch, which
+# GitHub Pages serves; a pull request only builds it.
+on:
+  push:
+    branches: [main]
+    paths: ['website/**', 'docs/**', '**/README.md', 'charts/kubeadp/crds/**', 'tests/docs/**', '.github/workflows/docs.yml']
+  pull_request:
+    paths: ['website/**', 'docs/**', '**/README.md', 'charts/kubeadp/crds/**', 'tests/docs/**', '.github/workflows/docs.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/docs/check-examples.py
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+        working-directory: website
+      - run: pnpm build
+        working-directory: website
+      - name: Publish to gh-pages
+        if: github.ref == 'refs/heads/main'
+        working-directory: website/build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          touch .nojekyll
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "docs: publish ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages

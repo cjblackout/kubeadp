@@ -1,0 +1,25 @@
+# Copyright Contributors to the kubeadp project
+# AgentTemplate for local testing
+#
+# This template defines shared configuration for all local-dev Agents.
+# Agents reference this template via spec.templateRef, inheriting images,
+# credentials, workspace settings, and service account configuration.
+#
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentTemplate
+metadata:
+  name: team-base
+spec:
+  # kubeadp-agent image (provides kubeadp-agent + opencode to kubeadp-init /tools provisioning)
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev
+  # Working directory
+  workspaceDir: /workspace
+
+  # Uses the free opencode/big-pickle model — no API key required.
+  # To use a different model (e.g., Anthropic, Google), update the model fields
+  # and create a Secret with your API key (see secrets.yaml.example).
+  config:
+    model: opencode/big-pickle
+    small_model: opencode/big-pickle
+    share: disabled
+    autoupdate: false

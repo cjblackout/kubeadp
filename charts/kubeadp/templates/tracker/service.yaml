@@ -1,0 +1,23 @@
+{{- if .Values.tracker.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-tracker
+  namespace: {{ include "kubeadp.namespace" . }}
+  labels:
+    {{- include "kubeadp.tracker.labels" . | nindent 4 }}
+  {{- $annotations := merge (dict) (default (dict) .Values.tracker.service.annotations) (default (dict) .Values.commonAnnotations) }}
+  {{- with $annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.tracker.service.type }}
+  ports:
+  - port: {{ .Values.tracker.service.port }}
+    targetPort: http
+    protocol: TCP
+    name: http
+  selector:
+    {{- include "kubeadp.tracker.selectorLabels" . | nindent 4 }}
+{{- end }}

@@ -1,0 +1,85 @@
+# VS Code
+.vscode/
+
+# Playwright MCP
+.playwright-mcp/
+
+# MacOS
+.DS_Store
+
+# Git worktrees
+.worktree/
+
+# Go
+bin/
+cover.out
+
+# Built binaries
+/kubeadp
+
+# Helm
+dist/
+
+# Temporary output (release verification, etc.)
+.output/
+
+# Node
+node_modules/
+
+# UI
+ui/dist/
+ui/coverage/
+
+# Website
+website/node_modules/
+website/build/
+website/.docusaurus/
+
+# OpenCode Web UI (self-hosted build artifacts)
+internal/opencode-app/dist/
+!internal/opencode-app/dist/.gitkeep
+
+# Override global gitignore to track AGENTS.md and skills
+!AGENTS.md
+
+# Secrets
+*.pem
+*.key
+.env
+.env.*
+
+# Secret patterns - exclude vendor directory
+*credentials*
+*secret*
+!*.example
+!vendor/
+!vendor/**
+
+# Common secret file patterns (only at root or config directories)
+/*_id
+/*_id.*
+/*_secret
+/*_secret.*
+/*_key
+/*_key.*
+/*_token
+/*_token.*
+ui/node_modules
+tests/stress/reports/
+tests/ui/.generated/
+
+# Tracked sources that the patterns above would otherwise swallow
+!src/kubeadp-agent/src/bin/
+!src/kubeadp-agent/src/bin/*.rs
+!src/kubeadp-agent/tests/sandbox/cases/R06_secret.sh
+!src/kubeadp-agent/tests/sandbox/py/read_secret.py
+
+# Python bytecode and local codegraph index
+__pycache__/
+*.pyc
+.codegraph/
+.engine-message-queue
+
+# local build cache (never commit)
+.gocache/
+.gotmp/

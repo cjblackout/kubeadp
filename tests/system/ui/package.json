@@ -1,0 +1,14 @@
+{
+  "name": "kubeadp-system-ui",
+  "version": "1.0.0",
+  "private": true,
+  "description": "J1 dashboard system suite (Playwright) for kubeadp. Consumes the J1 fixture per CONTRACT.md.",
+  "scripts": {
+    "lint": "bash lint.sh",
+    "self-proof": "bash run.sh --self-proof",
+    "test": "bash run.sh"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.0"
+  }
+}

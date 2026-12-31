@@ -1,0 +1,64 @@
+# Copyright Contributors to the kubeadp project
+# Team and Projects for local development
+#
+# Every Agent names at least one Project (spec.projects, required); there is no
+# default. The projects below are referenced by the local-dev Agent examples
+# and the CronJob.
+#
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: local
+spec:
+  displayName: Local development
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: team
+spec:
+  displayName: Team workspace
+  description: Shared workspace for the local-dev team agents
+  repos: []
+
+  # Context: auto-sync from Git repository (HotReload = in-place update, no pod restart)
+  contexts:
+  - name: kubeadp-agent
+    description: "kubeadp agent repo — workflows, SOPs, and project knowledge"
+    type: Git
+    git:
+      repository: https://github.com/example/kubeadp-agent.git
+      ref: main
+      sync:
+        enabled: true
+        interval: "5m"
+        policy: HotReload
+    mountPath: .
+
+  # Skills: import SKILL.md files from Git repositories
+  skills:
+  - name: anthropic-skills
+    git:
+      repository: https://github.com/anthropics/skills.git
+      ref: main
+      path: skills/
+      names:
+      - skill-creator
+      - frontend-design
+      - doc-coauthoring
+  - name: kubeadp-skills
+    git:
+      repository: https://github.com/example/skills.git
+      ref: main
+      path: kubeadp/skills/
+      names:
+      - kubeadp-cli
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: plugins
+spec:
+  displayName: Plugin demo
+  description: Project used by the plugin-test-agent
+  repos: []

@@ -1,0 +1,791 @@
+import { DeleteIconButton } from './ActionIconButtons';
+import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import Select from './Select';
+import { EngineLabel, EngineLogo } from './EngineLabel';
+import AgentJobsTable from './AgentJobsTable';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import api, { Agent, ApiError, Job, WorkerJob, QuotaResponse, AuthStatusResponse, AuthStartResponse, engineDisplayName } from '../api/client';
+import { runStatusLabel } from '../utils/jobStatus';
+import { useToast } from '../contexts/ToastContext';
+import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
+import { AgentQuotaPanel } from './QuotaPanel';
+import ConfirmDialog from './ConfirmDialog';
+
+interface Props {
+  agent: Agent;
+  tab: string;
+}
+
+interface WorkerErrorBannerProps {
+  error: unknown;
+  agent: Agent;
+  onRetry: () => void;
+}
+
+/** No connection to the pod of the agent: it starts, stops or is gone. */
+function isUnreachable(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'worker_unreachable';
+}
+
+const retryUnreachable = (query: { state: { error: unknown } }) => (isUnreachable(query.state.error) ? 5000 : false);
+
+const WorkerErrorBanner: React.FC<WorkerErrorBannerProps> = ({ error, agent, onRetry }) => {
+  const message = error instanceof Error ? error.message : String(error);
+  const suspended = Boolean(agent.serverStatus?.suspended);
+  const deleting = Boolean(agent.serverStatus?.deleting);
+  const unreachable = isUnreachable(error);
+  const notReady = suspended || (agent.serverStatus != null && !agent.serverStatus.ready);
+  return (
+    <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-700 flex items-start justify-between gap-3">
+      <div className="space-y-1">
+        <p className="font-medium">
+          {deleting ? 'The agent is being deleted.' : unreachable ? 'The agent cannot be reached. Retrying automatically.' : `The agent request failed: ${message}`}
+        </p>
+        {!deleting && notReady && (
+          <p className="text-red-600">
+            This Agent is currently {suspended ? 'suspended' : 'not ready'}. Resume or wait for it to become ready and retry.
+          </p>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="px-2.5 py-1 text-xs font-medium text-red-700 bg-white border border-red-200 rounded hover:bg-red-100 flex-shrink-0"
+      >
+        Retry
+      </button>
+    </div>
+  );
+};
+
+function getAgentNotReadyReason(agent: Agent): string {
+  if (agent.serverStatus?.deleting) {
+    return 'Agent is being deleted';
+  }
+  if (agent.serverStatus?.suspended) {
+    return 'Agent is suspended';
+  }
+  const blocking = (agent.conditions ?? []).find(
+    (c) =>
+      c.status === 'False' &&
+      (c.type === 'TemplateValid' ||
+        c.type === 'TeamValid' ||
+        c.type === 'ConfigValid' ||
+        c.type === 'WorkerReachable' ||
+        c.type === 'ServerReady' ||
+        c.type === 'Ready')
+  );
+  if (blocking) {
+    return blocking.message || blocking.reason || `${blocking.type} is False`;
+  }
+  if (!agent.serverStatus?.url) {
+    return 'Agent server URL is not available';
+  }
+  return 'Agent is starting';
+}
+
+export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
+  const { addToast } = useToast();
+  const queryClient = useQueryClient();
+
+  const workerReady =
+    Boolean(agent.serverStatus?.ready) &&
+    !agent.serverStatus?.suspended &&
+    agent.serverStatus?.url !== '';
+
+  // Models Query. A 503 (code: not_ready) means the worker is still warming its
+  // model list, not that it has no models: keep polling automatically until it
+  // answers, and render a dedicated "not ready yet" notice instead of a hard
+  // failure.
+  const { data: models, isLoading: loadingModels, error: modelsError, refetch: refetchModels } = useQuery({
+    queryKey: ['agent-models', agent.namespace, agent.name],
+    queryFn: () => api.getAgentWorkerModels(agent.namespace, agent.name),
+    enabled: workerReady && tab === 'models',
+    refetchInterval: (query) => {
+      const err = query.state.error as { status?: number } | null;
+      return (err && err.status === 503) || isUnreachable(err) ? 5000 : false;
+    },
+  });
+
+  // Legacy worker quota buckets — only used as a fallback when the agent has
+  // no provider snapshot. Not polled; loaded once when the tab is open.
+  const { data: quota, isLoading: loadingQuota } = useQuery({
+    queryKey: ['agent-quota', agent.namespace, agent.name],
+    queryFn: () => api.getAgentWorkerQuota(agent.namespace, agent.name, false),
+    enabled: workerReady && tab === 'quota',
+    refetchOnWindowFocus: false,
+  });
+
+  // Jobs Query
+  const [jobEngineFilter, setJobEngineFilter] = useState('');
+  const [jobStatusFilter, setJobStatusFilter] = useState('');
+  const { data: jobs, isLoading: loadingJobs, error: jobsError, refetch: refetchJobs } = useQuery({
+    queryKey: ['agent-jobs', agent.namespace, agent.name, jobEngineFilter, jobStatusFilter],
+    queryFn: () => api.getAgentWorkerJobs(agent.namespace, agent.name, {
+      engine: jobEngineFilter || undefined,
+      status: jobStatusFilter || undefined,
+    }),
+    enabled: workerReady && tab === 'jobs',
+    refetchInterval: retryUnreachable,
+  });
+
+  // Namespace Jobs list to resolve worker job_id -> kubeadp Job CR
+  const { data: namespaceJobs } = useListAll<Job>(
+    ['jobs', agent.namespace, 'worker-join'],
+    (offset) =>
+      api.listJobs(agent.namespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.jobs,
+        total: res.total,
+      })),
+    { enabled: workerReady && tab === 'jobs' },
+  );
+
+  const jobByWorkerId = useMemo(() => {
+    const map = new Map<string, Job>();
+    for (const j of namespaceJobs ?? []) {
+      if (j.jobId) map.set(j.jobId, j);
+    }
+    return map;
+  }, [namespaceJobs]);
+
+  // Auth Query & Mutations
+  const [authCode, setAuthCode] = useState('');
+  const [authApiKey, setAuthApiKey] = useState('');
+  const [authProvider, setAuthProvider] = useState('');
+  const [authMethod, setAuthMethod] = useState('');
+  const [authStartResult, setAuthStartResult] = useState<AuthStartResponse | null>(null);
+  const [authInProgress, setAuthInProgress] = useState(false);
+
+  // Deletion confirmations (Remove credentials, Prune Now).
+  const [removeCredsTarget, setRemoveCredsTarget] = useState<string | null>(null);
+  const [gcOpen, setGcOpen] = useState(false);
+  const [repairOpen, setRepairOpen] = useState(false);
+
+  const isPollingOAuthAuto = Boolean(
+    tab === 'auth' &&
+      authStartResult &&
+      !authStartResult.authenticated &&
+      (authStartResult.flow_type === 'auto' || (!authStartResult.flow_type && Boolean(authStartResult.code)))
+  );
+
+  const { data: authStatus, isLoading: loadingAuth, error: authError, refetch: refetchAuth } = useQuery({
+    queryKey: ['agent-auth', agent.namespace, agent.name],
+    queryFn: () => api.getAgentWorkerAuthStatus(agent.namespace, agent.name),
+    enabled: workerReady && tab === 'auth',
+    refetchInterval: (query) =>
+      isPollingOAuthAuto && !query.state.data?.authenticated ? 3000 : retryUnreachable(query),
+  });
+
+  const { data: authMethodsData, isLoading: loadingAuthMethods, error: authMethodsError, refetch: refetchAuthMethods } = useQuery({
+    queryKey: ['agent-auth-methods', agent.namespace, agent.name],
+    queryFn: () => api.getAgentWorkerAuthMethods(agent.namespace, agent.name),
+    enabled: workerReady && tab === 'auth',
+    refetchInterval: retryUnreachable,
+  });
+
+  const authProviders = authMethodsData?.providers ?? [];
+  const effectiveProviderId =
+    authProvider && authProviders.some((p) => p.id === authProvider)
+      ? authProvider
+      : authProviders[0]?.id ?? '';
+  const selectedProvider = authProviders.find((p) => p.id === effectiveProviderId);
+  const availableMethods = selectedProvider?.methods ?? [];
+  const effectiveMethodId =
+    authMethod && availableMethods.some((m) => m.id === authMethod)
+      ? authMethod
+      : availableMethods[0]?.id ?? '';
+  const selectedMethod = availableMethods.find((m) => m.id === effectiveMethodId);
+
+  const startAuthMutation = useMutation({
+    mutationFn: () =>
+      api.startAgentWorkerAuth(agent.namespace, agent.name, {
+        provider: effectiveProviderId || undefined,
+        method: effectiveMethodId || undefined,
+      }),
+    onSuccess: (res) => {
+      setAuthInProgress(false);
+      setAuthStartResult(res);
+      if (res.authenticated) {
+        addToast('Already authenticated', 'success');
+        refetchAuth();
+        refetchAuthMethods();
+        return;
+      }
+      const engine = res.engine ? ` (${engineDisplayName(res.engine)})` : '';
+      addToast(`Auth session initiated${engine}`, 'info');
+    },
+    onError: (err: Error) => {
+      if (err.message.includes('auth_in_progress')) {
+        setAuthInProgress(true);
+        addToast('An auth flow is already in progress. Cancel it to start a new one.', 'info');
+        return;
+      }
+      addToast(`Failed to start auth: ${err.message}`, 'error');
+    },
+  });
+
+  const saveCredentialsMutation = useMutation({
+    mutationFn: () =>
+      api.setAgentWorkerAuthCredentials(agent.namespace, agent.name, {
+        provider: effectiveProviderId,
+        method: effectiveMethodId || undefined,
+        api_key: authApiKey,
+      }),
+    onSuccess: () => {
+      addToast(`Credentials saved for ${selectedProvider?.name || effectiveProviderId}`, 'success');
+      setAuthApiKey('');
+      refetchAuth();
+      refetchAuthMethods();
+    },
+    onError: (err: Error) => addToast(`Failed to save credentials: ${err.message}`, 'error'),
+  });
+
+  const deleteCredentialsMutation = useMutation({
+    mutationFn: (providerId: string) => api.deleteAgentWorkerAuthCredentials(agent.namespace, agent.name, providerId),
+    onSuccess: (_res, providerId) => {
+      addToast(`Removed credentials for ${providerId}`, 'info');
+      refetchAuth();
+      refetchAuthMethods();
+    },
+    onError: (err: Error) => addToast(`Failed to remove credentials: ${err.message}`, 'error'),
+  });
+
+  const submitCodeMutation = useMutation({
+    mutationFn: (code: string) => api.submitAgentWorkerAuthCode(agent.namespace, agent.name, code),
+    onSuccess: () => {
+      addToast('Auth code submitted', 'success');
+      setAuthCode('');
+      setAuthStartResult(null);
+      refetchAuth();
+      refetchAuthMethods();
+    },
+    onError: (err: Error) => addToast(`Failed to submit code: ${err.message}`, 'error'),
+  });
+
+  const cancelAuthMutation = useMutation({
+    mutationFn: () => api.cancelAgentWorkerAuth(agent.namespace, agent.name),
+    onSuccess: () => {
+      addToast('Auth flow cancelled', 'info');
+      setAuthStartResult(null);
+      setAuthInProgress(false);
+      refetchAuth();
+      refetchAuthMethods();
+    },
+    onError: (err: Error) => addToast(`Failed to cancel auth: ${err.message}`, 'error'),
+  });
+
+  // Maintenance Actions
+  const gcMutation = useMutation({
+    mutationFn: (dryRun: boolean) => api.runAgentWorkerGC(agent.namespace, agent.name, { dry_run: dryRun }),
+    onSuccess: (res, dryRun) => {
+      addToast(
+        `${dryRun ? '[Dry-run] ' : ''}GC completed: ${res.removed_jobs ?? 0} jobs, ${((res.freed_bytes ?? 0) / 1024 / 1024).toFixed(1)} MB freed`,
+        'success'
+      );
+    },
+    onError: (err: Error) => addToast(`GC failed: ${err.message}`, 'error'),
+  });
+
+  const repairMutation = useMutation({
+    mutationFn: () => api.repairAgentWorkerJobs(agent.namespace, agent.name),
+    onSuccess: () => addToast('Jobs repair completed', 'success'),
+    onError: (err: Error) => addToast(`Repair failed: ${err.message}`, 'error'),
+  });
+
+  const initMutation = useMutation({
+    mutationFn: () => api.initAgentWorker(agent.namespace, agent.name),
+    onSuccess: () => addToast('Agent workspace re-initialized', 'success'),
+    onError: (err: Error) => addToast(`Init failed: ${err.message}`, 'error'),
+  });
+
+  if (!workerReady) {
+    const reason = getAgentNotReadyReason(agent);
+    return (
+      <div
+        role="status"
+        data-testid="agent-worker-not-ready"
+        className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 text-sm text-amber-800 dark:text-amber-200"
+      >
+        <p className="font-medium">Agent is not ready: {reason}</p>
+        <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+          Agent details are loaded automatically when the agent is ready.
+        </p>
+      </div>
+    );
+  }
+
+  if (tab === 'models') {
+    const modelsNotReady = (modelsError as { status?: number } | null)?.status === 503;
+    return (
+      <div className="px-6 py-5 space-y-4">
+        <h3 className="text-xs font-display font-semibold text-stone-500">
+          Available Models {models ? `(${models.length})` : ''}
+        </h3>
+        {loadingModels && !modelsNotReady ? (
+          <p className="text-xs text-stone-400">Loading models...</p>
+        ) : modelsNotReady ? (
+          <div role="alert" className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-800 flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <p className="font-medium">Model List Unavailable</p>
+              <p className="text-amber-700">
+                The agent is loading its model list. The request is repeated automatically.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => refetchModels()}
+              className="px-2.5 py-1 text-xs font-medium text-amber-800 bg-white border border-amber-200 rounded hover:bg-amber-100 flex-shrink-0"
+            >
+              Retry now
+            </button>
+          </div>
+        ) : modelsError ? (
+          <WorkerErrorBanner error={modelsError} agent={agent} onRetry={() => refetchModels()} />
+        ) : !models || models.length === 0 ? (
+          <p className="text-xs text-stone-500 font-mono">No models reported by this engine</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+            {models.map((m, idx) => (
+              <div key={idx} className="bg-stone-50 border border-stone-200/80 rounded-lg px-3 py-2 text-xs font-mono text-stone-700 flex items-center justify-between gap-3">
+                <span className="truncate">{m.id}</span>
+                {m.provider && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-200/60 text-stone-500 ml-2">
+                    {m.provider}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (tab === 'quota') {
+    // The provider quota panel is the primary view. The legacy worker buckets
+    // are still fetched so they can be shown as a fallback when the agent has
+    // no provider snapshot. The panel loads once and refreshes only on click.
+    return (
+      <AgentQuotaPanel
+        agent={agent}
+        legacyQuota={quota}
+        legacyLoading={loadingQuota}
+      />
+    );
+  }
+
+  if (tab === 'jobs') {
+    return (
+      <div className="px-6 py-5 space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <h3 className="text-xs font-display font-semibold text-stone-500">
+            Jobs ({jobs?.length ?? 0})
+          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              size="sm"
+              aria-label="Filter by engine"
+              value={jobEngineFilter}
+              onChange={setJobEngineFilter}
+              options={[
+                { value: '', label: 'All Engines' },
+                { value: 'opencode', label: engineDisplayName('opencode'), icon: <EngineLogo engine="opencode" /> },
+                { value: 'antigravity', label: engineDisplayName('antigravity'), icon: <EngineLogo engine="antigravity" /> },
+                { value: 'claude-code', label: engineDisplayName('claude-code'), icon: <EngineLogo engine="claude-code" /> },
+              ]}
+            />
+            <Select
+              size="sm"
+              aria-label="Filter by status"
+              value={jobStatusFilter}
+              onChange={setJobStatusFilter}
+              options={[
+                { value: '', label: 'All Statuses' },
+                { value: 'running', label: runStatusLabel('running') },
+                { value: 'done', label: runStatusLabel('done') },
+                { value: 'failed', label: runStatusLabel('failed') },
+              ]}
+            />
+            <button
+              onClick={() => refetchJobs()}
+              className="px-2.5 py-1 text-xs text-stone-600 bg-stone-100 hover:bg-stone-200 rounded font-medium transition-colors"
+            >
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {loadingJobs ? (
+          <p className="text-xs text-stone-400">Loading jobs...</p>
+        ) : jobsError ? (
+          <WorkerErrorBanner error={jobsError} agent={agent} onRetry={() => refetchJobs()} />
+        ) : (
+          <AgentJobsTable
+            namespace={agent.namespace}
+            rows={(jobs ?? []).map((job) => {
+              const crJob = jobByWorkerId.get(job.job_id);
+              return {
+                key: job.job_id,
+                crName: crJob?.name,
+                displayName: crJob?.displayName,
+                localJobId: job.job_id,
+                status: job.status,
+                engine: job.engine,
+                startedAt: job.started_at || job.created_at,
+                completedAt: job.completed_at,
+              };
+            })}
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (tab === 'auth') {
+    const configuredProviders = authStatus?.providers?.filter((p) => p.authenticated) ?? [];
+    const flowType =
+      authStartResult?.flow_type ||
+      (authStartResult?.code ? 'auto' : selectedMethod?.type === 'oauth_auto' ? 'auto' : 'code');
+    const apiFieldLabel = selectedMethod?.fields?.[0]?.label || 'API Key';
+
+    return (
+      <div className="px-6 py-5 space-y-5">
+        <h3 className="text-xs font-display font-semibold text-stone-500">
+          Authentication &amp; OAuth
+        </h3>
+
+        {loadingAuth || loadingAuthMethods ? (
+          <p className="text-xs text-stone-400">Loading auth state...</p>
+        ) : authError ? (
+          <WorkerErrorBanner error={authError} agent={agent} onRetry={() => { refetchAuth(); refetchAuthMethods(); }} />
+        ) : (
+          <div className="space-y-4">
+            <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-stone-700">Overall Status:</span>
+                <span className={`text-xs font-semibold px-2 py-0.5 rounded ${
+                  authStatus?.authenticated ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                }`}>
+                  {authStatus?.authenticated ? 'Authenticated' : 'Unauthenticated'}
+                </span>
+              </div>
+              {authStatus?.user && (
+                <p className="text-xs text-stone-600">User: <span className="font-mono">{authStatus.user}</span></p>
+              )}
+              {configuredProviders.length > 0 && (
+                <div className="pt-2 border-t border-stone-200/80 space-y-1.5">
+                  <span className="text-[11px] text-stone-400 font-semibold">Configured Credentials</span>
+                  {configuredProviders.map((prov) => (
+                    <div key={prov.id} className="flex items-center justify-between gap-2 text-xs font-mono bg-white border border-stone-200/80 rounded px-3 py-1.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-stone-800">{prov.id}</span>
+                        {prov.auth_type && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-600">
+                            {prov.auth_type}
+                          </span>
+                        )}
+                      </div>
+                      <DeleteIconButton label="Remove" onClick={() => setRemoveCredsTarget(prov.id)} disabled={deleteCredentialsMutation.isPending} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {authMethodsError ? (
+              <WorkerErrorBanner error={authMethodsError} agent={agent} onRetry={() => refetchAuthMethods()} />
+            ) : (
+              <div className="border border-stone-200 rounded-lg p-4 bg-white space-y-4">
+                <h4 className="text-xs font-display font-semibold text-stone-700">
+                  Configure Authentication
+                </h4>
+
+                {!authStartResult ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label htmlFor="auth-provider-select" className="block text-[11px] font-medium text-stone-600">
+                          Provider
+                        </label>
+                        <Select
+                          id="auth-provider-select"
+                          aria-label="Provider"
+                          value={effectiveProviderId}
+                          onChange={(val) => {
+                            setAuthProvider(val);
+                            setAuthMethod('');
+                            setAuthApiKey('');
+                          }}
+                          options={authProviders.map((p) => ({
+                            value: p.id,
+                            label: p.configured ? `${p.name} (configured)` : p.name,
+                          }))}
+                          placeholder="Select provider"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="auth-method-select" className="block text-[11px] font-medium text-stone-600">
+                          Auth Method
+                        </label>
+                        <Select
+                          id="auth-method-select"
+                          aria-label="Auth Method"
+                          value={effectiveMethodId}
+                          onChange={(val) => {
+                            setAuthMethod(val);
+                            setAuthApiKey('');
+                          }}
+                          options={availableMethods.map((m) => ({
+                            value: m.id,
+                            label: m.label,
+                          }))}
+                          placeholder="Select method"
+                        />
+                      </div>
+                    </div>
+
+                    {authInProgress && (
+                      <div className="p-3 bg-amber-50 border border-amber-200 rounded text-xs text-amber-800 flex items-center justify-between gap-2">
+                        <span>An authentication flow is already in progress. Cancel it before starting a new flow.</span>
+                        <button
+                          type="button"
+                          onClick={() => cancelAuthMutation.mutate()}
+                          disabled={cancelAuthMutation.isPending}
+                          className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-amber-100 rounded hover:bg-amber-200 shrink-0"
+                        >
+                          {cancelAuthMutation.isPending ? 'Cancelling...' : 'Cancel In-Progress Flow'}
+                        </button>
+                      </div>
+                    )}
+
+                    {selectedMethod?.type === 'api' ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (authApiKey.trim()) saveCredentialsMutation.mutate();
+                        }}
+                        className="space-y-2 pt-1"
+                      >
+                        <label htmlFor="auth-api-key-input" className="block text-[11px] font-medium text-stone-600">
+                          {apiFieldLabel}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="auth-api-key-input"
+                            type="password"
+                            autoComplete="off"
+                            placeholder={`Enter ${apiFieldLabel} (write-only)`}
+                            value={authApiKey}
+                            onChange={(e) => setAuthApiKey(e.target.value)}
+                            className="text-xs border border-stone-200 bg-white rounded px-3 py-1.5 flex-1 font-mono"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!effectiveProviderId || !authApiKey.trim() || saveCredentialsMutation.isPending}
+                            className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 transition-colors"
+                          >
+                            {saveCredentialsMutation.isPending ? 'Saving...' : 'Save API Key'}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-stone-400">
+                          Stored write-only (mode 0600) on the agent home volume; not displayed again.
+                        </p>
+                      </form>
+                    ) : (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => startAuthMutation.mutate()}
+                          disabled={!effectiveProviderId || !effectiveMethodId || startAuthMutation.isPending}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50 transition-colors"
+                        >
+                          {startAuthMutation.isPending ? 'Starting...' : 'Start OAuth Flow'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {authStartResult.engine && (
+                      <p className="text-[11px] text-stone-500">
+                        Engine: <EngineLabel engine={authStartResult.engine} className="font-mono font-semibold text-stone-700" />
+                      </p>
+                    )}
+                    {authStartResult.prompt && (
+                      <div className="p-3 bg-stone-50 border border-stone-200 rounded text-[11px] text-stone-600 whitespace-pre-wrap font-mono">
+                        {authStartResult.prompt}
+                      </div>
+                    )}
+                    {authStartResult.url && (
+                      <div className="p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-800">
+                        <p className="font-semibold mb-1">Authorization URL:</p>
+                        <a href={authStartResult.url} target="_blank" rel="noreferrer" className="underline break-all font-mono">
+                          {authStartResult.url}
+                        </a>
+                      </div>
+                    )}
+                    {authStartResult.code && (
+                      <p className="text-xs font-mono text-stone-600">
+                        Verification Code: <span className="font-bold text-stone-900">{authStartResult.code}</span>
+                      </p>
+                    )}
+                    {flowType === 'auto' ? (
+                      <div className="flex items-center gap-2">
+                        <p className="text-[11px] text-stone-500 flex-1">
+                          Waiting for authorization in the browser.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => cancelAuthMutation.mutate()}
+                          disabled={cancelAuthMutation.isPending}
+                          className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-stone-100 rounded hover:bg-stone-200"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="Authorization code"
+                          value={authCode}
+                          onChange={(e) => setAuthCode(e.target.value)}
+                          className="text-xs border border-stone-200 bg-white rounded px-3 py-1.5 flex-1 font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => submitCodeMutation.mutate(authCode)}
+                          disabled={!authCode || submitCodeMutation.isPending}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded hover:bg-emerald-800 disabled:opacity-50"
+                        >
+                          Submit Code
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => cancelAuthMutation.mutate()}
+                          disabled={cancelAuthMutation.isPending}
+                          className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-stone-100 rounded hover:bg-stone-200"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        <ConfirmDialog
+          open={removeCredsTarget !== null}
+          title="Remove Credentials"
+          variant="danger"
+          confirmLabel="Remove"
+          busy={deleteCredentialsMutation.isPending}
+          onConfirm={() => {
+            if (removeCredsTarget) {
+              deleteCredentialsMutation.mutate(removeCredsTarget);
+            }
+            setRemoveCredsTarget(null);
+          }}
+          onCancel={() => setRemoveCredsTarget(null)}
+          message={`This removes the stored credentials for provider "${removeCredsTarget}" on agent "${agent.name}" in "${agent.namespace}". The provider's authentication stops and the agent must log in again.`}
+        />
+      </div>
+    );
+  }
+
+  if (tab === 'maintenance') {
+    return (
+      <div className="px-6 py-5 space-y-6">
+        <div>
+          <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
+            Maintenance
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-2">
+              <h4 className="text-xs font-semibold text-stone-800">Garbage Collection</h4>
+              <p className="text-[11px] text-stone-500 leading-tight">Removes expired completed jobs and their worktrees.</p>
+              <div className="flex gap-2 pt-1">
+                <button
+                  onClick={() => gcMutation.mutate(true)}
+                  disabled={gcMutation.isPending}
+                  className="px-2.5 py-1 text-[11px] font-medium text-stone-600 bg-white border border-stone-200 rounded hover:bg-stone-100"
+                >
+                  Dry-Run
+                </button>
+                <button
+                  onClick={() => setGcOpen(true)}
+                  disabled={gcMutation.isPending}
+                  className="px-2.5 py-1 text-[11px] font-medium text-white bg-rose-600 rounded hover:bg-rose-700"
+                >
+                  Prune Now
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-2">
+              <h4 className="text-xs font-semibold text-stone-800">Repair Jobs</h4>
+              <p className="text-[11px] text-stone-500 leading-tight">Removes stale locks and restores or removes damaged worktrees.</p>
+              <div className="pt-1">
+                <button
+                  onClick={() => setRepairOpen(true)}
+                  disabled={repairMutation.isPending}
+                  className="px-2.5 py-1 text-[11px] font-medium text-stone-700 bg-white border border-stone-200 rounded hover:bg-stone-100"
+                >
+                  Repair Jobs
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-2">
+              <h4 className="text-xs font-semibold text-stone-800">Workspace Init</h4>
+              <p className="text-[11px] text-stone-500 leading-tight">Verifies and initializes the directory structure of the agent storage.</p>
+              <div className="pt-1">
+                <button
+                  onClick={() => initMutation.mutate()}
+                  disabled={initMutation.isPending}
+                  className="px-2.5 py-1 text-[11px] font-medium text-stone-700 bg-white border border-stone-200 rounded hover:bg-stone-100"
+                >
+                  Run Init
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <ConfirmDialog
+          open={repairOpen}
+          title="Repair Jobs"
+          variant="danger"
+          confirmLabel="Repair"
+          busy={repairMutation.isPending}
+          onConfirm={() => {
+            repairMutation.mutate();
+            setRepairOpen(false);
+          }}
+          onCancel={() => setRepairOpen(false)}
+          message={`This removes stale locks on agent "${agent.name}" in "${agent.namespace}" and restores or removes damaged worktrees. Removed worktrees cannot be restored.`}
+        />
+        <ConfirmDialog
+          open={gcOpen}
+          title="Run Garbage Collection"
+          variant="danger"
+          confirmLabel="Prune Now"
+          busy={gcMutation.isPending}
+          onConfirm={() => {
+            gcMutation.mutate(false);
+            setGcOpen(false);
+          }}
+          onCancel={() => setGcOpen(false)}
+          message={`This removes stale completed jobs on agent "${agent.name}" in "${agent.namespace}" and prunes their workspace worktrees. The removed work cannot be restored.`}
+        />
+      </div>
+    );
+  }
+
+  return null;
+};

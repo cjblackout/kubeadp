@@ -1,0 +1,8 @@
+[compaction]
+auto = true
+before_retry = true
+instructions = "Keep all decisions and open questions"
+keep_tokens = 2000
+model = "claude-sonnet-4-20250514"
+threshold_tokens = 8000
+

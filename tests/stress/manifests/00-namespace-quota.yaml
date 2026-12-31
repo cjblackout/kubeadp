@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: stress-limits
+  namespace: kubeadp-stress
+spec:
+  limits:
+  - type: Container
+    default:
+      cpu: 500m
+      memory: 1Gi
+    defaultRequest:
+      cpu: 25m
+      memory: 64Mi
+    max:
+      cpu: "4"
+      memory: 8Gi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: stress-quota
+  namespace: kubeadp-stress
+spec:
+  hard:
+    pods: "20"
+    services: "14"
+    requests.cpu: "3"
+    requests.memory: "6Gi"
+    limits.cpu: "48"
+    limits.memory: "24Gi"
+    # Every Agent is always persistent and therefore owns two PVCs (session +
+    # workspace). 24 covers the long-lived agents (stress-worker, stress-orch,
+    # stress-agent-min) plus the transient ones the cases create and delete.
+    persistentvolumeclaims: "24"

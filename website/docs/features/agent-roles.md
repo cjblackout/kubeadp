@@ -1,0 +1,219 @@
+# Agent Roles and Sessions
+
+An Agent's server pod hosts `jobs`, `sessions`, or both, chosen by `spec.hosts` (mutable after creation):
+
+| `hosts` | Runs |
+|---------|------|
+| `jobs` | The work of [Jobs](job-actions.md): worktrees, conversations, the job API |
+| `sessions` | **Interactive sessions** (`AgentSession`): long-lived engine sessions with a terminal, agent-to-agent (A2A) messaging, preview ports |
+
+Without a value an Agent hosts both. Every Agent pod runs the same daemon (`kubeadp-agent run`); whether it hosts sessions, jobs, or both comes from `spec.hosts` and the environment. Jobs and sessions of one Agent share its API, its engines and its volumes, but no conversation, access token or terminal. When the pod restarts, sessions come back and interrupted jobs continue.
+
+## Agent with sessions
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata: {name: orchestrator, namespace: agents}
+spec:
+  hosts: [sessions]
+  teamRef: {name: platform}
+  projects: [{name: web-app}]
+  engine: claude-code
+  workspaceDir: /workspace
+  persistence:
+    sessions: {size: 50Gi}
+    workspace: {size: 50Gi}
+  sessions:
+    a2a:
+      enabled: true
+      port: 8002
+      labels: {a2a.example.com/agent: "true"}   # peer discovery label on the Service
+    preview: {portStart: 18080, portEnd: 18099} # extra Service <agent>-preview
+    instructions:
+      global: {name: orchestrator-instructions, key: global.md}
+    supervisor:
+      defaultSandbox: true
+      heartbeatIntervalSecs: 30
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata: {name: web-app, namespace: agents}
+spec:
+  displayName: Web App
+  repos:
+    - name: homepage
+      git: {repository: https://github.com/org/repo.git, ref: main}
+      baseBranch: main
+```
+
+The controller manages the pieces of an Agent that hosts sessions and keeps them in step with the spec:
+
+- the Deployment (daemon, repo-sync sidecar for the Git contexts),
+- the supervisor configuration (a generated ConfigMap, hash-annotated so the pod rolls when it changes),
+- the Service (A2A port), the preview Service, and the persistent volumes,
+- the instruction files mounted read-only at `/etc/kubeadp-agent/instructions`.
+
+`status.orchestrator` reports the A2A URL, the preview Service name, the configuration hash, the number of sessions and the number of synced repositories.
+
+## AgentSession
+
+An `AgentSession` declares one session on an Agent that hosts `sessions`:
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata: {name: homepage, namespace: agents}
+spec:
+  agentRef: {name: orchestrator}      # immutable
+  project: web-app                    # immutable, attached to the Agent
+  model: opencode/big-pickle
+  repository: web                     # needed when the Project has several
+  baseBranch: main                    # default: baseBranch of the repository
+  sandbox: true
+  grants:                             # what a sandboxed session may still use
+    roPaths: [/workspace]
+    rwPaths: [/home/agent]
+    env: [GH_TOKEN, EXAMPLE_*]
+  instructions: {name: orchestrator-instructions, key: session-homepage.md}
+```
+
+The session works in its own copy of the repository, `/workspace/<project>/sessions/<id>`, on the branch `session/<id>`; see [How Jobs and Sessions Use a Repository](./projects.md#how-jobs-and-sessions-use-a-repository). `spec.sessionId` continues an existing conversation of the engine; it is not the id of the session (`status.id`).
+
+`spec.repo` of 2026.12.1 (a clone of any address at `/workspace/sessions/<name>`) still works, but needs a restart of the Agent pod for every change; use `repository`.
+
+The controller mirrors the session's live state from the supervisor's sessions API (`phase`, `pid`, `uptimeSecs`, `restartCount`, `lastExitReason`, health) into the status. When the orchestrator daemon advertises the `sessions.apply` feature (`Agent.status.worker.features`), the controller applies session configuration live via `PUT /api/v1/sessions/{name}` and deletes it via `DELETE /api/v1/sessions/{name}` without rolling the orchestrator pod (except for changes to `spec.repo` or `spec.instructions`, which require pod resources/mounts). The `Applied` condition reports `Applied`, `AppliedPendingRestart` (during migration from file-defined sessions), `RequiresPodRoll`, or `ApplyFailed`. On older daemons without `sessions.apply`, the controller renders every AgentSession into the orchestrator's supervisor ConfigMap (the pod rolls when it changes). `spec.suspended: true` stops the session without restarting the pod; the supervisor's crash handling (`maxCrashes`, `crashWindowSecs`, `failedCooldownSecs`, `hangTimeoutSecs`) is tunable per session.
+
+A session always runs with the **engine of the Agent it references** — there is no per-session engine override. The Agent's `spec.engine` is the single source of truth; the session status reports the engine the supervisor actually uses in `status.engine` and whether it is ready in `status.engineReady`.
+
+A session on an Agent that does not host `sessions` is refused (condition `AgentReady=False`, reason `DoesNotHostSessions`, message `Agent <name> does not host sessions`).
+
+### Session names
+
+A session's name is unique **per orchestrator**: the dashboard and the REST API accept a
+session name (the display name) and derive the resource name from it — the first session
+with that name keeps it, and if another orchestrator in the namespace already has a session
+with the same name the new resource is named `<agent>-<name>`. The display name travels in
+the `kubeadp.io/session-name` label; creating a session with a name that already exists on
+the same orchestrator answers `409 Conflict`. All sessions of one orchestrator share its
+workspace, so their names must not collide there — this is what per-agent naming guarantees.
+
+A **stop** persists: stopping a session (dashboard or `kubeadp-cli session stop`, the sessions
+API) records the desired state, and the supervisor does not respawn the session after a
+crash or an orchestrator restart until it is started again.
+
+### Remote control
+
+Claude Code and Antigravity sessions support the engine's own remote control: one setting per session, `spec.remoteControl` on the `AgentSession`, on by default. OpenCode sessions have no remote control.
+
+The state is reported in `status.remoteControl`: `Off` while the setting is off, `Pending` until the engine connects, `On` with the name and URL the engine reports, or `Unavailable` when the engine reports no connection. The console shows the state on every session and opens the URL in a new tab while it is `On`.
+
+## Sharing a team: `teamRef`
+
+By default every Agent has its own API token (Secret `<agent>-kubeadp`), so no other Agent can call it. Agent-to-agent messaging is separate: who may message whom is decided by the kubeadp server, not by shared credentials ([A2A messaging](#a2a-messaging)).
+
+Put the Agents that should work together into one **team**:
+
+```yaml
+spec:
+  hosts: [sessions]     # on an Agent hosting sessions
+  teamRef:
+    name: team
+---
+spec:
+  hosts: [jobs]         # on an Agent hosting jobs
+  teamRef:
+    name: team
+```
+
+Every Agent has its own API token Secret `<name>-kubeadp` (key `api-token`), created once and read only by the controller, the server and that Agent; rotate it by deleting the Secret. There is no shared team Secret. A2A between members of a team authenticates through the kubeadp server as the central authority using those per-Agent tokens.
+
+A session of the orchestrator starts jobs by creating a `Job` object through the kubeadp server with its own service account; the server checks the right to start jobs and records the starter on the Job. The API token of the Agent is never exposed to a session or a job.
+
+### Team status
+
+Every Agent with a `teamRef` gets a refreshed team status. `status.team` reports the team:
+
+```yaml
+status:
+  team:
+    group: team
+    secretName: worker-kubeadp
+    members:
+      - {name: orchestrator, hosts: [sessions], ready: true}
+      - {name: worker, hosts: [jobs], ready: true}
+```
+
+The Agent controller recomputes `status.team` from the Agents of the namespace that share the same `teamRef` (from the informer cache, every reconcile). It is informational only and never blocks. A `TeamValid` condition accompanies it:
+
+| Condition | Status | Reason | Meaning |
+|-----------|--------|--------|---------|
+| `TeamValid` | `True` | `Valid` | the Agent belongs to a team; one member is enough |
+| `TeamValid` | `False` | `NoTeam` | the Agent has no `teamRef` |
+
+### Rotating the Agent API token
+
+Every Agent has its own `kubeadp` Secret with its API token, created once and never overwritten by the operator. To rotate a token, delete that Agent's Secret:
+
+```bash
+kubectl delete secret <agent>-kubeadp
+```
+
+The controller recreates it with a fresh token the next reconcile and kicks the Agent's pod to pick up the new credentials (the pod rolls when the Secret it mounts changes). A long-lived session holding the old token loses access and must be restarted.
+
+## Teams
+
+A **team** is the set of Agents in one namespace that share a `spec.teamRef` — one shared Secret, one trust domain — typically a single orchestrator (sessions, A2A) and the workers it dispatches to.
+
+Jobs that an orchestrator session starts are ordinary `Job` resources, labelled so their origin survives after the session is gone:
+
+- `kubeadp.io/origin` — `session` (started by an orchestrator session) or `external` (started outside a session),
+- `kubeadp.io/team` — the `teamRef` name the job belongs to,
+- `kubeadp.io/origin-session` — the name of the `AgentSession` that started it.
+
+The **Teams** page lists the teams of the namespace (or all namespaces) and each team's detail page renders the topology: orchestrators with their sessions (phase, restarts) and the jobs those sessions started, then the workers with their readiness and active jobs. Every node links to its own page, and every job shows an origin chip: **Submitted** for a job submitted as a kubeadp Job, **Started by session NAME** for one an orchestrator session started on the agent (NAME links to the originating session), and **Started by another job** for one a Job started. A tooltip on each chip explains its meaning in one sentence. The **Agents** page shows a team panel on the detail of every member, and the dashboard home carries a small teams summary.
+
+From the REST API, teams are read-only and live under the `agents` subresource `teams`:
+
+```
+GET /api/v1/namespaces/{ns}/teams          # list the teams of a namespace
+GET /api/v1/namespaces/{ns}/teams/{group}  # one team (its members, sessions, jobs, health)
+```
+
+From the CLI:
+
+```
+kubeadp-cli team ls [-n ns]                 # list teams
+kubeadp-cli team describe <group> [-n ns]   # members, sessions, jobs and health of one team
+kubeadp-cli session ls|get|start|stop|restart|logs <name> [-n ns]   # manage an AgentSession
+```
+
+### A2A messaging
+
+Agent-to-agent messaging is authorized by the kubeadp server, which decides who may talk to whom: it compiles every Agent, session and job into a policy bundle of principals and rules and pushes it to every host. Each run is its own principal with its own ServiceAccount token; the server verifies the sender's token and checks the policy before relaying the message over `/api/v1/a2a/deliver`, so a recipient never verifies a peer's token itself. By default, members of the same team may send, reply and read tasks among themselves; an `A2APolicy` object adds or denies further rights (deny wins, no matching allow = deny).
+
+## From the dashboard
+
+Sessions live on the **Agent page** of an Agent that hosts `sessions`: a **Sessions** tab lists the agent's sessions as collapsible sections, one per session. Each section header shows the session's name, status (phase), engine and the session actions (start/stop, restart, delete). Opening a section expands it and shows the tabs Terminal, Log, Files (the folder of the session), Config and Access; only one section is open at a time, and closing or switching a section disconnects its terminal. The **New Session** action in the agent header opens the inline create form. When creating an Agent or AgentTemplate, `spec.worker` applies when `jobs` is hosted and `spec.sessions` applies when `sessions` is hosted.
+
+### Engine login on the Agent page
+
+Each engine signs in through its **own** login flow, proxied by the server to the Agent's worker surface (`worker/auth/start`, `auth/code`, `auth/cancel`): Antigravity opens its OAuth flow, OpenCode uses a device code you enter on the provider page, and Claude Code runs a guided flow in the terminal. The **Auth** tab on the Agent page shows the login state per engine (`status.worker.auth`) and walks through the flow of the Agent's engine. A surface an engine does not support answers `501` — there is no fallback to another engine's flow.
+
+The REST API maps Kubernetes API status errors to standard HTTP status codes (`422` for validation/Invalid errors, `409` for AlreadyExists/Conflict, `404` for NotFound, `400` for BadRequest, `403` for Forbidden, `429` for TooManyRequests).
+
+### Session terminal cockpit
+
+Opening a session's section on the Agent page shows a **terminal cockpit** that attaches to the session's live terminal through the server route `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal` (WebSocket). The server proxies the session to the orchestrator's attach endpoint and forwards frames unchanged: the server first replays the session's output ring, then streams live output as binary frames.
+
+- **Read-only by default.** Keystrokes are dropped while in read-only mode. Toggle **Take control** to attach read-write (`mode=rw`); releasing returns to read-only. If another client already holds write control the terminal stays read-only and shows a banner.
+- **Status line.** The orchestrator pushes `{type: state}` frames (status, pid, restart count, last exit reason, uptime) that render as a status line above the terminal, for example `restarting (3) · last exit: exit status 1`.
+- **Reconnects.** On a dropped connection the cockpit reconnects with exponential backoff (1s to 30s) while the session exists. A not-running or deleted session shows an explanatory empty state with a fallback to the ring log.
+- **Tabs.** The cockpit also hosts the ring **Log** (manual refresh), the **Message** form, and a **Config** view rendering the session spec, `status.configHash`, and conditions.
+- **One section open at a time.** Expanding one session collapses the others, which disconnects their terminals; only the open section has a live terminal attached. Agents that host `jobs` show the **Jobs** tab; Agents that host `sessions` show the **Sessions** tab; Agents hosting both show both.
+
+From the command line, `kubeadp-cli session attach <session-name> [-n ns] [--server URL] [--write]` attaches the same terminal with the token of the current kubeconfig context: read-only, or read-write with `--write` (Ctrl-] detaches).
+
+## Access control
+
+Sessions are authorized per capability (`agentsessions`, with subresources `input`, `logs`, and `terminal`); see the [authorization matrix](../security.md#rest-api-authorization-matrix). The terminal subresource requires `get` to attach read-only and additionally `update` to attach read-write.

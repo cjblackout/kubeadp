@@ -1,0 +1,34 @@
+{{- if .Values.server.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-server-logs
+  namespace: {{ include "kubeadp.namespace" . }}
+  labels:
+    {{- include "kubeadp.server.labels" . | nindent 4 }}
+rules:
+  # Read access to the control-plane pods of this release (the Logs page lists
+  # the release's controller/server/tracker pods and streams their logs).
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-server-logs
+  namespace: {{ include "kubeadp.namespace" . }}
+  labels:
+    {{- include "kubeadp.server.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kubeadp.fullname" . }}-server-logs
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kubeadp.server.serviceAccountName" . }}
+    namespace: {{ include "kubeadp.namespace" . }}
+{{- end }}

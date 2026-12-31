@@ -1,0 +1,186 @@
+{{- if .Values.server.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-server
+  namespace: {{ include "kubeadp.namespace" . }}
+  labels:
+    {{- include "kubeadp.server.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.server.replicas }}
+  selector:
+    matchLabels:
+      {{- include "kubeadp.server.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kubeadp.server.selectorLabels" . | nindent 8 }}
+      annotations:
+        kubectl.kubernetes.io/default-container: server
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "kubeadp.server.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.server.podSecurityContext | nindent 8 }}
+      containers:
+      - name: server
+        image: {{ include "kubeadp.server.image" . }}
+        imagePullPolicy: {{ default "IfNotPresent" (default dict (default dict .Values.server).image).pullPolicy }}
+        command:
+        - /kubeadp
+        - server
+        args:
+        - --address=:{{ .Values.server.containerPort }}
+        {{- if .Values.server.trustedProxyCIDRs }}
+        - {{ printf "--trusted-proxy-cidrs=%s" (join "," .Values.server.trustedProxyCIDRs) | quote }}
+        {{- end }}
+        {{- if .Values.server.auth.enabled }}
+        - --auth-enabled=true
+        - --auth-allow-anonymous={{ .Values.server.auth.allowAnonymous }}
+        {{- if .Values.server.auth.oidc.enabled }}
+        - {{ printf "--oidc-issuer=%s" (required "server.auth.oidc.issuer is required" .Values.server.auth.oidc.issuer) | quote }}
+        {{- if .Values.server.auth.oidc.discoveryUrl }}
+        - {{ printf "--oidc-discovery-url=%s" (.Values.server.auth.oidc.discoveryUrl) | quote }}
+        {{- end }}
+        - {{ printf "--oidc-client-id=%s" (required "server.auth.oidc.clientId is required" .Values.server.auth.oidc.clientId) | quote }}
+        - {{ printf "--oidc-redirect-url=%s" (required "server.auth.oidc.redirectUrl is required" .Values.server.auth.oidc.redirectUrl) | quote }}
+        - {{ printf "--oidc-scopes=%s" (join "," .Values.server.auth.oidc.scopes) | quote }}
+        - {{ printf "--oidc-username-claim=%s" (.Values.server.auth.oidc.usernameClaim) | quote }}
+        - {{ printf "--oidc-groups-claim=%s" (.Values.server.auth.oidc.groupsClaim) | quote }}
+        - {{ printf "--oidc-username-prefix=%s" (.Values.server.auth.oidc.usernamePrefix) | quote }}
+        - {{ printf "--oidc-groups-prefix=%s" (.Values.server.auth.oidc.groupsPrefix) | quote }}
+        - {{ printf "--oidc-session-lifetime=%s" (.Values.server.auth.oidc.sessionLifetime) | quote }}
+        {{- if .Values.server.auth.oidc.requiredGroups }}
+        - {{ printf "--oidc-required-groups=%s" (join "," .Values.server.auth.oidc.requiredGroups) | quote }}
+        {{- end }}
+        {{- range $k, $v := .Values.server.auth.oidc.requiredClaims }}
+        - {{ printf "--oidc-required-claim=%s=%v" $k $v | quote }}
+        {{- end }}
+        {{- if .Values.server.auth.oidc.extraAudiences }}
+        - {{ printf "--oidc-extra-audiences=%s" (join "," .Values.server.auth.oidc.extraAudiences) | quote }}
+        {{- end }}
+        {{- if .Values.server.auth.oidc.allowUnverifiedEmail }}
+        - --oidc-allow-unverified-email=true
+        {{- end }}
+        {{- range $k, $v := .Values.server.auth.oidc.authParams }}
+        - {{ printf "--oidc-auth-param=%s=%v" $k $v | quote }}
+        {{- end }}
+        {{- if .Values.server.auth.oidc.postLogoutRedirectUrl }}
+        - {{ printf "--oidc-post-logout-redirect-url=%s" (.Values.server.auth.oidc.postLogoutRedirectUrl) | quote }}
+        {{- end }}
+        {{- if .Values.server.auth.oidc.allowedGroups }}
+        - {{ printf "--oidc-allowed-groups=%s" (join "," .Values.server.auth.oidc.allowedGroups) | quote }}
+        {{- end }}
+        {{- if .Values.server.auth.oidc.caSecretName }}
+        - --oidc-ca-file=/etc/oidc-ca/ca.crt
+        {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- if .Values.server.tls.secretName }}
+        - --tls-cert=/etc/kubeadp-tls/tls.crt
+        - --tls-key=/etc/kubeadp-tls/tls.key
+        {{- end }}
+        env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: KUBEADP_ACCESS_GRANT_ANY
+          value: {{ coalesce .Values.controller.access.grantAny false | quote }}
+        - name: KUBEADP_ACCESS_GRANTABLE_ROLES
+          value: {{ join "," (coalesce .Values.controller.access.grantableRoles (list)) | quote }}
+        - name: KUBEADP_CONTROLLER_SERVICE_ACCOUNT
+          value: {{ include "kubeadp.controller.serviceAccountName" . | quote }}
+        {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled }}
+        - name: KUBEADP_OIDC_COOKIE_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ required "server.auth.oidc.secretName is required" .Values.server.auth.oidc.secretName }}
+              key: {{ .Values.server.auth.oidc.cookieSecretKey }}
+        - name: KUBEADP_OIDC_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.server.auth.oidc.secretName }}
+              key: {{ .Values.server.auth.oidc.clientSecretKey }}
+              optional: true
+        {{- end }}
+        {{- if or (and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName) .Values.server.tls.secretName }}
+        volumeMounts:
+        {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName }}
+        - name: oidc-ca
+          mountPath: /etc/oidc-ca
+          readOnly: true
+        {{- end }}
+        {{- if .Values.server.tls.secretName }}
+        - name: tls
+          mountPath: /etc/kubeadp-tls
+          readOnly: true
+        {{- end }}
+        {{- end }}
+        securityContext:
+          {{- toYaml .Values.server.securityContext | nindent 10 }}
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: {{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}
+            {{- if .Values.server.tls.secretName }}
+            scheme: HTTPS
+            {{- end }}
+          initialDelaySeconds: 10
+          periodSeconds: 20
+          timeoutSeconds: 10
+          failureThreshold: 6
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: {{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}
+            {{- if .Values.server.tls.secretName }}
+            scheme: HTTPS
+            {{- end }}
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 5
+        resources:
+          {{- toYaml .Values.server.resources | nindent 10 }}
+        ports:
+        - containerPort: {{ .Values.server.containerPort }}
+          name: {{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}
+          protocol: TCP
+      {{- with .Values.server.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if or (and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName) .Values.server.tls.secretName }}
+      volumes:
+      {{- if and .Values.server.auth.enabled .Values.server.auth.oidc.enabled .Values.server.auth.oidc.caSecretName }}
+      - name: oidc-ca
+        secret:
+          secretName: {{ .Values.server.auth.oidc.caSecretName }}
+      {{- end }}
+      {{- if .Values.server.tls.secretName }}
+      - name: tls
+        secret:
+          secretName: {{ .Values.server.tls.secretName }}
+      {{- end }}
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+{{- end }}

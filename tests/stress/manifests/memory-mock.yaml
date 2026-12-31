@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hindsight-mock
+  namespace: kubeadp-stress
+  labels:
+    app: hindsight-mock
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hindsight-mock
+  template:
+    metadata:
+      labels:
+        app: hindsight-mock
+    spec:
+      # An outage starts at once: the server does not handle the stop signal.
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: hindsight-mock
+        image: python:3.12-slim
+        command: ["python3", "/app/mock.py", "8888"]
+        ports:
+        - containerPort: 8888
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+        readinessProbe:
+          tcpSocket:
+            port: 8888
+          initialDelaySeconds: 2
+          periodSeconds: 3
+        volumeMounts:
+        - name: script
+          mountPath: /app/mock.py
+          subPath: mock.py
+      volumes:
+      - name: script
+        configMap:
+          name: memory-mock-script
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hindsight-mock
+  namespace: kubeadp-stress
+spec:
+  selector:
+    app: hindsight-mock
+  ports:
+  - name: http
+    port: 8888
+    targetPort: 8888

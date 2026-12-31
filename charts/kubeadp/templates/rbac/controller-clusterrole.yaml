@@ -1,0 +1,319 @@
+{{- if .Values.controller.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-controller
+  labels:
+    {{- include "kubeadp.controller.labels" . | nindent 4 }}
+rules:
+# kubeadp CRs
+- apiGroups:
+  - kubeadp.io
+  resources:
+  - a2apolicies
+  - agents
+  - agenttemplates
+  - agentsessions
+  - cronjobs
+  - kubeadpconfigs
+  - projects
+  - teams
+  - jobs
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+# Granting run ServiceAccounts the right to use only their own Project
+- apiGroups:
+  - kubeadp.io
+  resources:
+  - projects
+  verbs:
+  - use
+# ServiceAccounts for per-Agent, per-Session, and per-Job A2A identities
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+# TokenRequests for the per-run ServiceAccounts (spec.access): the validating
+# admission policy stays the limit (audience and 3600 s bound).
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts/token
+  verbs:
+  - create
+# ExternalSecrets of Project externalSecrets (External Secrets Operator)
+- apiGroups:
+  - external-secrets.io
+  resources:
+  - externalsecrets
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+# kubeadp CR status
+- apiGroups:
+  - kubeadp.io
+  resources:
+  - a2apolicies/status
+  - agents/status
+  - agenttemplates/status
+  - agentsessions/status
+  - cronjobs/status
+  - kubeadpconfigs/status
+  - projects/status
+  - teams/status
+  - jobs/status
+  verbs:
+  - get
+  - update
+  - patch
+# Finalizers (required for creating Pods/ConfigMaps with blockOwnerDeletion ownerReferences)
+- apiGroups:
+  - kubeadp.io
+  resources:
+  - a2apolicies/finalizers
+  - jobs/finalizers
+  - cronjobs/finalizers
+  - agents/finalizers
+  - agenttemplates/finalizers
+  - agentsessions/finalizers
+  - teams/finalizers
+  verbs:
+  - update
+# ConfigMaps and Secrets (full access for job context)
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+# Events (the controller records them through the events.k8s.io API; the core group stays for older clients)
+- apiGroups:
+  - ""
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+  - update
+# Pods (state of the Agents)
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
+# Services (for Server-mode Agents)
+- apiGroups:
+  - ""
+  resources:
+  - services
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+# PersistentVolumeClaims (for Server-mode session and workspace persistence)
+- apiGroups:
+  - ""
+  resources:
+  - persistentvolumeclaims
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - delete
+# Deployments (for Server-mode Agents)
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+# Leader election
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+# Webhook certificate rotator: keep the CA bundle of the provider-quota
+# ValidatingWebhookConfiguration in sync (the Secret it writes is covered by
+# the full secrets rule above).
+- apiGroups:
+  - admissionregistration.k8s.io
+  resources:
+  - validatingwebhookconfigurations
+  verbs:
+  - get
+  - list
+  - watch
+  - update
+  - patch
+# RBAC management for spec.access bindings and owned rules
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - rolebindings
+  - clusterrolebindings
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  - clusterroles
+  verbs:
+  - get
+  - list
+  - watch
+{{- if .Values.controller.access.grantAny }}
+# grantAny is enabled: the controller may create/update/delete own roles and
+# bind or escalate any Role or ClusterRole.
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  - clusterroles
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - bind
+  - escalate
+{{- else }}
+# Roles that let a session or job use its own Project. The API server refuses a
+# Role with more rights than the controller holds itself.
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
+{{- $clusterRoles := list }}
+{{- range .Values.controller.access.grantableRoles }}
+  {{- if not (contains "/" .) }}
+    {{- $clusterRoles = append $clusterRoles . }}
+  {{- end }}
+{{- end }}
+{{- if $clusterRoles }}
+# Plain names in controller.access.grantableRoles authorize binding those ClusterRoles only.
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - clusterroles
+  resourceNames:
+  {{- range $clusterRoles }}
+  - {{ . | quote }}
+  {{- end }}
+  verbs:
+  - bind
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and .Values.controller.enabled (not .Values.controller.access.grantAny) }}
+{{- $nsRoles := dict }}
+{{- range .Values.controller.access.grantableRoles }}
+  {{- if contains "/" . }}
+    {{- $parts := splitList "/" . }}
+    {{- if and (eq (len $parts) 2) (ne (index $parts 0) "") (ne (index $parts 1) "") }}
+      {{- $ns := index $parts 0 }}
+      {{- $name := index $parts 1 }}
+      {{- $existing := index $nsRoles $ns | default (list) }}
+      {{- $_ := set $nsRoles $ns (append $existing $name) }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- range $ns, $names := $nsRoles }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kubeadp.fullname" $ }}-controller-access-bind
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubeadp.controller.labels" $ | nindent 4 }}
+rules:
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  resourceNames:
+  {{- range $names }}
+  - {{ . | quote }}
+  {{- end }}
+  verbs:
+  - bind
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kubeadp.fullname" $ }}-controller-access-bind
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kubeadp.controller.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kubeadp.fullname" $ }}-controller-access-bind
+subjects:
+- kind: ServiceAccount
+  name: {{ include "kubeadp.controller.serviceAccountName" $ }}
+  namespace: {{ include "kubeadp.namespace" $ }}
+{{- end }}
+{{- end }}

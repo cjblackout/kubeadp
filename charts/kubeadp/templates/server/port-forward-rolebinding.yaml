@@ -1,0 +1,26 @@
+{{- if and .Values.server.enabled .Values.server.portForward.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kubeadp.fullname" . }}-port-forward
+  namespace: {{ include "kubeadp.namespace" . }}
+  labels:
+    {{- include "kubeadp.server.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kubeadp.fullname" . }}-port-forward
+subjects:
+  {{- range .Values.server.portForward.subjects }}
+  - kind: {{ .kind }}
+    name: {{ .name }}
+    {{- if .apiGroup }}
+    apiGroup: {{ .apiGroup }}
+    {{- else if ne .kind "ServiceAccount" }}
+    apiGroup: rbac.authorization.k8s.io
+    {{- end }}
+    {{- if .namespace }}
+    namespace: {{ .namespace }}
+    {{- end }}
+  {{- end }}
+{{- end }}
