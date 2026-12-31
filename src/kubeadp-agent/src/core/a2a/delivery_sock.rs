@@ -995,7 +995,7 @@ mod tests {
     #[test]
     fn sweep_orphan_delivery_dirs_keeps_live_runs_and_removes_finished_ones() {
         use crate::core::job::{JobMetadata, JobStatus};
-        use crate::state::{SessionState, SessionStatus, SupervisorState};
+        use crate::orchestrate::state::{SessionState, SessionStatus, SupervisorState};
         use chrono::Utc;
         use std::collections::HashMap;
         use std::path::PathBuf;

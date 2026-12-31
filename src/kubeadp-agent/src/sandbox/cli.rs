@@ -230,8 +230,8 @@ pub(super) const HELPER_MARK: &str = "-helper-";
 /// worktree, the repository and the hardened environment the helper DOES need
 /// are untouched.
 fn helper_policy(mut policy: SandboxPolicy, pid: u32) -> SandboxPolicy {
-    let owner = policy.agent_id.as_deref().unwrap_or("agent");
-    strip_run_only_dirs(&mut policy, owner);
+    let owner = policy.agent_id.as_deref().unwrap_or("agent").to_string();
+    strip_run_only_dirs(&mut policy, &owner);
     policy.agent_id = Some(format!("{owner}{HELPER_MARK}{pid}"));
     policy
 }
@@ -420,7 +420,7 @@ mod tests {
             run_access_dir: Some(access_dir.clone()),
             ..Default::default()
         };
-        let helper = helper_policy(run, 123);
+        let helper = helper_policy(run.clone(), 123);
         // The helper needs neither the message socket folder nor the
         // credentials folder, so both are gone from `ro` and the field.
         assert!(
