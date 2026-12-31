@@ -3841,10 +3841,13 @@ plain line from attempt two
 
     #[test]
     fn test_extract_failure_cause_is_one_line_and_bounded() {
-        // Multi-line input collapses to one line.
-        let cause = extract_failure_cause(None, "multi\nline\nerror\n", Some(3)).unwrap();
-        assert!(!cause.contains('\n'), "cause must be one line: {cause:?}");
-        assert_eq!(cause, "exit code 3: multi line error");
+        // An engine error of several lines collapses to one line.
+        let log = r#"{"type":"error","error":{"data":{"message":"multi\nline\nerror"}}}"#;
+        let cause = extract_failure_cause(Some("opencode"), log, Some(3)).unwrap();
+        assert_eq!(cause, "multi line error");
+        // Of plain output only the last line counts.
+        let cause = extract_failure_cause(None, "one\ntwo\nthree\n", Some(3)).unwrap();
+        assert_eq!(cause, "exit code 3: three");
 
         // Long input is truncated to the bound.
         let long = "x".repeat(900);
