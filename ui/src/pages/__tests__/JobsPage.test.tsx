@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
-import JobsPage from '../JobsPage';
+import ResourceListPage from '../ResourceListPage';
+import { jobsKind } from '../kinds/jobs';
+const JobsPage = () => <ResourceListPage spec={jobsKind} />;
 
 // Mock TimeAgo to avoid timing issues
 vi.mock('../../components/TimeAgo', () => ({

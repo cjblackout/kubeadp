@@ -7,7 +7,9 @@ import { Routes, Route } from 'react-router-dom';
 import { focusManager } from '@tanstack/react-query';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
-import RoleEditPage from '../RoleEditPage';
+import ResourceFormPage from '../ResourceFormPage';
+import { rolesKind } from '../kinds/roles';
+const RoleEditPage = () => <ResourceFormPage spec={rolesKind} mode="edit" />;
 
 describe('RoleEditPage', () => {
   beforeEach(() => {

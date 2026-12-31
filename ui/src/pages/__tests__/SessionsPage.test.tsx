@@ -5,7 +5,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import api from '../../api/client';
 import { renderWithProviders } from '../../test/utils';
-import SessionsPage from '../SessionsPage';
+import ResourceListPage from '../ResourceListPage';
+import { sessionsKind } from '../kinds/sessions';
+const SessionsPage = () => <ResourceListPage spec={sessionsKind} />;
 
 describe('SessionsPage', () => {
   afterEach(() => vi.restoreAllMocks());
