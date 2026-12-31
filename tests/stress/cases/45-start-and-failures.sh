@@ -222,3 +222,70 @@ spec:
     "the agent recalls at most once per start attempt, not once per repeated request" || return 1
   return 0
 }
+
+# A fork (and every start with fromWorktree) on a gVisor agent: the proxy of the
+# sandbox has to start in a launcher that has unshared its process namespace.
+# The child fork job of `src` exists (we do not predict its generated name; it
+# is found by the kubeadp.io/forked-from label).
+stress_gfork_child_exists() {
+  local src="$1"
+  kctl -n "$STRESS_NS" get jobs.kubeadp.io -l "kubeadp.io/forked-from=${src}" -o name 2>/dev/null | grep -q .
+}
+
+case_startfail_03_gvisor_fork_has_the_files() {
+  local src="stress-gfork-src" agent="stress-gfork"
+  if [[ "$STRESS_DRY_RUN" != "1" ]] && ! kctl get runtimeclass gvisor >/dev/null 2>&1; then
+    fail_case "RuntimeClass gvisor" "missing" "get runtimeclass gvisor"; return 1
+  fi
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io "$src" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "$agent" "$STRESS_NS"
+  ensure_worker_agent "stress-worker" || return $?
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    # A gVisor agent, cloned from the worker agent (cf. case_inrun_03).
+    kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o json |
+      jq --arg n "$agent" '{apiVersion, kind, metadata: {name: $n, namespace: .metadata.namespace}, spec: (.spec | .podSpec.runtimeClassName = "gvisor")}' |
+      kctl apply -f - >/dev/null || { fail_case "gVisor agent" "refused" "apply agent"; return 1; }
+    require_agent_ready "$agent" || return 1
+  fi
+
+  # A completed source job on the gVisor agent with a known worktree.
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${src}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${agent}
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: { echo source > src.txt; }'
+EOF
+  wait_job_phase "$src" "Completed" 300 || return 1
+
+  # Fork it: the worker branches the completed job's worktree, which on gVisor
+  # runs the relay git helper that regressed with EINVAL before 2027.1.1.
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${src}/fork" \
+    '{"prompt":"RUN: { echo forked; }"}' || return 1
+  [[ "$REST_STATUS" == 2* ]] || { fail_case "fork" "http $REST_STATUS" "the fork is accepted"; return 1; }
+
+  poll_until 90 2 "fork child of ${src}" stress_gfork_child_exists "$src" || return 1
+  local child
+  child="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io -l "kubeadp.io/forked-from=${src}" -o jsonpath='{.items[0].metadata.name}')"
+  [[ -n "$child" ]] || { fail_case "fork child" "absent" "a fork child job exists"; return 1; }
+  wait_job_phase "$child" "Completed" 300 || return 1
+  # Completed is also the phase of a failed job: the worker status says done,
+  # and the fork holds the file of its source.
+  assert_eq "done" "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$child" -o jsonpath='{.status.worker.status}')" \
+    "worker status of the fork ${child}" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${child}/cat?path=src.txt" || return 1
+  assert_contains "$REST_BODY" "source" "file of the source job in the fork" || return 1
+
+  cleanup_k8s jobs.kubeadp.io "$child" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "$src" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "$agent" "$STRESS_NS"
+  return 0
+}

@@ -8,14 +8,18 @@
 //! child unshares CLONE_NEWUSER | CLONE_NEWNET), and the agent reaches the
 //! outside only through this relay:
 //!
-//! - Outer proxy ([`spawn_outer_proxy`], run by the launcher in the pod's
-//!   network namespace): listens on a unix socket in a private, owner-checked
-//!   directory. Handles `CONNECT host:port` (reply `HTTP/1.1 200 ok`, then
-//!   bidirectional copy) and plain `GET/POST http://...` absolute-URI requests
-//!   (forwarded as origin-form, `Proxy-*` and `Connection` headers stripped,
-//!   `Connection: close`). Destinations on loopback and link-local are
-//!   refused, so the agent cannot reach host-local services through the
-//!   relay. One log line per connection to the session log (stderr).
+//! - Outer proxy ([`spawn_outer_proxy`], a child process forked by the launcher
+//!   before the launcher unshares, so it keeps the pod's network namespace):
+//!   listens on a unix socket in a private, owner-checked directory. Handles
+//!   `CONNECT host:port` (reply `HTTP/1.1 200 ok`, then bidirectional copy) and
+//!   plain `GET/POST http://...` absolute-URI requests (forwarded as
+//!   origin-form, `Proxy-*` and `Connection` headers stripped,
+//!   `Connection: close`). Destinations on loopback and link-local are refused,
+//!   so the agent cannot reach host-local services through the relay. One log
+//!   line per connection to the session log (stderr). The proxy runs in its own
+//!   process, forked before the first unshare, so it may create connection
+//!   threads (a process that has unshared CLONE_NEWPID may not) and it never
+//!   holds the launcher's environment, secret or inherited descriptors.
 //! - Inner relay (`kubeadp-agent relay-inner`, started inside the sandbox
 //!   before the agent process): listens on `127.0.0.1:3128` and copies each
 //!   TCP connection to the outer proxy socket (bind-mounted under the
@@ -34,11 +38,16 @@
 use super::policy::SandboxPolicy;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::os::unix::io::FromRawFd;
+use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+
+// The proxy runs as a forked child process and hardens itself like the sandbox
+// children do: parent-death signal with the race re-check, cleared environment
+// and no inherited descriptors.
+use super::init_shim::{arm_pdeathsig, reset_child_signals};
 
 /// The port the inner relay listens on inside the agent's network namespace.
 pub const RELAY_INNER_PORT: u16 = 3128;
@@ -99,25 +108,76 @@ pub struct RelaySetup {
     pub dir: PathBuf,
     pub sock: PathBuf,
     pub exe: PathBuf,
+    proxy: ProxyHandle,
+}
+
+impl RelaySetup {
+    /// Stops the outer proxy process (kill + reap). Called by the backends when
+    /// the sandbox exits so the proxy does not outlive the launcher. Idempotent:
+    /// a proxy the backends already reaped (e.g. kata's tree-kill) is a no-op.
+    pub fn stop_proxy(&self) {
+        self.proxy.stop();
+    }
+
+    /// A `RelaySetup` for tests that only need the paths (no live proxy): the
+    /// handle is inert (validated positive so every method is a no-op).
+    #[cfg(test)]
+    pub(crate) fn for_test(dir: PathBuf, sock: PathBuf, exe: PathBuf) -> Self {
+        Self {
+            dir,
+            sock,
+            exe,
+            proxy: ProxyHandle { pid: -1 },
+        }
+    }
+}
+
+/// RAII guard around a running [`RelaySetup`]: stops the outer proxy and
+/// removes the private socket dir on drop, so every error path of a backend
+/// AFTER `setup_relay_launcher` cleans up -- not only the successful-exit path.
+/// Idempotent, because [`ProxyHandle::stop`] is safe to call more than once and
+/// `remove_dir_all` of an already-removed path is a no-op.
+///
+/// A backend that forks the sandbox AFTER taking the guard must
+/// `std::mem::forget` its copy in the forked child (which otherwise would never
+/// drop, as the child `_exit`s) so the child does not try to stop a proxy it
+/// does not own.
+pub struct RelayScope<'a> {
+    setup: &'a RelaySetup,
+}
+
+impl<'a> RelayScope<'a> {
+    pub fn new(setup: &'a RelaySetup) -> Self {
+        Self { setup }
+    }
+}
+
+impl Drop for RelayScope<'_> {
+    fn drop(&mut self) {
+        self.setup.stop_proxy();
+        let _ = std::fs::remove_dir_all(&self.setup.dir);
+    }
 }
 
 /// Relay pre-flight in the launcher process: creates the private socket dir
 /// (symlink-safe, mode 0700, owner-checked via the shared
 /// `create_owned_tmp_dir`), removes a stale socket from a crashed launcher
-/// (the dir is ours, 0700) and starts the outer proxy. The proxy MUST run
-/// before the sandbox side is forked so it lives in the pod's network
-/// namespace (the launcher keeps it). Fails closed: without the proxy the
-/// agent has no egress, so the launch must abort.
+/// (the dir is ours, 0700) and starts the outer proxy as a forked child. The
+/// proxy MUST be forked before the caller unshares (and before any secret is
+/// read) so it runs in the pod's network namespace, may create connection
+/// threads, and never holds the run secret. Fails closed: without the proxy
+/// the agent has no egress, so the launch must abort.
 pub fn setup_relay_launcher(policy: &SandboxPolicy) -> Result<RelaySetup, String> {
     let dir = relay_dir_path(policy.agent_id.as_deref());
     super::backend_kata::create_owned_tmp_dir(&dir)?;
     let sock = dir.join("proxy.sock");
     let _ = std::fs::remove_file(&sock);
-    spawn_outer_proxy(&sock)?;
+    let proxy = spawn_outer_proxy(&sock)?;
     Ok(RelaySetup {
         dir,
         sock,
         exe: super::find_launcher_exe(),
+        proxy,
     })
 }
 
@@ -297,30 +357,201 @@ fn connect_origin(addrs: &[SocketAddr]) -> io::Result<TcpStream> {
     ))
 }
 
-/// Starts the outer proxy on `socket_path` (one accept-loop thread, one thread
-/// per connection) with the standard loopback/link-local refusal. The socket
-/// file must not exist (the caller removes a stale one first). Fails closed
-/// when the listener cannot be bound: without the proxy the agent has no
-/// egress, so the launch must abort.
-pub fn spawn_outer_proxy(socket_path: &Path) -> Result<(), String> {
+/// Handle to the outer proxy: a forked child process running the accept loop.
+pub struct ProxyHandle {
+    pid: libc::pid_t,
+}
+
+impl ProxyHandle {
+    /// Kills and reaps the proxy process. Idempotent and safe to call more
+    /// than once: it only signals and reaps while `waitpid` says the child is
+    /// still ours, so a pid that has already been reaped elsewhere (for example
+    /// kata's tree-kill) is never signalled again -- its number may have been
+    /// reused by an unrelated process.
+    pub fn stop(&self) {
+        if self.pid <= 0 {
+            return;
+        }
+        unsafe {
+            let mut status: libc::c_int = 0;
+            let waited = libc::waitpid(self.pid, &mut status, libc::WNOHANG);
+            if waited == self.pid {
+                // Exited and reaped here already: nothing left to do.
+                return;
+            }
+            if waited == 0 {
+                // Still running and ours: kill it, then reap it exactly once.
+                libc::kill(self.pid, libc::SIGKILL);
+                loop {
+                    let w = libc::waitpid(self.pid, &mut status, 0);
+                    if w >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR)
+                    {
+                        break;
+                    }
+                }
+            }
+            // waited < 0 (ECHILD): not our child any more -- never signal it.
+        }
+    }
+
+    /// The proxy's process id (tests signal it directly).
+    #[cfg(test)]
+    pub(crate) fn pid(&self) -> libc::pid_t {
+        self.pid
+    }
+}
+
+/// Starts the outer proxy on `socket_path` (a forked child: one accept-loop
+/// thread, one thread per connection) with the standard loopback/link-local
+/// refusal. The socket file must not exist (the caller removes a stale one
+/// first). Fails closed when the proxy does not come up: without the proxy the
+/// agent has no egress, so the launch must abort.
+pub fn spawn_outer_proxy(socket_path: &Path) -> Result<ProxyHandle, String> {
     spawn_outer_proxy_with_filter(socket_path, standard_addr_filter())
 }
 
-/// Starts the outer proxy with an explicit destination filter (tests).
+/// Starts the outer proxy with an explicit destination filter (tests) in a
+/// forked child process, and returns a handle on it.
+///
+/// The child is forked BEFORE the caller unshares, so it keeps the pod's
+/// network namespace and can create connection threads (a process that has
+/// unshared CLONE_NEWPID cannot). It hardens itself before serving: cleared
+/// environment, parent-death signal to the launcher (with the race re-check),
+/// and every inherited descriptor it does not need is closed. A readiness
+/// handshake over a pipe makes the launch fail closed when the proxy does not
+/// bind its socket.
 pub(crate) fn spawn_outer_proxy_with_filter(
     socket_path: &Path,
     filter: AddrFilter,
-) -> Result<(), String> {
-    let listener = UnixListener::bind(socket_path).map_err(|e| {
-        format!("kubeadp-agent relay: cannot bind proxy socket {socket_path:?}: {e}")
-    })?;
-    std::thread::spawn(move || {
+) -> Result<ProxyHandle, String> {
+    // A pipe carries the readiness handshake: the parent blocks until the
+    // proxy reports it has bound the socket, so a proxy that fails to come up
+    // aborts the launch instead of spawning the sandbox into a black hole.
+    let mut ready = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe(ready.as_mut_ptr()) } != 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(format!(
+            "kubeadp-agent relay: pipe for proxy readiness: {err}"
+        ));
+    }
+    let (read_end, write_end) = (ready[0], ready[1]);
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        let err = std::io::Error::last_os_error();
+        unsafe {
+            libc::close(read_end);
+            libc::close(write_end);
+        }
+        return Err(format!("kubeadp-agent relay: fork outer proxy: {err}"));
+    }
+    if pid == 0 {
+        // --- INSIDE THE OUTER PROXY ---
+        // A process of its own, forked before the caller unshared: it stays in
+        // the pod's network namespace and never becomes a multithreaded process
+        // of a CLONE_NEWPID namespace, so it may start connection threads.
+        unsafe {
+            libc::close(read_end);
+        }
+        // Cleared environment: the proxy inherits nothing from the launcher.
+        unsafe {
+            libc::clearenv();
+        }
+        // If the launcher (our parent) dies, take the proxy down with it.
+        let parent = unsafe { libc::getppid() };
+        arm_pdeathsig(libc::SIGKILL, parent);
+        let listener = match UnixListener::bind(socket_path) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("kubeadp-agent relay: cannot bind proxy socket {socket_path:?}: {e}");
+                unsafe { libc::_exit(2) };
+            }
+        };
+        // Drop every inherited descriptor it does not need (the launcher's
+        // policy/secret fds and control sockets are not the proxy's business).
+        close_fds_except(&[write_end, listener.as_raw_fd()]);
+        reset_child_signals();
+        // The proxy must survive the termination signals the daemon sends to
+        // the launcher's process group when a run is stopped: the engine needs
+        // its egress (last answer, saving) during the grace period, which used
+        // to last until the launcher ended. The launcher ends the proxy with
+        // `stop_proxy` (SIGKILL) and the parent-death signal covers the
+        // launcher dying.
+        ignore_termination_signals();
+        // Report readiness: one byte tells the launcher the proxy is up.
+        unsafe {
+            let byte = [1u8];
+            libc::write(write_end, byte.as_ptr() as *const libc::c_void, 1);
+            libc::close(write_end);
+        }
         for stream in listener.incoming().flatten() {
             let filter = Arc::clone(&filter);
             std::thread::spawn(move || handle_client(stream, &filter));
         }
-    });
-    Ok(())
+        // Unreachable except when the listener errors out; the parent-death
+        // signal covers the launcher dying, so nothing more is needed here.
+        unsafe { libc::_exit(0) };
+    }
+
+    // --- PARENT (the launcher) ---
+    unsafe {
+        libc::close(write_end);
+    }
+    let mut byte = [0u8; 1];
+    let n = loop {
+        let r = unsafe { libc::read(read_end, byte.as_mut_ptr() as *mut libc::c_void, 1) };
+        if r >= 0 || std::io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            break r;
+        }
+    };
+    unsafe {
+        libc::close(read_end);
+    }
+    if n == 1 && byte[0] == 1 {
+        Ok(ProxyHandle { pid })
+    } else {
+        // The proxy did not come up (bind/exec failure): reap it and fail the
+        // launch closed.
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+            let mut status: libc::c_int = 0;
+            libc::waitpid(pid, &mut status, 0);
+        }
+        Err("kubeadp-agent relay: outer proxy failed to start".to_string())
+    }
+}
+
+/// Closes every open descriptor above 2 except those listed in `keep`. Runs in
+/// the freshly-forked proxy process so it holds no inherited descriptor of the
+/// launcher that it does not need.
+fn close_fds_except(keep: &[libc::c_int]) {
+    let mut close_me: Vec<libc::c_int> = Vec::new();
+    if let Ok(dir) = std::fs::read_dir("/proc/self/fd") {
+        for entry in dir.flatten() {
+            if let Ok(fd) = entry.file_name().to_string_lossy().parse::<libc::c_int>() {
+                if fd > 2 && !keep.contains(&fd) {
+                    close_me.push(fd);
+                }
+            }
+        }
+    }
+    for fd in close_me {
+        unsafe {
+            libc::close(fd);
+        }
+    }
+}
+
+/// The outer proxy must not end on the termination signals the daemon sends to
+/// the launcher's process group when a run is stopped (see
+/// `spawn_outer_proxy_with_filter`): the engine needs its egress during the
+/// grace period. Termination of the proxy is driven solely by `stop_proxy`
+/// (SIGKILL) and the parent-death signal.
+fn ignore_termination_signals() {
+    unsafe {
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::signal(sig, libc::SIG_IGN);
+        }
+    }
 }
 
 /// A duplex stream pair trait so the bidirectional pipe works for both the
@@ -967,7 +1198,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("proxy.sock");
         let allow_all: AddrFilter = Arc::new(|_: IpAddr| true);
-        spawn_outer_proxy_with_filter(&sock, allow_all).expect("proxy binds");
+        let proxy = spawn_outer_proxy_with_filter(&sock, allow_all).expect("proxy binds");
         let mut c = UnixStream::connect(&sock).unwrap();
         client_timeouts(&c);
         c.write_all(format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n").as_bytes())
@@ -979,15 +1210,47 @@ mod tests {
         let mut echo = [0u8; 6];
         c.read_exact(&mut echo).unwrap();
         assert_eq!(&echo, b"hello\n");
+        proxy.stop();
     }
 
+    #[test]
+    fn test_outer_proxy_survives_termination_signal() {
+        // Regresses the run-stop defect: the proxy is a process in the
+        // launcher's group, so the daemon sends it SIGTERM too when a run is
+        // stopped. It must ignore SIGTERM/SIGINT/SIGHUP and keep serving while
+        // the engine saves its last answer; only `stop_proxy` (SIGKILL) or the
+        // parent-death signal may end it.
+        let port = echo_server();
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("proxy.sock");
+        let allow_all: AddrFilter = Arc::new(|_: IpAddr| true);
+        let proxy = spawn_outer_proxy_with_filter(&sock, allow_all).expect("proxy binds");
+        // Signal the proxy process (its group shares the stop, but signalling
+        // only the proxy keeps the test runner alive); it must keep serving.
+        unsafe {
+            libc::kill(proxy.pid(), libc::SIGTERM);
+        }
+        // Give the kernel a moment to deliver; the proxy must keep its socket.
+        std::thread::sleep(Duration::from_millis(100));
+        let mut c = UnixStream::connect(&sock).unwrap();
+        client_timeouts(&c);
+        c.write_all(format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        let (head, _) = read_head(&mut c).unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"), "head: {head}");
+        c.write_all(b"hello\n").unwrap();
+        let mut echo = [0u8; 6];
+        c.read_exact(&mut echo).unwrap();
+        assert_eq!(&echo, b"hello\n");
+        proxy.stop();
+    }
     #[test]
     fn test_outer_proxy_absolute_uri_forwarded_as_origin_form() {
         let port = echo_server();
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("proxy.sock");
         let allow_all: AddrFilter = Arc::new(|_: IpAddr| true);
-        spawn_outer_proxy_with_filter(&sock, allow_all).expect("proxy binds");
+        let proxy = spawn_outer_proxy_with_filter(&sock, allow_all).expect("proxy binds");
         let mut c = UnixStream::connect(&sock).unwrap();
         client_timeouts(&c);
         c.write_all(
@@ -1005,6 +1268,7 @@ mod tests {
         assert!(!head.contains("Proxy-"), "Proxy-* stripped: {head}");
         assert!(head.contains("X-Keep: yes"), "head: {head}");
         assert!(head.contains("Connection: close"), "head: {head}");
+        proxy.stop();
     }
 
     #[test]
@@ -1016,7 +1280,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("proxy.sock");
         let allow_all: AddrFilter = Arc::new(|_: IpAddr| true);
-        spawn_outer_proxy_with_filter(&sock, allow_all).expect("proxy binds");
+        let proxy = spawn_outer_proxy_with_filter(&sock, allow_all).expect("proxy binds");
         let mut c = UnixStream::connect(&sock).unwrap();
         client_timeouts(&c);
         c.write_all(
@@ -1029,6 +1293,7 @@ mod tests {
         let (head, _) = read_head(&mut c).unwrap();
         assert!(head.starts_with("HTTP/1.1 411"), "head: {head}");
         assert!(head.contains("Length Required"), "head: {head}");
+        proxy.stop();
     }
 
     #[test]
@@ -1037,7 +1302,7 @@ mod tests {
         // host-local services through the relay.
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("proxy.sock");
-        spawn_outer_proxy(&sock).expect("proxy binds");
+        let proxy = spawn_outer_proxy(&sock).expect("proxy binds");
         let mut c = UnixStream::connect(&sock).unwrap();
         client_timeouts(&c);
         c.write_all(b"CONNECT 127.0.0.1:80 HTTP/1.1\r\n\r\n")
@@ -1050,5 +1315,54 @@ mod tests {
             .unwrap();
         let (head2, _) = read_head(&mut c2).unwrap();
         assert!(head2.contains("403"), "head2: {head2}");
+        proxy.stop();
+    }
+
+    #[test]
+    fn test_outer_proxy_fails_closed_when_socket_occupied() {
+        // If the proxy cannot bind its socket the launch must fail closed
+        // rather than spawn the sandbox without any egress avenue.
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("proxy.sock");
+        let _held = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let res = spawn_outer_proxy(&sock);
+        assert!(
+            res.is_err(),
+            "an occupied socket must fail the launch closed"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_outer_proxy_starts_after_clone_newpid_unshare() {
+        // Regresses the EINVAL defect: the outer proxy used to be started as
+        // threads in the launcher process, which fails on a process that has
+        // unshared CLONE_NEWPID. The proxy is now a forked child process, so it
+        // must still come up after such an unshare (the old code panicked with
+        // "failed to spawn thread: Os { code: 22 }").
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "fork failed");
+        if pid == 0 {
+            if unsafe { libc::unshare(libc::CLONE_NEWPID) } != 0 {
+                unsafe { libc::_exit(125) };
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let sock = dir.path().join("proxy.sock");
+            match spawn_outer_proxy(&sock) {
+                Ok(h) => {
+                    h.stop();
+                    unsafe { libc::_exit(0) };
+                }
+                Err(_) => unsafe { libc::_exit(1) },
+            }
+        }
+        let mut status: libc::c_int = 0;
+        unsafe {
+            libc::waitpid(pid, &mut status, 0);
+        }
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "proxy must start after unshare(CLONE_NEWPID); status: {status}"
+        );
     }
 }

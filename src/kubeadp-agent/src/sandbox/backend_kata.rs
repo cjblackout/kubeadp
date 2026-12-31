@@ -593,16 +593,20 @@ pub fn execute_kata(
     policy.ensure_writable_dirs(private_tmp.as_ref().map(|g| g.path.as_path()))?;
 
     // Relay pre-flight, in the launcher process: the private socket dir, the
-    // outer proxy (one thread per connection) and the launcher exe path the
-    // child needs. This MUST happen before the fork: the proxy itself must
-    // run in the pod's network namespace (which this launcher process keeps
-    // -- only the forked child unshares into the agent's private network
-    // namespace below).
+    // outer proxy (a forked child process) and the launcher exe path the child
+    // needs. This MUST happen before the fork: the proxy must run in the pod's
+    // network namespace (which this launcher process keeps -- only the forked
+    // child unshares into the agent's private network namespace below).
     let relay_setup = if relay {
         Some(relay_lib::setup_relay_launcher(policy)?)
     } else {
         None
     };
+    // Guard the relay setup: any error path between here and the fork (ssh
+    // stage, subreaper, fork) stops the proxy and removes the socket dir, so a
+    // failed launch never leaks them. The forked child forgets its inherited
+    // copy (it `_exit`s, never dropping).
+    let _relay_scope = relay_setup.as_ref().map(relay_lib::RelayScope::new);
 
     // The ssh client configuration stage: a per-run, owner-only directory on
     // the pod's /tmp. When the child has a mount namespace (which is also
@@ -686,6 +690,7 @@ pub fn execute_kata(
                     g.cleanup();
                 }
                 if let Some(setup) = &relay_setup {
+                    setup.stop_proxy();
                     let _ = fs::remove_dir_all(&setup.dir);
                 }
                 if let Some(stage) = &ssh_stage {
@@ -708,6 +713,7 @@ pub fn execute_kata(
                     g.cleanup();
                 }
                 if let Some(setup) = &relay_setup {
+                    setup.stop_proxy();
                     let _ = fs::remove_dir_all(&setup.dir);
                 }
                 if let Some(stage) = &ssh_stage {
@@ -732,6 +738,10 @@ pub fn execute_kata(
     }
 
     // --- INSIDE CHILD PROCESS ---
+    // The relay scope was inherited from the launcher; this child does not own
+    // the proxy (the parent does), and it `_exit`s rather than returns, so it
+    // must forget the guard.
+    std::mem::forget(_relay_scope);
     // Relay mode: the child (and everything forked from it -- the relay-inner
     // and the agent) gets its OWN network namespace, loopback only. The
     // launcher (our parent) keeps the pod's network namespace and runs the
@@ -2621,11 +2631,11 @@ mod tests {
         // OUTER proxy socket path directly (path-based unix sockets are not
         // namespaced by network namespaces), never to a bind target under the
         // private tmp. Asserted on the built argv, no real namespaces.
-        let setup = relay_lib::RelaySetup {
-            dir: PathBuf::from("/tmp/kubeadp-relay-job1"),
-            sock: PathBuf::from("/tmp/kubeadp-relay-job1/proxy.sock"),
-            exe: PathBuf::from("/usr/local/bin/kubeadp-agent"),
-        };
+        let setup = relay_lib::RelaySetup::for_test(
+            PathBuf::from("/tmp/kubeadp-relay-job1"),
+            PathBuf::from("/tmp/kubeadp-relay-job1/proxy.sock"),
+            PathBuf::from("/usr/local/bin/kubeadp-agent"),
+        );
         let argv = relay_lib::relay_inner_argv(&setup.exe, &kata_relay_socket_target(&setup));
         assert_eq!(
             argv,
@@ -2820,138 +2830,134 @@ mod tests {
             }
         }
 
-        let launcher = raw_fork();
-        assert!(launcher >= 0, "fork launcher child");
-        if launcher == 0 {
-            // INSIDE THE LAUNCHER CHILD: mark as subreaper so orphans of the
-            // agent's subtree reparent here, exactly like the real launcher.
-            // Die with the test runner: a launcher left behind (panic, timeout kill)
-            // must never outlive the test process and hold its output pipe open.
-            unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) };
-            if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
-                unsafe { libc::_exit(2) };
-            }
-
-            // The agent (the launcher's main child, the analogue of child_pid):
-            // stays paused until we kill it, so we control when it leaves.
-            let agent = raw_fork();
-            if agent < 0 {
-                unsafe { libc::_exit(3) };
-            }
-            if agent == 0 {
-                // Never outlive the launcher: an agent left paused forever keeps the
-                // CI step's output pipe open and the gate never finishes.
-                unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) };
-                loop {
-                    unsafe { libc::pause() };
-                }
-            }
-
-            // The orphan factory: a child that leaves one grandchild behind and
-            // exits, orphaning the grandchild to this subreaper.
-            let mid = raw_fork();
-            if mid < 0 {
-                unsafe { libc::_exit(3) };
-            }
-            if mid == 0 {
-                let gc = raw_fork();
-                if gc < 0 {
-                    unsafe { libc::_exit(3) };
-                }
-                if gc == 0 {
-                    // The orphan: exits once reparented to the launcher, where
-                    // (without the fix) it would linger as a zombie.
-                    unsafe { libc::_exit(9) };
-                }
-                unsafe { libc::_exit(0) }; // leave the grandchild orphaned
-            }
-
-            // Reap `mid` (it exits immediately), which is what triggers the
-            // grandchild's re-parenting to this subreaper.
-            let mut st = 0;
-            if unsafe { libc::waitpid(mid, &mut st, 0) } != mid {
-                unsafe { libc::_exit(4) };
-            }
-
-            // Wait (bounded) until the adopted orphan is actually a zombie
-            // child of this launcher; that is the precondition the supervise
-            // step's drain must clear.
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while zombie_children() == 0 {
-                if std::time::Instant::now() >= deadline {
-                    unsafe { libc::_exit(5) };
-                }
-                raw_sleep_ms(20);
-            }
-
-            // Run the supervise step the launcher performs each loop
-            // iteration, exactly as the fix wires it: the targeted wait for
-            // the agent, then the adopted-orphan drain. The agent has not
-            // exited yet, so the drain must reap the orphan (not the agent)
-            // and report that the agent is still pending (None).
-            let mut status = 0;
-            let r = unsafe { libc::waitpid(agent, &mut status, libc::WNOHANG) };
-            let drained = if r == 0 {
-                drain_adopted_orphans(agent)
-            } else {
-                None
-            };
-            if drained.is_some() {
-                // The agent exited in the gap -- unexpected for a paused
-                // agent; treat it as a failure of the setup, not the fix.
-                unsafe { libc::_exit(6) };
-            }
-
-            // The orphan must be fully reaped (no zombie child of this launcher
-            // is left) and the agent must still be alive.
-            let orphan_gone = zombie_children() == 0;
-            // `kill(pid, 0)` instead of a /proc path built with `format!`: this runs in
-            // a forked child of the multi-threaded test runner, where a heap
-            // allocation can deadlock on a malloc lock inherited from another thread.
-            let agent_alive = unsafe { libc::kill(agent, 0) } == 0;
-            if !orphan_gone || !agent_alive {
-                unsafe { libc::_exit(7) };
-            }
-
-            // Now signal the agent to exit 7; the next supervise iteration
-            // (targeted wait) must reap it and report its status, proving the
-            // drain did not consume the agent's exit status.
-            unsafe {
-                libc::kill(agent, libc::SIGKILL);
-            }
-            let mut status2 = 0;
-            let r2 = unsafe { libc::waitpid(agent, &mut status2, 0) };
-            let agent_reaped = r2 == agent;
-            let status_ok = libc::WIFSIGNALED(status2) && libc::WTERMSIG(status2) == libc::SIGKILL;
-            unsafe { libc::_exit(if agent_reaped && status_ok { 0 } else { 8 }) };
+        // Run the whole scenario in a fresh single-threaded subprocess (the
+        // same test binary re-executed with a helper marker) rather than
+        // forking it here: a child forked from this multi-threaded test process
+        // inherits its threads' locks and signal state, which can wedge the
+        // launcher. In a freshly exec'd single-threaded process nothing is
+        // inherited.
+        const HELPER: &str = "KUBEADP_TEST_DRAIN_HELPER";
+        if !std::env::var_os(HELPER).is_some() {
+            // TEST RUNNER: run the scenario in the helper subprocess and assert
+            // it reaped the adopted orphan while still reporting the agent's
+            // exit status (the helper exits 0 only on full success).
+            let exe = std::env::current_exe().expect("test binary");
+            let status = std::process::Command::new(exe)
+                .arg("--exact")
+                .arg("sandbox::backend_kata::tests::test_drain_adopted_orphans_reaps_orphan_and_keeps_agent_status")
+                .args(["--test-threads", "1"])
+                .env(HELPER, "1")
+                .status()
+                .expect("run adopted-orphan drain helper");
+            assert!(
+                status.success(),
+                "launcher must reap the adopted orphan and still report the agent's exit status (helper exit {:?})",
+                status.code()
+            );
+            return;
+        }
+        // HELPER PROCESS (fresh single-threaded exec): this process is the
+        // launcher. Mark as subreaper so orphans of the agent's subtree reparent
+        // here, exactly like the real launcher. Die with the test runner: a
+        // launcher left behind (panic, timeout kill) must never outlive the test
+        // process and hold its output pipe open.
+        unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) };
+        if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
+            unsafe { libc::_exit(2) };
         }
 
-        // INSIDE THE TEST RUNNER: the launcher exits 0 only if it reaped the
-        // adopted orphan while still reporting the agent's exit status.
-        // Bounded wait: if the forked launcher ever wedges, kill it and fail the
-        // test instead of blocking the whole test binary (and the CI gate) forever.
+        // The agent (the launcher's main child, the analogue of child_pid):
+        // stays paused until we kill it, so we control when it leaves.
+        let agent = raw_fork();
+        if agent < 0 {
+            unsafe { libc::_exit(3) };
+        }
+        if agent == 0 {
+            // Never outlive the launcher: an agent left paused forever keeps the
+            // CI step's output pipe open and the gate never finishes.
+            unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) };
+            loop {
+                unsafe { libc::pause() };
+            }
+        }
+
+        // The orphan factory: a child that leaves one grandchild behind and
+        // exits, orphaning the grandchild to this subreaper.
+        let mid = raw_fork();
+        if mid < 0 {
+            unsafe { libc::_exit(3) };
+        }
+        if mid == 0 {
+            let gc = raw_fork();
+            if gc < 0 {
+                unsafe { libc::_exit(3) };
+            }
+            if gc == 0 {
+                // The orphan: exits once reparented to the launcher, where
+                // (without the fix) it would linger as a zombie.
+                unsafe { libc::_exit(9) };
+            }
+            unsafe { libc::_exit(0) }; // leave the grandchild orphaned
+        }
+
+        // Reap `mid` (it exits immediately), which is what triggers the
+        // grandchild's re-parenting to this subreaper.
         let mut st = 0;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        let r = loop {
-            let r = unsafe { libc::waitpid(launcher, &mut st, libc::WNOHANG) };
-            if r != 0 {
-                break r;
-            }
+        if unsafe { libc::waitpid(mid, &mut st, 0) } != mid {
+            unsafe { libc::_exit(4) };
+        }
+
+        // Wait (bounded) until the adopted orphan is actually a zombie
+        // child of this launcher; that is the precondition the supervise
+        // step's drain must clear.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while zombie_children() == 0 {
             if std::time::Instant::now() >= deadline {
-                unsafe {
-                    libc::kill(launcher, libc::SIGKILL);
-                    libc::waitpid(launcher, &mut st, 0);
-                }
-                panic!("launcher child did not finish within 60 s (hung after fork)");
+                unsafe { libc::_exit(5) };
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            raw_sleep_ms(20);
+        }
+
+        // Run the supervise step the launcher performs each loop
+        // iteration, exactly as the fix wires it: the targeted wait for
+        // the agent, then the adopted-orphan drain. The agent has not
+        // exited yet, so the drain must reap the orphan (not the agent)
+        // and report that the agent is still pending (None).
+        let mut status = 0;
+        let r = unsafe { libc::waitpid(agent, &mut status, libc::WNOHANG) };
+        let drained = if r == 0 {
+            drain_adopted_orphans(agent)
+        } else {
+            None
         };
-        assert_eq!(r, launcher, "waitpid(launcher)");
-        assert_eq!(
-            super::super::init_shim::status_to_exit_code(st),
-            0,
-            "launcher must reap the adopted orphan and still report the agent's exit status"
-        );
+        if drained.is_some() {
+            // The agent exited in the gap -- unexpected for a paused
+            // agent; treat it as a failure of the setup, not the fix.
+            unsafe { libc::_exit(6) };
+        }
+
+        // The orphan must be fully reaped (no zombie child of this launcher
+        // is left) and the agent must still be alive.
+        let orphan_gone = zombie_children() == 0;
+        // `kill(pid, 0)` instead of a /proc path built with `format!`: this runs in
+        // a forked child of the multi-threaded test runner, where a heap
+        // allocation can deadlock on a malloc lock inherited from another thread.
+        let agent_alive = unsafe { libc::kill(agent, 0) } == 0;
+        if !orphan_gone || !agent_alive {
+            unsafe { libc::_exit(7) };
+        }
+
+        // Now signal the agent to exit 7; the next supervise iteration
+        // (targeted wait) must reap it and report its status, proving the
+        // drain did not consume the agent's exit status.
+        unsafe {
+            libc::kill(agent, libc::SIGKILL);
+        }
+        let mut status2 = 0;
+        let r2 = unsafe { libc::waitpid(agent, &mut status2, 0) };
+        let agent_reaped = r2 == agent;
+        let status_ok = libc::WIFSIGNALED(status2) && libc::WTERMSIG(status2) == libc::SIGKILL;
+        unsafe { libc::_exit(if agent_reaped && status_ok { 0 } else { 8 }) };
     }
 
     // ---- Private /dev/shm ----------------------------------------------------
