@@ -97,29 +97,20 @@ pub async fn run() -> Result<()> {
 
     #[cfg(feature = "a2a")]
     let app = {
-        // The agent card identifies the RUNNING POD (not the retired
-        // agent-run-api image): the name is the pod's own name, the
-        // description and skills name the worker role, the version is the
-        // crate version, and the advertised URL is the cluster Service DNS
-        // (KUBEADP_A2A_URL) when set, else the listen address.
-        let advertised = crate::core::a2a::advertised_url(&format!("http://{listen}"));
         let a2a_model = crate::core::a2a::A2aModel {
             name: crate::core::a2a::pod_name(crate::core::a2a::ROLE_WORKER),
             description: crate::core::a2a::role_description(crate::core::a2a::ROLE_WORKER)
                 .to_string(),
             version: crate::build_version().to_string(),
             skills: crate::core::a2a::role_skills(crate::core::a2a::ROLE_WORKER),
-            url: advertised,
+            url: crate::core::a2a::advertised_url(&format!("http://{listen}")),
         };
-        let a2a_backend = Arc::new(crate::worker::a2a::JobTaskBackend::new(state.clone()));
-        // SendMessage resumes the addressed job's conversation with the framed
-        // message as the next turn (interrupt-and-resume): the sink stops a
-        // running attempt cleanly, then continues the same conversation through
-        // the retry follow-up path.
-        let a2a_sink = Arc::new(crate::worker::a2a::JobMessageSink::new(state.clone()));
+        let target: Arc<dyn crate::run::a2a::RunTarget> =
+            Arc::new(crate::run::job_a2a::JobTarget::new(state.clone()));
+        let a2a = Arc::new(crate::run::a2a::RunA2A::new(vec![target], "a worker"));
         // Messages queued before a restart have no ladder watcher: start one
         // per run that still holds an uninjected message.
-        a2a_sink.recover_pending();
+        a2a.recover_pending();
         // Audit + text retention (SPEC §7.15): purge the expired `a2a_audit`
         // rows and the text-less inbox rows 14 days after their timestamp. A
         // pass runs at startup and then at least hourly on a background thread.
@@ -128,18 +119,11 @@ pub async fn run() -> Result<()> {
         // audit rows to the operator audit sink in the background. Best
         // effort; idles when no operator URL / mesh token is configured.
         crate::core::a2a::stream::start_audit_stream_task(state_root.clone());
-        // Server-routed delivery (`POST /api/v1/a2a/deliver`, feature
-        // `a2a.deliver`): the kubeadp server delivers an inbound
-        // message to THIS agent by POSTing to this endpoint with the agent's
-        // own credential (the bearer layer already guards the whole /api/v1
-        // surface). The server-stamped sender is enqueued into the addressed
-        // job's inbox by the same sink the mesh ingest uses, so server-routed
-        // and mesh messages follow the identical escalation ladder.
-        let a2a_deliver = crate::worker::a2a::deliver_router(std::sync::Arc::clone(&a2a_sink));
+        let a2a_deliver = crate::run::a2a::deliver_router(Arc::clone(&a2a));
         let a2a_routes = crate::core::a2a::a2a_router(
             a2a_model,
-            a2a_backend,
-            Some(a2a_sink),
+            Arc::clone(&a2a) as Arc<dyn crate::core::a2a::TaskBackend>,
+            Some(a2a.message_sink()),
             crate::server::auth::auth_verifier_from_state(&auth_state),
         );
         // The sandboxed run's inbox API: reachable pod-locally by the run's

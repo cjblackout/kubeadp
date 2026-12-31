@@ -15,7 +15,7 @@
 //!
 //! The AO (Always On) / orchestrator / worker pod process owns the database:
 //! only THIS process writes and reads the inbox directly (the A2A sink and
-//! the escalation ladder of `worker/a2a.rs` and `orchestrate/a2a.rs`). A
+//! the escalation ladder of `run/job_a2a.rs` and `run/session_a2a.rs`). A
 //! SANDBOXED run (`a2a-hook` and `mcp-a2a` are separate processes) reaches
 //! its inbox ONLY through the pod's local HTTP API ([`crate::core::a2a::http`])
 //! under a per-run token, NEVER the database file -- so the sandbox gets no
@@ -90,7 +90,7 @@ use crate::core::a2a::audit::{outcome, AuditRow};
 /// like the agent-run `state_root` ([`inbox_state_root`]).
 ///
 /// This is the ONE definition both sides of a run's inbox resolve: the host
-/// delivery (the A2A sink, `orchestrate/a2a.rs` / `http_server.rs`) and the
+/// delivery (the A2A sink, `run/session_a2a.rs` / `http_server.rs`) and the
 /// launcher that derives the run's inbox from it. Keeping it here
 /// guarantees a session's inbox is the root the sink writes, never a
 /// sibling root derived from the supervisor state file's parent (historically
@@ -277,7 +277,7 @@ pub fn inbox_dir_for(state_root: &Path, run_id: &str) -> PathBuf {
 /// default `~/.agent-run`, expanded against the workspace root and `~`).
 ///
 /// This is the ONE definition both sides of a run's inbox resolve: the host
-/// delivery side (the A2A sink, `orchestrate/a2a.rs` / `http_server.rs`) and
+/// delivery side (the A2A sink, `run/session_a2a.rs` / `http_server.rs`) and
 /// the launcher that names the run's inbox in [`INBOX_ENV`]
 /// (`orchestrate/session.rs` and `core/runner.rs`; the worker always used the
 /// same root). The supervisor session side must NOT derive the inbox from the

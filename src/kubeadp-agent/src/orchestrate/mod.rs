@@ -1,8 +1,6 @@
 //! `orchestrate`: the process orchestrator for the orchestrator pod's agent
 //! sessions (all of the former `agent-orchestrate` crate lib modules).
 
-#[cfg(feature = "a2a")]
-pub mod a2a;
 pub mod backoff;
 pub mod claude_code_config;
 pub mod config;

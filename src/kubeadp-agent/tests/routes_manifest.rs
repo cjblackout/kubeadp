@@ -1,5 +1,5 @@
 //! Tests that src/kubeadp-agent/docs/routes.json stays in sync with
-//! the route registrations in src/server/ and src/orchestrate/.
+//! the route registrations in src/server/, src/orchestrate/ and src/run/.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -101,17 +101,11 @@ fn test_routes_manifest_matches_source() {
         .join("docs")
         .join("routes.json");
 
-    let server_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("src")
-        .join("server");
-    let orchestrate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("src")
-        .join("orchestrate");
-
-    let mut scanned = scan_routes_in_dir(&server_dir);
-    for r in scan_routes_in_dir(&orchestrate_dir) {
-        scanned.insert(r);
-    }
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let scanned: BTreeSet<RouteEntry> = ["server", "orchestrate", "run"]
+        .iter()
+        .flat_map(|dir| scan_routes_in_dir(&src.join(dir)))
+        .collect();
 
     let scanned_list: Vec<RouteEntry> = scanned.into_iter().collect();
 
@@ -128,6 +122,6 @@ fn test_routes_manifest_matches_source() {
 
     assert_eq!(
         manifest, scanned_list,
-        "routes.json does not match route definitions in src/server/ and src/orchestrate/. Run with UPDATE_ROUTES_MANIFEST=1 to update."
+        "routes.json does not match route definitions in src/. Run with UPDATE_ROUTES_MANIFEST=1 to update."
     );
 }
