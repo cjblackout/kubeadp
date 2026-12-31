@@ -5,7 +5,8 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import ResourceListPage from '../ResourceListPage';
-const JobsPage = () => <ResourceListPage kind="jobs" />;
+import { jobsKind } from '../kinds/jobs';
+const JobsPage = () => <ResourceListPage spec={jobsKind} />;
 
 // Mock TimeAgo to avoid timing issues
 vi.mock('../../components/TimeAgo', () => ({

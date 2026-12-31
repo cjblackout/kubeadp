@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import api from '../../api/client';
 import { renderWithProviders } from '../../test/utils';
 import ResourceListPage from '../ResourceListPage';
-const SessionsPage = () => <ResourceListPage kind="sessions" />;
+import { sessionsKind } from '../kinds/sessions';
+const SessionsPage = () => <ResourceListPage spec={sessionsKind} />;
 
 describe('SessionsPage', () => {
   afterEach(() => vi.restoreAllMocks());

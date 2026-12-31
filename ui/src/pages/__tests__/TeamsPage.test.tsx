@@ -7,7 +7,8 @@ import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import api from '../../api/client';
 import ResourceListPage from '../ResourceListPage';
-const TeamsPage = () => <ResourceListPage kind="teams" />;
+import { teamsKind } from '../kinds/teams';
+const TeamsPage = () => <ResourceListPage spec={teamsKind} />;
 import TeamDetailPage from '../TeamDetailPage';
 
 function setNs(ns: string) {

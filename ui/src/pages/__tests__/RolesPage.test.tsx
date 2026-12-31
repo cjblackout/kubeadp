@@ -6,7 +6,8 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import ResourceListPage from '../ResourceListPage';
-const RolesPage = () => <ResourceListPage kind="roles" />;
+import { rolesKind } from '../kinds/roles';
+const RolesPage = () => <ResourceListPage spec={rolesKind} />;
 
 describe('RolesPage', () => {
   beforeEach(() => {

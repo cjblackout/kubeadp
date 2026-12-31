@@ -6,7 +6,8 @@ import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import api from '../../api/client';
 import ResourceListPage from '../ResourceListPage';
-const AgentsPage = () => <ResourceListPage kind="agents" />;
+import { agentsKind } from '../kinds/agents';
+const AgentsPage = () => <ResourceListPage spec={agentsKind} />;
 
 describe('AgentsPage', () => {
   beforeEach(() => {

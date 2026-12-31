@@ -5,7 +5,8 @@ import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import { openSection, pick } from '../../test/forms';
 import ResourceFormPage from '../ResourceFormPage';
-const JobCreatePage = () => <ResourceFormPage kind="jobs" mode="create" />;
+import { jobsKind } from '../kinds/jobs';
+const JobCreatePage = () => <ResourceFormPage spec={jobsKind} mode="create" />;
 
 // Mock TimeAgo to avoid timing issues
 vi.mock('../../components/TimeAgo', () => ({

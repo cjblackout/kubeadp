@@ -4,7 +4,8 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import ResourceListPage from '../ResourceListPage';
-const AgentTemplatesPage = () => <ResourceListPage kind="templates" />;
+import { templatesKind } from '../kinds/templates';
+const AgentTemplatesPage = () => <ResourceListPage spec={templatesKind} />;
 
 describe('AgentTemplatesPage', () => {
   beforeEach(() => {

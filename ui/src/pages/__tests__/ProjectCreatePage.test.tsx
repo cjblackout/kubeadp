@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import ResourceFormPage from '../ResourceFormPage';
-const ProjectCreatePage = () => <ResourceFormPage kind="projects" mode="create" />;
+import { projectsKind } from '../kinds/projects';
+const ProjectCreatePage = () => <ResourceFormPage spec={projectsKind} mode="create" />;
 
 function setNs(ns: string) {
   document.cookie = `kubeadp_namespace=${encodeURIComponent(ns)};path=/`;

@@ -4,7 +4,8 @@ import { Route, Routes } from 'react-router-dom';
 import api from '../../api/client';
 import { renderWithProviders } from '../../test/utils';
 import ResourceFormPage from '../ResourceFormPage';
-const AgentEditPage = () => <ResourceFormPage kind="agents" mode="edit" />;
+import { agentsKind } from '../kinds/agents';
+const AgentEditPage = () => <ResourceFormPage spec={agentsKind} mode="edit" />;
 
 describe('AgentEditPage', () => {
   beforeEach(() => {
