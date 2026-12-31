@@ -3013,8 +3013,9 @@ EOF
     done
 
     kill -TERM "$spid" 2>/dev/null || true
+    # The grace period alone is 2 s; a hang is far longer than a slow machine.
     local waited=0
-    while kill -0 "$spid" 2>/dev/null && [ "$waited" -lt 40 ]; do
+    while kill -0 "$spid" 2>/dev/null && [ "$waited" -lt 300 ]; do
         sleep 0.05
         waited=$((waited + 1))
     done
