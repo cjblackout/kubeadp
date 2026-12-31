@@ -97,8 +97,17 @@ pub async fn run() -> Result<()> {
 
     #[cfg(feature = "a2a")]
     let app = {
-        let a2a = Arc::new(crate::run::a2a::RunA2A::for_jobs(state.clone()));
-        let a2a_model = a2a.card_model(&listen.to_string());
+        let a2a_model = crate::core::a2a::A2aModel {
+            name: crate::core::a2a::pod_name(crate::core::a2a::ROLE_WORKER),
+            description: crate::core::a2a::role_description(crate::core::a2a::ROLE_WORKER)
+                .to_string(),
+            version: crate::build_version().to_string(),
+            skills: crate::core::a2a::role_skills(crate::core::a2a::ROLE_WORKER),
+            url: crate::core::a2a::advertised_url(&format!("http://{listen}")),
+        };
+        let target: Arc<dyn crate::run::a2a::RunTarget> =
+            Arc::new(crate::run::job_a2a::JobTarget::new(state.clone()));
+        let a2a = Arc::new(crate::run::a2a::RunA2A::new(vec![target], "a worker"));
         // Messages queued before a restart have no ladder watcher: start one
         // per run that still holds an uninjected message.
         a2a.recover_pending();

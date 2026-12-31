@@ -123,14 +123,29 @@ fn build_router_for(
 
     #[cfg(feature = "a2a")]
     let (a2a_routes, a2a_session_deliver) = {
-        let a2a = Arc::new(crate::run::a2a::RunA2A::new(
-            core_config.clone(),
-            hosts,
-            crate::core::a2a::inbox::inbox_state_root(),
-            a2a_ladder,
-            Some(api_state.clone()),
-        ));
-        let model = a2a.card_model(&listen_addr_from_env());
+        let mut skills = crate::core::a2a::role_skills(crate::core::a2a::ROLE_ORCHESTRATOR);
+        let mut targets: Vec<Arc<dyn crate::run::a2a::RunTarget>> =
+            vec![Arc::new(crate::run::session_a2a::SessionTarget::new(
+                api_state.clone(),
+                crate::core::a2a::inbox::inbox_state_root(),
+                a2a_ladder,
+            ))];
+        if hosts.jobs {
+            skills.extend(crate::core::a2a::role_skills(crate::core::a2a::ROLE_WORKER));
+            targets.push(Arc::new(crate::run::job_a2a::JobTarget::new(
+                core_config.clone(),
+            )));
+        }
+        let listen = listen_addr_from_env();
+        let model = crate::core::a2a::A2aModel {
+            name: crate::core::a2a::pod_name(crate::core::a2a::ROLE_ORCHESTRATOR),
+            description: crate::core::a2a::role_description(crate::core::a2a::ROLE_ORCHESTRATOR)
+                .to_string(),
+            version: crate::build_version().to_string(),
+            skills,
+            url: crate::core::a2a::advertised_url(&format!("http://{listen}")),
+        };
+        let a2a = Arc::new(crate::run::a2a::RunA2A::new(targets, "an orchestrator"));
         a2a.recover_pending();
         let deliver = crate::run::a2a::deliver_router(Arc::clone(&a2a));
         (
