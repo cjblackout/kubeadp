@@ -224,7 +224,7 @@ func TestJobActionHandler_ReportCarriesTheCause(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK from report, got %d: %s", rec.Code, rec.Body.String())
 	}
-	want := `{"report":"","status":"failed","error":"Model unavailable: provider/no-such-model","reason":"Model unavailable: provider/no-such-model"}`
+	want := `{"error":"Model unavailable: provider/no-such-model","reason":"Model unavailable: provider/no-such-model","report":"","status":"failed"}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Errorf("GET report = %s, want %s", got, want)
 	}

@@ -1640,7 +1640,7 @@ fn json_object_line(line: &str) -> Option<serde_json::Value> {
 ///
 /// The structured-line recognition rules live ONLY here; every structured
 /// consumer (`scan_final_structured`, the status determination,
-/// `extract_final_response`, and `commands::result::final_error_text`) goes
+/// `extract_final_response`, and `final_error_text`) goes
 /// through this single helper, so both shapes work unchanged.
 pub(crate) fn structured_value(line: &str) -> Option<(String, serde_json::Value)> {
     let val = json_object_line(line)?;

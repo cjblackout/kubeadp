@@ -5,8 +5,7 @@ use std::fs;
 use crate::core::args::ResultArgs;
 use crate::core::config::Config;
 use crate::core::job::{
-    compute_and_persist_status, extract_final_response, final_error_text, structured_value,
-    JobMetadata, JobStatus,
+    compute_and_persist_status, extract_final_response, final_error_text, JobMetadata, JobStatus,
 };
 use crate::core::output::CommandOutput;
 
@@ -352,6 +351,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(state_root).unwrap();
         // The log carries a complete structured terminal line, so the job is

@@ -557,9 +557,9 @@ pub trait Engine: Send + Sync {
     }
 
     /// Extracts the final error text from the job log.
-    /// Default implementation delegates to [`crate::core::commands::result::final_error_text`].
+    /// Default implementation delegates to [`crate::core::job::final_error_text`].
     fn extract_error(&self, log: &str) -> Option<String> {
-        crate::core::commands::result::final_error_text(log)
+        crate::core::job::final_error_text(log)
     }
 
     /// Extracts token usage and cost accounting from the job log.
