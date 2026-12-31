@@ -993,7 +993,7 @@ corrupt JSON → quarantined transcript.
 ### 4.7 Claude configuration management
 The supervisor manages `~/.claude.json`/`settings.json` so claude runs
 headlessly: `hasCompletedOnboarding=true`,
-`bypassPermissionsModeAccepted=true`, project `hasTrustDialogAccepted=true`,
+`bypassPermissionsModeAccepted=true`, `hasSeenAutoDefaultNudge=true`, project `hasTrustDialogAccepted=true`,
 `settings.skipDangerousModePermissionPrompt=true`,
 `settings.permissions.defaultMode="bypassPermissions"`. Writes are atomic
 (tmp+rename), existing modes preserved (new files 0600), idempotent (no write
