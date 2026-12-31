@@ -87,7 +87,7 @@ spec:
   teamRef:
     name: stress-agents
   workspaceDir: /workspace
-  config: \`mock_config\`
+  config: `mock_config`
   podSpec:
     resources:
       requests:

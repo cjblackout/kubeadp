@@ -2810,7 +2810,17 @@ mod tests {
             count
         }
 
-        let launcher = unsafe { libc::fork() };
+        /// `fork` without the handlers of the C library: it waits for locks that
+        /// another test thread may hold at this moment, and a process forked from
+        /// a process with threads must not depend on them.
+        fn raw_fork() -> libc::pid_t {
+            unsafe {
+                libc::syscall(libc::SYS_clone, libc::SIGCHLD as libc::c_long, 0, 0, 0, 0)
+                    as libc::pid_t
+            }
+        }
+
+        let launcher = raw_fork();
         assert!(launcher >= 0, "fork launcher child");
         if launcher == 0 {
             // INSIDE THE LAUNCHER CHILD: mark as subreaper so orphans of the
@@ -2824,7 +2834,7 @@ mod tests {
 
             // The agent (the launcher's main child, the analogue of child_pid):
             // stays paused until we kill it, so we control when it leaves.
-            let agent = unsafe { libc::fork() };
+            let agent = raw_fork();
             if agent < 0 {
                 unsafe { libc::_exit(3) };
             }
@@ -2839,12 +2849,12 @@ mod tests {
 
             // The orphan factory: a child that leaves one grandchild behind and
             // exits, orphaning the grandchild to this subreaper.
-            let mid = unsafe { libc::fork() };
+            let mid = raw_fork();
             if mid < 0 {
                 unsafe { libc::_exit(3) };
             }
             if mid == 0 {
-                let gc = unsafe { libc::fork() };
+                let gc = raw_fork();
                 if gc < 0 {
                     unsafe { libc::_exit(3) };
                 }

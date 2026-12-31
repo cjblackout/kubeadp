@@ -424,6 +424,12 @@ spec:
   # Suspend the Agent (its server scales to 0) and delete the Job while the
   # worker API is down: the cleanup must be postponed on the Agent.
   kctl -n "$STRESS_NS" patch agents.kubeadp.io "$ag" --type=merge -p '{"spec":{"suspend":true}}' >/dev/null || return 1
+  # A worker that still shuts down would clean the job at once.
+  _j30_down() {
+    [[ `kctl -n "$STRESS_NS" get deploy "${ag}-server" -o jsonpath='{.spec.replicas}' 2>/dev/null` == "0" ]] || return 1
+    [[ -z `kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=$ag" -o name 2>/dev/null` ]]
+  }
+  poll_until 120 2 "the pod of the suspended Agent is gone" _j30_down || return 1
   kctl -n "$STRESS_NS" delete jobs.kubeadp.io "$job" --wait=false >/dev/null || return 1
 
   _j30_ann() {

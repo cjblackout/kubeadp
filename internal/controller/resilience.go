@@ -208,7 +208,7 @@ func recoverReconcile(
 	if isWriteConflict(err) {
 		return ctrl.Result{Requeue: true}, nil
 	}
-	if isNamespaceTerminatingRefusal(err) {
+	if isNamespaceTerminatingRefusal(err) || isOwnObjectGone(err, kind, req.Name) {
 		return ctrl.Result{}, nil
 	}
 	// A reconcile that came through without an error succeeded: the open
