@@ -1,0 +1,248 @@
+# Exceptions to the system-test coverage gate (tests/system/coverage.py).
+#
+# Every entry is one surface of one kind that the gate accepts as covered
+# even though no system case exercises it -- here the reason is that the
+# surface is written ONLY by the real kubebuilder controller from live
+# cluster state (agent reconcile, worker liveness, quota provider, A2A mesh,
+# orchestrator apply, cron scheduling) and the offline FakeCluster models
+# only Ready=True/AgentReady on agents and a handful of Job states, so no
+# --fake system case can observe it.  Real deployments cover these through
+# tests/stress; each reason below names the surface's controlling component.
+#
+# A surface named here that the product no longer has is an error, so stale
+# entries are removed by the gate itself.
+#
+# Deliberately NOT listed here (reason kept in this header, not as a gate
+# entry): AgentSession:Supervised=False/AgentSuspended.  It is a real product
+# condition (agentsession_controller.go:344-348: the orchestrator reports the
+# supervisor cannot see the session because the hosting Agent is suspended),
+# set only by the real controller; the offline FakeCluster models no session
+# supervision, so no --fake system case exercises it.  It is absent from the
+# entries because the surfaces.py condition parser (tests/coverage/surfaces.py)
+# resolves that one site nondeterministically: whether the surface appears in
+# the universe depends on the process PYTHONHASHSEED (set-iteration order), so
+# a gate entry here would be flagged as a stale exception on roughly half the
+# runs.  Production tests/stress covers it against a real cluster.  (Defect
+# reported: surfaces.py condition parser is PYTHONHASHSEED-nondeterministic on
+# this surface.)
+
+condition:
+  "A2APolicy:Ready=False/InvalidRule": set by a2apolicy_controller.go from the live A2A mesh (RBAC role resolution); the offline fake models no A2A mesh, so no system case can observe it
+  "A2APolicy:Ready=True/Ready": set by a2apolicy_controller.go from the live A2A mesh (RBAC role resolution); the offline fake models no A2A mesh, so no system case can observe it
+  "Agent:A2AReady=False/DaemonTooOld": set by agent_controller.go/worker_sync.go from the daemon's /api/v1/info a2a view; the offline fake agent advertises no A2A status
+  "Agent:A2AReady=True/MeshReady": set by agent_controller.go/worker_sync.go from the daemon's /api/v1/info a2a view; the offline fake agent advertises no A2A status
+  "Agent:CompactionPartlySupported=True/CompactionPartlySupported": set by worker_sync.go from the daemon's compaction capability flags; offline fake advertises all-or-none, never partial
+  "Agent:DeprecatedOrchestrator=True/DeprecatedField": set by agent_controller.go when spec.orchestrator (deprecated) is set; the offline fake never sets the deprecated alias
+  "Agent:EngineSetupRequired=False/Ready": set by agent_controller.go engine setup reconcile from the engine image init; offline fake has no engine-setup init container
+  "Agent:EngineSetupRequired=True/SetupBlocked": set by agent_controller.go engine setup reconcile from the engine image init; offline fake has no engine-setup init container
+  "Agent:EngineSetupRequired=True/SetupRequired": set by agent_controller.go engine setup reconcile from the engine image init; offline fake has no engine-setup init container
+  "Agent:EngineSetupRequired=Unknown/SetupRequired": set by agent_controller.go engine setup reconcile from the engine image init; offline fake has no engine-setup init container
+  "Agent:EngineValid=False/EngineChanged": set by template_rules.go/template_merge when an Agent changes engine under a template; offline fake does not resolve templates
+  "Agent:HostsChangeBlocked=True/WorkloadsActive": set by agent_controller.go while jobs or sessions are draining after spec.hosts shrinks; offline fake never schedules a hosts change
+  "Agent:InstructionsLoaded=False/Missing": set by worker_sync.go from the daemon's /api/v1/info instructions view; offline fake advertises no instructions state
+  "Agent:InstructionsLoaded=False/NotConfigured": set by worker_sync.go from the daemon's /api/v1/info instructions view; offline fake advertises no instructions state
+  "Agent:InstructionsLoaded=True/Loaded": set by worker_sync.go from the daemon's /api/v1/info instructions view; offline fake advertises no instructions state
+  "Agent:MemoryReady=False/SavesFailing": set by agent_controller.go from the memory/DB save health probe; offline fake has no memory layer
+  "Agent:MemoryReady=True/Ready": set by agent_controller.go from the memory/DB save health probe; offline fake has no memory layer
+  "Agent:MountsVisible=False/Invisible": set by mount_visibility.go from real pod mount inspection; offline fake has no pod mounts
+  "Agent:MountsVisible=True/Visible": set by mount_visibility.go from real pod mount inspection; offline fake has no pod mounts
+  "Agent:QuotaOK=False/NoProviderQuota": set by quota_gate.go from the provider quota provider; offline fake provider reports only per-job verdicts, never the agent-level condition
+  "Agent:QuotaOK=False/ProviderQuotaExceeded": set by quota_gate.go from the provider quota provider; offline fake provider reports only per-job verdicts, never the agent-level condition
+  "Agent:QuotaOK=False/ProviderQuotaUnreadable": set by quota_gate.go from the provider quota provider; offline fake provider reports only per-job verdicts, never the agent-level condition
+  "Agent:QuotaOK=True/ProviderQuotaOK": set by quota_gate.go from the provider quota provider; offline fake provider reports only per-job verdicts, never the agent-level condition
+  "Agent:Ready=False/InitFailed": set by agent_controller.go when the server Deployment fails to become ready; offline fake always returns Ready=True/AgentReady
+  "Agent:ReconcileError=True/ReconcilePanic": set by recoverReconcile when the agent reconcile panics; offline fake has no controller reconcile to panic
+  "Agent:SandboxReady=False/ProbeFailed": set by worker_sync.go from the daemon's sandbox probe; offline fake advertises no sandbox state
+  "Agent:SandboxReady=True/ProbePassed": set by worker_sync.go from the daemon's sandbox probe; offline fake advertises no sandbox state
+  "Agent:ServerHealthy=False/DeploymentNotFound": set by agent_server_pod.go from real Deployment/containerStatus (OOMKilled etc); offline fake has no live Deployment
+  "Agent:ServerHealthy=False/DeploymentNotReady": set by agent_server_pod.go from real Deployment/containerStatus (OOMKilled etc); offline fake has no live Deployment
+  "Agent:ServerHealthy=False/OOMKilled": set by agent_server_pod.go from real Deployment/containerStatus (OOMKilled etc); offline fake has no live Deployment
+  "Agent:ServerHealthy=True/DeploymentHealthy": set by agent_server_pod.go from real Deployment/containerStatus (OOMKilled etc); offline fake has no live Deployment
+  "Agent:ServerReady=False/DeploymentNotReady": set by agent_server_pod.go from the server Deployment status; offline fake has no Deployment rollout
+  "Agent:ServerReady=False/Suspended": set by agent_server_pod.go from the server Deployment status; offline fake has no Deployment rollout
+  "Agent:ServerReady=True/DeploymentReady": set by agent_server_pod.go from the server Deployment status; offline fake has no Deployment rollout
+  "Agent:StandbyConfigWarning=True/IdleTimeoutTooShort": set by agent_controller.go when standby.idleTimeout is shorter than the session lease; offline fake has no standby scheduler
+  "Agent:StorageBounded=False/StorageExceeded": set by agent_controller.go/storage from the storage usage probe; offline fake has no storage quota probe
+  "Agent:StorageBounded=True/Bounded": set by agent_controller.go/storage from the storage usage probe; offline fake has no storage quota probe
+  "Agent:StorageBounded=Unknown/NotReported": set by agent_controller.go/storage from the storage usage probe; offline fake has no storage quota probe
+  "Agent:Suspended=False/Active": set by agent_controller.go standby/suspend lifecycle; offline fake models suspend only as a Job Queued input, not the Agent condition
+  "Agent:Suspended=True/JobStalled": set by agent_controller.go standby/suspend lifecycle; offline fake models suspend only as a Job Queued input, not the Agent condition
+  "Agent:TeamValid=False/JobStalled": set by team_controller.go from the referenced Team; offline fake create_agent only mirrors teamRef into status.members
+  "Agent:TeamValid=False/NoTeam": set by team_controller.go from the referenced Team; offline fake create_agent only mirrors teamRef into status.members
+  "Agent:TeamValid=False/TeamNotFound": set by team_controller.go from the referenced Team; offline fake create_agent only mirrors teamRef into status.members
+  "Agent:TeamValid=True/JobStalled": set by team_controller.go from the referenced Team; offline fake create_agent only mirrors teamRef into status.members
+  "Agent:TemplateValid=False/ProviderQuotaOK": set by template_rules.go validating spec.templateRef; offline fake never validates a template
+  "Agent:TemplateValid=True/Valid": set by template_rules.go validating spec.templateRef; offline fake never validates a template
+  "Agent:WorkerReachable=False/JobStalled": set by worker_sync.go from the daemon /api/v1/info reachability; offline fake has no worker liveness probe
+  "Agent:WorkerReachable=True/WorkerReachable": set by worker_sync.go from the daemon /api/v1/info reachability; offline fake has no worker liveness probe
+  "Agent:WorkerSyncStale=False/WorkerSyncFresh": set by worker_sync.go when the mirrored worker view is stale; offline fake always syncs instantly
+  "Agent:WorkerSyncStale=True/WorkerSyncStale": set by worker_sync.go when the mirrored worker view is stale; offline fake always syncs instantly
+  "AgentSession:AccessGranted=False/AccessPending": set by agentsession_controller.go from the session access decision; offline fake has no access controller
+  "AgentSession:AccessGranted=False/AccessRefused": set by agentsession_controller.go from the session access decision; offline fake has no access controller
+  "AgentSession:AccessGranted=True/Granted": set by agentsession_controller.go from the session access decision; offline fake has no access controller
+  "AgentSession:AccessGranted=True/NoAccess": set by agentsession_controller.go from the session access decision; offline fake has no access controller
+  "AgentSession:AccessToken=False/DeliveryFailed": set by agentsession_controller.go delivering the mesh access token; offline fake has no mesh token delivery
+  "AgentSession:AccessToken=False/ProviderQuotaOK": set by agentsession_controller.go delivering the mesh access token; offline fake has no mesh token delivery
+  "AgentSession:AccessToken=False/Revoked": set by agentsession_controller.go delivering the mesh access token; offline fake has no mesh token delivery
+  "AgentSession:AccessToken=False/SettingsInvalid": set by agentsession_controller.go delivering the mesh access token; offline fake has no mesh token delivery
+  "AgentSession:AccessToken=False/TokenRequestFailed": set by agentsession_controller.go delivering the mesh access token; offline fake has no mesh token delivery
+  "AgentSession:AccessToken=False/Unsupported": set by agentsession_controller.go delivering the mesh access token; offline fake has no mesh token delivery
+  "AgentSession:AccessToken=True/Delivered": set by agentsession_controller.go delivering the mesh access token; offline fake has no mesh token delivery
+  "AgentSession:AccessToken=True/Issued": set by agentsession_controller.go delivering the mesh access token; offline fake has no mesh token delivery
+  "AgentSession:AgentReady=False/AgentNotFound": set by agentsession_controller.go from the hosting Agent's EffectiveHosts; offline fake has no sessions hosting
+  "AgentSession:AgentReady=False/DoesNotHostSessions": set by agentsession_controller.go from the hosting Agent's EffectiveHosts; offline fake has no sessions hosting
+  "AgentSession:AgentReady=True/HostsSessions": set by agentsession_controller.go from the hosting Agent's EffectiveHosts; offline fake has no sessions hosting
+  "AgentSession:Applied=False/AppliedPendingRestart": set by agentsession_apply/orchestrator_reconcile from live apply; offline fake has no orchestrator apply
+  "AgentSession:Applied=False/ApplyFailed": set by agentsession_apply/orchestrator_reconcile from live apply; offline fake has no orchestrator apply
+  "AgentSession:Applied=False/RequiresPodRoll": set by agentsession_apply/orchestrator_reconcile from live apply; offline fake has no orchestrator apply
+  "AgentSession:Applied=True/Applied": set by agentsession_apply/orchestrator_reconcile from live apply; offline fake has no orchestrator apply
+  "AgentSession:ConfigValid=False/InvalidConfig": set by agentsession_controller.go validating session config against projects/grants; offline fake has no session config validation
+  "AgentSession:ConfigValid=False/InvalidGrants": set by agentsession_controller.go validating session config against projects/grants; offline fake has no session config validation
+  "AgentSession:ConfigValid=False/InvalidProject": set by agentsession_controller.go validating session config against projects/grants; offline fake has no session config validation
+  "AgentSession:ConfigValid=False/JobStalled": set by agentsession_controller.go validating session config against projects/grants; offline fake has no session config validation
+  "AgentSession:ConfigValid=False/ProjectNotFound": set by agentsession_controller.go validating session config against projects/grants; offline fake has no session config validation
+  "AgentSession:ConfigValid=True/Valid": set by agentsession_controller.go validating session config against projects/grants; offline fake has no session config validation
+  "AgentSession:Credentials=False/DeliveryFailed": set by agentsession_controller.go delivering run credentials; offline fake has no credential delivery
+  "AgentSession:Credentials=False/ProviderQuotaOK": set by agentsession_controller.go delivering run credentials; offline fake has no credential delivery
+  "AgentSession:Credentials=False/Revoked": set by agentsession_controller.go delivering run credentials; offline fake has no credential delivery
+  "AgentSession:Credentials=False/SettingsInvalid": set by agentsession_controller.go delivering run credentials; offline fake has no credential delivery
+  "AgentSession:Credentials=False/TokenRequestFailed": set by agentsession_controller.go delivering run credentials; offline fake has no credential delivery
+  "AgentSession:Credentials=False/Unsupported": set by agentsession_controller.go delivering run credentials; offline fake has no credential delivery
+  "AgentSession:Credentials=True/Delivered": set by agentsession_controller.go delivering run credentials; offline fake has no credential delivery
+  "AgentSession:Credentials=True/Issued": set by agentsession_controller.go delivering run credentials; offline fake has no credential delivery
+  "AgentSession:QuotaDenied=True/ProviderQuotaDenied": set by quota_gate.go provider denial for a session; offline fake has no session provider quota
+  "AgentSession:ReconcileError=True/ReconcilePanic": set by recoverReconcile on a session reconcile panic; offline fake has no controller reconcile
+  "AgentSession:ShareReady=False/Expired": set by share.go from the share Secret/expiry; offline fake has no share Secret lifecycle
+  "AgentSession:ShareReady=False/SecretConflict": set by share.go from the share Secret/expiry; offline fake has no share Secret lifecycle
+  "AgentSession:ShareReady=False/SessionNotReady": set by share.go from the share Secret/expiry; offline fake has no share Secret lifecycle
+  "AgentSession:ShareReady=False/SessionPaused": set by share.go from the share Secret/expiry; offline fake has no share Secret lifecycle
+  "AgentSession:ShareReady=True/Active": set by share.go from the share Secret/expiry; offline fake has no share Secret lifecycle
+  "AgentSession:Supervised=False/AgentStarting": set by agentsession_controller.go from the supervised session state; offline fake has no supervisor state
+  "AgentSession:Supervised=False/ClientBuildFailed": set by agentsession_controller.go from the supervised session state; offline fake has no supervisor state
+  "AgentSession:Supervised=False/NotReported": set by agentsession_controller.go from the supervised session state; offline fake has no supervisor state
+  "AgentSession:Supervised=False/SessionStartFailed": set by agentsession_controller.go from the supervised session state; offline fake has no supervisor state
+  "AgentSession:Supervised=False/SessionStopFailed": set by agentsession_controller.go from the supervised session state; offline fake has no supervisor state
+  "AgentSession:Supervised=False/WorkerUnreachable": set by agentsession_controller.go from the supervised session state; offline fake has no supervisor state
+  "AgentSession:Supervised=True/Synchronized": set by agentsession_controller.go from the supervised session state; offline fake has no supervisor state
+  "AgentTemplate:ConfigValid=False/InvalidContexts": set by agenttemplate_controller.go validating the template config; offline fake has no template validation
+  "AgentTemplate:ConfigValid=False/InvalidProjects": set by agenttemplate_controller.go validating the template config; offline fake has no template validation
+  "AgentTemplate:ConfigValid=False/InvalidWorkerConfig": set by agenttemplate_controller.go validating the template config; offline fake has no template validation
+  "AgentTemplate:ConfigValid=True/ValidWorkerConfig": set by agenttemplate_controller.go validating the template config; offline fake has no template validation
+  "AgentTemplate:DeploymentReady=False/DeploymentCreationFailed": set by agenttemplate_controller.go from a real Deployment; offline fake has no template Deployment
+  "AgentTemplate:DeploymentReady=True/DeploymentReady": set by agenttemplate_controller.go from a real Deployment; offline fake has no template Deployment
+  "AgentTemplate:Ready=True/Valid": set by agenttemplate_controller.go after config valid+deployment ready; offline fake never reconciles a template
+  "AgentTemplate:UpdatePending=False/UpdateApplied": set by agenttemplate_controller.go while dependent Agents roll; offline fake has no dependency tracking
+  "AgentTemplate:UpdatePending=True/JobsRunning": set by agenttemplate_controller.go while dependent Agents roll; offline fake has no dependency tracking
+  "CronJob:Ready=False/InvalidSchedule": set by cronjob_controller.go from schedule/missed/skip state; offline fake has no cron scheduler
+  "CronJob:Ready=False/JobStalled": set by cronjob_controller.go from schedule/missed/skip state; offline fake has no cron scheduler
+  "CronJob:Ready=False/RunSkipped": set by cronjob_controller.go from schedule/missed/skip state; offline fake has no cron scheduler
+  "CronJob:Ready=True/JobStalled": set by cronjob_controller.go from schedule/missed/skip state; offline fake has no cron scheduler
+  "CronJob:Ready=True/MissedDeadline": set by cronjob_controller.go from schedule/missed/skip state; offline fake has no cron scheduler
+  "Job:AccessGranted=False/AccessRefused": set by access controller from the run's grant decision; offline fake has no access controller
+  "Job:AccessGranted=False/AccessRevoked": set by access controller from the run's grant decision; offline fake has no access controller
+  "Job:ActionQueued=False/NoQueuedActions": set by job_lifecycle.js/decideJobState when an execution-starting action waits for admission; offline fake returns actions synchronously
+  "Job:ActionQueued=True/JobStalled": set by job_lifecycle.js/decideJobState when an execution-starting action waits for admission; offline fake returns actions synchronously
+  "Job:ActionQueued=True/ProviderQuotaDenied": set by job_lifecycle.js/decideJobState when an execution-starting action waits for admission; offline fake returns actions synchronously
+  "Job:ActionQueued=True/WaitingForAgent": set by job_lifecycle.js/decideJobState when an execution-starting action waits for admission; offline fake returns actions synchronously
+  "Job:ActionQueued=True/WaitingForCapacity": set by job_lifecycle.js/decideJobState when an execution-starting action waits for admission; offline fake returns actions synchronously
+  "Job:ActionQueued=True/WaitingForQuota": set by job_lifecycle.js/decideJobState when an execution-starting action waits for admission; offline fake returns actions synchronously
+  "Job:ActionQueued=True/WaitingForWorker": set by job_lifecycle.js/decideJobState when an execution-starting action waits for admission; offline fake returns actions synchronously
+  "Job:AgentAvailable=False/AgentNotFound": set by job_scheduling.go from the named Agent; offline fake resolves agent only for capacity, not this condition
+  "Job:AgentAvailable=True/AgentAvailable": set by job_scheduling.go from the named Agent; offline fake resolves agent only for capacity, not this condition
+  "Job:JobLost=True/Failed": set by job_state.go when the worker no longer knows the job; offline fake models only a single Lost reason
+  "Job:JobLost=True/Incomplete": set by job_state.go when the worker no longer knows the job; offline fake models only a single Lost reason
+  "Job:JobLost=True/Killed": set by job_state.go when the worker no longer knows the job; offline fake models only a single Lost reason
+  "Job:JobLost=True/QuotaExhausted": set by job_state.go when the worker no longer knows the job; offline fake models only a single Lost reason
+  "Job:JobLost=True/SelfTerminated": set by job_state.go when the worker no longer knows the job; offline fake models only a single Lost reason
+  "Job:JobLost=True/StatusFallback": set by job_state.go when the worker no longer knows the job; offline fake models only a single Lost reason
+  "Job:JobStalled=False/StallRecovered": set by stall_policy.go after stall recovery; offline fake models only the aborted terminal state
+  "Job:Queued=False/CapacityAvailable": set by job_state.go when capacity frees; offline fake reports only the queued side
+  "Job:Queued=False/NoLimits": set by job_state.go when no limits apply; offline fake does not write a negative Queued condition
+  "Job:Queued=True/AgentServerNotReady": set by the real controller when a job waits for a suspended agent's server; the offline fake returns this state only through a real-controller-driven suspend scenario that no --fake workflow drives, so production tests/stress covers it
+  "Job:Queued=True/AgentSuspended": set by job_state.go when the hosting agent is suspended; offline fake merges this into AgentServerNotReady
+  "Job:Queued=True/JobStalled": set by job_state.go for a stalled queued job; offline fake models no stall-then-queued interleave
+  "Job:Queued=True/QuotaExceeded": set by quota_gate.go; offline fake reports QuotaDenied as a Failed verdict, not the Queued/QuotaExceeded hold
+  "Job:QuotaWarning=True/JobStalled": set by quota_gate.go intersect with stall state; offline fake never combines warn-hold with stall
+  "Job:Ready=False/AgentDoesNotHostJobs": set by job_controller.go submit/admission decision from real worker admission; offline fake submits synchronously
+  "Job:Ready=False/AgentError": set by job_controller.go submit/admission decision from real worker admission; offline fake submits synchronously
+  "Job:Ready=False/AgentNotFound": set by job_controller.go submit/admission decision from real worker admission; offline fake submits synchronously
+  "Job:Ready=False/AgentRequired": set by job_controller.go submit/admission decision from real worker admission; offline fake submits synchronously
+  "Job:Ready=False/ContextError": set by job_controller.go submit/admission decision from real worker admission; offline fake submits synchronously
+  "Job:Ready=False/JobStalled": set by job_controller.go submit/admission decision from real worker admission; offline fake submits synchronously
+  "Job:Ready=False/StatusFallback": set by job_controller.go submit/admission decision from real worker admission; offline fake submits synchronously
+  "Job:Ready=False/SubmitFailed": set by job_controller.go submit/admission decision from real worker admission; offline fake submits synchronously
+  "Job:Ready=False/SubmitRefused": set by job_controller.go submit/admission decision from real worker admission; offline fake submits synchronously
+  "Job:Ready=False/SubmitRetrying": set by job_controller.go submit/admission decision from real worker admission; offline fake submits synchronously
+  "Job:Ready=True/WorkerJobStarted": set by job_controller.go submit/admission decision from real worker admission; offline fake submits synchronously
+  "Job:ReconcileError=True/ReconcilePanic": set by recoverReconcile on a job reconcile panic; offline fake has no controller reconcile
+  "Job:Stopped=True/Failed": set by job_controller.go/stop for the non-self-terminated stop reasons; offline fake models only SelfTerminated
+  "Job:Stopped=True/Incomplete": set by job_controller.go/stop for the non-self-terminated stop reasons; offline fake models only SelfTerminated
+  "Job:Stopped=True/Lost": set by job_controller.go/stop for the non-self-terminated stop reasons; offline fake models only SelfTerminated
+  "Job:Stopped=True/QuotaExhausted": set by job_controller.go/stop for the non-self-terminated stop reasons; offline fake models only SelfTerminated
+  "Job:Stopped=True/SelfTerminated": set by the real controller when a stopped job self-terminated after a worker pod restart; the offline fake returns this state only through a real-controller-driven stop scenario that no --fake workflow drives, so production tests/stress covers it
+  "Job:Succeeded=False/AccessRefused": set by job_state.go for the failed-stop/lost/access reasons; offline fake models only JobStalled
+  "Job:Succeeded=False/JobStalled": set by the real controller via stall_policy.go when a stalled job aborts after maxRetries; the offline fake returns this state only through a real-controller-driven stall scenario that no --fake workflow drives, so production tests/stress covers it
+  "Job:Succeeded=False/Killed": set by job_state.go for the failed-stop/lost/access reasons; offline fake models only JobStalled
+  "Job:Succeeded=False/Lost": set by job_state.go for the failed-stop/lost/access reasons; offline fake models only JobStalled
+  "Job:Succeeded=False/SelfTerminated": set by job_state.go for the failed-stop/lost/access reasons; offline fake models only JobStalled
+  "Job:Succeeded=False/StatusFallback": set by job_state.go for the failed-stop/lost/access reasons; offline fake models only JobStalled
+  "Job:WorkerReachable=False/WorkerUnreachable": set by worker_sync.go job worker liveness; offline fake has no worker probe
+  "Job:WorkerReachable=True/WorkerReachable": set by worker_sync.go job worker liveness; offline fake has no worker probe
+  "Job:WorkerSyncStale=False/WorkerSyncFresh": set by worker_sync.go when the job worker view is stale; offline fake syncs instantly
+  "Job:WorkerSyncStale=True/JobStalled": set by worker_sync.go when the job worker view is stale; offline fake syncs instantly
+  "Team:A2AReady=False/Disabled": set by a2apolicy_controller.go from the team's A2A policy; offline fake never resolves an A2A policy
+  "Team:A2AReady=True/Enabled": set by a2apolicy_controller.go from the team's A2A policy; offline fake never resolves an A2A policy
+  "Team:MembersReady=False/MembersNotReady": set by team_status.go from live member agent readiness; offline fake mirrors members only, never readiness
+  "Team:MembersReady=False/NoAgents": set by team_status.go from live member agent readiness; offline fake mirrors members only, never readiness
+  "Team:MembersReady=True/AllMembersReady": set by team_status.go from live member agent readiness; offline fake mirrors members only, never readiness
+  "Team:Ready=False/MembersExist": set by team_controller.go from member drain state; offline fake never waits on member drain
+  "Team:Ready=False/NoAgents": set by team_controller.go from member drain state; offline fake never waits on member drain
+  "Team:Ready=False/Ready": set by team_controller.go from member drain state; offline fake never waits on member drain
+  "Team:Ready=True/NoAgents": set by team_controller.go from member drain state; offline fake never waits on member drain
+  "Team:Ready=True/Ready": set by team_controller.go from member drain state; offline fake never waits on member drain
+  "Team:Valid=False/NoAgents": set by team_controller.go from the team's spec; offline fake creates teams without validating
+  "Team:Valid=True/Valid": set by team_controller.go from the team's spec; offline fake creates teams without validating
+
+event:
+  "ActionFailed": emitted by job_actions.go when an action request fails delivery; the offline fake returns action results synchronously and never emits it
+  "ActionQueued": emitted by job_actions.go when an execution-starting action waits on admission; offline fake admits synchronously
+  "AgentDeletionDeadline": emitted by agent_controller.go when the agent deletion deadline passes with workloads still draining
+  "DeleteSessionTimeout": emitted by agentsession_controller.go when a supervised session delete times out
+  "DeploymentCreationFailed": emitted by agent_controller.go when the server Deployment creation fails; offline fake always succeeds
+  "HostsMigrated": emitted by agent_controller.go after a spec.hosts migration completes
+  "InstructionsMissing": emitted by agent_controller.go when a referenced instructions ConfigMap is missing
+  "InvalidContexts": emitted by context_processor.go validating a run's contexts
+  "InvalidProjects": emitted by job_project.go when spec.project is not attached to the Agent
+  "InvalidRetryCompact": emitted by job_lifecycle.js when a retry/compact request is malformed
+  "InvalidWorkerConfig": emitted by worker_config.go validating the worker config
+  "JobCreated": emitted by job_controller.go when a Job is created; offline fake never emits the lifecycle create event
+  "JobCreationFailed": emitted by job_controller.go when worker admission fails to create the job
+  "JobFound": emitted by job_controller.go when a previously-lost worker job is found again
+  "JobStallRecovered": emitted by stall_policy.go when a stalled job recovers
+  "JobStallRetry": emitted by stall_policy.go when a stalled job is retried
+  "JobStalled": emitted by stall_policy.go when a job is declared stalled
+  "JobStalledAborted": emitted by stall_policy.go when a stalled job is aborted after maxRetries
+  "JobStillActive": emitted by job_actions.go when an action is refused because the job is still active
+  "LineagePolicyFailed": emitted by quota/lineage enforcement failing
+  "MissedDeadline": emitted by cronjob_controller.go when a job is skipped past its starting deadline
+  "MountsInvisible": emitted by mount_visibility.go naming an invisible mount; offline fake has no pod mounts
+  "NotReady": emitted by job_controller.go when the worker reports the job not ready
+  "OOMKilled": emitted by agent_oom.go when the server container is OOMKilled; offline fake has no live container
+  "QuotaAuditWouldDeny": emitted by quota_gate.go in audit mode; needs the audit-stamp webhook, not modeled offline
+  "Ready": emitted by job_controller.go when the worker reports the job ready; offline fake submits synchronously
+  "ReplacedJobs": emitted by cronjob/Replace concurrency dropping an old job
+  "Resumed": emitted by the suspend/resume lifecycle when a job resumes
+  "RunSkipped": emitted by cronjob_controller.go when a run is skipped
+  "SandboxNotReady": emitted by worker_sync.go/sandbox probe while the sandbox is not ready
+  "Session": emitted by agentsession_controller.go for a session lifecycle event
+  "StandbySuspended": emitted by the standby lifecycle when an idle agent suspends
+  "StatusFallback": emitted by agent/status resilience when a status write falls back
+  "TeamNotFound": emitted by the team validation when the referenced Team is missing
+  "TooManyMissed": emitted by cronjob_controller.go when startingDeadlineSeconds is exceeded
+  "UpdateApplied": emitted by orchestrator apply when a session update is applied
+  "UpdateHeld": emitted by orchestrator apply when a session update is held
+  "UserSuspended": emitted by the suspend lifecycle on a manual suspend
+  "VolumesRetained": emitted by job cleanup when worker volumes are retained
+  "WorkerBootIDChanged": emitted by worker_sync.go when the daemon boot id changes
+  "WorkerJobNotCleaned": emitted by job cleanup when a worker job row is not cleaned
+

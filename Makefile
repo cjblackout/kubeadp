@@ -606,10 +606,6 @@ system-selfproof: ## Negative control: every case must fail against the fault-in
 	python3 tests/system/runner/run.py --self-proof
 .PHONY: system-selfproof
 
-system-matrix: ## Regenerate tests/system/matrix.yaml from the product and check for holes
-	python3 tests/system/matrix_gen.py
-.PHONY: system-matrix
-
 system-lint: ## Lint journeys + matrix for rules 1 and 4
 	python3 tests/system/runner/lint.py
 .PHONY: system-lint

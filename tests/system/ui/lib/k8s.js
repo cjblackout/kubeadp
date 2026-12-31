@@ -14,6 +14,23 @@
 const { execFileSync } = require('child_process');
 const { env } = require('./env');
 
+// Offline mode: there is no cluster, but the stub IS the system under test and
+// it stores every object as the CR it would be on a real cluster (metadata /
+// spec / status, plus the flattened API fields the REST view shows). The CR
+// source offline is therefore the stub itself: one object, both views.
+async function stubObject(ns, path) {
+  const url = `${env.serverUrl}/api/v1/namespaces/${ns}/${path}`;
+  const res = await fetch(url, {
+    headers: env.token ? { Authorization: `Bearer ${env.token}` } : {},
+  });
+  if (res.status === 404) return null;
+  if (res.status < 200 || res.status >= 300) {
+    const t = await res.text().catch(() => '');
+    throw new Error(`stub GET ${url} -> ${res.status}: ${t.slice(0, 200)}`);
+  }
+  return res.json();
+}
+
 // Self-proof stand-ins for the absent cluster. Fixed and well-formed, but every
 // value that a case compares against the API/fixture is deliberately wrong so
 // that the corresponding comparison fails on a value rather than a timeout.
@@ -47,6 +64,42 @@ function selfProofAgentCR(ns, name) {
   };
 }
 
+function selfProofSessionCR(ns, name) {
+  return {
+    apiVersion: 'kubeadp.io/v1alpha1',
+    kind: 'AgentSession',
+    metadata: { name, namespace: ns, uid: 'stub-session-uid' },
+    spec: {
+      agentRef: { name: 'stub-agent' },
+      displayName: 'stub display name',
+      model: 'stub-model',
+    },
+    status: { phase: 'Pending' },
+  };
+}
+
+function selfProofCronJobCR(ns, name) {
+  return {
+    apiVersion: 'kubeadp.io/v1',
+    kind: 'CronJob',
+    metadata: { name, namespace: ns },
+    spec: {
+      // Deliberately wrong against the submitted values: the schedule and the
+      // jobTemplate prompt do not agree with what the case created through
+      // the console, so the CR-vs-submitted comparison fails on a value.
+      schedule: '0 4 * * *',
+      timeZone: 'UTC',
+      concurrencyPolicy: 'Forbid',
+      jobTemplate: {
+        spec: {
+          description: 'stub cr description',
+          agentRef: { name: 'stub-agent' },
+        },
+      },
+    },
+  };
+}
+
 function runKubectl(args, { input } = {}) {
   if (env.selfProof) {
     throw new Error('self-proof: no cluster behind the stub; kubectl assertions are expected to be unreachable');
@@ -77,12 +130,18 @@ function json(args) {
 const k8s = {
   // Job CR (spec + status). The CR is the durable record of everything the API
   // and the dashboard display.
-  jobCR(ns, name) {
+  async jobCR(ns, name) {
+    if (env.offline) {
+      const o = await stubObject(ns, `jobs/${name}`);
+      if (!o) throw new Error(`job ${ns}/${name} not found in the stub`);
+      return o;
+    }
     if (env.selfProof) return selfProofJobCR(ns, name);
     return json(['-n', ns, 'get', `job.kubeadp.io/${name}`, '-o', 'json']);
   },
 
-  jobExists(ns, name) {
+  async jobExists(ns, name) {
+    if (env.offline) return (await stubObject(ns, `jobs/${name}`)) !== null;
     if (env.selfProof) return false;
     try {
       runKubectl(['-n', ns, 'get', `job.kubeadp.io/${name}`, '-o', 'name']);
@@ -93,19 +152,45 @@ const k8s = {
     }
   },
 
-  agentCR(ns, name) {
+  async agentCR(ns, name) {
+    if (env.offline) {
+      const o = await stubObject(ns, `agents/${name}`);
+      if (!o) throw new Error(`agent ${ns}/${name} not found in the stub`);
+      return o;
+    }
     if (env.selfProof) return selfProofAgentCR(ns, name);
     return json(['-n', ns, 'get', `agent.kubeadp.io/${name}`, '-o', 'json']);
   },
 
+  async cronJobCR(ns, name) {
+    if (env.offline) {
+      const o = await stubObject(ns, `cronjobs/${name}`);
+      if (!o) throw new Error(`cronjob ${ns}/${name} not found in the stub`);
+      return o;
+    }
+    if (env.selfProof) return selfProofCronJobCR(ns, name);
+    return json(['-n', ns, 'get', `cronjob.kubeadp.io/${name}`, '-o', 'json']);
+  },
+
+  async sessionCR(ns, name) {
+    if (env.offline) {
+      const o = await stubObject(ns, `agentsessions/${name}`);
+      if (!o) throw new Error(`session ${ns}/${name} not found in the stub`);
+      return o;
+    }
+    if (env.selfProof) return selfProofSessionCR(ns, name);
+    return json(['-n', ns, 'get', `agentsession.kubeadp.io/${name}`, '-o', 'json']);
+  },
+
   // Read a file from the worktree on the agent pod — filesystem truth.
-  podFile(ns, podName, filePath) {
-    if (env.selfProof) return 'STUB FILE CONTENT\n';
+  async podFile(ns, podName, filePath) {
+    if (env.offline || env.selfProof) return 'STUB FILE CONTENT\n';
     const out = runKubectl(['-n', ns, 'exec', podName, '--', 'cat', filePath]);
     return out;
   },
 
-  podFileExists(ns, podName, filePath) {
+  async podFileExists(ns, podName, filePath) {
+    if (env.offline) return true;
     if (env.selfProof) return false;
     try {
       runKubectl(['-n', ns, 'exec', podName, '--', 'test', '-f', filePath]);
@@ -117,11 +202,12 @@ const k8s = {
   },
 
   podExec(ns, podName, cmdArgs) {
+    if (env.offline) return '';
     return runKubectl(['-n', ns, 'exec', podName, '--', ...cmdArgs]);
   },
 
-  agentServerPod(ns, agentName) {
-    if (env.selfProof) return { metadata: { name: `${agentName}-server-0` } };
+  async agentServerPod(ns, agentName) {
+    if (env.offline || env.selfProof) return { metadata: { name: `${agentName}-server-0` } };
     const selector = `app.kubernetes.io/component=server,app.kubernetes.io/instance=${agentName},kubeadp.io/agent=${agentName}`;
     const res = json(['-n', ns, 'get', 'pods', '-l', selector, '-o', 'json']);
     const pods = (res.items || []).filter(
@@ -133,7 +219,18 @@ const k8s = {
     return pods[0];
   },
 
-  podWorktreeFile(ns, podName, worktreeRoot, jobId, relPath) {
+  // The job's worktree file. Offline the worktree IS the stub's job files, so
+  // the content comes back through the stub's /cat (the stub's worker job id
+  // equals the job name).
+  async podWorktreeFile(ns, podName, worktreeRoot, jobId, relPath) {
+    if (env.offline) {
+      const url = `${env.serverUrl}/api/v1/namespaces/${ns}/jobs/${jobId}/cat?path=${encodeURIComponent(relPath.replace(/^\//, ''))}`;
+      const res = await fetch(url, { headers: env.token ? { Authorization: `Bearer ${env.token}` } : {} });
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(`stub worktree cat ${ns}/${jobId}/${relPath} -> ${res.status}`);
+      }
+      return res.text();
+    }
     if (env.selfProof) return 'STUB FILE CONTENT\n';
     const root = worktreeRoot.replace(/\/$/, '');
     const rel = relPath.replace(/^\//, '');

@@ -8,6 +8,17 @@
 #       every test fails against the stub: zero passes, zero skips, at least
 #       one test actually ran. If any test passes, self-proof fails.
 #
+#   ./run.sh --stub
+#       Pass mode: starts stub/server.js answering CORRECT data (seeded from
+#       the built-in fixture) on a local port, with the kubectl shim on the
+#       PATH, and runs the console specs 30-34 for each project (override
+#       with STUB_PROJECTS="desktop-light" for a single one). The run passes
+#       only if every test passes in every project. A fresh stub starts per
+#       project; each project leaves test-results/cluster-<proj>.json (the
+#       CR store at its end) and appends to test-results/visits/visits.jsonl
+#       (the visit beacon: route, heading, row count). The port is recorded
+#       in test-results/stub-port.
+#
 #   ./run.sh            (real mode)
 #       Requires BASE_URL, TOKEN, KUBADP_SERVER_URL, FIXTURE_FILE. Runs the
 #       suite against the real server. If J1_RESTORE_CMD is set, all four
@@ -16,6 +27,16 @@
 #       only the desktop-light project runs (the actions spec kills j1-job,
 #       which other projects would need) and the restore spec enforces
 #       RUN_SINGLE_PROJECT=1.
+#
+#   ./run.sh --offline
+#       Offline coverage run for the console system suite (specs 40-44:
+#       jobs, cronjobs, sessions). Starts the stub with its value defects
+#       DISABLED (STUB_DEFECTS=0) so it answers correctly, runs the eight
+#       specs in all four projects (desktop/mobile x light/dark), and writes
+#       one coverage record per passing test (SURFACE_RECORD_DIR). The mode
+#       passes only if every test passes in every project; it then prints
+#       the coverage gate table (tests/system/coverage.py) over the records
+#       so the console-page coverage of the run is visible.
 #
 #   --cluster
 #       For the in-cluster Job: defaults BASE_URL to KUBADP_SERVER_URL
@@ -29,10 +50,13 @@ cd "$DIR"
 
 SELF_PROOF=0
 CLUSTER=0
+STUB=0
 for arg in "$@"; do
   case "$arg" in
     --self-proof) SELF_PROOF=1 ;;
+    --offline) OFFLINE=1 ;;
     --cluster) CLUSTER=1 ;;
+    --stub) STUB=1 ;;
     -h|--help)
       sed -n '2,20p' "$0"
       exit 0
@@ -227,6 +251,105 @@ if [ "$SELF_PROOF" -eq 1 ]; then
       exit 1
       ;;
   esac
+fi
+
+if [ "$STUB" -eq 1 ]; then
+  # ---- stub (pass mode): the suite must PASS against the fixture-backed stub
+  #
+  # A fresh stub starts for EACH project, so the four viewports/themes each run
+  # from the same clean state: the stub reseeds its in-memory stores from the
+  # fixture on every start (the stub-mode equivalent of J1_RESTORE_CMD). The
+  # visit beacon (stub/server.js) appends one line per distinct route to
+  # test-results/visits/visits.jsonl; the port is recorded in
+  # test-results/stub-port. A non-zero result from any project fails the run.
+  mkdir -p "$DIR/test-results/visits"
+  rm -f "$DIR/test-results/visits/visits.jsonl"
+  PORT="$(node -e 'const n=require("net");const s=n.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();})')"
+  FIXTURE="$DIR/test-results/j1-fixture.json"
+  node -e 'const {DEFAULT_FIXTURE}=require("./lib/fixture");require("fs").writeFileSync(process.argv[1], JSON.stringify(DEFAULT_FIXTURE));' "$FIXTURE"
+  echo "$PORT" > "$DIR/test-results/stub-port"
+
+  export BASE_URL="http://127.0.0.1:$PORT"
+  export KUBADP_SERVER_URL="http://127.0.0.1:$PORT"
+  export TOKEN="stub-token"
+  export TEST_NAMESPACE="kubeadp-ui-test"
+  export FIXTURE_FILE="$FIXTURE"
+  export UI_VISIT_LOG_DIR="$DIR/test-results/visits"
+  export KUBADP_STUB_URL="http://127.0.0.1:$PORT"
+  # the kubectl shim (stub/kubectl) shadows the real kubectl for the specs
+  export PATH="$DIR/stub:$PATH"
+  # headless-container browser support: the bundled browsers + the
+  # user-local shared libraries + the local fontconfig setup (only when
+  # present in this environment)
+  export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-/workspace/.cache-pw}"
+  if [ -d /workspace/.pw-deps ]; then
+    export LD_LIBRARY_PATH="/workspace/.pw-deps/usr/lib/x86_64-linux-gnu:/workspace/.pw-deps/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
+  fi
+  if [ -f /workspace/.pw-deps/fonts-local.conf ]; then
+    export FONTCONFIG_FILE="/workspace/.pw-deps/fonts-local.conf"
+  fi
+
+  # the headless shell must launch before any test runs; try the standard
+  # install when this environment does not already carry the browsers
+  if ! node -e 'require("playwright-core").chromium.launch().then((b) => b.close()).then(() => process.exit(0), () => process.exit(1))' 2>/dev/null; then
+    echo "chromium launch failed; trying npx playwright install chromium"
+    if ! npx playwright install chromium; then
+      echo "chromium could not be installed; the launch probe below decides the verdict" >&2
+    fi
+    if ! node -e 'require("playwright-core").chromium.launch().then((b) => b.close()).then(() => process.exit(0), () => process.exit(1))' 2>/dev/null; then
+      echo "no usable chromium for the stub pass mode (set PLAYWRIGHT_BROWSERS_PATH or run npx playwright install chromium)" >&2
+      exit 2
+    fi
+  fi
+
+  SPECS="tests/30-agents.spec.js tests/31-agent-forms.spec.js tests/32-projects-teams.spec.js tests/33-agent-life.spec.js tests/34-templates.spec.js"
+  overall=0
+  for proj in ${STUB_PROJECTS:-desktop-light desktop-dark mobile-light mobile-dark}; do
+    STUB_PID="$(
+      STUB_PASS=1 STUB_PORT="$PORT" FIXTURE_FILE="$FIXTURE" nohup node stub/server.js >"$DIR/test-results/stub-pass-$proj.log" 2>&1 &
+      echo $!
+    )"
+    ready=0
+    for _ in $(seq 1 30); do
+      if node -e "fetch('http://127.0.0.1:$PORT/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+        ready=1
+        break
+      fi
+      sleep 0.5
+    done
+    if [ "$ready" -ne 1 ]; then
+      echo "stub did not become ready on port $PORT ($proj)" >&2
+      exit 2
+    fi
+    echo "== stub pass mode: $proj against $BASE_URL"
+    rc=0
+    # STUB_PASS in the runner environment enables the single retry in
+    # playwright.config.js for the pod's (gVisor) renderer crashes; the
+    # retried case gets a fresh browser.
+    STUB_PASS=1 node_modules/.bin/playwright test $SPECS --project="$proj" || rc=$?
+    # the CR store as of this project's end: the journey's source of truth
+    # for the page content the visit beacon reported.
+    node -e "fetch('http://127.0.0.1:$PORT/__cluster/dump').then((r) => { if (!r.ok) process.exit(1); return r.text(); }).then((t) => require('fs').writeFileSync('$DIR/test-results/cluster-$proj.json', t)).catch(() => process.exit(1))" || echo "warning: cluster dump for $proj failed" >&2
+    kill "$STUB_PID" 2>/dev/null
+    if ! wait "$STUB_PID" 2>/dev/null; then
+      : # not a child of this shell (captured through a subshell); the suite rc is the verdict
+    fi
+    STUB_PID=""
+    if [ "$rc" -ne 0 ]; then
+      overall=$rc
+      break
+    fi
+  done
+
+  # one-line summary from the JSON reporter of the last run
+  node -e '
+    const fs = require("fs");
+    try {
+      const s = JSON.parse(fs.readFileSync("test-results/results.json", "utf8")).stats || {};
+      console.log(`summary (last project): ${s.expected || 0} passed, ${s.unexpected || 0} failed, ${s.skipped || 0} skipped, ${s.flaky || 0} flaky`);
+    } catch (e) { /* no results file */ }
+  '
+  exit "$overall"
 fi
 
 # ---- real mode -------------------------------------------------------------

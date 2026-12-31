@@ -16,10 +16,8 @@ the journey layer; the binding contract is [CONTRACT.md](CONTRACT.md).
 | path | purpose |
 |---|---|
 | `CONTRACT.md` | J1 fixture contract with the parallel core job |
-| `matrix.yaml` | coverage table: capability × surface (dashboard/rest/crd/fs) → case id or `unsupported` + reason |
 | `run.sh` | runner: lint → deps → self-proof or real run |
-| `lint.sh` | static rules (syntax, banned pass-styles, no known-defect markers, stub anchors, matrix holes) |
-| `lint-matrix.js` | `matrix.yaml` validator (no coverage hole) |
+| `lint.sh` | static rules (syntax, banned pass-styles, no known-defect markers, stub anchors) |
 | `playwright.config.js` | 4 projects (desktop/mobile × light/dark), single worker, no retries |
 | `stub/server.js` | fault target for `--self-proof`: same DOM anchors, well-formed but wrong values |
 | `lib/` | env, raw-fetch REST client, fixture loader, kubectl wrapper, truth comparators, page base (token login, theme, console/network hygiene) |
@@ -116,4 +114,5 @@ renders — all of that needs a real run against the release images.
   chromium with deps) is specified in the manifest header.
 - Actions that need a live worker turn (message/interrupt/compact/pause/
   resume/unrevert) or that would destroy the shared fixture (clean, fork)
-  are marked `unsupported` in `matrix.yaml` with reasons, per the J1 scope.
+  are out of the J1 fixture scope (live worker turns / fixture destruction)
+  and asserted to fail as unsupported there.

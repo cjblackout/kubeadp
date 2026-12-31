@@ -62,7 +62,7 @@ BASE_MANIFESTS = {
         }
     },
     "AgentSession": {
-        "spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}
+        "spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "acceptTerms": True}
     },
     "AgentTemplate": {"spec": {"workspaceDir": "/workspace"}},
     "CronJob": {
@@ -130,6 +130,9 @@ def _enum_patch(kind, path, value):
     def setp(p, v):
         return ("set", p, v)
 
+    if path.endswith("spec.engine"):
+        prefix = path[: -len("engine")]
+        return [setp(prefix + "engine", value)]
     if path == "spec.rules[].actions[]":
         return [setp("spec.rules", [{"name": "gen-rule", "effect": "Allow",
                                      "from": {"principalKind": "agent"}, "actions": [value]}])]
@@ -643,7 +646,11 @@ _NAMESPACE_QUERY = {
 
 
 def gen_rest_cases(surfaces):
-    routes = [(r["method"].upper(), r["pattern"]) for r in surfaces.get("rest_routes", [])]
+    routes = [(r["method"].upper(), r["pattern"])
+              for r in surfaces.get("rest_routes", [])
+              # Public routes (probes, share pages, A2A mesh) sit outside
+              # the authz chain: an anonymous call is not refused there.
+              if not r.get("public")]
     out = [
         "#!/usr/bin/env bash",
         "# Generated REST authz matrix from internal/server/authz.go",

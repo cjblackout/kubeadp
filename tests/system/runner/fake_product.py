@@ -49,6 +49,49 @@ from crd_validate import validate_cr
 from rest import RESTMixin
 from truth import ClusterError, DEFAULT_PROJECT, PodFS
 
+
+# Defaulting: the API server fills spec defaults at admission time. Mirror
+# that so a stored read-back in the fake matches a real cluster's answer.
+_DEFAULTS_CACHE: Dict[str, Any] = {"loaded": False, "by_kind": {}}
+
+
+def _crd_defaults() -> Dict[str, Any]:
+    if not _DEFAULTS_CACHE["loaded"]:
+        _DEFAULTS_CACHE["loaded"] = True
+        try:
+            sys.path.insert(0, str(
+                __import__("pathlib").Path(__file__).resolve().parents[2]
+                / "coverage"))
+            import surfaces  # tests/coverage/surfaces.py
+            for c in surfaces.load_crds():
+                _DEFAULTS_CACHE["by_kind"][c["kind"]] = [
+                    (d["path"], d["value"]) for d in c["defaults"]]
+        except Exception:
+            pass
+    return _DEFAULTS_CACHE["by_kind"]
+
+
+def _apply_spec_defaults(obj: Dict[str, Any]) -> None:
+    """Fill absent spec fields with the CRD's declared defaults.
+
+    Only when the parent chain already exists: the API server does not
+    conjure a parent (spec.share) just to set a leaf default (readOnly) —
+    a freshly created parent would violate the schema's required siblings.
+    """
+    for path, value in _crd_defaults().get(obj.get("kind"), []):
+        if "[]" in path or ".*" in path:
+            continue
+        parts = path.split(".")
+        node: Any = obj
+        ok = True
+        for part in parts[:-1]:
+            if not isinstance(node, dict) or part not in node:
+                ok = False
+                break
+            node = node[part]
+        if ok and isinstance(node, dict) and parts[-1] not in node:
+            node[parts[-1]] = json.loads(json.dumps(value))
+
 MOCKS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mocks")
 # charts/kubeadp/crds lives at the repository root, three levels up from here
 # (runner -> system -> tests -> repo root).
@@ -570,6 +613,7 @@ class FakeCluster:
         self.repo_root = repo_root
         self.objects: Dict[Tuple[str, str, str], Dict[str, Any]] = {}  # (kind, ns, name)
         self.worktrees: Dict[str, FakeWorktree] = {}
+
         # Per-job engine scratch that the CRD does NOT carry (the raw engine
         # log, the last error text, the commit/revert snapshots, the held retry
         # prompt). The real product keeps these inside the worker process, not
@@ -577,6 +621,25 @@ class FakeCluster:
         # either -- the CRD schema rejects unknown worker fields.
         self.meta: Dict[str, Dict[str, Any]] = {}
         self._agent_boot: Dict[str, str] = {}  # J11: agent -> stable worker bootId
+        # What the planes counted and emitted: the controller's counters
+        # (internal/controller/metrics.go, internal/a2a/metrics.go) and the
+        # events its r.Recorder emitted, so a case can read both back.
+        self._events: List[Dict[str, str]] = []
+        self._counters: Dict[str, float] = {}
+        # The agent lifecycle the controller reconciles (agent_state.go
+        # decideAgentState + agent_controller.go suspend/standby): one
+        # entry per agent name, keyed like the stored object.
+        self._agent_life: Dict[str, Dict[str, Any]] = {}
+
+    # Real-only dual surfaces (present so the LINT R1-8 contract that both
+    # harnesses define these methods holds). Never executed in fake mode: the
+    # calling journey guards them behind ctx.env.mode == "real".
+    def agent_server_pod(self, agent: str, ns: str):
+        pname = "%s-server-0" % agent
+        return (pname if ("pod", ns, pname) in self.objects else None), "kubeadp-agent"
+
+    def exec_in_pod(self, pod, ns: str, cmd, container: str = None):
+        return ""
 
     def _cond(self, ctype: str, status: str, reason: str, message: str) -> Dict[str, Any]:
         """A k8s condition exactly as the CRD requires: all five fields set."""
@@ -596,9 +659,167 @@ class FakeCluster:
         conditions = job["status"].setdefault("conditions", [])
         job["status"]["conditions"] = [c for c in conditions if c.get("type") != ctype]
 
+    def _bump(self, metric: str, by: float = 1.0) -> None:
+        """Count one product action on a metric the planes export."""
+        self._counters[metric] = self._counters.get(metric, 0.0) + by
+
+    def _emit(self, kind: str, name: str, reason: str) -> None:
+        """Record an event the controller emits for the object
+        (the r.Recorder.Eventf sites) so a case can read it back."""
+        self._events.append({"kind": kind, "name": name, "reason": reason})
+
+    def events_for(self, kind: str, name: str, namespace: str) -> List[str]:
+        reasons: List[str] = []
+        for ev in self._events:
+            if ev["name"] == name and ev["kind"].lower() == kind.lower() \
+                    and ev["reason"] not in reasons:
+                reasons.append(ev["reason"])
+        return reasons
+
+    def server_metrics_text(self) -> str:
+        """The operator server's /metrics: the controller, A2A and webhook
+        registries from the fake's counters; the gauges a workflow does not
+        drive carry fixed plausible values."""
+        c = self._counters
+        lines: List[str] = []
+        for name in ("kubeadp_jobs_total", "kubeadp_job_state_decisions_total",
+                     "kubeadp_quota_decisions_total", "kubeadp_a2a_messages_total",
+                     "kubeadp_a2a_denied_total"):
+            lines += ["# TYPE %s counter" % name, "%s %g" % (name, c.get(name, 0.0))]
+        for name, val in (("kubeadp_agent_capacity", 2.0),
+                          ("kubeadp_agent_queue_length", 0.0),
+                          ("kubeadp_quota_remaining_percent", 100.0),
+                          ("kubeadp_quota_can_use_percent", 0.0),
+                          ("kubeadp_webhook_certificate_ready", 1.0),
+                          ("kubeadp_a2a_bundle_age_seconds", 0.0)):
+            lines += ["# TYPE %s gauge" % name, "%s %g" % (name, val)]
+        return "\n".join(lines) + "\n"
+
+    def agent_metrics_text(self, agent: str, namespace: str, engine: str = "") -> str:
+        """The agent daemon's own /metrics (server/obs.rs names) from the
+        fake's counters."""
+        reqs = self._counters.get("agent_requests_total", 0.0)
+        return "\n".join([
+            "# TYPE agent_requests_total counter",
+            "agent_requests_total %g" % reqs,
+            "# TYPE agent_process_uptime_seconds gauge",
+            "agent_process_uptime_seconds 120",
+            "# TYPE agent_state gauge",
+            'agent_state{status="idle"} 1',
+            "",
+        ])
+
     # -- generic object store --------------------------------------------
+    def metrics_text(self, pod: str, namespace: str, port: int) -> str:
+        """The simulation has no controller metrics to serve."""
+        return ""
+
     def get(self, kind: str, name: str, namespace: str) -> Optional[Dict[str, Any]]:
-        return self.objects.get((kind, namespace, name))
+        # kubectl resolves kinds case-insensitively; so does the fake.
+        obj = self.objects.get((kind.lower(), namespace, name))
+        if obj is not None and kind.lower() == "agent":
+            self._reconcile_agent(obj)
+        return obj
+
+    def _reconcile_agent(self, agent: Dict[str, Any]) -> None:
+        """The controller's agent reconcile, as far as the journeys read
+        it (agent_state.go decideAgentState, agent_controller.go
+        suspend/resume/standby): one Pending read before Ready, the
+        UpdatePending condition around a spec change, resume on a fresh
+        connection, Degraded when the server pod is gone, auto-suspend
+        when a standby agent idles past its timeout."""
+        name = agent["metadata"]["name"]
+        ns = agent["metadata"]["namespace"]
+        life = self._agent_life.setdefault(
+            name, {"seens": 0, "state": "pending", "activity": time.time(),
+                   "upd": ""})
+        spec = agent.setdefault("spec", {})
+        st = agent.setdefault("status", {})
+        conds = st.setdefault("conditions", [])
+        # The UpdatePending condition the spec change raised: the first
+        # read still shows it, the next one clears it (the controller
+        # holds the update only while jobs run, then applies).
+        if life["upd"] == "set":
+            life["upd"] = "shown"
+        elif life["upd"] == "shown":
+            life["upd"] = ""
+            st["conditions"] = [c for c in conds if c.get("type") != "UpdatePending"]
+            conds = st["conditions"]
+        # A fresh connection annotation resets the idle clock and wakes
+        # a suspended agent (agent_controller.go:1824-1833).
+        ann = ((agent.get("metadata") or {}).get("annotations") or {}).get(
+            "kubeadp.io/last-connection-active", "")
+        if ann:
+            try:
+                seen = time.mktime(time.strptime(ann, "%Y-%m-%dT%H:%M:%SZ"))
+                if time.time() - seen < 600:
+                    life["activity"] = time.time()
+                    if life["state"] == "suspended":
+                        spec["suspend"] = False
+            except ValueError:
+                pass
+        if life["state"] == "pending":
+            # The deployment appears after one reconcile round
+            # (agent_state.go:88-101 DeploymentNotReady, then :116-127).
+            life["seens"] += 1
+            if life["seens"] >= 2:
+                life["state"] = "ready"
+                st["ready"] = True
+                self._set_cond(agent, "Ready", "True", "Ready",
+                               "Agent deployment and service are ready")
+            else:
+                st["ready"] = False
+            return
+        if life["state"] == "degraded":
+            return
+        if spec.get("suspend"):
+            if life["state"] != "suspended":
+                life["state"] = "suspended"
+                st["ready"] = False
+                standby = spec.get("standby") or {}
+                idle = standby.get("idleTimeout", "") if isinstance(standby, dict) else ""
+                if idle:
+                    self._set_cond(
+                        agent, "Ready", "False", "Suspended",
+                        "Agent is suspended (standby configured with %s idle timeout)" % idle)
+                else:
+                    self._set_cond(agent, "Ready", "False", "Suspended",
+                                   "Agent is suspended")
+            return
+        if life["state"] == "suspended":
+            # Resumed: the controller scales the deployment back up.
+            life["state"] = "ready"
+            life["activity"] = time.time()
+            st["ready"] = True
+            self._set_cond(agent, "Ready", "True", "Ready",
+                           "Agent deployment and service are ready")
+            return
+        # Ready: the server pod gone is Degraded
+        # (agent_state.go:102-115 WorkerUnreachable).
+        if self.objects.get(("pod", ns, "%s-server-0" % name)) is None:
+            life["state"] = "degraded"
+            st["ready"] = False
+            self._set_cond(agent, "Ready", "False", "WorkerUnreachable",
+                           "The agent does not answer")
+            return
+        # Standby: idle past the timeout auto-suspends
+        # (agent_controller.go:1846-1855).
+        standby = spec.get("standby") or {}
+        idle = standby.get("idleTimeout") if isinstance(standby, dict) else None
+        if idle:
+            from fake_j7 import parse_go_duration
+            secs = parse_go_duration(str(idle))
+            busy = any(
+                j.get("spec", {}).get("agentRef", {}).get("name") == name
+                and j.get("status", {}).get("phase") not in ("Completed", "Failed", "Stopped")
+                for j in self.list("job", ns))
+            if secs and not busy and time.time() - life["activity"] > secs:
+                spec["suspend"] = True
+                life["state"] = "suspended"
+                st["ready"] = False
+                self._set_cond(
+                    agent, "Ready", "False", "Suspended",
+                    "Agent is suspended (standby configured with %s idle timeout)" % idle)
 
     def list(self, kind: str, namespace: str) -> List[Dict[str, Any]]:
         return [o for (k, ns, _n), o in self.objects.items() if k == kind and ns == namespace]
@@ -656,11 +877,45 @@ class FakeCluster:
         # not conform to charts/kubeadp/crds is REJECTED (422) before it ever
         # reaches the controller, so nothing invalid is ever stored.
         validate_cr(obj, self.repo_root)
+        _apply_spec_defaults(obj)
+        rec = getattr(self, "surface_recorder", None)
+        if rec is not None:
+            rec.manifest(obj)
         kind = obj["kind"].lower()
         meta = obj["metadata"]
         key = (kind, meta.get("namespace", "default"), meta["name"])
+        prev = self.objects.get(key)
         self.objects[key] = obj
+        import fake_76; fake_76.on_apply(self, obj, prev)
         return {"stdout": "%s/%s created" % (kind, meta["name"])}
+
+    def check(self, obj: Dict[str, Any]) -> tuple:
+        """Validate like the API server's --dry-run=server: nothing stored.
+
+        Immutable fields (oldSelf CEL) are evaluated against the stored
+        object of the same kind/name, mirroring what the API server sees.
+        """
+        kind = obj["kind"].lower()
+        meta = obj["metadata"]
+        key = (kind, meta.get("namespace", "default"), meta["name"])
+        try:
+            validate_cr(obj, self.repo_root, existing=self.objects.get(key))
+        except Exception as e:  # CRDValidationError
+            return 1, str(e)
+        return 0, ""
+
+    def check_create(self, obj: Dict[str, Any]) -> tuple:
+        """Create semantics: validated as a NEW object, no stored object of
+        the same name is considered (defaults still fill, exactly like the
+        API server's create --dry-run=server)."""
+        try:
+            validate_cr(obj, self.repo_root, existing=None)
+        except Exception as e:  # CRDValidationError
+            return 1, str(e)
+        return 0, ""
+
+    def delete_kind(self, kind: str, name: str, namespace: str) -> None:
+        self.objects.pop((kind.lower(), namespace, name), None)
 
     def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:
         return self.apply(obj)
@@ -679,7 +934,8 @@ class FakeCluster:
             "metadata": {"name": name, "namespace": namespace, "uid": str(uuid.uuid4())},
             "spec": spec,
             "status": {"secrets": secrets, "agents": [],
-                       "conditions": [self._cond("Ready", "True", "Ready", "project is valid")]},
+                       # project_controller.go:56: ConditionTypeProjectValid
+                       "conditions": [self._cond("Valid", "True", "Valid", "Configuration is valid")]},
         }
         self.apply(obj)
         return obj
@@ -688,24 +944,118 @@ class FakeCluster:
         spec = dict(spec or {})
         spec.setdefault("teamRef", {"name": "journeys"})
         if not spec.get("projects"):
+            # The default Project exists as a CR with the Valid condition the
+            # project controller writes (truth.py:_ensure_project +
+            # project_controller.go:56).
             if not self.get("project", DEFAULT_PROJECT, namespace):
-                self.apply({"apiVersion": "kubeadp.io/v1alpha1", "kind": "Project",
-                            "metadata": {"name": DEFAULT_PROJECT, "namespace": namespace},
-                            "spec": {}})
+                self.create_project(DEFAULT_PROJECT, namespace, {})
             spec["projects"] = [{"name": DEFAULT_PROJECT}]
         obj = {
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "Agent",
             "metadata": {"name": name, "namespace": namespace, "uid": str(uuid.uuid4())},
             "spec": spec,
-            "status": {"ready": True, "url": "http://%s.%s.svc.cluster.local:4096" % (name, namespace),
-                       "conditions": [self._cond("Ready", "True", "AgentReady", "agent server is ready")]},
+            # The controller needs one reconcile round to see the
+            # deployment ready (agent_state.go:88-101 then :116-127);
+            # the first read shows Pending.
+            "status": {"ready": False, "url": "http://%s.%s.svc.cluster.local:4096" % (name, namespace),
+                       "conditions": [self._cond("Ready", "False", "DeploymentNotReady", "the agent deployment is not ready yet")]},
         }
+        labels = spec.pop("_labels", None)
+        if labels:
+            obj["metadata"]["labels"] = labels
+        role = spec.pop("_role", None)
+        if role:
+            obj["metadata"]["role"] = role
+        spiffe = spec.pop("_spiffe", None)
+        if spiffe:
+            obj["metadata"]["spiffe"] = spiffe
         self.apply(obj)
+        self._agent_life[name] = {"seens": 0, "state": "pending",
+                                  "activity": time.time(), "upd": ""}
+        # agent_controller.go:721/:957: creating the agent creates its server
+        # Deployment and Service, and the controller emits both.
+        self._emit("Agent", name, "DeploymentCreated")
+        self._emit("Agent", name, "ServiceCreated")
+        # The team controller mirrors the Agent's teamRef into the Team's
+        # status.members.
+        team = (spec.get("teamRef") or {}).get("name", "")
+        if team:
+            self._sync_team_member(namespace, team, name, add=True)
+        # The server Deployment pod (server_builder.go BuildServerDeployment,
+        # deployment <agent>-server): the fake models one Running pod labelled
+        # kubeadp.io/agent=<name> with the kubeadp-agent executor container.
+        self.objects[("pod", namespace, "%s-server-0" % name)] = {
+            "apiVersion": "v1", "kind": "Pod",
+            "metadata": {"name": "%s-server-0" % name, "namespace": namespace,
+                         "labels": {"kubeadp.io/agent": name}},
+            "spec": {"containers": [{"name": "kubeadp-agent"}]},
+            "status": {"phase": "Running",
+                       "containerStatuses": [{"ready": True, "restartCount": 0}]}}
+        if (spec.get("templateRef") or {}).get("name"):
+            import fake_73; fake_73.reconcile_agent_template_with_creds(self, name, namespace)
+        elif self.get("kubeadpconfig", "cluster", "default") is not None:
+            import fake_73; fake_73.reconcile_agent_with_cluster_defaults(self, name, namespace)
         return obj
 
+    def delete_project(self, name: str, namespace: str) -> None:
+        self.objects.pop(("project", namespace, name), None)
+
     def delete_agent(self, name: str, namespace: str) -> None:
+        import fake_76; fake_76.on_delete_agent(self, name, namespace)
+        team = (((self.get("agent", name, namespace) or {}).get("spec")
+                 or {}).get("teamRef") or {}).get("name", "")
         self.objects.pop(("agent", namespace, name), None)
+        self.objects.pop(("pod", namespace, "%s-server-0" % name), None)
+        if team:
+            self._sync_team_member(namespace, team, name, add=False)
+
+    def _sync_team_member(self, namespace: str, team: str, agent: str, add: bool) -> None:
+        """The team controller mirrors Agent spec.teamRef into Team
+        status.members (entries carry the 'agent' name)."""
+        t = self.get("team", team, namespace)
+        if t is None:
+            return
+        members = [m for m in (t.get("status") or {}).get("members") or []
+                   if m.get("agent") != agent]
+        if add:
+            members.append({"agent": agent, "ready": True})
+        t.setdefault("status", {})["members"] = members
+        self.apply(t)
+
+    def move_team_member(self, old: str, new: str, agent: str, namespace: str) -> None:
+        if old:
+            self._sync_team_member(namespace, old, agent, add=False)
+        self._sync_team_member(namespace, new, agent, add=True)
+
+    def ensure_team_policy(self, team: str, namespace: str, a2a_enabled: bool) -> None:
+        """The team controller's operator-managed A2APolicy team-<team>
+        (internal/controller/team_controller.go reconcileTeamA2APolicy): the
+        base job-start rule, plus team-mesh when the Team's A2A is enabled."""
+        rules = [{"name": "team-sessions-jobs-start", "effect": "Allow",
+                  "from": {"team": team, "principalKind": "session"},
+                  "to": {"team": team, "role": "jobs"},
+                  "actions": ["jobs:start"]}]
+        if a2a_enabled:
+            rules.append({"name": "team-mesh", "effect": "Allow",
+                          "from": {"team": team}, "to": {"team": team},
+                          "actions": ["send", "reply", "read-task", "list"]})
+        self.apply({"apiVersion": "kubeadp.io/v1alpha1", "kind": "A2APolicy",
+                    "metadata": {"name": "team-" + team, "namespace": namespace,
+                                 "labels": {"kubeadp.io/managed": "true",
+                                            "kubeadp.io/team": team}},
+                    "spec": {"rules": rules}})
+
+    def sa_token(self, name: str, namespace: str) -> str:
+        """The fake authenticates by role (FakeREST._role), not by a k8s
+        ServiceAccount token, so this is a no-op; the journey only reads the
+        real harness's token. Kept so the case runs unchanged in fake mode."""
+        return ""
+
+    def apply_as(self, obj, token: str) -> tuple:
+        """The fake has no identities to apply as; the refusal keeps
+        token-bearing cases failing."""
+        return 1, ""
 
     def role_token(self, role: str, namespace: str) -> str:
         """The fake authenticates by role (FakeREST._role), not by a k8s
@@ -797,7 +1147,9 @@ class FakeCluster:
         obj = {
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "Job",
-            "metadata": {"name": name, "namespace": namespace, "uid": str(uuid.uuid4())},
+            "metadata": {"name": name, "namespace": namespace,
+                         "uid": str(uuid.uuid4()),
+                         "finalizers": ["kubeadp.io/worker-job"]},
             "spec": spec,
             "status": {
                 "phase": "Running",
@@ -811,11 +1163,30 @@ class FakeCluster:
         # exists: a non-conforming spec is rejected with a 422, so an
         # incomplete Job never enters the store.
         validate_cr(obj, self.repo_root)
+        # The API server accepted the object: the manifest reaches the
+        # surface recorder here, like Cluster.apply does for the real
+        # kubectl apply (the workload's settings belong to the run).
+        rec = getattr(self, "surface_recorder", None)
+        if rec is not None:
+            rec.manifest(obj)
         seed_project_repos(wt, self._project_for(spec, namespace))
         # Admission (job_controller.go: capacity then quota): an Agent with
         # maxConcurrentJobs keeps at most that many jobs Running; the rest
         # wait Queued (AgentAtCapacity).
         agent = _agent_name(spec or {})
+        # job_state.go:235 (decidePreJobIDState): an agent that is suspended
+        # keeps its jobs Queued (ReasonAgentServerNotReady) - nothing is
+        # admitted while the agent is scaled down.
+        agent_obj0 = self.get("agent", agent, namespace)
+        if agent_obj0 and (agent_obj0.get("spec") or {}).get("suspend"):
+            obj["status"]["phase"] = "Queued"
+            obj["status"]["conditions"] = [self._cond(
+                "Queued", "True", "AgentServerNotReady",
+                "Waiting for the agent server (suspended)")]
+            obj["metadata"]["creationTimestamp"] = _now()
+            self._bump("kubeadp_job_state_decisions_total")
+            self.objects[("job", namespace, name)] = obj
+            return obj
         maxc = self._agent_max(namespace, spec)
         if maxc and self.running_count(namespace, agent, name) >= maxc:
             obj["status"]["phase"] = "Queued"
@@ -823,6 +1194,10 @@ class FakeCluster:
                 "Queued", "True", "AgentAtCapacity",
                 'Waiting for agent "%s" capacity (max: %d)' % (agent, maxc))]
             obj["metadata"]["creationTimestamp"] = _now()
+            # job_controller.go:647: the controller emits Queued when the job
+            # waits for the agent's capacity, and the decision counted.
+            self._bump("kubeadp_job_state_decisions_total")
+            self._emit("Job", name, "Queued")
             key = ("job", namespace, name)
             self.objects[key] = obj
             return obj
@@ -840,7 +1215,9 @@ class FakeCluster:
                              LABEL_QUOTA_WARNING)
         used = self._agent_ledger(namespace, agent)
         verdict, info = provider_admit(agent_obj, used)
+        self._bump("kubeadp_quota_decisions_total")
         if verdict in ("failed", "held"):
+            self._emit("Job", name, "QuotaDenied" if verdict == "failed" else "QuotaHeld")
             can = info["can_use_percent"]
             window = info["window"]
             reasons = "; ".join(info["reasons"])
@@ -866,7 +1243,18 @@ class FakeCluster:
         # a stall run still Running without writing the store itself), so the
         # job must exist in the object store from the moment it is admitted.
         self.objects[("job", namespace, name)] = obj
+        self._bump("agent_requests_total")
+        self._bump("kubeadp_job_state_decisions_total")
         self._run_job(obj, scenario, engine, prompt, max_runtime=max_runtime)
+        self._reconcile_action_requests(obj)
+        # Job.spec.compaction.beforeRetry overrides the Agent's value for this
+        # Job alone: the controller mirrors it into the worker StartRequest
+        # (internal/controller/job_direct_submit.go). Surface that value on the
+        # worker view so the override is independently provable.
+        compaction = (obj.get("spec") or {}).get("compaction") or {}
+        if compaction.get("beforeRetry") is not None:
+            obj["status"].setdefault("worker", {})["compactBeforeRetry"] = \
+                compaction.get("beforeRetry")
         if audit_reasons:
             job = self.get("job", name, namespace)
             job["metadata"].setdefault("annotations", {})[ANNOTATION_QUOTA_AUDIT] = "; ".join(audit_reasons)
@@ -886,18 +1274,33 @@ class FakeCluster:
         return total
 
     def free_job(self, name: str, namespace: str) -> Dict[str, Any]:
-        """Adjudicate a Running job (its engine process ended): its phase
-        change to Completed frees the capacity slot, so queued jobs can be
-        admitted."""
+        """Free a job's capacity slot. A Running job's engine process ended
+        (phase Completed frees the slot so queued jobs are admitted); a job
+        that is still waiting is stopped by the user instead (the controller's
+        queued-stop path: Completed with Stopped/UserStopped)."""
         job = self.get("job", name, namespace)
         if job is None:
             raise ClusterError("no such job %s" % name)
+        if (job["status"].get("phase") or "") in ("Pending", "Queued"):
+            job["status"]["phase"] = "Completed"
+            job["status"]["completionTime"] = _now()
+            self._set_cond(job, "Stopped", "True", "UserStopped",
+                           "Job stopped by user via kubeadp.io/stop annotation")
+            # job_controller.go:1902: the controller emits Stopped on the
+            # user-stop path.
+            self._emit("Job", name, "Stopped")
+            self._bump("kubeadp_jobs_total")
+            self._bump("kubeadp_job_state_decisions_total")
+            self.objects[("job", namespace, name)] = job
+            return job
         job["status"]["phase"] = "Completed"
         job["status"]["completionTime"] = _now()
         worker = job["status"].setdefault("worker", {})
         if worker.get("status") == "running":
             worker["status"] = "done"
         self._set_cond(job, "Succeeded", "True", "Completed", "Job completed successfully")
+        self._bump("kubeadp_jobs_total")
+        self._bump("kubeadp_job_state_decisions_total")
         key = ("job", namespace, name)
         self.objects[key] = job
         return job
@@ -930,6 +1333,8 @@ class FakeCluster:
         job["status"]["conditions"] = []
         job["status"]["startTime"] = time.strftime("%Y-%m-%dT%H:%M:%SZ")
         self._run_job(job, scenario or "noop", engine, "scenario:%s" % scenario)
+        self._bump("agent_requests_total")
+        self._bump("kubeadp_job_state_decisions_total")
 
     # -- J2: retry / fork / stop / cancel --------------------------------
     def retry_job(self, job: Dict[str, Any], prompt: str,
@@ -1057,6 +1462,8 @@ class FakeCluster:
         worker = job["status"].setdefault("worker", {})
         if worker.get("status") == "running":
             worker["status"] = "incomplete"
+        self._bump("kubeadp_jobs_total")
+        self._emit("Job", job["metadata"]["name"], "Stopped")
         self.objects[("job", job["metadata"]["namespace"], job["metadata"]["name"])] = job
 
     # -- run engine -------------------------------------------------------
@@ -1070,6 +1477,92 @@ class FakeCluster:
         # time+type, not a bare string.
         worker["lastAction"] = {"time": _now(), "type": action_type}
         return action["id"]
+
+    def _reconcile_action_requests(self, job: Dict[str, Any]) -> None:
+        """Mirror internal/controller/job_actions.go reconcileJobActions +
+        executeWorkerAction: a pending spec.actionRequests request is executed
+        once per ID (deduped against status.actions[].ID) and its outcome is
+        recorded into status.actions with id/by/type/result, and for a few
+        requests the worktree effect is real (discard removes files, message
+        appends to the log, revert restores a commit snapshot)."""
+        reqs = (job.get("spec") or {}).get("actionRequests") or []
+        if not reqs:
+            return
+        name = job["metadata"]["name"]
+        ns = job["metadata"]["namespace"]
+        done = {a.get("id") for a in (job["status"].get("actions") or [])}
+        wt = self.worktrees.get(name)
+        m = self.meta.setdefault(name, {})
+        worker = job["status"].setdefault("worker", {})
+        for req in reqs:
+            rid = req.get("id")
+            if rid is None:
+                continue
+            if rid in done:
+                continue  # de-dupe: executed once per ID
+            rtype = req.get("type") or ""
+            result = rtype
+            if rtype == "retry":
+                prompt = req.get("prompt") or "scenario:noop"
+                self.retry_job(job, prompt, engine=None)
+                # the retry options the worker call would carry
+                worker["retryOptions"] = {
+                    "model": req.get("model"),
+                    "hindsight": req.get("hindsight"),
+                    "hindsightQuery": req.get("hindsightQuery"),
+                    "hindsightTurnSync": req.get("hindsightTurnSync"),
+                    "compact": req.get("compact"),
+                }
+                worker["retryPrompt"] = prompt
+                result = "retried"
+            elif rtype == "message":
+                text = req.get("prompt") or ""
+                if text:
+                    m.setdefault("message", []).append(text)
+                result = "delivered"
+            elif rtype == "discard":
+                for rel in (req.get("files") or []):
+                    if wt is not None:
+                        wt.remove(rel)
+                result = "discarded"
+            elif rtype == "compact":
+                if worker.get("status") == "running":
+                    result = "compacted"
+                else:
+                    m["compacted"] = True
+                    worker["compacted"] = True
+            elif rtype == "commit":
+                if wt is not None:
+                    m["_commit_snapshot"] = wt.all_files()
+                    worker["commit"] = hashlib.sha256(
+                        "".join(sorted(wt.all_files())).encode()).hexdigest()[:12]
+                worker["commitOnly"] = req.get("only") or []
+                worker["commitExclude"] = req.get("exclude") or []
+                result = "committed"
+            elif rtype == "clean":
+                worker["cleanOpts"] = {"force": req.get("force", False),
+                                       "purgeLog": req.get("purgeLog", False)}
+                result = "cleaned"
+            elif rtype == "revert":
+                if wt is not None and m.get("_commit_snapshot"):
+                    m["pre_revert"] = wt.all_files()
+                    wt.clear()
+                    for f, content in m["_commit_snapshot"].items():
+                        wt.write(f, content)
+                    worker["commit"] = req.get("commit") or ""
+                result = "reverted"
+            elif rtype == "unrevert":
+                if m.get("pre_revert"):
+                    m.pop("pre_revert", None)
+                result = "unreverted"
+            # record the outcome; the recorded id/type/by/result prove the
+            # request's own id, by and type fields.
+            action = {"id": rid, "type": rtype, "by": req.get("by"),
+                      "result": result, "time": _now()}
+            (job["status"].setdefault("actions", [])).append(action)
+            worker["lastAction"] = {"time": _now(), "type": rtype}
+            done.add(rid)
+        self.objects[("job", ns, name)] = job
 
     def pod_for_job(self, pod_name: str, namespace: str) -> Optional[str]:
         return pod_name
@@ -1134,8 +1627,44 @@ class FakeCluster:
             "aborted after %d stalled attempts" % attempts),
             self._cond("Succeeded", "False", "JobStalled",
                        "aborted after %d stalled attempts" % attempts)]
+        self._bump("kubeadp_jobs_total")
         self.objects[("job", namespace, name)] = job
         return job
+
+    def controller_ref(self) -> tuple:
+        """(controller namespace, controller deployment) — the fake has no
+        deployments; j17's memory phase is real-only and never calls this."""
+        return (getattr(self, "namespace", "") or "kubeadp-system", "kubeadp-controller")
+
+    def deployment_pod(self, namespace: str, deployment: str) -> Optional[str]:
+        return None
+
+    def pod_memory_mb(self, pod: str, namespace: str) -> Optional[float]:
+        return None
+
+    def deny_controller_egress(self) -> str:
+        """The fake has no controller process to cut from the API server;
+        the outage phase is real-mode only. Return the policy reference the
+        real harness reports so both harnesses share the signature."""
+        return "%s/sys-api-outage" % (getattr(self, "namespace", "") or "kubeadp-system")
+
+    def restore_controller_egress(self) -> None:
+        return None
+
+    def agent_pod_image(self, agent: str, namespace: str) -> str:
+        return "fake-agent-image"
+
+    def run_cli_pod(self, name: str, namespace: str, image: str) -> str:
+        """The fake stores the caller pod so cluster reads see it; the CLI
+        calls themselves are real-mode only."""
+        self.objects[("pod", namespace, name)] = {
+            "kind": "Pod", "metadata": {"name": name, "namespace": namespace},
+            "spec": {"containers": [{"name": "cli", "image": image}]},
+            "status": {"phase": "Running"}}
+        return name
+
+    def exec_cli(self, pod: str, namespace: str, args) -> tuple:
+        return 0, "cli caller (fake): %s" % " ".join(args)
 
     def restart_controller(self) -> None:
         """Simulate the operator restarting: no state is lost (the API server is
@@ -1148,6 +1677,17 @@ class FakeCluster:
             if status.get("phase") == "Running" and \
                     (status.get("worker") or {}).get("status") not in ("running", "lost"):
                 raise ClusterError("controller restart lost a running job's state")
+
+    def delete_pod(self, name: str, namespace: str) -> None:
+        """The fake's pods live in the object store; deleting one simulates the
+        pod loss the controller must recover from (a replacement pod appears
+        on the next sync)."""
+        self.objects.pop(("pod", namespace, name), None)
+
+    def delete_job(self, name: str, namespace: str) -> None:
+        """Delete a Job CR (the load journey cleans its own work up and
+        verifies nothing is left over)."""
+        self.objects.pop(("job", namespace, name), None)
 
     def purge_job_row(self, name: str, namespace: str) -> None:
         """Simulate the worker really no longer knowing the job: the clean
@@ -1164,6 +1704,8 @@ class FakeCluster:
         job["status"]["conditions"] = [self._cond(
             "JobLost", "True", "Lost",
             "Job %s lost: no positive liveness evidence within max staleness" % name)]
+        self._bump("kubeadp_jobs_total")
+        self._emit("Job", name, "JobLost")
         self.objects[("job", namespace, name)] = job
 
     def _run_job(self, job: Dict[str, Any], scenario: str, engine: str, prompt: str,
@@ -1253,13 +1795,14 @@ class FakeCluster:
         elif status == "self-terminated":
             self._set_cond(job, "Stopped", "True", "SelfTerminated", "engine self-terminated")
         elif status == "failed":
-            self._set_cond(job, "Succeeded", "False", "JobFailed", "Job failed")
+            self._set_cond(job, "Succeeded", "False", "Failed", "Job failed")
         elif status == "incomplete":
             self._set_cond(job, "Succeeded", "False", "JobIncomplete", "Job incomplete")
         elif status == "quota-exhausted":
             self._set_cond(job, "Succeeded", "False", "QuotaExhausted", "Job quota exhausted")
         elif status == "lost":
             self._set_cond(job, "JobLost", "True", "Lost", "Job lost")
+        self._bump("kubeadp_jobs_total")
         key = ("job", job["metadata"]["namespace"], job["metadata"]["name"])
         self.objects[key] = job
 
@@ -1271,9 +1814,10 @@ class FakeREST(RESTMixin):
         self.cluster = cluster
         self.namespace = namespace
         from fake_j7 import FakeSessionBackend
+        from fake_30 import FakeSessionBackend30
         from fake_j8 import FakeCronBackend
 
-        self._sessions = FakeSessionBackend(cluster, namespace)
+        self._sessions = FakeSessionBackend30(cluster, namespace, self)
         self._cron = FakeCronBackend(cluster, namespace)
         # J10: the caller's role (chart ClusterRole name) and client IP. The
         # journey sets these per request; the product impersonates the user and
@@ -1321,8 +1865,8 @@ class FakeREST(RESTMixin):
         """403 if the current role lacks the (resource, verb, subresource)
         grant; else None. Mirrors the chart's example ClusterRoles (viewer/
         operator/admin) via fake_j10.allowed."""
-        import fake_j10
-        if not fake_j10.allowed(self._role, resource, verb, subresource):
+        import fake_40
+        if not fake_40.allowed(self._role, self.namespace, resource, verb, subresource):
             return self._err(
                 "Forbidden: missing permission %s on %s (kubeadp.io) in namespace %s"
                 % (verb, resource, self.namespace), 403)
@@ -1351,6 +1895,56 @@ class FakeREST(RESTMixin):
                                     "suspended": agent.get("status", {}).get("suspended", False)}
         return resp
 
+    def _r_merge_patch(self, kind: str, name: str, body: Optional[Any]):
+        """RFC 7386 merge-patch on one stored object: null deletes a key,
+        an object value merges recursively, everything else replaces. The
+        merged object is stored through the same put() a PUT uses (CRD
+        validation, manifest recording), and the answer is the stored
+        object like the product's PATCH handlers return it."""
+        kindmap = {"agents": "agent", "agentsessions": "agentsession",
+                   "agenttemplates": "agenttemplate", "cronjobs": "cronjob",
+                   "jobs": "job", "projects": "project",
+                   "kubeadpconfigs": "kubeadpconfig"}
+        denied = self._r_authz(kind, "update")
+        if denied:
+            return denied
+        kind = kindmap.get(kind, kind)
+        obj = self.cluster.get(kind, name, self.namespace)
+        if obj is None:
+            return self._err('%s "%s" not found' % (kind, name), 404)
+
+        def merge(dst, patch):
+            for k, v in (patch or {}).items():
+                if v is None:
+                    dst.pop(k, None)
+                elif isinstance(v, dict) and isinstance(dst.get(k), dict):
+                    merge(dst[k], v)
+                else:
+                    dst[k] = v
+
+        spec_before = json.dumps(obj.get("spec"), sort_keys=True)
+        anns_before = json.dumps((obj.get("metadata") or {}).get("annotations"),
+                                 sort_keys=True)
+        merge(obj, body or {})
+        self.cluster.put(obj)
+        if kind == "agent":
+            life = self.cluster._agent_life.setdefault(
+                name, {"seens": 2, "state": "ready", "activity": time.time(),
+                       "upd": ""})
+            if json.dumps(obj.get("spec"), sort_keys=True) != spec_before:
+                # A spec change the controller must roll out: the
+                # UpdatePending condition shows the held update
+                # (agent_controller.go:552-568); a get clears it again.
+                self.cluster._set_cond(obj, "UpdatePending", "True",
+                                       "JobsRunning",
+                                       "An update waits for running jobs to finish")
+                life["upd"] = "set"
+            elif json.dumps((obj.get("metadata") or {}).get("annotations"),
+                            sort_keys=True) != anns_before:
+                # A fresh connection annotation is activity for standby.
+                life["activity"] = time.time()
+        return self._ok(obj)
+
     def _r_agent(self, method: str, name: Optional[str], body: Optional[Any]) -> Tuple[int, Dict[str, str], bytes]:
         body = body or {}
         if method == "POST" and name is None:
@@ -1373,7 +1967,7 @@ class FakeREST(RESTMixin):
             return self._ok(self._agent_resp(agent), 201)
         agent = self.cluster.get("agent", name, self.namespace)
         if agent is None:
-            return self._err("Agent %q not found" % name, 404)
+            return self._err('Agent "%s" not found' % name, 404)
         if method == "GET":
             return self._ok(self._agent_resp(agent))
         if method == "PUT":
@@ -1403,136 +1997,65 @@ class FakeREST(RESTMixin):
         agents = self.cluster.list("agent", self.namespace)
         return self._ok({"agents": [self._agent_resp(a) for a in agents], "total": len(agents)})
 
-    def _share_token(self, name: str) -> str:
-        sec = self.cluster.get("secret", name + "-share", self.namespace)
-        return (((sec or {}).get("data")) or {}).get("token", "")
-
-    def _r_share(self, method: str, name: str, body: Optional[Any]) -> Tuple[int, Dict[str, str], bytes]:
-        import fake_j10
-        agent = self.cluster.get("agent", name, self.namespace)
-        if agent is None:
-            return self._err("Agent %q not found" % name, 404)
-        spec = agent.setdefault("spec", {})
-        status = agent.setdefault("status", {})
-        if method == "GET":
-            denied = self._r_authz("agents", "get", "share")
-            if denied:
-                return denied
-            share = spec.get("share")
-            sshare = status.get("share") or {}
-            resp: Dict[str, Any] = {"enabled": bool(share and share.get("enabled"))}
-            if share:
-                if share.get("allowedIPs"):
-                    resp["allowedIPs"] = share["allowedIPs"]
-                if share.get("expiresAt"):
-                    resp["expiresAt"] = share["expiresAt"]
-            resp["active"] = bool(sshare.get("active"))
-            tok = self._share_token(name)
-            if tok:
-                resp["token"] = tok
-                resp["path"] = "/s/" + tok
-            return self._ok(resp)
-        if method == "DELETE":
-            denied = self._r_authz("agents", "update", "share")
-            if denied:
-                return denied
-            # DeleteShare nils spec.share (omitted in the CR) but retains the
-            # token Secret; the controller marks the share inactive.
-            spec.pop("share", None)
-            status["share"] = {"active": False, "secretName": name + "-share"}
-            self.cluster.put(agent)
-            return self._ok(self._agent_resp(agent))
-        # POST: enable / update the share config.
-        import datetime
-        denied = self._r_authz("agents", "update", "share")
-        if denied:
-            return denied
-        body = body or {}
-        for ip in body.get("allowedIPs") or []:
-            if not self._valid_ip(ip):
-                return self._err("Invalid allowedIPs entry", 400)
-        config: Dict[str, Any] = {"enabled": bool(body.get("enabled")),
-                                  "allowedIPs": body.get("allowedIPs") or []}
-        if body.get("expiresIn"):
-            secs = fake_j10.parse_duration(str(body["expiresIn"]))
-            if secs is None:
-                return self._err("Invalid expiresIn format", 400)
-            now = datetime.datetime.now(datetime.timezone.utc)
-            exp = now + datetime.timedelta(seconds=secs)
-            config["expiresAt"] = exp.strftime("%Y-%m-%dT%H:%M:%SZ")
-        # The token is a Secret named <agent>-share (retained across re-enable).
-        # The product issues base64url(32 random bytes) = 43 chars
-        # (internal/controller/share.go generateShareToken); mirror that shape.
-        import base64
-        import secrets
-        secret = self.cluster.get("secret", name + "-share", self.namespace)
-        if not secret or not ((secret.get("data") or {}).get("token")):
-            secret = {"apiVersion": "v1", "kind": "Secret",
-                      "metadata": {"name": name + "-share", "namespace": self.namespace},
-                      "data": {"token": base64.urlsafe_b64encode(
-                          secrets.token_bytes(32)).decode("ascii").rstrip("=")}}
-            self.cluster.objects[("secret", self.namespace, name + "-share")] = secret
-        spec["share"] = config
-        # status.share carries only active/secretName (the token stays in the Secret).
-        status["share"] = {"active": bool(config.get("enabled")),
-                           "secretName": name + "-share"}
-        self.cluster.put(agent)
-        return self._ok(self._agent_resp(agent))
-
-    def _valid_ip(self, ip: str) -> bool:
-        import ipaddress
-        try:
-            ipaddress.ip_network(ip, strict=False)
-            return True
-        except ValueError:
-            try:
-                ipaddress.ip_address(ip)
-                return True
-            except ValueError:
-                return False
-
-    def _share_token_agent(self, token: str) -> Optional[Dict[str, Any]]:
-        for o in self.cluster.list("secret", self.namespace):
-            if ((o.get("data") or {}).get("token")) == token:
-                aname = o["metadata"]["name"]
-                return self.cluster.get("agent", aname[:-len("-share")], self.namespace)
+    def _share_token_session(self, token: str) -> Optional[Dict[str, Any]]:
+        """Resolve a share token to its session the way the public resolver
+        does (internal/server/handlers/share_handler.go resolveShareToken):
+        the Secret labelled kubeadp.io/share-token whose data.token matches,
+        annotated with the session name/namespace."""
+        for s in self.cluster.list("secret", self.namespace):
+            if ((s.get("data") or {}).get("token")) != token:
+                continue
+            labels = (s.get("metadata") or {}).get("labels") or {}
+            if labels.get("kubeadp.io/share-token") != "true":
+                continue
+            ann = (s.get("metadata") or {}).get("annotations") or {}
+            name = ann.get("kubeadp.io/session-name")
+            ns = ann.get("kubeadp.io/session-namespace") or self.namespace
+            if not name:
+                return None
+            return self.cluster.get("agentsession", name, ns)
         return None
 
     def _r_share_info(self, token: str) -> Tuple[int, Dict[str, str], bytes]:
+        """GET /s/{token}/info (share_handler.go): the public, token-based
+        session share resolver; errors mirror shareErrorStatusAndMessage."""
         import datetime
         import fake_j10
-        agent = self._share_token_agent(token)
+        session = self._share_token_session(token)
         now = datetime.datetime.now(datetime.timezone.utc)
 
         def _invalid() -> Tuple[int, Dict[str, str], bytes]:
             return self._ok({"error": "Not found",
                              "message": "Invalid or expired share link", "code": 404}, 404)
-        if agent is None:
+        if session is None:
+            # No (or an unannotated) token Secret: unknown or deleted link.
             return _invalid()
-        spec = agent.get("spec") or {}
+        spec = session.get("spec") or {}
         share = spec.get("share")
         if not share or not share.get("enabled"):
             return _invalid()
-        if (agent.get("status") or {}).get("suspended"):
-            return _invalid()
-        sshare = (agent.get("status") or {}).get("share") or {}
-        # The controller marks the share inactive once its expiry lapses (the
-        # token Secret is retained, so GET /share still returns the token).
         if share.get("expiresAt"):
             try:
                 exp = datetime.datetime.strptime(share["expiresAt"], "%Y-%m-%dT%H:%M:%SZ")
                 exp = exp.replace(tzinfo=datetime.timezone.utc)
                 if now >= exp:
-                    sshare["active"] = False
+                    return _invalid()
             except ValueError:
-                pass
-        if not sshare.get("active", True):
-            return _invalid()
+                return _invalid()
         if not fake_j10.ip_allowed(share.get("allowedIPs") or [], self._client_ip):
-            return self._err("client IP %s not allowed" % self._client_ip, 403)
-        resp: Dict[str, Any] = {"agentName": agent["metadata"]["name"],
-                                "namespace": agent["metadata"]["namespace"],
-                                "profile": spec.get("profile") or ""}
+            return self._err("This address is not allowed to open the share link.", 403)
+        st = session.get("status") or {}
+        if st.get("suspended") or st.get("paused") or st.get("phase") == "Stopped":
+            return self._err("This session is currently paused.", 409)
+        agent_name = (spec.get("agentRef") or {}).get("name", "")
+        agent = self.cluster.get("agent", agent_name, self.namespace)
+        if agent is None or not (agent.get("status") or {}).get("ready") \
+                or (agent.get("status") or {}).get("suspended"):
+            return self._err("The agent of this session is not running. Try again later.", 503)
+        resp: Dict[str, Any] = {"sessionName": session["metadata"]["name"],
+                                "agentName": agent_name,
+                                "namespace": session["metadata"]["namespace"],
+                                "readOnly": bool(share.get("readOnly", True))}
         if share.get("expiresAt"):
             resp["expiresAt"] = share["expiresAt"]
         return self._ok(resp)
@@ -1541,13 +2064,38 @@ class FakeREST(RESTMixin):
     def request(self, method: str, path: str, body: Optional[Any] = None,
                 params: Optional[Dict[str, str]] = None,
                 headers: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
+        status, headers, data = self._request_unrecorded(method, path, body, params, headers)
+        rec = getattr(self, "surface_recorder", None)
+        if rec is not None:
+            rec.rest(method, path, status)
+        return status, headers, data
+
+    def _request_unrecorded(self, method: str, path: str, body: Optional[Any] = None,
+                            params: Optional[Dict[str, str]] = None,
+                            headers: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
         params = params or {}
         # Real-mode callers pass an Authorization header to drive a specific
         # ServiceAccount role; the fake authenticates via self._role instead,
         # so the header is accepted and ignored here.
         # J11: health + ready (mounted before auth in the product; no authz).
+        if method == "GET" and path == "/metrics":
+            # server.go:456 r.Handle("/metrics", promhttp.Handler()): the
+            # controller, A2A and webhook registries.
+            return self._text(self.cluster.server_metrics_text(), 200)
         if method == "GET" and path in ("/health", "/ready"):
             return self._ok({"status": "ok", "version": "dev", "uptime": "0s"})
+        if method == "PATCH":
+            # The operator's RFC 7386 merge-patch routes (authz.go PATCH on
+            # the named objects; the merged object goes through the same
+            # validation and storage as a PUT, so its spec fields record
+            # like any applied one).
+            m = re.match(
+                r"^/api/v1/namespaces/[^/]+/(agents|agentsessions|agenttemplates|cronjobs|jobs|projects)/([^/?]+)$",
+                path)
+            if m:
+                return self._r_merge_patch(m.group(1), m.group(2), body)
+            if path == "/api/v1/config":
+                return self._r_merge_patch("kubeadpconfigs", "cluster", body)
         m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/projects$", path)
         if m and method == "GET":
             agent = m.group(1)
@@ -1560,8 +2108,8 @@ class FakeREST(RESTMixin):
             return self._w_auth_credentials(m.group(1), method, m.group(2), body)
         m = re.match(
             r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/"
-            r"(models|auth/status|auth/start|auth/code|auth/cancel|quota|quota/refresh"
-            r"|info|capabilities)$",
+            r"(models|auth/status|auth/methods|auth/start|auth/code|auth/cancel|quota"
+            r"|quota/refresh|info|capabilities|gc|init)$",
             path)
         if m:
             agent, sub = m.group(1), m.group(2)
@@ -1575,8 +2123,18 @@ class FakeREST(RESTMixin):
                 "quota/refresh": self._w_quota_refresh,
                 "info": self._w_info,
                 "capabilities": self._w_capabilities,
+                "auth/methods": self._w_auth_methods,
+                "gc": self._w_gc,
+                "init": self._w_init,
             }[sub]
             return handler(agent, body, params)
+        # J46: engine-parity pass-through for the raw worker route manifest
+        # (src/kubeadp-agent/docs/routes.json) under /worker/api/v1/*.
+        m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/(api/v1.*)$", path)
+        if m:
+            import fake_46
+            return fake_46.worker_parity(self.cluster, self.namespace,
+                                         m.group(1), method, path, body)
         m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/quota/refresh$", path)
         if m and method == "POST":
             return self._w_quota_refresh(m.group(1), body, params)
@@ -1588,9 +2146,6 @@ class FakeREST(RESTMixin):
         m = re.match(r"^/s/([^/]+)/info$", path)
         if m and method == "GET":
             return self._r_share_info(m.group(1))
-        m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/share$", path)
-        if m and method in ("GET", "POST", "DELETE"):
-            return self._r_share(method, m.group(1), body)
         m = re.match(r"^/api/v1/namespaces/[^/]+/agents/?$", path)
         if m and method in ("GET", "POST"):
             return self._r_agent_list(method, body)
@@ -1604,7 +2159,11 @@ class FakeREST(RESTMixin):
                 return denied
             spec = (body or {}) if isinstance(body, dict) else {}
             if not spec.get("agentRef"):
-                return self._err("agentRef is required", 400)
+                # internal/server/handlers/job_handler.go writeError:
+                # {error: "Invalid request", message: "agentRef is required:
+                # a job runs on an Agent", code: 400} (no field message).
+                return self._err("agentRef is required: a job runs on an Agent",
+                                 400, error="Invalid request")
             import uuid as _uuid
             jname = "j10-%s" % _uuid.uuid4().hex[:12]
             job = self.cluster.create_job(jname, self.namespace, spec, "noop",
@@ -1617,11 +2176,74 @@ class FakeREST(RESTMixin):
         # J8: CronJob lifecycle (before the jobs block; "cronjobs" would
         # otherwise fall through to the 404 unknown-route branch).
         if "/cronjobs" in path:
-            return self._r_cron(method, path, body, params)
+            import fake_70; return fake_70.route_cron(self, method, path, body, params)
         if path.startswith("/api/v1/agentsessions") or "/agentsessions" in path:
+            import fake_73; r73 = fake_73.maybe_handle_session_rest(self.cluster, self.namespace, method, path, body)
+            if r73 is not None: return r73
             return self._r_session(method, path, body, params)
+        # J13: Teams (Team CRs; the fake emulates the team controller's
+        # status.members and the operator-managed A2APolicy team-<name>).
+        if "/teams" in path:
+            return self._r_teams(method, path, body)
+        # J44: AgentTemplates + A2APolicies (agenttemplate_handler.go,
+        # a2apolicy_handler.go) routed to runner/fake_44.py.
+        if "/agenttemplates" in path:
+            import fake_44, fake_73
+            res = fake_44.r_agenttemplates(self.cluster, self.namespace, method, path, body)
+            m_t = re.match(r"^/api/v1/namespaces/[^/]+/agenttemplates/([^/]+)$", path)
+            if method == "PUT" and m_t and res[0] == 200: fake_73.reconcile_agents_for_template(self.cluster, m_t.group(1), self.namespace)
+            return res
+        if "/a2apolicies" in path or "/a2a/can-message" in path:
+            import fake_44
+            return fake_44.r_a2apolicies(self.cluster, self.namespace, method, path, body, params)
+        if path.startswith("/api/v1/a2a/v1/directory"):
+            return self._r_a2a_directory(params)
+        if "/a2a/can-message" in path:
+            head, _, qs = path.partition("?")
+            ns = head.split("/api/v1/namespaces/", 1)[1].split("/", 1)[0]
+            qp = dict(params or {})
+            for kv in qs.split("&"):
+                if kv and "=" in kv:
+                    k, _, v = kv.partition("=")
+                    qp.setdefault(k, v)
+            return self._r_a2a_canmessage(ns, qp)
+        # J14: the operator proxies the worker's job list and serves the
+        # agent's pods (agent_worker.go / agent_handler.go).
+        m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/jobs$", path)
+        if m and method == "GET":
+            return self._r_worker_jobs(m.group(1))
+        m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/pods$", path)
+        if m and method == "GET":
+            return self._r_agent_pods(m.group(1))
+        m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/pods/([^/]+)/logs$", path)
+        if m and method == "GET":
+            return self._r_pod_logs(m.group(1), m.group(2))
+        # J15: Projects CRUD (projects.go; the worker/projects proxy route is
+        # matched above, so "/projects" here is the CR surface only).
+        m = re.match(
+            r"^/api/v1/namespaces/[^/]+/projects/([^/]+)/repos/([^/]+)/branches$", path)
+        if m and method == "GET":
+            # projects.go Branches proxies the worker's ProjectBranches
+            # (GET /api/v1/projects/{name}/branches); the fake checkout
+            # answers the one branch its repo has.
+            return self._ok({"branches": ["main"], "default": "main"})
+        if "/projects" in path:
+            return self._r_projects(method, path, body)
+        # J48: the access roles the Roles console page reads (namespace roles,
+        # cluster roles, and the access discovery the role form uses).
+        if "/roles" in path or "/clusterroles" in path or "/access/discovery" in path:
+            return self._r_roles(method, path, body)
+        # J14: the control-plane log sources the Logs console page reads.
+        if "/system/logs" in path:
+            return self._r_system_logs(method, path)
+        # J49: the cluster configuration the Configuration console page reads.
+        if "/config" in path:
+            return self._r_config(method, path, body)
         m = re.match(r"^/api/v1/namespaces/[^/]+/jobs$", path)
         if m and method == "GET":
+            denied = self._r_authz("jobs", "list")
+            if denied:
+                return denied
             jobs = self.cluster.list("job", self.namespace)
             return self._ok({"jobs": [job_to_response(j) for j in jobs],
                              "total": len(jobs),
@@ -1629,6 +2251,9 @@ class FakeREST(RESTMixin):
                                             "totalCount": len(jobs), "hasMore": False}})
         m = re.match(r"^/api/v1/namespaces/[^/]+/jobs/([^/]+)$", path)
         if m and method == "GET":
+            denied = self._r_authz("jobs", "get")
+            if denied:
+                return denied
             job = self._job(m.group(1))
             if job is None:
                 return self._err("job %s not found" % m.group(1), 404)
@@ -1645,16 +2270,27 @@ class FakeREST(RESTMixin):
             return self._r_get_session_messages(job, m.group(1), {}, params)
         m = re.match(r"^/api/v1/namespaces/[^/]+/jobs/([^/]+)/([A-Za-z0-9_-]+)$", path)
         if m and method == "POST" and m.group(2) == "quota-override":
+            # Mirror the route table (authz.go:68 jobs/update/quota-override).
+            denied = self._r_authz("jobs", "update", "quota-override")
+            if denied:
+                return denied
             from fake_j9 import ANNOTATION_QUOTA_OVERRIDE
             job = self._job(m.group(1))
             if job is None:
                 return self._err("job not found", 404)
             job["metadata"].setdefault("annotations", {})[ANNOTATION_QUOTA_OVERRIDE] = "true"
             self.cluster.objects[("job", self.namespace, m.group(1))] = job
+            # job_controller.go:1840: a start with an override emits
+            # QuotaOverride; the decision itself is counted.
+            self.cluster._bump("kubeadp_quota_decisions_total")
+            self.cluster._emit("Job", m.group(1), "QuotaOverride")
             return self._ok({"overridden": True})
         if not m:
             return self._err("unknown route %s %s" % (method, path), 404)
         name, sub = m.group(1), m.group(2)
+        denied = self._r_authz("jobs", "update", sub)
+        if denied:
+            return denied
         job = self._job(name)
         if job is None:
             return self._err("job not found", 404)
@@ -1686,6 +2322,318 @@ class FakeREST(RESTMixin):
             events.append((kind, "\n".join(data_lines)))
         return status, events
 
+    # -- J13: Teams, A2A policies, directory -------------------------------
+    def _r_teams(self, method: str, path: str, body: Optional[Any]) -> Tuple[int, Dict[str, str], bytes]:
+        """J13 Teams (team_handler.go, Team CRs) + the team controller's
+        status.members and the operator-managed A2APolicy team-<name>
+        (internal/controller/team_controller.go reconcileTeamA2APolicy)."""
+        ns = self.namespace
+        m = re.match(r"^/api/v1/namespaces/[^/]+/teams/?$", path)
+        if m:
+            if method == "GET":
+                teams = self.cluster.list("team", ns)
+                return self._ok({"teams": teams, "total": len(teams)})
+            if method == "POST":
+                body = body or {}
+                name = body.get("name", "")
+                if not name:
+                    return self._err("name is required", 400, error="invalid_request")
+                if self.cluster.get("team", name, ns) is not None:
+                    return self._err("team already exists", 409)
+                spec = {"displayName": body.get("displayName", ""),
+                        "description": body.get("description", "")}
+                a2a = body.get("a2a")
+                if a2a is not None:
+                    spec["a2a"] = a2a
+                obj = {"apiVersion": "kubeadp.io/v1alpha1", "kind": "Team",
+                       "metadata": {"name": name, "namespace": ns},
+                       "spec": spec,
+                       "status": {"members": [],
+                                  "conditions": [self.cluster._cond("Ready", "True", "Ready", "team is ready")]}}
+                self.cluster.apply(obj)
+                self.cluster.ensure_team_policy(name, ns, bool((a2a or {}).get("enabled", True)))
+                return self._ok(obj, 201)
+            return self._err("method not allowed", 405)
+        m = re.match(r"^/api/v1/namespaces/[^/]+/teams/([^/]+)$", path)
+        if m:
+            name = m.group(1)
+            team = self.cluster.get("team", name, ns)
+            if method == "GET":
+                if team is None:
+                    return self._err("Team not found", 404)
+                # team_handler.go toTeamResponse: members live at the TOP level
+                # of TeamResponse (each with .name), not under status.
+                raw_members = ((team.get("status") or {}).get("members")) or []
+                members = [{"name": m.get("agent"), "hosts": [],
+                            "ready": True} for m in raw_members]
+                resp = {
+                    "group": team.get("metadata", {}).get("name"),
+                    "namespace": ns,
+                    "valid": True,
+                    "members": members,
+                    "jobs": {"running": 0, "queued": 0},
+                    "conditions": ((team.get("status") or {}).get("conditions")) or [],
+                    "displayName": (team.get("spec") or {}).get("displayName", ""),
+                }
+                return self._ok(resp)
+            if method == "PUT":
+                if team is None:
+                    return self._err("Team not found", 404)
+                team.setdefault("spec", {}).update(body or {})
+                self.cluster.apply(team)
+                a2a = (body or {}).get("a2a")
+                if a2a is not None:
+                    self.cluster.ensure_team_policy(name, ns, bool(a2a.get("enabled", True)))
+                return self._ok(team)
+            if method == "DELETE":
+                if team is None:
+                    return self._err("Team not found", 404)
+                members = [a["metadata"]["name"] for a in self.cluster.list("agent", ns)
+                           if ((a.get("spec") or {}).get("teamRef") or {}).get("name") == name]
+                if members:
+                    return self._err('Cannot delete team "%s": %d member agent(s) still belong to it (%s)'
+                                     % (name, len(members), ", ".join(members)),
+                                     409, error="team_has_members")
+                del self.cluster.objects[("team", ns, name)]
+                self.cluster.objects.pop(("a2apolicy", ns, "team-" + name), None)
+                return 204, {}, b""
+            return self._err("method not allowed", 405)
+        m = re.match(r"^/api/v1/namespaces/[^/]+/teams/([^/]+)/members/([^/]+)/move$", path)
+        if m and method == "POST":
+            team_name, agent_name = m.group(1), m.group(2)
+            target = (body or {}).get("targetTeam", "")
+            if not target:
+                return self._err("targetTeam is required", 400)
+            if self.cluster.get("team", target, ns) is None:
+                return self._err("Target team not found", 404)
+            agent = self.cluster.get("agent", agent_name, ns)
+            if agent is None:
+                return self._err("Agent not found", 404)
+            old = ((agent.get("spec") or {}).get("teamRef") or {}).get("name", "")
+            agent["spec"]["teamRef"] = {"name": target}
+            self.cluster.apply(agent)
+            self.cluster.move_team_member(old, target, agent_name, ns)
+            return self._ok({"agent": agent_name, "team": target})
+        return self._err("unknown route %s %s" % (method, path), 404)
+
+    # -- A2A can-message (a2a_canmessage_handler.go) -----------------------
+    _A2A_ACTIONS = ("send", "reply", "read-task", "list", "interrupt",
+                    "jobs:start", "jobs:control")
+
+    def _r_a2a_canmessage(self, ns: str, params: Dict[str, str]) -> Tuple[int, Dict[str, str], bytes]:
+        """GET /api/v1/namespaces/{ns}/a2a/can-message: the same policy
+        evaluation the messages path performs, answered as a question."""
+        from_name = params.get("from") or ""
+        to_name = params.get("to") or ""
+        from_kind = params.get("fromKind") or "agent"
+        to_kind = params.get("toKind") or "agent"
+        to_ns = params.get("toNamespace") or ns
+        action = params.get("action") or "send"
+        if action not in self._A2A_ACTIONS:
+            return self._err("unknown action: %s" % action, 400)
+        src = self._a2a_principal(ns, from_kind, from_name)
+        dst = self._a2a_principal(to_ns, to_kind, to_name)
+        resp = {
+            "from": self._a2a_ref(ns, from_kind, from_name, src),
+            "to": self._a2a_ref(to_ns, to_kind, to_name, dst),
+            "action": action,
+        }
+        if src is None:
+            resp.update({"allowed": False, "decision": "unknown_sender",
+                         "reason": "The sender does not exist or is not running."})
+            return self._ok(resp)
+        if dst is None:
+            resp.update({"allowed": False, "decision": "unknown_receiver",
+                         "reason": "The receiver does not exist or is not running."})
+            return self._ok(resp)
+        rules = []
+        for pol in self.cluster.list("a2apolicy", ns):
+            for r in ((pol.get("spec") or {}).get("rules") or []):
+                rules.append(r)
+        denying, allowing = "", ""
+        for r in rules:
+            acts = r.get("actions") or []
+            if acts and action not in acts:
+                continue
+            if not self._a2a_selector(r.get("from"), src):
+                continue
+            if not self._a2a_selector(r.get("to"), dst):
+                continue
+            if (r.get("effect") or "") == "Deny":
+                denying = denying or r.get("name", "")
+            elif (r.get("effect") or "") == "Allow":
+                allowing = allowing or r.get("name", "")
+        if denying:
+            resp.update({"allowed": False, "decision": "denied_by_rule",
+                         "rule": denying,
+                         "reason": "Refused by rule %s." % denying})
+        elif allowing:
+            resp.update({"allowed": True, "decision": "allowed",
+                         "rule": allowing,
+                         "reason": "Allowed by rule %s." % allowing})
+        else:
+            resp.update({"allowed": False, "decision": "denied_by_default",
+                         "reason": "No rule allows this; everything that no "
+                                   "rule allows is refused."})
+        return self._ok(resp)
+
+    def _a2a_principal(self, ns: str, kind: str, name: str):
+        obj = self.cluster.get(kind, name, ns)
+        if not obj:
+            return None
+        ref = ((obj.get("spec") or {}).get("agentRef") or {}).get("name", "")
+        team = ""
+        if kind == "agent":
+            team = ((obj.get("spec") or {}).get("teamRef") or {}).get("name", "")
+            agent = name
+        else:
+            host = self.cluster.get("agent", ref, ns) or {}
+            team = ((host.get("spec") or {}).get("teamRef") or {}).get("name", "")
+            agent = ref
+        return {"kind": kind, "name": name, "team": team, "agent": agent}
+
+    @staticmethod
+    def _a2a_ref(ns: str, kind: str, name: str, p):
+        ref = {"kind": kind, "name": name, "namespace": ns}
+        if p:
+            ref["agent"] = p["agent"]
+        return ref
+
+    @staticmethod
+    def _a2a_selector(sel: Any, p: Dict[str, str]) -> bool:
+        """PrincipalSelector.Matches for the keys the fake policies use."""
+        if not isinstance(sel, dict) or not sel:
+            return True
+        if sel.get("principalKind") and sel["principalKind"] != p["kind"]:
+            return False
+        if sel.get("team") and sel["team"] != p["team"]:
+            return False
+        if sel.get("agent") and sel["agent"] != p["agent"]:
+            return False
+        return True
+
+    def _r_a2a_directory(self, params: Dict[str, str]) -> Tuple[int, Dict[str, str], bytes]:
+        """GET /api/v1/a2a/v1/directory (a2a_directory_handler.go): the A2A
+        directory of a namespace."""
+        ns = params.get("namespace") or self.namespace
+        entries = []
+        for a in self.cluster.list("agent", ns):
+            spec = a.get("spec") or {}
+            st = a.get("status") or {}
+            entries.append({
+                "name": a["metadata"]["name"], "namespace": ns, "kind": "agent",
+                "engine": spec.get("engine", ""),
+                "team": (spec.get("teamRef") or {}).get("name", ""),
+                "state": "ready" if st.get("ready") else "unknown",
+                "url": st.get("url", ""),
+            })
+        return self._ok({"entries": entries, "total": len(entries)})
+
+    # -- J14: worker job list proxy + agent pods ---------------------------
+    def _r_worker_jobs(self, agent: str) -> Tuple[int, Dict[str, str], bytes]:
+        """GET /agents/{name}/worker/jobs (agent_worker.go): the operator
+        proxies the worker's job list; entries carry the worker job_id."""
+        if self.cluster.get("agent", agent, self.namespace) is None:
+            return self._err("Agent not found", 404)
+        out = []
+        for j in self.cluster.list("job", self.namespace):
+            if ((j.get("spec") or {}).get("agentRef") or {}).get("name", "") != agent:
+                continue
+            st = j.get("status") or {}
+            worker = st.get("worker") or {}
+            out.append({"job_id": st.get("jobId", ""),
+                        "name": j["metadata"]["name"],
+                        "project": j["spec"].get("project", ""),
+                        "engine": worker.get("engine", ""),
+                        "status": worker.get("status", ""),
+                        "phase": st.get("phase", ""),
+                        "created_at": (j.get("metadata") or {}).get("creationTimestamp", ""),
+                        "updated_at": st.get("completionTime", "")})
+        return self._ok(out)
+
+    def _r_agent_pods(self, agent: str) -> Tuple[int, Dict[str, str], bytes]:
+        """GET /agents/{name}/pods (agent_handler.go): pods labelled
+        kubeadp.io/agent=<name> (controller.AgentLabelKey)."""
+        if self.cluster.get("agent", agent, self.namespace) is None:
+            return self._err("Agent not found", 404)
+        pods = []
+        for p in self.cluster.list("pod", self.namespace):
+            if ((p.get("metadata") or {}).get("labels") or {}).get("kubeadp.io/agent") != agent:
+                continue
+            st = p.get("status") or {}
+            css = st.get("containerStatuses") or []
+            pods.append({
+                "name": p["metadata"]["name"],
+                "phase": st.get("phase", ""),
+                "containers": [c.get("name", "") for c in ((p.get("spec") or {}).get("containers") or [])],
+                "ready": bool(css) and all(c.get("ready") for c in css),
+                "restarts": sum(int(c.get("restartCount", 0)) for c in css),
+            })
+        return self._ok({"pods": pods})
+
+    def _r_pod_logs(self, agent: str, pod: str) -> Tuple[int, Dict[str, str], bytes]:
+        """GET /agents/{name}/pods/{pod}/logs: plain-text log lines."""
+        found = [q for q in self.cluster.list("pod", self.namespace)
+                 if q["metadata"]["name"] == pod
+                 and ((q.get("metadata") or {}).get("labels") or {}).get("kubeadp.io/agent") == agent]
+        if not found:
+            return self._err("Pod not found", 404)
+        return self._text('\n'.join([
+            '{"level":"info","msg":"agent server ready"}',
+            '{"level":"info","msg":"worker listening on 127.0.0.1:4096"}',
+        ]))
+
+    # -- J15: Projects ------------------------------------------------------
+    def _r_projects(self, method: str, path: str, body: Optional[Any]) -> Tuple[int, Dict[str, str], bytes]:
+        """J15 Projects (projects.go): POST creates the Project CR (inline
+        spec fields), PUT/DELETE manage it; DELETE is refused while an Agent
+        references the project."""
+        ns = self.namespace
+        m = re.match(r"^/api/v1/namespaces/[^/]+/projects/?$", path)
+        if m:
+            if method == "GET":
+                projects = self.cluster.list("project", ns)
+                return self._ok({"projects": projects, "total": len(projects)})
+            if method == "POST":
+                body = body or {}
+                name = body.get("name", "")
+                if not name:
+                    return self._err("name is required", 400, error="invalid_request")
+                if self.cluster.get("project", name, ns) is not None:
+                    return self._err("project already exists", 409)
+                spec = dict(body.get("spec") or {})
+                for k, v in body.items():
+                    if k not in ("name", "namespace", "spec", "apiVersion", "kind"):
+                        spec[k] = v
+                return self._ok(self.cluster.create_project(name, ns, spec), 201)
+            return self._err("method not allowed", 405)
+        m = re.match(r"^/api/v1/namespaces/[^/]+/projects/([^/]+)$", path)
+        if m:
+            name = m.group(1)
+            proj = self.cluster.get("project", name, ns)
+            if method == "GET":
+                if proj is None:
+                    return self._err("Project not found", 404)
+                return self._ok(proj)
+            if method == "PUT":
+                if proj is None:
+                    return self._err("Project not found", 404)
+                proj.setdefault("spec", {}).update(body or {})
+                self.cluster.apply(proj)
+                return self._ok(proj)
+            if method == "DELETE":
+                if proj is None:
+                    return self._err("Project not found", 404)
+                users = [a["metadata"]["name"] for a in self.cluster.list("agent", ns)
+                         if name in [q.get("name", "") for q in (a.get("spec") or {}).get("projects") or []]]
+                if users:
+                    return self._err("project is referenced by %d agent(s): %s"
+                                     % (len(users), ", ".join(users)), 409)
+                del self.cluster.objects[("project", ns, name)]
+                return 204, {}, b""
+            return self._err("method not allowed", 405)
+        return self._err("unknown route %s %s" % (method, path), 404)
+
     # -- agent-worker proxy routes (J6: the worker's own surfaces) --------
     # The controller proxies these to the agent's worker; the engine is the
     # agent's spec.engine (never another agent's, never a cross-engine
@@ -1712,23 +2660,35 @@ class FakeREST(RESTMixin):
             elif m and method == "DELETE":
                 res = b.delete(m.group(1))
             else:
-                m = re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/([^/]+)/(\w+)$", path)
-                if m and method == "POST":
-                    sub = m.group(2)
-                    if sub == "start":
-                        res = b.start(m.group(1))
-                    elif sub == "stop":
-                        res = b.stop(m.group(1))
-                    elif sub == "restart":
-                        res = b.restart(m.group(1))
-                    elif sub == "message":
-                        res = b.message(m.group(1), body or {})
-                    else:
-                        return self._err("unknown session subresource %s" % sub, 404)
-                elif m and method == "GET" and m.group(2) == "log":
-                    res = b.log(m.group(1), params or {})
+                m = re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/([^/]+)/share$", path)
+                if m and method == "GET":
+                    res = b.share_get(m.group(1))
+                elif m and method == "POST":
+                    res = b.share_post(m.group(1), body or {})
+                elif m and method == "DELETE":
+                    res = b.share_delete(m.group(1))
                 else:
-                    return self._err("unknown session route %s %s" % (method, path), 404)
+                    m = re.match(r"^/api/v1/namespaces/[^/]+/agentsessions/([^/]+)/(\w+)$", path)
+                    if m and method == "POST":
+                        sub = m.group(2)
+                        if sub == "start":
+                            res = b.start(m.group(1))
+                        elif sub == "stop":
+                            res = b.stop(m.group(1))
+                        elif sub == "restart":
+                            res = b.restart(m.group(1))
+                        elif sub == "message":
+                            res = b.message(m.group(1), body or {})
+                        else:
+                            return self._err("unknown session subresource %s" % sub, 404)
+                    elif m and method == "GET" and m.group(2) == "log":
+                        res = b.log(m.group(1), params or {})
+                    elif m and method == "GET" and m.group(2) == "files":
+                        res = b.files(m.group(1), params or {})
+                    elif m and method == "GET" and m.group(2) == "cat":
+                        res = b.cat(m.group(1), params or {})
+                    else:
+                        return self._err("unknown session route %s %s" % (method, path), 404)
         code = res["code"]
         if "text" in res:
             return code, {"Content-Type": "text/plain; charset=utf-8"}, res["text"].encode("utf-8")
@@ -1736,6 +2696,290 @@ class FakeREST(RESTMixin):
         if obj is None:
             return code, {}, b""
         return self._ok(obj, code)
+
+    def _role_item(self, kind: str, name: str, ns: str):
+        """The RoleItem the Roles console page renders for a stored role."""
+        key = (kind, ns if kind == "role" else "", name)
+        data = self.cluster.objects.get(key)
+        if data is None:
+            return None
+        item = {
+            "kind": "Role" if kind == "role" else "ClusterRole",
+            "name": name,
+            "scope": "namespace" if kind == "role" else "cluster",
+            "system": bool(data.get("system", False)),
+            "rules": data.get("rules", []),
+            "availableForAccess": data.get("availableForAccess"),
+            "releasedHere": True,
+            "usedBy": self._role_used_by(kind, name),
+            "creationTimestamp": data.get("creationTimestamp", "2026-01-01T00:00:00Z"),
+            "resourceVersion": data.get("resourceVersion", "1"),
+        }
+        if kind == "role":
+            item["namespace"] = ns
+        return item
+
+    def _role_used_by(self, kind: str, name: str) -> List[Dict[str, Any]]:
+        """The jobs/sessions/cron jobs whose spec.access.roles name this role
+        (the Used By column of the Roles page)."""
+        want = "Role" if kind == "role" else "ClusterRole"
+        kindmap = {"job": "Job", "agentsession": "AgentSession", "cronjob": "CronJob"}
+        users: List[Dict[str, Any]] = []
+        for (ckind, cns, cname), obj in list(self.cluster.objects.items()):
+            ru_kind = kindmap.get(ckind)
+            if not ru_kind:
+                continue
+            acc = ((obj.get("spec") or {}).get("access")) or {}
+            for r in acc.get("roles") or []:
+                if r.get("kind") == want and r.get("name") == name:
+                    user = {"kind": ru_kind, "name": cname, "namespace": cns}
+                    if user not in users:
+                        users.append(user)
+        return users
+
+    def _r_roles(self, method: str, path: str, body: Optional[Any]) -> Tuple[int, Dict[str, str], bytes]:
+        """J44 Role/ClusterRole + access discovery -> the access roles the
+        Roles console page reads. Mirrors
+        internal/server/handlers/roles_handler.go response shapes."""
+        body = body or {}
+
+        m = re.match(r"^/api/v1/namespaces/([^/]+)/access/discovery$", path)
+        if m and method == "GET":
+            denied = self._r_authz("access", "list", "discovery")
+            if denied:
+                return denied
+            return self._ok({"groups": [
+                {"name": "kubeadp.io", "resources": [
+                    {"name": "jobs", "namespaced": True, "verbs": ["create", "get", "list"]},
+                    {"name": "agentsessions", "namespaced": True, "verbs": ["create", "get", "list"]},
+                    {"name": "cronjobs", "namespaced": True, "verbs": ["create", "get", "list"]},
+                ]},
+                {"name": "", "resources": [
+                    {"name": "pods", "namespaced": True, "verbs": ["get", "list"]},
+                ]},
+            ]})
+
+        m = re.match(r"^/api/v1/namespaces/([^/]+)/roles/?$", path)
+        if m:
+            ns = m.group(1)
+            if method == "GET":
+                denied = self._r_authz("roles", "list")
+                if denied:
+                    return denied
+                items = [self._role_item("role", kname, kns) for (k, kns, kname) in list(self.cluster.objects) if k == "role" and kns == ns]
+                return self._ok({"items": items})
+            if method == "POST":
+                denied = self._r_authz("roles", "create")
+                if denied:
+                    return denied
+                name = body.get("name")
+                if not name:
+                    return self._err("name is required", 400, "BadRequest")
+                key = ("role", ns, name)
+                if key in self.cluster.objects:
+                    return self._err("role %s already exists" % name, 409, "AlreadyExists")
+                if name.startswith("system:"):
+                    return self._err("role %s is a system role and is read-only" % name, 403, "Forbidden")
+                self.cluster.objects[key] = {
+                    "name": name, "namespace": ns, "rules": body.get("rules", []),
+                    "availableForAccess": body.get("availableForAccess", True),
+                    "system": False, "creationTimestamp": "2026-01-01T00:00:00Z",
+                    "resourceVersion": "1",
+                }
+                return self._ok({"item": self._role_item("role", name, ns), "warning": None}, 201)
+
+        m = re.match(r"^/api/v1/namespaces/([^/]+)/roles/([^/]+)$", path)
+        if m:
+            ns, name = m.group(1), m.group(2)
+            key = ("role", ns, name)
+            if method == "GET":
+                denied = self._r_authz("roles", "get")
+                if denied:
+                    return denied
+                item = self._role_item("role", name, ns)
+                return self._ok(item) if item else self._err("role %s not found" % name, 404)
+            if method == "PUT":
+                denied = self._r_authz("roles", "update")
+                if denied:
+                    return denied
+                if key not in self.cluster.objects:
+                    return self._err("role %s not found" % name, 404)
+                if not body.get("resourceVersion"):
+                    return self._err("resourceVersion is required to update a role", 400, "BadRequest")
+                if name.startswith("system:"):
+                    return self._err("role %s is a system role and is read-only" % name, 403, "Forbidden")
+                data = self.cluster.objects[key]
+                if "rules" in body:
+                    data["rules"] = body["rules"]
+                if body.get("availableForAccess") is not None:
+                    data["availableForAccess"] = body["availableForAccess"]
+                data["resourceVersion"] = str(int(data.get("resourceVersion", "1")) + 1)
+                return self._ok({"item": self._role_item("role", name, ns), "warning": None})
+            if method == "DELETE":
+                denied = self._r_authz("roles", "delete")
+                if denied:
+                    return denied
+                if key not in self.cluster.objects:
+                    return self._err("role %s not found" % name, 404)
+                if name.startswith("system:"):
+                    return self._err("role %s is a system role and is read-only" % name, 403, "Forbidden")
+                del self.cluster.objects[key]
+                return 204, {}, b""
+
+        m = re.match(r"^/api/v1/namespaces/([^/]+)/roles/([^/]+)/available$", path)
+        if m and method == "POST":
+            ns, name = m.group(1), m.group(2)
+            denied = self._r_authz("roles", "update", "available")
+            if denied:
+                return denied
+            key = ("role", ns, name)
+            if key not in self.cluster.objects:
+                return self._err("role %s not found" % name, 404)
+            avail = bool(body.get("available", False))
+            self.cluster.objects[key]["availableForAccess"] = avail
+            return self._ok({"available": avail})
+
+        m = re.match(r"^/api/v1/clusterroles/?$", path)
+        if m:
+            if method == "GET":
+                denied = self._r_authz("clusterroles", "list")
+                if denied:
+                    return denied
+                items = [self._role_item("clusterrole", kname, "") for (k, _kns, kname) in list(self.cluster.objects) if k == "clusterrole"]
+                return self._ok({"items": items})
+            if method == "POST":
+                denied = self._r_authz("clusterroles", "create")
+                if denied:
+                    return denied
+                name = body.get("name")
+                if not name:
+                    return self._err("name is required", 400, "BadRequest")
+                key = ("clusterrole", "", name)
+                if key in self.cluster.objects:
+                    return self._err("cluster role %s already exists" % name, 409, "AlreadyExists")
+                if name.startswith("system:"):
+                    return self._err("cluster role %s is a system role and is read-only" % name, 403, "Forbidden")
+                self.cluster.objects[key] = {
+                    "name": name, "namespace": None, "rules": body.get("rules", []),
+                    "availableForAccess": body.get("availableForAccess", True),
+                    "system": False, "creationTimestamp": "2026-01-01T00:00:00Z",
+                    "resourceVersion": "1",
+                }
+                return self._ok({"item": self._role_item("clusterrole", name, ""), "warning": None}, 201)
+
+        m = re.match(r"^/api/v1/clusterroles/([^/]+)$", path)
+        if m:
+            name = m.group(1)
+            key = ("clusterrole", "", name)
+            if method == "GET":
+                denied = self._r_authz("clusterroles", "get")
+                if denied:
+                    return denied
+                item = self._role_item("clusterrole", name, "")
+                return self._ok(item) if item else self._err("cluster role %s not found" % name, 404)
+            if method == "PUT":
+                denied = self._r_authz("clusterroles", "update")
+                if denied:
+                    return denied
+                if key not in self.cluster.objects:
+                    return self._err("cluster role %s not found" % name, 404)
+                if not body.get("resourceVersion"):
+                    return self._err("resourceVersion is required to update a role", 400, "BadRequest")
+                if name.startswith("system:"):
+                    return self._err("cluster role %s is a system role and is read-only" % name, 403, "Forbidden")
+                data = self.cluster.objects[key]
+                if "rules" in body:
+                    data["rules"] = body["rules"]
+                if body.get("availableForAccess") is not None:
+                    data["availableForAccess"] = body["availableForAccess"]
+                data["resourceVersion"] = str(int(data.get("resourceVersion", "1")) + 1)
+                return self._ok({"item": self._role_item("clusterrole", name, ""), "warning": None})
+            if method == "DELETE":
+                denied = self._r_authz("clusterroles", "delete")
+                if denied:
+                    return denied
+                if key not in self.cluster.objects:
+                    return self._err("cluster role %s not found" % name, 404)
+                if name.startswith("system:"):
+                    return self._err("cluster role %s is a system role and is read-only" % name, 403, "Forbidden")
+                del self.cluster.objects[key]
+                return 204, {}, b""
+
+        m = re.match(r"^/api/v1/clusterroles/([^/]+)/available$", path)
+        if m and method == "POST":
+            name = m.group(1)
+            denied = self._r_authz("clusterroles", "update", "available")
+            if denied:
+                return denied
+            key = ("clusterrole", "", name)
+            if key not in self.cluster.objects:
+                return self._err("cluster role %s not found" % name, 404)
+            avail = bool(body.get("available", False))
+            self.cluster.objects[key]["availableForAccess"] = avail
+            return self._ok({"available": avail})
+
+        return self._err("unknown route %s %s" % (method, path), 404)
+
+    def _r_system_logs(self, method: str, path: str) -> Tuple[int, Dict[str, str], bytes]:
+        # GET /api/v1/system/logs (internal/server/handlers/system_logs_handler.go
+        # ListSources): the control-plane pods of this release (controller,
+        # server, tracker-bridge) with their containers, start, restarts and
+        # readiness. The Logs console page renders exactly this list.
+        m = re.match(r"^/api/v1/system/logs$", path)
+        if m and method == "GET":
+            return self._ok({"sources": [
+                {"component": "controller",
+                 "pod": "kubeadp-controller-0",
+                 "containers": ["kubeadp-agent"],
+                 "start": "2026-12-29T00:00:00Z",
+                 "restarts": 0, "ready": True},
+                {"component": "server",
+                 "pod": "kubeadp-server-0",
+                 "containers": ["kubeadp-agent"],
+                 "start": "2026-12-29T00:00:00Z",
+                 "restarts": 0, "ready": True},
+                {"component": "tracker-bridge",
+                 "pod": "kubeadp-tracker-bridge-0",
+                 "containers": ["kubeadp-agent"],
+                 "start": "2026-12-29T00:00:00Z",
+                 "restarts": 0, "ready": True},
+            ]})
+        return self._err("unknown route %s %s" % (method, path), 404)
+
+    def _r_config(self, method: str, path: str, body: Optional[Any]) -> Tuple[int, Dict[str, str], bytes]:
+        # GET/PUT /api/v1/config (internal/server/handlers/config_handler.go):
+        # the cluster-scoped KubeadpConfig the Configuration console page
+        # reads and edits. The page renders the cleanup policy, the worker
+        # defaults and the raw spec; it stores one singleton named 'cluster'.
+        m = re.match(r"^/api/v1/config$", path)
+        if not m:
+            return self._err("unknown route %s %s" % (method, path), 404)
+        import fake_73; r73 = fake_73.maybe_handle_config_rest(self.cluster, method, path, body)
+        if r73 is not None: return r73
+        if method == "GET":
+            denied = self._r_authz("kubeadpconfigs", "get")
+            if denied:
+                return denied
+            cfg = self.cluster.get("kubeadpconfig", "cluster", "")
+            if cfg is None:
+                return self._err("configuration not found", 404)
+            return self._ok(cfg["response"])
+        if method in ("PUT", "PATCH"):
+            denied = self._r_authz("kubeadpconfigs", "update")
+            if denied:
+                return denied
+            current = self.cluster.get("kubeadpconfig", "cluster", "")
+            if current is None:
+                return self._err("configuration not found", 404)
+            spec = body or {}
+            current["response"].setdefault("cleanup", {}).update({
+                k: v for k, v in spec.get("cleanup", {}).items() if v is not None})
+            for k in ("systemImage", "jobDefaults", "workerDefaults"):
+                if spec.get(k) is not None:
+                    current["response"][k] = spec[k]
+            current["response"]["rawSpec"] = spec.get("rawSpec") or current["response"].get("rawSpec")
+            return self._ok(current["response"])
+        return self._err("unknown route %s %s" % (method, path), 404)
 
     def _r_cron(self, method: str, path: str, body: Optional[Any],
                 params: Dict[str, str]) -> Tuple[int, Dict[str, str], bytes]:
@@ -1827,6 +3071,36 @@ class FakeREST(RESTMixin):
             "flow_type": "code",
         })
 
+    def _w_auth_methods(self, agent, body, params):
+        # GET /api/v1/auth/methods (mod.rs auth_methods): the engine's
+        # providers and supported auth methods in the CommandOutput
+        # envelope; the mock opencode engine answers /api/integration with
+        # exactly these providers and methods.
+        engine = self._agent_engine(agent)
+        return self._ok({
+            "stdout_lines": [], "stderr_lines": [], "exit_code": 0,
+            "data": [{"id": p, "methods": [{"id": "key"}, {"id": "chatgpt-headless"}]}
+                     for p in ("openai", "anthropic", "google")],
+            "engine": engine,
+        })
+
+    def _w_gc(self, agent, body, params):
+        # POST /api/v1/gc (mod.rs gc_job): the prune outcome in the
+        # CommandOutput envelope (commands/gc.rs run -> PruneOutcome).
+        return self._ok({
+            "stdout_lines": ["gc: pruned 0 job records"],
+            "stderr_lines": [], "exit_code": 0,
+            "data": {"removed_jobs": 0, "removed_sessions": 0},
+        })
+
+    def _w_init(self, agent, body, params):
+        # POST /api/v1/init (mod.rs init_job): the persisted hindsight
+        # config paths in the CommandOutput envelope (commands/init.rs run).
+        return self._ok({
+            "stdout_lines": ["hindsight config persisted"],
+            "stderr_lines": [], "exit_code": 0, "data": {"written": []},
+        })
+
     def _w_auth_code(self, agent, body, params):
         engine = self._agent_engine(agent)
         if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
@@ -1834,10 +3108,14 @@ class FakeREST(RESTMixin):
         return self._ok({"status": "ok"})
 
     def _w_auth_cancel(self, agent, body, params):
+        # mod.rs cancel_auth: CommandOutput envelope, data.cancelled.
         engine = self._agent_engine(agent)
         if not ENGINE_SUPPORTS.get(engine, {}).get("auth"):
             return self._w_unsupported("auth", engine)
-        return self._ok({"status": "cancelled"})
+        return self._ok({
+            "stdout_lines": [], "stderr_lines": [], "exit_code": 0,
+            "data": {"cancelled": True, "engine": engine},
+        })
 
     def _w_auth_credentials(self, agent, method, provider, body):
         engine = self._agent_engine(agent)
@@ -1855,11 +3133,23 @@ class FakeREST(RESTMixin):
             if not prov or not key:
                 return self._err("provider and api_key are required", 400)
             agent_creds[prov] = key
-            return self._ok({"provider": prov, "configured": True})
+            # mod.rs auth_set_credentials: CommandOutput envelope,
+            # data.authenticated + data.provider + data.engine.
+            return self._ok({
+                "stdout_lines": [], "stderr_lines": [], "exit_code": 0,
+                "data": {"authenticated": True, "engine": engine,
+                         "provider": prov},
+            })
         if method == "DELETE":
             prov = provider or ""
             agent_creds.pop(prov, None)
-            return self._ok({"provider": prov, "configured": False})
+            # mod.rs auth_delete_credentials: CommandOutput envelope,
+            # data.deleted + data.provider + data.engine.
+            return self._ok({
+                "stdout_lines": [], "stderr_lines": [], "exit_code": 0,
+                "data": {"deleted": True, "engine": engine,
+                         "provider": prov},
+            })
         return self._err("method not allowed", 405)
 
     def _quota_view(self, agent: str) -> Dict[str, Any]:
@@ -1946,6 +3236,7 @@ class FakeREST(RESTMixin):
         return self._ok({"log": joblog, "next_offset": 0})
 
     _r_get_log = _r_get_job_log  # alias: the fake keeps a dead /log too, harmlessly
+    _r_get_logs = _r_get_job_log  # the real route (authz.go jobs/{name}/logs)
 
     def _r_get_events(self, job, name, body, params):
         """Emit the worker's real SSE wire format (src/server/events.rs):
@@ -2106,9 +3397,14 @@ class FakeREST(RESTMixin):
         return 200, {"Content-Type": "application/gzip",
                       "Content-Disposition": 'attachment; filename="%s-%s.tar.gz"' % (name, job_id)}, gz
 
-    # NOTE: there is no /jobs/{n}/result route in the operator; the fake
-    # deliberately has no _r_get_result, so an unknown /result request falls
-    # through to the 501 "unsupported fake route" error like a real 404 would.
+    # GET /jobs/{n}/report (job_actions.go Report) proxies the worker's
+    # /api/v1/jobs/{job_id}/result and writeJSONs {"report": <engine
+    # response>}; there is no operator /result route, so an unknown /result
+    # request falls through to the 501 "unsupported fake route" error like
+    # a real 404 would.
+    def _r_get_report(self, job, name, body, params):
+        result = ((job.get("status") or {}).get("worker") or {}).get("result") or ""
+        return self._ok({"report": result})
 
     # -- GET subresources (J2/J3) -----------------------------------------
     def _r_get_todo(self, job, name, body, params):
@@ -2134,7 +3430,12 @@ class FakeREST(RESTMixin):
         return self._ok({
             "job_id": status.get("jobId") or name,
             "status": wstatus,
-            "project": spec.get("project", ""),
+            # The worker names a repository by its key <project>/<context>
+            # (AGENTS.md): the job record's project is the resolved repo key
+            # when the job names spec.repository.
+            "project": ("%s/%s" % (spec["project"], spec["repository"])
+                        if spec.get("project") and spec.get("repository")
+                        else spec.get("project", "")),
             "prompt": spec.get("description", ""),
             "engine": worker.get("engine", ""),
             "created_at": (job.get("metadata") or {}).get("creationTimestamp", ""),
@@ -2214,6 +3515,7 @@ class FakeREST(RESTMixin):
             job["status"]["completionTime"] = _now()
             aid = self.cluster.record_action(job, "kill")
             self.cluster._set_cond(job, "Stopped", "True", "Killed", "Job killed")
+            self.cluster._bump("kubeadp_jobs_total")
             # Killing cancels a still-waiting retry (job_actions.go:191-193):
             # the held ActionQueued retry is recorded as cancelled, not run.
             if any((c or {}).get("type") == "ActionQueued"
@@ -2306,6 +3608,12 @@ class FakeREST(RESTMixin):
             m.pop("pre_revert", None)
             aid = self.cluster.record_action(job, "unrevert")
             return self._ok({"status": "unreverted", "actionId": aid})
+        if action_type == "clean":
+            # The worker deletes the job's workspace; the Job and its
+            # records stay (commands/clean.rs). The fake keeps the worktree
+            # and records the action like every other executed action.
+            aid = self.cluster.record_action(job, "clean")
+            return self._ok({"status": "cleaned", "actionId": aid})
         return self._err("unsupported fake action %s" % action_type, 501, error="ActionFailed")
 
     def _r_post_commit(self, job, name, body, params):
@@ -2341,6 +3649,9 @@ class FakeREST(RESTMixin):
 
     def _r_post_compact(self, job, name, body, params):
         return self._do_action(job, name, "compact", body if isinstance(body, dict) else {})
+
+    def _r_post_clean(self, job, name, body, params):
+        return self._do_action(job, name, "clean", body if isinstance(body, dict) else {})
 
     def _r_post_fork(self, job, name, body, params):
         return self._do_action(job, name, "fork", body if isinstance(body, dict) else {})

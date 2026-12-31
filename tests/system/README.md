@@ -1,10 +1,11 @@
-# tests/system — second-generation test suite (KA-106)
+# tests/system — journey-based system suite
 
 This suite replaces the old stress/dashboard suites. A case passes only if
 it asserts a **result** against an **independent source of truth** (the
 cluster CRD state, the worker pod filesystem, or what the scripted mock
-model was told to do). It enforces this with a lint (rules 1 and 4) and a
-coverage matrix that fails on any hole.
+model was told to do). It enforces this with a lint (rules 1 and 4) and
+records which product surfaces each passing case actually exercised; the
+release gate (`tests/system/coverage.py`) fails while any surface is open.
 
 Python 3 standard library only. No pytest, no product builds, no network
 beyond the target cluster itself.
@@ -14,8 +15,8 @@ beyond the target cluster itself.
 ```
 tests/system/
   runner/
-    run.py           entry point: discovery, matrix gate, case execution, reports
-    framework.py     CaseSpec, Context/assert_*, CaseResult, JSON + JUnit reports
+    run.py           entry point: discovery, case execution, surfaces records, reports
+    framework.py     CaseSpec, Context/assert_*/covers, CaseResult, JSON + JUnit reports
     truth.py         cluster (kubectl) access, pod filesystem, scenario expectations
     rest.py          REST client (real + shared mixin for fake/stub)
     fake_product.py  offline fake: real worktrees + mock binaries, controller-shaped REST
@@ -23,10 +24,12 @@ tests/system/
                       provider quota, RBAC/share) mounted by fake_product.py
     stub.py          fault-injecting stub for --self-proof (answers empty/zero/204/501)
     stub_j7..j10.py  stub backends for the same surfaces (all answers broken)
-    matrix_check.py  matrix.yaml parser + hole check
-    lint.py          rules 1 and 4 over journeys + matrix.yaml
-  matrix_gen.py      regenerates matrix.yaml from the product; --check / --no-deferred
-  matrix.yaml        capability x surface coverage table (generated)
+    record.py        SurfaceRecorder: per-case surface usage (REST/worker patterns,
+                      applied manifest spec fields, ctx.covers(...) marks)
+    lint.py          rules 1 and 4 over journeys
+  coverage.py        release gate: compares surfaces/*.json records with the
+                      full product surface universe (tests/coverage/surfaces.py);
+                      exit 1 while any surface is open
   journeys/
     j1_job_files.py  J1, 12 cases (status/result/log/events/files/cat/diff/
                       diff-stat/export/commit/discard/review)
@@ -46,7 +49,7 @@ tests/system/
     antigravity claude-code opencode   mock engine binaries (real CLI + HTTP + output formats)
     common.py scenarios.py
     samples/               recorded real-engine samples (see samples/README.md)
-  reports/             system-<mode>-<stamp>.{json,junit.xml}
+  reports/             system-<mode>-<stamp>.{json,junit.xml} + surfaces/*.json
 ```
 
 ## Running
@@ -63,13 +66,54 @@ KUBEADP_API_BASE=https://... KUBEADP_API_TOKEN=*** python3 tests/system/runner/r
 make system-test SYSTEM_TEST_ARGS="--only J1-02 --engines antigravity"
 
 # helpers
-make system-matrix     # regenerate matrix.yaml from CRDs/routes/CLI/UI + hole check
 make system-lint       # rules 1 & 4
 ```
 
 Options for `run.py`: `--only <substring>` (repeatable), `--self-proof`,
-`--fake`, `--engines antigravity,claude-code,opencode`, `--namespace <ns>`,
-`--skip-matrix`. Reports land in `tests/system/reports/`.
+`--fake`, `--engines antigravity,claude-code,opencode`, `--namespace <ns>`.
+Reports land in `tests/system/reports/`; passing case runs additionally
+write one `surfaces/<case>.<engine>.json` record each.
+
+## Surface recording and coverage gate
+
+While a case runs, the recorder observes every REST call and worker call
+(normalized to the route patterns of `internal/server/authz.go`,
+`internal/server/server.go` public routes and
+`src/kubeadp-agent/docs/routes.json`), every `spec` field of every applied
+manifest, and every `kubeadp.io/` annotation/label/finalizer on those
+objects. A route counts only when the case proves the CONTENT of its
+answer or the effect of the call with `ctx.prove(kind, surface, actual,
+expected)` (and `prove_in` / `prove_pattern` / `prove_condition` for the
+other surface kinds); calls without such a proof show in the `applied`
+column only. The dimension value pairs of a run are recorded from the
+objects the case really created (the merged view of the run's job or
+session, its agent and project, with the caller and caller-role of the
+moment), and state transitions with `ctx.observe(...)`.
+
+Only passing runs write a record, and a later run of the same case adds
+to the earlier record instead of replacing it. The gate aggregates the
+records and compares them with the universe extracted from the product by
+`tests/coverage/surfaces.py`:
+
+```
+python3 tests/system/runner/run.py --fake --report-dir /tmp/r
+python3 tests/system/coverage.py --record /tmp/r/surfaces   # exit 1 while open
+python3 tests/system/coverage.py --record ... --open        # list open surfaces
+```
+
+Known-open surfaces that cannot be reached by any test carry a reason per
+entry in `tests/system/coverage_exceptions.yaml` and name the
+real-cluster case that proves them, if there is one; a surface that is
+merely hard offline stays open. There is no `deferred` status anymore: a
+surface is either covered by a passing case, excepted under that rule, or
+the gate is red.
+
+The dimension value pairs converge over runs: each run draws the
+still-open setting pairs into the sweep journeys (the pair plan,
+deterministic per `KUBEADP_PLAN_SEED`). On a fresh checkout the first run
+draws from the full settable pair space and the second run draws from the
+first run's records, so the procedure — run the offline suite twice —
+makes the pair figure reproducible from a fresh checkout.
 
 The mock engines reach the worker pod through the product's existing
 mechanisms only — no test-only switches in product code: the Agent's
@@ -97,8 +141,7 @@ empty `jobId`, empty worker status, no files; REST answers of `200 {}`,
 
 - any case run *passes* against the stub — that case does not detect a
   broken product and is worthless;
-- zero case runs executed (a discovery failure cannot self-certify);
-- the coverage matrix has a hole.
+- zero case runs executed (a discovery failure cannot self-certify).
 
 So a green `--self-proof` proves each shipped case has teeth: it compares
 against a real expected value, not against "did the request succeed".
@@ -106,22 +149,21 @@ against a real expected value, not against "did the request succeed".
 ## Release gate
 
 A release passes the gate when, against the release images:
-`--self-proof` passes, the matrix has no hole
-(`matrix_gen.py --check --no-deferred`), both suites are green, and the
-report lists capability x engine pass/fail. All eleven journeys (J1-J11)
-are implemented and green offline (`--fake` + `--self-proof`); the gate
-is not yet satisfiable end-to-end because the deferred rows below remain
-`status: deferred` with a `KA-106` note.
+`--self-proof` passes, `tests/system/coverage.py` exits 0 (every product
+surface covered by a passing case run or excepted with a reason in
+`coverage_exceptions.yaml`), both suites are green, and the report lists
+capability x engine pass/fail.
 
 ## What is NOT done
 
-- The remaining deferred surfaces: a subset of controller/worker routes,
-  CRD spec fields, and CLI commands that no journey asserts yet —
-  `status: deferred` with a `KA-106` note in `matrix.yaml`.
+- Filling coverage: the journeys do not yet exercise every surface the
+  extractor lists (CLI commands, most daemon routes, condition states,
+  metrics, events, chart values, most CRD spec fields) — the gate prints
+  the open set per kind.
 - The dashboard Playwright suite (in-cluster, against the real server).
 - Real-cluster execution: only `--fake` and `--self-proof` have been
   exercised so far; the real kubectl/REST paths are unverified against a
   live cluster.
 - Mock format verification: no recorded real-engine samples exist yet, so
   all mock output formats are marked **unverified**
-  (`meta.mock_fidelity` in `matrix.yaml`; `mocks/samples/README.md`).
+  (`mocks/samples/README.md`).

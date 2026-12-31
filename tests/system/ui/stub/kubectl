@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+'use strict';
+
+// kubectl stand-in for the pass mode (STUB_PASS=1). The console specs create
+// and read cluster objects through kubectl; in pass mode the cluster is the
+// stub's /__cluster CR store, so this shim translates the argv shapes the
+// suite uses into calls against it. It is put on the PATH by run.sh --stub.
+//
+// Supported shapes (everything the suite 30-34 issues):
+//   -n NS get agent.kubeadp.io/NAME -o json
+//   -n NS get job.kubeadp.io/NAME -o json
+//   -n NS get job.kubeadp.io/NAME -o name
+//   apply -n NS -f -            (stdin: a Secret or a Project manifest)
+//   delete secret -n NS NAME --ignore-not-found
+//   delete project NAME -n NS --ignore-not-found
+//   -n NS patch agent.kubeadp.io/NAME --type merge -p '<json>'
+
+const BASE = (process.env.KUBADP_STUB_URL || 'http://127.0.0.1:4173').replace(/\/+$/, '');
+const args = process.argv.slice(2);
+
+function die(msg) {
+  process.stderr.write(msg + '\n');
+  process.exit(1);
+}
+
+async function call(path, method, body) {
+  const r = await fetch(BASE + path, {
+    method: method || 'GET',
+    headers: body ? { 'content-type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = await r.json(); } catch { /* no body */ }
+  return { status: r.status, data };
+}
+
+// The two manifest kinds the suite applies are flat two-level maps.
+function parseManifest(text) {
+  const o = {};
+  let section = null;
+  for (const raw of text.split('\n')) {
+    if (!raw.trim() || raw.trim().startsWith('#')) continue;
+    const line = raw.replace(/\t/g, '  ');
+    const m = line.match(/^(\s*)([A-Za-z0-9_.-]+):(.*)$/);
+    if (!m) continue;
+    const indent = m[1].length;
+    const key = m[2];
+    const val = m[3].trim().replace(/^['"]|['"]$/g, '');
+    if (indent === 0) {
+      section = key;
+      if (val === '') { o[key] = {}; continue; }
+      o[key] = val;
+      section = null;
+    } else if (section) {
+      o[section][key] = val;
+    }
+  }
+  return o;
+}
+
+function readStdin() {
+  return new Promise((resolve) => {
+    let s = '';
+    process.stdin.on('data', (c) => { s += c; });
+    process.stdin.on('end', () => resolve(s));
+  });
+}
+
+async function main() {
+  const nsIdx = args.indexOf('-n');
+  const ns = nsIdx >= 0 ? args[nsIdx + 1] : undefined;
+  // The first positional argument: not a flag, not the stdin marker '-',
+  // not the value of -n.
+  const verb = args.find((a) => a !== '-' && !a.startsWith('-') && !(nsIdx >= 0 && a === ns));
+  const resourceArg = args.find((a) => /\.kubeadp\.io\//.test(a));
+
+  if (verb === 'get' && resourceArg) {
+    const kind = resourceArg.split('.')[0];
+    const name = resourceArg.split('/')[1];
+    const asName = args.indexOf('-o') >= 0 && args[args.indexOf('-o') + 1] === 'name';
+    const { status, data } = await call('/__cluster/get?kind=' + kind + '&ns=' + encodeURIComponent(ns) + '&name=' + encodeURIComponent(name));
+    if (status === 404) {
+      die('Error from server (NotFound): ' + kind + 's.kubeadp.io "' + name + '" not found');
+    }
+    if (asName) {
+      process.stdout.write(kind + '.kubeadp.io/' + name + '\n');
+    } else {
+      process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+    }
+    return;
+  }
+
+  if (verb === 'apply' && args.includes('-f')) {
+    const text = await readStdin();
+    const man = parseManifest(text);
+    const kind = man.kind === 'Secret' ? 'secret' : man.kind === 'Project' ? 'project' : man.kind;
+    const name = (man.metadata || {}).name;
+    const body = { kind, ns: ns || (man.metadata || {}).namespace, name };
+    if (man.data) body.data = man.data;
+    if (man.spec) body.spec = man.spec;
+    const { status } = await call('/__cluster/apply', 'POST', body);
+    if (status !== 200) die('error applying ' + kind + '/' + name);
+    process.stdout.write((kind === 'secret' ? 'secret' : kind + '.kubeadp.io') + '/' + name + ' configured\n');
+    return;
+  }
+
+  if (verb === 'delete') {
+    const kind = args[1]; // 'secret' or 'project'
+    const name = args.find((a) => a !== kind && !a.startsWith('-') && a !== ns);
+    const { status } = await call('/__cluster/delete', 'POST', { kind, ns, name });
+    if (status !== 200) die('error deleting ' + kind + '/' + name);
+    process.stdout.write(kind + ' "' + name + '" deleted\n');
+    return; // --ignore-not-found: always exit 0
+  }
+
+  if (verb === 'patch' && resourceArg) {
+    const kind = resourceArg.split('.')[0];
+    const name = resourceArg.split('/')[1];
+    const pIdx = args.indexOf('-p');
+    if (pIdx < 0) die('patch: missing -p');
+    let patch;
+    try { patch = JSON.parse(args[pIdx + 1]); } catch (e) { die('patch: bad JSON: ' + e.message); }
+    const { status, data } = await call('/__cluster/patch', 'POST', { kind, ns, name, patch });
+    if (status !== 200) die('error patching ' + kind + '/' + name);
+    process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+    return;
+  }
+
+  die('kubectl shim: unsupported argv: ' + args.join(' '));
+}
+
+main().catch((e) => die('kubectl shim: ' + e.message));

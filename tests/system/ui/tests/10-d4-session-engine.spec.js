@@ -5,14 +5,15 @@
 //
 // Sessions belong to an orchestrator agent; each session must run that agent's
 // engine. So every session of `j1-agent` (engine 'mock') must report an engine
-// of 'mock' on the orchestrator's "Orchestrator Sessions" tab and in the
-// agentsessions API. The J6-02 system case asserts the API; here the dashboard
-// session rows are compared against BOTH the fixture manifest (the agent
-// engine) and the REST endpoint — the defect is a session page offering an
-// engine other than the agent's.
+// of 'mock' on the orchestrator's Sessions tab and in the agentsessions API.
+// The J6-02 system case asserts the API; here the dashboard session engines
+// are compared against BOTH the fixture manifest (the agent engine) and the
+// REST endpoint — the defect is a session page offering an engine other than
+// the agent's. The newest dashboard no longer shows the engine on the row; it
+// is rendered in the session's Config tab, which is where the reader reads it.
 //
-//   session-engine-dashboard -> each session row's engine equals the fixture
-//                               agent engine
+//   session-engine-dashboard -> each session Config-tab engine equals the
+//                               fixture agent engine
 //   session-engine-rest      -> each REST agentsessions entry's engine agrees
 //                               with the fixture agent engine
 //   session-engine-agree     -> the dashboard and the REST endpoint agree
@@ -44,15 +45,15 @@ test.describe('D4 agent detail — session engine', () => {
     if (rows.length !== wantSessions.length) {
       fail(`sessions tab shows ${rows.length} session(s), fixture has ${wantSessions.length}; names=${JSON.stringify(rows.map((e) => e.name))}`);
     }
+    const dashEngines = [];
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       equal(row.name, wantSessions[i].name, `session[${i}] name (dashboard vs fixture)`);
-      // The engine chip is visible on the desktop project (the strict gate).
-      // On narrow viewports it is hidden; the desktop reader still runs the
-      // comparison, and the agree-sub-check below is viewport independent.
-      if (row.engine !== null) {
-        equal(row.engine, engineDisplayName(wantEngine), `session[${i}] engine (dashboard vs fixture agent engine)`);
-      }
+      // The engine chip was removed from the row; the engine is rendered in
+      // the session's Config tab.
+      const eng = await agentDetail.sessionEngine(row.name);
+      dashEngines.push(eng);
+      equal(eng, engineDisplayName(wantEngine), `session[${i}] engine (dashboard Config tab vs fixture agent engine)`);
     }
 
     // ================= REST agentsessions endpoint =================
@@ -72,9 +73,7 @@ test.describe('D4 agent detail — session engine', () => {
 
     // sub-check: the dashboard and the REST endpoint agree on the engine per row
     for (let i = 0; i < rows.length; i++) {
-      if (rows[i].engine !== null) {
-        equal(rows[i].engine, engineDisplayName(apiRows[i % apiRows.length].engine), `session[${i}] engine (dashboard vs REST)`);
-      }
+      equal(dashEngines[i], engineDisplayName(apiRows[i % apiRows.length].engine), `session[${i}] engine (dashboard vs REST)`);
     }
   });
 });

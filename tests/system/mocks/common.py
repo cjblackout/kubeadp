@@ -237,6 +237,24 @@ def write_file(base, rel, content):
         f.write(content)
 
 
+def write_large_file(base, rel, mb, ch="x"):
+    """Generate a worktree file of `mb` megabytes filled with `ch` (scenario
+    key ``large_files``); the payload is produced at run time, not stored in
+    scenarios.py."""
+    path = os.path.join(base, rel)
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    chunk = (ch[0] * (1024 * 1024)).encode("utf-8")
+    whole = int(mb)
+    with open(path, "wb") as f:
+        for _ in range(whole):
+            f.write(chunk)
+        rest = int(round((mb - whole) * 1024 * 1024))
+        if rest:
+            f.write(chunk[:rest])
+
+
 def todo_items(sc):
     """The scenario's to-do list as the engines' native TodoWrite input: a list
     of {content, status} (the native format has no per-item id)."""

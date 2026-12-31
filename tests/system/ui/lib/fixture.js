@@ -243,7 +243,7 @@ const DEFAULT_FIXTURE = {
 };
 
 function load() {
-  if (env.selfProof) {
+  if (env.selfProof || env.offline) {
     // Bind the namespace/job/agent names to the live env so page objects and
     // fixture agree even when run against the stub with custom names.
     return {

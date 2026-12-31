@@ -3,13 +3,16 @@
 // J1 dashboard journey, step 2: the Overview tab. Every displayed value is
 // compared against the REST API and the kubectl CR:
 //   header (name/phase/namespace), grid (duration/timeout/pod), description,
-//   agent link, worker panel (job id/status/engine/model/branch/commit/tokens/
-//   cost/result/commits) and conditions.
+//   agent link, worker panel (job id/status display name/engine/model/
+//   branch/commit/tokens/cost/commits) and conditions. The worker's result
+//   text is compared against the fixture too: in the worker panel's <pre>
+//   (older console, stub) or on the Transcript tab (newest console, which
+//   has no result block in the panel).
 
 const { test } = require('./fixtures');
 const { equal, deepEqual, includes, expectRelativeTime, fail } = require('../lib/assert');
 const { conditionLabel, reasonLabel } = require('../lib/conditions');
-const { engineDisplayName } = require('../lib/env');
+const { engineDisplayName, workerStatusDisplay } = require('../lib/env');
 
 test.describe('J1 job detail — overview', () => {
   test('header, grid, description, agent, worker panel and conditions match API + CR', async ({
@@ -70,7 +73,8 @@ test.describe('J1 job detail — overview', () => {
     if (!wp) fail('overview: worker panel [data-testid=job-worker-panel] not rendered');
 
     equal(wp['Job ID'], apiJob.jobId, 'worker panel Job ID');
-    equal(wp['Status'], w.status, 'worker panel Status');
+    // the console shows the worker state as a display name (done -> Completed, ...)
+    equal(wp['Status'], workerStatusDisplay(w.status), 'worker panel Status');
     equal(wp['Engine'], engineDisplayName(w.engine), 'worker panel Engine');
     equal(wp['Model'], w.model || '-', 'worker panel Model');
     equal(wp['Branch'], w.branch, 'worker panel Branch');
@@ -93,8 +97,16 @@ test.describe('J1 job detail — overview', () => {
       if (wp['Cost'] !== null) fail(`worker panel shows Cost "${wp['Cost']}" but API has no cost`);
     }
 
-    // result text verbatim (dashboard vs fixture, API vs fixture)
-    equal((wp['Result'] || '').trim(), fx.worker.result, 'worker panel Result vs fixture');
+    // result text (dashboard vs fixture, API vs fixture). The older console
+    // and the stub render it in a <pre> of the worker panel; the newest
+    // console has no result block in the panel — the result is the
+    // worker's final message on the Transcript tab.
+    if (wp['Result'] !== null) {
+      equal(wp['Result'].trim(), fx.worker.result, 'worker panel Result vs fixture');
+    } else {
+      const transcript = await jobDetail.transcriptTextV2();
+      includes(transcript, fx.worker.result, 'transcript shows the worker result');
+    }
     equal((w.result || '').trim(), fx.worker.result, 'API worker.result vs fixture');
 
     // commits line: 8-char slices joined by ", "
@@ -106,18 +118,13 @@ test.describe('J1 job detail — overview', () => {
       }
     }
 
-    // started/finished are locale renderings — compare they exist and parse
+    // started/finished are relative renderings of the API timestamps
+    // (same compact format as the overview grid)
     if (w.startedAt) {
-      if (!wp['Started']) fail('worker panel Started missing although API has startedAt');
-      if (Number.isNaN(Date.parse(wp['Started']))) {
-        fail(`worker panel Started "${wp['Started']}" is not a parseable date`);
-      }
+      expectRelativeTime(wp['Started'], w.startedAt, 'worker panel Started');
     }
     if (w.finishedAt) {
-      if (!wp['Finished']) fail('worker panel Finished missing although API has finishedAt');
-      if (Number.isNaN(Date.parse(wp['Finished']))) {
-        fail(`worker panel Finished "${wp['Finished']}" is not a parseable date`);
-      }
+      expectRelativeTime(wp['Finished'], w.finishedAt, 'worker panel Finished');
     }
 
     // not a lost job in J1

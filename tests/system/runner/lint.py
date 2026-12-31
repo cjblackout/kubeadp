@@ -1,10 +1,9 @@
 """Lint for the system-test rules 1 and 4 (see tests/system/README.md).
 
-Scope: the journey case code (tests/system/journeys/*.py) and the coverage
-table (tests/system/matrix.yaml). The runner, truth helpers and the mock
-engines are test harness, not cases, so the case rules do not apply to them
-(the harness legitimately uses `subprocess` for real tool calls and plain
-control flow).
+Scope: the journey case code (tests/system/journeys/*.py). The runner, truth
+helpers and the mock engines are test harness, not cases, so the case rules
+do not apply to them (the harness legitimately uses `subprocess` for real
+tool calls and plain control flow).
 
 Rule 1 -- a case asserts a RESULT against an independent source of truth
 (the cluster, the worker pod filesystem, or what the scripted model was told
@@ -24,14 +23,24 @@ source-file grep, or a swallowed failure:
        simulated one (fake_product.FakeCluster / FakePodFS / FakeREST)
        define with a compatible signature -- a case that leans on a
        simulation-only helper would not run on a real cluster
+  R1-9 a `*.code` status comparison alone never covers a route: when the
+       function proves no content and the label group has only `*.code`
+       comparisons, the case must prove the answer's content or the call's
+       effect with ctx.prove* (the route would otherwise only be `applied`)
 
 Rule 4 -- no defect/waiver marker without a Vikunja id:
   R4 any of `known-defect`, `known defect`, `known issue`, `known bug`,
      `xfail`, `expected failure` in code, comments or strings requires a
      `KA-<n>` identifier within 5 lines.
 
-Matrix rows: a `status: deferred` row must carry a `KA-<n>` id in its note;
-a `status: unsupported` row must carry the expected status code.
+Rule 2 -- a case proves the product, not the simulation:
+  R2-1 a journey imports no part of the simulation (fake_*)
+  R2-2 no `status` in an object a journey builds or changes: the API server
+       drops it and no user can set it; the product has to reach the state
+  R2-3 no branch or value for the simulation only (`mode == "fake"`)
+  R2-4 no proof that cannot fail: a value compared with itself or two constants
+  R2-6 no proof of a comparison with a status code (`code == 200, True`)
+  R2-5 no recording of a surface without an assertion (`ctx.surfaces.prove`)
 
 Only stdlib. Run: python3 tests/system/runner/lint.py
 """
@@ -382,10 +391,107 @@ def lint_python(path: str) -> None:
         if not _proc_read(tree, var):
             add(path, lineno, "R1-5",
                 "subprocess.run(check=False) result %r is never inspected" % var)
+    _check_status_code_only(tree, path)
+    _check_simulation(tree, path)
     podfs_vars = _realfit_podfs_vars(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             _check_realfit(node, path, podfs_vars)
+
+
+# ---------------------------------------------------------------------------
+# Rule 2: a case proves the product, not the simulation.
+def _check_simulation(tree: ast.AST, path: str) -> None:
+    for node in ast.walk(tree):
+        names = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or ""] + [a.name for a in node.names]
+        for n in names:
+            if n.split(".")[-1].startswith("fake_"):
+                add(path, node.lineno, "R2-1", "journey imports the simulation (%s)" % n)
+        if isinstance(node, ast.Dict):
+            keys = {k.value: v for k, v in zip(node.keys, node.values)
+                    if isinstance(k, ast.Constant)}
+            st = keys.get("status")
+            if st is not None and ("apiVersion" in keys or "metadata" in keys) \
+                    and not (isinstance(st, ast.Dict) and not st.keys):
+                add(path, node.lineno, "R2-2", "hand-written status in an object")
+        if isinstance(node, (ast.Assign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for x in targets:
+                while isinstance(x, ast.Subscript):
+                    if isinstance(x.slice, ast.Constant) and x.slice.value == "status":
+                        add(path, node.lineno, "R2-2", "hand-written status in an object")
+                        break
+                    x = x.value
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            name = node.func.attr
+            i = {"prove": 2, "prove_in": 2, "assert_eq": 1, "assert_in": 1}.get(name)
+            if i is not None and len(node.args) > i + 1:
+                x, y = node.args[i], node.args[i + 1]
+                if ast.dump(x) == ast.dump(y) or (isinstance(x, ast.Constant)
+                                                  and isinstance(y, ast.Constant)):
+                    add(path, node.lineno, "R2-4", "this proof cannot fail")
+            if name in ("prove", "prove_in") and any(
+                    isinstance(c, ast.Compare) and any(
+                        isinstance(k, ast.Constant) and type(k.value) is int and 100 <= k.value < 600
+                        for k in [c.left] + c.comparators)
+                    for a in node.args[2:4] for c in ast.walk(a)):
+                add(path, node.lineno, "R2-6", "proof of a status code")
+            if name.startswith("prove") and isinstance(node.func.value, ast.Attribute) \
+                    and node.func.value.attr == "surfaces":
+                add(path, node.lineno, "R2-5", "surface recorded without an assertion")
+        if isinstance(node, ast.Compare):
+            for c in [node.left] + node.comparators:
+                if isinstance(c, ast.Constant) and c.value == "fake":
+                    add(path, node.lineno, "R2-3", "branch for the simulation only")
+
+
+# Rule 1, R1-9: a route is not covered by comparing the status code alone.
+# A `*.code` label is a violation when, within the same function, every label
+# sharing its first component is also a bare `*.code` comparison AND the
+# function never proves content (ctx.prove/prove_in/prove_pattern/
+# prove_condition). The route then only appears as `applied` in the coverage
+# gate; a case must prove the answer's content (or the call's effect) instead.
+# ---------------------------------------------------------------------------
+_PROVE_NAMES = {"prove", "prove_in", "prove_pattern", "prove_condition"}
+
+
+def _const_label(node: ast.expr) -> str:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+
+
+def _check_status_code_only(tree: ast.AST, path: str) -> None:
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        labels: list[tuple[int, str]] = []
+        has_prove = False
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Call):
+                continue
+            f = node.func
+            name = f.id if isinstance(f, ast.Name) else (f.attr if isinstance(f, ast.Attribute) else "")
+            if name in _PROVE_NAMES:
+                has_prove = True
+            if name in ("assert_eq", "assert_in", "assert_not_in",
+                        "assert_true", "assert_regex") and node.args:
+                label = _const_label(node.args[0])
+                if label:
+                    labels.append((node.lineno, label))
+        for lineno, label in labels:
+            if not label.endswith(".code"):
+                continue
+            group = label.split(".")[0]
+            if has_prove:
+                continue
+            if all(other.endswith(".code") for _, other in labels
+                   if other.split(".")[0] == group):
+                add(path, lineno, "R1-9",
+                    "status-code-only coverage for %r (prove the answer's "
+                    "content or the call's effect with ctx.prove*)" % label)
 
 
 # ---------------------------------------------------------------------------
@@ -401,51 +507,6 @@ def lint_rule4(path: str, text: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Matrix rows: deferred requires a KA id in the row
-# ---------------------------------------------------------------------------
-def lint_matrix(path: str, text: str) -> None:
-    marker = "\n  - kind: "
-    pos = 0
-    while True:
-        idx = text.find(marker, pos)
-        if idx < 0:
-            break
-        start = idx + 1
-        nxt = text.find(marker, start)
-        row = text[start: nxt if nxt >= 0 else len(text)]
-        line = text.count("\n", 0, start) + 1
-        if "status: deferred" in row and not KA_ID.search(row):
-            add(path, line, "R4", "deferred matrix row without a KA-<n> id in its note")
-        if "status: unsupported" in row and "expect:" not in row:
-            add(path, line, "R1-0", "unsupported matrix row without an expected status")
-        pos = start
-
-
-# ---------------------------------------------------------------------------
-def _check_matrix_drift(matrix: str, committed: str) -> None:
-    """matrix.yaml is GENERATED (make system-matrix -> tests/system/matrix_gen.py).
-
-    Hand edits are wiped on regeneration, so the J2-J4 capability->case mappings
-    must live in matrix_gen.py. Fail the lint run when the committed file differs
-    from the freshly generated one (catches both hand edits and a stale file)."""
-    sys.path.insert(0, SYS)
-    try:
-        import matrix_gen
-    except (ImportError, OSError, SyntaxError) as e:
-        add(matrix, 0, "R1-0", "cannot import matrix_gen to check drift: %s" % e)
-        return
-    try:
-        generated = matrix_gen.render(ROOT)
-    except Exception as e:  # noqa: BLE001 - a generator crash is a lint failure
-        add(matrix, 0, "R1-0", "matrix_gen.render failed: %s" % e)
-        return
-    if generated != committed:
-        add(matrix, 0, "MATRIX-DRIFT",
-            "matrix.yaml differs from the generated output (hand edit? run "
-            "`make system-matrix` or move the mapping into matrix_gen.py)")
-
-
-# ---------------------------------------------------------------------------
 def main() -> int:
     # Case code only: the journeys. The runner/truth/mock harness is excluded
     # (it is not a case: it makes real tool calls and control-flow decisions).
@@ -455,19 +516,19 @@ def main() -> int:
         for fn in sorted(os.listdir(journeys)):
             if fn.endswith(".py") and not fn.startswith("_"):
                 py_files.append(os.path.join(journeys, fn))
+    if len(sys.argv) > 1:  # only the journeys of the named case prefixes
+        want = tuple(a.lower() + "_" for a in sys.argv[1:])
+        py_files = [p for p in py_files if os.path.basename(p).startswith(want)]
+        if not py_files:
+            print("lint: no journey file for %s" % " ".join(sys.argv[1:]))
+            return 1
     for p in py_files:
         lint_python(p)
         with open(p, "r", encoding="utf-8") as f:
             lint_rule4(p, f.read())
-    matrix = SYS + "/matrix.yaml"
-    if os.path.exists(matrix):
-        with open(matrix, "r", encoding="utf-8") as f:
-            text = f.read()
-        lint_matrix(matrix, text)
-        _check_matrix_drift(matrix, text)
 
     if not VIOLATIONS:
-        print("lint: no violations (rules 1 & 4, %d journey files)" % len(py_files))
+        print("lint: no violations (rules 1, 2 and 4, %d journey files)" % len(py_files))
         return 0
     for path, line, code, msg in sorted(VIOLATIONS, key=lambda x: (x[0], x[1])):
         rel = path[len(ROOT) + 1:] if path.startswith(ROOT) else path

@@ -10,6 +10,7 @@ cluster.get / cluster.list_labeled.
 
 from __future__ import annotations
 
+import datetime as _dt
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -45,6 +46,55 @@ def _valid_cron(schedule: str) -> bool:
                 if not (lo <= int(piece) <= hi):
                     return False
     return True
+
+
+def _field_matches(expr: str, value: int, lo: int, hi: int) -> bool:
+    """One cron field against one value: '*', '*/n', exact, lists, ranges."""
+    for part in expr.split(","):
+        if part == "*" or part == "?":
+            return True
+        step = 1
+        if "/" in part:
+            part, s = part.split("/", 1)
+            step = int(s)
+        if part == "*":
+            start, end = lo, hi
+        elif "-" in part:
+            a, b = part.split("-", 1)
+            start, end = int(a), int(b)
+        else:
+            start = end = int(part)
+        if start <= value <= end and (value - start) % step == 0:
+            return True
+    return False
+
+
+def _next_fire(schedule: str, after: _dt.datetime) -> _dt.datetime:
+    """The next fire of a 5-field cron expression after `after` (UTC),
+    the schedule loop the controller runs (cronjob_controller.go)."""
+    bounds = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))
+    fields = schedule.split()
+    candidate = after.replace(second=0, microsecond=0) + _dt.timedelta(minutes=1)
+    for _ in range(366 * 24 * 60):
+        if (_field_matches(fields[0], candidate.minute, *bounds[0])
+                and _field_matches(fields[1], candidate.hour, *bounds[1])
+                and _field_matches(fields[2], candidate.day, *bounds[2])
+                and _field_matches(fields[3], candidate.month, *bounds[3])
+                and _field_matches(fields[4], candidate.weekday(), *bounds[4])):
+            return candidate
+        candidate += _dt.timedelta(minutes=1)
+    return candidate
+
+
+def _rfc3339(t: _dt.datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_rfc3339(s: str) -> Optional[_dt.datetime]:
+    try:
+        return _dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, TypeError):
+        return None
 
 
 def to_response(crd: Dict[str, Any]) -> Dict[str, Any]:
@@ -124,6 +174,12 @@ class FakeCronBackend:
         if body.get("description"):
             jt["description"] = body["description"]
         jt["agentRef"] = {"name": agent_ref["name"]}
+        # The run settings live in the job template (the real handler maps
+        # the body fields onto jobTemplate.spec).
+        if body.get("project"):
+            jt["project"] = body["project"]
+        if body.get("model"):
+            jt["model"] = body["model"]
         spec: Dict[str, Any] = {"schedule": schedule, "jobTemplate": {"spec": jt}}
         if cp:
             spec["concurrencyPolicy"] = cp
@@ -144,7 +200,9 @@ class FakeCronBackend:
                          "labels": {}},
             "spec": spec,
             "status": {"active": 0, "totalExecutions": 0,
-                       "nextScheduleTime": self._ts(), "conditions": []},
+                       "nextScheduleTime": _rfc3339(_next_fire(
+                           schedule, _dt.datetime.utcnow())),
+                       "conditions": []},
         }
         self.cluster.apply(crd)
         return {"code": 201, "obj": to_response(self._crd(name))}
@@ -153,9 +211,12 @@ class FakeCronBackend:
         crd = self._crd(name)
         if crd is None:
             return self._err("CronJob not found", 404)
-        return {"code": 200, "obj": to_response(crd)}
+        self._fire_due(crd)
+        return {"code": 200, "obj": to_response(self._crd(name))}
 
     def list(self) -> Dict[str, Any]:
+        for o in self.cluster.list("cronjob", self.namespace):
+            self._fire_due(o)
         items = [to_response(o) for o in self.cluster.list("cronjob", self.namespace)]
         return {"code": 200, "obj": {"cronJobs": items, "total": len(items)}}
 
@@ -204,10 +265,26 @@ class FakeCronBackend:
         if crd is None:
             return self._err("CronJob not found", 404)
         crd["spec"]["suspend"] = val
+        # cronjob_controller.go:131-135: a suspended CronJob carries
+        # Ready=False/Suspended until it is resumed.
+        conds = crd["status"].setdefault("conditions", [])
+        ready = {"type": "Ready", "lastTransitionTime": self._ts()}
+        for c in conds:
+            if c.get("type") == "Ready":
+                ready = c
+                break
         if val:
             crd["status"].pop("nextScheduleTime", None)
+            ready.update({"status": "False", "reason": "Suspended",
+                          "message": "CronJob is suspended"})
         else:
-            crd["status"]["nextScheduleTime"] = self._ts()
+            crd["status"]["nextScheduleTime"] = _rfc3339(_next_fire(
+                crd["spec"].get("schedule", "* * * * *"),
+                _dt.datetime.utcnow()))
+            ready.update({"status": "True", "reason": "Scheduled",
+                          "message": "Waiting for next schedule"})
+        if ready not in conds:
+            conds.append(ready)
         self.cluster.apply(crd)
         return {"code": 200, "obj": to_response(self._crd(name))}
 
@@ -239,6 +316,8 @@ class FakeCronBackend:
         crd = self._crd(name)
         if crd is None:
             return self._err("CronJob not found", 404)
+        self._fire_due(crd)
+        crd = self._crd(name)
         # Handler prechecks (409 when the trigger is skipped), then always
         # sets the annotation; the controller removes it + reconciles.
         reason, message = self._precheck(crd)
@@ -247,12 +326,16 @@ class FakeCronBackend:
         self._reconcile(name)
         if reason:
             return self._err("CronJob trigger skipped", 409, message)
+        # cronjob_controller.go:176: a manual trigger that creates the Job
+        # emits Triggered.
+        self.cluster._emit("CronJob", name, "Triggered")
         return {"code": 200, "obj": {"message": 'CronJob "%s" triggered' % name}}
 
     def history(self, name: str) -> Dict[str, Any]:
         crd = self._crd(name)
         if crd is None:
             return self._err("CronJob not found", 404)
+        self._fire_due(crd)
         items = sorted(self._children(name),
                        key=lambda j: (j.get("metadata") or {}).get("creationTimestamp", ""),
                        reverse=True)
@@ -283,13 +366,23 @@ class FakeCronBackend:
         agent = (jt.get("agentRef") or {}).get("name", "")
         self._seq += 1
         jobname = "%s-%d" % (name, 1000000000 + self._seq)
+        # The controller materializes the job template as the Job spec:
+        # the child runs with every setting the template carries, not a
+        # hand-picked subset (internal/controller/cronjob_controller.go
+        # buildJobFromTemplate).
+        job_spec: Dict[str, Any] = dict(jt)
+        if not job_spec.get("agentRef") and agent:
+            job_spec["agentRef"] = {"name": agent}
         job = {
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "Job",
             "metadata": {"name": jobname, "namespace": self.namespace,
                          "uid": str(uuid.uuid4()), "creationTimestamp": self._ts(),
-                         "labels": {CRON_LABEL: name}, "annotations": {}},
-            "spec": {"agentRef": {"name": agent}},
+                         "labels": {CRON_LABEL: name}, "annotations": {},
+                         # The job controller owns every Job it admits, cron
+                         # children included (kubeadp.io/worker-job).
+                         "finalizers": ["kubeadp.io/worker-job"]},
+            "spec": job_spec,
             "status": {"phase": "Running", "jobId": jobname},
         }
         self.cluster.apply(job)
@@ -309,6 +402,36 @@ class FakeCronBackend:
         job.setdefault("metadata", {}).setdefault("annotations", {})[STOP_ANN] = "true"
         job["status"]["phase"] = "Completed"
         self.cluster.apply(job)
+
+    def _fire_due(self, crd: Dict[str, Any]) -> None:
+        """The scheduled path of the controller (cronjob_controller.go
+        :143-176, :428-435): every pass fires the schedules that came
+        due, under the concurrency policy."""
+        if crd.get("spec", {}).get("suspend"):
+            return
+        name = crd["metadata"]["name"]
+        nxt = _parse_rfc3339(crd["status"].get("nextScheduleTime", ""))
+        if nxt is None:
+            return
+        now = _dt.datetime.utcnow()
+        while nxt <= now:
+            reason, _msg = self._precheck(crd)
+            if reason == "MaxRetainedJobsReached":
+                pass  # the schedule is skipped and advanced
+            elif reason == "ActiveJobExists":
+                pass  # Forbid: skipped while a child runs
+            else:
+                if self._active(crd):
+                    # Replace stops the active children first and says
+                    # so (:428-435).
+                    self.cluster._emit("CronJob", name, "ReplacedJobs")
+                    for job in self._active(crd):
+                        self._stop_child(job)
+                self._create_child(crd)
+            crd["status"]["lastScheduleTime"] = _rfc3339(nxt)
+            nxt = _next_fire(crd["spec"].get("schedule", "* * * * *"), nxt)
+        crd["status"]["nextScheduleTime"] = _rfc3339(nxt)
+        self.cluster.apply(crd)
 
     def _reconcile(self, name: str) -> None:
         # Mirror the real MANUAL-TRIGGER path (cronjob_controller.go): it
@@ -339,6 +462,8 @@ class FakeCronBackend:
             self.cluster.apply(crd)
             return
         # Replace stops the active children first.
+        if self._active(crd):
+            self.cluster._emit("CronJob", name, "ReplacedJobs")
         for job in self._active(crd):
             self._stop_child(job)
         self._create_child(crd)

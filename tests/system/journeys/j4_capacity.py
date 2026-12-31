@@ -23,6 +23,8 @@ _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
+import observe
+
 from framework import CaseSpec
 from lib.wait import poll_until
 from truth import job_worker
@@ -121,6 +123,11 @@ def run_queueing_order(ctx, engine):
     ctx.assert_true("j2.queued.cond", _cond(_fresh(ctx, n2).get("status", {}).get("conditions"),
                                             "Queued", "AgentAtCapacity"),
                     "j2 conds=%r" % _fresh(ctx, n2).get("status", {}).get("conditions"))
+    observe.prove_outcome(ctx, "job", n2,
+                          events=["Queued"],
+                          conditions=[("Queued", "True", "AgentAtCapacity")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          label="j4.outcome")
     ctx.assert_eq("j3.phase", _fresh(ctx, n3).get("status", {}).get("phase"), "Queued")
     # Free the running job's slot; the FIRST queued job is admitted (FIFO).
     ctx.env.cluster.free_job(n1, ns)
@@ -157,7 +164,8 @@ def run_retry_while_full(ctx, engine):
                           "ActionQueued", "WaitingForCapacity"),
                     "conds=%r" % fresh.get("status", {}).get("conditions"))
     # Nothing of the retry ran: first run's result is unchanged, no retry action recorded.
-    ctx.assert_eq("held.not.executed.result", job_worker(fresh).get("result"), orig_result)
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/retry",
+              job_worker(fresh).get("result"), orig_result, "held.not.executed.result")
     retry_actions = [a for a in (fresh.get("status", {}).get("actions") or [])
                      if (a or {}).get("type") == "retry"]
     ctx.assert_eq("held.no.retry.action", retry_actions, [])
@@ -194,7 +202,8 @@ def run_cancel_queued_retry(ctx, engine):
                     "conds=%r" % fresh.get("status", {}).get("conditions"))
     code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/kill", {})
     ctx.assert_eq("kill.status.code", code, 200)
-    ctx.assert_eq("kill.status", (body or {}).get("status"), "killed")
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/kill",
+              (body or {}).get("status"), "killed", "kill.status")
     after = _fresh(ctx, name)
     ctx.assert_true("after.phase",
                     after.get("status", {}).get("phase") == "Completed",
@@ -258,7 +267,8 @@ def run_queued_retry_waits_without_expiring(ctx, engine):
                     _cond(fresh.get("status", {}).get("conditions"),
                           "ActionQueued", "WaitingForCapacity"),
                     "conds=%r" % fresh.get("status", {}).get("conditions"))
-    ctx.assert_eq("held.not.executed.result", job_worker(fresh).get("result"), orig_result)
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/retry",
+              job_worker(fresh).get("result"), orig_result, "held.not.executed.result")
     retry_actions = [a for a in (fresh.get("status", {}).get("actions") or [])
                      if (a or {}).get("type") == "retry"]
     ctx.assert_eq("held.no.retry.action", retry_actions, [])

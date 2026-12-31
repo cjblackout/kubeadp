@@ -26,6 +26,10 @@ DEFAULT_DESCRIPTION = "scenario:j1_edit"
 DEFAULT_WORKDIR = "/workspace"
 
 
+# Four agents have to fit into the storage quota of a test cluster.
+SMALL_VOLUMES = {"sessions": {"size": "1Gi"}, "workspace": {"size": "2Gi"}}
+
+
 def _rest_client() -> rest_mod.RestClient:
     base = os.environ.get("KUBEADP_API_BASE", "").strip()
     if not base:
@@ -60,17 +64,16 @@ def _ensure_agent(
         gitea_url, creds = gitea.ensure_gitea()
         repo_url = f"{gitea_url}/{creds[0]}/j1-proj.git" if creds else f"{gitea_url}/j1-proj.git"
         imgs = truth.agent_image()
+        cluster.create_project("j1-proj", namespace, {
+            "displayName": "J1",
+            "contexts": [{"name": "j1-proj", "type": "Git", "mountPath": "j1-proj",
+                          "git": {"repository": repo_url}}],
+        })
         spec: Dict[str, Any] = {
             "engine": "antigravity",
             "workspaceDir": workdir,
-            "contexts": [
-                {
-                    "name": "j1-proj",
-                    "type": "Git",
-                    "mountPath": "j1-proj",
-                    "git": {"repository": repo_url},
-                }
-            ],
+            "projects": [{"name": "j1-proj"}],
+            "persistence": SMALL_VOLUMES,
             "quota": {
                 "provider": {
                     "enforcement": "Audit",
@@ -98,7 +101,7 @@ def _ensure_orchestrator_and_sessions(
                 "engine": "antigravity",
                 "hosts": ["sessions"],
                 "workspaceDir": workdir,
-                "orchestrator": {},
+                "persistence": SMALL_VOLUMES,
                 **imgs,
             },
         )
@@ -110,7 +113,8 @@ def _ensure_orchestrator_and_sessions(
                     "apiVersion": "kubeadp.io/v1alpha1",
                     "kind": "AgentSession",
                     "metadata": {"name": sname, "namespace": namespace},
-                    "spec": {"agentRef": {"name": orch_name}},
+                    "spec": {"agentRef": {"name": orch_name}, "project": "mock-project",
+                             "model": "mock-model-a", "acceptTerms": True},
                 }
             )
 
@@ -130,7 +134,8 @@ def _ensure_conditions_agent(
                 "engine": "antigravity",
                 "hosts": ["sessions"],
                 "workspaceDir": workdir,
-                "orchestrator": {
+                "persistence": SMALL_VOLUMES,
+                "sessions": {
                     "instructions": {"global": {"name": "missing-instructions-cm", "key": "global.md", "optional": True}}
                 },
                 "podSpec": {
@@ -157,6 +162,7 @@ def _ensure_auth_agent(
             {
                 "engine": "claude-code",
                 "workspaceDir": workdir,
+                "persistence": SMALL_VOLUMES,
                 **imgs,
             },
         )
@@ -184,6 +190,8 @@ def _ensure_j1_job(
 
     spec = {
         "agentRef": {"name": agent_name},
+        "project": "j1-proj",
+        "model": "mock-model-a",
         "description": description,
     }
     return cluster.create_job(
@@ -212,7 +220,8 @@ def _ensure_empty_todo_job(
     return cluster.create_job(
         name=job_name,
         namespace=namespace,
-        spec={"agentRef": {"name": agent_name}, "description": description},
+        spec={"agentRef": {"name": agent_name}, "project": "j1-proj", "model": "mock-model-a",
+              "description": description},
         scenario="j6_todo_empty",
         engine="antigravity",
         prompt=description,

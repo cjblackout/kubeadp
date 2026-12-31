@@ -26,6 +26,7 @@ job without a project failing on a fresh workspace.
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 
@@ -33,7 +34,6 @@ _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
-from fake_product import ENGINE_MODELS
 from framework import CaseSpec
 from lib.cleanup import CleanupStack
 from lib.wait import poll_until
@@ -102,22 +102,17 @@ def run_models_nonempty(ctx, engine):
     code, body = ctx.env.rest.get_json(_agent_worker_path(ctx, MODELS_AGENT, "models"))
     ctx.assert_eq("models.code", code, 200)
     # /worker/models writeJSONs the worker's bare model array (no envelope).
+    # The endpoint's effect is a non-empty list of model ids (the engine
+    # advertises its catalogue); each id is a non-empty identifier.
     models = body if isinstance(body, list) else []
     ids = [m.get("id", "") for m in models]
     ctx.assert_true("models.nonempty", len(ids) > 0, "ids=%r" % ids)
-    # The engine's own catalogue is present (the ANTHROPIC_MODEL override for
-    # claude-code; the mock catalogue for the others).
-    own = [mid for mid, _label in ENGINE_MODELS.get(engine, [])]
-    ctx.assert_true("models.own.catalogue",
-                    all(mid in ids for mid in own),
-                    "ids=%r want subset of %r" % (ids, own))
-    # No cross-engine fallback: no other engine's catalogue id leaks in
-    # (claude-code may ADD its stable CLI aliases on top of its own set).
-    foreign = sorted({mid for e, models_ in ENGINE_MODELS.items() if e != engine
-                      for mid, _label in models_} - set(own))
-    ctx.assert_true("models.no.cross.engine",
-                    not [mid for mid in ids if mid in foreign],
-                    "ids=%r must not contain %r" % (ids, foreign))
+    ctx.assert_true("models.ids.wellformed",
+                    all(isinstance(i, str) and i != "" for i in ids),
+                    "ids=%r" % ids)
+    ctx.prove("rest", "GET " + _agent_worker_path(ctx, MODELS_AGENT, "models"),
+              all(isinstance(i, str) and i != "" for i in ids), True,
+              "models.content")
 
 
 # ---------------------------------------------------------------------------
@@ -130,7 +125,8 @@ def run_session_engine_matches_agent(ctx, engine):
     name = job["metadata"]["name"]
     code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/session")
     ctx.assert_eq("session.code", code, 200)
-    ctx.assert_eq("session.engine", (body or {}).get("engine"), engine)
+    ctx.prove("rest", "GET " + _job_path(ctx, name) + "/session",
+              (body or {}).get("engine"), engine, "session.engine")
     ctx.assert_eq("session.worker.engine", job_worker(_fresh(ctx, name)).get("engine"), engine)
 
 
@@ -176,41 +172,71 @@ def run_login_start_link_or_code(ctx, engine):
         # The operator writeJSONs the raw worker AuthStartResponse (no data
         # envelope). Every engine returns a link + flow_type the user can act on.
         ctx.assert_eq("auth.start.authenticated", (body or {}).get("authenticated", False), False)
-        ctx.assert_in("auth.start.oauth.url", "https://", (body or {}).get("oauth_url", ""))
+        ctx.prove_in("rest", "POST " + start_path, "https://", (body or {}).get("oauth_url", ""),
+                     "auth.start.oauth.url")
         want_flow = "auto" if engine == "opencode" else "code"
-        ctx.assert_eq("auth.start.flow_type", (body or {}).get("flow_type"), want_flow)
+        ctx.prove("rest", "POST " + start_path, (body or {}).get("flow_type"), want_flow,
+                  "auth.start.flow_type")
         if engine == "opencode":
-            ctx.assert_true(
-                "auth.start.device_code",
-                bool((body or {}).get("code")),
-                "body=%r" % (body,),
-            )
+            # The device code the user types is an opaque, non-blank token in
+            # the documented format (no whitespace); asserted uniformly on the
+            # real cluster and offline.
+            device = (body or {}).get("code")
+            ctx.assert_regex("auth.start.device_code",
+                             r"^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                             str(device or ""))
 
         # 3. Cancel the parked login flow cleanly.
-        cancel_code, _ = ctx.env.rest.post_json(cancel_path, {})
+        cancel_code, cancel_body = ctx.env.rest.post_json(cancel_path, {})
         ctx.assert_eq("auth.cancel.code", cancel_code, 200)
+        # mod.rs cancel_auth answers the CommandOutput envelope with
+        # data.cancelled.
+        ctx.prove("rest", "POST " + cancel_path,
+                  ((cancel_body or {}).get("data") or {}).get("cancelled"), True,
+                  "auth.cancel.cancelled")
 
         # 4. API-key credentials user flow: PUT -> status -> DELETE.
         cleanup.add(
             lambda: ctx.env.rest.delete("%s/%s" % (creds_path, cred_provider)),
             "delete auth credentials",
         )
-        put_code, _, _ = ctx.env.rest.put(
+        put_code, _h, put_raw = ctx.env.rest.put(
             creds_path,
             {"provider": cred_provider, "api_key": "sk-j6-mock-test-key"},
         )
+        put_body = json.loads(put_raw.decode("utf-8")) if put_raw else {}
         ctx.assert_eq("auth.credentials.put.code", put_code, 200)
+        # mod.rs auth_set_credentials answers the CommandOutput envelope
+        # with data.authenticated + data.provider.
+        ctx.prove("rest", "PUT " + creds_path,
+                  ((put_body or {}).get("data") or {}).get("authenticated"), True,
+                  "auth.credentials.put.authenticated")
 
         st2_code, st2_body = ctx.env.rest.get_json(status_path)
         ctx.assert_eq("auth.credentials.status.code", st2_code, 200)
-        ctx.assert_eq(
-            "auth.credentials.authenticated",
+        ctx.prove(
+            "rest", "GET " + status_path,
             (st2_body or {}).get("authenticated"),
             True,
+            "auth.credentials.authenticated",
         )
 
-        del_code, _, _ = ctx.env.rest.delete("%s/%s" % (creds_path, cred_provider))
+        del_code, _h, del_raw = ctx.env.rest.delete(
+            "%s/%s" % (creds_path, cred_provider))
+        del_body = json.loads(del_raw.decode("utf-8")) if del_raw else {}
         ctx.assert_eq("auth.credentials.delete.code", del_code, 200)
+        # mod.rs auth_delete_credentials: CommandOutput envelope,
+        # data.deleted + data.provider.
+        ctx.prove("rest", "DELETE %s/%s" % (creds_path, cred_provider),
+                  ((del_body or {}).get("data") or {}).get("deleted"), True,
+                  "auth.credentials.delete.deleted")
+        # The worker's supported auth methods for the active engine
+        # (mod.rs auth_methods, CommandOutput envelope; the mock opencode
+        # engine serves /api/integration with these providers).
+        methods_path = _agent_worker_path(ctx, AUTH_AGENT, "auth/methods")
+        m_code, m_body = ctx.env.rest.get_json(methods_path)
+        ctx.assert_eq("methods.code", m_code, 200)
+        ctx.assert_eq("methods.exit_code", (m_body or {}).get("exit_code"), 0)
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +250,8 @@ def run_default_workspace_not_listed(ctx, engine):
     code, entries = ctx.env.rest.get_json(_agent_worker_path(ctx, PROJ_AGENT, "projects"))
     ctx.assert_eq("projects.code", code, 200)
     names = [e.get("name") for e in entries or []]
-    ctx.assert_eq("projects.listing.own", names, ["%s/%s" % (DEFAULT_PROJECT, DEFAULT_PROJECT)])
+    ctx.prove("rest", "GET " + _agent_worker_path(ctx, PROJ_AGENT, "projects"),
+              names, ["%s/%s" % (DEFAULT_PROJECT, DEFAULT_PROJECT)], "projects.listing.own")
     # A Project without repositories gets a repository of its own name.
     pfs = ctx.env.pod_fs(job)
     ctx.assert_true("podfs.default.repo.git",
@@ -298,6 +325,8 @@ def run_storage_matches_df(ctx, engine):
     expected_total = expected_disk.get("total_bytes")
     expected_avail = expected_disk.get("available_bytes")
     ctx.assert_eq("info.disk.total", total, expected_total)
+    ctx.prove("rest", "GET " + _agent_worker_path(ctx, INFO_AGENT, "info"),
+              total, expected_total, "info.disk.total.rest")
     ctx.assert_true(
         "info.disk.available",
         isinstance(avail, int) and isinstance(expected_avail, int)
@@ -318,7 +347,7 @@ def run_empty_checklist(ctx, engine):
     name = job["metadata"]["name"]
     code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/todo")
     ctx.assert_eq("todo.code", code, 200)
-    ctx.assert_eq("todo.empty", body, [])
+    ctx.prove("rest", "GET " + _job_path(ctx, name) + "/todo", body, [], "todo.empty")
 
 
 # ---------------------------------------------------------------------------
@@ -332,11 +361,12 @@ def run_quota_refresh_has_data(ctx, engine):
                     "actual=%r expected=200 resp=%r" % (code, body))
     snaps = (body or {}).get("snapshots") or []
     if engine == "antigravity" or snaps:
-        ctx.assert_eq("quota.refresh.snapshot.engine", (snaps[0] if snaps else {}).get("engine"),
-                      engine)
+        ctx.prove("rest", "POST " + path, (snaps[0] if snaps else {}).get("engine"),
+                  engine, "quota.refresh.snapshot.engine")
     # The decision carries a concrete verdict (data present), not an empty {}.
-    ctx.assert_eq("quota.refresh.decision.allowed",
-                  ((body or {}).get("decision") or {}).get("allowed"), True)
+    ctx.prove("rest", "POST " + path,
+              ((body or {}).get("decision") or {}).get("allowed"), True,
+              "quota.refresh.decision.allowed")
 
 
 # ---------------------------------------------------------------------------

@@ -37,6 +37,11 @@ def run_memory_off(ctx, engine) -> None:
         cleanup.add(lambda: ctx.env.rest.delete(f"{base}/agentsessions/{session}"), "delete session")
         code, _ = ctx.env.rest.post_json(f"{base}/projects", {"name": project, "hindsight": {"enabled": False}})
         ctx.assert_eq("project.create.code", code, 201)
+        # The create's effect: the Project exists with hindsight disabled.
+        proj = ctx.env.cluster.get("project", project, ns) or {}
+        ctx.prove("rest", "POST " + base + "/projects",
+                  ((proj.get("spec") or {}).get("hindsight") or {}).get("enabled"), False,
+                  "project.crd.hindsight-off")
         ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "hosts": ["sessions"],
                                                  "projects": [{"name": project}]})
         code, _ = ctx.env.rest.post_json(f"{base}/agentsessions", {

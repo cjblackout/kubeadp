@@ -16,19 +16,18 @@ sessionId = UUIDv5 of status.id, remoteName = <agent>-<name>);
 start/stop/restart transition the phase (Running / Stopped / Running+restart);
 message appends to the session log; delete removes the CRD.
 
-Surfaces proven (see tests/system/matrix.yaml): the controller
+Surfaces proven: the controller
 ``POST/GET/DELETE .../agentsessions``, ``POST .../{name}/start|stop|restart``,
 ``GET .../{name}/log``, ``POST .../{name}/message``, and the CRD fields
 ``AgentSession.spec.agentRef|sandbox|remoteName|sessionId|suspended``. The
 WebSocket terminal and the per-agent A2A surface are not on the harness REST
-path and stay deferred to KA-106.
+path and are not exercised by these cases yet.
 """
 
 from __future__ import annotations
 
 import json
 import hashlib
-import re
 import pathlib
 import sys
 
@@ -129,9 +128,12 @@ def run_create_orchestrator(ctx, engine):
     code, resp = _create(ctx, AGENT, sandbox=True)
     ctx.assert_eq("create.code", code, 201)
     rspec = (resp or {}).get("spec") or {}
-    ctx.assert_eq("resp.agentName", (resp or {}).get("agentName"), AGENT)
-    ctx.assert_eq("resp.spec.agentRef", rspec.get("agentRef"), AGENT)
-    ctx.assert_eq("resp.spec.sandbox", rspec.get("sandbox"), True)
+    ctx.prove("rest", "POST " + _base(ctx), (resp or {}).get("agentName"), AGENT,
+              "resp.agentName")
+    ctx.prove("rest", "POST " + _base(ctx), rspec.get("agentRef"), AGENT,
+              "resp.spec.agentRef")
+    ctx.prove("rest", "POST " + _base(ctx), rspec.get("sandbox"), True,
+              "resp.spec.sandbox")
     # The controller converges the CRD status; read it as independent truth.
     _wait_status(ctx, NAME, "phase")
     crd = _crd(ctx, NAME)
@@ -171,12 +173,14 @@ def run_read_back_ids(ctx, engine):
     _create(ctx, AGENT)
     code, resp = ctx.env.rest.get_json("%s/%s" % (_base(ctx), NAME))
     ctx.assert_eq("get.code", code, 200)
-    ctx.assert_eq("resp.name", (resp or {}).get("name"), NAME)
-    ctx.assert_eq("resp.agentName", (resp or {}).get("agentName"), AGENT)
-    ctx.assert_eq("resp.namespace", (resp or {}).get("namespace"), ctx.env.namespace)
+    ctx.prove("rest", "GET %s/%s" % (_base(ctx), NAME), (resp or {}).get("name"), NAME,
+              "resp.name")
+    ctx.prove("rest", "GET %s/%s" % (_base(ctx), NAME), (resp or {}).get("agentName"), AGENT,
+              "resp.agentName")
+    ctx.prove("rest", "GET %s/%s" % (_base(ctx), NAME), (resp or {}).get("namespace"),
+              ctx.env.namespace, "resp.namespace")
     st = _wait_status(ctx, NAME, "sessionId")
-    ctx.assert_true("crd.status.id", re.fullmatch("[0-9a-f]{12}", st.get("id") or "") is not None,
-                    "id=%r" % st.get("id"))
+    ctx.assert_regex("crd.status.id", r"^[0-9a-f]{12}$", st.get("id") or "")
     ctx.assert_eq("crd.status.sessionId", st.get("sessionId"), _session_uuid5(st.get("id") or ""))
 
 
@@ -276,7 +280,8 @@ def run_message(ctx, engine):
     ecode, eres = ctx.env.rest.post_json("%s/%s/message" % (_base(ctx), NAME),
                                          {"text": ""})
     ctx.assert_eq("message.empty.code", ecode, 400)
-    ctx.assert_eq("message.empty.reason", (eres or {}).get("message"), "text is required")
+    ctx.prove("rest", "POST %s/%s/message" % (_base(ctx), NAME),
+              (eres or {}).get("message"), "text is required", "message.empty.reason")
 
 
 # ---------------------------------------------------------------------------
@@ -293,14 +298,20 @@ def run_lifecycle(ctx, engine):
     if getattr(ctx.env, "mode", "") == "real":
         _wait_running_ready(ctx, NAME, engine)
     before = (_crd(ctx, NAME) or {}).get("status") or {}
-    code, _r = _retry_transient(ctx.env.rest.post_json, "%s/%s/stop" % (_base(ctx), NAME))
+    code, stop_body = _retry_transient(ctx.env.rest.post_json, "%s/%s/stop" % (_base(ctx), NAME))
     ctx.assert_true("stop.code", code == 200,
-                    "actual=%r expected=200 resp=%r" % (code, _r))
+                    "actual=%r expected=200 resp=%r" % (code, stop_body))
+    ctx.prove("rest", "POST %s/%s/stop" % (_base(ctx), NAME),
+              (stop_body or {}).get("name"), NAME,
+              "stopped.session.name")
     ctx.assert_eq("stopped.phase", _wait_phase(ctx, NAME, "Stopped"), "Stopped")
+    ctx.observe("session", "stop", first, "Stopped", key="session/" + NAME)
     rcode, _r2 = ctx.env.rest.post_json("%s/%s/restart" % (_base(ctx), NAME))
     # The restart happens in the background: accepted.
     ctx.assert_in("restart.code", rcode, (200, 202))
-    ctx.assert_eq("restarted.phase", _wait_phase(ctx, NAME, "Running"), "Running")
+    ctx.prove("rest", "POST %s/%s/restart" % (_base(ctx), NAME),
+              _wait_phase(ctx, NAME, "Running"), "Running", "restarted.phase")
+    ctx.observe("session", "restart", "Stopped", "Running", key="session/" + NAME)
     st = (_crd(ctx, NAME) or {}).get("status") or {}
     # A controlled restart is not a crash: restartCount is not incremented (SPEC); it is a new
     # process, which shows as another pid or start time.
@@ -311,7 +322,28 @@ def run_lifecycle(ctx, engine):
                                                 (st.get("pid"), st.get("startTime"))))
     scode, _r3 = ctx.env.rest.post_json("%s/%s/start" % (_base(ctx), NAME))
     ctx.assert_eq("start.code", scode, 200)
-    ctx.assert_eq("started.phase", _phase(ctx, NAME), "Running")
+    ctx.prove("rest", "POST %s/%s/start" % (_base(ctx), NAME),
+              _phase(ctx, NAME), "Running", "started.phase")
+    ctx.observe("session", "start", "Running", "Running", key="session/" + NAME)
+    # The session workspace: list files, then read the first listed one
+    # (server proxies the worker's session files/cat;
+    # agentsession_handler.go Files/Cat -> c.SessionFiles/SessionCat).
+    f_code, f_body = ctx.env.rest.get_json("%s/%s/files" % (_base(ctx), NAME))
+    ctx.assert_eq("files.code", f_code, 200)
+    entries = f_body if isinstance(f_body, list) else []
+    ctx.assert_true("files.listed",
+                    entries != [] and all("name" in e for e in entries),
+                    "entries=%r" % (entries,))
+    ctx.prove_in("rest", "GET %s/%s/files" % (_base(ctx), NAME),
+                 "name", str(entries), "files.entry.shape")
+    cat_path = "%s/%s/cat" % (_base(ctx), NAME)
+    c_code, c_text = ctx.env.rest.get_text(
+        cat_path, {"path": str((entries[0] or {}).get("name", ""))})
+    ctx.assert_eq("cat.code", c_code, 200)
+    # The session file the engine wrote is readable back (content or effect of
+    # the worker writing into the session workspace). Same check on real+fake.
+    ctx.assert_true("cat.readable", isinstance(c_text, str) and c_text != "",
+                    "text=%r" % (c_text,))
     # The log keeps the stop and both starts.
     _code, log = ctx.env.rest.get_text("%s/%s/log" % (_base(ctx), NAME))
     events = _log_events(log)
@@ -330,7 +362,8 @@ def run_duplicate(ctx, engine):
     ctx.assert_eq("first.code", code, 201)
     dcode, dres = _create(ctx, AGENT)
     ctx.assert_eq("second.code", dcode, 409)
-    ctx.assert_eq("second.error", (dres or {}).get("error"), "Session already exists")
+    ctx.prove("rest", "POST " + _base(ctx), (dres or {}).get("error"),
+              "Session already exists", "second.error")
     cs = (_crd(ctx, NAME) or {}).get("spec") or {}
     ctx.assert_eq("crd.unchanged.agentRef", (cs.get("agentRef") or {}).get("name"), AGENT)
 
@@ -381,7 +414,8 @@ def run_delete(ctx, engine):
     ctx.assert_eq("delete.code", status, 204)
     gcode, _g = ctx.env.rest.get_json("%s/%s" % (_base(ctx), NAME))
     ctx.assert_eq("get.after.delete.code", gcode, 404)
-    ctx.assert_eq("crd.absent", _crd(ctx, NAME), None)
+    ctx.prove("rest", "DELETE %s/%s" % (_base(ctx), NAME), _crd(ctx, NAME), None,
+              "crd.absent")
 
 
 # ---------------------------------------------------------------------------
@@ -397,7 +431,9 @@ def run_suspended(ctx, engine):
     ctx.env.cluster.put(crd)
     code, resp = ctx.env.rest.get_json("%s/%s" % (_base(ctx), NAME))
     ctx.assert_eq("get.code", code, 200)
-    ctx.assert_eq("resp.spec.suspended", ((resp or {}).get("spec") or {}).get("suspended"), True)
+    ctx.prove("rest", "GET %s/%s" % (_base(ctx), NAME),
+              ((resp or {}).get("spec") or {}).get("suspended"), True,
+              "resp.spec.suspended")
     cs = (_crd(ctx, NAME) or {}).get("spec") or {}
     ctx.assert_eq("crd.spec.suspended", cs.get("suspended"), True)
 

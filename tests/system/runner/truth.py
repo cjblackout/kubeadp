@@ -83,7 +83,8 @@ def duration_str(seconds: float) -> str:
 # "cronjob" alone name the built-in batch resources.
 _OWN_KINDS = {"job": "jobs", "cronjob": "cronjobs", "agent": "agents",
               "agenttemplate": "agenttemplates", "agentsession": "agentsessions",
-              "project": "projects", "team": "teams", "kubeadpconfig": "kubeadpconfigs"}
+              "project": "projects", "team": "teams", "kubeadpconfig": "kubeadpconfigs",
+              "a2apolicy": "a2apolicies"}
 
 
 def resource(kind: str) -> str:
@@ -178,7 +179,42 @@ class Cluster:
         rendered = json.dumps(obj)
         extra = ["--server-side"] if server_side else []
         out = self._run("kubectl", "apply", *extra, "-f", "-", input_text=rendered)
+        # Record only AFTER the API server accepted the object: what a case
+        # merely applied lands in the 'applied' bucket, not in 'covered'.
+        rec = getattr(self, "surface_recorder", None)
+        if rec is not None:
+            rec.manifest(obj)
         return {"stdout": out or ""}
+
+    def check(self, obj: Dict[str, Any]) -> tuple:
+        """Validate `obj` against the API server WITHOUT storing it.
+
+        Returns (rc, output) where rc 0 means the API server accepted the
+        object and a refusal output carries the API server's message (the
+        same schema + CEL evaluation a real apply would hit).
+        """
+        proc = subprocess.run(
+            ["kubectl", "apply", "--dry-run=server", "-f", "-"],
+            input=json.dumps(obj).encode(), capture_output=True,
+        )
+        return proc.returncode, (proc.stderr + proc.stdout).decode("utf-8", "replace")
+
+    def check_create(self, obj: Dict[str, Any]) -> tuple:
+        """Validate `obj` as a NEW object against the API server WITHOUT
+        storing it (create semantics: no merge with an existing object of
+        the same name, so required fields the stored object already carries
+        are still refused)."""
+        proc = subprocess.run(
+            ["kubectl", "create", "--dry-run=server", "-f", "-"],
+            input=json.dumps(obj).encode(), capture_output=True,
+        )
+        return proc.returncode, (proc.stderr + proc.stdout).decode("utf-8", "replace")
+
+    def delete_kind(self, kind: str, name: str, namespace: str) -> None:
+        self._run(
+            "kubectl", "delete", resource(kind), name, "-n", namespace,
+            "--ignore-not-found", allow_fail=True,
+        )
 
     def exec_in_pod(self, pod: str, namespace: str, command: List[str],
                     container: Optional[str] = None) -> str:
@@ -194,6 +230,41 @@ class Cluster:
         if out is None:
             return None
         return job_pod_name
+
+    def deployment_pod(self, namespace: str, deployment: str) -> Optional[str]:
+        """The first live pod of a deployment (None when there is none)."""
+        dep = self._run("kubectl", "get", "deployment", deployment, "-n", namespace,
+                        "-o", "json", allow_fail=True)
+        if not dep or not dep.strip():
+            return None
+        sel = ((json.loads(dep).get("spec") or {}).get("selector") or {}).get("matchLabels") or {}
+        if not sel:
+            return None
+        args = ["kubectl", "get", "pod", "-n", namespace, "-o", "json"]
+        for k, v in sorted(sel.items()):
+            args += ["-l", "%s=%s" % (k, v)]
+        out = self._run(*args, allow_fail=True)
+        items = (json.loads(out or "null") or {}).get("items") or []
+        for item in items:
+            name = ((item.get("metadata") or {}).get("name") or "")
+            if name:
+                return name
+        return None
+
+    def pod_memory_mb(self, pod: str, namespace: str) -> Optional[float]:
+        """The pod's cgroup memory in MiB, read from inside the container
+        (cgroup v2 memory.current, v1 memory.usage_in_bytes); None when the
+        file is not readable, so the case can fail loudly instead of guessing."""
+        for path in ("/sys/fs/cgroup/memory.current",
+                     "/sys/fs/cgroup/memory.usage_in_bytes"):
+            p = subprocess.run(
+                ["kubectl", "exec", pod, "-n", namespace, "--", "cat", path],
+                capture_output=True, timeout=60,
+            )
+            out = (p.stdout or b"").decode("utf-8", "replace").strip()
+            if p.returncode == 0 and out.isdigit():
+                return int(out) / (1024.0 * 1024.0)
+        return None
 
     def agent_server_pod(self, agent: str, namespace: str) -> tuple:
         """The Agent's server (executor) pod as (pod_name, container_name).
@@ -302,6 +373,13 @@ class Cluster:
                 "teamRef": {"name": team_name},
                 "projects": [{"name": project_name}],
                 "workspaceDir": "/workspace",
+                # Small volumes: the shared agents live for the whole run and
+                # the product's 10Gi workspace default would starve the test
+                # cluster's storage (see create_agent).
+                "persistence": {
+                    "sessions": {"size": "1Gi"},
+                    "workspace": {"size": "1Gi"},
+                },
                 "podSpec": {
                     "extraEnv": [
                         {"name": "AGENT_RUN_ANTIGRAVITY_PATH", "value": MOCK_MOUNT + "/antigravity"},
@@ -504,6 +582,14 @@ class Cluster:
         spec = dict(spec or {})
         # a case that does not care runs its Agent on the engine under test
         spec.setdefault("engine", getattr(self, "engine", "opencode"))
+        # The product always creates both PVCs and sizes them 1Gi sessions +
+        # 10Gi workspace by default (server_builder.go DefaultSessionPVCSize /
+        # DefaultWorkspacePVCSize); a test cluster hosts only a handful of
+        # volumes, so a case that does not name its own persistence asks for
+        # 1 Gi volumes.
+        spec.setdefault("persistence",
+                        {"sessions": {"size": "1Gi"},
+                         "workspace": {"size": "1Gi"}})
         self.claim_namespace(namespace)
         sources = []
         for fn in MOCK_FILES:
@@ -781,6 +867,108 @@ class Cluster:
         self._run("kubectl", "rollout", "status", "deployment/%s" % dep, "-n", ns,
                   "--timeout=180s")
 
+    def delete_pod(self, name: str, namespace: str) -> None:
+        """Delete a pod (the load journey kills one agent server pod mid-run);
+        the product's controller must replace it without container restarts."""
+        self._run("kubectl", "delete", "pod", name, "-n", namespace,
+                  "--ignore-not-found", "--wait=false")
+
+    def controller_ref(self) -> tuple:
+        """(namespace, name) of the operator controller Deployment, found by
+        label; KUBEADP_CONTROLLER_DEPLOYMENT=<ns>/<name> overrides."""
+        out = self._run("kubectl", "get", "deployment", "-A",
+                        "-l", "app.kubernetes.io/component=controller", "-o", "json",
+                        allow_fail=True)
+        items = (json.loads(out or "null") or {}).get("items", []) or []
+        if not items:
+            raise ClusterError("no controller Deployment found "
+                               "(label app.kubernetes.io/component=controller); "
+                               "set KUBEADP_CONTROLLER_DEPLOYMENT=<ns>/<name> to point at it")
+        item = items[0]
+        ns, dep = item["metadata"]["namespace"], item["metadata"]["name"]
+        if os.environ.get("KUBEADP_CONTROLLER_DEPLOYMENT"):
+            ns, _, dep = os.environ["KUBEADP_CONTROLLER_DEPLOYMENT"].partition("/")
+        return ns, dep
+
+    def deny_controller_egress(self) -> str:
+        """Cut the operator controller off from the API server: a NetworkPolicy
+        in the controller's namespace denies ALL egress from its pods (the
+        controller's only remote peer is the API server). Returns the policy
+        name; restore_controller_egress removes it. Raises loudly when the
+        policy cannot be applied (rights, missing CRD) — a cluster that cannot
+        express the outage must fail the case, not pass it silently."""
+        ns, dep = self.controller_ref()
+        out = self._run("kubectl", "get", "deployment", dep, "-n", ns, "-o", "json")
+        selector = ((json.loads(out).get("spec") or {}).get("selector") or {}).get("matchLabels") or {}
+        policy = "sys-api-outage"
+        self._run("kubectl", "apply", "-f", "-", input_text=json.dumps({
+            "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+            "metadata": {"name": policy, "namespace": ns},
+            "spec": {"podSelector": {"matchLabels": selector},
+                     "policyTypes": ["Egress"], "egress": []},
+        }))
+        return "%s/%s" % (ns, policy)
+
+    def restore_controller_egress(self) -> None:
+        """Remove the API-outage NetworkPolicy (best effort: every path,
+        including a failed case, must undo the cut)."""
+        ns, _ = self.controller_ref()
+        self._run("kubectl", "delete", "networkpolicy", "sys-api-outage",
+                  "-n", ns, "--ignore-not-found", "--wait=false", allow_fail=True)
+
+    def agent_pod_image(self, agent: str, namespace: str) -> str:
+        """The container image of an existing agent server pod: the
+        command-line caller pod must run the same image the agents run
+        (it bundles kubeadp-cli). KUBEADP_AGENT_IMAGE overrides."""
+        if os.environ.get("KUBEADP_AGENT_IMAGE"):
+            return os.environ["KUBEADP_AGENT_IMAGE"]
+        out = self._run("kubectl", "get", "pod", "-n", namespace,
+                        "-l", "kubeadp.io/agent=%s" % agent, "-o", "json",
+                        allow_fail=True)
+        for item in (json.loads(out or "null") or {}).get("items", []):
+            for c in (item.get("spec") or {}).get("containers") or []:
+                if c.get("image"):
+                    return c["image"]
+        raise ClusterError("no agent pod to take the CLI caller image from")
+
+    def run_cli_pod(self, name: str, namespace: str, image: str) -> str:
+        """Start the command-line caller: a pod of its own from the agent
+        image, idle, with the in-cluster server address and the caller token
+        in its env (kubeadp-cli reads KUBEADP_SERVER / KUBEADP_TOKEN).
+        KUBEADP_SERVER_ADDR overrides the server address. Returns the pod
+        name once the pod is Running (or past it, so a broken image fails
+        in the exec, not here)."""
+        ns_op, _dep = self.controller_ref()
+        server = os.environ.get("KUBEADP_SERVER_ADDR") or (
+            "http://kubeadp-server.%s.svc:2746" % ns_op)
+        self.apply({
+            "apiVersion": "v1", "kind": "Pod",
+            "metadata": {"name": name, "namespace": namespace,
+                         "labels": {OWNER_LABEL: "true"}},
+            "spec": {"restartPolicy": "Never",
+                     "containers": [{"name": "cli", "image": image,
+                                     "command": ["sleep", "3600"],
+                                     "env": [
+                                         {"name": "KUBEADP_SERVER", "value": server},
+                                         {"name": "KUBEADP_TOKEN",
+                                          "value": os.environ.get("KUBEADP_API_TOKEN", "")},
+                                     ]}]}})
+        deadline = time.time() + 180.0
+        while time.time() < deadline:
+            phase = ((self.get("pod", name, namespace) or {}).get("status")
+                     or {}).get("phase")
+            if phase in ("Running", "Failed", "Succeeded"):
+                break
+            time.sleep(2.0)
+        return name
+
+    def exec_cli(self, pod: str, namespace: str, args: List[str]) -> tuple:
+        """Run kubeadp-cli inside the caller pod; returns (rc, output)."""
+        proc = subprocess.run(
+            ["kubectl", "exec", "-n", namespace, pod, "--", "kubeadp-cli"] + list(args),
+            capture_output=True, timeout=120.0)
+        return proc.returncode, (proc.stdout + proc.stderr).decode("utf-8", "replace")
+
     def stall_abort(self, name: str, namespace: str, attempts: int = 2) -> Dict[str, Any]:
         """Wait for the controller's stall decision (job_state.go): after
         maxRetries stalled attempts a stalled job is ABORTED (Phase Failed,
@@ -837,6 +1025,14 @@ class Cluster:
     def delete_agent(self, name: str, namespace: str) -> None:
         self._run("kubectl", "delete", resource("agent"), name, "-n", namespace,
                   "--ignore-not-found", "--wait=false", allow_fail=True)
+        # The volumes a case's agent asked for go with it: the PVCs carry
+        # deterministic names (server_builder.go ServerSessionPVCName /
+        # ServerWorkspacePVCName) and a Retain policy would otherwise keep
+        # them past the case's end.
+        self._run("kubectl", "delete", "pvc",
+                  name + "-server-sessions", name + "-server-workspace",
+                  "-n", namespace, "--ignore-not-found", "--wait=false",
+                  allow_fail=True)
 
     def delete_project(self, name: str, namespace: str) -> None:
         self._run("kubectl", "delete", resource("project"), name, "-n", namespace,
@@ -874,11 +1070,70 @@ class Cluster:
                 self._run("kubectl", "delete", resource("job"), name, "-n", namespace,
                           "--ignore-not-found", "--wait=false", allow_fail=True)
 
+    def events_for(self, kind: str, name: str, namespace: str) -> List[str]:
+        """The event reasons the controller emitted for one object, read
+        from the API server's Event objects (the independent record)."""
+        out = self._run("kubectl", "get", "events", "-n", namespace,
+                        "--field-selector", "involvedObject.name=" + name,
+                        "-o", "json", allow_fail=True)
+        reasons: List[str] = []
+        for ev in (json.loads(out or "null") or {}).get("items", []):
+            io = ev.get("involvedObject") or {}
+            if io.get("kind", "").lower() != kind.lower():
+                continue
+            reason = ev.get("reason") or ""
+            if reason and reason not in reasons:
+                reasons.append(reason)
+        return reasons
+
+    def agent_metrics_text(self, agent: str, namespace: str,
+                           engine: str = "") -> str:
+        """The agent daemon's own /metrics, read through the API server's
+        pod proxy (no exec, nothing needed inside the image)."""
+        name = real_agent_name(agent, engine) if engine else agent
+        pods = self.list_labeled("pod", namespace, "kubeadp.io/agent", name)
+        if not pods:
+            raise ClusterError("no agent pod for %s" % name)
+        obj = self.get("agent", name, namespace) or {}
+        port = (obj.get("spec") or {}).get("port") or 4096
+        out = self._run("kubectl", "get", "--raw",
+                        "/api/v1/namespaces/%s/pods/%s:%d/proxy/metrics"
+                        % (namespace, pods[0], int(port)),
+                        allow_fail=True)
+        if not out:
+            raise ClusterError("agent %s metrics not readable through the pod proxy" % name)
+        return out
+
+    def metrics_text(self, pod: str, namespace: str, port: int) -> str:
+        """A pod's own /metrics (e.g. the controller's), read through the
+        API server's pod proxy."""
+        out = self._run("kubectl", "get", "--raw",
+                        "/api/v1/namespaces/%s/pods/%s:%d/proxy/metrics"
+                        % (namespace, pod, int(port)),
+                        allow_fail=True)
+        if not out:
+            raise ClusterError("pod %s metrics not readable through the pod proxy" % pod)
+        return out
+
     def created_agents(self, namespace: str) -> List[str]:
         """Agents THIS run's cases created via create_agent (not the shared
         mock-engine Agents provision_agent provisions). The runner deletes
         these after a case passes so they do not count against the pod quota."""
         return list(self._agents.get(namespace, []))
+
+    def cleanup_run_leftovers(self, namespace: str) -> None:
+        """Delete everything a previous killed run left in the suite's own
+        namespace: Jobs, Agents, Projects, AgentSessions and CronJobs (a
+        CronJob's child Jobs cascade; orphaned children are swept by label).
+
+        Called once when a real run starts, after the namespace was claimed:
+        the namespace carries the suite's owner label, so everything in it
+        belongs to this suite and a killed run must not leak into this one.
+        """
+        for kind in ("job", "agent", "project", "agentsession", "cronjob"):
+            self._run("kubectl", "delete", resource(kind), "--all",
+                      "-n", namespace, "--ignore-not-found", "--wait=false",
+                      allow_fail=True)
 
     def created_projects(self, namespace: str) -> List[str]:
         return list(self._projects.get(namespace, []))
@@ -939,6 +1194,23 @@ class Cluster:
         out = self._run("kubectl", "create", "token", "j10-%s" % role,
                         "-n", namespace, "--duration=15m", allow_fail=True)
         return (out or "").strip()
+
+    def sa_token(self, name: str, namespace: str) -> str:
+        """Mint a short-lived bearer token for an existing ServiceAccount,
+        so a case can drive the API as that identity."""
+        out = self._run("kubectl", "create", "token", name,
+                        "-n", namespace, "--duration=15m", allow_fail=True)
+        return (out or "").strip()
+
+    def apply_as(self, obj: Dict[str, Any], token: str) -> tuple:
+        """Apply one manifest AS the token's identity (kubectl --token);
+        the answer is (exit code, combined output), so a refusal is an
+        answer the case can assert on instead of an error."""
+        proc = subprocess.run(
+            ["kubectl", "--token", token, "apply", "-f", "-"],
+            input=json.dumps(obj), capture_output=True, text=True, timeout=120,
+        )
+        return proc.returncode, (proc.stderr or "") + (proc.stdout or "")
 
     def _run(self, *args: str, input_text: Optional[str] = None, allow_fail: bool = False) -> Optional[str]:
         try:

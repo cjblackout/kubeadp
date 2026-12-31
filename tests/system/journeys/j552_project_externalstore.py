@@ -1,0 +1,116 @@
+# Copyright Contributors to the kubeadp project
+"""J552 - a Project's externalSecrets data entries reach the created
+ExternalSecret, including the remoteRef property.
+
+A user declares a Project externalSecret entry whose data describes what to
+pull from the external store: each data item becomes one entry of the
+controller-created ExternalSecret's spec.data, with its remoteRef.key (and the
+optional remoteRef.property) copied across verbatim (project_external.go
+buildExternalSecret). The case reads the ExternalSecret the controller wrote
+(an effect), never the Project the case applied, and checks both a data item
+that sets ``property`` and one that does not.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
+
+from framework import CaseSpec  # noqa: E402
+from lib.wait import poll_until  # noqa: E402
+
+
+def _wait_object(ctx, kind, name, timeout_s=240.0):
+    """Poll for a controller-created object; returns {} (last) on timeout."""
+    if getattr(ctx.env, "mode", "") == "stub":
+        timeout_s = min(timeout_s, 1.0)
+    last = [{}]
+
+    def _check():
+        o = ctx.env.cluster.get(kind, name, ctx.env.namespace) or {}
+        last[0] = o
+        return o if o else None
+
+    try:
+        poll_until(_check, timeout=timeout_s, interval=2.0, desc="%s %s" % (kind, name))
+    except TimeoutError:
+        return last[0]
+    return last[0]
+
+
+def run_project_external_secret(ctx, engine):
+    ns = ctx.env.namespace
+    esuf = engine.lower().replace("-", "")
+    proj = "j552-proj-%s" % esuf
+    agent = "j552-agent-%s" % esuf
+    ctx.env.cluster.apply({
+        "apiVersion": "kubeadp.io/v1alpha1",
+        "kind": "Project",
+        "metadata": {"name": proj, "namespace": ns},
+        "spec": {
+            "displayName": proj,
+            "externalSecrets": [{
+                "name": "j552-ext",
+                "storeRef": {"name": "j552-store", "kind": "ClusterSecretStore"},
+                "data": [
+                    {"secretKey": "tok", "key": "kv/tok", "property": "username"},
+                    {"secretKey": "pass", "key": "kv/pass"},
+                ],
+            }],
+        },
+    })
+    try:
+        ctx.env.cluster.create_agent(agent, ns, {
+            "engine": engine,
+            "workspaceDir": "/ws",
+            "projects": [{"name": proj}],
+        })
+
+        ex = _wait_object(ctx, "externalsecret", proj + "-j552-ext")
+        data = ((ex.get("spec") or {}).get("data") or [])
+        by_key = {}
+        for item in data or []:
+            rr = (item or {}).get("remoteRef") or {}
+            by_key[rr.get("key")] = item
+        tok = by_key.get("kv/tok") or {}
+        pass_ = by_key.get("kv/pass") or {}
+
+        ctx.prove("crd_field", "Project.spec.externalSecrets",
+                  (tok.get("secretKey")), "tok",
+                  "a data entry becomes a remoteRef item of the ExternalSecret")
+        ctx.prove("crd_field", "Project.spec.externalSecrets[].data",
+                  ((tok.get("remoteRef") or {}).get("key")), "kv/tok",
+                  "data[].key is copied to the ExternalSecret remoteRef")
+        ctx.prove("crd_field", "Project.spec.externalSecrets[].data[]",
+                  ((tok.get("remoteRef") or {}).get("property")), "username",
+                  "data[].property is copied to the ExternalSecret remoteRef")
+        ctx.prove("crd_field",
+                  "Project.spec.externalSecrets[].data[].property",
+                  ((tok.get("remoteRef") or {}).get("property")), "username",
+                  "field.project.externalSecrets.data.property")
+        # A data item without property renders no remoteRef.property.
+        ctx.assert_true("j552.no.property",
+                        "property" not in ((pass_.get("remoteRef") or {})),
+                        "remoteRef=%r" % (pass_.get("remoteRef") or {}))
+    finally:
+        ctx.env.cluster.delete_agent(agent, ns)
+        ctx.env.cluster.delete_kind("project", proj, ns)
+        ctx.env.cluster.delete_kind("externalsecret", proj + "-j552-ext", ns)
+
+
+CASES = [
+    CaseSpec(case_id="J552-A",
+             title="Project externalSecrets data[].property",
+             journey="J552",
+             description="a Project externalSecret with data entries (one "
+                         "naming a remoteRef property, one not) yields a "
+                         "controller-created ExternalSecret whose spec.data "
+                         "copies each remoteRef.key and the optional "
+                         "remoteRef.property",
+             run=run_project_external_secret,
+             replaces=["case_project_external_data_property"]),
+]

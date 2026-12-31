@@ -45,7 +45,37 @@ class StubCluster:
         return []
 
     def apply(self, obj: Dict[str, Any]) -> Dict[str, Any]:
-        return {"stdout": ""}
+        out = {"stdout": ""}
+        rec = getattr(self, "surface_recorder", None)
+        if rec is not None:
+            rec.manifest(obj)
+        return out
+
+    def check(self, obj: Dict[str, Any]) -> tuple:
+        # The broken product accepts everything: a case expecting a refusal
+        # fails here.
+        return 0, ""
+
+    def check_create(self, obj: Dict[str, Any]) -> tuple:
+        # The broken product accepts everything: a case expecting a refusal
+        # fails here.
+        return 0, ""
+
+    def events_for(self, kind: str, name: str, namespace: str) -> List:
+        # The broken product records nothing: an outcome check fails here.
+        return []
+
+    def agent_metrics_text(self, agent: str, namespace: str, engine: str = "") -> str:
+        # The broken product exposes no counters: a delta check fails here.
+        return ""
+
+    def metrics_text(self, pod: str, namespace: str, port: int) -> str:
+        """The stub answers nothing."""
+        return ""
+
+    def delete_kind(self, kind: str, name: str, namespace: str) -> None:
+        # Nothing was stored; nothing to delete.
+        return None
 
     def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:
         # The broken product does not persist the write: a later get still
@@ -76,6 +106,19 @@ class StubCluster:
     def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
         return {"metadata": {"name": name, "namespace": namespace}, "spec": {},
                 "status": {"conditions": []}}
+
+    def delete_agent(self, name: str, namespace: str) -> None:
+        # The broken product does not delete: the object still answers.
+        return None
+
+    def delete_project(self, name: str, namespace: str) -> None:
+        return None
+
+    def created_agents(self, namespace: str) -> List[str]:
+        return []
+
+    def created_projects(self, namespace: str) -> List[str]:
+        return []
 
     def list_labeled(self, kind: str, namespace: str, label_key: str,
                      label_value: str) -> List[Dict[str, Any]]:
@@ -141,6 +184,36 @@ class StubCluster:
         return self.get("job", name, namespace) or {}
 
     def restart_controller(self) -> None:
+        return None
+
+    def controller_ref(self) -> tuple:
+        return ("", "")
+
+    def deployment_pod(self, namespace: str, deployment: str) -> Optional[str]:
+        return None
+
+    def pod_memory_mb(self, pod: str, namespace: str) -> Optional[float]:
+        return None
+
+    def deny_controller_egress(self) -> str:
+        return ""
+
+    def restore_controller_egress(self) -> None:
+        return None
+
+    def agent_pod_image(self, agent: str, namespace: str) -> str:
+        return ""
+
+    def run_cli_pod(self, name: str, namespace: str, image: str) -> str:
+        return ""
+
+    def exec_cli(self, pod: str, namespace: str, args) -> tuple:
+        return 1, ""
+
+    def delete_pod(self, name: str, namespace: str) -> None:
+        return None
+
+    def delete_job(self, name: str, namespace: str) -> None:
         return None
 
     def purge_job_row(self, name: str, namespace: str) -> None:
@@ -285,6 +358,15 @@ class StubREST(RESTMixin):
     def request(self, method: str, path: str, body: Optional[Any] = None,
                 params: Optional[Dict[str, str]] = None,
                 headers: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
+        status, headers, data = self._request_unrecorded(method, path, body, params, headers)
+        rec = getattr(self, "surface_recorder", None)
+        if rec is not None:
+            rec.rest(method, path, status)
+        return status, headers, data
+
+    def _request_unrecorded(self, method: str, path: str, body: Optional[Any] = None,
+                            params: Optional[Dict[str, str]] = None,
+                            headers: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
         # Real-mode callers may pass an Authorization header; the stub ignores it.
         # J11: health + ready are broken (not ready) in the stub.
         if method == "GET" and path in ("/health", "/ready"):
@@ -326,6 +408,13 @@ class StubREST(RESTMixin):
         return 501, {}, b"{}"
 
     def get_sse(self, path: str, timeout_s: float = 10.0) -> Tuple[int, List[Tuple[str, str]]]:
+        status, events = self._sse_unrecorded(path, timeout_s)
+        rec = getattr(self, "surface_recorder", None)
+        if rec is not None:
+            rec.rest("GET", path, status)
+        return status, events
+
+    def _sse_unrecorded(self, path: str, timeout_s: float = 10.0) -> Tuple[int, List[Tuple[str, str]]]:
         return 200, []
 
 

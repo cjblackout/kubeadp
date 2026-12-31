@@ -31,45 +31,42 @@ class AgentDetailPage {
   }
 
   // ---------- projects tab ----------
-  // Each project card is a bordered box whose left block holds an h4 (name) and
-  // optional source/path/branch lines; the job count is the card's trailing span.
+  // The Projects tab renders [data-testid=agent-projects-panel] with a table
+  // (desktop) or a list (mobile): one row per project with a name link
+  // (/projects/<ns>/<name>) and a mono "Contexts" cell holding the project's
+  // repository names, or the "No projects." empty marker. The worker's project
+  // details (source, path, branch, job count) are not rendered on the
+  // dashboard anymore; those values are compared against the worker REST
+  // endpoint by the case itself.
   async projectEntries() {
     await this.switchTab('Projects');
     const p = this.page;
-    await p.locator('h3', { hasText: 'Projects' }).first().waitFor({ state: 'visible', timeout: 15000 });
-    // Wait for the worker's project list to render (cards or the empty marker).
+    const panel = p.locator('[data-testid="agent-projects-panel"]');
+    await panel.waitFor({ state: 'visible', timeout: 15000 });
+    // Wait for the project list to render (rows or the empty marker).
     await this.r.waitFor(async () => {
-      if (await p.locator('h4.font-mono').count()) return true;
-      if (await p.locator('text=/^No tracked projects found/').count()) return true;
+      if (await panel.locator('a[href^="/projects/"]').count()) return true;
+      if (await panel.locator('p', { hasText: /^No projects\.$/ }).count()) return true;
       return false;
     }, { timeout: 30000, message: 'projects pane to render' });
-    if (await p.locator('text=/^No tracked projects found/').count()) return [];
-    const boxes = p.locator('h4.font-mono');
-    const n = await boxes.count();
+    if (await panel.locator('p', { hasText: /^No projects\.$/ }).count()) return [];
+    // tbody rows (desktop table) or list items (mobile); thead carries no links.
+    const rows = panel.locator('tbody tr, li');
+    const n = await rows.count();
     const out = [];
     for (let i = 0; i < n; i++) {
-      const nameEl = boxes.nth(i);
-      const card = nameEl.locator('xpath=ancestor::div[contains(@class,"bg-stone-50")][1]');
-      const cardText = ((await card.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
-      const name = (await nameEl.innerText()).trim();
-      const srcSpan = card.locator('p span.font-mono').first();
-      const source = (await srcSpan.count()) ? (await srcSpan.innerText()).trim() : null;
-      const pathP = card.locator('p', { has: p.locator('span:text-is("path: ")') }).first();
-      const path = (await pathP.count())
-        ? ((await pathP.innerText()).trim().replace(/^path:\s*/, ''))
+      const row = rows.nth(i);
+      const link = row.locator('a[href^="/projects/"]').first();
+      const href = (await link.getAttribute('href')) || '';
+      const name = decodeURIComponent(href.split('/').filter(Boolean).pop() || '');
+      // The Contexts cell is the only mono span in the row (the name link
+      // renders plain text), so it is uniquely addressable by class.
+      const ctxCell = row.locator('span.font-mono').first();
+      const contexts = (await ctxCell.count())
+        ? (((await ctxCell.innerText()).trim()) || null)
         : null;
-      const branchP = card.locator('p', { hasText: /@/ }).first();
-      const branchLine = (await branchP.count()) ? (await branchP.innerText()).trim() : null;
-      const countSpan = card.locator('span', { hasText: /\bjob(s)?\b/ }).first();
-      const countText = (await countSpan.count()) ? (await countSpan.innerText()).trim() : null;
-      out.push({
-        name,
-        source,
-        path,
-        branchLine,
-        jobsCount: countText ? parseInt(countText, 10) || null : null,
-        cardText,
-      });
+      const rowText = ((await row.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+      out.push({ name, contexts, rowText });
     }
     return out;
   }
@@ -84,14 +81,14 @@ class AgentDetailPage {
     await this.r.waitFor(async () => {
       const h3 = p.locator('h3', { hasText: /Available Models/ });
       if (!(await h3.count())) return false;
-      if (await p.locator('text=/No models configured for this engine/').count()) return true;
+      if (await p.locator('text=/No models reported by this engine/').count()) return true;
       if (await p.locator('div.grid > div').count()) return true;
       return false;
     }, { timeout: 30000, message: 'models pane to render' });
     const h3 = (await p.locator('h3', { hasText: /Available Models/ }).first().innerText().catch(() => '')).trim();
     const m = h3.match(/\((\d+)\)/);
     const count = m ? parseInt(m[1], 10) : 0;
-    if (await p.locator('text=/No models configured for this engine/').count()) {
+    if (await p.locator('text=/No models reported by this engine/').count()) {
       return { count, models: [], emptyMarker: true };
     }
     const cards = p.locator('div.grid > div');
@@ -109,22 +106,21 @@ class AgentDetailPage {
   }
 
   // ---------- sessions tab ----------
-  // The Orchestrator Sessions tab renders a SessionDrawer with one row per
-  // session. Each collapsed row carries a toggle button (aria-controls
-  // session-body-<name>) plus the session metadata; the engine span is only
-  // visible at >=sm width, so the reader falls back to the row's full text on
-  // narrow viewports.
+  // The Sessions tab renders [data-testid=session-drawer] with one row per
+  // session: a toggle button (aria-controls session-body-<name>, aria-label
+  // "<Phase> session <name>") plus the session metadata. The engine is no
+  // longer shown on the row; it is rendered in the session's Config tab
+  // (sessionEngine reads it).
   async sessionRows() {
-    await this.switchTab('Orchestrator Sessions');
+    await this.switchTab('Sessions');
     const p = this.page;
     const drawer = p.locator('[data-testid="session-drawer"]');
     await drawer.waitFor({ state: 'visible', timeout: 15000 });
-    await p.locator('h3', { hasText: 'Sessions' }).first().waitFor({ state: 'visible', timeout: 15000 });
     // Session rows load asynchronously (the drawer queries the agentsessions
     // API); wait until rows or the empty state render before counting.
     await this.r.waitFor(async () => {
       if (await drawer.locator('button[aria-controls^="session-body-"]').count()) return true;
-      if (await drawer.locator('text=/No sessions for this agent yet/').count()) return true;
+      if (await drawer.locator('text=/No sessions on this agent/').count()) return true;
       return false;
     }, { timeout: 30000, message: 'session rows to render' });
     const toggles = drawer.locator('button[aria-controls^="session-body-"]');
@@ -137,21 +133,78 @@ class AgentDetailPage {
       const ariaLabel = (await tog.getAttribute('aria-label')) || '';
       const phase = (ariaLabel.replace(/\s+session\s.*$/, '')).trim();
       const rowText = ((await tog.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
-      // The engine chip is a `span.hidden` inside the toggle, hidden below sm
-      // width; read it where visible (desktop-reader), else fall back to the
-      // toggle's own text so the mobile projects still exercise a comparison.
-      let engine = null;
-      const chip = tog.locator('span.hidden').first();
-      if (await chip.count()) {
-        engine = ((await chip.innerText().catch(() => '')) || '').trim() || null;
-      } else {
-        // narrow viewport: engine is not separately rendered; keep the full text
-        // so callers can still compare (the desktop project is the strict gate)
-        engine = null;
-      }
-      out.push({ name, phase, engine, rowText });
+      out.push({ name, phase, engine: null, rowText });
     }
     return out;
+  }
+
+  // The engine of one session, read from the session's Config tab inside the
+  // expanded drawer row. Returns the rendered display name, or null when the
+  // session's Config tab carries no Engine row.
+  async sessionEngine(name) {
+    await this.switchTab('Sessions');
+    const p = this.page;
+    const drawer = p.locator('[data-testid="session-drawer"]');
+    await drawer.waitFor({ state: 'visible', timeout: 15000 });
+    await this.r.waitFor(async () => {
+      return await drawer.locator('button[aria-controls="session-body-' + name + '"]').count();
+    }, { timeout: 30000, message: 'session row ' + name + ' to render' });
+    const tog = drawer.locator('button[aria-controls="session-body-' + name + '"]').first();
+    if ((await tog.getAttribute('aria-expanded')) !== 'true') {
+      await tog.click();
+      await this.r.waitFor(async () => (await tog.getAttribute('aria-expanded')) === 'true', {
+        timeout: 10000,
+        message: 'session ' + name + ' to expand',
+      });
+    }
+    const body = drawer.locator('#session-body-' + name);
+    await body.locator('button', { hasText: /^Config$/ }).first().click();
+    const dt = body.locator('dt', { hasText: /^Engine$/ }).first();
+    await this.r.waitFor(async () => (await dt.count()) > 0, {
+      timeout: 10000,
+      message: 'Engine row in the Config tab of session ' + name,
+    });
+    return ((await dt.locator('xpath=following-sibling::dd[1]').innerText().catch(() => '')).trim()) || null;
+  }
+
+  // Open the session's Files tab inside the expanded drawer row (the shared
+  // file browser, kind=agentsessions) and return the rendered body text.
+  async sessionFilesText(name) {
+    await this.switchTab('Sessions');
+    const p = this.page;
+    const drawer = p.locator('[data-testid="session-drawer"]');
+    await drawer.waitFor({ state: 'visible', timeout: 15000 });
+    await this.r.waitFor(async () => {
+      return await drawer.locator('button[aria-controls="session-body-' + name + '"]').count();
+    }, { timeout: 30000, message: 'session row ' + name + ' to render' });
+    const tog = drawer.locator('button[aria-controls="session-body-' + name + '"]').first();
+    if ((await tog.getAttribute('aria-expanded')) !== 'true') {
+      await tog.click();
+      await this.r.waitFor(async () => (await tog.getAttribute('aria-expanded')) === 'true', {
+        timeout: 10000,
+        message: 'session ' + name + ' to expand',
+      });
+    }
+    const body = drawer.locator('#session-body-' + name);
+    await body.locator('button', { hasText: /^Files$/ }).first().click();
+    // The file browser fetches its listing; a short settle (the job Files tab
+    // uses the same convention) before the case reads the rendered text.
+    await this.page.waitForTimeout(1200);
+    return (await body.innerText()) || null;
+  }
+
+  // Open one file of the session's Files tab (the tab must already be open,
+  // as by sessionFilesText) and return its rendered content, or null when the
+  // browser did not render a content pane.
+  async sessionOpenFile(name, entryName) {
+    const body = this.page.locator('#session-body-' + name);
+    const btn = body.locator('button', { hasText: entryName, exact: true }).first();
+    await btn.click({ timeout: 10000 });
+    await this.page.waitForTimeout(800);
+    const pres = body.locator('pre');
+    const n = await pres.count();
+    if (n === 0) return null;
+    return ((await pres.nth(n - 1).innerText().catch(() => '')) || '') || null;
   }
 
   // ---------- sessions drawer: collapse behavior (UI-12) ----------
@@ -161,11 +214,10 @@ class AgentDetailPage {
   // before and after opening a second session, so a case can assert that the
   // first collapses (correct) or that both stay open (the defect).
   async sessionCollapse() {
-    await this.switchTab('Orchestrator Sessions');
+    await this.switchTab('Sessions');
     const p = this.page;
     const drawer = p.locator('[data-testid="session-drawer"]');
     await drawer.waitFor({ state: 'visible', timeout: 15000 });
-    await p.locator('h3', { hasText: 'Sessions' }).first().waitFor({ state: 'visible', timeout: 15000 });
     await this.r.waitFor(async () => {
       const c = await drawer.locator('button[aria-controls^="session-body-"]').count();
       return c >= 2;
@@ -218,7 +270,7 @@ class AgentDetailPage {
     }
     await this.r.waitFor(async () => {
       if (await drawer.locator('button[aria-controls^="session-body-"]').count()) return true;
-      if (await drawer.locator('text=/No sessions for this agent yet/').count()) return true;
+      if (await drawer.locator('text=/No sessions on this agent/').count()) return true;
       return false;
     }, { timeout: 30000, message: 'session rows to render after redirect' });
     const toggles = drawer.locator('button[aria-controls^="session-body-"]');
@@ -243,7 +295,7 @@ class AgentDetailPage {
   // panel being clipped: an action (or the error text) whose box falls outside
   // the container's visible area.
   async terminalErrorPanel() {
-    await this.switchTab('Orchestrator Sessions');
+    await this.switchTab('Sessions');
     const p = this.page;
     const drawer = p.locator('[data-testid="session-drawer"]');
     await drawer.waitFor({ state: 'visible', timeout: 15000 });
@@ -315,14 +367,15 @@ class AgentDetailPage {
     return { overallStatus, hadStart: !!hasStart, engine, url, code, prompt };
   }
 
-  // ---------- overview: Worker Live State storage free (UI-7) ----------
-  // Reads the "Storage Free" dd from the Worker Live State section on the
-  // overview tab. A correct worker reports the free space as "N.N GB"; the
-  // defect (J6-06 surface) is a dash ("-") standing in for a missing figure.
+  // ---------- overview: Runtime storage free (UI-7) ----------
+  // Reads the "Storage Free" dd from the Runtime section on the overview tab.
+  // A correct worker reports the free space in binary units ("N.N GiB", "N.N
+  // MiB", "N B", ...); the defect (J6-06 surface) is a dash ("-") standing in
+  // for a missing figure.
   async storageFree() {
     await this.switchTab('Overview');
     const p = this.page;
-    await p.locator('h3', { hasText: 'Worker Live State' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    await p.locator('h3', { hasText: 'Runtime' }).first().waitFor({ state: 'visible', timeout: 15000 });
     // The Storage Free cell: its dt carries the label, its adjacent dd the value.
     const dt = p.locator('dt', { hasText: /^Storage Free$/ }).first();
     await dt.waitFor({ state: 'visible', timeout: 15000 });
@@ -337,7 +390,7 @@ class AgentDetailPage {
   async conditionsState() {
     await this.switchTab('Overview');
     const p = this.page;
-    await p.locator('h3', { hasText: 'Worker Live State' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    await p.locator('h3', { hasText: 'Runtime' }).first().waitFor({ state: 'visible', timeout: 15000 });
     const section = p.locator('[data-testid="conditions-section"]');
     if (!(await section.count())) return [];
     const secToggle = section.locator('button[aria-expanded]').first();
@@ -375,6 +428,7 @@ class AgentDetailPage {
       if (await panel.locator('[role="progressbar"]').count()) return true;
       if (await panel.locator('text=/^No provider quota snapshot reported/').count()) return true;
       if (await panel.locator('text=/^No quota data reported/').count()) return true;
+      if (await panel.locator('text=/^No active quota limits or groups reported/').count()) return true;
       return false;
     }, { timeout: 30000, message: 'quota panel to render' });
     const badge = panel.locator('span', { hasText: /^(Off|Audit|Warn|Strict)$/ }).first();

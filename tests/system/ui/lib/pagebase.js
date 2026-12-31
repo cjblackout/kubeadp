@@ -23,16 +23,58 @@ class UIRunner {
     this.failedRequests = [];
     this.httpErrors = [];
     this.allowedGoneJobs = new Set();
+    this.allowedHttp = [];
     this.allowed404Count = 0;
+    // Allowed >=400 responses, by status: the browser also logs a
+    // 'Failed to load resource: ... <status>' console.error for every one of
+    // them, and that line must not become a hygiene violation either.
+    this.allowedStatusCount = {};
     this.theme = defaultTheme;
+    // Every concrete pathname the page visits (for the coverage records).
+    this.visited = new Set();
+  }
+
+  // Record one visit by URL (only the pathname is kept).
+  _visit(url) {
+    try {
+      const u = new URL(url);
+      this.visited.add(u.pathname || '/');
+    } catch {
+      /* about:blank and friends */
+    }
+  }
+
+  // The distinct pathnames visited so far, including the current URL.
+  visitedPaths() {
+    this._visit(this.page.url());
+    return [...this.visited];
   }
 
   // Attach error collectors. Call once per page in beforeEach.
   attach() {
     const p = this.page;
+    // Full-document navigations (location.assign, reload, the stub SPA's
+    // location.href moves).
+    p.on('framenavigated', (frame) => {
+      if (frame === p.mainFrame()) this._visit(p.url());
+    });
     p.on('console', (msg) => {
+      // SPA route changes: the goto() init script wraps history.pushState /
+      // replaceState and reports them on a dedicated console marker channel
+      // (type "log", so it never reaches the error collectors).
+      const text0 = msg.text();
+      if (text0.startsWith('kubeadp-route::')) {
+        const m = text0.slice('kubeadp-route::'.length).match(/^([^?#]*)/);
+        if (m) this.visited.add(m[1] || '/');
+        return;
+      }
       if (msg.type() === 'error') {
         const text = msg.text();
+        const m = text.match(/Failed to load resource: the server responded with a status of (\d{3})/);
+        if (m && (this.allowedStatusCount[Number(m[1])] || 0) > 0) {
+          this.allowedStatusCount[Number(m[1])]--;
+          return;
+        }
         if (
           text.includes('Failed to load resource: the server responded with a status of 404') &&
           this.allowed404Count > 0
@@ -41,6 +83,35 @@ class UIRunner {
           return;
         }
         this.consoleErrors.push(text);
+      }
+    });
+    // SPA route changes (the console is a single-page app: React Router
+    // moves through history.pushState, which fires no framenavigated).
+    p.addInitScript(() => {
+      try {
+        const mark = () => {
+          try {
+            console.log('kubeadp-route::' + location.pathname);
+          } catch {
+            /* ignore */
+          }
+        };
+        const push = history.pushState.bind(history);
+        const replace = history.replaceState.bind(history);
+        history.pushState = function () {
+          const r = push.apply(this, arguments);
+          mark();
+          return r;
+        };
+        history.replaceState = function () {
+          const r = replace.apply(this, arguments);
+          mark();
+          return r;
+        };
+        window.addEventListener('popstate', mark);
+        mark();
+      } catch {
+        /* storage/history unavailable */
       }
     });
     p.on('pageerror', (err) => {
@@ -61,6 +132,7 @@ class UIRunner {
         const url = res.url();
         if (this._allowed(url, res.status())) {
           if (res.status() === 404) this.allowed404Count++;
+          this.allowedStatusCount[res.status()] = (this.allowedStatusCount[res.status()] || 0) + 1;
           return;
         }
         this.httpErrors.push(`${res.status()} ${res.request().method()} ${url}`);
@@ -69,6 +141,9 @@ class UIRunner {
   }
 
   _allowed(url, status) {
+    // Allow-listed by the test itself: expected errors the case produces
+    // (for example probing an invalid share link).
+    if (this.allowedHttp.some((e) => e.status === status && e.re.test(url))) return true;
     // The app probes the auth session without a token first; a 401 there is
     // expected app behaviour, not a defect.
     if (status === 401 && /\/auth\/session(\?|$)/.test(url)) return true;
@@ -84,6 +159,13 @@ class UIRunner {
 
   allowGoneJob(name) {
     this.allowedGoneJobs.add(name);
+  }
+
+  // Allow one (url pattern, status) pair in the error collectors. pattern is
+  // a RegExp or a string (treated as a RegExp).
+  allowHttp(pattern, status) {
+    const re = pattern instanceof RegExp ? pattern : new RegExp(pattern);
+    this.allowedHttp.push({ re, status });
   }
 
   // Fail the current test if anything was collected. Called in afterEach.
@@ -104,14 +186,18 @@ class UIRunner {
     const p = this.page;
     const token = this.token;
     const themeVal = theme;
-    await p.addInitScript(([t, th]) => {
+    // The stub pass mode's visit beacon tags each visit with the playwright
+    // project (set by the runner fixture); absent in other modes.
+    const project = process.env.UI_PLAYWRIGHT_PROJECT || '';
+    await p.addInitScript(([t, th, pr]) => {
       try {
         if (t) localStorage.setItem('kubeadp.token', t);
         localStorage.setItem('kubeadp-theme', th);
+        window.__visitProject = pr || '';
       } catch {
         /* storage unavailable */
       }
-    }, [token, themeVal]);
+    }, [token, themeVal, project]);
     await p.goto(path, { waitUntil: 'domcontentloaded' });
     await p.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {});
     this.theme = themeVal;

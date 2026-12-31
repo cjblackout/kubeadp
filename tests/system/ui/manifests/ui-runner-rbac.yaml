@@ -6,6 +6,15 @@
 # and deletes the j1-ui-* jobs it created itself; between projects the restore
 # hook deletes and recreates the fixture job (the self-restraint lives in the
 # suite code; the Role grants create/patch/delete on jobs.kubeadp.io).
+# It also creates and deletes the suite-owned Opaque credential Secrets the
+# agent/project credential pickers reference (the console has no secrets API).
+#
+# The page specs (35, 53-71) additionally create and delete their own
+# Projects, Roles, Cluster Roles and A2A policies through the console REST API.
+# The server gates those endpoints with a SubjectAccessReview in the
+# kubeadp.io group and IMPERSONATES the caller for the underlying object
+# access, so the Role also grants the matching rbac.authorization.k8s.io
+# verbs; the cluster-scoped Cluster Roles get their own ClusterRole.
 #
 # Apply: kubectl apply -f manifests/ui-runner-rbac.yaml
 #        (namespace = $TEST_NAMESPACE, default kubeadp-ui-test)
@@ -28,6 +37,34 @@ rules:
   - apiGroups: ["kubeadp.io"]
     resources: ["jobs"]
     verbs: ["create", "patch", "delete"]
+  # The worker status the job/project forms read (projects, models).
+  - apiGroups: ["kubeadp.io"]
+    resources: ["agents/worker/projects", "agents/worker/models", "agents/a2a/audit"]
+    verbs: ["get"]
+  # Projects the page specs create and delete (53-68).
+  - apiGroups: ["kubeadp.io"]
+    resources: ["projects"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Roles the page specs create and delete (35, 55-70).
+  - apiGroups: ["kubeadp.io"]
+    resources: ["roles"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["kubeadp.io"]
+    resources: ["roles/available"]
+    verbs: ["update"]
+  # The access-role picker of the job form lists grantable roles.
+  - apiGroups: ["kubeadp.io"]
+    resources: ["access/roles"]
+    verbs: ["list"]
+  # A2A policies the messaging page creates and deletes (66).
+  - apiGroups: ["kubeadp.io"]
+    resources: ["a2apolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The kubeadp.io rules gate the endpoint; the Kubernetes API authorizes the
+  # actual RBAC object the server writes as the caller (impersonation).
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
@@ -40,6 +77,9 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "create", "patch", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -52,5 +92,35 @@ subjects:
     namespace: kubeadp-ui-test
 roleRef:
   kind: Role
+  name: kubeadp-ui-runner
+  apiGroup: rbac.authorization.k8s.io
+---
+# Cluster-scoped rules: the Cluster Role pages (57, 71) create and delete
+# clusterroles.kubeadp.io and the rbac ClusterRole behind them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubeadp-ui-runner
+rules:
+  - apiGroups: ["kubeadp.io"]
+    resources: ["clusterroles"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["kubeadp.io"]
+    resources: ["clusterroles/available"]
+    verbs: ["update"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubeadp-ui-runner
+subjects:
+  - kind: ServiceAccount
+    name: kubeadp-ui-runner
+    namespace: kubeadp-ui-test
+roleRef:
+  kind: ClusterRole
   name: kubeadp-ui-runner
   apiGroup: rbac.authorization.k8s.io

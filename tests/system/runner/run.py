@@ -33,15 +33,22 @@ sys.path.insert(0, os.path.join(ROOT, "tests", "system"))
 sys.path.insert(0, os.path.join(ROOT, "tests", "system", "mocks"))
 
 import framework  # noqa: E402
-from framework import CaseSpec, CaseResult, discover_cases, run_case  # noqa: E402
+from framework import CaseResult, discover_cases, run_case  # noqa: E402
+from record import merge as merge_surfaces  # noqa: E402
 from rest import RestClient, make_real_rest  # noqa: E402
 from truth import Cluster, ClusterError, DEFAULT_MODEL, DEFAULT_PROJECT, PodFS, real_agent_name  # noqa: E402
 
 JOURNEYS_DIR = os.path.join(HERE, "..", "journeys")
 MOCKS_DIR = os.path.join(HERE, "..", "mocks")
-MATRIX_PATH = os.path.join(HERE, "..", "matrix.yaml")
 
 _JOB_SEQ = 0  # per-process job-name suffix (keeps same-second jobs distinct)
+
+# Mock-engine Agents provisioned so far, ACROSS cases (one shared Agent per
+# logical agent and engine): cases share the agents so that at most three
+# agent pods (one per engine for the shared 'mock-agent') run at a time.
+# provision_agent is idempotent, so a fresh process re-applies the same
+# objects instead of recreating pods.
+_PROVISIONED: set = set()
 
 
 class Environment:
@@ -54,7 +61,6 @@ class Environment:
         self.rest = rest
         self.workdir_root = workdir_root
         self.mocks_dir = MOCKS_DIR
-        self._provisioned = set()
         self.jobs: List[str] = []
 
     def pod_fs(self, job: Dict[str, Any]) -> PodFS:
@@ -124,11 +130,11 @@ class Environment:
                 and agent not in self.cluster.created_agents(self.namespace):
             logical, agent = agent, real_agent_name(agent, engine)
             key = (agent, engine)
-            if key not in self._provisioned:
+            if key not in _PROVISIONED:
                 # provision_agent derives the real name itself: pass the
                 # logical one so Job and Agent agree
                 self.cluster.provision_agent(self.namespace, logical, engine, self.mocks_dir)
-                self._provisioned.add(key)
+                _PROVISIONED.add(key)
         if spec_override is not None:
             # A case supplies the whole spec verbatim (e.g. an incomplete Job
             # CR with no agentRef to exercise admission rejection).
@@ -188,13 +194,39 @@ def load_journeys() -> List[Any]:
     return mods
 
 
-def check_matrix(cases: List[CaseSpec]) -> List[str]:
-    """Gate: the matrix must cover every product surface and reference only
-    real case ids. Returns the list of holes (empty = ok)."""
-    import matrix_check
-
-    case_ids = {c.case_id for c in cases}
-    return matrix_check.check(MATRIX_PATH, ROOT, case_ids)
+def write_surfaces(report_dir: str, results: List[CaseResult]) -> str:
+    """Write one surfaces record per passing case run into
+    <report-dir>/surfaces/. These are the raw input of
+    tests/system/coverage.py: which surfaces a case actually exercised while
+    passing. Returns the surfaces directory."""
+    surfaces_dir = os.path.join(report_dir, "surfaces")
+    os.makedirs(surfaces_dir, exist_ok=True)
+    for r in results:
+        if r.status != "pass" or not r.surfaces:
+            continue
+        # r.surfaces already carries mode/case/engine/covered/applied.
+        payload = dict(r.surfaces)
+        payload.setdefault("case", r.case_id)
+        payload.setdefault("engine", r.engine)
+        path = os.path.join(surfaces_dir, "%s.%s.json" % (r.case_id, r.engine))
+        if os.path.exists(path):
+            # Accumulate: a later run must not erase what an earlier passing
+            # run of the same case proved (the pair plan draws from these
+            # records). Only the covered buckets are unioned; the newest run
+            # decides mode and the applied-only view.
+            try:
+                with open(path, "r") as f:
+                    old = json.load(f)
+                payload["covered"] = merge_surfaces([old, payload])
+            except (OSError, ValueError):
+                pass
+        with open(path, "w") as f:
+            json.dump(payload, f, indent=1, sort_keys=True)
+        unmatched = (r.surfaces.get("covered") or {}).get("unmatched")
+        if unmatched:
+            print("warning: %s %s recorded unmatched surfaces: %s"
+                  % (r.case_id, r.engine, ", ".join(unmatched[:5])), flush=True)
+    return surfaces_dir
 
 
 def parse_args(argv: List[str]) -> argparse.Namespace:
@@ -206,9 +238,10 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
                    help="dedicated namespace; a real run creates and deletes it and refuses one it did not create")
     p.add_argument("--keep", action="store_true", help="real run: keep the namespace for inspection")
     p.add_argument("--workdir", default=os.path.join("/tmp", "kubeadp-system-%d" % os.getpid()))
+    p.add_argument("--no-plan", action="store_true",
+                   help="skip the pair-plan draw even when records exist")
     p.add_argument("--report-dir", default=os.path.join(HERE, "..", "reports"))
     p.add_argument("--engines", default=",".join(framework.ENGINES))
-    p.add_argument("--skip-matrix", action="store_true", help="skip the coverage-hole gate (development only)")
     args = p.parse_args(argv)
     args.engine_list = [e for e in args.engines.split(",") if e]
     unknown = [e for e in args.engine_list if e not in framework.ENGINES]
@@ -225,34 +258,53 @@ def main(argv: Optional[List[str]] = None) -> int:
     os.makedirs(args.workdir, exist_ok=True)
     os.makedirs(args.report_dir, exist_ok=True)
 
+    # The pair plan: the still-open dimension pairs of the LAST run's
+    # coverage records, drawn into run settings for the sweep journeys.
+    # Deterministic for one seed. On a fresh checkout (no records yet)
+    # the plan draws from the FULL settable pair space with more slots,
+    # so the documented procedure -- run the offline suite twice -- makes
+    # the pair figure reproducible from a fresh checkout.
+    from plan import covered_pairs as covered_plan_pairs
+    from plan import draw as draw_plan
+    record_dir = os.path.join(ROOT, "tests", "system", "reports", "surfaces")
+    plan_slots: list = []
+    if not args.no_plan:
+        seed = int(os.environ.get("KUBEADP_PLAN_SEED", "42"))
+        covered = covered_plan_pairs([record_dir])
+        # Fresh checkout (no records): draw from the FULL settable pair
+        # space with more slots, so the documented procedure -- run the
+        # offline suite twice -- makes the pair figure reproducible.
+        max_slots = 48 if covered else 96
+        plan_slots = draw_plan(seed, [record_dir], max_slots=max_slots)
+        with open(os.path.join(args.report_dir, "plan.json"), "w") as fh:
+            json.dump({"seed": seed, "slots": plan_slots}, fh, indent=1)
+        print("pair plan: %d slot(s) from the open pairs" % len(plan_slots))
+
     journey_modules = load_journeys()
     all_cases = discover_cases(journey_modules)
     if args.only:
         selected = [c for c in all_cases if any(f in c.case_id for f in args.only)]
     else:
         selected = all_cases
-
-    # Coverage gate (rule 3): always runs unless explicitly skipped. In
-    # self-proof mode the matrix gate still applies (a hole is a hole).
-    holes: List[str] = []
-    if not args.skip_matrix:
-        try:
-            holes = check_matrix(all_cases)
-        except Exception as e:  # noqa: BLE001
-            holes = ["matrix check crashed: %s: %s" % (type(e).__name__, e)]
+    selected_ids = {c.case_id for c in selected}
 
     results: List[CaseResult] = []
     mode = "self-proof" if args.self_proof else ("fake" if args.fake else "real")
     if mode == "real":
         # Refuse a namespace that is not ours before any case touches it.
         try:
-            Cluster().claim_namespace(args.namespace)
+            run_cluster = Cluster()
+            run_cluster.claim_namespace(args.namespace)
+            # A previous run that was killed mid-case left its objects
+            # behind: sweep the owned namespace so this start is clean.
+            run_cluster.cleanup_run_leftovers(args.namespace)
         except ClusterError as e:
             print("refusing to run: %s" % e)
             return 2
     for case in selected:
         for engine in [e for e in case.engines if e in args.engine_list]:
             env = make_env(args)
+            env.plan = plan_slots
             if mode == "real":
                 env.cluster.engine = engine
             result = run_case(case, engine, env)
@@ -284,31 +336,33 @@ def main(argv: Optional[List[str]] = None) -> int:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     json_path = os.path.join(args.report_dir, "system-%s-%s.json" % (mode, stamp))
     junit_path = os.path.join(args.report_dir, "system-%s-%s.junit.xml" % (mode, stamp))
-    framework.write_json_report(json_path, results, mode, holes)
+    framework.write_json_report(json_path, results, mode)
     framework.write_junit_report(junit_path, results, mode)
+    surfaces_dir = write_surfaces(args.report_dir, results)
 
     summary = framework.summarize(results)
     print("mode=%s cases=%d pass=%d fail=%d error=%d" % (mode, summary["total"], summary["pass"], summary["fail"], summary["error"]))
     per_engine = {e: sum(1 for r in results if r.engine == e) for e in args.engine_list}
     print("per-engine: " + " ".join("%s=%d" % (e, per_engine[e]) for e in args.engine_list))
-    counts = list(per_engine.values())
-    engine_counts_ok = all(c > 0 for c in counts) and len(set(counts)) == 1
+    # Engine parity: every engine ran exactly the cases that declare it
+    # (a case may restrict its engines, e.g. the schema-refusal journey).
+    expected = {e: sum(1 for c in all_cases
+                       if e in c.engines and c.case_id in selected_ids)
+                for e in args.engine_list}
+    engine_counts_ok = per_engine == expected and (
+        bool(args.only) or all(c > 0 for c in expected.values()))
     if not engine_counts_ok:
         print("ERROR: engine case counts must be equal and non-zero: %s" % per_engine)
     for r in results:
         if r.status != "pass":
             print("  [%s] %s %s: %s" % (r.status.upper(), r.case_id, r.engine, "; ".join(r.failures[:3])))
-    if holes:
-        print("matrix holes:")
-        for h in holes:
-            print("  - " + h)
 
     if args.self_proof:
-        ok = summary["fail"] == summary["total"] and summary["total"] > 0 and not holes and engine_counts_ok
+        ok = summary["fail"] == summary["total"] and summary["total"] > 0 and engine_counts_ok
         print("self-proof: %s (all %d case runs must FAIL against the stub)" % ("OK" if ok else "BROKEN", summary["total"]))
     else:
-        ok = summary["fail"] == 0 and summary["error"] == 0 and not holes and engine_counts_ok
-    print("reports: %s ; %s" % (json_path, junit_path))
+        ok = summary["fail"] == 0 and summary["error"] == 0 and engine_counts_ok
+    print("reports: %s ; %s ; %s" % (json_path, junit_path, surfaces_dir))
     if mode == "real" and not args.keep:
         # Self-contained run: clean up the namespace the runner provisioned.
         try:

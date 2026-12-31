@@ -10,7 +10,7 @@ class AuthPage {
   }
 
   useTokenInsteadButton() {
-    return this.page.getByRole('button', { name: /use a kubernetes bearer token instead/i });
+    return this.page.getByRole('button', { name: 'Sign in with a Kubernetes token', exact: true });
   }
 
   tokenSubmitButton() {

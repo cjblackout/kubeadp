@@ -22,6 +22,8 @@ _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
+import observe
+
 from framework import CaseSpec
 from truth import DEFAULT_MODEL, DEFAULT_PROJECT
 from lib.wait import poll_until
@@ -261,12 +263,22 @@ def run_j10_04(ctx, engine) -> None:
 
     code, body = _wait_share(c, SHARED, _phase_matches)
     c.assert_eq("GET share", code, 200)
-    c.assert_eq("share enabled", (body or {}).get("enabled"), True)
+    c.prove("rest", "GET " + _share(c, SHARED), (body or {}).get("enabled"), True,
+            "share enabled")
     c.assert_true("share active while the session runs", _phase_matches(body or {}), "share: %r" % body)
-    c.assert_eq("share allowedIPs", (body or {}).get("allowedIPs"), ["10.0.0.0/8"])
-    c.assert_regex("share token issued", r"^[A-Za-z0-9_-]{43}$", (body or {}).get("token") or "")
-    c.assert_eq("share path is /s/<token>",
-                (body or {}).get("path"), "/s/" + str((body or {}).get("token")))
+    c.prove("rest", "GET " + _share(c, SHARED), (body or {}).get("allowedIPs"), ["10.0.0.0/8"],
+            "share allowedIPs")
+    c.prove_pattern("rest", "GET " + _share(c, SHARED), (body or {}).get("token") or "",
+                    r"^[A-Za-z0-9_-]{43}$", "share token issued")
+    c.prove("rest", "GET " + _share(c, SHARED),
+            (body or {}).get("path"), "/s/" + str((body or {}).get("token")),
+            "share path is /s/<token>")
+    # The share Secret carries the metadata the resolver reads it by.
+    observe.prove_outcome(c, "secret", SHARED + "-share",
+                          labels=["kubeadp.io/share-token"],
+                          annotations=["kubeadp.io/session-name",
+                                       "kubeadp.io/session-namespace"],
+                          label="j10.outcome")
 
 
 # ---------------------------------------------------------------------------
@@ -289,7 +301,8 @@ def run_j10_05(ctx, engine) -> None:
     # The link answers 503 until the agent is ready.
     code, body = _wait_info_status(c, token, 200)
     c.assert_eq("info with open allow-list (200)", code, 200)
-    c.assert_eq("info sessionName", (body or {}).get("sessionName"), SHARED)
+    c.prove("rest", "GET /s/" + str(token) + "/info", (body or {}).get("sessionName"), SHARED,
+            "info sessionName")
 
     # Re-point the allow-list at a closed range; the same token is now denied.
     # Wait for the share handler's cached Agent view to observe the new allow-list.
@@ -317,8 +330,9 @@ def run_j10_06(ctx, engine) -> None:
     # The link lapses after its 1s expiry; the token stops resolving (404).
     code, body = _wait_info_404(c, token)
     c.assert_eq("expired share link (404)", code, 404)
-    c.assert_in("expired share message", "Invalid or expired share link",
-                str((body or {}).get("message") or (body or {}).get("error") or ""))
+    c.prove_in("rest", "GET /s/" + str(token) + "/info", "Invalid or expired share link",
+               str((body or {}).get("message") or (body or {}).get("error") or ""),
+               "expired share message")
 
 
 # ---------------------------------------------------------------------------
@@ -329,8 +343,9 @@ def run_j10_07(ctx, engine) -> None:
     c.env.rest._client_ip = "127.0.0.1"
     code, body = c.env.rest.get_json("/s/not-a-real-token/info")
     c.assert_eq("invalid share token (404)", code, 404)
-    c.assert_in("invalid share message", "Invalid or expired share link",
-                str((body or {}).get("message") or (body or {}).get("error") or ""))
+    c.prove_in("rest", "GET /s/not-a-real-token/info", "Invalid or expired share link",
+               str((body or {}).get("message") or (body or {}).get("error") or ""),
+               "invalid share message")
 
 
 # ---------------------------------------------------------------------------

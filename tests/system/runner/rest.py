@@ -86,6 +86,20 @@ class RestClient(RESTMixin):
         params: Optional[Dict[str, str]] = None,
         headers: Optional[Dict[str, str]] = None,
     ) -> Response:
+        status, headers, data = self._request_unrecorded(method, path, body, params, headers)
+        rec = getattr(self, "surface_recorder", None)
+        if rec is not None:
+            rec.rest(method, path, status)
+        return status, headers, data
+
+    def _request_unrecorded(
+        self,
+        method: str,
+        path: str,
+        body: Optional[Any] = None,
+        params: Optional[Dict[str, str]] = None,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> Response:
         url = path if path.startswith("http") else self.base + path
         if params:
             qs = urllib.parse.urlencode(params)
@@ -124,6 +138,13 @@ class RestClient(RESTMixin):
 
     def get_sse(self, path: str, timeout_s: float = 10.0) -> Tuple[int, List[Tuple[str, str]]]:
         """Read an SSE stream until the server closes it (or timeout)."""
+        status, events = self._sse_unrecorded(path, timeout_s)
+        rec = getattr(self, "surface_recorder", None)
+        if rec is not None:
+            rec.rest("GET", path, status)
+        return status, events
+
+    def _sse_unrecorded(self, path: str, timeout_s: float = 10.0) -> Tuple[int, List[Tuple[str, str]]]:
         url = self.base + path
         parsed = urllib.parse.urlparse(url)
         conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=timeout_s)

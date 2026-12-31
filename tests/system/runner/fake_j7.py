@@ -19,10 +19,42 @@ so the journey can read the CRD as an independent source of truth.
 
 from __future__ import annotations
 
+import base64
+import datetime
 import hashlib
 import secrets
+import ipaddress
 import json
-from typing import Any, Dict, Optional, Tuple, List
+import os
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+# Session share links (internal/server/handlers/agentsession_share_handler.go +
+# internal/controller/share.go): the token Secret is named <session>-share,
+# labelled for the public /s/{token} resolver and annotated with the session.
+SHARE_TOKEN_LABEL = "kubeadp.io/share-token"
+ANN_SESSION_NAME = "kubeadp.io/session-name"
+ANN_SESSION_NAMESPACE = "kubeadp.io/session-namespace"
+
+
+def share_secret_name(session: str) -> str:
+    return "%s-share" % session
+
+
+def new_share_token() -> str:
+    """base64url(32 random bytes) without padding = 43 chars
+    (internal/controller/share.go generateShareToken)."""
+    return base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode("ascii")
+
+
+def parse_go_duration(s: str) -> Optional[float]:
+    """Parse a Go duration string (time.ParseDuration subset: h/m/s/ms/us/ns)."""
+    m = re.match(r"^(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)$", s)
+    if not m:
+        return None
+    factor = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3,
+              "s": 1.0, "m": 60.0, "h": 3600.0}[m.group(2)]
+    return float(m.group(1)) * factor
 
 
 def session_uuid5(name: str) -> str:
@@ -103,6 +135,15 @@ class FakeSessionBackend:
             "controlled": False,
             "conditions": [],
         })
+        # The controller resolves the session's run settings (the merged
+        # RunEffectiveSettings, run_resolver.go) and the memory bank from the
+        # named Project (ResolveSessionHindsight): a project with hindsight
+        # disabled leaves the session without a bank.
+        project = self.cluster.get("project", crd["spec"].get("project", ""), self.namespace)
+        enabled = not ((project or {}).get("spec") or {}).get("hindsight", {}).get("enabled") is False
+        crd["status"]["effective"] = {"instructionsOrigins":
+                                      ["agent", "project"] if project else ["agent"]}
+        crd["status"]["hindsightBank"] = "sessions/%s" % name if enabled else ""
         crd.setdefault("metadata", {})["createdAt"] = "2026-01-01T00:00:00Z"
 
     # -- ops (each returns {code, obj, text}) ------------------------------
@@ -137,7 +178,11 @@ class FakeSessionBackend:
                 spec[key] = body[key]
         if body.get("sandbox") is not None:
             spec["sandbox"] = bool(body.get("sandbox"))
-        spec["suspended"] = bool(body.get("suspended", False))
+        # buildSessionSpec: a short field wins over the same field in the
+        # spec; an absent short field leaves the spec's value standing
+        # (internal/server/handlers/agentsession_handler.go buildSessionSpec).
+        if body.get("suspended") is not None:
+            spec["suspended"] = bool(body.get("suspended"))
         crd = {
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "AgentSession",
@@ -216,6 +261,137 @@ class FakeSessionBackend:
             lines = crd.get("_log") or []
         return {"code": 200, "text": "\n".join(lines), "text_only": True}
 
+    def files(self, name: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        crd = self._get(name)
+        if crd is None:
+            return {"code": 404, "obj": {"error": "AgentSession not found", "message": "", "code": 404}}
+        # The fake session workspace carries one note file; the entry shape
+        # is kubeadp.FileEntry (name/type/size, mtime omitempty).
+        return {"code": 200, "obj": [{"name": "notes.md", "type": "f", "size": 24}]}
+
+    def cat(self, name: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        crd = self._get(name)
+        if crd is None:
+            return {"code": 404, "obj": {"error": "AgentSession not found", "message": "", "code": 404}}
+        if (params or {}).get("path", "") != "notes.md":
+            return {"code": 404, "obj": {"error": "Not found", "message": "file not found", "code": 404}}
+        return {"code": 200, "text": "notes from the fake session\n", "text_only": True}
+
     def list(self) -> Dict[str, Any]:
         sessions = [to_response(o) for o in self.cluster.list("agentsession", self.namespace)]
         return {"code": 200, "obj": {"sessions": sessions, "total": len(sessions)}}
+
+    # -- share links (agentsession_share_handler.go + the agent controller's
+    #    status.share/Secret write, converged synchronously here) -----------
+    def share_post(self, name: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        crd = self._get(name)
+        if crd is None:
+            return {"code": 404, "obj": {"error": "AgentSession not found", "message": "", "code": 404}}
+        body = body or {}
+        allowed = body.get("allowedIPs")
+        if allowed is not None:
+            for entry in allowed:
+                try:
+                    ipaddress.ip_network(entry, strict=False)
+                    continue
+                except ValueError:
+                    pass
+                try:
+                    ipaddress.ip_address(entry)
+                    continue
+                except ValueError:
+                    return {"code": 400, "obj": {
+                        "error": "Invalid allowedIPs entry",
+                        "message": '"%s" is not a valid IP address or CIDR' % entry, "code": 400}}
+        share = dict((crd.get("spec") or {}).get("share") or {})
+        was_enabled = bool(share.get("enabled"))
+        expires_in = str(body.get("expiresIn") or "")
+        if expires_in == "0":
+            share.pop("expiresAt", None)
+        elif expires_in:
+            secs = parse_go_duration(expires_in)
+            if secs is None or secs <= 0:
+                return {"code": 400, "obj": {
+                    "error": "Invalid expiresIn format",
+                    "message": "expected a positive Go duration (e.g. 1h, 24h), or 0 for no expiry",
+                    "code": 400}}
+            exp = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=secs)
+            share["expiresAt"] = exp.strftime("%Y-%m-%dT%H:%M:%SZ")
+        # expiresIn '' keeps the existing expiry; a nil allowedIPs list keeps
+        # the existing list once enabled, and means "no restriction" otherwise.
+        if allowed is not None:
+            share["allowedIPs"] = list(allowed)
+        elif not was_enabled:
+            share.setdefault("allowedIPs", [])
+        read_only = body.get("readOnly")
+        if read_only is not None:
+            share["readOnly"] = bool(read_only)
+        elif not was_enabled:
+            share["readOnly"] = True
+        share["enabled"] = bool(body.get("enabled", False))
+        crd.setdefault("spec", {})["share"] = share
+        if share["enabled"]:
+            # The agent controller writes the token Secret + status.share after
+            # UpdateShare persists spec.share.
+            secret = self.cluster.get("secret", share_secret_name(name), self.namespace)
+            token = ((secret or {}).get("data") or {}).get("token") or new_share_token()
+            self.cluster.objects[("secret", self.namespace, share_secret_name(name))] = {
+                "apiVersion": "v1", "kind": "Secret",
+                "metadata": {"name": share_secret_name(name), "namespace": self.namespace,
+                             "labels": {SHARE_TOKEN_LABEL: "true"},
+                             "annotations": {ANN_SESSION_NAME: name,
+                                             ANN_SESSION_NAMESPACE: self.namespace}},
+                "data": {"token": token},
+            }
+            crd.setdefault("status", {})["share"] = {
+                "active": (crd.get("status") or {}).get("phase") == "Running",
+                "secretName": share_secret_name(name)}
+        self.cluster.apply(crd)
+        return {"code": 200, "obj": to_response(crd)}
+
+    def share_get(self, name: str) -> Dict[str, Any]:
+        crd = self._get(name)
+        if crd is None:
+            return {"code": 404, "obj": {"error": "AgentSession not found", "message": "", "code": 404}}
+        spec = crd.get("spec") or {}
+        share = spec.get("share") or {}
+        st = crd.get("status") or {}
+        enabled = bool(share.get("enabled"))
+        resp: Dict[str, Any] = {"enabled": enabled,
+                                "active": False,
+                                "readOnly": bool(share.get("readOnly", True)),
+                                "token": "", "path": "",
+                                "allowedIPs": list(share.get("allowedIPs") or [])}
+        if share.get("expiresAt"):
+            resp["expiresAt"] = share["expiresAt"]
+        if enabled:
+            secret = self.cluster.get("secret", (st.get("share") or {}).get("secretName")
+                                       or share_secret_name(name), self.namespace)
+            token = ((secret or {}).get("data") or {}).get("token", "")
+            resp["token"] = token
+            resp["path"] = "/s/" + token
+            active = bool((st.get("share") or {}).get("active", False))
+            # The controller marks the share inactive once its expiry lapses
+            # (the token Secret is retained, so the token still reads back).
+            if share.get("expiresAt"):
+                try:
+                    exp = datetime.datetime.strptime(share["expiresAt"], "%Y-%m-%dT%H:%M:%SZ")
+                    exp = exp.replace(tzinfo=datetime.timezone.utc)
+                    if datetime.datetime.now(datetime.timezone.utc) >= exp:
+                        active = False
+                except ValueError:
+                    pass
+            resp["active"] = active
+        return {"code": 200, "obj": resp}
+
+    def share_delete(self, name: str) -> Dict[str, Any]:
+        crd = self._get(name)
+        if crd is None:
+            return {"code": 404, "obj": {"error": "AgentSession not found", "message": "", "code": 404}}
+        crd.setdefault("spec", {}).pop("share", None)
+        crd.setdefault("status", {})["share"] = {}
+        # The controller removes the token Secret asynchronously; converged
+        # synchronously here so the link stops resolving immediately after.
+        self.cluster.objects.pop(("secret", self.namespace, share_secret_name(name)), None)
+        self.cluster.apply(crd)
+        return {"code": 200, "obj": to_response(crd)}

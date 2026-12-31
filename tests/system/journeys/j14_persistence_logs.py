@@ -50,10 +50,13 @@ def run_always_persistent_agent(ctx, engine) -> None:
         # The record and the files of the ended job are still there.
         code, jobs = ctx.env.rest.get_json(f"/api/v1/namespaces/{ns}/agents/{AGENT_NAME}/worker/jobs")
         ctx.assert_eq("worker.jobs.code", code, 200)
-        ctx.assert_in("worker.jobs.after.restart", job_id, [j.get("job_id") for j in jobs or []])
+        ctx.prove_in("rest", "GET /api/v1/namespaces/%s/agents/%s/worker/jobs" % (ns, AGENT_NAME),
+                     job_id, [j.get("job_id") for j in jobs or []], "worker.jobs.after.restart")
         code, files = ctx.env.rest.get_json(f"/api/v1/namespaces/{ns}/jobs/{name}/files", {"depth": "3"})
         ctx.assert_eq("job.files.code", code, 200)
-        ctx.assert_in("job.files.after.restart", "notes/plan.md", [f.get("name") for f in files or []])
+        ctx.prove_in("rest", "GET /api/v1/namespaces/%s/jobs/%s/files" % (ns, name),
+                     "notes/plan.md", [f.get("name") for f in files or []],
+                     "job.files.after.restart")
 
 
 def run_agent_logs(ctx, engine) -> None:
@@ -65,10 +68,51 @@ def run_agent_logs(ctx, engine) -> None:
         code, body = ctx.env.rest.get_json(f"{base}/pods")
         ctx.assert_eq("agent.pods.code", code, 200)
         pods = (body or {}).get("pods") or []
-        ctx.assert_eq("agent.pods.count", len(pods), 1)
+        # Independent source: the pods the cluster itself reports for the
+        # Agent (label kubeadp.io/agent=<name>, internal/controller/
+        # server_builder.go getServerLabels) and the executor container the
+        # product puts into the server Deployment pod (ServerContainerName).
+        cluster_pods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", AGENT_NAME)
+        want = sorted(
+            str(((p or {}).get("metadata") or {}).get("name", ""))
+            for p in cluster_pods
+        )
+        ctx.prove("rest", "GET " + base + "/pods",
+                  sorted(str((p or {}).get("name", "")) for p in pods),
+                  want, "agent.pods.names")
+        containers = sorted(
+            c.get("name", "")
+            for p in cluster_pods
+            for c in ((p or {}).get("spec") or {}).get("containers") or []
+        )
+        ctx.assert_eq("agent.pods.server-container", containers, ["kubeadp-agent"])
         code, text = ctx.env.rest.get_text(f"{base}/pods/{pods[0].get('name')}/logs")
         ctx.assert_eq("pod.logs.code", code, 200)
-        ctx.assert_in("pod.logs.content", '"level"', text or "")
+        ctx.prove_in("rest", "GET " + base + "/pods/" + str(pods[0].get("name", "")) + "/logs",
+                     '"level"', text or "", "pod.logs.content")
+        # The Logs console page also lists the control-plane sources it can
+        # stream (controller, server, tracker-bridge) via GET /api/v1/system/logs.
+        code, logs = ctx.env.rest.get_json("/api/v1/system/logs")
+        ctx.assert_eq("system.logs.code", code, 200)
+        sources = (logs or {}).get("sources") or []
+        components = sorted(s.get("component") for s in sources)
+        ctx.prove("rest", "GET /api/v1/system/logs", components,
+                  ["controller", "server", "tracker-bridge"],
+                  "system.logs.components")
+        # Maintenance surfaces through the operator: the worker's gc and
+        # init (server proxies POST /agents/{name}/worker/gc|init;
+        # mod.rs gc_job/init_job answer the CommandOutput envelope).
+        for sub in ("gc", "init"):
+            m_code, m_body = ctx.env.rest.post_json(f"{base}/worker/{sub}", {})
+            ctx.assert_eq(f"worker.{sub}.status", m_code, 200)
+            ctx.assert_eq(f"worker.{sub}.exit_code",
+                          (m_body or {}).get("exit_code"), 0)
+            # CommandOutput envelope (src/kubeadp-agent/... mod.rs CommandOutput):
+            # the answer carries a stdout_lines section on success. Same shape
+            # on real and fake, so this is not a simulation-only check.
+            ctx.prove_in("rest", "POST " + base + "/worker/" + sub,
+                         "stdout_lines", list((m_body or {}).keys()),
+                         f"worker.{sub}.envelope")
 
 
 def run_kubeadp_cli_only(ctx, engine) -> None:

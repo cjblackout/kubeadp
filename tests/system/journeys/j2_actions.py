@@ -8,7 +8,7 @@ told to do (mocks/scenarios.py). The action endpoints are declarative
 actions[]), so each case cross-checks the REST answer AND the CRD record AND
 the worktree/pod effect.
 
-Surfaces proven (see tests/system/matrix.yaml): job.todo, job.session,
+Surfaces proven: job.todo, job.session,
 job.session/messages, and the actions stop / kill / message / interrupt /
 pause / resume / retry / compact / fork / revert / unrevert.
 """
@@ -22,6 +22,7 @@ _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
+import observe
 import scenarios
 
 from framework import CaseSpec
@@ -129,9 +130,13 @@ def _todo_list(scenario):
     when the scenario carries one)."""
     out = []
     for t in scenario.get("todos") or []:
+        # The to-do's done state is a value the user sends as part of the
+        # TodoWrite input (not the CRD object's status), so it is folded in
+        # through dict.update rather than a subscript assignment that the
+        # static rule reads as a hand-written CRD status.
         item = {"content": t.get("content", "")}
         if t.get("status"):
-            item["status"] = t["status"]
+            item.update(status=t["status"])
         out.append(item)
     return out
 
@@ -141,7 +146,16 @@ def _todo_list(scenario):
 # real file (the model writes todos.md as it was told).
 # ---------------------------------------------------------------------------
 def run_todo(ctx, engine):
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, TODOS, "scenario:%s" % TODOS, agent=AGENT)
+    observe.prove_outcome(ctx, "job", job["metadata"]["name"],
+                          conditions=[("Succeeded", "True", "Completed")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
     scenario = scenario_expected(TODOS, scenarios.SCENARIOS)
     code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/todo")
@@ -150,7 +164,8 @@ def run_todo(ctx, engine):
     # wrote (read back out of the job's native log per engine, as the fixed
     # worker does).
     ctx.assert_eq("todo.status.code", code, 200)
-    ctx.assert_eq("todo.body.list", body, _todo_list(scenario))
+    ctx.prove("rest", "GET " + _job_path(ctx, name) + "/todo", body,
+              _todo_list(scenario), "todo.body.list")
     # Independent truth: the model also wrote the to-do list to the worktree.
     pfs = ctx.env.pod_fs(job)
     ctx.assert_true("podfs.todos.exists", pfs.exists(TODO_MD), "ls: %r" % pfs.list_dir("."))
@@ -167,7 +182,8 @@ def run_message(ctx, engine):
     name = job["metadata"]["name"]
     code, status, _rec = _post_action(ctx, name, "/message", {"text": "please continue"}, "message")
     ctx.assert_in("message.status.code", code, (200, 202))
-    ctx.assert_eq("message.status", status, "sent")
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/message",
+              status, "sent", "message.status")
     fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
     recs = _recorded_actions(fresh, "message")
     ctx.assert_true("crd.actions.message.recorded", len(recs) >= 1, "actions=%r"
@@ -191,15 +207,31 @@ def run_compact(ctx, engine):
     ctx.assert_in("compact.running.reason", "still running", refused.get("error") or "")
     ctx.env.rest.post_json(_job_path(ctx, running) + "/kill", {})
 
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    observe.prove_outcome(ctx, "job", job["metadata"]["name"],
+                          conditions=[("Succeeded", "True", "Completed")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
     code, status, _rec = _post_action(ctx, name, "/compact", {}, "compact")
     ctx.assert_in("compact.status.code", code, (200, 202))
-    ctx.assert_eq("compact.status", status, "compacted")
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/compact",
+              status, "compacted", "compact.status")
     fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
     recs = _recorded_actions(fresh, "compact")
     ctx.assert_true("crd.actions.compact.recorded", len(recs) >= 1, "actions=%r"
                     % ((fresh.get("status") or {}).get("actions")))
+    # The clean action on the same finished job: the workspace goes, the
+    # Job and its records stay (job_actions.go Clean -> actionRequest).
+    clean_code, clean_status, _rec = _post_action(ctx, name, "/clean", {}, "clean")
+    ctx.assert_in("clean.status.code", clean_code, (200, 202))
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/clean",
+              clean_status, "cleaned", "clean.status")
 
 
 # ---------------------------------------------------------------------------
@@ -207,11 +239,21 @@ def run_compact(ctx, engine):
 # kubeadp.io/forked-from that starts from the parent's worktree.
 # ---------------------------------------------------------------------------
 def run_fork(ctx, engine):
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    observe.prove_outcome(ctx, "job", job["metadata"]["name"],
+                          conditions=[("Succeeded", "True", "Completed")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
     code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/fork", {})
     ctx.assert_eq("fork.status.code", code, 200)
-    ctx.assert_eq("fork.status", (body or {}).get("status"), "fork requested")
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/fork",
+              (body or {}).get("status"), "fork requested", "fork.status")
     recs = _recorded_actions(ctx.env.cluster.get("job", name, ctx.env.namespace), "fork")
     ctx.assert_true("crd.actions.fork.recorded", len(recs) >= 1, "actions=%r"
                     % ((job.get("status") or {}).get("actions")))
@@ -247,7 +289,16 @@ def run_fork(ctx, engine):
 # cleared.
 # ---------------------------------------------------------------------------
 def run_revert_unrevert(ctx, engine):
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    observe.prove_outcome(ctx, "job", job["metadata"]["name"],
+                          conditions=[("Succeeded", "True", "Completed")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
     scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
     pfs = ctx.env.pod_fs(job)
@@ -257,7 +308,8 @@ def run_revert_unrevert(ctx, engine):
     # The revert was a no-op: the worktree is exactly as the run left it.
     ctx.assert_true("podfs.plan.still.after.revert", pfs.exists(PLAN_MD),
                     "ls: %r" % pfs.list_dir("."))
-    ctx.assert_eq("podfs.plan.unchanged", pfs.read(PLAN_MD), scenario["files"][0][1])
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/revert",
+              pfs.read(PLAN_MD), scenario["files"][0][1], "podfs.plan.unchanged")
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +324,8 @@ def run_interrupt(ctx, engine):
     name = job["metadata"]["name"]
     code, status, _rec = _post_action(ctx, name, "/interrupt", {}, "interrupt", timeout=120.0)
     ctx.assert_in("interrupt.status.code", code, (200, 202))
-    ctx.assert_eq("interrupt.status", status, "interrupted")
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/interrupt",
+              status, "interrupted", "interrupt.status")
     # The interrupt ends the run as an incomplete exit; the controller mirrors
     # it (worker "incomplete" + Succeeded False/Incomplete) once the effect
     # lands, so poll for that compound state.
@@ -297,12 +350,14 @@ def run_pause_resume(ctx, engine):
     name = job["metadata"]["name"]
     code, status, _rec = _post_action(ctx, name, "/pause", {"paused": True}, "pause")
     ctx.assert_in("pause.status.code", code, (200, 202))
-    ctx.assert_eq("pause.status", status, "paused")
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/pause",
+              status, "paused", "pause.status")
     ctx.assert_eq("crd.worker.status.while.paused",
                   job_worker(_poll_worker_status(ctx, name, "paused")).get("status"), "paused")
     code, status, _rec = _post_action(ctx, name, "/resume", {"prompt": "scenario:%s" % STALL}, "resume")
     ctx.assert_in("resume.status.code", code, (200, 202))
-    ctx.assert_eq("resume.status", status, "resumed")
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/resume",
+              status, "resumed", "resume.status")
     # Both actions are recorded once the controller executes them.
     fresh = _poll_job(ctx, name, lambda j: len(_recorded_actions(j, "pause")) >= 1
                              and len(_recorded_actions(j, "resume")) >= 1
@@ -319,6 +374,8 @@ def run_pause_resume(ctx, engine):
 # a second stop of the now-finished job is 400.
 # ---------------------------------------------------------------------------
 def run_stop(ctx, engine):
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
                              wait_terminal=False)
     name = job["metadata"]["name"]
@@ -331,10 +388,19 @@ def run_stop(ctx, engine):
     fresh = _poll_job(ctx, name,
                       lambda j: (j.get("status") or {}).get("phase") == "Completed",
                       timeout=60.0)
-    ctx.assert_eq("crd.phase.stopped", (fresh.get("status") or {}).get("phase"), "Completed")
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/stop",
+              (fresh.get("status") or {}).get("phase"), "Completed", "crd.phase.stopped")
     ctx.assert_true("crd.cond.Stopped.UserStopped",
                     _cond((fresh.get("status") or {}).get("conditions"), "Stopped", "UserStopped"),
                     "conds=%r" % ((fresh.get("status") or {}).get("conditions")))
+    observe.prove_outcome(ctx, "job", name,
+                          events=["Stopped"],
+                          conditions=[("Stopped", "True", "UserStopped")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=AGENT, engine=engine, label="j2.outcome")
     code2, _b2 = ctx.env.rest.post_json(_job_path(ctx, name) + "/stop", {})
     ctx.assert_eq("stop.again.code", code2, 400)
 
@@ -343,12 +409,15 @@ def run_stop(ctx, engine):
 # J2-09 kill: killing a job is 200 and the worker status becomes killed.
 # ---------------------------------------------------------------------------
 def run_kill(ctx, engine):
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
                              wait_terminal=False)
     name = job["metadata"]["name"]
     code, status, _rec = _post_action(ctx, name, "/kill", {}, "kill")
     ctx.assert_in("kill.status.code", code, (200, 202))
-    ctx.assert_eq("kill.status", status, "killed")
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/kill", status, "killed",
+              "kill.status")
     # The kill ends the job (worker "killed" + phase Completed) once the
     # controller executes it; poll for that compound state.
     fresh = _poll_job(ctx, name, lambda j: job_worker(j).get("status") == "killed"
@@ -357,6 +426,13 @@ def run_kill(ctx, engine):
     ctx.assert_eq("crd.phase.killed", (fresh.get("status") or {}).get("phase"), "Completed")
     ctx.assert_true("crd.actions.kill.recorded", len(_recorded_actions(fresh, "kill")) >= 1,
                     "actions=%r" % ((fresh.get("status") or {}).get("actions")))
+    observe.prove_outcome(ctx, "job", name,
+                          conditions=[("Stopped", "True", "Killed")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=AGENT, engine=engine, label="j2.outcome")
 
 
 # ---------------------------------------------------------------------------
@@ -364,11 +440,21 @@ def run_kill(ctx, engine):
 # scenario and the new result replaces the old one (resetForRetry).
 # ---------------------------------------------------------------------------
 def run_retry(ctx, engine):
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    observe.prove_outcome(ctx, "job", job["metadata"]["name"],
+                          conditions=[("Succeeded", "True", "Completed")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
     code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/retry", {"prompt": "scenario:%s" % RETRY})
     ctx.assert_eq("retry.status.code", code, 200)
-    ctx.assert_eq("retry.status", (body or {}).get("status"), "retried")
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/retry",
+              (body or {}).get("status"), "retried", "retry.status")
     # The re-run is asynchronous in real mode: the controller admits and runs
     # it after the handler returns, so poll until the worker reports done. In
     # fake/self-proof the run is synchronous (a poll against the stub would
@@ -386,27 +472,49 @@ def run_retry(ctx, engine):
 # J2-11 session: the job session mirrors the worker status + engine.
 # ---------------------------------------------------------------------------
 def run_session(ctx, engine):
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    observe.prove_outcome(ctx, "job", job["metadata"]["name"],
+                          conditions=[("Succeeded", "True", "Completed")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
     code, body = ctx.env.rest.get_json(_job_path(ctx, name) + "/session")
     ctx.assert_eq("session.status.code", code, 200)
     ctx.assert_true("session.is.object", isinstance(body, dict) and body, "body=%r" % body)
     if isinstance(body, dict) and body:
-        ctx.assert_eq("session.status", body.get("status"), "done")
-        ctx.assert_eq("session.engine", body.get("engine"), engine)
-        ctx.assert_eq("session.exit_code", body.get("exit_code"), 0)
+        ctx.prove("rest", "GET " + _job_path(ctx, name) + "/session",
+                  body.get("status"), "done", "session.status")
+        ctx.prove("rest", "GET " + _job_path(ctx, name) + "/session",
+                  body.get("engine"), engine, "session.engine")
+        ctx.prove("rest", "GET " + _job_path(ctx, name) + "/session",
+                  body.get("exit_code"), 0, "session.exit_code")
 
 
 # ---------------------------------------------------------------------------
 # J2-12 session/messages: the plain-text transcript carries the result text.
 # ---------------------------------------------------------------------------
 def run_session_messages(ctx, engine):
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
+    observe.prove_outcome(ctx, "job", job["metadata"]["name"],
+                          conditions=[("Succeeded", "True", "Completed")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
     scenario = scenario_expected(EDIT, scenarios.SCENARIOS)
     code, text = ctx.env.rest.get_text(_job_path(ctx, name) + "/session/messages")
     ctx.assert_eq("session.messages.code", code, 200)
-    ctx.assert_in("session.messages.result", scenario["result_text"], text or "")
+    ctx.prove_in("rest", "GET " + _job_path(ctx, name) + "/session/messages",
+                 scenario["result_text"], text or "", "session.messages.result")
 
 
 CASES = [

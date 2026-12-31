@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""Coverage inventory and surface gate for kubeadp REST routes, CRDs, and UI.
+"""Coverage inventory for kubeadp REST routes, CRDs, and UI.
 
 Usage:
     python3 -I tests/coverage/inventory.py          # markdown report (exit 0)
-    python3 -I tests/coverage/inventory.py --gate   # fail (exit 1) on uncovered surfaces
+    python3 -I tests/coverage/inventory.py --lint   # case/step/journey ID lint
+
+The release gate lives in tests/system/coverage.py: it compares the surfaces
+the passing system cases actually recorded (surfaces/*.json written by the
+runner) against the full product surface universe from surfaces.py.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import pathlib
 import re
 import sys
 from typing import Any
-
-import yaml
 
 # Support python3 -I (isolated mode does not add script dir to sys.path)
 _THIS_DIR = str(pathlib.Path(__file__).resolve().parent)
@@ -24,16 +25,10 @@ if _THIS_DIR not in sys.path:
 
 from surfaces import (  # noqa: E402
     REPO_ROOT,
-    load_a2a_policy_actions,
-    load_cli_commands,
-    load_condition_types,
     load_crds,
-    load_helm_values_keys,
-    load_kubeadp_io_keys,
     load_rest_routes,
     load_sidebar_entries,
     load_ui_routes,
-    load_worker_routes,
     read_text,
 )
 
@@ -298,113 +293,12 @@ def lint_case_ids(
     return errors, counts
 
 
-SURFACE_MAP_PATH = pathlib.Path(__file__).resolve().parent / "surface-map.yaml"
-
-
-def load_surface_map() -> dict[str, dict[str, Any]]:
-    if not SURFACE_MAP_PATH.exists():
-        return {}
-    data = yaml.safe_load(read_text(SURFACE_MAP_PATH))
-    return data if isinstance(data, dict) else {}
-
-
-def validate_surface_map(
-    smap: dict[str, dict[str, Any]],
-    known_case_ids: set[str],
-) -> tuple[list[str], dict[str, dict[str, int]]]:
-    """Validate surface-map.yaml completeness and case-ID existence (no grep theatre)."""
-    expected_by_kind: dict[str, list[str]] = {
-        "worker_routes": [f"{r['method']} {r['path']}" for r in load_worker_routes()],
-        "cli_commands": load_cli_commands(),
-        "helm_values_keys": load_helm_values_keys(),
-        "condition_types": load_condition_types(),
-        "kubeadp_io_keys": load_kubeadp_io_keys(),
-        "a2a_policy_actions": load_a2a_policy_actions(),
-    }
-    failures: list[str] = []
-    stats: dict[str, dict[str, int]] = {}
-    for kind, items in expected_by_kind.items():
-        kmap = smap.get(kind) or {}
-        for item in sorted(set(kmap) - set(items)):
-            failures.append(f"STALE ENTRY in surface-map.yaml ({kind}): {item}")
-        exercised = 0
-        not_ex = 0
-        unmapped = 0
-        for item in items:
-            entry = kmap.get(item)
-            if not isinstance(entry, dict):
-                unmapped += 1
-                failures.append(f"UNMAPPED SURFACE ({kind}): {item}")
-                continue
-            cases = entry.get("cases") or []
-            reason = entry.get("not_exercisable")
-            if cases:
-                exercised += 1
-                for cid in cases:
-                    if cid not in known_case_ids:
-                        failures.append(
-                            f"UNKNOWN CASE ID in surface-map.yaml ({kind} -> {item}): {cid}"
-                        )
-            elif reason:
-                not_ex += 1
-            else:
-                unmapped += 1
-                failures.append(
-                    f"EMPTY MAPPING in surface-map.yaml ({kind}): {item}"
-                )
-        stats[kind] = {
-            "total": len(items),
-            "exercised": exercised,
-            "not_exercisable": not_ex,
-            "unmapped": unmapped,
-        }
-    return failures, stats
-
-
-def verify_report(report_dir: pathlib.Path, smap: dict[str, dict[str, Any]]) -> list[str]:
-    """Verify runtime surfaces-covered.json from a real stress run against surface-map.yaml."""
-    cov_file = report_dir / "surfaces-covered.json"
-    if not cov_file.exists():
-        return [f"MISSING RUNTIME EVIDENCE: {cov_file}"]
-    covered = json.loads(read_text(cov_file))
-    kind_alias = {
-        "worker_routes": "worker_route",
-        "cli_commands": "cli_command",
-        "helm_values_keys": "helm_value",
-        "condition_types": "condition_type",
-        "kubeadp_io_keys": "kubeadp_io_key",
-        "a2a_policy_actions": "a2a_policy_action",
-    }
-    failures: list[str] = []
-    for map_kind, log_kind in kind_alias.items():
-        kmap = smap.get(map_kind) or {}
-        seen = covered.get(log_kind) or {}
-        for sid, entry in kmap.items():
-            if not isinstance(entry, dict) or not entry.get("cases"):
-                continue
-            if sid not in seen or not seen[sid]:
-                failures.append(
-                    f"NOT MARKED IN RUNTIME REPORT ({map_kind}): {sid} (expected by {entry['cases']})"
-                )
-    return failures
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="kubeadp coverage inventory")
-    parser.add_argument(
-        "--gate",
-        action="store_true",
-        help="Offline gate: verify surface-map.yaml completeness, case-ID existence, REST/CRD/UI coverage, and case-ID lint",
-    )
     parser.add_argument(
         "--lint",
         action="store_true",
         help="Exit non-zero if any case/step/journey ID is malformed or duplicated",
-    )
-    parser.add_argument(
-        "--verify-report",
-        metavar="DIR",
-        help="Verify surfaces-covered.json in DIR from a real stress run against surface-map.yaml",
     )
     args = parser.parse_args(argv)
 
@@ -419,16 +313,6 @@ def main(argv: list[str] | None = None) -> int:
     route_rows, route_counts = inventory_routes(stress_files, journey_files)
     crd_rows, crd_counts = inventory_crds(stress_files, journey_files)
     ui_routes, sidebar_entries, ui_counts = inventory_ui(ui_sections)
-    smap = load_surface_map()
-
-    if args.verify_report:
-        v_errors = verify_report(pathlib.Path(args.verify_report), smap)
-        if v_errors:
-            for e in v_errors:
-                print(e, file=sys.stderr)
-            return 1
-        print(f"runtime surface report OK: {args.verify_report}")
-        return 0
 
     if args.lint:
         id_errors, id_counts = lint_case_ids(
@@ -442,50 +326,6 @@ def main(argv: list[str] | None = None) -> int:
             f"case-id lint OK: {id_counts['stress_cases']} stress cases, "
             f"{id_counts['ui_steps']} UI steps, {id_counts['journeys']} journeys"
         )
-        return 0
-
-    if args.gate:
-        failures: list[str] = []
-        id_errors, id_counts = lint_case_ids(
-            stress_files, journey_files, ui_sections
-        )
-        failures.extend(id_errors)
-        known_ids: set[str] = set()
-        for text in stress_files.values():
-            known_ids.update(STRESS_CASE_RE.findall(text))
-        for text in ui_sections.values():
-            known_ids.update(UI_STEP_RE.findall(text))
-        map_errors, map_stats = validate_surface_map(smap, known_ids)
-        failures.extend(map_errors)
-        for r in route_rows:
-            if not r["stress"] and not r["journeys"]:
-                failures.append(f"UNCOVERED REST ROUTE: {r['method']} {r['pattern']}")
-        for c in crd_rows:
-            if not c["valid_hits"]:
-                failures.append(f"UNCOVERED CRD (valid): {c['kind']}")
-            if not c["invalid_hits"]:
-                failures.append(f"UNCOVERED CRD (invalid): {c['kind']}")
-        for u in ui_routes:
-            if not u["hits"]:
-                failures.append(f"UNCOVERED UI ROUTE: {u['route']} ({u['component']})")
-        for s in sidebar_entries:
-            if not s["hits"]:
-                failures.append(f"UNCOVERED SIDEBAR ENTRY: {s['to']}")
-        if failures:
-            for f in failures:
-                print(f, file=sys.stderr)
-            return 1
-        summary_parts = [
-            f"{route_counts['total']} REST routes",
-            f"{crd_counts['crds']} CRDs (valid+invalid)",
-            f"{ui_counts['routes_total']} UI routes",
-            f"{ui_counts['sidebar_total']} sidebar entries",
-        ]
-        for k, st in map_stats.items():
-            summary_parts.append(
-                f"{k}={st['exercised']}/{st['total']} (not_ex={st['not_exercisable']})"
-            )
-        print("coverage gate OK: " + ", ".join(summary_parts))
         return 0
 
     print("# kubeadp Coverage Inventory\n")

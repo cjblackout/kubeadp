@@ -60,6 +60,9 @@ function notIncludes(haystack, needle, label) {
   if (typeof haystack === 'string' && haystack.includes(needle)) {
     fail(`${label || 'not contains'}: unexpected ${fmt(needle)} in ${fmt(haystack)}`);
   }
+  if (Array.isArray(haystack) && haystack.indexOf(needle) >= 0) {
+    fail(`${label || 'not contains'}: unexpected ${fmt(needle)} in ${fmt(haystack)}`);
+  }
 }
 
 function match(actual, re, label) {

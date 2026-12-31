@@ -25,6 +25,8 @@ _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
+import observe
+
 from framework import CaseSpec
 from lib.wait import poll_until
 from truth import job_continued, job_worker
@@ -131,6 +133,8 @@ def _wait_lost(ctx, name: str, base_s=420.0):
 def run_model_error(ctx, engine):
     ns = ctx.env.namespace
     _agent(ctx, FAILED_AGENT, {"engine": engine})
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=FAILED_AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, MODEL_ERROR,
                              "scenario:%s" % MODEL_ERROR, agent=FAILED_AGENT)
     name = job["metadata"]["name"]
@@ -147,8 +151,17 @@ def run_model_error(ctx, engine):
                     "worker.status=%r" % worker.get("status"))
     # The provider error text survives in the job LOG (the /session endpoint
     # returns the raw worker job record, which has no top-level "error" field).
-    code, _log = ctx.env.rest.get_text(_job_path(ctx, name) + "/session/messages")
+    code, log = ctx.env.rest.get_text(_job_path(ctx, name) + "/session/messages")
     ctx.assert_eq("model.session.code", code, 200)
+    ctx.prove_in("rest", "GET " + _job_path(ctx, name) + "/session/messages",
+                 "provider (500)", log or "", "model.session.error-text")
+    observe.prove_outcome(ctx, "job", name,
+                          conditions=[("Succeeded", "False", "Failed")],  # ReasonJobFailed = "Failed"
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=FAILED_AGENT, engine=engine, label="j5.outcome")
 
 
 # ---------------------------------------------------------------------------
@@ -158,6 +171,8 @@ def run_model_error(ctx, engine):
 def run_quota(ctx, engine):
     ns = ctx.env.namespace
     _agent(ctx, FAILED_AGENT, {"engine": engine})
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=FAILED_AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, QUOTA,
                              "scenario:%s" % QUOTA, agent=FAILED_AGENT)
     name = job["metadata"]["name"]
@@ -169,8 +184,17 @@ def run_quota(ctx, engine):
     ctx.assert_eq("quota.worker.status", worker.get("status"), "quota-exhausted")
     # The quota marker survives in the job LOG (the /session endpoint returns
     # the raw worker job record, which has no top-level "error" field).
-    code, _log = ctx.env.rest.get_text(_job_path(ctx, name) + "/session/messages")
+    code, log = ctx.env.rest.get_text(_job_path(ctx, name) + "/session/messages")
     ctx.assert_eq("quota.session.code", code, 200)
+    ctx.prove_in("rest", "GET " + _job_path(ctx, name) + "/session/messages",
+                 "rate limit exceeded", log or "", "quota.session.error-text")
+    observe.prove_outcome(ctx, "job", name,
+                          conditions=[("Succeeded", "False", "QuotaExhausted")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=FAILED_AGENT, engine=engine, label="j5.outcome")
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +215,9 @@ def run_stall_abort(ctx, engine):
     # flight); wait for it to reach Running.
     phase = _wait_running(ctx, name)
     ctx.assert_eq("stall.while.running", phase, "Running")
+    # The stalled-but-still-running job is observed before the abort (a stall
+    # does not by itself leave Running).
+    ctx.observe("job", "stall", "Running", "Running", key="job/" + name)
     # The controller's final stall decision after maxRetries stalled attempts:
     # ABORTED (not left Running, not silently completed), within the policy's
     # own threshold and backoff.
@@ -198,6 +225,20 @@ def run_stall_abort(ctx, engine):
     fresh = _fresh(ctx, name)
     status = fresh.get("status", {})
     ctx.assert_eq("stall.aborted.phase", status.get("phase"), "Failed")
+    ctx.observe("job", "stall-abort", "Running", "Failed", key="job/" + name)
+    # The stallPolicy the run was started with, proven against the stored CRD
+    # and tied to the effect the policy had: the controller ABORTED the
+    # stalled run within the policy's own maxRetries (status.stall), rather
+    # than leaving it Running.
+    jspec = fresh.get("spec", {})
+    spolicy = jspec.get("stallPolicy") or {}
+    # The policy's effect, not a read-back of the spec: the controller aborted
+    # the stalled run within the policy's own maxRetries and recorded that in
+    # status.stall (compare maxRetries against the case's input, rule 6), then
+    # a JobStalled condition (below).
+    stall_st = (fresh.get("status") or {}).get("stall") or {}
+    ctx.prove("crd", "Job.status.stall.maxRetries", stall_st.get("maxRetries"),
+              spolicy.get("maxRetries"), "f.stall.effect.maxretries")
     # The abort is a JobStalled condition (the CRD has no status.reason) and a
     # Succeeded condition that is False.
     conds = status.get("conditions") or []
@@ -207,6 +248,10 @@ def run_stall_abort(ctx, engine):
         ctx.assert_eq("stall.aborted.cond.reason", stalled[0].get("reason"), "JobStalled")
     ctx.assert_true("stall.not.completed", status.get("phase") != "Completed",
                     "phase=%r" % status.get("phase"))
+    observe.prove_outcome(ctx, "job", name,
+                          conditions=[("JobStalled", "True", "JobStalled")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          label="j5.outcome")
 
 
 # ---------------------------------------------------------------------------
@@ -283,6 +328,7 @@ def run_controller_restart(ctx, engine):
     fresh = _wait_worker_running(ctx, name)
     status = fresh.get("status", {})
     ctx.assert_eq("ctrl.after.running", status.get("phase"), "Running")
+    ctx.observe("job", "worker-unreachable", "Running", "Running", key="job/" + name)
     ctx.assert_eq("ctrl.worker.status", job_worker(fresh).get("status"), "running")
     ctx.assert_true("ctrl.not.lost", job_worker(fresh).get("status") != "lost",
                     "worker.status=%r" % job_worker(fresh).get("status"))
@@ -305,6 +351,7 @@ def run_lost_job(ctx, engine):
     fresh = _wait_lost(ctx, name)
     status = fresh.get("status", {})
     ctx.assert_eq("gone.phase", status.get("phase"), "Failed")
+    ctx.observe("job", "agent-lost", "Running", "Failed", key="job/" + name)
     gone = [c for c in (status.get("conditions") or []) if (c or {}).get("type") == "JobLost"]
     ctx.assert_true("gone.cond", len(gone) >= 1,
                     "conds=%r" % status.get("conditions"))
@@ -312,6 +359,11 @@ def run_lost_job(ctx, engine):
     ctx.assert_eq("gone.worker.status", job_worker(fresh).get("status"), "lost")
     ctx.assert_true("gone.not.running", status.get("phase") != "Running",
                     "phase=%r" % status.get("phase"))
+    observe.prove_outcome(ctx, "job", name,
+                          events=["JobLost"],
+                          conditions=[("JobLost", "True", "Lost")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          label="j5.outcome")
 
 
 CASES = [

@@ -223,6 +223,67 @@ SCENARIOS = {
         "usage": {"input_tokens": 90, "output_tokens": 40, "total_tokens": 130},
         "model": "mock-model-a",
     },
+    # J17: large artifacts (busy working day). The mock generates the
+    # payloads at run time (log text events / generated worktree files);
+    # nothing large is stored in this file.
+    "j17_large_log": {
+        "description": "emit a 50 MB engine log (64 KiB text events)",
+        "files": [],
+        "log_mb": 50,
+        "result_text": "logged 50 megabytes",
+        "status": "success",
+        "usage": {"input_tokens": 2000, "output_tokens": 5000, "total_tokens": 7000},
+        "model": "mock-model-a",
+    },
+    "j17_large_diff": {
+        "description": "write one 5 MB file (a ~5 MB worktree diff)",
+        "files": [],
+        "large_files": [{"path": "big/diff-source.txt", "mb": 5, "ch": "a"}],
+        "result_text": "wrote a 5 megabyte file",
+        "status": "success",
+        "usage": {"input_tokens": 900, "output_tokens": 100, "total_tokens": 1000},
+        "model": "mock-model-a",
+    },
+    "j17_large_file": {
+        "description": "write one 20 MB worktree file",
+        "files": [],
+        "large_files": [{"path": "big/file-20m.bin", "mb": 20, "ch": "b"}],
+        "result_text": "wrote a 20 megabyte file",
+        "status": "success",
+        "usage": {"input_tokens": 900, "output_tokens": 100, "total_tokens": 1000},
+        "model": "mock-model-a",
+    },
+    # J17 F: the model answers slowly (real run: the job takes at least the
+    # delay; fake mode completes instantly).
+    "j461_slow_fail": {
+        "description": "answer slowly and then fail (long enough to pause in)",
+        "files": [],
+        "delay_s": 20,
+        "error": "the engine failed after a long turn",
+        "status": "error",
+        "usage": {"input_tokens": 300, "output_tokens": 100, "total_tokens": 400},
+    },
+    "j17_slow": {
+        "description": "answer slowly (the mock sleeps before the turn ends)",
+        "files": [],
+        "delay_s": 12,
+        "result_text": "finally answered",
+        "status": "success",
+        "usage": {"input_tokens": 300, "output_tokens": 100, "total_tokens": 400},
+        "model": "mock-model-a",
+    },
+    # J17 F: the model breaks in the middle of a turn with a provider 429
+    # AFTER emitting events (not a quota error: classifies JobFailed, not
+    # QuotaExhausted).
+    "j17_midturn_429": {
+        "description": "emit events, then fail with a provider 429 mid-turn",
+        "files": [],
+        "after_events": 3,
+        "error": "429 Too Many Requests from provider: slow down",
+        "status": "error",
+        "usage": {"input_tokens": 150, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
     # Default / unknown: minimal successful no-op.
     "noop": {
         "description": "minimal successful no-op",

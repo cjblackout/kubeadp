@@ -68,7 +68,8 @@ def run_team_crud_and_members(ctx, engine) -> None:
                                         {"displayName": "Alpha Team Updated", "description": "Updated"})
         ctx.assert_eq("team.update.code", code, 200)
         spec = (ctx.env.cluster.get("team", alpha, ns) or {}).get("spec") or {}
-        ctx.assert_eq("team.updated.displayName", spec.get("displayName"), "Alpha Team Updated")
+        ctx.prove("rest", "PUT %s/%s" % (teams, alpha), spec.get("displayName"),
+                  "Alpha Team Updated", "team.updated.displayName")
 
         ctx.env.cluster.create_agent(member, ns,
                                      {"engine": engine, "teamRef": {"name": alpha}})
@@ -106,7 +107,13 @@ def run_team_a2a_policy(ctx, engine) -> None:
         code, body = last[0]
         ctx.assert_eq("policy.get.code", code, 200)
         rules = ((body or {}).get("spec") or {}).get("rules") or (body or {}).get("rules") or []
-        ctx.assert_in("policy.rules", "team-mesh", [r.get("name") for r in rules])
+        ctx.prove_in("rest", "GET /api/v1/namespaces/%s/a2apolicies/team-j13-team-rot" % ns,
+                     "team-mesh", [r.get("name") for r in rules], "policy.rules")
+        # The policy's effect:action pairs are the A2A surface the mesh grants.
+        pairs = sorted({"%s:%s" % (r.get("effect") or "", a)
+                        for r in rules for a in (r.get("actions") or [])})
+        for pair in pairs:
+            ctx.prove_in("a2a", pair, pair, pairs, "a2a.pair.%s" % pair)
 
 
 def run_a2a_operator_directory(ctx, engine) -> None:
@@ -117,7 +124,117 @@ def run_a2a_operator_directory(ctx, engine) -> None:
         code, body = ctx.env.rest.get_json(f"/api/v1/a2a/v1/directory?namespace={ns}")
         ctx.assert_eq("directory.code", code, 200)
         entries = (body or {}).get("entries") or []
-        ctx.assert_in("directory.lists.agent", "j13-dir-agent", [e.get("name") for e in entries])
+        ctx.prove_in("rest", "GET /api/v1/a2a/v1/directory", "j13-dir-agent",
+                     [e.get("name") for e in entries], "directory.lists.agent")
+
+
+_A2A_ACTIONS = ("send", "reply", "read-task", "list", "interrupt",
+                "jobs:start", "jobs:control")
+
+
+def run_a2a_canmessage(ctx, engine) -> None:
+    """The operator asks the mesh "can A act on B?" for every policy action
+    and both effects: the answers come from the same policy bundle the real
+    message path uses (a2a_canmessage_handler.go calls a2a.Decide)."""
+    ns = _ns(ctx)
+    team = "j13-can-%s" % engine
+    base = "/api/v1/namespaces/%s/a2a/can-message" % ns
+    policies = "/api/v1/namespaces/%s/a2apolicies" % ns
+    from_a, to_b = ("j13-can-%s" % n for n in ("from", "to"))
+
+    def _can(action, **params):
+        query = "from=%s&to=%s&action=%s" % (params.get("from", from_a),
+                                             params.get("to", to_b), action)
+        for k, v in params.items():
+            if k not in ("from", "to"):
+                query += "&%s=%s" % (k, v)
+        return ctx.env.rest.get_json("%s?%s" % (base, query))
+
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.rest.delete(
+            "/api/v1/namespaces/%s/teams/%s" % (ns, team)), "delete team")
+        cleanup.add(lambda: ctx.env.cluster.delete_agent(to_b, ns), "delete agent b")
+        cleanup.add(lambda: ctx.env.cluster.delete_agent(from_a, ns), "delete agent a")
+        _create_team(ctx, team, a2a={"enabled": True})
+        ctx.env.cluster.create_agent(from_a, ns,
+                                     {"engine": engine, "teamRef": {"name": team}})
+        ctx.env.cluster.create_agent(to_b, ns,
+                                     {"engine": engine, "teamRef": {"name": team}})
+        ctx.assert_eq("can.members", _wait_members(ctx, team, [from_a, to_b]),
+                      [from_a, to_b])
+
+        # Allow rules for every action, scoped to the team.
+        allow_obj = {
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "A2APolicy",
+            "metadata": {"name": "j13-can-extra", "namespace": ns},
+            "spec": {"rules": [{"name": "can-allow", "effect": "Allow",
+                                "from": {"team": team},
+                                "to": {"team": team},
+                                "actions": list(_A2A_ACTIONS)}]},
+        }
+        ctx.env.cluster.apply(allow_obj)
+        cleanup.add(lambda: ctx.env.cluster.delete_kind(
+            "a2apolicy", "j13-can-extra", ns), "delete allow policy")
+
+        first = _can("send")
+        try:
+            poll_until(lambda: _can("send")[1].get("decision")
+                       not in ("unknown_sender", "unknown_receiver"),
+                       timeout=2.0 if ctx.env.mode == "stub" else 30.0,
+                       interval=1.0, desc="mesh resolves the two agents")
+        except TimeoutError:
+            ctx.fail("can.mesh.resolve", "the two agents never resolved in the mesh")
+            return
+        code, body = first
+        ctx.assert_eq("can.get.code", code, 200)
+        for action in _A2A_ACTIONS:
+            code, body = _can(action)
+            ctx.assert_eq("can.allow.%s.status" % action, code, 200)
+            decision = (body or {}).get("decision")
+            ctx.prove("a2a", "Allow:%s" % action, decision, "allowed",
+                      label="a2a.allow.%s" % action)
+            # The first matching Allow rule wins; the team's own mesh rule
+            # may decide before the extra policy.
+            ctx.assert_in("can.allow.%s.rule" % action,
+                          (body or {}).get("rule"),
+                          ("can-allow", "team-mesh",
+                           "team-sessions-jobs-start"))
+
+        # Deny wins over Allow (a2a.Decide): one denying rule flips all
+        # seven answers to denied_by_rule.
+        deny_obj = {
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "A2APolicy",
+            "metadata": {"name": "j13-can-deny", "namespace": ns},
+            "spec": {"rules": [{"name": "can-deny", "effect": "Deny",
+                                "from": {"team": team},
+                                "to": {"team": team},
+                                "actions": list(_A2A_ACTIONS)}]},
+        }
+        ctx.env.cluster.apply(deny_obj)
+        cleanup.add(lambda: ctx.env.cluster.delete_kind(
+            "a2apolicy", "j13-can-deny", ns), "delete deny policy")
+        for action in _A2A_ACTIONS:
+            code, body = _can(action)
+            ctx.assert_eq("can.deny.%s.status" % action, code, 200)
+            decision = (body or {}).get("decision")
+            ctx.prove("a2a", "Deny:%s" % action, decision, "denied_by_rule",
+                      label="a2a.deny.%s" % action)
+            ctx.assert_eq("can.deny.%s.rule" % action,
+                          (body or {}).get("rule"), "can-deny")
+
+        # Without any matching rule the answer is the default denial.
+        ctx.env.cluster.delete_kind("a2apolicy", "j13-can-deny", ns)
+        ctx.env.cluster.delete_kind("a2apolicy", "j13-can-extra", ns)
+        code, body = _can("interrupt")
+        ctx.assert_eq("can.default.status", code, 200)
+        ctx.assert_eq("can.default.decision",
+                      (body or {}).get("decision"), "denied_by_default")
+        # The send path refuses for the same reason (a2a_messages_handler).
+        code, body = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/a2a/v1/messages" % ns,
+            {"to": {"name": to_b, "kind": "agent"},
+             "data": {"text": "hello"}})
+        ctx.assert_in("can.send.refused", code, (403, 404, 501))
 
 
 CASES = [
@@ -134,6 +251,15 @@ CASES = [
         journey="J13",
         description="Verify TeamReconciler creates operator-managed A2APolicy with team-mesh rule and a2apolicies REST endpoints respond",
         run=run_team_a2a_policy,
+    ),
+    CaseSpec(
+        case_id="J13-04",
+        title="A2A can-message answers every action for both effects",
+        journey="J13",
+        description="The operator asks the mesh which rule allows or refuses "
+        "each policy action; deny wins over allow and the default is a "
+        "refusal.",
+        run=run_a2a_canmessage,
     ),
     CaseSpec(
         case_id="J13-03",

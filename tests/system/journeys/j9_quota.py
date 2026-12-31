@@ -14,6 +14,8 @@ scenario's reported usage and the Agent's configured budget, both read as data.
 
 from __future__ import annotations
 
+import observe
+
 from framework import CaseSpec
 from truth import job_worker
 
@@ -97,6 +99,11 @@ def run_strict_deny(ctx, engine):
     cond = _cond(status.get("conditions"), "QuotaDenied", "ProviderQuotaDenied")
     ctx.assert_eq("second.denied.cond", cond.get("type"), "QuotaDenied")
     ctx.assert_in("second.denied.reason", "five_hour", cond.get("message", ""))
+    observe.prove_outcome(ctx, "job", second["metadata"]["name"],
+                          events=["QuotaDenied"],
+                          conditions=[("QuotaDenied", "True", "ProviderQuotaDenied")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          label="j9.outcome")
 
 
 # ---------------------------------------------------------------------------
@@ -110,6 +117,8 @@ def run_strict_allow(ctx, engine):
     first = ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
+    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+                                agent=agent_name, engine=engine)
     second = ctx.env.create_job(ctx.case.case_id, engine, NOOP, "scenario:%s" % NOOP, agent=agent_name)
     crd = _fresh(ctx, second["metadata"]["name"])
     status = crd.get("status", {})
@@ -119,6 +128,14 @@ def run_strict_allow(ctx, engine):
     ctx.assert_eq("second.usage.input", usage.get("input"), J9_NOOP_IN)
     ctx.assert_eq("second.usage.output", usage.get("output"), J9_NOOP_OUT)
     ctx.assert_eq("second.no-deny", _cond(status.get("conditions"), "QuotaDenied"), {})
+    observe.prove_outcome(ctx, "job", second["metadata"]["name"],
+                          conditions=[("Succeeded", "True", "Completed")],
+                          finalizers=["kubeadp.io/worker-job"],
+                          before=snap,
+                          metrics=(("server", "kubeadp_jobs_total", 1),
+                                   ("server", "kubeadp_quota_decisions_total", 1),
+                                   ("agent", "agent_requests_total", 1)),
+                          agent=agent_name, engine=engine, label="j9.outcome")
 
 
 # ---------------------------------------------------------------------------
@@ -142,9 +159,17 @@ def run_warn_hold_override(ctx, engine):
     ctx.assert_eq("second.held.cond", _cond(status.get("conditions"), "QuotaWarning", "HeldForQuota").get("type"), "QuotaWarning")
     code, body = ctx.env.rest.post_json(_job_path(ctx, name) + "/quota-override", {})
     ctx.assert_eq("override.code", code, 200)
-    ctx.assert_eq("override.body", (body or {}).get("overridden"), True)
+    ctx.prove("rest", "POST " + _job_path(ctx, name) + "/quota-override",
+              (body or {}).get("overridden"), True, "override.body")
     crd2 = _fresh(ctx, name)
     ctx.assert_eq("override.ann", (crd2.get("metadata", {}).get("annotations") or {}).get("kubeadp.io/quota-override"), "true")
+    observe.prove_outcome(ctx, "job", name,
+                          events=["QuotaOverride"],
+                          conditions=[("QuotaWarning", "True", "HeldForQuota")],
+                          labels=["kubeadp.io/quota-warning"],
+                          annotations=["kubeadp.io/quota-override"],
+                          finalizers=["kubeadp.io/worker-job"],
+                          label="j9.outcome")
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +188,9 @@ def run_audit_runs_stamps(ctx, engine):
     ctx.assert_eq("second.phase", status.get("phase"), "Completed")
     audit = (crd.get("metadata", {}).get("annotations") or {}).get("kubeadp.io/quota-audit", "")
     ctx.assert_in("second.audit.reason", "five_hour", audit)
+    ctx.prove_in("kubeadp_io", "kubeadp.io/quota-audit", "kubeadp.io/quota-audit",
+                 sorted((crd.get("metadata", {}).get("annotations") or {})),
+                 "io.quota.audit")
 
 
 # ---------------------------------------------------------------------------
@@ -180,18 +208,26 @@ def run_worker_quota_ledger(ctx, engine):
     ctx.assert_eq("quota.code", code, 200)
     snaps = (body or {}).get("snapshots") or []
     snap = snaps[0] if snaps else {}
-    ctx.assert_eq("snap.source", snap.get("source"), "ledger")
-    ctx.assert_eq("snap.engine", snap.get("engine"), engine)
+    ctx.prove("rest", "GET " + _agent_path(ctx, agent_name) + "/worker/quota",
+              snap.get("source"), "ledger", "snap.source")
+    ctx.prove("rest", "GET " + _agent_path(ctx, agent_name) + "/worker/quota",
+              snap.get("engine"), engine, "snap.engine")
     wins = snap.get("windows") or []
     five = next((w for w in wins if (w or {}).get("name") == "five_hour"), {})
-    ctx.assert_eq("five.used", five.get("used_percent"), 100.0)
-    ctx.assert_eq("five.remaining", five.get("remaining_percent"), 0.0)
-    ctx.assert_eq("five.status", five.get("provider_status"), "rejected")
+    ctx.prove("rest", "GET " + _agent_path(ctx, agent_name) + "/worker/quota",
+              five.get("used_percent"), 100.0, "five.used")
+    ctx.prove("rest", "GET " + _agent_path(ctx, agent_name) + "/worker/quota",
+              five.get("remaining_percent"), 0.0, "five.remaining")
+    ctx.prove("rest", "GET " + _agent_path(ctx, agent_name) + "/worker/quota",
+              five.get("provider_status"), "rejected", "five.status")
     decision = (body or {}).get("decision") or {}
     # the worker's own quota endpoint spells the mode in lower case
-    ctx.assert_eq("decision.mode", decision.get("mode"), "strict")
-    ctx.assert_eq("decision.would_deny", decision.get("would_deny"), True)
-    ctx.assert_eq("decision.allowed", decision.get("allowed"), False)
+    ctx.prove("rest", "GET " + _agent_path(ctx, agent_name) + "/worker/quota",
+              decision.get("mode"), "strict", "decision.mode")
+    ctx.prove("rest", "GET " + _agent_path(ctx, agent_name) + "/worker/quota",
+              decision.get("would_deny"), True, "decision.would_deny")
+    ctx.prove("rest", "GET " + _agent_path(ctx, agent_name) + "/worker/quota",
+              decision.get("allowed"), False, "decision.allowed")
 
 
 CASES = [

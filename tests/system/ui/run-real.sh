@@ -33,7 +33,6 @@ REPORT_DIR="${REPORT_DIR:-$DIR/test-results-real}"
 
 cleanup() {
   set +e
-  rm -f "$DIR/lib/surfaces.generated.json"
   if [ "$LOCAL_MODE" -eq 0 ]; then
     if ! kubectl -n "$TEST_NAMESPACE" delete pod "$POD_NAME" --ignore-not-found >/dev/null 2>&1; then
       echo "warning: failed to delete pod $POD_NAME" >&2
@@ -59,10 +58,6 @@ fi
 
 # ---- In-cluster pod mode ----
 kubectl -n "$TEST_NAMESPACE" apply -f "$DIR/manifests/ui-runner-rbac.yaml" >/dev/null
-
-# Pre-generate UI route surfaces for lint-matrix.js inside the packaged pod
-# (the Playwright pod has no python3 and no tests/coverage/surfaces.py).
-python3 -B -I "$DIR/../../coverage/surfaces.py" --json > "$DIR/lib/surfaces.generated.json"
 
 # Upload tests/system/ui as chunked ConfigMaps (<= 28000 bytes each) + fixture
 CM_NAMES="$(python3 - "$DIR" "$TEST_NAMESPACE" "$FIXTURE_FILE" <<'PY'
@@ -234,6 +229,10 @@ pod = {
                     {"name": "TOKEN", "value": token},
                     {"name": "FIXTURE_FILE", "value": "/work/j1.json"},
                     {"name": "J1_RESTORE_CMD", "value": restore_cmd},
+                    # Coverage: every passing test records the console pages it
+                    # visited; the gate (tests/system/coverage.py) counts them.
+                    {"name": "SURFACE_RECORD_DIR", "value": "/work/ui/test-results/surfaces"},
+                    {"name": "SURFACE_MODE", "value": "real"},
                     *[
                         {"name": k, "value": os.environ[k]}
                         for k in (
@@ -319,6 +318,24 @@ fi
 
 if ! kubectl -n "$TEST_NAMESPACE" logs "$POD_NAME" -c playwright; then
   echo "warning: failed to fetch logs from pod $POD_NAME" >&2
+fi
+
+# The gate table over the run's console records (mode: real), when the repo
+# and python3 are at hand. The gate exits 1 while any surface is open; the
+# table is the deliverable.
+REPO_ROOT="$(cd "$DIR/../.." && pwd)"
+if command -v python3 >/dev/null 2>&1 && [ -f "$REPO_ROOT/tests/system/coverage.py" ] \
+  && [ -d "$REPORT_DIR/ui/test-results/surfaces" ]; then
+  echo "== coverage gate (real mode) over journey + console records"
+  gate_rc=0
+  RECORDS=(--record "$REPORT_DIR/ui/test-results/surfaces")
+  if [ -d "$REPO_ROOT/tests/system/reports" ]; then
+    RECORDS=(--record "$REPO_ROOT/tests/system/reports" "${RECORDS[@]}")
+  fi
+  python3 "$REPO_ROOT/tests/system/coverage.py" "${RECORDS[@]}" || gate_rc=$?
+  if [ "$gate_rc" -ne 0 ]; then
+    echo "(gate reports open surfaces outside this run's scope — expected)"
+  fi
 fi
 
 exit "${rc:-1}"

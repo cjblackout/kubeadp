@@ -9,7 +9,7 @@
 // is a dashboard that surfaces the default workspace as if it were a project a
 // user could pick — mirror of the system case J6-04.
 //
-// On the dashboard we walk every project card that is rendered and require
+// On the dashboard we walk every project row that is rendered and require
 // none to be named after the default workspace; at the REST layer we require
 // the same of /worker/projects. The fixture documents the workspace name and
 // its expected absence from the listing, so both comparisons are against an
@@ -35,8 +35,7 @@ test.describe('D7 agent detail — default workspace is not a project', () => {
 
     // The default workspace, if wrongly listed, appears as a project named
     // after it (the stub lists "workspace" / "/workspace"). A correct dashboard
-    // never renders it, and the empty state ("No tracked projects found on
-    // worker.") is fine too.
+    // never renders it, and the empty state ("No projects.") is fine too.
     const names = entries.map((e) => e.name);
     notIncludes(names.join('\n'), ws.name, 'default workspace listed as a project (dashboard)');
 

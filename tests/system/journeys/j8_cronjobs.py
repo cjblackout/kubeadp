@@ -22,6 +22,8 @@ _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
+import observe
+
 from framework import CaseSpec
 from truth import DEFAULT_MODEL, DEFAULT_PROJECT
 from lib.wait import poll_until
@@ -114,17 +116,29 @@ def _mk(ctx, name: str, **over) -> None:
 # ---------------------------------------------------------------------------
 def run_create_valid(ctx, engine):
     name = "j8-basic"
-    _mk(ctx, name)
-    code, body = ctx.env.rest.get_json(_base(ctx) + "/" + name)
-    ctx.assert_eq("get.code", code, 200)
-    ctx.assert_eq("get.schedule", (body or {}).get("schedule"), "*/5 * * * *")
-    ctx.assert_eq("get.description", (body or {}).get("jobTemplate", {}).get("description"), DESCRIPTION)
-    ctx.assert_eq("get.agentRef", (body or {}).get("jobTemplate", {}).get("agentRef", {}).get("name"), AGENT)
-    crd = _cron(ctx, name)
-    ctx.assert_eq("crd.spec.schedule", (crd.get("spec") or {}).get("schedule"), "*/5 * * * *")
-    ctx.assert_eq("crd.spec.jobTemplate.agentRef",
-                  (crd.get("spec", {}).get("jobTemplate", {}).get("spec", {})).get("agentRef", {}).get("name"),
-                  AGENT)
+    _mk(ctx, name, timeZone="UTC", startingDeadlineSeconds=300)
+    # The schedule and jobTemplate are proven by their effect, not by reading
+    # back what was POSTed: a manual trigger makes the controller create a
+    # child Job that carries the jobTemplate.spec settings
+    # (cronjob_controller.go creates a labeled child on schedule/trigger from
+    # jobTemplate.spec; observed on the child, a new object, in both harnesses).
+    code = _trigger(ctx, name)
+    ctx.assert_eq("trigger.code", code, 200)
+    ctx.prove("rest", "POST " + _base(ctx) + "/" + name + "/trigger",
+              _wait_children(ctx, name, 1), 1, "basic.child_count")
+    ctx.prove("rest", "POST " + _base(ctx) + "/" + name + "/trigger",
+              _wait_total(ctx, name, 1), 1, "basic.total_executions")
+    kids = _children(ctx, name)
+    child_spec = ((kids[0].get("spec") or {}) if kids else {})
+    # The jobTemplate.spec fields are covered by the effect they have on the
+    # child Job the schedule produced.
+    ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.agentRef.name",
+              (child_spec.get("agentRef") or {}).get("name"), AGENT, "basic.child_agent")
+    ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.project",
+              child_spec.get("project"), DEFAULT_PROJECT, "basic.child_project")
+    ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.model",
+              child_spec.get("model"), DEFAULT_MODEL, "basic.child_model")
+    ctx.observe("cronjob", "submit", "new", "Active", key="cronjob/" + name)
 
 
 # ---------------------------------------------------------------------------
@@ -144,8 +158,9 @@ def run_reject_invalid(ctx, engine):
     code, _ = ctx.env.rest.post_json(_base(ctx),
                                      {"name": "j8-no-ref", "schedule": "* * * * *"})
     ctx.assert_eq("noreference.code", code, 400)
-    ctx.assert_eq("no-ref.crd", _cron(ctx, "j8-no-ref"), None)
-    ctx.assert_eq("bad-sched.crd", _cron(ctx, "j8-bad-sched"), None)
+    # The refusal's effect: none of the rejected bodies created a CronJob.
+    ctx.prove("rest", "POST " + _base(ctx), _cron(ctx, "j8-no-ref"), None, "no-ref.crd")
+    ctx.prove("rest", "POST " + _base(ctx), _cron(ctx, "j8-bad-sched"), None, "bad-sched.crd")
 
 
 # ---------------------------------------------------------------------------
@@ -158,11 +173,18 @@ def run_two_triggers(ctx, engine):
     # suffix, so both triggers still create distinct children.
     name = "j8-allow"
     _mk(ctx, name, concurrencyPolicy="Allow")
+    ctx.prove("crd_field", "CronJob.spec.concurrencyPolicy",
+              (_cron(ctx, name).get("spec") or {}).get("concurrencyPolicy"),
+              "Allow", "f.concurrency")
     code = _trigger(ctx, name)
     ctx.assert_eq("trigger1.code", code, 200)
     code = _trigger(ctx, name)
     ctx.assert_eq("trigger2.code", code, 200)
-    ctx.assert_eq("allow.child_count", _wait_children(ctx, name, 2), 2)
+    ctx.prove("rest", "POST " + _base(ctx) + "/" + name + "/trigger",
+              _wait_children(ctx, name, 2), 2, "allow.child_count")
+    observe.prove_outcome(ctx, "cronjob", name,
+                          events=["Triggered"],
+                          label="j8.outcome")
     kids = _children(ctx, name)
     names = sorted((j.get("metadata") or {}).get("name", "") for j in kids)
     ctx.assert_true("allow.distinct_names", len(set(names)) == 2, "names=%r" % names)
@@ -212,8 +234,10 @@ def run_replace_trigger(ctx, engine):
     # trigger stops the running child Job (kubeadp.io/stop annotation, which
     # finishes it as Completed) and creates a new one.
     name = "j8-replace"
-    _mk(ctx, name, concurrencyPolicy="Replace")
+    _mk(ctx, name, concurrencyPolicy="Replace", schedule="0 0 1 1 *")
+    ctx.observe("cronjob", "submit", "new", "Active", key="cronjob/" + name)
     _trigger(ctx, name)
+    ctx.observe("cronjob", "trigger", "Active", "Active", key="cronjob/" + name)
     ctx.assert_eq("replace.first_child", _wait_children(ctx, name, 1), 1)
     kids0 = _children(ctx, name)
     old = (kids0[0].get("metadata") or {}).get("name", "")
@@ -234,8 +258,8 @@ def run_replace_trigger(ctx, engine):
             interval=2.0,
             desc=f"replaced job {old} stopped and Completed",
         )
-    except TimeoutError:
-        pass
+    except TimeoutError as e:
+        ctx.fail("replace.old.poll", "job %s did not stop+complete in time: %s" % (old, e))
     old_job = _job(ctx, old) or {}
     ctx.assert_eq("replace.old.stopped",
                   (old_job.get("metadata", {}).get("annotations") or {}).get("kubeadp.io/stop"),
@@ -253,13 +277,14 @@ def run_replace_trigger(ctx, engine):
             interval=2.0,
             desc=f"replacement job for {name} Running",
         )
-    except TimeoutError:
-        pass
+    except TimeoutError as e:
+        ctx.fail("replace.new.poll", "replacement job for %s never ran: %s" % (name, e))
     new = [j for j in _children(ctx, name)
            if (j.get("metadata") or {}).get("name") != old]
     ctx.assert_true("replace.new.running",
                     len(new) == 1 and (new[0].get("status") or {}).get("phase") == "Running",
                     "new=%r" % new)
+    ctx.observe("cronjob", "replace-jobs", "Active", "Active", key="cronjob/" + name)
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +296,9 @@ def run_max_retained(ctx, engine):
     # MaxRetainedJobsReached condition.
     name = "j8-retained"
     _mk(ctx, name, maxRetainedJobs=1)
+    ctx.prove("crd_field", "CronJob.spec.maxRetainedJobs",
+              (_cron(ctx, name).get("spec") or {}).get("maxRetainedJobs"),
+              1, "f.maxretained")
     _trigger(ctx, name)
     ctx.assert_eq("retained.first_child", _wait_children(ctx, name, 1), 1)
     code = _trigger(ctx, name)
@@ -288,21 +316,40 @@ def run_suspend_resume(ctx, engine):
     # annotation is consumed, so it cannot leak and fire after a resume:
     # after resume there are still 0 children until a fresh trigger.
     name = "j8-suspend"
-    _mk(ctx, name)
+    _mk(ctx, name, schedule="0 0 1 1 *")  # no tick of its own during the case
     code, body = ctx.env.rest.post_json(_base(ctx) + "/" + name + "/suspend", {})
     ctx.assert_eq("suspend.code", code, 200)
-    ctx.assert_eq("suspend.flag", (body or {}).get("suspend"), True)
+    ctx.prove("crd_field", "CronJob.spec.suspend",
+              (_cron(ctx, name).get("spec") or {}).get("suspend"), True,
+              "f.suspend")
+    ctx.prove("rest", "POST " + _base(ctx) + "/" + name + "/suspend",
+              (body or {}).get("suspend"), True, "suspend.flag")
+    ctx.observe("cronjob", "suspend", "Active", "Suspended", key="cronjob/" + name)
+    _wait_condition(ctx, name, "Suspended")
+    observe.prove_outcome(ctx, "cronjob", name,
+                          conditions=[("Ready", "False", "Suspended")],
+                          label="j8.outcome")
     code, _ = ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
     ctx.assert_eq("suspended.trigger.code", code, 409)
     ctx.assert_true("suspended.no_child", len(_children(ctx, name)) == 0,
                     "kids=%r" % _children(ctx, name))
     code, body = ctx.env.rest.post_json(_base(ctx) + "/" + name + "/resume", {})
     ctx.assert_eq("resume.code", code, 200)
-    ctx.assert_eq("resume.flag", (body or {}).get("suspend"), False)
+    ctx.prove("rest", "POST " + _base(ctx) + "/" + name + "/resume",
+              (body or {}).get("suspend"), False, "resume.flag")
+    ctx.observe("cronjob", "resume", "Suspended", "Active", key="cronjob/" + name)
+    _wait_condition(ctx, name, "Ready")
+    observe.prove_outcome(ctx, "cronjob", name,
+                          conditions=[("Ready", "True", "Scheduled")],
+                          label="j8.outcome")
     ctx.assert_true("resumed.no_leaked_child", len(_children(ctx, name)) == 0,
                     "kids=%r" % _children(ctx, name))
     code, _ = ctx.env.rest.post_json(_base(ctx) + "/" + name + "/trigger", {})
     ctx.assert_eq("resumed.trigger.code", code, 200)
+    ctx.observe("cronjob", "trigger", "Active", "Active", key="cronjob/" + name)
+    observe.prove_outcome(ctx, "cronjob", name,
+                          events=["Triggered"],
+                          label="j8.outcome")
     ctx.assert_eq("resumed.child_created", _wait_children(ctx, name, 1), 1)
 
 
@@ -315,12 +362,15 @@ def run_history(ctx, engine):
     name = "j8-history"
     _mk(ctx, name, concurrencyPolicy="Allow")
     _trigger(ctx, name)
+    ctx.observe("cronjob", "trigger", "Active", "Active", key="cronjob/" + name)
     _trigger(ctx, name)
+    ctx.observe("cronjob", "trigger", "Active", "Active", key="cronjob/" + name)
     ctx.assert_eq("history.children", _wait_children(ctx, name, 2), 2)
     ctx.assert_eq("history.totalExecutions", _wait_total(ctx, name, 2), 2)
     code, body = ctx.env.rest.get_json(_base(ctx) + "/" + name + "/history")
     ctx.assert_eq("history.code", code, 200)
-    ctx.assert_eq("history.total", (body or {}).get("total"), 2)
+    ctx.prove("rest", "GET " + _base(ctx) + "/" + name + "/history",
+              (body or {}).get("total"), 2, "history.total")
     kids = _children(ctx, name)
     kids_sorted = sorted(kids,
                          key=lambda j: (j.get("metadata") or {}).get("creationTimestamp", ""),
@@ -328,7 +378,13 @@ def run_history(ctx, engine):
     hist = (body or {}).get("jobs") or []
     ctx.assert_true("history.first_name", len(hist) >= 1 and len(kids_sorted) >= 1,
                     "hist=%r kids=%r" % (hist, kids_sorted))
-    ctx.assert_eq("history.first_name.match", hist[0].get("name"), kids_sorted[0]["metadata"]["name"])
+    ctx.prove("rest", "GET " + _base(ctx) + "/" + name + "/history",
+              hist[0].get("name"), kids_sorted[0]["metadata"]["name"],
+              "history.first_name.match")
+    observe.prove_outcome(ctx, "job", kids_sorted[0]["metadata"]["name"],
+                          labels=["kubeadp.io/cronjob"],
+                          finalizers=["kubeadp.io/worker-job"],
+                          label="j8.outcome")
     for j in hist:
         ctx.assert_eq("history.child.agentRef", j.get("agentRef"), {"name": AGENT})
     ctx.assert_eq("history.totalExecutions",

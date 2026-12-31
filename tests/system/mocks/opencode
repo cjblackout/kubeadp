@@ -95,6 +95,62 @@ def _run_scenario(sc, workdir, session_id):
                 },
             }
         )
+    # J17 large work: generated worktree files and a large engine log (the
+    # worker stores the engine's stdout as the job log, so text events of
+    # 64 KiB each build a log of the requested size).
+    for entry in sc.get("large_files") or []:
+        rel = entry["path"]
+        common.write_large_file(workdir, rel, float(entry.get("mb", 1)), entry.get("ch", "x"))
+        common.emit(
+            {
+                "type": "tool_use",
+                "timestamp": _ts(),
+                "sessionID": sid,
+                "part": {
+                    "type": "tool",
+                    "tool": "write",
+                    "callID": "call_3",
+                    "state": {"status": "completed", "input": {"path": rel}, "output": "(written)"},
+                    "id": "prt_l",
+                    "sessionID": sid,
+                    "messageID": "msg_2",
+                },
+            }
+        )
+    log_mb = float(sc.get("log_mb") or 0)
+    if log_mb > 0:
+        payload = "x" * (64 * 1024)
+        emitted = 0
+        counter = 0
+        while emitted < log_mb * 1024 * 1024:
+            counter += 1
+            common.emit(
+                {
+                    "type": "text",
+                    "timestamp": _ts(),
+                    "sessionID": sid,
+                    "part": {"id": "prt_t%d" % counter, "messageID": "msg_2",
+                             "sessionID": sid, "type": "text",
+                             "text": "%06d:%s" % (counter, payload)},
+                }
+            )
+            emitted += 64 * 1024 + 12
+    # J17 F: mid-turn activity (the model emitted events before it finished
+    # or broke) and a slow model (a real delay before the turn ends).
+    for i in range(int(sc.get("after_events") or 0)):
+        common.emit(
+            {
+                "type": "text",
+                "timestamp": _ts(),
+                "sessionID": sid,
+                "part": {"id": "prt_mid%d" % i, "messageID": "msg_mid",
+                         "sessionID": sid, "type": "text",
+                         "text": "mid-turn event %d" % i},
+            }
+        )
+    delay_s = float(sc.get("delay_s") or 0)
+    if delay_s > 0:
+        time.sleep(delay_s)
     # The model updates its to-do list: opencode surfaces it as a todowrite
     # tool_use; the worker's extract_todos reads the latest part.state.input.todos.
     todos = common.todo_items(sc)
@@ -432,8 +488,9 @@ def _serve_loop(hostname, port):
                 self._json(404, {"error": "not found"})
 
     server = HTTPServer((hostname, port), H)
+    actual_port = server.server_address[1]
     # The line of the real program; it is the start of the session log.
-    sys.stdout.write(f"server listening on http://{hostname}:{port}\n")
+    sys.stdout.write(f"server listening on http://{hostname}:{actual_port}\n")
     sys.stdout.flush()
     try:
         server.serve_forever()

@@ -31,6 +31,8 @@ _KIND_FILES = {
     "CronJob": "kubeadp.io_cronjobs.yaml",
     "KubeadpConfig": "kubeadp.io_kubeadpconfigs.yaml",
     "Project": "kubeadp.io_projects.yaml",
+    "A2APolicy": "kubeadp.io_a2apolicies.yaml",
+    "Team": "kubeadp.io_teams.yaml",
 }
 _GROUP = "kubeadp.io"
 
@@ -304,12 +306,27 @@ def _type_name(t):
             "number": "number", "object": "object", "array": "array"}.get(t, t or "any")
 
 
+def _pattern_re(pattern):
+    r"""Compile a schema pattern; translate the Go/ECMA unicode class \p{Cc}
+    (control characters) that the Python re module lacks."""
+    return re.compile(pattern.replace("\\p{Cc}", "\\x00-\\x1f\\x7f-\\x9f"))
+
+
 def _check(node, schema, path, errors):
     if schema is None:
         return
     if schema.get("x-kubernetes-preserve-unknown-fields") is True:
         return
     if "anyOf" in schema:
+        # A pattern at this level constrains every branch (the k8s quantity
+        # schema constrains divisor-like fields this way).
+        if isinstance(node, str) and "pattern" in schema \
+                and not _pattern_re(schema["pattern"]).search(node):
+            errors.append(
+                "%s: Invalid value: %r: must match pattern %r"
+                % (path, node, schema["pattern"])
+            )
+            return
         for sub in schema["anyOf"]:
             saved = len(errors)
             _check(node, sub, path, errors)
@@ -337,7 +354,7 @@ def _check(node, schema, path, errors):
         if not isinstance(node, str):
             errors.append("%s in body must be of type string" % path)
             return
-        if "pattern" in schema and not re.search(schema["pattern"], node):
+        if "pattern" in schema and not _pattern_re(schema["pattern"]).search(node):
             errors.append(
                 "%s: Invalid value: %r: must match pattern %r"
                 % (path, node, schema["pattern"])
@@ -461,8 +478,325 @@ def _project_rules(spec, errors):
 _EXTRA = {"Job": _job_rules, "Agent": _agent_rules, "Project": _project_rules}
 
 
-def validate_cr(cr, repo_root):
-    """Validate a full CR dict; raises CRDValidationError on any violation."""
+# --------------------------------------------------------------------------
+# CEL mirrors: one predicate per x-kubernetes-validations message, evaluated
+# on the value at the rule's schema path. Each mirror answers "does this
+# value violate the rule" — the general condition, not a specific object —
+# so any CR the API server would refuse is refused here with the SAME
+# message. Immutable rules (oldSelf) compare against the stored object and
+# are skipped on create.
+# --------------------------------------------------------------------------
+
+def _violates_selector(v, _ex):
+    if not isinstance(v, dict):
+        return True
+    return not any(
+        (isinstance(x, str) and x) or (isinstance(x, dict) and x)
+        for x in v.values())
+
+
+def _violates_either_ref(v, _ex):
+    if not isinstance(v, dict):
+        return True
+    return "configMapRef" not in v and "secretRef" not in v
+
+
+def _violates_only_one_ref(v, _ex):
+    if not isinstance(v, dict):
+        return False
+    return "configMapRef" in v and "secretRef" in v
+
+
+def _violates_keep_tokens(v, _ex):
+    if not isinstance(v, dict):
+        return False
+    if "keepTokens" not in v or "thresholdTokens" not in v:
+        return False
+    return v["keepTokens"] >= v["thresholdTokens"]
+
+
+def _violates_env_key(v, _ex):
+    if not isinstance(v, dict):
+        return False
+    if "env" not in v:
+        return False
+    return not ((v.get("secretRef") or {}).get("key"))
+
+
+def _violates_port_end(v, _ex):
+    if not isinstance(v, dict):
+        return False
+    if "portStart" not in v or "portEnd" not in v:
+        return False
+    return v["portEnd"] < v["portStart"]
+
+
+def _violates_port_count(v, _ex):
+    if not isinstance(v, dict):
+        return False
+    if "portStart" not in v or "portEnd" not in v:
+        return False
+    return v["portEnd"] - v["portStart"] + 1 > 100
+
+
+_QUANTITY_RE = re.compile(
+    r"^[0-9]+(\.[0-9]+)?([nmu]|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei|e[0-9]+)?$")
+
+
+def _violates_quantity(v, _ex):
+    if v in (None, ""):
+        return False
+    if not isinstance(v, str):
+        return True
+    return not _QUANTITY_RE.match(v)
+
+
+def _violates_quota_pair(v, _ex):
+    if not isinstance(v, dict):
+        return False
+    return ("maxJobStarts" in v) != ("windowSeconds" in v)
+
+
+def _violates_quota_provider(v, _ex):
+    if not isinstance(v, dict):
+        return True
+    if "maxJobStarts" in v and "windowSeconds" in v:
+        return False
+    return "provider" not in v
+
+
+def _violates_proxy_value(v, _ex):
+    if not isinstance(v, dict):
+        return True
+    return ("value" in v) == ("secretKeyRef" in v)
+
+
+def _violates_grants_sandbox(v, _ex):
+    if not isinstance(v, dict):
+        return False
+    if "grants" not in v:
+        return False
+    return v.get("sandbox") is not True
+
+
+def _immutable_diff(_field):
+    """The rule sits on the immutable field itself: `v` is its new value,
+    `ex` the stored field value (resolved at the same path)."""
+    def _fn(v, ex):
+        if ex is None:
+            return False
+        return v != ex
+    return _fn
+
+
+def _immutable_presence(field):
+    def _fn(v, ex):
+        if ex is None:
+            return False
+        return (field in v) != (field in ex)
+    return _fn
+
+
+def _ctx_rule(field, ctx_type):
+    def _fn(v, _ex):
+        if not isinstance(v, dict):
+            return False
+        return v.get("type") == ctx_type and not v.get(field)
+    return _fn
+
+
+def _violates_skill_git(v, _ex):
+    if not isinstance(v, dict):
+        return False
+    return not v.get("git")
+
+
+def _violates_paths(v, _ex):
+    if not isinstance(v, list):
+        return False
+    for p in v:
+        if not isinstance(p, str) or not p.startswith("/") \
+                or p in ("/", "/proc", "/dev") or ".." in p:
+            return True
+    return False
+
+
+def _violates_job_required(field):
+    def _fn(v, _ex):
+        if not isinstance(v, dict):
+            return True
+        return field not in v
+    return _fn
+
+
+def _violates_from_patch(v, _ex):
+    if not isinstance(v, dict):
+        return False
+    has_ref = "configMapKeyRef" in v
+    has_text = isinstance(v.get("text"), str) and v.get("text") != ""
+    return not ((has_ref and not has_text) or (not has_ref and has_text))
+
+
+def _violates_otel_endpoint(v, _ex):
+    if not isinstance(v, dict):
+        return False
+    if v.get("enabled") is not True:
+        return False
+    return not v.get("endpoint")
+
+
+def _violates_header(v, _ex):
+    if not isinstance(v, dict):
+        return True
+    if v.get("value"):
+        return False
+    return not ((v.get("valueFrom") or {}).get("secretKeyRef"))
+
+
+def _violates_ext_secret(v, _ex):
+    if not isinstance(v, dict):
+        return True
+    return not v.get("data") and not v.get("dataFrom")
+
+
+_CEL_MIRRORS = {
+    "an A2A principal selector must match on at least one field": _violates_selector,
+    "either configMapRef or secretRef must be specified": _violates_either_ref,
+    "only one of configMapRef or secretRef can be specified": _violates_only_one_ref,
+    "keepTokens must be smaller than thresholdTokens": _violates_keep_tokens,
+    "env can only be set when secretRef.key is specified": _violates_env_key,
+    "portEnd must be >= portStart": _violates_port_end,
+    "at most 100 preview ports": _violates_port_count,
+    "size must be a valid resource quantity (e.g. '1Gi', '512Mi') when set": _violates_quantity,
+    "spec.quota.maxJobStarts and spec.quota.windowSeconds must be set together": _violates_quota_pair,
+    "spec.quota requires either the (maxJobStarts, windowSeconds) pair or a provider": _violates_quota_provider,
+    "exactly one of value or secretKeyRef must be specified": _violates_proxy_value,
+    "grants require sandbox=true": _violates_grants_sandbox,
+    "agentRef is immutable": _immutable_diff("agentRef"),
+    "project is immutable": _immutable_diff("project"),
+    "text is required when type is Text": _ctx_rule("text", "Text"),
+    "configMap is required when type is ConfigMap": _ctx_rule("configMap", "ConfigMap"),
+    "git is required when type is Git": _ctx_rule("git", "Git"),
+    "url is required when type is URL": _ctx_rule("url", "URL"),
+    "skill is required when type is Skill": _ctx_rule("skill", "Skill"),
+    "mountPath is required for Git context type": _ctx_rule("mountPath", "Git"),
+    "git source is required": _violates_skill_git,
+    "paths must be absolute and must not be /, /proc, /dev or contain ..": _violates_paths,
+    "agentRef is required: a job runs on an Agent": _violates_job_required("agentRef"),
+    "agentRef cannot be added or removed on an existing job": _immutable_presence("agentRef"),
+    "project is required: a job runs in a Project": _violates_job_required("project"),
+    "project cannot be added or removed on an existing job": _immutable_presence("project"),
+    "model is required: a job names its model": _violates_job_required("model"),
+    "exactly one of configMapKeyRef or non-empty text must be specified": _violates_from_patch,
+    "endpoint is required when enabled is true": _violates_otel_endpoint,
+    "either a non-empty value or valueFrom.secretKeyRef must be specified": _violates_header,
+    "at least one of data or dataFrom is required": _violates_ext_secret,
+}
+
+_CEL_RULE_CACHE = {}
+
+
+def _kind_cel_rules(kind, repo_root):
+    """The kind's x-kubernetes-validations as (path, rule, immutable, message)."""
+    if kind in _CEL_RULE_CACHE:
+        return _CEL_RULE_CACHE[kind]
+    out = []
+
+    def _walk(node, path):
+        if not isinstance(node, dict):
+            return
+        for i, v in enumerate(node.get("x-kubernetes-validations") or []):
+            if isinstance(v, dict) and "rule" in v:
+                out.append((path, str(v.get("rule", "")),
+                            "oldSelf" in str(v.get("rule", "")),
+                            str(v.get("message") or v["rule"])))
+        for k, sub in (node.get("properties") or {}).items():
+            _walk(sub, "%s.%s" % (path, k) if path else k)
+        items = node.get("items")
+        if isinstance(items, dict):
+            _walk(items, "%s[]" % path)
+        add_props = node.get("additionalProperties")
+        if isinstance(add_props, dict):
+            _walk(add_props, "%s.*" % path)
+
+    schema, _status, _req = _schemas_for_kind(kind, repo_root)
+    _walk(schema, "")
+    _CEL_RULE_CACHE[kind] = out
+    return out
+
+
+def _resolve_targets(node, path):
+    """Concrete (path, value) instances of a schema path with x[] / x.* parts."""
+    out = []
+
+    def _walk(cur, parts, concrete):
+        if not parts:
+            out.append((concrete, cur))
+            return
+        seg, rest = parts[0], parts[1:]
+        if seg.endswith("[]"):
+            field = seg[:-2]
+            if isinstance(cur, dict) and field in cur \
+                    and isinstance(cur[field], list):
+                for i, item in enumerate(cur[field]):
+                    _walk(item, rest, "%s.%s[%d]" % (concrete, field, i)
+                          if concrete else "%s[%d]" % (field, i))
+        elif seg == "*":
+            # The '*' arrives as its own part: cur is the map itself.
+            if isinstance(cur, dict):
+                for k, v in cur.items():
+                    _walk(v, rest, "%s[%s]" % (concrete, k))
+        elif seg.endswith(".*"):
+            field = seg[:-2]
+            if isinstance(cur, dict) and field in cur \
+                    and isinstance(cur[field], dict):
+                for k, v in cur[field].items():
+                    _walk(v, rest, "%s.%s[%s]" % (concrete, field, k)
+                          if concrete else "%s[%s]" % (field, k))
+        elif isinstance(cur, dict) and seg in cur:
+            _walk(cur[seg], rest,
+                  "%s.%s" % (concrete, seg) if concrete else seg)
+
+    _walk(node, [p for p in path.split(".") if p], "")
+    return out
+
+
+def _cel_mirror_errors(kind, spec, existing, repo_root, errors):
+    for path, _rule, immutable, message in _kind_cel_rules(kind, repo_root):
+        if immutable and path == "" and message.endswith("is immutable"):
+            # A root-level immutability rule names its field in the message
+            # ("agentRef is immutable"): compare that field of the stored
+            # spec against the new one (the fake fills spec defaults on
+            # store, so whole-spec comparison would false-positive).
+            field = message.split()[0]
+            old_spec = (existing or {}).get("spec") or {}
+            if existing is not None and isinstance(spec, dict) \
+                    and spec.get(field) != old_spec.get(field):
+                errors.append("%s: %s" % (path, message))
+            continue
+        fn = _CEL_MIRRORS.get(message)
+        if fn is None:
+            continue
+        new_targets = _resolve_targets(spec or {}, path)
+        old = None
+        if existing is not None:
+            olds = _resolve_targets(existing.get("spec") or {}, path)
+            old = olds[0][1] if olds else None
+        for cpath, val in new_targets:
+            if immutable and existing is None:
+                continue
+            if fn(val, old):
+                errors.append("%s: %s" % (cpath, message))
+
+
+def validate_cr(cr, repo_root, existing=None):
+    """Validate a full CR dict; raises CRDValidationError on any violation.
+
+    `existing` is the stored object of the same kind/name (optional): the
+    immutable-field CEL rules (oldSelf) compare against it, mirroring the
+    API server's update-time evaluation. Without it, immutable rules are
+    treated as create-time rules and pass.
+    """
     if not isinstance(cr, dict):
         raise CRDValidationError("Object", "?", ["body must be a mapping"])
     kind = cr.get("kind")
@@ -483,6 +817,7 @@ def validate_cr(cr, repo_root):
         _check(spec, spec_schema, "spec", errors)
         if kind in _EXTRA:
             _EXTRA[kind](spec, errors)
+        _cel_mirror_errors(kind, spec, existing, repo_root, errors)
     elif "spec" in cr and spec_schema is not None:
         errors.append("spec in body must be of type object")
     status = cr.get("status")

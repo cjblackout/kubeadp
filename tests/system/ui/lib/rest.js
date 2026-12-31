@@ -49,17 +49,51 @@ async function request(method, path, { body, raw = false, timeoutMs = 30000 } = 
   return payload;
 }
 
+// Build a ?query string from an object of params, skipping empty values.
+function qs(q) {
+  if (!q) return '';
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) {
+    if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
+  }
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
+// A request that does not throw on non-2xx: returns {status, body} so a test
+// can assert the status code explicitly (invalid label selector -> 400, an
+// invalid job name -> 4xx).
+async function rawStatus(method, path, body) {
+  const res = await request(method, path, { body, raw: true });
+  let text = '';
+  try { text = await res.text(); } catch { text = ''; }
+  return { status: res.status, body: text };
+}
+
 const rest = {
   // -- read surfaces ---------------------------------------------------------
   info: () => request('GET', '/info'),
   namespaces: () => request('GET', '/namespaces'),
   listJobs: () => request('GET', '/jobs'),
+  // Jobs list (all-namespaces view) with query parameters: name, labelSelector,
+  // state, limit, offset, sortBy, sortOrder (the server contract of
+  // ParseFilterOptions; agent and cronjob are client-side filters of the list).
+  listJobsQ: (q) => request('GET', `/jobs${qs(q)}`),
   nsJobs: (ns) => request('GET', `/namespaces/${ns}/jobs`),
   job: (ns, name) => request('GET', `/namespaces/${ns}/jobs/${name}`),
   jobYaml: (ns, name) => request('GET', `/namespaces/${ns}/jobs/${name}?output=yaml`),
   deleteJob: (ns, name) => request('DELETE', `/namespaces/${ns}/jobs/${name}`),
   stopJob: (ns, name) => request('POST', `/namespaces/${ns}/jobs/${name}/stop`),
   createJob: (ns, body) => request('POST', `/namespaces/${ns}/jobs`, { body }),
+  // Raw create: the spec asserts the rejection of an invalid job name.
+  createJobRaw: (ns, body) => rawStatus('POST', `/namespaces/${ns}/jobs`, body),
+  // Raw list: the spec asserts the 400 for an invalid label selector.
+  listJobsRaw: (q) => rawStatus('GET', `/jobs${qs(q)}`),
+  // cronjobs (J43: scheduled work) — list, single, trigger and delete
+  cronJobs: (ns) => request('GET', `/namespaces/${ns}/cronjobs`),
+  cronJob: (ns, name) => request('GET', `/namespaces/${ns}/cronjobs/${name}`),
+  triggerCronJob: (ns, name) => request('POST', `/namespaces/${ns}/cronjobs/${name}/trigger`),
+  deleteCronJob: (ns, name) => request('DELETE', `/namespaces/${ns}/cronjobs/${name}`),
   agents: (ns) => request('GET', `/namespaces/${ns}/agents`),
   agent: (ns, name) => request('GET', `/namespaces/${ns}/agents/${name}`),
   agentWorkerCapabilities: (ns, name) =>
@@ -81,6 +115,34 @@ const rest = {
   // session's engine must equal the agent's engine.
   agentSessions: (ns) => request('GET', `/namespaces/${ns}/agentsessions`),
   agentSession: (ns, name) => request('GET', `/namespaces/${ns}/agentsessions/${name}`),
+  createAgentSession: (ns, body) => request('POST', `/namespaces/${ns}/agentsessions`, { body }),
+  deleteAgentSession: (ns, name) => request('DELETE', `/namespaces/${ns}/agentsessions/${name}`),
+  // Derive the object name the server will use for a session created with this
+  // display name on this agent (the create form has no name field).
+  namePreview: (ns, { displayName, agentName }) =>
+    request('POST', `/namespaces/${ns}/agentsessions/name-preview`, {
+      body: { displayName, agentName },
+    }),
+  // Lifecycle: the supervisor start / stop / restart of a session.
+  startAgentSession: (ns, name) =>
+    request('POST', `/namespaces/${ns}/agentsessions/${name}/start`, { body: {} }),
+  stopAgentSession: (ns, name) =>
+    request('POST', `/namespaces/${ns}/agentsessions/${name}/stop`, { body: {} }),
+  restartAgentSession: (ns, name) =>
+    request('POST', `/namespaces/${ns}/agentsessions/${name}/restart`, { body: {} }),
+  // The bounded ring log (PTY output), byte-based tail.
+  sessionLog: (ns, name, { tail } = {}) =>
+    request('GET', `/namespaces/${ns}/agentsessions/${name}/log${tail ? `?tail=${tail}` : ''}`),
+  // Share link: read, configure, revoke.
+  getSessionShare: (ns, name) =>
+    request('GET', `/namespaces/${ns}/agentsessions/${name}/share`),
+  updateSessionShare: (ns, name, body) =>
+    request('POST', `/namespaces/${ns}/agentsessions/${name}/share`, { body: body || {} }),
+  deleteSessionShare: (ns, name) =>
+    request('DELETE', `/namespaces/${ns}/agentsessions/${name}/share`),
+  // Send input to a running session (the terminal message path).
+  messageAgentSession: (ns, name, text) =>
+    request('POST', `/namespaces/${ns}/agentsessions/${name}/message`, { body: { text } }),
   // worker auth status / start (defect UI-3: a login flow started must show a
   // link/code the user can act on, for every engine).
   agentWorkerAuthStatus: (ns, name) =>
@@ -97,10 +159,22 @@ const rest = {
     request('GET', `/namespaces/${ns}/jobs/${name}/files${path ? `?path=${encodeURIComponent(path)}` : ''}`),
   jobCat: (ns, name, path) =>
     request('GET', `/namespaces/${ns}/jobs/${name}/cat?path=${encodeURIComponent(path)}`),
+  sessionFiles: (ns, name, { path = '' } = {}) =>
+    request('GET', `/namespaces/${ns}/agentsessions/${name}/files${path ? `?path=${encodeURIComponent(path)}` : ''}`),
+  sessionCat: (ns, name, path) =>
+    request('GET', `/namespaces/${ns}/agentsessions/${name}/cat?path=${encodeURIComponent(path)}`),
   jobTodo: (ns, name) => request('GET', `/namespaces/${ns}/jobs/${name}/todo`),
   jobEvents: (ns, name) => request('GET', `/namespaces/${ns}/jobs/${name}/events`),
   jobLog: (ns, name, offset = 0) =>
     request('GET', `/namespaces/${ns}/jobs/${name}/job-log?offset=${offset}`),
+
+  // Share links are public (outside /api/v1 and outside auth). This returns
+  // the raw status + body so a test can assert on a rejected token.
+  async shareInfo(token) {
+    const res = await request('GET', `${env.serverUrl}/s/${token}/info`, { raw: true });
+    const body = await res.text();
+    return { status: res.status, body };
+  },
 
   // -- job actions (POST, JSON body) -----------------------------------------
   act: (ns, name, action, body) =>

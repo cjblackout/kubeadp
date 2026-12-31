@@ -130,7 +130,10 @@ def run_api_latency_under_load(ctx, engine):
             worst = max(worst, elapsed)
             phase = (body or {}).get("phase")
             ok = (code == 200 and phase == "Completed" and elapsed < BOUND)
-            if not ok:
+            if ok:
+                ctx.prove("rest", "GET " + _status_path(ctx, n), phase, "Completed",
+                          "job-status.content.%s" % n)
+            else:
                 detail = "%s code=%s phase=%r elapsed=%.3fs" % (n, code, phase, elapsed)
                 break
         if detail:
@@ -146,7 +149,7 @@ def run_api_latency_under_load(ctx, engine):
 def run_health_ready(ctx, engine):
     code, body = ctx.env.rest.get_json("/health")
     ctx.assert_eq("health.code", code, 200)
-    ctx.assert_eq("health.status", (body or {}).get("status"), "ok")
+    ctx.prove("rest", "GET /health", (body or {}).get("status"), "ok", "health.status")
     # The version is the build/image version (handlers.Version), not a
     # literal the case can hardcode; it must be a non-empty string.
     version = (body or {}).get("version")
@@ -154,7 +157,7 @@ def run_health_ready(ctx, engine):
                     "version=%r" % (version,))
     code, body = ctx.env.rest.get_json("/ready")
     ctx.assert_eq("ready.code", code, 200)
-    ctx.assert_eq("ready.status", (body or {}).get("status"), "ok")
+    ctx.prove("rest", "GET /ready", (body or {}).get("status"), "ok", "ready.status")
 
 
 def run_engine_enum_admission(ctx, engine):

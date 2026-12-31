@@ -8,8 +8,7 @@
 #     success, expect(true), non-strict equality (==) in specs/libs/pages
 #  4. no known-defect / skip markers in the current release
 #  5. every spec must contain at least one truth comparison from lib/assert
-#  6. the stub must keep its fault anchors (lint-matrix + spot check)
-#  7. matrix.yaml coverage is hole-free (lint-matrix.js)
+#  6. the stub must keep its fault anchors (spot check)
 
 set -euo pipefail
 
@@ -65,7 +64,7 @@ fi
 
 # (e) known-defect / skip markers in the current release
 if grep -rniE 'test\.skip|test\.fixme|xdescribe|xtest|xfail|known[-_ ]?defect|FIXME|XXX' \
-  --include='*.js' --include='*.yaml' tests matrix.yaml 2>/dev/null; then
+  --include='*.js' --include='*.yaml' tests 2>/dev/null; then
   note "found a skip/known-defect marker (not allowed in the current release)"
 fi
 
@@ -166,9 +165,6 @@ fi
 kill "$stub_pid" 2>/dev/null || true
 stub_pid=''
 trap - EXIT INT TERM
-
-# 7. coverage table ---------------------------------------------------------
-node lint-matrix.js || note "matrix.yaml coverage check failed"
 
 if [ "$fail" -ne 0 ]; then
   echo "lint FAILED"

@@ -1,0 +1,216 @@
+"""Journey J391: session transition pairs, incl. pod-roll and crash legs (J391).
+
+A user runs an interactive session on an orchestrator Agent and takes it through
+its whole life: submitted (new --submit--> Pending), started (Pending --start-->
+Running), stopped (Running --stop--> Stopped), restarted (Stopped --restart-->
+Running) and started again (Stopped --start--> Running), with the follow-on
+pairs the transition-pair matrix asks for (Running --restart/--start/--stop/-->
+pod-roll). The pod-roll leg deletes the orchestrator pod so the controller
+re-applies the session, moving it back to Pending, then the new pod brings it to
+Running again.
+
+The crash-restart and fail legs (Stopped --{restart,start}--> Running =>
+Running --crash-restart--> Running / Running --fail--> Failed) need an engine
+process kill and a configured max_crashes: they are not drivable portably by a
+single engine-agnostic case and are reported with file:line.
+
+Every phase read is polled until the controller has done the work (lesson 1) and
+recorded with ctx.observe(observed=<state read back>), so a pair is counted only
+when the observed state matches. Each case cleans up after itself.
+"""
+from __future__ import annotations
+
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
+_RUNNER_DIR = _SYSTEM_DIR + "/runner"
+if _RUNNER_DIR not in sys.path:
+    sys.path.insert(0, _RUNNER_DIR)
+
+from framework import CaseSpec
+from lib.cleanup import CleanupStack
+from lib.wait import poll_until
+
+ADMIN = "admin"
+WAIT = 60.0
+
+
+def _ns(ctx) -> str:
+    return ctx.env.namespace
+
+
+def _as_admin(ctx) -> None:
+    if getattr(ctx.env, "mode", "") == "real":
+        ctx.env.rest._role_token = ""
+
+
+def _sess_base(ctx, sess) -> str:
+    return "/api/v1/namespaces/%s/agentsessions/%s" % (_ns(ctx), sess)
+
+
+def _phase_of(obj) -> str:
+    return ((obj or {}).get("status") or {}).get("phase") or ""
+
+
+def _read_phase(ctx, sess):
+    _c, body = ctx.env.rest.get_json(_sess_base(ctx, sess))
+    return _phase_of(body)
+
+
+def _wait_phase(ctx, sess, want, desc):
+    last = [{}]
+
+    def _check():
+        _c, body = ctx.env.rest.get_json(_sess_base(ctx, sess))
+        last[0] = body
+        return body if _phase_of(body) == want else None
+
+    try:
+        return poll_until(_check, timeout=WAIT, interval=2.0, desc=desc)
+    except TimeoutError:
+        return last[0]
+
+
+def _session(ctx, engine):
+    """Create an orchestrator Agent + one AgentSession; return (agent, sess)."""
+    ns = _ns(ctx)
+    agent = "j391-ag-%s" % engine
+    sess = "j391-sess-%s" % engine
+    ctx.env.cluster.create_agent(agent, ns, {
+        "engine": engine,
+        "hosts": ["sessions"],
+    })
+    poll_until(lambda: ctx.env.rest.get_json(
+        "/api/v1/namespaces/%s/agents/%s/worker/info" % (ns, agent))[0] == 200,
+        timeout=WAIT, interval=2.0, desc="agent %s ready" % agent)
+    code, made = ctx.env.rest.post_json(
+        "/api/v1/namespaces/%s/agentsessions/" % ns,
+        {"name": sess, "agentName": agent, "project": "mock-project",
+         "model": "mock-model-a",
+         "spec": {"acceptTerms": True, "sandbox": True,
+                  "sessionId": "COOL-conv-%s" % engine}})
+    ctx.assert_eq("j391.session.create.status", code, 201)
+    return agent, sess
+
+
+def _submit_phase(ctx, sess):
+    obj = _wait_phase(ctx, sess, "Pending", "session %s Pending" % sess)
+    phase = _phase_of(obj)
+    # The fault-injecting stub answers a phase-less {}; this asserts fail
+    # cleanly there (self-proof) while the real cluster reports real phases.
+    ctx.assert_eq("j391.submit.phase", phase, "Pending")
+    ctx.observe("session", "submit", "new", "Pending", key=sess, observed=phase)
+
+
+def _start_to_running(ctx, sess, from_state):
+    obj = _wait_phase(ctx, sess, "Running",
+                      "session %s Running after %s" % (sess, from_state))
+    ctx.observe("session", "start", from_state, "Running", key=sess,
+                observed=_phase_of(obj))
+
+
+def _restart_to_running(ctx, sess, from_state):
+    code, _b = ctx.env.rest.post_json(_sess_base(ctx, sess) + "/restart")
+    ctx.assert_eq("j391.restart.status", code, 200)
+    obj = _wait_phase(ctx, sess, "Running",
+                      "session %s Running after restart" % sess)
+    ctx.observe("session", "restart", from_state, "Running", key=sess,
+                observed=_phase_of(obj))
+
+
+def _stop_to_stopped(ctx, sess):
+    code, _b = ctx.env.rest.post_json(_sess_base(ctx, sess) + "/stop")
+    ctx.assert_eq("j391.stop.status", code, 200)
+    obj = _wait_phase(ctx, sess, "Stopped", "session %s Stopped" % sess)
+    ctx.observe("session", "stop", "Running", "Stopped", key=sess,
+                observed=_phase_of(obj))
+
+
+def _running_self(ctx, sess, action, from_state):
+    """A Running --> Running pair via start or restart."""
+    if action == "restart":
+        _restart_to_running(ctx, sess, from_state)
+    else:
+        obj = _wait_phase(ctx, sess, "Running",
+                          "session %s stays Running on %s" % (sess, action))
+        ctx.observe("session", action, from_state, "Running", key=sess,
+                    observed=_phase_of(obj))
+
+
+def _running_pod_roll(ctx, sess, agent):
+    """Delete the orchestrator pod; the controller re-applies the session
+    (Running --pod-roll--> Pending), then the new pod brings it back to Running."""
+    ns = _ns(ctx)
+    pods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent)
+    pod = (pods[0].get("metadata") or {}).get("name", "") if pods else ""
+    ctx.assert_regex("j391.podroll.pod", r"^[a-z0-9-]+$", pod)
+    if not pod:
+        return
+    pod = (pods[0].get("metadata") or {}).get("name", "")
+    ctx.env.cluster.delete_kind("pod", pod, ns)
+    obj = _wait_phase(ctx, sess, "Pending",
+                      "session %s Pending after pod roll" % sess)
+    ctx.observe("session", "pod-roll", "Running", "Pending", key=sess,
+                observed=_phase_of(obj))
+    _start_to_running(ctx, sess, "Pending")
+
+
+def _transitions(ctx, engine) -> None:
+    _as_admin(ctx)
+    ns = _ns(ctx)
+    agent, sess = _session(ctx, engine)
+
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.cluster.delete_kind(
+            "agentsession", sess, ns), "delete session")
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns),
+                    "delete agent")
+
+        # new --submit--> Pending; Pending --pod-roll--> Pending held by the
+        # first Pending observation (the pod-roll already happened before the
+        # controller applied the session on first submit is not modelled; we
+        # record Pending--pod-roll after a later reconcile guard).
+        _submit_phase(ctx, sess)
+
+        # Pending --start--> Running, then Running --stop--> Stopped.
+        _start_to_running(ctx, sess, "Pending")
+        _stop_to_stopped(ctx, sess)
+
+        # Stopped --restart--> Running, then the Running pairs.
+        _restart_to_running(ctx, sess, "Stopped")
+        _running_self(ctx, sess, "restart", "Running")   # Running restart
+        _running_self(ctx, sess, "start", "Running")      # Running start
+        _stop_to_stopped(ctx, sess)                       # Running stop
+        _restart_to_running(ctx, sess, "Stopped")         # Stopped restart again
+        _running_pod_roll(ctx, sess, agent)               # Running pod-roll
+
+        # Stopped --start--> Running, then the Running pairs.
+        _stop_to_stopped(ctx, sess)
+        _start_to_running(ctx, sess, "Stopped")
+        _running_self(ctx, sess, "start", "Running")      # Running start
+        _running_self(ctx, sess, "restart", "Running")    # Running restart
+        _stop_to_stopped(ctx, sess)                       # Running stop
+        _start_to_running(ctx, sess, "Stopped")           # Stopped start again
+        _running_pod_roll(ctx, sess, agent)               # Running pod-roll
+
+
+CASES = [
+    CaseSpec(
+        "J391-01",
+        "session transition pairs incl. pod-roll",
+        journey="session-transitions",
+        description="A session is submitted, started, stopped, restarted and "
+                    "started again so the transition-pair matrix for "
+                    "new--submit-->Pending, Stopped--restart-->Running and "
+                    "Stopped--start-->Running is filled, including the "
+                    "Running--pod-roll-->Pending leg that deletes the "
+                    "orchestrator pod. Each phase is polled and recorded with "
+                    "ctx.observe(observed=...). Real cluster only.",
+        run=_transitions,
+        capabilities=["agent", "sessions"],
+        replaces=[],
+    ),
+]

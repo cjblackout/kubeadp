@@ -10,12 +10,22 @@ failure (enforced by the runner, see rule R1-7).
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import re
 import sys
 import time
 import traceback
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
+
+from record import SurfaceRecorder
+from record import merge as merge_surfaces
+
+
+def _is_status(v: Any) -> bool:
+    """An HTTP status code, also when it is written as text."""
+    return re.fullmatch(r"[1-5][0-9][0-9]", str(v)) is not None
 
 
 class CaseError(Exception):
@@ -34,6 +44,10 @@ class CaseSpec:
     run: Callable[["Context", str], None]
     engines: List[str] = field(default_factory=lambda: list(ENGINES))
     capabilities: List[str] = field(default_factory=list)
+    # Old cases this journey case replaces (bash/ui/e2e case ids); filled
+    # by the moving portions, consumed by tests/stress/gen-moved.py to
+    # keep tests/stress/MOVED.md honest. Never maintained by hand there.
+    replaces: List[str] = field(default_factory=list)
 
     @property
     def id(self) -> str:
@@ -68,14 +82,101 @@ class Context:
         self.engine = engine
         self.env = env
         self.recorder = AssertionRecorder()
+        self.surfaces = SurfaceRecorder()
+        self.plan = list(getattr(env, "plan", None) or [])
         self._failed = False
 
-    def assert_eq(self, label: str, actual: Any, expected: Any) -> None:
+    def prove(self, kind: str, surface: str, actual: Any, expected: Any,
+              label: str = "") -> None:
+        """Assert actual == expected AND record the surface, in one step.
+
+        This is the only way a surface becomes covered: an assertion on the
+        surface's result. A failed assert raises before anything is
+        recorded.
+        """
+        self.assert_eq(label or "%s:%s" % (kind, surface), actual, expected)
+        # A status code says that a route answered, not that it did its work:
+        # the surface stays open until its content or its effect is proven.
+        if kind in ("rest", "worker") and (type(expected) is int or _is_status(expected)):
+            return
+        self._not_by_other_means(kind)
+        self.surfaces.prove(kind, surface)
+
+    def _not_by_other_means(self, kind: str) -> None:
+        if kind == "cli":
+            self._fail("cli", "a command is proven by running it: ctx.prove_cli")
+        if kind == "dashboard":
+            self._fail("dashboard", "a page is proven in the browser (tests/system/ui), not by REST")
+
+    def prove_cli(self, command: str, argv: List[str], expected: str,
+                  code: int = 0, env: Optional[Dict[str, str]] = None) -> str:
+        """Run kubeadp-cli, assert its exit code and a text of its output, and
+        record the command. The binary is $KUBEADP_CLI or the one on PATH."""
+        words = [a for a in argv if not a.startswith("-")]
+        if words[:len(command.split())] != command.split():
+            self._fail("cli", "%r does not run %r" % (argv, command))
+        r = subprocess.run([os.environ.get("KUBEADP_CLI", "kubeadp-cli")] + argv,
+                           capture_output=True, text=True, timeout=120,
+                           env={**os.environ, **(env or {})})
+        out = r.stdout + r.stderr
+        self.assert_eq("cli.%s.code" % command, r.returncode, code)
+        self.assert_in("cli.%s.output" % command, expected, out)
+        self.surfaces.prove("cli", command)
+        return out
+
+    def prove_pattern(self, kind: str, surface: str, actual: Any,
+                      pattern: str, label: str = "") -> None:
+        """Assert actual matches pattern AND record the surface."""
+        self.assert_regex(label or "%s:%s" % (kind, surface), pattern, actual)
+        if re.search(pattern, "") or len(pattern) < 3:
+            self._fail("pattern", "%r matches anything" % pattern)
+        self._not_by_other_means(kind)
+        self.surfaces.prove(kind, surface)
+
+    def prove_in(self, kind: str, surface: str, needle: Any, haystack: Any,
+                 label: str = "") -> None:
+        """Assert needle in haystack AND record the surface."""
+        self.assert_in(label or "%s:%s" % (kind, surface), needle, haystack)
+        if isinstance(haystack, str) and (len(str(needle)) < 4 or _is_status(needle)):
+            self._fail("needle", "%r is too short to prove anything in a text" % (needle,))
+        if _is_status(needle):
+            return
+        self._not_by_other_means(kind)
+        self.surfaces.prove(kind, surface)
+
+    def observe(self, resource: str, action: str, from_state: str,
+                to_state: str, key: str = "", observed: str = "") -> None:
+        """Record a state transition the case WATCHED on a cluster object.
+
+        Place this next to the assertion that checked the new state (the
+        states come from the CRD, not from the case's intent). Records the
+        transition and, on the same object key, the pair with the previous
+        transition; unknown transitions land in 'unmatched'. It counts only
+        with `observed`, the state read back from the product.
+        """
+        if observed:
+            self.assert_eq("%s.%s.state" % (resource, action), observed, to_state)
+        self.surfaces.observe(resource, action, from_state, to_state, key, observed)
+
+    def prove_condition(self, kind: str, ctype: str, status: str,
+                        reason: str, observed: Any, label: str = "") -> None:
+        """Assert the observed condition (a dict with status/reason, e.g. a
+        conditions[] entry from the CRD) matches the expected state and
+        record '<Kind>:<Type>=<Status>/<Reason>'."""
+        base = label or "%s.condition.%s" % (kind.lower(), ctype)
+        obs = observed or {}
+        self.assert_eq(base + ".status", obs.get("status"), status)
+        self.assert_eq(base + ".reason", obs.get("reason"), reason)
+        self.surfaces.prove_condition(kind, ctype, status, reason)
+
+    def assert_eq(self, label: str, actual: Any, expected: Any,
+                  detail: str = "") -> None:
         ok = actual == expected
+        extra = " (%s)" % detail if detail else ""
+        msg = "actual=%r expected=%r%s" % (actual, expected, extra)
         if not ok:
-            detail = "actual=%r expected=%r" % (actual, expected)
-            self._fail(label, detail)
-        self.recorder.record(label, ok, "" if ok else "actual=%r expected=%r" % (actual, expected))
+            self._fail(label, msg)
+        self.recorder.record(label, ok, "" if ok else msg)
 
     def assert_in(self, label: str, needle: Any, haystack: Any) -> None:
         ok = needle in haystack
@@ -125,6 +226,7 @@ class CaseResult:
     checks: int
     failures: List[str]
     error: str = ""
+    surfaces: Dict[str, Any] = field(default_factory=dict)
 
     def to_json(self) -> Dict[str, Any]:
         return {
@@ -135,6 +237,10 @@ class CaseResult:
             "duration": round(self.duration, 4),
             "checks": self.checks,
             "failures": self.failures,
+            # The report names the FIRST failed comparison for every failed
+            # case; the failures list carries the evidence (actual vs
+            # expected) in the same order the case compared them.
+            "first_failure": self.failures[0] if self.failures else "",
             "error": self.error,
         }
 
@@ -156,6 +262,26 @@ def discover_cases(journey_modules: List[Any]) -> List[CaseSpec]:
 
 def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
     ctx = Context(case, engine, env)
+    # Recording hooks: the REST clients and the cluster helpers call back
+    # into the recorder through the surface_recorder attribute when it is
+    # present (fake, stub and real implementations all honor it). A parked
+    ctx.surfaces.mode = getattr(env, "mode", "")
+    ctx.surfaces.case = case.case_id
+    ctx.surfaces.engine = engine
+    for channel in ("rest", "cluster"):
+        channel_obj = getattr(env, channel, None)
+        if channel_obj is not None:
+            channel_obj.surface_recorder = ctx.surfaces
+    # The journeys drive the operator REST API; the caller-role is the
+    # authority the REST client carries AT THE MOMENT an object is created
+    # (j10, j41 and friends switch roles mid-case), so the role is read
+    # when a manifest is recorded, not once at case start.
+    if getattr(env, "rest", None) is not None:
+        ctx.surfaces.set_context(caller="rest")
+        ctx.surfaces.set_role_provider(
+            lambda rest=env.rest: (getattr(rest, "_role", "") or "admin"))
+    else:
+        ctx.surfaces.set_context(caller="rest", caller_role="admin")
     t0 = time.time()
     try:
         case.run(ctx, engine)
@@ -178,6 +304,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             duration=time.time() - t0,
             checks=ctx.recorder.count,
             failures=failures,
+            surfaces=ctx.surfaces.dump() if not failures else {},
         )
     except CaseError as e:
         return CaseResult(
@@ -202,13 +329,13 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
         )
 
 
-def write_json_report(path: str, results: List[CaseResult], mode: str, matrix_holes: List[str]) -> None:
+def write_json_report(path: str, results: List[CaseResult], mode: str) -> None:
     payload = {
         "mode": mode,
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "results": [r.to_json() for r in results],
         "summary": summarize(results),
-        "matrix_holes": matrix_holes,
+        "surfaces": merge_surfaces(r.surfaces for r in results),
     }
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
@@ -269,3 +396,17 @@ def ensure_dir(path: str) -> None:
     d = os.path.dirname(path)
     if d and not os.path.isdir(d):
         os.makedirs(d, exist_ok=True)
+
+
+def _hook_prove_run() -> None:
+    """ctx.prove_run asserts a run's settings against the values the
+    case read back and marks the run's pairs covered (runner/
+    prove_run.py; defined there so the model import stays with it)."""
+    try:
+        from prove_run import prove_run as _prove_run_method
+    except ImportError:
+        return
+    Context.prove_run = _prove_run_method
+
+
+_hook_prove_run()

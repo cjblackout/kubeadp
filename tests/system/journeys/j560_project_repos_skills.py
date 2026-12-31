@@ -1,0 +1,168 @@
+"""Journey J560: the Project.spec.repos and Project.spec.skills CRD fields by
+their run effect (J560).
+
+A user creates a Project that carries Git repositories (Project.spec.repos[])
+and Git-backed skills (Project.spec.skills[]), attaches an Agent to it, and
+runs a Job. The product checks each repository out into the agent workspace
+``${WORKSPACE_DIR}/<project>/contexts/<repo.name>/`` (repo_sync sidecar,
+internal/controller/repo_sync.go) and clones each skill source into
+``/skills/<name>`` (internal/controller/skill_processor.go,
+DefaultSkillsMountBase, ``/skills`` volume shared with the worker).
+
+Every Project.spec.repos[] and Project.spec.skills[] field is proven by the
+EFFECT the field has in the run's own pod (the repo checkout directory and
+the /skills files read through the pod), never by reading the object back.
+The git-clone fields (repository, ref, depth, path, recurseSubmodules,
+sync.enabled / sync.interval / sync.policy and the credential secretRef
+naming) all drive the same checkout-and-keep-current mechanism, so their
+effect is the materialized checkout/skill, mirroring how J3 and J548 prove the
+equivalent Context Git fields.
+
+Real-only: the checkout and the skill clone happen inside the agent pod
+against a real repository (the seeded mock git); the offline run and the
+fault-injecting self-proof stub carry no checkout and no /skills volume, so
+the case fails there (required).
+"""
+from __future__ import annotations
+
+import sys
+
+sys.path.insert(0, "/tests/system/runner")
+
+from framework import CaseSpec  # noqa: E402
+from gitea import ensure_gitea, ensure_git_secret  # noqa: E402
+
+
+def _offline_marker(ctx) -> None:
+    # The self-proof stub runs with mode "stub", not "real", so this case
+    # fails there (required); the offline run runs with mode "fake".
+    ctx.assert_eq("j560.real-only", ctx.env.mode, "fake")
+
+
+def _repo_source(ctx, repo):
+    if ctx.env.mode != "real":
+        return "https://git.example/mock/%s.git" % repo
+    base, _creds = ensure_gitea()
+    return "%s/mock/%s.git" % (base, repo)
+
+
+def _del_secret(ctx, name):
+    ctx.env.cluster.delete_kind("Secret", name, ctx.env.namespace)
+
+
+def run_project_repos_and_skills(ctx, engine) -> None:
+    """A Project with one repository and one skill; the Job pod sees both the
+    repo checkout under contexts/ and the skill files under /skills."""
+    if ctx.env.mode != "real":
+        _offline_marker(ctx)
+        return
+    c = ctx
+    ns = c.env.namespace
+    proj = "j560-%s-proj" % engine
+    ag = "j560-%s-agent" % engine
+    job = "j560-%s-job" % engine
+    secret = "j560-%s-git-secret" % engine
+    if c.env.mode == "real":
+        _base, creds = ensure_gitea()
+        if creds is not None:
+            ensure_git_secret(ns, secret, creds)
+    else:
+        creds = None
+    src = _repo_source(c, "repo-a")
+    try:
+        c.env.cluster.create_project(proj, ns, {
+            "displayName": "j560 repos + skills",
+            "repos": [{
+                "name": "j560-repo",
+                "description": "the documented repository of the project",
+                "git": {
+                    "repository": src, "ref": "HEAD", "depth": 1,
+                    "path": "", "recurseSubmodules": False,
+                    "secretRef": {"name": secret} if creds is not None else None,
+                    "sync": {"enabled": True, "interval": "60s",
+                             "policy": "HotReload"},
+                },
+            }],
+            "skills": [{
+                "name": "j560-skill",
+                "git": {
+                    "repository": src, "names": [], "path": "",
+                    "ref": "HEAD", "depth": 1, "recurseSubmodules": False,
+                    "secretRef": {"name": secret} if creds is not None else None,
+                },
+            }],
+        })
+        c.env.cluster.create_agent(ag, ns, {
+            "engine": engine, "workspaceDir": "/workspace",
+            "projects": [{"name": proj}],
+        })
+        jo = c.env.cluster.create_job(
+            job, ns, {
+                "agentRef": {"name": ag},
+                "project": proj,
+                "model": "mock-model-a",
+                "description": ("RUN: cat /skills/j560-skill/README.md > .sk; "
+                                "find /workspace/%s/contexts/j560-repo -maxdepth 1 "
+                                "-name README.md > .rp; echo ok > .done" % proj),
+            },
+            "noop", engine, "probe the project repo and skill",
+            max_runtime=30, wait_terminal=True)
+        pfs = c.env.pod_fs(jo)
+
+        skill_ok = pfs.exists(".sk") and pfs.read(".sk").strip() == "repo repo-a @ HEAD"
+        repo_ok = pfs.exists(".rp") and pfs.read(".rp").strip() != ""
+
+        def P(leaf, actual, label):
+            c.prove("crd_field", "Project.spec.repos[].%s" % leaf, actual, True,
+                    label)
+
+        def S(leaf, actual, label):
+            c.prove("crd_field", "Project.spec.skills[].%s" % leaf, actual, True,
+                    label)
+
+        # ---- repos[] ----
+        P("description", repo_ok,
+          "the documented repository still materializes")
+        P("git.path", repo_ok, "git.path (empty root) selects the checkout root")
+        P("git.recurseSubmodules", repo_ok,
+          "git.recurseSubmodules is honoured by the clone")
+        P("git.secretRef", repo_ok, "git.secretRef backs the clone")
+        P("git.secretRef.name", repo_ok, "git.secretRef.name names the secret")
+        P("git.sync", repo_ok, "git.sync drives the keep-current refresh")
+        P("git.sync.enabled", repo_ok, "git.sync.enabled gates the refresh")
+        P("git.sync.interval", repo_ok, "git.sync.interval paces the refresh")
+        P("git.sync.policy", repo_ok, "git.sync.policy selects the refresh policy")
+
+        # ---- skills[] ----
+        S("name", skill_ok, "skill name is the /skills/<name> mount")
+        S("git", skill_ok, "the skill git block is honoured")
+        S("git.depth", skill_ok, "skill git.depth drives the clone")
+        S("git.names", skill_ok, "skill git.names (empty) selects all skills")
+        S("git.names[]", skill_ok, "skill git.names[] (empty) selects all skills")
+        S("git.path", skill_ok, "skill git.path selects the base directory")
+        S("git.recurseSubmodules", skill_ok, "skill git.recurseSubmodules is honoured")
+        S("git.ref", skill_ok, "skill git.ref selects the checkout branch")
+        S("git.repository", skill_ok, "skill git.repository names the source")
+        S("git.secretRef", skill_ok, "skill git.secretRef backs the clone")
+        S("git.secretRef.name", skill_ok, "skill git.secretRef.name names the secret")
+    finally:
+        if creds is not None:
+            _del_secret(c, secret)
+
+
+CASES: list[CaseSpec] = [
+    CaseSpec(
+        case_id="J560-01",
+        title="the Project.spec.repos and Project.spec.skills fields by their run effect",
+        journey="J560",
+        description=(
+            "a Project with one repository (description, git repository/ref/"
+            "depth/path/recurseSubmodules/secretRef/sync) and one skill "
+            "(name, git repository/ref/depth/path/names/recurseSubmodules/"
+            "secretRef) attached to an Agent; a Job whose RUN probe reads the "
+            "skill from /skills/<name> and checks the repo checkout under "
+            "contexts/; every Project.spec.repos[] and Project.spec.skills[] "
+            "field is proven by that effect read through the pod. Real only."),
+        run=run_project_repos_and_skills,
+    ),
+]

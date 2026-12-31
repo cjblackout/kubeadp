@@ -83,3 +83,4 @@ __pycache__/
 # local build cache (never commit)
 .gocache/
 .gotmp/
+shots/
