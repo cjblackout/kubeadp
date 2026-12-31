@@ -68,8 +68,6 @@ from lib.wait import poll_until  # noqa: E402
 # A session that may start jobs: the SubjectAccessReview the server runs for
 # the run's POST /jobs checks this rule against the session's own
 # ServiceAccount (internal/server/handlers/job_handler.go authorizeRunJobStart).
-JOBS_RULE = {"apiGroups": ["kubeadp.io"], "resources": ["jobs"],
-             "verbs": ["create"]}
 # An innocuous rule so a session materializes its ServiceAccount
 # (status.access.serviceAccountName = kubeadp-session-<name>).
 READ_RULE = {"apiGroups": [""], "resources": ["configmaps"],
@@ -141,13 +139,16 @@ def _start(ctx, name):
 
 
 def _wait_phase(ctx, name, phase, timeout_s=120.0) -> str:
+    """Return the phase value the poll saw, not a fresh read afterwards:
+    right after a pod roll the first re-read may still see the old state."""
     try:
-        poll_until(lambda: _phase(ctx, name) == phase,
-                   timeout=_t(ctx, timeout_s), interval=2.0,
-                   desc="session %s phase=%s" % (name, phase))
+        return poll_until(
+            lambda: (_phase(ctx, name)
+                     if _phase(ctx, name) == phase else None),
+            timeout=_t(ctx, timeout_s), interval=2.0,
+            desc="session %s phase=%s" % (name, phase)) or _phase(ctx, name)
     except TimeoutError:
         return _phase(ctx, name)
-    return _phase(ctx, name)
 
 
 def _wait_running(ctx, name, label, timeout_s=120.0) -> None:
@@ -189,6 +190,35 @@ def _wait_field(ctx, name, getter, timeout_s=120.0):
 def _agent_pods(ctx, agent, ns) -> list:
     pods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent)
     return sorted((p.get("metadata") or {}).get("name", "") for p in pods)
+
+
+def _ready_pod_name(ctx, agent, ns) -> str:
+    """The name of the agent's Ready pod, "" while none is Ready."""
+    for p in ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent",
+                                          agent):
+        for c in (p.get("status") or {}).get("conditions") or []:
+            if c.get("type") == "Ready" and c.get("status") == "True":
+                return (p.get("metadata") or {}).get("name") or ""
+    return ""
+
+
+def _wait_gone(ctx, name, timeout_s=120.0) -> None:
+    """A deleted session carries a finalizer until its worker side is
+    removed, so GET keeps answering 200 for a while; wait until the route
+    answers 404 before proving the artifacts gone."""
+    def _gone():
+        code, _ = ctx.env.rest.get_json("%s/%s" % (_base(ctx), name))
+        return code == 404
+
+    try:
+        seen = poll_until(_gone, timeout=_t(ctx, timeout_s), interval=2.0,
+                          desc="GET %s answers 404" % name)
+    except TimeoutError:
+        seen = False
+    code, _ = ctx.env.rest.get_json("%s/%s" % (_base(ctx), name))
+    ctx.assert_eq("j601.get-after-404.%s" % name, code, 404,
+                  "the deleted session answers 404 once the finalizer is "
+                  "removed (poll saw %s)" % bool(seen))
 
 
 def _proc_cwds(ctx, pod, ns, container) -> str:
@@ -256,13 +286,19 @@ def run_least_fields(ctx, engine) -> None:
                       (resp or {}).get("agentName"), agent,
                       "a least-fields session is accepted and echoes its agent")
             _wait_field(ctx, name, lambda: _status(ctx, name).get("id"), 30)
-            st = _status(ctx, name)
-            sid = st.get("id") or ""
+            sid = _status(ctx, name).get("id") or ""
             ctx.assert_regex("j601-01.id-shape", r"^[0-9a-f]{12}$", sid)
+            ssid = _wait_field(
+                ctx, name, lambda: _status(ctx, name).get("sessionId"),
+                30) or ""
             ctx.prove("crd_field", "spec.sessionId",
-                      _spec(ctx, name).get("sessionId"), _uuid5_of(sid),
-                      "sessionId derives from the id (UUIDv5), none posted")
-            ctx.prove("crd_field", "status.engine", st.get("engine"), engine,
+                      _spec(ctx, name).get("sessionId") or "", "",
+                      "spec.sessionId stays empty when none was posted")
+            ctx.prove("crd_field", "status.sessionId", ssid, _uuid5_of(sid),
+                      "status.sessionId derives from the id (UUIDv5), "
+                      "none posted")
+            ctx.prove("crd_field", "status.engine",
+                      _status(ctx, name).get("engine"), engine,
                       "the session inherits the agent's engine")
             scode, _ = _start(ctx, name)
             ctx.assert_eq("j601-01.start", 200 <= scode < 300, True)
@@ -297,9 +333,13 @@ def run_least_fields(ctx, engine) -> None:
         _wait_field(ctx, name, lambda: _status(ctx, name).get("id"), 120)
         sid = _status(ctx, name).get("id") or ""
         ctx.assert_regex("j601-01.id-shape", r"^[0-9a-f]{12}$", sid)
+        ssid = _wait_field(
+            ctx, name, lambda: _status(ctx, name).get("sessionId"), 120) or ""
         ctx.prove("crd_field", "spec.sessionId",
-                  _spec(ctx, name).get("sessionId"), _uuid5_of(sid),
-                  "sessionId derives from the id, none posted")
+                  _spec(ctx, name).get("sessionId") or "", "",
+                  "spec.sessionId stays empty when none was posted")
+        ctx.prove("crd_field", "status.sessionId", ssid, _uuid5_of(sid),
+                  "status.sessionId derives from the id, none posted")
         ctx.prove("crd_field", "status.engine", _status(ctx, name).get("engine"),
                   engine, "the session inherits the agent's engine")
         ctx.prove("crd_field", "spec.displayName",
@@ -371,9 +411,23 @@ def run_pod_roll_survival(ctx, engine) -> None:
                                             agent)
         ctx.assert_eq("j601-02.pods", pods != [], True,
                       "the agent has a pod")
+        old = _agent_pods(ctx, agent, ns)
         for p in pods:
             ctx.env.cluster.delete_pod((p.get("metadata") or {}).get("name"),
                                        ns)
+        # Right after the delete the first phase read still sees the old
+        # pod's Running; wait until the old pod name is gone and a new pod
+        # is Ready before reading the phase again.
+        _wait_field(
+            ctx, name,
+            lambda: (True if not (set(_agent_pods(ctx, agent, ns)) & set(old))
+                     else None), 180)
+        newpod = _wait_field(ctx, name,
+                             lambda: _ready_pod_name(ctx, agent, ns),
+                             180) or ""
+        ctx.assert_eq(
+            "j601-02.new-pod", newpod != "" and newpod not in old, True,
+            "a new agent pod is Ready after the roll")
         _wait_running(ctx, name, "j601-02.phase.after-roll", 180)
 
         fcode, files = ctx.env.rest.get_json(
@@ -404,8 +458,8 @@ def run_pod_roll_survival(ctx, engine) -> None:
             "%s/%s/message" % (_base(ctx), name),
             {"text": "hello after the roll"})
         ctx.assert_eq("j601-02.message.after", mcode2, 202)
-        ctx.prove("crd_field", "spec.sessionId",
-                  _spec(ctx, name).get("sessionId"),
+        ctx.prove("crd_field", "status.sessionId",
+                  _status(ctx, name).get("sessionId"),
                   _uuid5_of(_status(ctx, name).get("id") or ""),
                   "the conversation identity is untouched by the roll")
     finally:
@@ -438,17 +492,22 @@ def run_two_sessions_isolation(ctx, engine) -> None:
                               detail=(resp or {}).get("detail"))
                 _start(ctx, s)
                 _wait_running(ctx, s, "j601-03.phase.%s" % s, 30)
-            sid1 = _spec(ctx, s1).get("sessionId") or ""
-            sid2 = _spec(ctx, s2).get("sessionId") or ""
+            sid1 = _wait_field(
+                ctx, s1, lambda: _status(ctx, s1).get("sessionId"), 30) or ""
+            sid2 = _wait_field(
+                ctx, s2, lambda: _status(ctx, s2).get("sessionId"), 30) or ""
             id1 = _status(ctx, s1).get("id") or ""
             id2 = _status(ctx, s2).get("id") or ""
             ctx.assert_eq("j601-03.ids", sid1 != "" and sid2 != ""
                           and sid1 != sid2, True,
                           "each session derives its own conversation id")
-            ctx.prove("crd_field", "spec.sessionId", sid1, _uuid5_of(id1),
+            ctx.prove("crd_field", "status.sessionId", sid1, _uuid5_of(id1),
                       "session a derives its identity from its own id")
-            ctx.prove("crd_field", "spec.sessionId", sid2, _uuid5_of(id2),
+            ctx.prove("crd_field", "status.sessionId", sid2, _uuid5_of(id2),
                       "session b derives its identity from its own id")
+            ctx.prove("crd_field", "spec.sessionId",
+                      _spec(ctx, s1).get("sessionId") or "", "",
+                      "spec.sessionId stays empty when none was posted")
             return
 
         for s in (s1, s2):
@@ -552,14 +611,22 @@ def run_change_matrix(ctx, engine) -> None:
 
         witness_rc = _status(ctx, s2).get("restartCount") or 0
         rc0 = _status(ctx, s1).get("restartCount") or 0
-        sid0 = _spec(ctx, s1).get("sessionId") or ""
+        sid0 = _status(ctx, s1).get("sessionId") or ""
         pods0 = _agent_pods(ctx, agent, ns)
         ctx.assert_eq("j601-04.pods", pods0 != [], True,
                       "the agent has a pod")
 
+        # A change body must carry the change inside "spec"
+        # (specPatchRequest, handlers/spec_write.go); a bare body is
+        # refused with 400.
+        rcode, _rb = _send(ctx, "PATCH", "%s/%s" % (_base(ctx), s1),
+                           {"displayName": s1 + "-renamed"})
+        ctx.assert_eq("j601-04.patch.no-spec.refused", 400 <= rcode < 500,
+                      True, "a PATCH without a spec envelope is refused "
+                            "(got %s)" % rcode)
         # displayName: may change at any time without restarting.
         pcode, _ = _send(ctx, "PATCH", "%s/%s" % (_base(ctx), s1),
-                         {"displayName": s1 + "-renamed"})
+                         {"spec": {"displayName": s1 + "-renamed"}})
         ctx.assert_eq("j601-04.patch.displayName.code", pcode, 200)
         ctx.prove("crd_field", "spec.displayName",
                   _spec(ctx, s1).get("displayName"), s1 + "-renamed",
@@ -632,8 +699,8 @@ def run_change_matrix(ctx, engine) -> None:
                       isinstance(pods_now, list) and pods_now != pods0, True,
                       "changing instructions rolls the agent pod")
         _wait_running(ctx, s1, "j601-04.phase.after-roll", 180)
-        ctx.prove("crd_field", "spec.sessionId",
-                  _spec(ctx, s1).get("sessionId"), sid0,
+        ctx.prove("crd_field", "status.sessionId",
+                  _status(ctx, s1).get("sessionId"), sid0,
                   "the conversation survives the roll")
 
         ctx.assert_eq("j601-04.witness.phase", _phase(ctx, s2), "Running")
@@ -653,10 +720,12 @@ def run_change_matrix(ctx, engine) -> None:
 def run_condition_truth(ctx, engine) -> None:
     """A plain session reports Memory=NotEnabled and carries no Credentials
     condition (nothing to deliver); an attached spec.credentials secret is
-    reported Delivered; with hindsight configured the Memory condition
-    flips to Configured; remoteControl reads NotSupported for opencode and
-    Pending (default on, awaiting the daemon's pairing report) for the other
-    engines; and kubeadp-cli session get shows the same truth."""
+    reported Delivered; with hindsight enabled the Memory condition starts
+    at NothingSavedYet and flips to Configured once the first save is
+    recorded in status.hindsightMemory; remoteControl reads NotSupported
+    for opencode and Pending (default on, awaiting the daemon's pairing
+    report) for the other engines; and kubeadp-cli session get shows the
+    same truth."""
     ns = ctx.env.namespace
     esuf = _esuf(engine)
     agent = "j601-a5-%s" % esuf
@@ -761,13 +830,39 @@ def run_condition_truth(ctx, engine) -> None:
                       detail=(resp or {}).get("detail"))
         _start(ctx, s2)
         _wait_running(ctx, s2, "j601-05.phase.mem", 120)
-        mem2 = _wait_cond_reason(ctx, s2, "Memory", reason="Configured",
+        # Before the first save the condition reads Unknown/NothingSavedYet
+        # (setSessionMemoryCondition, agentsession_controller.go; doc
+        # conditions-and-reasons.md: NothingSavedYet).
+        mem2 = _wait_cond_reason(ctx, s2, "Memory", reason="NothingSavedYet",
                                  timeout_s=120)
-        ctx.assert_eq("j601-05.memory.configured", (mem2 or {}).get("reason"),
-                      "Configured",
-                      "memory configured is visible in the object")
+        ctx.assert_eq("j601-05.memory.nothing-saved-yet",
+                      (mem2 or {}).get("reason"), "NothingSavedYet",
+                      "before the first save the memory condition reads "
+                      "NothingSavedYet")
         ctx.prove_condition("agentsession", "Memory",
-                            (mem2 or {}).get("status"), "Configured", mem2,
+                            (mem2 or {}).get("status"), "NothingSavedYet",
+                            mem2, "session.memory_nothing_saved_yet")
+        # A turn happens; once the save is recorded in
+        # status.hindsightMemory the condition reports the turns saved.
+        mcode, _ = ctx.env.rest.post_json(
+            "%s/%s/message" % (_base(ctx), s2),
+            {"text": "j601: turn for the memory"})
+        ctx.assert_eq("j601-05.memory.message.code", mcode, 202)
+        saved = _wait_field(
+            ctx, s2,
+            lambda: (_status(ctx, s2).get("hindsightMemory") or {})
+            .get("lastSuccessfulSave"), 300)
+        ctx.assert_eq("j601-05.memory.saved",
+                      isinstance(saved, str) and saved != "", True,
+                      "the first successful save is reported in "
+                      "status.hindsightMemory.lastSuccessfulSave")
+        mem3 = _wait_cond_reason(ctx, s2, "Memory", reason="Configured",
+                                 timeout_s=120)
+        ctx.assert_eq("j601-05.memory.configured", (mem3 or {}).get("reason"),
+                      "Configured",
+                      "after the first save the turns are reported saved")
+        ctx.prove_condition("agentsession", "Memory",
+                            (mem3 or {}).get("status"), "Configured", mem3,
                             "session.memory_configured")
     finally:
         for s in (s1, s2):
@@ -785,16 +880,20 @@ def _server_flags(ctx) -> list:
 # ---------------------------------------------------------------------------
 
 def run_job_from_session(ctx, engine) -> None:
-    """A session with the create-on-jobs grant and an A2APolicy that allows
-    its principal to start jobs holds its own server token (SPEC 6.6a, the
-    run's credential for the operator REST API), and a POST /jobs bearing
-    that token creates a job that carries the session's origin labels and
-    project (real only; offline proves the stored policy)."""
+    """A session granted the operator's grantable role (here ClusterRole
+    view) receives the token of its own account (AccessToken True/Issued)
+    and holds its server-token (SPEC 6.6a); a session that asks for an own
+    access rule is refused (AccessToken False/AccessRefused, AccessGranted
+    refused) yet keeps running with its own token (real only; offline
+    proves the stored A2APolicy for job start -- actually starting a job
+    from inside the session needs controller.access.grantAny, which this
+    installation does not set, so that step is noted, not written)."""
     ns = ctx.env.namespace
     esuf = _esuf(engine)
     agent = "j601-a6-%s" % esuf
     name = "j601-from-%s" % esuf
     pol = "j601-pol-%s" % esuf
+    srule = "j601-rule-%s" % esuf
     policy = {
         "apiVersion": "kubeadp.io/v1alpha1", "kind": "A2APolicy",
         "metadata": {"name": pol, "namespace": ns},
@@ -820,19 +919,35 @@ def run_job_from_session(ctx, engine) -> None:
                       "the stored policy lets a session principal start jobs")
             return
 
-        ctx.env.cluster.apply(policy)
+        # The operator is installed with controller.access.grantAny=false
+        # and grantableRoles=[view]: only the documented role is bindable;
+        # own rules (spec.access.rules) are refused by design
+        # (internal/controller/access.go grantableRules).
         code, resp = _create(ctx, name, engine, agent=agent,
-                             spec={"access": {"rules": [JOBS_RULE]}})
+                             spec={"access": {"roles": [
+                                 {"kind": "ClusterRole", "name": "view"}]}})
         ctx.assert_eq("j601-06.create.code", code, 201,
                       detail=(resp or {}).get("detail"))
         _start(ctx, name)
         _wait_running(ctx, name, "j601-06.phase", 120)
-
         tok_cond = _wait_cond_reason(ctx, name, "AccessToken",
-                                     want_status="True", timeout_s=180)
-        ctx.assert_eq("j601-06.access-token",
-                      (tok_cond or {}).get("status"), "True",
-                      "the session's run token is ready")
+                                     reason="Issued", timeout_s=180)
+        ctx.assert_eq(
+            "j601-06.access-token", (tok_cond or {}).get("reason"), "Issued",
+            "the granted session received the token of its own account "
+            "(condition %s/%s: %s)" % ((tok_cond or {}).get("status"),
+                                       (tok_cond or {}).get("reason"),
+                                       (tok_cond or {}).get("message")))
+        ctx.prove_condition("agentsession", "AccessToken",
+                            (tok_cond or {}).get("status"),
+                            (tok_cond or {}).get("reason"), tok_cond,
+                            "session.access_token_issued")
+        bindings = json.dumps(((_status(ctx, name).get("access") or {})
+                               .get("bindings")) or [])
+        ctx.prove_in("crd_field", "status.access.bindings", "view", bindings,
+                     "the view role is granted to the session's own account")
+        ctx.prove_in("crd_field", "status.access.bindings", "Granted",
+                     bindings, "the role binding is granted")
 
         pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
 
@@ -851,37 +966,45 @@ def run_job_from_session(ctx, engine) -> None:
                       "the run's server token is mounted in the agent pod "
                       "(contents not printed)")
 
-        jcode, jbody = ctx.env.rest.post_json(
-            "/api/v1/namespaces/%s/jobs" % ns,
-            {"agentRef": {"name": agent}, "project": DEFAULT_PROJECT,
-             "model": DEFAULT_MODEL,
-             "description": "j601: started from inside the session"},
-            headers={"Authorization": "Bearer %s" % token})
-        ctx.assert_eq("j601-06.job.code", jcode, 201,
-                      detail=json.dumps(jbody or {})[:200])
-        job = ((jbody or {}).get("metadata") or {}).get("name") or ""
-        ctx.assert_eq("j601-06.job.name", job != "", True)
-        try:
-            jobcrd = ctx.env.cluster.get("job", job, ns) or {}
-            labels = (jobcrd.get("metadata") or {}).get("labels") or {}
-            ctx.prove("crd_field", "metadata.labels[kubeadp.io/origin-session]",
-                      labels.get("kubeadp.io/origin-session"), name,
-                      "the job records the session that started it")
-            ctx.prove("crd_field", "spec.project",
-                      (jobcrd.get("spec") or {}).get("project"),
-                      DEFAULT_PROJECT,
-                      "the job belongs to the session's project")
-            owned = ctx.env.cluster.list_labeled(
-                "job", ns, "kubeadp.io/origin-session", name)
-            ctx.prove("crd_field", "label kubeadp.io/origin-session",
-                      job in [((j.get("metadata") or {}).get("name") or "")
-                              for j in owned], True,
-                      "the team view of the session finds the job")
-        finally:
-            ctx.env.cluster.delete_kind("job", job, ns)
+        # An own access rule is not grantable here: refused, while the run
+        # keeps the token of its own account and keeps running.
+        code, resp = _create(ctx, srule, engine, agent=agent,
+                             spec={"access": {"rules": [READ_RULE]}})
+        ctx.assert_eq("j601-06.create.rule.code", code, 201,
+                      detail=(resp or {}).get("detail"))
+        _start(ctx, srule)
+        _wait_running(ctx, srule, "j601-06.phase.rule", 120)
+        refused = _wait_cond_reason(ctx, srule, "AccessToken",
+                                    reason="AccessRefused", timeout_s=180)
+        ctx.assert_eq(
+            "j601-06.own-rule.refused", (refused or {}).get("reason"),
+            "AccessRefused",
+            "an own access rule is refused by the operator (condition "
+            "%s/%s: %s)" % ((refused or {}).get("status"),
+                            (refused or {}).get("reason"),
+                            (refused or {}).get("message")))
+        ctx.prove_condition("agentsession", "AccessToken",
+                            (refused or {}).get("status"),
+                            (refused or {}).get("reason"), refused,
+                            "session.access_token_refused")
+        ctx.assert_in("j601-06.own-rule.message",
+                      "not grantable", (refused or {}).get("message") or "",
+                      "the refusal names the own rule as not grantable")
+        agranted = _cond(_crd(ctx, srule), "AccessGranted")
+        ctx.assert_eq(
+            "j601-06.own-rule.access-granted",
+            (agranted or {}).get("reason"), "AccessRefused",
+            "the AccessGranted condition reports the refusal (condition "
+            "%s/%s: %s)" % ((agranted or {}).get("status"),
+                            (agranted or {}).get("reason"),
+                            (agranted or {}).get("message")))
+        ctx.assert_eq("j601-06.own-rule.still-running",
+                      _wait_phase(ctx, srule, "Running", 30), "Running",
+                      "the refused session keeps running with its own token")
     finally:
         ctx.env.cluster.delete_kind("a2apolicy", pol, ns)
         ctx.env.cluster.delete_kind("agentsession", name, ns)
+        ctx.env.cluster.delete_kind("agentsession", srule, ns)
         ctx.env.cluster.delete_agent(agent, ns)
 
 
@@ -917,8 +1040,9 @@ def run_delete_matrix(ctx, engine) -> None:
             id1 = _status(ctx, s1).get("id") or ""
             dcode, _h, _b = ctx.env.rest.delete("%s/%s" % (_base(ctx), s1))
             ctx.assert_eq("j601-07.delete.running", dcode, 204)
-            gcode, _ = ctx.env.rest.get_json("%s/%s" % (_base(ctx), s1))
-            ctx.assert_eq("j601-07.get-after.code", gcode, 404)
+            # The finalizer keeps the object until the worker side is
+            # removed; GET answers 404 only after that.
+            _wait_gone(ctx, s1, 120)
             ctx.assert_eq("j601-07.crd.gone", _crd(ctx, s1) == {}, True)
             # while Pending
             code, resp = _create(ctx, s2, engine, agent=agent)
@@ -940,8 +1064,9 @@ def run_delete_matrix(ctx, engine) -> None:
             ctx.assert_eq("j601-07.recreate.new-id",
                           id2 != "" and id2 != id1, True,
                           "the recreated session derives a fresh id")
-            ctx.prove("crd_field", "spec.sessionId",
-                      _spec(ctx, s1).get("sessionId"), _uuid5_of(id2),
+            ssid2 = _wait_field(
+                ctx, s1, lambda: _status(ctx, s1).get("sessionId"), 30) or ""
+            ctx.prove("crd_field", "status.sessionId", ssid2, _uuid5_of(id2),
                       "the recreated session derives a fresh sessionId")
             ctx.env.cluster.delete_kind("agentsession", s1, ns)
             return
@@ -974,8 +1099,9 @@ def run_delete_matrix(ctx, engine) -> None:
 
         dcode, _h, _b = ctx.env.rest.delete("%s/%s" % (_base(ctx), s1))
         ctx.assert_eq("j601-07.delete.running", dcode, 204)
-        gcode, _ = ctx.env.rest.get_json("%s/%s" % (_base(ctx), s1))
-        ctx.assert_eq("j601-07.get-after.code", gcode, 404)
+        # The finalizer keeps the object until the worker side is removed;
+        # the artifacts below are only gone once GET answers 404.
+        _wait_gone(ctx, s1, 120)
         ctx.assert_eq("j601-07.crd.gone", _crd(ctx, s1) == {}, True)
         ctx.assert_eq("j601-07.share.secret.gone",
                       _is_absent(ctx, lambda: ctx.env.cluster.get(
@@ -1003,8 +1129,9 @@ def run_delete_matrix(ctx, engine) -> None:
         ctx.assert_eq("j601-07.recreate.code", code, 201)
         _wait_field(ctx, s1, lambda: _status(ctx, s1).get("id"), 120)
         id2 = _status(ctx, s1).get("id") or ""
-        ctx.prove("crd_field", "spec.sessionId",
-                  _spec(ctx, s1).get("sessionId"), _uuid5_of(id2),
+        ssid2 = _wait_field(
+            ctx, s1, lambda: _status(ctx, s1).get("sessionId"), 120) or ""
+        ctx.prove("crd_field", "status.sessionId", ssid2, _uuid5_of(id2),
                   "the recreated session derives a fresh sessionId")
         _start(ctx, s1)
         _wait_running(ctx, s1, "j601-07.phase.recreated", 120)
@@ -1028,6 +1155,7 @@ def run_delete_matrix(ctx, engine) -> None:
             ctx.assert_eq("j601-07.suspend.code", suc, 200)
             dcode, _h, _b = ctx.env.rest.delete("%s/%s" % (_base(ctx), s4))
             ctx.assert_eq("j601-07.delete.away", dcode, 204)
+            _wait_gone(ctx, s4, 120)
             ctx.assert_eq("j601-07.away.gone", _crd(ctx, s4) == {}, True)
         finally:
             ctx.env.rest.post_json(
@@ -1083,22 +1211,25 @@ CASES = [
     CaseSpec(case_id="J601-05",
              title="session conditions tell the truth",
              journey="J601",
-             description="Memory reads NotEnabled without and Configured "
-                         "with hindsight, the Credentials condition absent "
-                         "without and Delivered with an attached "
-                         "spec.credentials secret, remoteControl reads "
-                         "NotSupported for opencode and Pending for the "
-                         "other engines, and kubeadp-cli session get shows "
-                         "the same conditions",
+             description="Memory reads NotEnabled without hindsight and "
+                         "NothingSavedYet before the first save and "
+                         "Configured after it with hindsight, the "
+                         "Credentials condition absent without and "
+                         "Delivered with an attached spec.credentials "
+                         "secret, remoteControl reads NotSupported for "
+                         "opencode and Pending for the other engines, and "
+                         "kubeadp-cli session get shows the same conditions",
              run=run_condition_truth),
     CaseSpec(case_id="J601-06",
-             title="a job started from inside a session",
+             title="the access of a run: granted role, refused own rule",
              journey="J601",
-             description="with the create-on-jobs grant and an A2APolicy "
-                         "allowing the session principal, the session's own "
-                         "server token POSTs a job that carries the "
-                         "kubeadp.io/origin-session label and the session's "
-                         "project",
+             description="a session granted the operator's grantable role "
+                         "(ClusterRole view) receives the token of its own "
+                         "account and holds its server-token; a session "
+                         "asking for an own access rule is refused with "
+                         "AccessRefused and still runs (starting a job "
+                         "from inside the session needs grantAny: noted, "
+                         "not written)",
              run=run_job_from_session),
     CaseSpec(case_id="J601-07",
              title="deleting a session in every posture",
