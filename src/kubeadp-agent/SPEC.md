@@ -1255,8 +1255,13 @@ daemon advertises the `job.contexts` feature). The start body is capped at
 16 MiB (`413 too_large` above it).
 - The engine is resolved per §3.1 before any other validation; an unregistered
   name answers `400 unknown_engine` and creates nothing.
-- `idempotency_key` deduplicates repeated start requests: a second request with
-  the same key returns the first job and creates nothing.
+- `idempotency_key` deduplicates repeated start requests. The key is checked
+  before any slow work (memory recall, worktree): a second request with the
+  same key answers at once — the first job, unchanged, when it was already
+  launched or reached a final state; `409 start_in_progress` while the first
+  start is still preparing. The key is checked again under the parallel slot
+  lock when the row is claimed, so concurrent requests in this process still
+  create exactly one job.
 - `from_patch_content` is materialized to a temp file, removed after the run.
 - `wait` returns `{job_ids, statuses}` with exit codes 0/2/3 per the core command
   convention.
