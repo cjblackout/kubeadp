@@ -37,10 +37,10 @@ async function runSection(page, h, ctx) {
     await agentLinks.first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await agentLinks.count()) > 0, 'Expected at least one agent detail link on the list page');
     await agentLinks.first().click();
-    // The list has a Sessions column: wait for the page of the agent.
+    // The list has a Sessions column with a button: only the tab bar counts.
     await page.waitForURL(/\/agents\/[^/]+\/[^/?#]+/, { timeout: 10000 });
     await waitForBodyReady(page);
-    const sessionsTab = page.getByRole('button', { name: 'Sessions', exact: true });
+    const sessionsTab = page.getByLabel('Tabs').getByRole('button', { name: 'Sessions', exact: true });
     await sessionsTab.first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await sessionsTab.count()) > 0, 'Orchestrator agent detail page must have a Sessions tab');
     await clickTabAndWait(page, sessionsTab);
