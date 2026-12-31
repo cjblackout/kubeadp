@@ -119,45 +119,52 @@ def _case_action_failed(ctx, engine):
     if ctx.env.mode != "real":
         ctx.assert_eq("j588.2.offline.skipped", ctx.env.mode, "fake")
         return
-    """A retry on a job whose access binding was refused fails with the reason."""
+    """A retry whose access cannot be restored fails, and the refusal is recorded."""
     ns = _ns(ctx)
     agent = "j588-action-%s" % engine
     with CleanupStack() as cleanup:
         ctx.env.cluster.create_agent(agent, ns, {"engine": engine})
         cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns), "agent " + agent)
+        # The run starts without any access at all, so it is admitted and gets
+        # a worker job id: actions of a Job that never started (empty job id)
+        # are never processed.  The refusal arrives after the run has finished.
         job = ctx.env.create_job(
             ctx.case.case_id, engine, NOOP, "scenario:%s" % NOOP, agent=agent,
-            spec={"access": {"roles": [
-                {"kind": "Role", "name": "j588-absent-%s" % engine}]}},
             wait_terminal=False)
         name = job["metadata"]["name"]
         cleanup.add(lambda: ctx.env.cluster.delete_kind("job", name, ns), "job " + name)
-        # The role the run's ServiceAccount is bound to does not exist, so the
-        # access reconciliation records the binding as refused.
+        _wait_phase(ctx, "job", name, "Running", 180, "j588-02 job running")
+        _wait_phase(ctx, "job", name, "Completed", 300, "j588-02 job finished")
+        # Now the Job asks for a Role that is not available for access and a
+        # retry in the same request: the retry must restore the access, and the
+        # refusal it runs into fails it with the reason.  A Role names its
+        # namespace (access_types.go: required for a Role).
+        obj = ctx.env.cluster.get("job", name, ns)
+        obj.setdefault("spec", {})["access"] = {
+            "roles": [{"kind": "Role", "name": "j588-absent-%s" % engine,
+                       "namespace": ns}]}
+        obj["spec"]["actionRequests"] = [{"id": "j588-retry", "type": "retry"}]
+        ctx.env.cluster.put(obj)
+        _wait_event(ctx, "job", name, "ActionFailed", 120, "j588-02 failed action")
+        # The refusal the retry ran into is recorded on the Job's access status
+        # and stays there: a refused binding is kept on a finished Job.
         last = [None]
 
         def _refused():
             obj = ctx.env.cluster.get("job", name, ns)
             access = (obj.get("status") or {}).get("access")
             last[0] = access
-            blob = json.dumps(access or {}).lower()
-            return access if ("refused" in blob and "not found" in blob) else None
+            states = [b.get("state") for b in (access or {}).get("bindings") or []]
+            return access if "refused" in states else None
 
         try:
-            poll_until(_refused, timeout=180, interval=5.0,
+            poll_until(_refused, timeout=60, interval=5.0,
                        desc="j588-02 refused access binding recorded")
         except Exception:
             ctx.assert_true(
                 "j588-02 refused access binding", False,
-                "timed out after 180s waiting for the refused binding; last status.access: %r"
+                "timed out after 60s waiting for the refused binding; last status.access: %r"
                 % (last[0],))
-        # Requesting a retry needs the access restored; the refusal stays, so
-        # the action fails and the controller records why.
-        obj = ctx.env.cluster.get("job", name, ns)
-        obj.setdefault("spec", {})["actionRequests"] = [
-            {"id": "j588-retry", "type": "retry"}]
-        ctx.env.cluster.put(obj)
-        _wait_event(ctx, "job", name, "ActionFailed", 120, "j588-02 failed action")
         fresh = ctx.env.cluster.get("job", name, ns)
         actions = (fresh.get("status") or {}).get("actions") or []
         ctx.assert_in("j588-02 action error text", "access refused", json.dumps(actions))
@@ -174,11 +181,13 @@ CASES = [
                          "goes silent too; both events are recorded by the "
                          "controller on the job.",
              run=_case_stall_events),
-    CaseSpec(case_id="J588-02", title="A retry on a refused-access job is recorded as failed",
+    CaseSpec(case_id="J588-02", title="A retry whose access cannot be restored is recorded as failed",
              journey="J588",
-             description="A job bound to a Role that does not exist gets a refused "
-                         "access binding; a retry actionRequest on it fails and the "
-                         "controller records the ActionFailed event with the refusal "
-                         "reason on the job's action status.",
+             description="A finished job gains a spec.access entry for a Role that "
+                         "is not available for access; the retry actionRequest sent "
+                         "with it must restore that access and fails on the refusal. "
+                         "The controller records the ActionFailed event, the refusal "
+                         "reason on the job's action status, and the refused binding "
+                         "on the job's access status.",
              run=_case_action_failed),
 ]

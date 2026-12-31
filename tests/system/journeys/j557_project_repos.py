@@ -92,20 +92,24 @@ def run_repos(ctx, engine) -> None:
     from lib.wait import poll_until
 
     def _synced():
-        pod, _container = c.env.cluster.agent_server_pod(ag, ns)
+        # The server pod is multi-container (server + sidecars,
+        # server_builder.go); exec must name the server container.
+        pod, container = c.env.cluster.agent_server_pod(ag, ns)
         out = c.env.cluster.exec_in_pod(
             pod, ns,
             ["sh", "-c", "cat /workspace/.roots/%s/README.md 2>/dev/null" % repo_name],
+            container,
         )
         return out and "repo repo-d" in out
 
     try:
         poll_until(_synced, timeout=180, interval=2.0,
                    desc="repo-sync clones the private project repository into the workspace")
-        pod, _ = c.env.cluster.agent_server_pod(ag, ns)
+        pod, container = c.env.cluster.agent_server_pod(ag, ns)
         out = c.env.cluster.exec_in_pod(
             pod, ns,
             ["sh", "-c", "cat /workspace/.roots/%s/README.md" % repo_name],
+            container,
         )
         c.prove("cluster",
                 "repos[].git.secretRef + .name sync the private repository into the workspace",
