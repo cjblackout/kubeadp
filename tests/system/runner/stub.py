@@ -192,6 +192,16 @@ class StubCluster:
     def deployment_pod(self, namespace: str, deployment: str) -> Optional[str]:
         return None
 
+    def agent_server_pod(self, agent: str, namespace: str) -> tuple:
+        # The broken product has no server pod: an exec in it yields nothing,
+        # so a case asserting on the daemon's answer fails, not errors.
+        return ("stub-agent-pod", "kubeadp-agent")
+
+    def exec_in_pod(self, pod: str, namespace: str, command,
+                    container: Optional[str] = None) -> str:
+        # The broken product's pods answer nothing.
+        return ""
+
     def pod_memory_mb(self, pod: str, namespace: str) -> Optional[float]:
         return None
 
