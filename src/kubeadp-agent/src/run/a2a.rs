@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use a2a::{error_code, A2AError as SdkA2AError, Artifact, TaskState};
 use axum::extract::State;
@@ -45,6 +46,22 @@ pub enum DeliveryCheck {
     Duplicate,
 }
 
+/// Per-run escalation serialization gate and interrupt rate-limit timestamp,
+/// stored in [`RunA2A`]'s bounded FIFO slot map (`MAX_SLOTS`).
+pub struct RunSlot {
+    pub gate: Mutex<()>,
+    pub last_interrupt: Mutex<Option<Instant>>,
+}
+
+impl RunSlot {
+    fn new() -> Self {
+        Self {
+            gate: Mutex::new(()),
+            last_interrupt: Mutex::new(None),
+        }
+    }
+}
+
 /// Interface implemented by each run kind registered with [`RunA2A`].
 pub trait RunTarget: AgentSink {
     /// Wire kind name matched against `DeliverMessage::to.kind`.
@@ -71,13 +88,14 @@ pub trait RunTarget: AgentSink {
         sender: &str,
         msg_id: &str,
         interrupt: bool,
+        slot: &RunSlot,
     ) -> Result<DeliveryCheck, SdkA2AError>;
     /// Called only after a message is durably enqueued.
     fn after_enqueue(&self, _id: &str, _msg_id: &str) {}
     /// Optional target-specific immediate interrupt handler, called under the
     /// per-run serialization gate. Returning `None` falls through to the shared
     /// ladder with `interrupt = true`.
-    fn immediate_interrupt(&self, _id: &str, _gate: &Mutex<()>) -> Option<Result<(), SdkA2AError>> {
+    fn immediate_interrupt(&self, _id: &str, _slot: &RunSlot) -> Option<Result<(), SdkA2AError>> {
         None
     }
 }
@@ -121,7 +139,7 @@ fn err_resp(status: StatusCode, code: &str, msg: impl Into<String>) -> Response 
 pub struct RunA2A {
     targets: Vec<Arc<dyn RunTarget>>,
     host_label: &'static str,
-    slots: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    slots: Mutex<HashMap<String, Arc<RunSlot>>>,
     slot_order: Mutex<VecDeque<String>>,
     interrupt_pending: Mutex<HashSet<String>>,
     ladders: LadderWatchers,
@@ -157,11 +175,12 @@ impl RunA2A {
         self.targets
             .iter()
             .find(|t| t.contains(id))
-            .or_else(|| self.targets.first().filter(|_| self.targets.len() == 1))
+            .or_else(|| self.targets.last())
     }
 
     /// Sweeps expired retention rows and restarts ladder watchers across every
-    /// registered target's inbox root.
+    /// registered target's inbox root, including runs that no target currently
+    /// contains (so the ladder expires their messages as undeliverable).
     pub fn recover_pending(self: &Arc<Self>) {
         let mut seen_roots = Vec::new();
         for t in &self.targets {
@@ -173,14 +192,14 @@ impl RunA2A {
         for root in seen_roots {
             sweep_retention(&root);
             for run in runs_with_uninjected(&root) {
-                if let Some(target) = self.targets.iter().find(|t| t.contains(&run)) {
+                if let Some(target) = self.resolve(&run) {
                     self.ensure_ladder(&run, Arc::clone(target));
                 }
             }
         }
     }
 
-    fn slot(&self, id: &str) -> Arc<Mutex<()>> {
+    fn slot(&self, id: &str) -> Arc<RunSlot> {
         let (mut order, mut map) = (lock(&self.slot_order), lock(&self.slots));
         if !map.contains_key(id) {
             let mut skipped = 0usize;
@@ -198,7 +217,7 @@ impl RunA2A {
             order.push_back(id.into());
         }
         map.entry(id.into())
-            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .or_insert_with(|| Arc::new(RunSlot::new()))
             .clone()
     }
 
@@ -240,7 +259,7 @@ impl RunA2A {
         interrupt: bool,
     ) -> LadderStep {
         let slot = self.slot(id);
-        let _gate = lock(&slot);
+        let _gate = lock(&slot.gate);
         shared_ladder_pass(target, id, interrupt, now_unix())
     }
 
@@ -281,13 +300,14 @@ impl RunA2A {
         meta: DeliveryMeta,
     ) -> Result<(), SdkA2AError> {
         let interrupt = meta.interrupt;
-        if target.check_delivery(id, sender, msg_id, interrupt)? == DeliveryCheck::Duplicate {
+        let slot = self.slot(id);
+        if target.check_delivery(id, sender, msg_id, interrupt, &slot)? == DeliveryCheck::Duplicate
+        {
             return Ok(());
         }
         self.enqueue(&**target, id, sender, text, msg_id, meta)?;
         target.after_enqueue(id, msg_id);
         if interrupt {
-            let slot = self.slot(id);
             if let Some(res) = target.immediate_interrupt(id, &slot) {
                 if res.is_err() {
                     self.ensure_ladder(id, Arc::clone(target));
@@ -495,6 +515,7 @@ pub(crate) mod tests {
             _sender: &str,
             _msg_id: &str,
             _interrupt: bool,
+            _slot: &RunSlot,
         ) -> Result<DeliveryCheck, SdkA2AError> {
             if let Some(err) = &self.fail_with {
                 return Err(err.clone());
@@ -644,5 +665,77 @@ pub(crate) mod tests {
                 assert_eq!(v["code"].as_str(), Some(code));
             }
         }
+    }
+
+    #[test]
+    fn resolve_falls_back_to_last_target_with_multiple_targets() {
+        let tmp = TempDir::new().unwrap();
+        let t1 = Arc::new(FakeTarget {
+            kind: "alpha",
+            root: tmp.path().into(),
+            ids: vec!["a1"],
+            fail_with: None,
+        });
+        let t2 = Arc::new(FakeTarget {
+            kind: "beta",
+            root: tmp.path().into(),
+            ids: vec!["b1"],
+            fail_with: None,
+        });
+        let a2a = RunA2A::new(vec![t1, t2], "test host");
+        // Neither target contains "unmatched": resolve must fall back to the
+        // last registered target so prefix-matching targets can still handle it.
+        assert_eq!(a2a.resolve("unmatched").map(|t| t.kind()), Some("beta"));
+        assert_eq!(a2a.resolve("a1").map(|t| t.kind()), Some("alpha"));
+    }
+
+    #[test]
+    fn recover_pending_starts_watcher_for_vanished_run() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().to_path_buf();
+        let t1 = Arc::new(FakeTarget {
+            kind: "alpha",
+            root: root.clone(),
+            ids: vec!["a1"],
+            fail_with: None,
+        });
+        let t2 = Arc::new(FakeTarget {
+            kind: "beta",
+            root: root.clone(),
+            ids: vec!["b1"],
+            fail_with: None,
+        });
+        Inbox::new(inbox_dir_for(&root, "vanished-run"))
+            .enqueue(QueuedMessage {
+                message_id: "m-vanished".into(),
+                sender: "peer".into(),
+                hop: 0,
+                context_id: None,
+                task_id: None,
+                framed: "left over".into(),
+                queued_at: now_unix(),
+            })
+            .unwrap();
+        let a2a = Arc::new(RunA2A::new(vec![t1, t2], "test host"));
+        a2a.recover_pending();
+        assert!(
+            a2a.ladders.is_active("vanished-run"),
+            "a vanished run with uninjected messages must still get a watcher"
+        );
+    }
+
+    #[test]
+    fn slot_eviction_resets_last_interrupt() {
+        let a2a = RunA2A::new(vec![], "test host");
+        let slot = a2a.slot("old-job");
+        *lock(&slot.last_interrupt) = Some(Instant::now());
+        drop(slot);
+        for i in 0..(MAX_SLOTS + 10) {
+            a2a.slot(&format!("j-{i}"));
+        }
+        assert!(
+            lock(&a2a.slot("old-job").last_interrupt).is_none(),
+            "evicting an unheld slot must bound and drop its last_interrupt state"
+        );
     }
 }

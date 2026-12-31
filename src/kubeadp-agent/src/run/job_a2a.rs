@@ -22,7 +22,7 @@ use crate::core::job::{compute_status, list_jobs, JobMetadata, JobStatus};
 use crate::core::{a2a_live, git, run_creds};
 use crate::engine::capability::InjectChannel;
 use crate::engine::EngineRegistry;
-use crate::run::a2a::{overlay_task_state, DeliveryCheck, RunTarget};
+use crate::run::a2a::{overlay_task_state, DeliveryCheck, RunSlot, RunTarget};
 
 const SEEN_CACHE_CAP: usize = 4096;
 const DIFF_CACHE_TTL: Duration = Duration::from_secs(30);
@@ -72,7 +72,6 @@ pub struct JobTarget {
     ladder: LadderConfig,
     diff_cache: Mutex<HashMap<String, (Instant, String)>>,
     seen: Mutex<VecDeque<String>>,
-    last_interrupt: Mutex<HashMap<String, Instant>>,
 }
 
 impl JobTarget {
@@ -87,7 +86,6 @@ impl JobTarget {
             ladder,
             diff_cache: Mutex::new(HashMap::new()),
             seen: Mutex::new(VecDeque::new()),
-            last_interrupt: Mutex::new(HashMap::new()),
         }
     }
 
@@ -105,9 +103,9 @@ impl JobTarget {
         lock(&self.seen).iter().any(|s| *s == key)
     }
 
-    fn check_rate_limit(&self, id: &str) -> Result<(), SdkA2AError> {
+    fn check_rate_limit(&self, slot: &RunSlot) -> Result<(), SdkA2AError> {
         let min = self.config.a2a_interrupt_min_secs;
-        if let (true, Some(last)) = (min > 0, lock(&self.last_interrupt).get(id).copied()) {
+        if let (true, Some(last)) = (min > 0, *lock(&slot.last_interrupt)) {
             let since = last.elapsed().as_secs();
             if since < min {
                 let wait = min.saturating_sub(since).max(1);
@@ -298,13 +296,20 @@ impl AgentSink for JobTarget {
             a2a_live::close_for(id);
             ApplyOutcome::Held
         } else {
-            wake_gated(id, claimed, false, || {
+            let mut write_failed = false;
+            let outcome = wake_gated(id, claimed, false, || {
                 let ok = ch.deliver_line(WAKE_LINE, false).is_ok();
                 if ok {
                     ch.touch();
+                } else {
+                    write_failed = true;
                 }
                 ok
-            })
+            });
+            if write_failed {
+                a2a_live::close_for(id);
+            }
+            outcome
         }
     }
 
@@ -371,6 +376,7 @@ impl RunTarget for JobTarget {
         _sender: &str,
         msg_id: &str,
         interrupt: bool,
+        slot: &RunSlot,
     ) -> Result<DeliveryCheck, SdkA2AError> {
         if self.is_seen(id, msg_id) {
             return Ok(DeliveryCheck::Duplicate);
@@ -386,7 +392,7 @@ impl RunTarget for JobTarget {
             return Err(SdkA2AError::task_not_found(id));
         }
         if interrupt {
-            self.check_rate_limit(id)?;
+            self.check_rate_limit(slot)?;
         }
         Ok(DeliveryCheck::Accept)
     }
@@ -403,10 +409,10 @@ impl RunTarget for JobTarget {
         }
     }
 
-    fn immediate_interrupt(&self, id: &str, gate: &Mutex<()>) -> Option<Result<(), SdkA2AError>> {
+    fn immediate_interrupt(&self, id: &str, slot: &RunSlot) -> Option<Result<(), SdkA2AError>> {
         let res = (|| {
-            let _gate = lock(gate);
-            self.check_rate_limit(id)?;
+            let _gate = lock(&slot.gate);
+            self.check_rate_limit(slot)?;
             let m = JobMetadata::resolve(&self.config.state_root, id)
                 .map_err(|_| SdkA2AError::task_not_found(id))?;
             let woken = Self::is_woken_by_hook(&m);
@@ -415,7 +421,7 @@ impl RunTarget for JobTarget {
             if claimed.is_empty() {
                 return Ok(());
             }
-            lock(&self.last_interrupt).insert(id.into(), Instant::now());
+            *lock(&slot.last_interrupt) = Some(Instant::now());
             let joined = join_framed(&claimed);
             let res = self.resume_with(
                 &m,
@@ -1256,6 +1262,94 @@ mod tests {
                 let _ = child.wait();
                 a2a_live::close_for(id);
             }
+        });
+    }
+
+    #[test]
+    fn hook_woken_failed_live_write_closes_channel_and_gate_hold_keeps_it() {
+        let _lock = crate::core::reaper::lock_proc_child_tests();
+        a2a_live::with_isolated_live(|| {
+            let tmp = TempDir::new().unwrap();
+            let wt = tmp.path().join("wt");
+            fs::create_dir_all(&wt).unwrap();
+            let cfg = Config {
+                state_root: tmp.path().join("state"),
+                workspace_root: tmp.path().join("ws"),
+                a2a_live_stdin: true,
+                a2a_ack_secs: 300,
+                ..Default::default()
+            };
+            crate::core::job::ensure_state_store(&cfg.state_root).unwrap();
+            let claimed = [QueuedMessage {
+                message_id: "m-wake".into(),
+                sender: "peer".into(),
+                hop: 0,
+                context_id: None,
+                task_id: None,
+                framed: "hello".into(),
+                queued_at: now_unix(),
+            }];
+
+            // 1. Broken pipe (closed reader): write fails -> channel closed, Held.
+            let broken_id = "wake-broken";
+            let m1 = test_meta(broken_id, wt.clone(), JobStatus::Running);
+            m1.save(&cfg.state_root).unwrap();
+            let mut dead_reader = std::process::Command::new("/bin/true")
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let dead_stdin = dead_reader.stdin.take().unwrap();
+            let _ = dead_reader.wait();
+            a2a_live::register(
+                broken_id,
+                std::process::id(),
+                m1.pid_start_time,
+                dead_stdin,
+                JobMetadata::log_path(&cfg.state_root, broken_id),
+                a2a_live::LiveFrame::Antigravity,
+            );
+            let (_, target) = job_a2a(Arc::new(cfg.clone()));
+            assert_eq!(
+                target.apply_idle_turn(broken_id, &claimed),
+                ApplyOutcome::Held
+            );
+            assert!(
+                a2a_live::lookup(broken_id).is_none(),
+                "a failed wake-line write must close the broken live channel"
+            );
+
+            // 2. Wake gate Hold (cooldown active): channel MUST stay registered.
+            let held_id = "wake-held";
+            let m2 = test_meta(held_id, wt, JobStatus::Running);
+            m2.save(&cfg.state_root).unwrap();
+            let mut live_reader = std::process::Command::new("/bin/cat")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            a2a_live::register(
+                held_id,
+                std::process::id(),
+                m2.pid_start_time,
+                live_reader.stdin.take().unwrap(),
+                JobMetadata::log_path(&cfg.state_root, held_id),
+                a2a_live::LiveFrame::Antigravity,
+            );
+            assert_eq!(
+                target.apply_idle_turn(held_id, &claimed),
+                ApplyOutcome::HookAck
+            );
+            assert_eq!(
+                target.apply_idle_turn(held_id, &claimed),
+                ApplyOutcome::Held
+            );
+            assert!(
+                a2a_live::lookup(held_id).is_some(),
+                "a wake-gate Hold must keep the live channel open"
+            );
+            let _ = live_reader.kill();
+            let _ = live_reader.wait();
+            a2a_live::close_for(held_id);
         });
     }
 }

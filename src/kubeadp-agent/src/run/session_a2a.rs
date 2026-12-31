@@ -17,7 +17,7 @@ use crate::orchestrate::sessions_api::{
     deliver_message, deliver_synthetic_message, DeliverOutcome, SessionsApiState,
 };
 use crate::orchestrate::state::{SessionState, SessionStatus};
-use crate::run::a2a::{overlay_task_state, DeliveryCheck, RunTarget};
+use crate::run::a2a::{overlay_task_state, DeliveryCheck, RunSlot, RunTarget};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -236,6 +236,7 @@ impl RunTarget for SessionTarget {
         sender: &str,
         _msg_id: &str,
         _interrupt: bool,
+        _slot: &RunSlot,
     ) -> Result<DeliveryCheck, SdkA2AError> {
         if !lock(&self.api.supervisor_state).sessions.contains_key(id) {
             return Err(SdkA2AError::task_not_found(id));
