@@ -1,6 +1,5 @@
 // Copyright Contributors to the kubeadp project
 
-import { useMemo } from 'react';
 import api, {
   agentHostsJobs,
   agentHostsSessions,
@@ -12,10 +11,8 @@ import AgentForm from '../../components/AgentForm';
 import AgentStatusBadge from '../../components/AgentStatusBadge';
 import { AgentIcon } from '../../components/EmptyState';
 import { EngineLabel } from '../../components/EngineLabel';
-import { useListParam } from '../../hooks/useFilterState';
-import { LIST_PAGE_SIZE, useListAll } from '../../hooks/useListAll';
 import { LABEL_AGENT_TEMPLATE } from '../../utils/labels';
-import { addLabel, ageCol, monoLink, nameLink, none, nsCol, useFilterOptions } from './columns';
+import { ageCol, monoLink, nameLink, none, nsCol } from './columns';
 import type { ResourceKindSpec } from './types';
 
 const STATUS_OPTIONS = [
@@ -41,55 +38,27 @@ export const agentsKind: ResourceKindSpec<Agent> = {
   filterPlaceholder: 'Filter agents by name',
   defaultSort: ['name', 'asc'],
   queryKey: 'agents',
-  useList: ({ namespace, isAllNamespaces, filters }) => {
-    const [templateFilter] = useListParam('template');
-    const [statusFilter] = useListParam('status');
-    const templateOptions = useFilterOptions('templates-for-filter', namespace, () =>
-      (isAllNamespaces
-        ? api.listAllAgentTemplates({ limit: 100, sortOrder: 'asc' })
-        : api.listAgentTemplates(namespace, { limit: 100, sortOrder: 'asc' })
-      ).then((r) => r.templates.map((t) => t.name)),
-    );
-    const { data, isLoading, error, refetch } = useListAll<Agent>(
-      ['agents', namespace, templateFilter.join(','), filters.name, filters.labelSelector],
-      (offset) => {
-        const params = {
-          name: filters.name || undefined,
-          labelSelector:
-            addLabel(filters.labelSelector || '', LABEL_AGENT_TEMPLATE, templateFilter) ||
-            undefined,
-          limit: LIST_PAGE_SIZE,
-          offset,
-          sortOrder: 'desc' as const,
-        };
-        return (isAllNamespaces ? api.listAllAgents(params) : api.listAgents(namespace, params)).then(
-          (res) => ({ items: res.agents, total: res.total }),
-        );
-      },
+  source: {
+    mode: 'all',
+    fetch: (ns, isAll, params) =>
+      (isAll ? api.listAllAgents(params) : api.listAgents(ns, params)).then((r) => ({
+        items: r.agents,
+        total: r.total,
+      })),
+    poll: (rows) => (rows.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready) ? 5000 : 15000),
+    filters: [
+      { param: 'status', label: 'State', value: getAgentStatus, options: STATUS_OPTIONS },
       {
-        refetchInterval: (q) =>
-          q.state.data?.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)
-            ? 5000
-            : 15000,
+        param: 'template',
+        label: 'Template',
+        labelKey: LABEL_AGENT_TEMPLATE,
+        options: (ns, isAll) =>
+          (isAll
+            ? api.listAllAgentTemplates({ limit: 100, sortOrder: 'asc' })
+            : api.listAgentTemplates(ns, { limit: 100, sortOrder: 'asc' })
+          ).then((r) => r.templates.map((t) => t.name)),
       },
-    );
-    const rows = useMemo(
-      () =>
-        statusFilter.length === 0
-          ? data || []
-          : (data || []).filter((a) => statusFilter.includes(getAgentStatus(a))),
-      [data, statusFilter],
-    );
-    return {
-      rows,
-      isLoading,
-      error,
-      onRetry: () => void refetch(),
-      selects: [
-        { param: 'status', label: 'State', options: STATUS_OPTIONS },
-        { param: 'template', label: 'Template', options: templateOptions },
-      ],
-    };
+    ],
   },
   columns: (_rows, isAllNamespaces) => [
     nameLink((a) => `/agents/${a.namespace}/${a.name}`, (a) => a.name, (a) => a.name),

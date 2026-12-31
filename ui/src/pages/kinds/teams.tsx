@@ -6,7 +6,7 @@ import { TeamIcon } from '../../components/EmptyState';
 import StatusBadge from '../../components/StatusBadge';
 import TeamForm from '../../components/TeamForm';
 import { teamHealth } from '../../utils/teamHealth';
-import { ageCol, countCol, nameLink, nsCol, useNamespacedList } from './columns';
+import { ageCol, countCol, nameLink, nsCol } from './columns';
 import type { NsRow, ResourceKindSpec } from './types';
 
 function teamPolicyLabel(team: Team): string {
@@ -24,20 +24,14 @@ export const teamsKind: ResourceKindSpec<NsRow<Team>> = {
   filterPlaceholder: 'Filter teams by name or namespace',
   defaultSort: ['name', 'asc'],
   queryKey: 'teams',
-  useList: ({ namespace, isAllNamespaces, filters }) =>
-    useNamespacedList(
-      'teams',
-      namespace,
-      isAllNamespaces,
-      (ns) => api.listTeams(ns, { limit: 100 }),
-      (res) => res.teams || [],
-      (t, ns) => `${t.namespace || ns}/${t.group}`,
-      (t, ns, q) =>
-        t.group.toLowerCase().includes(q) ||
-        (t.displayName || '').toLowerCase().includes(q) ||
-        ns.toLowerCase().includes(q),
-      filters.name,
-    ),
+  source: {
+    mode: 'namespaced',
+    fetch: (ns) =>
+      api.listTeams(ns, { limit: 100 }).then((r) => ({
+        items: (r.teams || []).map((item) => ({ item, namespace: item.namespace || ns })),
+      })),
+    search: (r) => [r.item.group, r.item.displayName || '', r.namespace],
+  },
   columns: (_rows, isAllNamespaces) => [
     nameLink(
       (r) => `/teams/${r.namespace}/${r.item.group}`,

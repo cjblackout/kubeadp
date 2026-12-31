@@ -3,38 +3,81 @@
 import type React from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 import type { BatchAction } from '../../components/BatchSelection';
-import type { FilterSelect } from '../../components/ResourceFilter';
 import type { ResourceColumn } from '../../components/ResourceTable';
-import type { FilterState, SortState } from '../../hooks/useFilterState';
 
 export interface NsRow<T> {
   item: T;
   namespace: string;
 }
 
-export interface ListContext {
-  namespace: string;
-  isAllNamespaces: boolean;
-  filters: FilterState;
-  sort: SortState;
+export interface FilterOption {
+  value: string;
+  label: string;
 }
 
-export interface ListResult<T> {
-  rows: T[];
-  isLoading: boolean;
-  error: unknown;
-  forbidden?: boolean;
-  filtered?: boolean;
-  onRetry: () => void;
-  selects?: FilterSelect[];
-  selectionView?: unknown;
-  pagination?: { totalCount: number; hasMore: boolean };
-  page?: number;
-  pageSize?: number;
-  onPageChange?: (page: number) => void;
-  onPageSizeChange?: (size: number) => void;
-  onSortChange?: () => void;
+export interface FilterDef<T> {
+  param: string;
+  label: string;
+  value?: (row: T) => string;
+  serverParam?: 'state';
+  labelKey?: string;
+  options:
+    | FilterOption[]
+    | ((rows: T[]) => string[])
+    | ((ns: string, isAll: boolean) => Promise<string[]>);
 }
+
+export interface ServerListParams {
+  limit: number;
+  offset: number;
+  sortBy?: string;
+  sortOrder: 'asc' | 'desc';
+  name?: string;
+  labelSelector?: string;
+  state?: string;
+}
+
+export interface ServerListResponse<T> {
+  items: T[];
+  pagination?: { totalCount: number; hasMore: boolean };
+}
+
+export type ListSource<T> =
+  | {
+      mode: 'server';
+      fetch: (ns: string, isAll: boolean, params: ServerListParams) => Promise<ServerListResponse<T>>;
+      sortKeys: Record<string, string>;
+      poll?: (rows: T[]) => number;
+      filters?: FilterDef<T>[];
+    }
+  | {
+      mode: 'all';
+      fetch: (
+        ns: string,
+        isAll: boolean,
+        params: {
+          name?: string;
+          labelSelector?: string;
+          limit: number;
+          offset: number;
+          sortOrder: 'desc';
+        },
+      ) => Promise<{ items: T[]; total: number }>;
+      poll?: (rows: T[]) => number;
+      search?: (row: T) => string[];
+      filters?: FilterDef<T>[];
+    }
+  | {
+      mode: 'namespaced';
+      fetch: (ns: string) => Promise<{ items: T[] }>;
+      search: (row: T) => string[];
+    }
+  | {
+      mode: 'single';
+      fetch: (ns: string, isAll: boolean) => Promise<{ items: T[] }>;
+      search: (row: T) => string[];
+      filters?: FilterDef<T>[];
+    };
 
 export interface ExtraRowActions {
   dialog?: React.ReactNode;
@@ -65,8 +108,7 @@ export interface ResourceKindSpec<T> {
   defaultSort: [string, 'asc' | 'desc'];
   queryKey: string;
   invalidateKeys?: string[];
-  serverSort?: boolean;
-  useList: (ctx: ListContext) => ListResult<T>;
+  source: ListSource<T>;
   columns: (rows: T[], isAllNamespaces: boolean) => ResourceColumn<T>[];
   getRowKey: (row: T) => string;
   getName: (row: T) => string;

@@ -1,14 +1,11 @@
 // Copyright Contributors to the kubeadp project
 
-import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import api, { isForbiddenError, type RoleItem } from '../../api/client';
+import api, { type RoleItem } from '../../api/client';
 import { RoleIcon } from '../../components/EmptyState';
 import RoleForm from '../../components/RoleForm';
 import { describeRoleDeletion } from '../../components/RoleRuleRows';
 import TimeAgo from '../../components/TimeAgo';
-import { useListParam } from '../../hooks/useFilterState';
 import { KUBEADP_ROLE_LABEL_SELECTOR, roleDetailPath, roleEditPath } from '../../utils/roleRoutes';
 import type { ResourceKindSpec } from './types';
 
@@ -28,36 +25,21 @@ export const rolesKind: ResourceKindSpec<RoleItem> = {
   defaultSort: ['name', 'asc'],
   queryKey: 'roles',
   invalidateKeys: ['roles', 'clusterroles'],
-  useList: ({ namespace, isAllNamespaces, filters }) => {
-    const [scopeFilter] = useListParam('scope');
-    const rolesQuery = useQuery({
-      queryKey: ['roles', isAllNamespaces ? 'all' : namespace],
-      queryFn: () => api.listAllRoles(isAllNamespaces ? undefined : namespace),
-    });
-    const forbidden = Boolean(rolesQuery.error) && isForbiddenError(rolesQuery.error);
-    const rows = useMemo(() => {
-      const name = filters.name.trim().toLowerCase();
-      return (rolesQuery.data?.items ?? [])
-        .filter((it) => (!name || it.name.toLowerCase().includes(name)))
-        .filter((it) => (scopeFilter.length === 0 ? true : scopeFilter.includes(it.scope)));
-    }, [rolesQuery.data, filters.name, scopeFilter.join(',')]);
-    return {
-      rows,
-      isLoading: rolesQuery.isLoading,
-      error: rolesQuery.error && !forbidden ? rolesQuery.error : null,
-      forbidden,
-      onRetry: () => void rolesQuery.refetch(),
-      selects: [
-        {
-          param: 'scope',
-          label: 'Scope',
-          options: [
-            { value: 'namespace', label: 'Namespace' },
-            { value: 'cluster', label: 'Cluster' },
-          ],
-        },
-      ],
-    };
+  source: {
+    mode: 'single',
+    fetch: (ns, isAll) => api.listAllRoles(isAll ? undefined : ns),
+    search: (it) => [it.name],
+    filters: [
+      {
+        param: 'scope',
+        label: 'Scope',
+        value: (it) => it.scope,
+        options: [
+          { value: 'namespace', label: 'Namespace' },
+          { value: 'cluster', label: 'Cluster' },
+        ],
+      },
+    ],
   },
   columns: () => [
     {

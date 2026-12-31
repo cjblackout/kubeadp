@@ -1,14 +1,9 @@
 // Copyright Contributors to the kubeadp project
 
 import type React from 'react';
-import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQueries, useQuery } from '@tanstack/react-query';
-import api, { namespacesError } from '../../api/client';
 import type { ResourceColumn } from '../../components/ResourceTable';
 import TimeAgo from '../../components/TimeAgo';
-import { appendLabelSelector } from '../../utils/labels';
-import type { NsRow } from './types';
 
 export const none = <span className="text-xs text-stone-400 font-mono">—</span>;
 
@@ -18,12 +13,6 @@ export function monoLink(to: string, text: string) {
       {text}
     </Link>
   );
-}
-
-export function addLabel(selector: string, key: string, values: string[]) {
-  if (values.length === 1) return appendLabelSelector(selector, `${key}=${values[0]}`);
-  if (values.length > 1) return appendLabelSelector(selector, `${key} in (${values.join(',')})`);
-  return selector;
 }
 
 export function nsCol<T>(
@@ -121,57 +110,4 @@ export function projectCell(ns: string, project?: string, repo?: string, stack =
       )}
     </div>
   );
-}
-
-export function useNamespacedList<T, R>(
-  key: string,
-  ns: string,
-  all: boolean,
-  fetch: (namespace: string) => Promise<R>,
-  pick: (res: R) => T[],
-  idOf: (item: T, namespace: string) => string,
-  match: (item: T, namespace: string, query: string) => boolean,
-  q: string,
-) {
-  const nsQuery = useQuery({
-    queryKey: ['namespaces'],
-    queryFn: () => api.getNamespaces(),
-    enabled: all,
-  });
-  const namespaces = nsQuery.data?.namespaces || [];
-  const perNs = useQueries({
-    queries: namespaces.map((n) => ({ queryKey: [key, n], queryFn: () => fetch(n) })),
-  });
-  const single = useQuery({
-    queryKey: [key, ns],
-    queryFn: () => fetch(ns),
-    enabled: !all,
-  });
-  const seen = new Set<string>();
-  const rows: NsRow<T>[] = [];
-  const push = (item: T, n: string) => {
-    const id = idOf(item, n);
-    if (seen.has(id)) return;
-    seen.add(id);
-    rows.push({ item, namespace: n });
-  };
-  if (all) {
-    perNs.forEach((p, i) => {
-      if (p.data) pick(p.data).forEach((it) => push(it, namespaces[i]));
-    });
-  } else if (single.data) {
-    pick(single.data).forEach((it) => push(it, ns));
-  }
-  const query = q.toLowerCase();
-  return {
-    rows: query ? rows.filter((r) => match(r.item, r.namespace, query)) : rows,
-    isLoading: all ? nsQuery.isLoading || perNs.some((p) => p.isLoading) : single.isLoading,
-    error: all ? nsQuery.error || namespacesError(perNs) : single.error,
-    onRetry: () => void (all ? nsQuery.refetch() : single.refetch()),
-  };
-}
-
-export function useFilterOptions(key: string, ns: string, fetcher: () => Promise<string[]>) {
-  const { data } = useQuery({ queryKey: [key, ns], queryFn: fetcher, staleTime: 60_000 });
-  return useMemo(() => [...new Set(data ?? [])].map((v) => ({ value: v, label: v })), [data]);
 }

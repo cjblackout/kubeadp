@@ -1,13 +1,10 @@
 // Copyright Contributors to the kubeadp project
 
-import { useMemo } from 'react';
 import api, { type CronJob } from '../../api/client';
 import CronJobForm from '../../components/CronJobForm';
 import { CronIcon } from '../../components/EmptyState';
 import StatusBadge from '../../components/StatusBadge';
 import TimeAgo from '../../components/TimeAgo';
-import { useListParam } from '../../hooks/useFilterState';
-import { LIST_PAGE_SIZE, useListAll } from '../../hooks/useListAll';
 import { ageCol, monoLink, nameLink, none, nsCol, projectCell } from './columns';
 import type { ResourceKindSpec } from './types';
 
@@ -25,40 +22,22 @@ export const cronjobsKind: ResourceKindSpec<CronJob> = {
   filterPlaceholder: 'Filter cron jobs by name',
   defaultSort: ['age', 'desc'],
   queryKey: 'cronjobs',
-  useList: ({ namespace, isAllNamespaces, filters }) => {
-    const [statusFilter] = useListParam('status');
-    const { data, isLoading, error, refetch } = useListAll<CronJob>(
-      ['cronjobs', namespace, filters.name, filters.labelSelector],
-      (offset) => {
-        const params = {
-          name: filters.name || undefined,
-          labelSelector: filters.labelSelector || undefined,
-          limit: LIST_PAGE_SIZE,
-          offset,
-          sortOrder: 'desc' as const,
-        };
-        return (
-          isAllNamespaces ? api.listAllCronJobs(params) : api.listCronJobs(namespace, params)
-        ).then((r) => ({ items: r.cronJobs, total: r.total }));
+  source: {
+    mode: 'all',
+    fetch: (ns, isAll, params) =>
+      (isAll ? api.listAllCronJobs(params) : api.listCronJobs(ns, params)).then((r) => ({
+        items: r.cronJobs,
+        total: r.total,
+      })),
+    poll: () => 30000,
+    filters: [
+      {
+        param: 'status',
+        label: 'State',
+        value: (ct) => (ct.suspend ? 'suspended' : 'enabled'),
+        options: STATUS_OPTIONS,
       },
-      { refetchInterval: 30000 },
-    );
-    const rows = useMemo(
-      () =>
-        (data ?? []).filter(
-          (ct) =>
-            statusFilter.length === 0 ||
-            statusFilter.includes(ct.suspend ? 'suspended' : 'enabled'),
-        ),
-      [data, statusFilter.join(',')],
-    );
-    return {
-      rows,
-      isLoading,
-      error,
-      onRetry: () => void refetch(),
-      selects: [{ param: 'status', label: 'State', options: STATUS_OPTIONS }],
-    };
+    ],
   },
   columns: (_rows, isAllNamespaces) => [
     nameLink((ct) => `/cronjobs/${ct.namespace}/${ct.name}`, (ct) => ct.name, (ct) => ct.name),

@@ -4,7 +4,6 @@ import api, { engineDisplayName, type AgentTemplate } from '../../api/client';
 import AgentTemplateForm from '../../components/AgentTemplateForm';
 import { TemplateIcon } from '../../components/EmptyState';
 import { EngineLabel } from '../../components/EngineLabel';
-import { LIST_PAGE_SIZE, useListAll } from '../../hooks/useListAll';
 import { templateScope } from '../../utils/templates';
 import { ageCol, countCol, nameLink, nsCol } from './columns';
 import type { ResourceKindSpec } from './types';
@@ -18,25 +17,13 @@ export const templatesKind: ResourceKindSpec<AgentTemplate> = {
   filterPlaceholder: 'Filter templates by name',
   defaultSort: ['name', 'asc'],
   queryKey: 'agent-templates',
-  useList: ({ namespace, isAllNamespaces, filters }) => {
-    const { data, isLoading, error, refetch } = useListAll<AgentTemplate>(
-      ['agent-templates', namespace, filters.name, filters.labelSelector],
-      (offset) => {
-        const params = {
-          name: filters.name || undefined,
-          labelSelector: filters.labelSelector || undefined,
-          limit: LIST_PAGE_SIZE,
-          offset,
-          sortOrder: 'desc' as const,
-        };
-        return (
-          isAllNamespaces
-            ? api.listAllAgentTemplates(params)
-            : api.listAgentTemplates(namespace, params)
-        ).then((r) => ({ items: r.templates, total: r.total }));
-      },
-    );
-    return { rows: data || [], isLoading, error, onRetry: () => void refetch() };
+  source: {
+    mode: 'all',
+    fetch: (ns, isAll, params) =>
+      (isAll ? api.listAllAgentTemplates(params) : api.listAgentTemplates(ns, params)).then((r) => ({
+        items: r.templates,
+        total: r.total,
+      })),
   },
   columns: (_rows, isAllNamespaces) => [
     nameLink((t) => `/templates/${t.namespace}/${t.name}`, (t) => t.name, (t) => t.name),

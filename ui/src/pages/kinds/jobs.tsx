@@ -1,22 +1,19 @@
 // Copyright Contributors to the kubeadp project
 
-import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
 import api, { type Job, type ListJobsParams } from '../../api/client';
 import { DisplayName, displayNameText } from '../../components/DisplayName';
 import { JobIcon } from '../../components/EmptyState';
 import { EngineLabel } from '../../components/EngineLabel';
 import JobForm from '../../components/JobForm';
 import Labels from '../../components/Labels';
-import { DEFAULT_PAGE_SIZE, type ResourceColumn } from '../../components/ResourceTable';
+import { type ResourceColumn } from '../../components/ResourceTable';
 import { formatCost, formatTokens } from '../../components/SessionPanel';
 import StatusBadge from '../../components/StatusBadge';
-import { useListParam } from '../../hooks/useFilterState';
 import { jobStateLabel } from '../../utils/jobStatus';
 import { LABEL_AGENT, LABEL_CRONJOB } from '../../utils/labels';
 import { formatDateTime } from '../../utils/time';
-import { addLabel, ageCol, monoLink, none, nsCol, projectCell, useFilterOptions } from './columns';
+import { ageCol, monoLink, none, nsCol, projectCell } from './columns';
 import type { ResourceKindSpec } from './types';
 
 /** The server sorts all jobs before cutting the page: column key to API sort key. */
@@ -50,102 +47,38 @@ export const jobsKind: ResourceKindSpec<Job> = {
   filterPlaceholder: 'Filter jobs by name',
   defaultSort: ['created', 'desc'],
   queryKey: 'jobs',
-  serverSort: true,
-  useList: ({ namespace, isAllNamespaces, filters, sort }) => {
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
-    const [stateFilter] = useListParam('state');
-    const [agentFilter] = useListParam('agent');
-    const [cronJobFilter] = useListParam('cronjob');
-
-    useEffect(() => {
-      setPage(1);
-    }, [
-      namespace,
-      stateFilter.join(','),
-      agentFilter.join(','),
-      cronJobFilter.join(','),
-      filters.name,
-      filters.labelSelector,
-      sort.key,
-      sort.order,
-    ]);
-
-    const agentOptions = useFilterOptions('agents-for-filter', namespace, () =>
-      (isAllNamespaces
-        ? api.listAllAgents({ limit: 100, sortOrder: 'asc' })
-        : api.listAgents(namespace, { limit: 100, sortOrder: 'asc' })
-      ).then((r) => r.agents.map((a) => a.name)),
-    );
-    const cronJobOptions = useFilterOptions('cronjobs-for-filter', namespace, () =>
-      (isAllNamespaces
-        ? api.listAllCronJobs({ limit: 100, sortOrder: 'asc' })
-        : api.listCronJobs(namespace, { limit: 100, sortOrder: 'asc' })
-      ).then((r) => r.cronJobs.map((c) => c.name)),
-    );
-
-    const { data, isLoading, error, refetch } = useQuery({
-      queryKey: [
-        'jobs',
-        namespace,
-        page,
-        pageSize,
-        stateFilter.join(','),
-        agentFilter.join(','),
-        cronJobFilter.join(','),
-        sort.key,
-        sort.order,
-        filters.name,
-        filters.labelSelector,
-      ],
-      queryFn: () => {
-        let labelSelector = addLabel(filters.labelSelector || '', LABEL_AGENT, agentFilter);
-        labelSelector = addLabel(labelSelector, LABEL_CRONJOB, cronJobFilter);
-        const params = {
-          limit: pageSize,
-          offset: (page - 1) * pageSize,
-          sortBy: JOB_SORT_KEYS[sort.key],
-          sortOrder: sort.order,
-          name: filters.name || undefined,
-          labelSelector: labelSelector || undefined,
-          state: stateFilter.length > 0 ? stateFilter.join(',') : undefined,
-        };
-        return isAllNamespaces ? api.listAllJobs(params) : api.listJobs(namespace, params);
+  source: {
+    mode: 'server',
+    sortKeys: JOB_SORT_KEYS as Record<string, string>,
+    fetch: (ns, isAll, params) =>
+      (isAll
+        ? api.listAllJobs({ ...params, sortBy: params.sortBy as ListJobsParams['sortBy'] })
+        : api.listJobs(ns, { ...params, sortBy: params.sortBy as ListJobsParams['sortBy'] })
+      ).then((r) => ({ items: r.jobs, pagination: r.pagination })),
+    poll: (rows) => (rows.some((t) => ['Running', 'Queued', 'Pending'].includes(t.phase)) ? 5000 : 30000),
+    filters: [
+      { param: 'state', label: 'State', serverParam: 'state', options: JOB_STATE_OPTIONS },
+      {
+        param: 'agent',
+        label: 'Agent',
+        labelKey: LABEL_AGENT,
+        options: (ns, isAll) =>
+          (isAll
+            ? api.listAllAgents({ limit: 100, sortOrder: 'asc' })
+            : api.listAgents(ns, { limit: 100, sortOrder: 'asc' })
+          ).then((r) => r.agents.map((a) => a.name)),
       },
-      refetchInterval: (q) =>
-        q.state.data?.jobs?.some((t) => ['Running', 'Queued', 'Pending'].includes(t.phase))
-          ? 5000
-          : 30000,
-    });
-
-    return {
-      rows: useMemo(() => data?.jobs ?? [], [data]),
-      isLoading,
-      error,
-      filtered: Boolean(
-        filters.name ||
-          filters.labelSelector ||
-          stateFilter.length ||
-          agentFilter.length ||
-          cronJobFilter.length,
-      ),
-      onRetry: () => void refetch(),
-      selects: [
-        { param: 'state', label: 'State', options: JOB_STATE_OPTIONS },
-        { param: 'agent', label: 'Agent', options: agentOptions },
-        { param: 'cronjob', label: 'Cron Job', options: cronJobOptions },
-      ],
-      selectionView: [stateFilter, agentFilter, cronJobFilter],
-      pagination: data?.pagination,
-      page,
-      pageSize,
-      onPageChange: setPage,
-      onPageSizeChange: (size) => {
-        setPageSize(size);
-        setPage(1);
+      {
+        param: 'cronjob',
+        label: 'Cron Job',
+        labelKey: LABEL_CRONJOB,
+        options: (ns, isAll) =>
+          (isAll
+            ? api.listAllCronJobs({ limit: 100, sortOrder: 'asc' })
+            : api.listCronJobs(ns, { limit: 100, sortOrder: 'asc' })
+          ).then((r) => r.cronJobs.map((c) => c.name)),
       },
-      onSortChange: () => setPage(1),
-    };
+    ],
   },
   columns: (rows, isAllNamespaces) => {
     const cols: ResourceColumn<Job>[] = [

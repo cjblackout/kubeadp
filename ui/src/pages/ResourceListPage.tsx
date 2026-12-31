@@ -18,6 +18,7 @@ import ResourceTable, {
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { useFilterState, useSortState } from '../hooks/useFilterState';
+import { useKindList } from './kinds/useKindList';
 import type { ResourceKindSpec } from './kinds/types';
 
 /** Generic list page driven solely by a ResourceKindSpec. */
@@ -31,7 +32,7 @@ export default function ResourceListPage<T>({ spec }: { spec: ResourceKindSpec<T
   const [deleting, setDeleting] = useState(false);
   const [suspendPending, setSuspendPending] = useState<string | null>(null);
 
-  const list = spec.useList({ namespace, isAllNamespaces, filters, sort });
+  const list = useKindList(spec, namespace, isAllNamespaces, filters, sort);
   const extra = spec.useExtraRowActions?.();
   const columns = useMemo(
     () => spec.columns(list.rows, isAllNamespaces),
@@ -178,9 +179,9 @@ export default function ResourceListPage<T>({ spec }: { spec: ResourceKindSpec<T
           toggleSort(key);
           list.onSortChange?.();
         }}
-        serverSort={spec.serverSort}
+        serverSort={spec.source.mode === 'server'}
         ariaLabel={spec.title}
-        paged={spec.serverSort ? undefined : true}
+        paged={spec.source.mode === 'server' ? undefined : true}
         {...(spec.selection ? selection.table : {})}
         emptyState={empty}
         rowActions={rowActions}

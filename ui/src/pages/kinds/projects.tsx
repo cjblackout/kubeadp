@@ -5,7 +5,7 @@ import { DisplayName } from '../../components/DisplayName';
 import { ProjectIcon } from '../../components/EmptyState';
 import ProjectForm from '../../components/ProjectForm';
 import StatusBadge from '../../components/StatusBadge';
-import { ageCol, countCol, nameLink, nsCol, useNamespacedList } from './columns';
+import { ageCol, countCol, nameLink, nsCol } from './columns';
 import type { NsRow, ResourceKindSpec } from './types';
 
 const contextCount = (p: Project) =>
@@ -22,21 +22,14 @@ export const projectsKind: ResourceKindSpec<NsRow<Project>> = {
   filterPlaceholder: 'Filter projects by name or description',
   defaultSort: ['name', 'asc'],
   queryKey: 'projects',
-  useList: ({ namespace, isAllNamespaces, filters }) =>
-    useNamespacedList(
-      'projects',
-      namespace,
-      isAllNamespaces,
-      (ns) => api.listProjects(ns),
-      (res) => res.projects || [],
-      (p, ns) => `${p.namespace || ns}/${p.name}`,
-      (p, ns, q) =>
-        p.name.toLowerCase().includes(q) ||
-        (p.displayName || '').toLowerCase().includes(q) ||
-        (p.description || '').toLowerCase().includes(q) ||
-        ns.toLowerCase().includes(q),
-      filters.name,
-    ),
+  source: {
+    mode: 'namespaced',
+    fetch: (ns) =>
+      api.listProjects(ns).then((r) => ({
+        items: (r.projects || []).map((item) => ({ item, namespace: item.namespace || ns })),
+      })),
+    search: (r) => [r.item.name, r.item.displayName || '', r.item.description || '', r.namespace],
+  },
   columns: (_rows, isAllNamespaces) => [
     nameLink(
       (r) => `/projects/${r.namespace}/${r.item.name}`,

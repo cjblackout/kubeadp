@@ -18,8 +18,6 @@ import {
 } from '../../components/ResourceTable';
 import SessionForm from '../../components/SessionForm';
 import { useToast } from '../../contexts/ToastContext';
-import { useListParam } from '../../hooks/useFilterState';
-import { LIST_PAGE_SIZE, useListAll } from '../../hooks/useListAll';
 import { usePendingRows } from '../../hooks/usePendingRows';
 import { ageCol, monoLink, none, nsCol } from './columns';
 import type { ResourceKindSpec } from './types';
@@ -60,52 +58,19 @@ export const sessionsKind: ResourceKindSpec<AgentSession> = {
   filterPlaceholder: 'Filter sessions by name',
   defaultSort: ['created', 'desc'],
   queryKey: 'agent-sessions',
-  useList: ({ namespace, isAllNamespaces, filters }) => {
-    const [stateFilter] = useListParam('state');
-    const [agentFilter] = useListParam('agent');
-    const { data, isLoading, error, refetch } = useListAll<AgentSession>(
-      ['agent-sessions', isAllNamespaces ? 'all' : namespace],
-      (offset) =>
-        (isAllNamespaces
-          ? api.listAllAgentSessions({ limit: LIST_PAGE_SIZE, offset })
-          : api.listAgentSessions(namespace, { limit: LIST_PAGE_SIZE, offset })
-        ).then((res) => ({ items: res.sessions, total: res.total })),
-      { refetchInterval: 5000 },
-    );
-    const sessions = data ?? [];
-    const search = filters.name.toLowerCase();
-    const rows = sessions.filter(
-      (s) =>
-        (!search ||
-          s.name.toLowerCase().includes(search) ||
-          (s.displayName ?? '').toLowerCase().includes(search)) &&
-        (stateFilter.length === 0 || stateFilter.includes(s.phase || 'Pending')) &&
-        (agentFilter.length === 0 || agentFilter.includes(s.agentName)),
-    );
-    return {
-      rows,
-      isLoading,
-      error,
-      filtered: sessions.length > 0,
-      selectionView: [stateFilter, agentFilter],
-      onRetry: () => void refetch(),
-      selects: [
-        {
-          param: 'state',
-          label: 'State',
-          options: [...new Set(sessions.map((s) => s.phase || 'Pending'))]
-            .sort()
-            .map((v) => ({ value: v, label: v })),
-        },
-        {
-          param: 'agent',
-          label: 'Agent',
-          options: [...new Set(sessions.map((s) => s.agentName))]
-            .sort()
-            .map((v) => ({ value: v, label: v })),
-        },
-      ],
-    };
+  source: {
+    mode: 'all',
+    fetch: (_ns, isAll, { limit, offset }) =>
+      (isAll
+        ? api.listAllAgentSessions({ limit, offset })
+        : api.listAgentSessions(_ns, { limit, offset })
+      ).then((r) => ({ items: r.sessions, total: r.total })),
+    poll: () => 5000,
+    search: (s) => [s.name, s.displayName ?? ''],
+    filters: [
+      { param: 'state', label: 'State', value: (s) => s.phase || 'Pending', options: (rows) => rows.map((s) => s.phase || 'Pending') },
+      { param: 'agent', label: 'Agent', value: (s) => s.agentName, options: (rows) => rows.map((s) => s.agentName) },
+    ],
   },
   columns: (_rows, isAllNamespaces) => [
     {
