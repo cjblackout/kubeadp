@@ -23,7 +23,11 @@ from typing import Any, Dict, Optional
 
 _MODEL_DIR = Path(__file__).resolve().parents[1] / "model"
 if str(_MODEL_DIR) not in sys.path:
-    sys.path.insert(0, str(_MODEL_DIR))
+    # Append, never insert at 0: the journeys import the mock scenario
+    # catalog as plain `scenarios`, and tests/system/mocks/scenarios.py must
+    # keep winning over tests/system/model/scenarios.py (different module,
+    # same name).
+    sys.path.append(str(_MODEL_DIR))
 
 import dimensions as _dims  # noqa: E402  (tests/system/model)
 

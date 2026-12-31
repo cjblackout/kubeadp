@@ -1149,7 +1149,11 @@ def load_condition_types() -> list[dict[str, str]]:
                     # A type constant whose name is its value (for example
                     # AccessGranted = "AccessGranted").
                     ctype_vals = {type_raw.split(".")[-1]}
-                ctype = next(iter(ctype_vals)) if ctype_vals else ""
+                # Several type constants can reach this site (a variable
+                # assigned in different branches); each is reachable, so
+                # every one of them is a condition state. Emitting them all
+                # also keeps the result independent of the hash seed.
+                ct_list = sorted(ctype_vals)
                 # Later cond.Status / cond.Reason mutations pair up when
                 # adjacent (an if/else or switch arm sets both); unpaired
                 # events join the literal values of the other field.
@@ -1187,10 +1191,11 @@ def load_condition_types() -> list[dict[str, str]]:
                                                         "Unknown"}
                     r_vals = {r for r in (r_vals or base_reason)
                               if r and r not in ignore_vals}
-                    if not ctype or not s_vals or not r_vals:
+                    if not ct_list or not s_vals or not r_vals:
                         continue
                     for sk in site_kinds:
-                        emit(sk, ctype, s_vals, r_vals)
+                        for ct in ct_list:
+                            emit(sk, ct, s_vals, r_vals)
                     resolved = True
                 if not resolved:
                     skipped.append("%s %s: unresolved Type=%r Status=%r "
@@ -1223,14 +1228,17 @@ def load_condition_types() -> list[dict[str, str]]:
                     if si is not None and si < len(args) else set()
                 rv = _value_set(args[ri], consts, helpers) \
                     if ri is not None and ri < len(args) else set()
-                ctype = d["type"] or (
-                    next(iter(tv)) if len(tv) == 1 else "")
+                # A type argument may resolve to several constants; every
+                # one of them is reachable, so emit each (sorted, so the
+                # result does not depend on the hash seed).
+                ct_list = [d["type"]] if d["type"] else sorted(tv)
                 s_vals = (sv or d["status"]) & {"True", "False", "Unknown"}
                 r_vals = {r for r in (rv or d["reason"])
                           if r and r not in ignore_vals}
-                if not ctype or not s_vals or not r_vals or not d["kind"]:
+                if not ct_list or not s_vals or not r_vals or not d["kind"]:
                     continue
-                emit(d["kind"], ctype, s_vals, r_vals)
+                for ct in ct_list:
+                    emit(d["kind"], ct, s_vals, r_vals)
                 found = True
         if not found:
             skipped.append("deferred %s (file %s): no resolvable call site"
