@@ -4,6 +4,7 @@ package controller
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -166,4 +167,26 @@ func fieldValue(kv []interface{}, key string) string {
 		}
 	}
 	return ""
+}
+
+func TestIsOwnObjectGone(t *testing.T) {
+	notFound := func(group, resource, name string) error {
+		return apierrors.NewNotFound(schema.GroupResource{Group: group, Resource: resource}, name)
+	}
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"the deleted job itself":       {notFound("kubeadp.io", "jobs", "a"), true},
+		"wrapped":                      {fmt.Errorf("update status: %w", notFound("kubeadp.io", "jobs", "a")), true},
+		"another job":                  {notFound("kubeadp.io", "jobs", "b"), false},
+		"an agent with the same name":  {notFound("kubeadp.io", "agents", "a"), false},
+		"a batch job of the same name": {notFound("batch", "jobs", "a"), false},
+		"another failure":              {errors.New("refused"), false},
+		"no failure":                   {nil, false},
+	} {
+		if got := isOwnObjectGone(tc.err, "Job", "a"); got != tc.want {
+			t.Errorf("%s: got %v, want %v", name, got, tc.want)
+		}
+	}
 }

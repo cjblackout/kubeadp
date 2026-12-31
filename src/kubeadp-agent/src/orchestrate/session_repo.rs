@@ -109,6 +109,11 @@ fn create_copy(config: &Config, repository: &SessionRepository, dir: &Path) -> R
         }
         // Created in the workspace, for a project without repositories.
         None => {
+            crate::core::source::require_checkout(
+                &config.workspace_root,
+                &repository.key,
+                &checkout,
+            )?;
             let from = checkout.to_string_lossy();
             git(&["fetch", "-q", &from, "+refs/heads/*:refs/remotes/origin/*"])?;
         }

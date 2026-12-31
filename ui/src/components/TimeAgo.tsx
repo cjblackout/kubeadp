@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
-import { formatRelativeTime, formatFullTime } from '../utils/time';
+import { formatAge, formatRelativeTime, formatFullTime } from '../utils/time';
 
 interface TimeAgoProps {
   date: string | Date;
   className?: string;
+  /** The value stands under the label Age: "2 weeks", not "2 weeks ago". */
+  age?: boolean;
 }
 
-function TimeAgo({ date, className }: TimeAgoProps) {
+function TimeAgo({ date, className, age = false }: TimeAgoProps) {
   const [, setTick] = useState(0);
 
   // Re-render periodically to keep the relative time fresh
@@ -17,7 +19,7 @@ function TimeAgo({ date, className }: TimeAgoProps) {
 
   return (
     <span className={className} title={formatFullTime(date)}>
-      {formatRelativeTime(date)}
+      {age ? formatAge(date) : formatRelativeTime(date)}
     </span>
   );
 }

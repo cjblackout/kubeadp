@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -296,6 +298,109 @@ func TestProjectReconcileCreatesAndPrunesExternalSecrets(t *testing.T) {
 	}
 }
 
+// A Project whose only problem is a Git context that a run cannot deliver (GitSecretUnresolved
+// or GitSyncIgnored) still has its ExternalSecrets created and kept in sync; only
+// InvalidConfiguration skips them.
+func TestProjectGitContextProblemStillReconcilesExternalSecrets(t *testing.T) {
+	secretRef := &kubeadpv1alpha1.GitSecretReference{Name: "git"}
+	base := func() *kubeadpv1alpha1.Project {
+		p := testProject("web")
+		p.UID = "pu"
+		p.Spec.ExternalSecrets = []kubeadpv1alpha1.ProjectExternalSecret{{
+			Name: "keys", StoreRef: kubeadpv1alpha1.ExternalSecretStoreRef{Name: "bao"},
+			Data: []kubeadpv1alpha1.ExternalSecretData{{SecretKey: "t", Key: "k"}},
+		}}
+		return p
+	}
+	esStore := func(t *testing.T, c client.Client, name string) string {
+		t.Helper()
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(ExternalSecretGVK)
+		if err := c.Get(context.Background(), types.NamespacedName{Name: name, Namespace: "ns"}, u); err != nil {
+			t.Fatalf("read ExternalSecret %s: %v", name, err)
+		}
+		store, _, _ := unstructured.NestedString(u.Object, "spec", "secretStoreRef", "name")
+		return store
+	}
+	for name, mutate := range map[string]func(*kubeadpv1alpha1.Project){
+		"GitSecretUnresolved": func(p *kubeadpv1alpha1.Project) {
+			p.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Name: "ctx-git", Type: kubeadpv1alpha1.ContextTypeGit, MountPath: "docs", Git: &kubeadpv1alpha1.GitContext{Repository: "https://git.example.com/team/docs.git", SecretRef: secretRef}}}
+		},
+		"GitSyncIgnored": func(p *kubeadpv1alpha1.Project) {
+			p.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Name: "ctx-git", Type: kubeadpv1alpha1.ContextTypeGit, MountPath: "docs", Git: &kubeadpv1alpha1.GitContext{Repository: "https://git.example.com/team/docs.git", Sync: &kubeadpv1alpha1.GitSync{Enabled: true}}}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			scheme := kubeadpTestScheme(t)
+			p := base()
+			mutate(p)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Project{}).WithObjects(p).Build()
+			r := &ProjectReconciler{Client: c, Scheme: scheme}
+			res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "web", Namespace: "ns"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.RequeueAfter <= 0 {
+				t.Fatal("an unsynchronised secret must be polled")
+			}
+			// The ExternalSecret is created despite the context problem.
+			if got := esStore(t, c, "web-keys"); got != "bao" {
+				t.Fatalf("ExternalSecret not created despite %s, store = %q", name, got)
+			}
+			var proj kubeadpv1alpha1.Project
+			if err := c.Get(context.Background(), types.NamespacedName{Name: "web", Namespace: "ns"}, &proj); err != nil {
+				t.Fatal(err)
+			}
+			cond := meta.FindStatusCondition(proj.Status.Conditions, ConditionTypeProjectValid)
+			if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != name {
+				t.Fatalf("condition = %+v, want Valid=False reason=%s", cond, name)
+			}
+			if len(proj.Status.Secrets) != 1 || proj.Status.Secrets[0].SecretName != "web-keys" {
+				t.Fatalf("status.secrets = %+v", proj.Status.Secrets)
+			}
+
+			// A change to the entry is propagated: the ExternalSecret is updated.
+			proj.Spec.ExternalSecrets[0].StoreRef.Name = "bao2"
+			proj.Spec.ExternalSecrets[0].Data = []kubeadpv1alpha1.ExternalSecretData{{SecretKey: "t2", Key: "k2"}}
+			if err := c.Update(context.Background(), &proj); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "web", Namespace: "ns"}}); err != nil {
+				t.Fatal(err)
+			}
+			if got := esStore(t, c, "web-keys"); got != "bao2" {
+				t.Fatalf("ExternalSecret not updated after the change, store = %q", got)
+			}
+		})
+	}
+	t.Run("InvalidConfiguration still skips the secrets", func(t *testing.T) {
+		scheme := kubeadpTestScheme(t)
+		p := base()
+		p.Name = "projects" // reserved: a configuration that cannot be given to Agents
+		c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Project{}).WithObjects(p).Build()
+		r := &ProjectReconciler{Client: c, Scheme: scheme}
+		if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "projects", Namespace: "ns"}}); err != nil {
+			t.Fatal(err)
+		}
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(ExternalSecretGVK)
+		if err := c.Get(context.Background(), types.NamespacedName{Name: "projects-keys", Namespace: "ns"}, u); !apierrors.IsNotFound(err) {
+			t.Fatalf("InvalidConfiguration must not create ExternalSecrets, got %v", err)
+		}
+		var proj kubeadpv1alpha1.Project
+		if err := c.Get(context.Background(), types.NamespacedName{Name: "projects", Namespace: "ns"}, &proj); err != nil {
+			t.Fatal(err)
+		}
+		cond := meta.FindStatusCondition(proj.Status.Conditions, ConditionTypeProjectValid)
+		if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "InvalidConfiguration" {
+			t.Fatalf("condition = %+v, want Valid=False reason=InvalidConfiguration", cond)
+		}
+		if len(proj.Status.Secrets) != 0 {
+			t.Fatalf("status.secrets = %+v, want none", proj.Status.Secrets)
+		}
+	})
+}
+
 func TestProjectSkillContextExtractionAndValidation(t *testing.T) {
 	p := testProject("web")
 	p.Spec.Contexts = []kubeadpv1alpha1.ContextItem{
@@ -380,6 +485,142 @@ func TestApplyProjectsMapsBanksPerProject(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("banks = %v, want %v", got, want)
+	}
+}
+
+// reconcileProjectCondition reconciles a single Project and returns its Valid condition.
+func reconcileProjectCondition(t *testing.T, p *kubeadpv1alpha1.Project) *metav1.Condition {
+	t.Helper()
+	scheme := kubeadpTestScheme(t)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Project{}).WithObjects(p).Build()
+	r := &ProjectReconciler{Client: c, Scheme: scheme}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: p.Namespace, Name: p.Name}}); err != nil {
+		t.Fatal(err)
+	}
+	var got kubeadpv1alpha1.Project
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: p.Namespace, Name: p.Name}, &got); err != nil {
+		t.Fatal(err)
+	}
+	cond := meta.FindStatusCondition(got.Status.Conditions, ConditionTypeProjectValid)
+	if cond == nil {
+		t.Fatal("no Valid condition")
+	}
+	return cond
+}
+
+func projectGitContextRepo(repo, secret string) kubeadpv1alpha1.ProjectRepo {
+	r := kubeadpv1alpha1.ProjectRepo{Name: "lib", Git: kubeadpv1alpha1.GitContext{Repository: repo}}
+	if secret != "" {
+		r.Git.SecretRef = &kubeadpv1alpha1.GitSecretReference{Name: secret}
+	}
+	return r
+}
+
+// The Valid condition of a Project: a Git context is valid when a repository under spec.repos
+// reads its host with its Secret, and the reasons of the other cases name the context and the
+// remedy.
+func TestProjectGitContextValidity(t *testing.T) {
+	secretRef := func(secret string) *kubeadpv1alpha1.GitSecretReference {
+		return &kubeadpv1alpha1.GitSecretReference{Name: secret}
+	}
+	gitCtx := func(repo, secret string) kubeadpv1alpha1.ContextItem {
+		item := kubeadpv1alpha1.ContextItem{Name: "ctx-git", Type: kubeadpv1alpha1.ContextTypeGit, MountPath: "docs", Git: &kubeadpv1alpha1.GitContext{Repository: repo}}
+		if secret != "" {
+			item.Git.SecretRef = secretRef(secret)
+		}
+		return item
+	}
+	for name, tc := range map[string]struct {
+		project    *kubeadpv1alpha1.Project
+		wantValid  bool
+		wantReason string
+		wantSubs   []string
+	}{
+		"a repository reads the host with the Secret": {
+			project: func() *kubeadpv1alpha1.Project {
+				p := testProject("web")
+				p.Spec.Repos = []kubeadpv1alpha1.ProjectRepo{projectGitContextRepo("https://git.example.com/team/lib.git", "git")}
+				p.Spec.Contexts = []kubeadpv1alpha1.ContextItem{gitCtx("https://git.example.com/team/docs.git", "git")}
+				return p
+			}(),
+			wantValid: true,
+		},
+		"a wrong Secret": {
+			project: func() *kubeadpv1alpha1.Project {
+				p := testProject("web")
+				p.Spec.Repos = []kubeadpv1alpha1.ProjectRepo{projectGitContextRepo("https://git.example.com/team/lib.git", "other")}
+				p.Spec.Contexts = []kubeadpv1alpha1.ContextItem{gitCtx("https://git.example.com/team/docs.git", "git")}
+				return p
+			}(),
+			wantValid:  false,
+			wantReason: "GitSecretUnresolved",
+			wantSubs:   []string{`"ctx-git"`, `host "git.example.com"`, `Secret "git"`, "add the repository to spec.repos of the Project, or remove the secretRef"},
+		},
+		"a wrong host": {
+			project: func() *kubeadpv1alpha1.Project {
+				p := testProject("web")
+				p.Spec.Repos = []kubeadpv1alpha1.ProjectRepo{projectGitContextRepo("https://other.example.com/team/lib.git", "git")}
+				p.Spec.Contexts = []kubeadpv1alpha1.ContextItem{gitCtx("https://git.example.com/team/docs.git", "git")}
+				return p
+			}(),
+			wantValid:  false,
+			wantReason: "GitSecretUnresolved",
+			wantSubs:   []string{`"ctx-git"`, `host "git.example.com"`, `Secret "git"`, "or remove the secretRef"},
+		},
+		"no repositories": {
+			project: func() *kubeadpv1alpha1.Project {
+				p := testProject("web")
+				p.Spec.Contexts = []kubeadpv1alpha1.ContextItem{gitCtx("https://git.example.com/team/docs.git", "git")}
+				return p
+			}(),
+			wantValid:  false,
+			wantReason: "GitSecretUnresolved",
+			wantSubs:   []string{`"ctx-git"`, `Secret "git"`, "add the repository to spec.repos of the Project, or remove the secretRef"},
+		},
+		"no secretRef": {
+			project: func() *kubeadpv1alpha1.Project {
+				p := testProject("web")
+				p.Spec.Contexts = []kubeadpv1alpha1.ContextItem{gitCtx("https://git.example.com/team/docs.git", "")}
+				return p
+			}(),
+			wantValid: true,
+		},
+		"a sync of a context": {
+			project: func() *kubeadpv1alpha1.Project {
+				p := testProject("web")
+				p.Spec.Contexts = []kubeadpv1alpha1.ContextItem{gitCtx("https://git.example.com/team/docs.git", "")}
+				p.Spec.Contexts[0].Git.Sync = &kubeadpv1alpha1.GitSync{Enabled: true}
+				return p
+			}(),
+			wantValid:  false,
+			wantReason: "GitSyncIgnored",
+			wantSubs:   []string{`"ctx-git"`, "spec.repos", "once when it starts", "or remove the sync"},
+		},
+		"the Secret before the sync": {
+			project: func() *kubeadpv1alpha1.Project {
+				p := testProject("web")
+				p.Spec.Contexts = []kubeadpv1alpha1.ContextItem{gitCtx("https://git.example.com/team/docs.git", "git")}
+				p.Spec.Contexts[0].Git.Sync = &kubeadpv1alpha1.GitSync{Enabled: true}
+				return p
+			}(),
+			wantValid:  false,
+			wantReason: "GitSecretUnresolved",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cond := reconcileProjectCondition(t, tc.project)
+			if cond.Status == metav1.ConditionTrue != tc.wantValid {
+				t.Fatalf("condition = %+v, want valid=%v", cond, tc.wantValid)
+			}
+			if tc.wantReason != "" && cond.Reason != tc.wantReason {
+				t.Fatalf("reason = %q, want %q", cond.Reason, tc.wantReason)
+			}
+			for _, sub := range tc.wantSubs {
+				if !strings.Contains(cond.Message, sub) {
+					t.Errorf("message %q lacks %q", cond.Message, sub)
+				}
+			}
+		})
 	}
 }
 

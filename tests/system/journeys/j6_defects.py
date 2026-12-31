@@ -292,7 +292,7 @@ def run_storage_matches_df(ctx, engine):
     ctx.assert_eq("info.code", code, 200)
     # /worker/info writeJSONs the raw ServerInfo (no data envelope).
     disk = (((body or {}).get("disk") or {}).get("workspace_root") or {})
-    expected_disk = ctx.env.cluster.default_disk()
+    expected_disk = ctx.env.cluster.default_disk(ctx.env.namespace)
     total = disk.get("total_bytes")
     avail = disk.get("available_bytes")
     expected_total = expected_disk.get("total_bytes")

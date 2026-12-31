@@ -25,14 +25,21 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
 // RolesHandler serves Kubernetes Roles and ClusterRoles (rbac.authorization.k8s.io)
-// to the console. Every read and write runs as the caller through the
-// impersonated clientset, so the server's own account never needs any right on
-// roles: a user only ever sees and mutates what their own RBAC allows, and a
-// refusal surfaces to them as an error message.
+// to the console.
+//
+// Reads list and fetch only objects labelled kubeadp.io/role=true, using the
+// server's own client (never impersonation). Callers need kubeadp.io get/list
+// rights on roles/clusterroles, not rbac.authorization.k8s.io read rights. A
+// role without the label is answered as NotFound.
+//
+// Writes (create, update, delete, and Available for Access) run as the caller
+// through the impersonated clientset, so Kubernetes refuses any write the
+// caller does not hold. Create always sets kubeadp.io/role=true.
 //
 // "Available for Access" is represented by a kubeadp-managed grant of verb
 // "bind" on exactly this role, bound to the operator ServiceAccount:
@@ -43,11 +50,10 @@ import (
 //   - for a ClusterRole, a ClusterRole named kubeadp-grant-<name> plus a
 //     ClusterRoleBinding.
 //
-// The objects carry kubeadp ownership labels and an annotation recording the
-// role they are for. Making a role available requires the caller themself to be
-// able to create the grant: Kubernetes refuses a grant the caller does not hold
-// (escalation), so the caller never gets to grant a role they could not bind
-// anyway.
+// The kubeadp.io/role label only controls console visibility and never grants
+// any right. Making a role available requires the caller themself to be able to
+// create the grant: Kubernetes refuses a grant the caller does not hold
+// (escalation).
 //
 // Whether the operator may bind a role (AvailableForAccess) is asked of the API
 // server with a SubjectAccessReview for the operator ServiceAccount: it is true
@@ -85,6 +91,14 @@ func NewRolesHandler(k8sClient client.Client, clientset kubernetes.Interface, co
 }
 
 const (
+	// RoleLabelKey opts a Kubernetes Role or ClusterRole into the kubeadp
+	// console list, get and access picker. It never grants any right by itself.
+	RoleLabelKey = "kubeadp.io/role"
+	// RoleLabelValue is the required value for RoleLabelKey.
+	RoleLabelValue = "true"
+	// RoleLabelSelector selects only Roles and ClusterRoles opted into kubeadp.
+	RoleLabelSelector = RoleLabelKey + "=" + RoleLabelValue
+
 	// grantClusterRolePrefix / grantClusterRoleBindingPrefix name the objects
 	// created for "Available for Access". They are fixed and human-recognisable.
 	grantClusterRolePrefix        = "kubeadp-grant-"
@@ -141,6 +155,13 @@ func bindingResource(kind string) string {
 		return "clusterrolebindings"
 	}
 	return "rolebindings"
+}
+
+func hasRoleLabel(obj metav1.Object) bool {
+	if obj == nil {
+		return false
+	}
+	return obj.GetLabels()[RoleLabelKey] == RoleLabelValue
 }
 
 func isSystemRole(name string, labels map[string]string) bool {
@@ -752,24 +773,246 @@ func (h *RolesHandler) roleListItems(ctx context.Context, ru roleUsers, roles []
 	return items
 }
 
+// callerCanList evaluates a SubjectAccessReview for the caller on kubeadp.io.
+// When authentication is disabled (no UserInfo in context), every check allows.
+func (h *RolesHandler) callerCanList(ctx context.Context, resource, namespace string) (bool, error) {
+	userInfo := authmiddleware.GetUserInfo(ctx)
+	if userInfo == nil {
+		return true, nil
+	}
+	sar := &authzv1.SubjectAccessReview{
+		Spec: authzv1.SubjectAccessReviewSpec{
+			User:   userInfo.Username,
+			UID:    userInfo.UID,
+			Groups: userInfo.Groups,
+			ResourceAttributes: &authzv1.ResourceAttributes{
+				Namespace: namespace,
+				Verb:      "list",
+				Group:     "kubeadp.io",
+				Resource:  resource,
+			},
+		},
+	}
+	res, err := h.clientset.AuthorizationV1().SubjectAccessReviews().Create(ctx, sar, metav1.CreateOptions{})
+	if err != nil {
+		return false, fmt.Errorf("failed to evaluate SubjectAccessReview: %w", err)
+	}
+	return res.Status.Allowed, nil
+}
+
+// grantForSet returns the set of role keys that have a kubeadp-managed grant
+// helper object. It uses the server's client and selects only grant helpers
+// (kubeadp.io/role-grant=true), never touching kubeadp.io/role.
+func (h *RolesHandler) grantForSet(ctx context.Context, kind, namespace string) (map[string]bool, error) {
+	grantFor := map[string]bool{}
+	opts := metav1.ListOptions{LabelSelector: grantRoleLabel + "=true"}
+	if kind == "Role" {
+		list, err := h.clientset.RbacV1().Roles(namespace).List(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		for i := range list.Items {
+			role := &list.Items[i]
+			if isGrantObject(role) {
+				if v, ok := grantForValue(role); ok {
+					grantFor[v] = true
+				}
+			}
+		}
+		return grantFor, nil
+	}
+	list, err := h.clientset.RbacV1().ClusterRoles().List(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list.Items {
+		cr := &list.Items[i]
+		if isGrantObject(cr) {
+			if v, ok := grantForValue(cr); ok {
+				grantFor[v] = true
+			}
+		}
+	}
+	return grantFor, nil
+}
+
+// ListAllRoles handles GET /api/v1/roles. It lists Roles and ClusterRoles
+// labelled kubeadp.io/role=true across all namespaces the caller may see (or
+// the single ?namespace= requested) using the server's own account and a label
+// selector. Read access is checked via kubeadp.io SubjectAccessReview.
+func (h *RolesHandler) ListAllRoles(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	reqNS := r.URL.Query().Get("namespace")
+
+	canClusterRoles, err := h.callerCanList(ctx, "clusterroles", "")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		return
+	}
+	canAllRoles, err := h.callerCanList(ctx, "roles", "")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		return
+	}
+
+	opts := metav1.ListOptions{LabelSelector: RoleLabelSelector}
+	grantFor := map[string]bool{}
+	var roles []pendingRole
+	anyAllowed := canAllRoles || canClusterRoles
+
+	if reqNS != "" {
+		canNS := canAllRoles
+		if !canNS {
+			canNS, err = h.callerCanList(ctx, "roles", reqNS)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+				return
+			}
+		}
+		if !canNS && !canClusterRoles {
+			writeError(w, http.StatusForbidden, "Forbidden", "Forbidden: missing permission list on roles (kubeadp.io) in namespace "+reqNS)
+			return
+		}
+		if canNS {
+			list, err := h.clientset.RbacV1().Roles(reqNS).List(ctx, opts)
+			if err != nil {
+				writeK8sError(w, "Failed to list roles", err)
+				return
+			}
+			gf, err := h.grantForSet(ctx, "Role", reqNS)
+			if err != nil {
+				writeK8sError(w, "Failed to list role grants", err)
+				return
+			}
+			for k, v := range gf {
+				grantFor[k] = v
+			}
+			for i := range list.Items {
+				role := &list.Items[i]
+				if !hasRoleLabel(role) || isGrantObject(role) {
+					continue
+				}
+				raw, _ := json.Marshal(role)
+				roles = append(roles, pendingRole{kind: "Role", namespace: role.Namespace, name: role.Name, scope: "namespace", obj: role, rules: role.Rules, raw: raw})
+			}
+		}
+	} else {
+		list, err := h.clientset.RbacV1().Roles(metav1.NamespaceAll).List(ctx, opts)
+		if err != nil {
+			writeK8sError(w, "Failed to list roles", err)
+			return
+		}
+		allowedNS := map[string]bool{}
+		for i := range list.Items {
+			role := &list.Items[i]
+			if !hasRoleLabel(role) || isGrantObject(role) {
+				continue
+			}
+			ns := role.Namespace
+			allowed := canAllRoles
+			if !allowed {
+				var checked bool
+				allowed, checked = allowedNS[ns]
+				if !checked {
+					allowed, err = h.callerCanList(ctx, "roles", ns)
+					if err != nil {
+						writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+						return
+					}
+					allowedNS[ns] = allowed
+				}
+			}
+			if !allowed {
+				continue
+			}
+			anyAllowed = true
+			raw, _ := json.Marshal(role)
+			roles = append(roles, pendingRole{kind: "Role", namespace: ns, name: role.Name, scope: "namespace", obj: role, rules: role.Rules, raw: raw})
+		}
+		if anyAllowed {
+			gf, err := h.grantForSet(ctx, "Role", metav1.NamespaceAll)
+			if err != nil {
+				writeK8sError(w, "Failed to list role grants", err)
+				return
+			}
+			for k, v := range gf {
+				grantFor[k] = v
+			}
+		} else {
+			// No labelled roles matched (or none were in allowed namespaces).
+			// Check whether the caller can list roles in any namespace before
+			// answering 200 [] vs 403.
+			nsList, nsErr := h.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+			if nsErr == nil {
+				for i := range nsList.Items {
+					ns := nsList.Items[i].Name
+					if _, checked := allowedNS[ns]; checked {
+						continue
+					}
+					ok, err := h.callerCanList(ctx, "roles", ns)
+					if err != nil {
+						writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+						return
+					}
+					if ok {
+						anyAllowed = true
+						break
+					}
+				}
+			}
+		}
+		if !anyAllowed {
+			writeError(w, http.StatusForbidden, "Forbidden", "Forbidden: missing permission list on roles (kubeadp.io)")
+			return
+		}
+	}
+
+	if canClusterRoles {
+		crList, err := h.clientset.RbacV1().ClusterRoles().List(ctx, opts)
+		if err != nil {
+			writeK8sError(w, "Failed to list cluster roles", err)
+			return
+		}
+		gf, err := h.grantForSet(ctx, "ClusterRole", "")
+		if err != nil {
+			writeK8sError(w, "Failed to list cluster role grants", err)
+			return
+		}
+		for k, v := range gf {
+			grantFor[k] = v
+		}
+		for i := range crList.Items {
+			cr := &crList.Items[i]
+			if !hasRoleLabel(cr) || isGrantObject(cr) {
+				continue
+			}
+			raw, _ := json.Marshal(cr)
+			roles = append(roles, pendingRole{kind: "ClusterRole", name: cr.Name, scope: "cluster", obj: cr, rules: cr.Rules, raw: raw})
+		}
+	}
+
+	ru := h.userLists(r, reqNS)
+	writeJSON(w, http.StatusOK, types.ListRolesResponse{Items: h.roleListItems(ctx, ru, roles, grantFor)})
+}
+
 // ListRoles handles GET /api/v1/namespaces/{namespace}/roles.
 func (h *RolesHandler) ListRoles(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
-	cs := h.impersonated(r)
-	list, err := cs.RbacV1().Roles(namespace).List(r.Context(), metav1.ListOptions{})
+	list, err := h.clientset.RbacV1().Roles(namespace).List(r.Context(), metav1.ListOptions{LabelSelector: RoleLabelSelector})
 	if err != nil {
 		writeK8sError(w, "Failed to list roles", err)
 		return
 	}
 	ru := h.userLists(r, namespace)
-	grantFor := map[string]bool{}
+	grantFor, err := h.grantForSet(r.Context(), "Role", namespace)
+	if err != nil {
+		writeK8sError(w, "Failed to list role grants", err)
+		return
+	}
 	var roles []pendingRole
 	for i := range list.Items {
 		role := &list.Items[i]
-		if isGrantObject(role) {
-			if v, ok := grantForValue(role); ok {
-				grantFor[v] = true
-			}
+		if !hasRoleLabel(role) || isGrantObject(role) {
 			continue
 		}
 		raw, _ := json.Marshal(role)
@@ -782,22 +1025,22 @@ func (h *RolesHandler) ListRoles(w http.ResponseWriter, r *http.Request) {
 // ?namespace= query parameter so Used By is scoped to one namespace the caller
 // can see.
 func (h *RolesHandler) ListClusterRoles(w http.ResponseWriter, r *http.Request) {
-	cs := h.impersonated(r)
-	list, err := cs.RbacV1().ClusterRoles().List(r.Context(), metav1.ListOptions{})
+	list, err := h.clientset.RbacV1().ClusterRoles().List(r.Context(), metav1.ListOptions{LabelSelector: RoleLabelSelector})
 	if err != nil {
 		writeK8sError(w, "Failed to list cluster roles", err)
 		return
 	}
 	namespace := r.URL.Query().Get("namespace")
 	ru := h.userLists(r, namespace)
-	grantFor := map[string]bool{}
+	grantFor, err := h.grantForSet(r.Context(), "ClusterRole", "")
+	if err != nil {
+		writeK8sError(w, "Failed to list cluster role grants", err)
+		return
+	}
 	var roles []pendingRole
 	for i := range list.Items {
 		cr := &list.Items[i]
-		if isGrantObject(cr) {
-			if v, ok := grantForValue(cr); ok {
-				grantFor[v] = true
-			}
+		if !hasRoleLabel(cr) || isGrantObject(cr) {
 			continue
 		}
 		raw, _ := json.Marshal(cr)
@@ -828,16 +1071,21 @@ func (h *RolesHandler) roleWriteItem(ctx context.Context, cs kubernetes.Interfac
 	return h.toItem(ctx, kind, namespace, scope, obj, policyRulesOf(obj), raw, ru, avail, h.isOurGrant(ctx, cs, kind, namespace, obj.GetName()))
 }
 
-// getRole fetches a single role (kind is "Role" or "ClusterRole") and answers
-// with its enriched view.
+// getRole fetches a single labelled role (kind is "Role" or "ClusterRole")
+// using the server's account and answers with its enriched view. A role without
+// the kubeadp.io/role=true label is answered as NotFound.
 func (h *RolesHandler) getRole(w http.ResponseWriter, r *http.Request, kind, namespace, name string) {
-	cs := h.impersonated(r)
-	obj, err := h.fetchRole(r.Context(), cs, kind, namespace, name)
+	obj, err := h.fetchRole(r.Context(), h.clientset, kind, namespace, name)
 	if err != nil {
 		writeK8sError(w, "Failed to get role", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.roleWriteItem(r.Context(), cs, kind, namespace, scopeFor(kind), obj, h.userLists(r, usedByNamespace(r, kind, namespace)), nil))
+	if !hasRoleLabel(obj) {
+		gr := schema.GroupResource{Group: rbacv1.GroupName, Resource: roleResource(kind)}
+		writeK8sError(w, "Failed to get role", apierrors.NewNotFound(gr, name))
+		return
+	}
+	writeJSON(w, http.StatusOK, h.roleWriteItem(r.Context(), h.clientset, kind, namespace, scopeFor(kind), obj, h.userLists(r, usedByNamespace(r, kind, namespace)), nil))
 }
 
 // createRole creates a role (kind is "Role" or "ClusterRole") as the caller.
@@ -864,11 +1112,24 @@ func (h *RolesHandler) createRole(w http.ResponseWriter, r *http.Request, kind, 
 	)
 	switch kind {
 	case "Role":
-		role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: req.Name}, Rules: req.Rules}
+		role := &rbacv1.Role{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace,
+				Name:      req.Name,
+				Labels:    map[string]string{RoleLabelKey: RoleLabelValue},
+			},
+			Rules: req.Rules,
+		}
 		obj, err = cs.RbacV1().Roles(namespace).Create(r.Context(), role, metav1.CreateOptions{})
 		code = http.StatusCreated
 	case "ClusterRole":
-		cr := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: req.Name}, Rules: req.Rules}
+		cr := &rbacv1.ClusterRole{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   req.Name,
+				Labels: map[string]string{RoleLabelKey: RoleLabelValue},
+			},
+			Rules: req.Rules,
+		}
 		obj, err = cs.RbacV1().ClusterRoles().Create(r.Context(), cr, metav1.CreateOptions{})
 		code = http.StatusCreated
 	}

@@ -423,15 +423,15 @@ export default function SessionForm({
                 value={state.memoryTurnSync}
                 onChange={(memoryTurnSync) => set({ memoryTurnSync })}
                 label="Save After Each Turn"
-                hint="Retains the memory of sessions that end unexpectedly."
+                hint="Saves at most once every 10 minutes while the session runs."
                 effectiveDefault="inherited from project"
               />
               <TriSelect
                 id="session-hindsight-autoretain"
                 value={state.memoryAutoRetain}
                 onChange={(memoryAutoRetain) => set({ memoryAutoRetain })}
-                label="Automatic Retention"
-                hint="When disabled, only entries saved explicitly by the agent are stored."
+                label="Save at Session End"
+                hint="Saves the turns that were not saved before. Default: the value of Save After Each Turn."
                 effectiveDefault="inherited from project"
               />
               <FormField id="session-hindsight-tag" label="Tag" hint="Assigned to saved entries. Default: the tag of the project.">

@@ -1,7 +1,7 @@
 // Copyright Contributors to the kubeadp project
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, isForbiddenError, type RoleItem } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import ResourceTable, {
@@ -15,9 +15,13 @@ import EmptyState from '../components/EmptyState';
 import ResourceFilter from '../components/ResourceFilter';
 import TimeAgo from '../components/TimeAgo';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { useFilterState, useListParam, useSortState, useStringParam } from '../hooks/useFilterState';
+import { useFilterState, useListParam, useSortState } from '../hooks/useFilterState';
 import { useToast } from '../contexts/ToastContext';
-import { roleDetailPath, roleEditPath, roleUserPath } from '../utils/roleRoutes';
+import {
+  KUBEADP_ROLE_LABEL_SELECTOR,
+  roleDetailPath,
+  roleEditPath,
+} from '../utils/roleRoutes';
 import { describeRoleDeletion } from '../components/RoleRuleRows';
 import CreateButton from '../components/CreateButton';
 
@@ -29,89 +33,28 @@ export default function RolesPage() {
   const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
   const [scopeFilter] = useListParam('scope');
-  const [systemParam] = useStringParam('system');
-  const showSystem = systemParam === '1';
   const [deleteTarget, setDeleteTarget] = useState<RoleItem | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const namespacesQuery = useQuery({
-    queryKey: ['namespaces'],
-    queryFn: () => api.getNamespaces(),
-    enabled: isAllNamespaces,
-  });
-  const namespaces = isAllNamespaces ? (namespacesQuery.data?.namespaces ?? []) : [namespace];
-
-  const perNsQueries = useQueries({
-    queries: namespaces.map((ns) => ({
-      queryKey: ['roles', ns],
-      queryFn: () => api.listRoles(ns),
-    })),
-  });
-  const singleQuery = useQuery({
-    queryKey: ['roles', namespace],
-    queryFn: () => api.listRoles(namespace),
-    enabled: !isAllNamespaces,
-  });
-  const clusterQuery = useQuery({
-    queryKey: ['clusterroles', 'all'],
-    queryFn: () => api.listClusterRoles(),
+  const rolesQuery = useQuery({
+    queryKey: ['roles', isAllNamespaces ? 'all' : namespace],
+    queryFn: () => api.listAllRoles(isAllNamespaces ? undefined : namespace),
   });
 
-  const loading =
-    (isAllNamespaces
-      ? namespacesQuery.isLoading || perNsQueries.some((q) => q.isLoading)
-      : singleQuery.isLoading) || clusterQuery.isLoading;
-
-  // A 403 on one source is a partial permission gap, not a hard failure: we still
-  // show whatever the caller may list and annotate the missing sources with a note.
-  const clusterForbidden =
-    Boolean(clusterQuery.error) && isForbiddenError(clusterQuery.error);
-  const clusterHard =
-    clusterQuery.error && !isForbiddenError(clusterQuery.error)
-      ? clusterQuery.error
+  const loading = rolesQuery.isLoading;
+  const forbidden = Boolean(rolesQuery.error) && isForbiddenError(rolesQuery.error);
+  const error =
+    rolesQuery.error && !isForbiddenError(rolesQuery.error)
+      ? rolesQuery.error
       : undefined;
 
-  const forbiddenNs: string[] = [];
-  let nsHard: Error | undefined = undefined;
-  if (isAllNamespaces) {
-    namespaces.forEach((ns, i) => {
-      const q = perNsQueries[i];
-      if (!q.error) return;
-      if (isForbiddenError(q.error)) forbiddenNs.push(ns);
-      else if (nsHard === undefined) nsHard = q.error;
-    });
-    if (nsHard === undefined && namespacesQuery.error && !isForbiddenError(namespacesQuery.error)) {
-      nsHard = namespacesQuery.error;
-    }
-  } else if (singleQuery.error) {
-    if (isForbiddenError(singleQuery.error)) forbiddenNs.push(namespace);
-    else nsHard = singleQuery.error;
-  }
-  const error = nsHard || clusterHard;
-
-  const permissionNotes: string[] = [];
-  if (clusterForbidden) permissionNotes.push('Cluster Roles: No Permission');
-  for (const ns of forbiddenNs) permissionNotes.push(`${ns}: No Permission`);
-
   const items = useMemo(() => {
-    const rows: RoleItem[] = [];
-    const seen = new Set<string>();
-    const sources = isAllNamespaces
-      ? [...perNsQueries.map((q) => q.data?.items ?? []), clusterQuery.data?.items ?? []]
-      : [singleQuery.data?.items ?? [], clusterQuery.data?.items ?? []];
-    for (const src of sources) for (const it of src) {
-      const k = `${it.kind}:${it.namespace ?? ''}:${it.name}`;
-      if (!seen.has(k)) { seen.add(k); rows.push(it); }
-    }
+    const rows = rolesQuery.data?.items ?? [];
     const name = filters.name.trim().toLowerCase();
     return rows
       .filter((it) => (name ? it.name.toLowerCase().includes(name) : true))
-      .filter((it) => (scopeFilter.length === 0 ? true : scopeFilter.includes(it.scope)))
-      .filter((it) => (showSystem ? true : !it.system));
-  }, [
-    isAllNamespaces, perNsQueries, singleQuery.data, clusterQuery.data,
-    filters.name, scopeFilter.join(','), showSystem,
-  ]);
+      .filter((it) => (scopeFilter.length === 0 ? true : scopeFilter.includes(it.scope)));
+  }, [rolesQuery.data, filters.name, scopeFilter.join(',')]);
 
   const columns = useMemo<ResourceColumn<RoleItem>[]>(
     () => [
@@ -139,13 +82,9 @@ export default function RolesPage() {
         key: 'scope',
         label: 'Scope',
         sortValue: (item) => (item.scope === 'cluster' ? 'Cluster' : item.namespace),
-        mobileRole: 'state',
-        render: (item) =>
-          item.scope === 'cluster' ? (
-            <span className="text-primary-700">Cluster</span>
-          ) : (
-            <span className="text-stone-700">{item.namespace}</span>
-          ),
+        mobileRole: 'meta',
+        mobileLabel: 'Scope',
+        render: (item) => (item.scope === 'cluster' ? 'Cluster' : item.namespace),
       },
       {
         key: 'rules',
@@ -210,9 +149,10 @@ export default function RolesPage() {
         key: 'age',
         label: 'Age',
         sortValue: (item) => (item.creationTimestamp ? new Date(item.creationTimestamp).getTime() : null),
-        mobileRole: 'hidden',
+        mobileRole: 'meta',
+        mobileLabel: 'Age',
         render: (item) => (
-          <TimeAgo date={item.creationTimestamp} />
+          <TimeAgo age date={item.creationTimestamp} />
         ),
       },
     ],
@@ -241,38 +181,33 @@ export default function RolesPage() {
 
 
   return (
-    <div className="space-y-6">
-      <header className="flex items-center justify-between">
+    <div className="animate-fade-in">
+      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900">Roles</h2>
+          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Roles</h2>
           <p className="mt-1 text-sm text-stone-500">Kubernetes roles for sessions, jobs and cron jobs.</p>
         </div>
-        <CreateButton items={[{ label: 'Role', to: '/roles/create' }]} />
-      </header>
-
-      <ResourceFilter
-        placeholder="Filter by role name"
-        hideLabels
-        selects={[
-          {
-            param: 'scope',
-            label: 'Scope',
-            options: [
-              { value: 'namespace', label: 'Namespace' },
-              { value: 'cluster', label: 'Cluster' },
-            ],
-          },
-        ]}
-        toggles={[{ param: 'system', label: 'System Roles' }]}
-      />
-
-      {permissionNotes.length > 0 && (
-        <div className="space-y-1">
-          {permissionNotes.map((note) => (
-            <p key={note} className="text-sm text-amber-700">{note}</p>
-          ))}
+        <div className="mt-4 flex items-center gap-2 sm:mt-0">
+          <CreateButton items={[{ label: 'Role', to: '/roles/create' }]} />
         </div>
-      )}
+      </div>
+
+      <div className="mb-4">
+        <ResourceFilter
+          placeholder="Filter by role name"
+          hideLabels
+          selects={[
+            {
+              param: 'scope',
+              label: 'Scope',
+              options: [
+                { value: 'namespace', label: 'Namespace' },
+                { value: 'cluster', label: 'Cluster' },
+              ],
+            },
+          ]}
+        />
+      </div>
 
       <ResourceTable
         paged
@@ -282,28 +217,31 @@ export default function RolesPage() {
         isLoading={loading}
         error={error}
         onRetry={() => {
-          if (isAllNamespaces) {
-            void namespacesQuery.refetch();
-            // A failed per-namespace list still holds its error and is not
-            // covered by the namespace-list refetch: retry those too.
-            perNsQueries.forEach((q) => {
-              if (q.error) void q.refetch();
-            });
-          } else {
-            void singleQuery.refetch();
-          }
-          void clusterQuery.refetch();
+          void rolesQuery.refetch();
         }}
         sortKey={sort.key}
         sortOrder={sort.order}
         onSort={toggleSort}
         ariaLabel="Roles and Cluster Roles"
         emptyState={
-          <EmptyState
-            icon={<ShieldIcon />}
-            title="No Roles"
-            description="Kubernetes roles for sessions and jobs."
-          />
+          forbidden ? (
+            <EmptyState
+              icon={<ShieldIcon />}
+              title="No Roles"
+              description="You do not have permission to view roles."
+            />
+          ) : (
+            <EmptyState
+              icon={<ShieldIcon />}
+              title="No Roles"
+              description={`Only Roles and ClusterRoles labelled ${KUBEADP_ROLE_LABEL_SELECTOR} are shown here. The label does not grant access.`}
+            >
+              <pre className="mt-4 text-left text-xs font-mono bg-stone-100 text-stone-700 rounded-lg p-3 overflow-x-auto max-w-xl mx-auto">
+{`kubectl label role <name> -n <namespace> ${KUBEADP_ROLE_LABEL_SELECTOR}
+kubectl label clusterrole <name> ${KUBEADP_ROLE_LABEL_SELECTOR}`}
+              </pre>
+            </EmptyState>
+          )
         }
         rowActions={(item) => (
           <>

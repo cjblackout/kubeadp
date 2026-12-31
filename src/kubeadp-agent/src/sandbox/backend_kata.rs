@@ -604,6 +604,23 @@ pub fn execute_kata(
         None
     };
 
+    // The ssh client configuration stage: a per-run, owner-only directory on
+    // the pod's /tmp. When the child has a mount namespace (which is also
+    // when the user is remapped) it fills the stage with a fresh user-owned
+    // copy of the pod's ssh client configuration and binds the copies over
+    // the original paths: OpenSSH would refuse the root-owned originals in a
+    // remapped user namespace. No stage is needed when the pod has no ssh
+    // client configuration at all.
+    let ssh_stage = if fs::metadata(super::ssh_config::SSH_CLIENT_DIR).is_ok() {
+        let path = kata_ssh_stage_path(policy.agent_id.as_deref(), std::process::id());
+        match create_owned_tmp_dir(&path) {
+            Ok(()) => Some(path),
+            Err(e) => return Err(format!("prepare the ssh configuration stage: {e}")),
+        }
+    } else {
+        None
+    };
+
     // Set self as subreaper
     unsafe {
         if libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0 {
@@ -671,6 +688,9 @@ pub fn execute_kata(
                 if let Some(setup) = &relay_setup {
                     let _ = fs::remove_dir_all(&setup.dir);
                 }
+                if let Some(stage) = &ssh_stage {
+                    let _ = fs::remove_dir_all(stage);
+                }
                 restore_launcher_signals((old_term, old_int, old_hup));
                 return Ok(code);
             }
@@ -689,6 +709,9 @@ pub fn execute_kata(
                 }
                 if let Some(setup) = &relay_setup {
                     let _ = fs::remove_dir_all(&setup.dir);
+                }
+                if let Some(stage) = &ssh_stage {
+                    let _ = fs::remove_dir_all(stage);
                 }
                 unsafe {
                     libc::_exit(128 + sig);
@@ -750,6 +773,26 @@ pub fn execute_kata(
             eprintln!("kubeadp-agent sandbox setup error: {e}");
             unsafe { libc::_exit(125) };
         }
+    }
+
+    // The ssh client configuration: only when this child has the private
+    // mount namespace (the /dev/shm step succeeded -- which is also when the
+    // user is remapped). The originals would be refused by OpenSSH there, so
+    // the run gets a fresh user-owned read-only copy in place of them.
+    // Without a mount namespace the originals stay visible; in the paths
+    // without a user remap OpenSSH accepts them as they are.
+    if PRIVATE_SHM_MOUNTED.load(std::sync::atomic::Ordering::SeqCst) {
+        if let Some(stage) = ssh_stage.as_ref() {
+            if let Err(e) = kata_apply_ssh_client_config(stage) {
+                eprintln!("kubeadp-agent sandbox setup error: {e}");
+                unsafe { libc::_exit(125) };
+            }
+        }
+    } else if super::ssh_config::refused_by_openssh(Path::new(super::ssh_config::SSH_CLIENT_DIR)) {
+        super::note(
+            "kubeadp-agent sandbox warning: ssh does not work in this run: the user is remapped \
+             and no mount namespace is available, so OpenSSH refuses the configuration in /etc/ssh",
+        );
     }
 
     // Relay mode: start the inner relay (a subcommand of this binary) before
@@ -1115,6 +1158,110 @@ fn kata_apply_ro_binds(binds: &[super::policy::RoBind]) -> Result<(), String> {
                 return Err(format!("ro_bind remount-ro {:?} failed: {err}", bind.dest));
             }
         }
+    }
+    Ok(())
+}
+
+/// The ssh configuration stage directory on the pod's /tmp, unique per
+/// launcher: two launchers with the same agent id never share it, and the
+/// process id at the end lets a later run remove what a killed one left.
+fn kata_ssh_stage_path(agent_id: Option<&str>, launcher: u32) -> PathBuf {
+    PathBuf::from(format!(
+        "/tmp/kubeadp-ssh-{}{}{launcher}",
+        agent_id.unwrap_or("agent"),
+        super::cli::HELPER_MARK
+    ))
+}
+
+/// Child-side setup of the ssh client configuration (only valid inside the
+/// private mount namespace of [`kata_prepare_private_shm`]): a fresh
+/// owner-only tmpfs over the stage, the user-owned copy of the pod's ssh
+/// client configuration in it, the copies bound read-only over the original
+/// paths, and the stage detached again -- the binds keep the tmpfs alive,
+/// and the run then reaches the copies only through the read-only binds.
+/// An unreadable source file only warns (the run starts without it); a
+/// mount or remount failure is a setup error (fail closed).
+fn kata_apply_ssh_client_config(stage: &Path) -> Result<(), String> {
+    let ssh_dir = Path::new(super::ssh_config::SSH_CLIENT_DIR);
+    // Nothing to expose when the image has no ssh client configuration.
+    let has_config =
+        super::ssh_config::is_regular_file(&ssh_dir.join(super::ssh_config::SSH_CLIENT_CONFIG));
+    let has_snippets =
+        super::ssh_config::is_dir(&ssh_dir.join(super::ssh_config::SSH_CLIENT_CONFIG_D));
+    if !has_config && !has_snippets {
+        return Ok(());
+    }
+
+    let stage_c = CString::new(stage.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    let opts = CString::new("size=1m,mode=0700").map_err(|e| e.to_string())?;
+    unsafe {
+        if libc::mount(
+            c"tmpfs".as_ptr(),
+            stage_c.as_ptr(),
+            c"tmpfs".as_ptr(),
+            0,
+            opts.as_ptr() as *const libc::c_void,
+        ) != 0
+        {
+            return Err(format!(
+                "ssh_config stage tmpfs mount {} failed: {}",
+                stage.display(),
+                std::io::Error::last_os_error()
+            ));
+        }
+    }
+
+    // The copy is lenient (an unreadable source warns and is skipped); the
+    // binds and the remounts are not.
+    super::ssh_config::copy_client_config(ssh_dir, stage);
+    for (src, target) in super::ssh_config::exposed_pairs(stage, ssh_dir) {
+        let src_c = CString::new(src.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+        let target_c =
+            CString::new(target.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+        let kept = kata_kept_mount_flags(&target);
+        unsafe {
+            if libc::mount(
+                src_c.as_ptr(),
+                target_c.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REC,
+                std::ptr::null(),
+            ) != 0
+            {
+                return Err(format!(
+                    "ssh_config bind {} -> {} failed: {}",
+                    src.display(),
+                    target.display(),
+                    std::io::Error::last_os_error()
+                ));
+            }
+            if libc::mount(
+                std::ptr::null(),
+                target_c.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | kept,
+                std::ptr::null(),
+            ) != 0
+            {
+                return Err(format!(
+                    "ssh_config remount-ro {} failed: {}",
+                    target.display(),
+                    std::io::Error::last_os_error()
+                ));
+            }
+        }
+    }
+
+    // Detach the stage: the run must not reach the copies outside the
+    // read-only binds. The binds keep the tmpfs superblock alive; the empty
+    // launcher directory reappears at the stage path for the parent to
+    // remove.
+    if unsafe { libc::umount2(stage_c.as_ptr(), libc::MNT_DETACH) } != 0 {
+        return Err(format!(
+            "ssh_config stage detach {} failed: {}",
+            stage.display(),
+            std::io::Error::last_os_error()
+        ));
     }
     Ok(())
 }
@@ -1618,6 +1765,20 @@ fn execute_target(cmd: &str, args: &[String], env: &[(String, String)]) -> ! {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ssh_stage_path_is_per_launcher() {
+        assert_eq!(
+            kata_ssh_stage_path(Some("job123"), 7),
+            PathBuf::from("/tmp/kubeadp-ssh-job123-helper-7")
+        );
+        assert_ne!(
+            kata_ssh_stage_path(Some("one-command"), 7),
+            kata_ssh_stage_path(Some("one-command"), 8),
+            "two launchers with the same id must never share a stage"
+        );
+        assert_ne!(kata_ssh_stage_path(None, 7), kata_ssh_stage_path(None, 8));
+    }
+
     #[test]
     fn serviceaccount_dir_is_denied_through_symlinked_spellings_and_parents() {
         let root = tempfile::tempdir().unwrap();
@@ -2649,7 +2810,17 @@ mod tests {
             count
         }
 
-        let launcher = unsafe { libc::fork() };
+        /// `fork` without the handlers of the C library: it waits for locks that
+        /// another test thread may hold at this moment, and a process forked from
+        /// a process with threads must not depend on them.
+        fn raw_fork() -> libc::pid_t {
+            unsafe {
+                libc::syscall(libc::SYS_clone, libc::SIGCHLD as libc::c_long, 0, 0, 0, 0)
+                    as libc::pid_t
+            }
+        }
+
+        let launcher = raw_fork();
         assert!(launcher >= 0, "fork launcher child");
         if launcher == 0 {
             // INSIDE THE LAUNCHER CHILD: mark as subreaper so orphans of the
@@ -2663,7 +2834,7 @@ mod tests {
 
             // The agent (the launcher's main child, the analogue of child_pid):
             // stays paused until we kill it, so we control when it leaves.
-            let agent = unsafe { libc::fork() };
+            let agent = raw_fork();
             if agent < 0 {
                 unsafe { libc::_exit(3) };
             }
@@ -2678,12 +2849,12 @@ mod tests {
 
             // The orphan factory: a child that leaves one grandchild behind and
             // exits, orphaning the grandchild to this subreaper.
-            let mid = unsafe { libc::fork() };
+            let mid = raw_fork();
             if mid < 0 {
                 unsafe { libc::_exit(3) };
             }
             if mid == 0 {
-                let gc = unsafe { libc::fork() };
+                let gc = raw_fork();
                 if gc < 0 {
                     unsafe { libc::_exit(3) };
                 }

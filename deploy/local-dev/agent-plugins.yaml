@@ -2,7 +2,7 @@
 # Plugin Agent — demonstrates spec.plugins with npm-installed plugins
 #
 # The controller creates a plugin-init container that runs `npm install`
-# to download plugins into a shared /plugins volume. The executor container
+# to download plugins into a shared /plugins volume. The server container
 # loads plugins from file:///plugins/node_modules/<package> without npm.
 #
 apiVersion: kubeadp.io/v1alpha1

@@ -29,6 +29,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
+	"github.com/go-logr/logr"
+
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -57,6 +59,8 @@ const (
 	SessionConditionConfigValid = "ConfigValid"
 	// SessionConditionSupervised reports whether the supervisor of the orchestrator pod knows the session.
 	SessionConditionSupervised = "Supervised"
+	// SessionConditionMemory reports whether the turns of the session reach the memory.
+	SessionConditionMemory = "Memory"
 )
 
 // Reconcile handles AgentSession reconciliation. The supervisor configuration of
@@ -78,6 +82,9 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	if err := r.Get(ctx, req.NamespacedName, &session); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	// The phase read from storage; each successful writeStatus advances it, so a
+	// transition line always compares the last stored phase with the new one.
+	storedPhase := string(session.Status.Phase)
 	if !session.DeletionTimestamp.IsZero() {
 		return r.reconcileSessionDeletion(ctx, &session)
 	}
@@ -107,7 +114,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	pending := func(cond string, status metav1.ConditionStatus, reason, msg string, requeue time.Duration) (ctrl.Result, error) {
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: cond, Status: status, Reason: reason, Message: msg, ObservedGeneration: session.Generation})
 		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
-		if err := r.writeStatus(ctx, &session); err != nil {
+		if err := r.writeStatus(ctx, &session, &storedPhase); err != nil {
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: requeue}, nil
@@ -196,6 +203,8 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	} else {
 		session.Status.HindsightBank = hindsightResolved.Bank
 	}
+	// Set on every reconcile so that it also clears; it never blocks the session.
+	setSessionMemoryCondition(logger, &session, &agent, hindsightResolved)
 	if !sessionPlaced(&session) && session.Spec.Repo == nil && !AgentHasFeature(&agent, sessionRepositoryFeature) {
 		return pending(SessionConditionSupervised, metav1.ConditionFalse, "AgentStarting",
 			"The agent has not reported yet that it can create the repository of a session; the session starts once its pod is ready", 10*time.Second)
@@ -211,14 +220,14 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	if placed {
 		// Stored before the daemon hears of the session: a second id would give
 		// the session a second folder.
-		if err := r.writeStatus(ctx, &session); err != nil {
+		if err := r.writeStatus(ctx, &session, &storedPhase); err != nil {
 			if isHarmlessWriteError(err) {
 				return ctrl.Result{Requeue: true}, nil
 			}
 			return ctrl.Result{}, err
 		}
 	}
-	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, &session), SessionConfigHashWithHindsight(&agent, &session, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
+	session.Status.WorkDir, session.Status.ConfigHash = SessionWorkDir(workspaceDir, &session), SessionConfigHashWithHindsight(&agent, &session, workspaceDir, hindsightResolved)
 
 	workerClient, err := buildWorkerClientForAgent(ctx, r.Client, &agent)
 	if err != nil {
@@ -228,7 +237,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	if AgentHasFeature(&agent, kubeadp.FeatureSessionsApply) {
 		var res ctrl.Result
 		var handled bool
-		wSession, res, handled, err = r.reconcileSessionLiveApply(ctx, &session, &agent, workerClient, workspaceDir)
+		wSession, res, handled, err = r.reconcileSessionLiveApply(ctx, &session, &agent, workerClient, workspaceDir, &storedPhase)
 		if handled {
 			return res, err
 		}
@@ -272,7 +281,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 					ObservedGeneration: session.Generation,
 				})
 				session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
-				if err := r.writeStatus(ctx, &session); err != nil {
+				if err := r.writeStatus(ctx, &session, &storedPhase); err != nil {
 					return ctrl.Result{}, err
 				}
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -292,7 +301,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 
 	// Keep the session's per-run credentials delivered and renewed.
 	if err := reconcileRunCreds(ctx, r.Client, r.sessionPayloadRun(&session, &agent), &agent, workerClient, func() error {
-		return r.writeStatus(ctx, &session)
+		return r.writeStatus(ctx, &session, &storedPhase)
 	}); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -312,7 +321,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 			ObservedGeneration: session.Generation,
 		})
 	}
-	if err := r.writeStatus(ctx, &session); err != nil {
+	if err := r.writeStatus(ctx, &session, &storedPhase); err != nil {
 		if isHarmlessWriteError(err) {
 			return ctrl.Result{Requeue: true}, nil
 		}
@@ -326,18 +335,67 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
 
+// setSessionMemoryCondition reports whether the turns of a session reach the
+// memory. What the agent observed counts: without a configured address it uses
+// its built-in one, which exists in some clusters only. The condition never
+// blocks the session; a failure is written to the log once until it ends.
+func setSessionMemoryCondition(logger logr.Logger, session *kubeadpv1alpha1.AgentSession, agent *kubeadpv1alpha1.Agent, resolved SessionHindsightResolved) {
+	key := "agentsession-memory:" + session.Namespace + "/" + session.Name
+	field := fmt.Sprintf("spec.worker.hindsight.url of Agent %s or its template, or spec.workerDefaults.hindsight.url of KubeadpConfig", agent.Name)
+	saved, lastError := "", ""
+	if m := session.Status.HindsightMemory; m != nil {
+		saved, lastError = m.LastSuccessfulSave, m.LastError
+	}
+	cond := metav1.Condition{Type: SessionConditionMemory, Status: metav1.ConditionTrue, ObservedGeneration: session.Generation}
+	switch {
+	case !resolved.Saves():
+		cond.Reason, cond.Message = "NotEnabled", "The turns of this session are not saved to the memory"
+	case lastError != "" && !recentMemorySave(saved, 10*time.Minute) && resolved.Address == "":
+		cond.Status, cond.Reason = metav1.ConditionFalse, "AddressMissing"
+		cond.Message = fmt.Sprintf("Turns are not saved: no memory address is configured and the built-in address of the agent fails; set %s", field)
+	case lastError != "" && !recentMemorySave(saved, 10*time.Minute):
+		cond.Status, cond.Reason = metav1.ConditionFalse, kubeadpv1alpha1.ReasonMemorySavesFailing
+		cond.Message = "Turns are not saved; status.hindsightMemory.lastError names the cause"
+	case resolved.Address == "" && saved == "":
+		cond.Status, cond.Reason = metav1.ConditionUnknown, "AddressMissing"
+		cond.Message = fmt.Sprintf("No memory address is configured and nothing has been saved yet; the agent tries its built-in address. To use another one, set %s", field)
+	default:
+		cond.Reason, cond.Message = "Configured", "The turns of this session are saved to the memory"
+	}
+	meta.SetStatusCondition(&session.Status.Conditions, cond)
+	if cond.Status == metav1.ConditionFalse {
+		logging.Fail(logger, logging.LevelWarn, key, "The turns of an AgentSession are not saved to the memory",
+			fmt.Errorf("%s", lastError),
+			logging.Object("AgentSession", session.Namespace, session.Name),
+			logging.Hint("check the memory server and "+field))
+	} else {
+		logging.Succeeded(key)
+	}
+}
+
 // writeStatus stores the status of a session. The share link follows the phase
 // of every write, so it exists and ends also while the session does not run.
-func (r *AgentSessionReconciler) writeStatus(ctx context.Context, session *kubeadpv1alpha1.AgentSession) error {
+// After a successful write it reports a phase transition once, comparing the
+// phase last stored in the cluster (storedPhase) with the phase that is now
+// stored, and records the new phase as the last stored one.
+func (r *AgentSessionReconciler) writeStatus(ctx context.Context, session *kubeadpv1alpha1.AgentSession, storedPhase *string) error {
 	if err := r.reconcileShare(ctx, session); err != nil {
 		logReconcileFailure(log.FromContext(ctx), err, "reconcile the share link of the session", session)
 	}
-	return r.Status().Update(ctx, session)
+	if err := r.Status().Update(ctx, session); err != nil {
+		return err
+	}
+	if storedPhase != nil {
+		logSessionPhaseChange(log.FromContext(ctx), *storedPhase, session)
+		*storedPhase = string(session.Status.Phase)
+	}
+	return nil
 }
 
 // reportSessionOfSuspendedAgent: no process runs without the pod of the agent.
 // The session starts again with the agent.
 func (r *AgentSessionReconciler) reportSessionOfSuspendedAgent(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (ctrl.Result, error) {
+	storedPhase := string(session.Status.Phase)
 	session.Status.Phase = kubeadpv1alpha1.AgentSessionPhaseStopped
 	session.Status.PID = nil
 	session.Status.UptimeSecs = 0
@@ -350,7 +408,7 @@ func (r *AgentSessionReconciler) reportSessionOfSuspendedAgent(ctx context.Conte
 			ObservedGeneration: session.Generation,
 		})
 	}
-	if err := r.writeStatus(ctx, session); err != nil {
+	if err := r.writeStatus(ctx, session, &storedPhase); err != nil {
 		if isHarmlessWriteError(err) {
 			return ctrl.Result{Requeue: true}, nil
 		}
@@ -362,6 +420,9 @@ func (r *AgentSessionReconciler) reportSessionOfSuspendedAgent(ctx context.Conte
 // sessionHealthNotSignedIn is the health result of a session that waits for the
 // sign-in of its engine.
 const sessionHealthNotSignedIn = "not-logged-in"
+
+// SessionConditionEngineSignedOut reports whether the session is signed out of its engine.
+const SessionConditionEngineSignedOut = "EngineSignedOut"
 
 func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.AgentSession, wSession *kubeadp.Session) {
 	if wSession == nil {
@@ -423,14 +484,29 @@ func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.Ag
 		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
 	}
 
+	reason := "Synchronized"
 	message := fmt.Sprintf("Session status mirrored: %s", wSession.Status)
-	if wSession.Status == "starting" && wSession.LastHealthResult == sessionHealthNotSignedIn {
+	if wSession.Status == "restarting" {
+		reason = "Restarting"
+		message = "Session is restarting"
+	} else if wSession.Status == "starting" && wSession.LastHealthResult == sessionHealthNotSignedIn {
 		message = "The session starts when the engine is signed in on the Agent"
+	}
+	if wSession.LastHealthResult == sessionHealthNotSignedIn {
+		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+			Type:               SessionConditionEngineSignedOut,
+			Status:             metav1.ConditionTrue,
+			Reason:             "NotSignedIn",
+			Message:            "The session is signed out; sign in on the Auth tab of the Agent.",
+			ObservedGeneration: session.Generation,
+		})
+	} else {
+		meta.RemoveStatusCondition(&session.Status.Conditions, SessionConditionEngineSignedOut)
 	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
 		Type:               SessionConditionSupervised,
 		Status:             metav1.ConditionTrue,
-		Reason:             "Synchronized",
+		Reason:             reason,
 		Message:            message,
 		ObservedGeneration: session.Generation,
 	})

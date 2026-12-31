@@ -4,13 +4,17 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -20,6 +24,26 @@ import (
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
+
+const (
+	// pendingJobCleanupsAnnotation stores a bounded JSON array of worker job IDs
+	// that belonged to deleted Job objects and could not be cleaned while the
+	// Agent was unreachable. It survives operator restarts without introducing a
+	// new object kind.
+	pendingJobCleanupsAnnotation = "kubeadp.io/pending-job-cleanups"
+
+	// maxPendingJobCleanups bounds the number of deferred job IDs kept on an Agent.
+	// When exceeded, the oldest entry is dropped with a warning.
+	maxPendingJobCleanups = 200
+
+	// maxPendingJobCleanupsPerSync bounds the number of deferred job IDs acted on
+	// during a single worker sync; the rest continue on the next sync.
+	maxPendingJobCleanupsPerSync = 10
+)
+
+// sharedWorktreeLogged tracks deferred job IDs whose shared-worktree skip has
+// already been logged, so the message is emitted once rather than on every sync.
+var sharedWorktreeLogged sync.Map
 
 // A Job and the worker job it is bound to share one lifecycle: the Job holds a
 // finalizer from the moment before it asks the worker to start, and deleting the Job
@@ -243,8 +267,12 @@ func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeadpv1alp
 	if job.Annotations[kubeadpv1alpha1.AnnotationRetainWorkerJob] != "true" && job.Labels[legacyAdoptedLabel] != "true" {
 		client, err := r.workerClientForJob(ctx, job)
 		if err != nil {
-			// The Agent is gone or has no URL: there is nothing left to clean.
-			logger.Info("worker job not cleaned: worker unavailable", "jobId", job.Status.JobID, "error", err.Error())
+			if id := job.Status.JobID; id != "" && job.Spec.AgentRef != nil && !apierrors.IsNotFound(err) {
+				r.postponeWorkerJobCleanup(ctx, job, id, err)
+			} else {
+				// The Agent is gone or no worker job id was bound: there is nothing left to clean.
+				logger.Info("worker job not cleaned: worker unavailable", "jobId", job.Status.JobID, "error", err.Error())
+			}
 		} else if id, running := r.boundWorkerJob(ctx, client, job); id != "" {
 			if running {
 				if err := client.Kill(ctx, id); err != nil && !isWorkerNotFound(err) {
@@ -252,11 +280,8 @@ func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeadpv1alp
 				}
 			}
 			if err := client.Clean(ctx, id, true, false); err != nil && !isWorkerNotFound(err) {
-				// Do not block the deletion on a worker that is down; report it.
-				logger.Info("cleaning worker job failed", "jobId", id, "error", err.Error())
-				if r.Recorder != nil {
-					r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "WorkerJobNotCleaned", "Delete", "worker job %s was not cleaned: %v", id, err)
-				}
+				// Do not block the deletion on a worker that is down; remember it on the Agent.
+				r.postponeWorkerJobCleanup(ctx, job, id, err)
 			}
 		}
 	}
@@ -266,6 +291,217 @@ func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeadpv1alp
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
+}
+
+// postponeWorkerJobCleanup records a deleted Job's worker job ID on its Agent
+// so the cleanup is retried once the worker is reachable again. Deletion of the
+// Job is never blocked. Emits one log line and one Warning event.
+func (r *JobReconciler) postponeWorkerJobCleanup(ctx context.Context, job *kubeadpv1alpha1.Job, jobID string, cause error) {
+	logger := log.FromContext(ctx)
+	agentKey := types.NamespacedName{Namespace: job.Namespace, Name: job.Spec.AgentRef.Name}
+	if err := enqueuePendingJobCleanup(ctx, r.Client, agentKey, jobID); err != nil {
+		logger.Info("worker job cleanup postponed failed to persist on agent", "jobId", jobID, "agent", agentKey.Name, "error", err.Error(), "cause", cause.Error())
+	} else {
+		logger.Info("worker job cleanup postponed until agent is reachable", "jobId", jobID, "agent", agentKey.Name, "error", cause.Error())
+	}
+	if r.Recorder != nil {
+		r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "WorkerJobNotCleaned", "Delete", "worker job %s was not cleaned and is queued for cleanup when agent %s is reachable: %v", jobID, agentKey.Name, cause)
+	}
+}
+
+func parsePendingJobCleanups(annotations map[string]string) []string {
+	raw := annotations[pendingJobCleanupsAnnotation]
+	if raw == "" {
+		return nil
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
+		return nil
+	}
+	return ids
+}
+
+func enqueuePendingJobCleanup(ctx context.Context, c client.Client, agentKey types.NamespacedName, jobID string) error {
+	if jobID == "" {
+		return nil
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		agent := &kubeadpv1alpha1.Agent{}
+		if err := c.Get(ctx, agentKey, agent); err != nil {
+			if apierrors.IsNotFound(err) {
+				return nil
+			}
+			return err
+		}
+		ids := parsePendingJobCleanups(agent.Annotations)
+		if slices.Contains(ids, jobID) {
+			return nil
+		}
+		ids = append(ids, jobID)
+		if len(ids) > maxPendingJobCleanups {
+			dropped := ids[:len(ids)-maxPendingJobCleanups]
+			ids = ids[len(ids)-maxPendingJobCleanups:]
+			for _, d := range dropped {
+				log.FromContext(ctx).Info("dropping oldest pending job cleanup because queue limit was reached",
+					"agent", agentKey.Name, "droppedJobId", d, "limit", maxPendingJobCleanups)
+			}
+		}
+		raw, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		patched := agent.DeepCopy()
+		if patched.Annotations == nil {
+			patched.Annotations = map[string]string{}
+		}
+		patched.Annotations[pendingJobCleanupsAnnotation] = string(raw)
+		if err := c.Patch(ctx, patched, client.MergeFromWithOptions(agent, client.MergeFromWithOptimisticLock{})); err != nil {
+			if apierrors.IsConflict(err) {
+				continue
+			}
+			return err
+		}
+		return nil
+	}
+	return errors.New("conflict updating pending job cleanups annotation on agent")
+}
+
+// drainPendingJobCleanups cleans worker job IDs that were postponed when their
+// Jobs were deleted while the Agent was unreachable. "Not found" counts as
+// cleaned. A job ID still bound to a live Job CR, or whose worktree is in use
+// by another worker job, is never cleaned.
+func drainPendingJobCleanups(ctx context.Context, c client.Client, recorder events.EventRecorder, agent *kubeadpv1alpha1.Agent, wclient *kubeadp.Client) {
+	pending := parsePendingJobCleanups(agent.Annotations)
+	if len(pending) == 0 {
+		return
+	}
+	logger := log.FromContext(ctx)
+
+	// Never clean a job ID that is still bound to a non-deleting Job CR.
+	var jobList kubeadpv1alpha1.JobList
+	if err := c.List(ctx, &jobList, client.InNamespace(agent.Namespace)); err != nil {
+		logger.Info("deferred worker job cleanup skipped: failed to list jobs", "agent", agent.Name, "error", err.Error())
+		return
+	}
+	boundIDs := make(map[string]bool)
+	for i := range jobList.Items {
+		j := &jobList.Items[i]
+		if !j.DeletionTimestamp.IsZero() || j.Spec.AgentRef == nil || j.Spec.AgentRef.Name != agent.Name {
+			continue
+		}
+		if j.Status.JobID != "" {
+			boundIDs[j.Status.JobID] = true
+		}
+	}
+
+	// List worker jobs once to verify status and ensure no other job shares the worktree.
+	listCtx, cancelList := context.WithTimeout(ctx, workerCallTimeout)
+	workerJobs, err := wclient.List(listCtx, kubeadp.ListFilter{})
+	cancelList()
+	if err != nil {
+		logger.Info("deferred worker job cleanup skipped: failed to list worker jobs", "agent", agent.Name, "error", err.Error())
+		return
+	}
+	workerByID := make(map[string]kubeadp.Job, len(workerJobs))
+	worktreeUsers := make(map[string]map[string]bool)
+	for _, wj := range workerJobs {
+		workerByID[wj.JobID] = wj
+		if wj.Worktree != "" {
+			if worktreeUsers[wj.Worktree] == nil {
+				worktreeUsers[wj.Worktree] = make(map[string]bool)
+			}
+			worktreeUsers[wj.Worktree][wj.JobID] = true
+		}
+	}
+
+	remaining := make([]string, 0, len(pending))
+	changed := false
+	attempted := 0
+	connFailed := false
+	for i, id := range pending {
+		sharedKey := agent.Namespace + "/" + agent.Name + "/" + id
+		if connFailed || attempted >= maxPendingJobCleanupsPerSync {
+			remaining = append(remaining, pending[i:]...)
+			break
+		}
+		if boundIDs[id] {
+			sharedWorktreeLogged.Delete(sharedKey)
+			logger.Info("deferred worker job cleanup skipped: job id is still bound to a Job object", "agent", agent.Name, "jobId", id)
+			changed = true
+			continue
+		}
+		wj, exists := workerByID[id]
+		if !exists {
+			sharedWorktreeLogged.Delete(sharedKey)
+			changed = true
+			logger.Info("postponed worker job cleanup completed", "agent", agent.Name, "jobId", id, "result", "not_found")
+			if recorder != nil {
+				recorder.Eventf(agent, nil, corev1.EventTypeNormal, "WorkerJobCleaned", "WorkerSync", "postponed cleanup completed for worker job %s (already absent)", id)
+			}
+			continue
+		}
+		if wj.Worktree != "" && len(worktreeUsers[wj.Worktree]) > 1 {
+			if _, seen := sharedWorktreeLogged.LoadOrStore(sharedKey, struct{}{}); !seen {
+				logger.Info("deferred worker job cleanup skipped: worktree is in use by another worker job", "agent", agent.Name, "jobId", id, "worktree", wj.Worktree)
+			}
+			remaining = append(remaining, id)
+			continue
+		}
+		sharedWorktreeLogged.Delete(sharedKey)
+		attempted++
+		if !isTerminalJobStatus(wj.Status) {
+			killCtx, cancelKill := context.WithTimeout(ctx, workerCallTimeout)
+			killErr := wclient.Kill(killCtx, id)
+			cancelKill()
+			if killErr != nil && !isWorkerNotFound(killErr) {
+				logger.Info("deferred worker job kill failed; will retry", "agent", agent.Name, "jobId", id, "error", killErr.Error())
+				remaining = append(remaining, id)
+				if !isWorkerAPIError(killErr) {
+					connFailed = true
+				}
+				continue
+			}
+		}
+		cleanCtx, cancelClean := context.WithTimeout(ctx, workerCallTimeout)
+		cleanErr := wclient.Clean(cleanCtx, id, true, false)
+		cancelClean()
+		if cleanErr != nil && !isWorkerNotFound(cleanErr) {
+			logger.Info("deferred worker job clean failed; will retry", "agent", agent.Name, "jobId", id, "error", cleanErr.Error())
+			remaining = append(remaining, id)
+			if !isWorkerAPIError(cleanErr) {
+				connFailed = true
+			}
+			continue
+		}
+		changed = true
+		logger.Info("postponed worker job cleanup completed", "agent", agent.Name, "jobId", id, "result", "cleaned")
+		if recorder != nil {
+			recorder.Eventf(agent, nil, corev1.EventTypeNormal, "WorkerJobCleaned", "WorkerSync", "postponed cleanup completed for worker job %s", id)
+		}
+	}
+
+	if !changed {
+		return
+	}
+	patched := agent.DeepCopy()
+	if len(remaining) == 0 {
+		delete(patched.Annotations, pendingJobCleanupsAnnotation)
+	} else {
+		raw, err := json.Marshal(remaining)
+		if err != nil {
+			return
+		}
+		if patched.Annotations == nil {
+			patched.Annotations = map[string]string{}
+		}
+		patched.Annotations[pendingJobCleanupsAnnotation] = string(raw)
+	}
+	if err := c.Patch(ctx, patched, client.MergeFromWithOptions(agent, client.MergeFromWithOptimisticLock{})); err != nil {
+		logger.Info("failed to update pending job cleanups on agent", "agent", agent.Name, "error", err.Error())
+		return
+	}
+	agent.Annotations = patched.Annotations
+	agent.ResourceVersion = patched.ResourceVersion
 }
 
 // boundWorkerJob returns the id of the worker job of a Job and whether it still
@@ -325,4 +561,9 @@ func (r *JobReconciler) killWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 func isWorkerNotFound(err error) bool {
 	var apiErr *kubeadp.APIError
 	return errors.As(err, &apiErr) && apiErr.Status == 404
+}
+
+func isWorkerAPIError(err error) bool {
+	var apiErr *kubeadp.APIError
+	return errors.As(err, &apiErr)
 }

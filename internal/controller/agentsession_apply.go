@@ -143,6 +143,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	agent *kubeadpv1alpha1.Agent,
 	workerClient *kubeadp.Client,
 	workspaceDir string,
+	storedPhase *string,
 ) (*kubeadp.Session, ctrl.Result, bool, error) {
 	if err := r.ensureSessionFinalizer(ctx, session); err != nil {
 		return nil, ctrl.Result{}, true, err
@@ -155,7 +156,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	if session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseRunning && session.Status.HindsightBank != "" {
 		hindsightResolved.Bank = session.Status.HindsightBank
 	}
-	desiredHash := SessionConfigHashWithHindsight(agent, session, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
+	desiredHash := SessionConfigHashWithHindsight(agent, session, workspaceDir, hindsightResolved)
 
 	// A change to spec.repo or spec.instructions requires the orchestrator pod to
 	// roll (the clone init container / the instructions volume), so it can never be
@@ -163,7 +164,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	// a clear status until the roll has happened, instead of the "up to date" fast
 	// path below (which would hide the pending roll because ConfigHash ignores both).
 	if change, changed := classifyPendingSessionRoll(session); change.RequiresPodRoll {
-		rolled, res, err := r.waitForSessionPodRoll(ctx, session, agent, changed)
+		rolled, res, err := r.waitForSessionPodRoll(ctx, session, agent, changed, storedPhase)
 		if err != nil {
 			return nil, res, true, err
 		}
@@ -182,7 +183,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 			Message:            getErr.Error(),
 			ObservedGeneration: session.Generation,
 		})
-		if err := r.writeStatus(ctx, session); err != nil {
+		if err := r.writeStatus(ctx, session, storedPhase); err != nil {
 			return nil, ctrl.Result{}, true, err
 		}
 		return nil, ctrl.Result{RequeueAfter: sessionMinBackoff}, true, nil
@@ -192,7 +193,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	if err != nil {
 		sessionRunCredsRun(session).setCondition(metav1.ConditionFalse, runCredsReasonSettingsInvalid, err.Error())
 		logReconcileFailureFrom(ctx, err, "resolve the contexts of the session", session, logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
-		if err := r.writeStatus(ctx, session); err != nil {
+		if err := r.writeStatus(ctx, session, storedPhase); err != nil {
 			return nil, ctrl.Result{}, true, err
 		}
 		return nil, ctrl.Result{RequeueAfter: accessTokenRetryBackoff}, true, nil
@@ -230,17 +231,17 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Message:            "Waiting for the agent pod to roll with the session-clone init container",
 				ObservedGeneration: session.Generation,
 			})
-			if err := r.writeStatus(ctx, session); err != nil {
+			if err := r.writeStatus(ctx, session, storedPhase); err != nil {
 				return nil, ctrl.Result{}, true, err
 			}
 			return nil, ctrl.Result{RequeueAfter: sessionMinBackoff}, true, nil
 		}
 	}
 
-	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, contexts, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
+	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, contexts, workspaceDir, hindsightResolved)
 	if tokenErr != nil {
 		logReconcileFailureFrom(ctx, tokenErr, "request the access token of the session", session, logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
-		if err := r.writeStatus(ctx, session); err != nil {
+		if err := r.writeStatus(ctx, session, storedPhase); err != nil {
 			return nil, ctrl.Result{}, true, err
 		}
 		return nil, ctrl.Result{RequeueAfter: accessTokenRetryBackoff}, true, nil
@@ -256,7 +257,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Message:            "Waiting for the agent pod restart to remove the file-defined session before live apply",
 				ObservedGeneration: session.Generation,
 			})
-			if err := r.writeStatus(ctx, session); err != nil {
+			if err := r.writeStatus(ctx, session, storedPhase); err != nil {
 				return nil, ctrl.Result{}, true, err
 			}
 			return nil, ctrl.Result{RequeueAfter: 10 * time.Second}, true, nil
@@ -275,7 +276,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Message:            applyErr.Error(),
 				ObservedGeneration: session.Generation,
 			})
-			if err := r.writeStatus(ctx, session); err != nil {
+			if err := r.writeStatus(ctx, session, storedPhase); err != nil {
 				return nil, ctrl.Result{}, true, err
 			}
 			return nil, ctrl.Result{}, true, nil
@@ -287,7 +288,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Message:            fmt.Sprintf("Failed to apply session: %v", applyErr),
 				ObservedGeneration: session.Generation,
 			})
-			if err := r.writeStatus(ctx, session); err != nil {
+			if err := r.writeStatus(ctx, session, storedPhase); err != nil {
 				return nil, ctrl.Result{}, true, err
 			}
 			return nil, ctrl.Result{RequeueAfter: sessionApplyBackoff(session)}, true, nil
@@ -311,8 +312,11 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		// The apply carried a fresh token; without its record the next
 		// reconcile delivers a new one. The caller persists the condition.
 		run := sessionAccessTokenRun(session)
-		run.setIssued()
-		if err := run.record(ctx, r.Client, applyBody.AccessToken, agentBootID(agent)); err != nil {
+		withAccess := accessEnabled(session.Spec.Access) &&
+			firstRefusedAccessReason(session.Status.Access) == "" &&
+			accessAllGranted(session.Status.Access)
+		run.setIssued(withAccess)
+		if err := run.record(ctx, r.Client, applyBody.AccessToken, withAccess, agentBootID(agent)); err != nil {
 			log.FromContext(ctx).V(1).Info("recording the access token annotations failed", "error", err)
 		}
 	}
@@ -440,6 +444,7 @@ func (r *AgentSessionReconciler) waitForSessionPodRoll(
 	session *kubeadpv1alpha1.AgentSession,
 	agent *kubeadpv1alpha1.Agent,
 	changed []string,
+	storedPhase *string,
 ) (bool, ctrl.Result, error) {
 	rolled := true
 	for _, what := range changed {
@@ -472,7 +477,7 @@ func (r *AgentSessionReconciler) waitForSessionPodRoll(
 			Message:            message,
 			ObservedGeneration: session.Generation,
 		})
-		if err := r.writeStatus(ctx, session); err != nil {
+		if err := r.writeStatus(ctx, session, storedPhase); err != nil {
 			return false, ctrl.Result{}, err
 		}
 		return false, ctrl.Result{RequeueAfter: sessionMinBackoff}, nil

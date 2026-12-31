@@ -65,12 +65,15 @@ func (h *AccessHandler) GetRoles(w http.ResponseWriter, r *http.Request) {
 	var entries []accessRoleEntry
 
 	var roleList rbacv1.RoleList
-	if err := h.k8sClient.List(r.Context(), &roleList, client.InNamespace(namespace)); err != nil {
+	if err := h.k8sClient.List(r.Context(), &roleList, client.InNamespace(namespace), client.MatchingLabels{RoleLabelKey: RoleLabelValue}); err != nil {
 		writeK8sError(w, "Failed to list roles", err)
 		return
 	}
 	for i := range roleList.Items {
 		role := &roleList.Items[i]
+		if !hasRoleLabel(role) {
+			continue
+		}
 		if !h.operatorMayGrant("Role", namespace, role.Name) {
 			continue
 		}
@@ -86,12 +89,15 @@ func (h *AccessHandler) GetRoles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var crList rbacv1.ClusterRoleList
-	if err := h.k8sClient.List(r.Context(), &crList); err != nil {
+	if err := h.k8sClient.List(r.Context(), &crList, client.MatchingLabels{RoleLabelKey: RoleLabelValue}); err != nil {
 		writeK8sError(w, "Failed to list cluster roles", err)
 		return
 	}
 	for i := range crList.Items {
 		cr := &crList.Items[i]
+		if !hasRoleLabel(cr) {
+			continue
+		}
 		if !h.operatorMayGrant("ClusterRole", "", cr.Name) {
 			continue
 		}

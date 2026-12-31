@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -763,6 +764,11 @@ func (h *JobActionHandler) Export(w http.ResponseWriter, r *http.Request) {
 	_ = gz.Close()
 }
 
+// diffServeLimit is the largest diff the operator serves over the REST API.
+// A larger diff is not a failure of the job or the worker; the 413 answer
+// names the limit and the way to see the changes (kubeadp-cli, file list).
+const diffServeLimit = 16 << 20 // 16 MiB
+
 // Diff handles GET .../jobs/{name}/diff
 func (h *JobActionHandler) Diff(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
@@ -776,8 +782,14 @@ func (h *JobActionHandler) Diff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	diffStr, err := adpClient.Diff(r.Context(), jobID, stat)
+	diffStr, err := adpClient.DiffLimited(r.Context(), jobID, stat, diffServeLimit)
 	if err != nil {
+		var tooLarge *kubeadp.DiffTooLargeError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "DiffTooLarge",
+				fmt.Sprintf("the diff of this job is larger than the %d MiB limit served by the operator; inspect the changes in the job's file list, or read the full patch on the Agent with kubeadp-cli job diff <job-id>", diffServeLimit>>20))
+			return
+		}
 		writeWorkerError(w, err)
 		return
 	}

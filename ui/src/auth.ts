@@ -8,8 +8,23 @@ const EXP_KEY = 'kubeadp.token.exp';
 const REFRESH_HEADER = { 'X-Requested-With': 'kubeadp' };
 export const SESSION_EVENT = 'kubeadp-session-changed';
 export const FORBIDDEN_EVENT = 'kubeadp-forbidden';
-/** Lookups that only decide what is offered: a refusal is no news to the user. */
-const OPTIONAL_LOOKUPS = /\/api\/v1\/(namespaces|system\/logs)$/;
+/**
+ * Lists: a refusal is no notice, the page itself says which right is missing.
+ * Everything else (an object, a change) still announces it.
+ */
+const LISTS =
+  /\/api\/v1\/(?:namespaces|system\/logs|(?:namespaces\/[^/]+\/)?(?:access\/roles|clusterroles|roles|jobs|agents|agentsessions|agenttemplates|cronjobs|projects|teams|a2apolicies))$/;
+
+/** The message of a refusal: JSON or plain text. */
+function refusalMessage(raw: string): string {
+  try {
+    const body = JSON.parse(raw);
+    return body?.message || body?.error || 'forbidden';
+  } catch {
+    return raw.trim();
+  }
+}
+
 // Refusals already announced: lists are polled, the notice appears once.
 const announcedRefusals = new Set<string>();
 export const AUTH_REQUIRED_EVENT = 'kubeadp-auth-required';
@@ -323,13 +338,15 @@ export function installAuthFetch(): void {
       // signed in (the banner explains) instead of asking for a login.
       if (response.status === 401 && providerDownAt === null) window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
     }
-    if (sameOriginApi && response.status === 403 && !OPTIONAL_LOOKUPS.test(url.split('?')[0])) {
-      // Signed in, but Kubernetes RBAC refuses: say so instead of showing empty lists.
-      const text = (await response.clone().text().catch(() => '')).trim();
-      const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-      if (method.toUpperCase() !== 'GET' || !announcedRefusals.has(text)) {
-        announcedRefusals.add(text);
-        window.dispatchEvent(new CustomEvent(FORBIDDEN_EVENT, { detail: text }));
+    if (sameOriginApi && response.status === 403) {
+      const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+      if (method !== 'GET' || !LISTS.test(url.split('?')[0])) {
+        // Signed in, but Kubernetes RBAC refuses: say so instead of showing empty lists.
+        const text = refusalMessage(await response.clone().text().catch(() => ''));
+        if (method !== 'GET' || !announcedRefusals.has(text)) {
+          announcedRefusals.add(text);
+          window.dispatchEvent(new CustomEvent(FORBIDDEN_EVENT, { detail: text }));
+        }
       }
     }
     return response;

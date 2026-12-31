@@ -200,7 +200,7 @@ class Cluster:
 
         Job worktrees live in the Agent server Deployment pod, which is labelled
         app.kubernetes.io/component=server + app.kubernetes.io/instance=<agent>
-        + kubeadp.io/agent=<agent>; the executor container is "kubeadp-agent".
+        + kubeadp.io/agent=<agent>; the server container is "kubeadp-agent".
         """
         out = self._run(
             "kubectl", "get", "pod", "-n", namespace,
@@ -590,10 +590,11 @@ class Cluster:
             self._projects[namespace].append(name)
         return self.get("project", name, namespace) or obj
 
-    def default_disk(self) -> Dict[str, Any]:
-        """The filesystem the worker mounts, via `df` in an Agent server pod.
+    def default_disk(self, namespace: str) -> Dict[str, Any]:
+        """The filesystem the worker mounts, via `df` in the Agent server pod of
+        the namespace (pods of other namespaces may run on another node).
         Returns {total_bytes, used_bytes, available_bytes, used_percent}."""
-        pods = self._run("kubectl", "get", "pod", "-A",
+        pods = self._run("kubectl", "get", "pod", "-n", namespace,
                          "-l", "app.kubernetes.io/component=server", "-o", "json",
                          allow_fail=True)
         items = (json.loads(pods or "null") or {}).get("items", []) or []

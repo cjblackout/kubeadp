@@ -80,6 +80,31 @@ function formatBytes(bytes: number | undefined): string {
   return `${value.toFixed(1)} ${units[i]}`;
 }
 
+// parseQuantityBytes parses a Kubernetes storage quantity (e.g. "10Gi", "500Mi",
+// "5G", or plain bytes) into a byte count, or returns undefined if unrecognized.
+function parseQuantityBytes(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const match = /^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti|Pi|K|M|G|T|P)?$/.exec(raw.trim());
+  if (!match) return undefined;
+  const num = Number(match[1]);
+  if (!Number.isFinite(num)) return undefined;
+  const unit = match[2] ?? '';
+  const multipliers: Record<string, number> = {
+    '': 1,
+    Ki: 1024,
+    Mi: 1024 ** 2,
+    Gi: 1024 ** 3,
+    Ti: 1024 ** 4,
+    Pi: 1024 ** 5,
+    K: 1000,
+    M: 1000 ** 2,
+    G: 1000 ** 3,
+    T: 1000 ** 4,
+    P: 1000 ** 5,
+  };
+  return Math.round(num * (multipliers[unit] ?? 1));
+}
+
 function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namespace: string; name: string; suspended: boolean; onSuccess: () => void }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -611,11 +636,23 @@ function AgentDetailPage() {
                   <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Storage</h3>
                   {volumes.length > 0 ? (
                     <div className="space-y-2">
-                      {volumes.map((vol) => (
+                      {volumes.map((vol) => {
+                        const wantedBytes = parseQuantityBytes(vol.size);
+                        const differs =
+                          vol.requestedBytes !== undefined &&
+                          wantedBytes !== undefined &&
+                          wantedBytes !== vol.requestedBytes;
+                        return (
                         <div key={vol.label} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                           <div className="flex items-center justify-between gap-3">
                             <span className="text-sm font-medium text-stone-800">{vol.label}</span>
-                            <span className="text-xs text-stone-500 font-mono">{vol.size}</span>
+                            {differs ? (
+                              <span className="text-xs text-amber-700 font-mono">
+                                {formatBytes(vol.requestedBytes)} (wanted {vol.size})
+                              </span>
+                            ) : (
+                              <span className="text-xs text-stone-500 font-mono">{vol.size}</span>
+                            )}
                           </div>
                           {vol.usedBytes !== undefined && (
                             <p className="text-xs text-stone-700 mt-1.5 font-mono">
@@ -623,7 +660,7 @@ function AgentDetailPage() {
                               {vol.requestedBytes !== undefined && (
                                 <>
                                   {' '}
-                                  <span className="text-stone-400">· Requested</span> {formatBytes(vol.requestedBytes)}
+                                  <span className="text-stone-400">· {differs ? 'Claim' : 'Requested'}</span> {formatBytes(vol.requestedBytes)}
                                 </>
                               )}
                             </p>
@@ -633,7 +670,8 @@ function AgentDetailPage() {
                             {vol.storageClassName ? ` · storage class ${vol.storageClassName}` : ' · default storage class'}
                           </p>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="bg-stone-50 rounded-lg p-3 border border-stone-100 text-xs text-stone-600">

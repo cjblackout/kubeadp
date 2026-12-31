@@ -15,7 +15,7 @@ kubectl get <kind> <name> -o jsonpath='{range .status.conditions[*]}{.type}={.st
 
 | Type | Reasons | Meaning | What to do |
 | --- | --- | --- | --- |
-| `Ready` | `DeploymentReady`, `DeploymentNotReady`, `DeploymentCreationFailed`, `AgentSuspended` | Overall readiness of the Agent Deployment. | Inspect pod events or resume the Agent if suspended. |
+| `Ready` | `Ready`, `InitFailed`, `Suspended`, `DeploymentNotFound`, `DeploymentNotReady`, `WorkerNotReady` | Overall readiness of the Agent; follows `status.ready`, overridden by `InitFailed` with the termination message while an init container is currently failing. | Fix the cause named in the `InitFailed` message, resume the Agent, or inspect the deployment and worker. |
 | `WorkerReachable` | `WorkerReachable`, `WorkerUnreachable` | Single reachability source for the Agent daemon API. | Check pod readiness, logs, and NetworkPolicy on port `4096`. |
 | `WorkerSyncStale` | `WorkerSyncFresh`, `WorkerSyncStale` | Whether the worker info snapshot is current. | Wait for recovery or restore daemon connectivity. |
 | `ServerHealthy` / `ServerReady` | `Ready`, `DeploymentNotReady` | Health of the Agent server listener. | Inspect container logs and readiness probe results. |
@@ -26,14 +26,15 @@ kubectl get <kind> <name> -o jsonpath='{range .status.conditions[*]}{.type}={.st
 | `EngineSetupRequired` | `Ready`, `SetupRequired`, `SetupBlocked` | Headless startup/terms state of the engine. | Set `spec.acceptTerms: true` or answer the blocking interactive screen. |
 | `SandboxReady` | `ProbePassed`, `ProbeFailed`, `NotReported` | Sandbox health reported by the daemon. | Fix the reported sandbox error; new Jobs stay `Queued` while `False`. |
 | `MountsVisible` | `Visible`, `Invisible` | Whether extra mounts/env vars are visible inside sandboxed runs. | Move mounts out of `/tmp` or into visible roots. |
-| `InstructionsLoaded` | `Loaded`, `NotConfigured`, `Missing` | Whether configured global instruction files exist. | Check the ConfigMap referenced by `spec.sessions.instructions`. |
+| `InstructionsLoaded` | `Loaded`, `ExceedLimit`, `NotConfigured`, `Missing` | Whether configured global instruction files exist, and whether their size exceeds the engine's per-file rule limit (`status.worker.instructions.limitBytes`; stays `True` when nothing is lost). | Check the ConfigMap referenced by `spec.sessions.instructions`, or shorten the file if `ExceedLimit` is reported. |
 | `CompactionPartlySupported` | `CompactionPartlySupported` (removed when fully supported) | One or more set compaction fields are ignored by the engine. | Remove unsupported fields or switch engine. |
 | `QuotaOK` | `ProviderQuotaOK`, `ProviderQuotaExceeded`, `ProviderQuotaUnreadable`, `NoProviderQuota` | Provider quota reachability and threshold status. | Check provider credentials, network access, and quota windows. |
 | `HostsChangeBlocked` | `JobsRunning`, `HostsSessions` | Removal of `jobs` or `sessions` from `spec.hosts` is waiting. | Finish or delete remaining Jobs or AgentSessions. |
 | `UpdatePending` | `JobsRunning`, `UpdateApplied` | A pod-template update is waiting for running Jobs. | Wait for completion or set `spec.updatePolicy.maxWait`. |
 | `DeprecatedOrchestrator` | `DeprecatedField` | Agent still uses deprecated `spec.orchestrator`. | Move settings to `spec.sessions`. |
 | `StandbyConfigWarning` | `Enabled` | Warning about standby configuration. | Review `spec.standby.idleTimeout`. |
-| `StorageBounded` | `Bounded`, `StorageExceeded` | Whether persistence limits storage growth. | Enable persistence or monitor ephemeral disk usage. |
+| `StorageBounded` | `Bounded`, `StorageExceeded` | Whether measured volume usage fits within the actual claim size (`.status.capacity`, else `.spec.resources.requests`). | Clean up finished Jobs, lower `gcMaxAgeDays`, or expand the claim. |
+| `StorageExpansion` | `Resizing`, `FileSystemResizePending`, `ExpansionNotAllowed`, `ExpansionFailed`, `ShrinkNotSupported`, `StorageClassNotFound`, `ClaimNotBound` | Progress or blocker for a requested PVC size change (removed when `.status.capacity` reaches the wanted size and no resize is pending). | Wait for resize, allow the pod restart, fix the quota/RBAC/policy refusal, or move to a new claim manually when expansion is not supported. |
 | `MemoryReady` | `Ready`, `SavesFailing` | Whether Hindsight memory saves are healthy (fails after >10m of save errors). | Check the Hindsight server URL, credentials, and Agent logs. |
 | `Suspended` | `AgentSuspended`, `Active` | Whether the Agent is scaled to zero replicas. | Set `spec.suspend: false` to resume. |
 | `ReconcileError` | `ReconcileError`, `ReconcilePanic`, `StatusFallback` | Controller hit an unexpected error or status fallback. | Check controller logs for the reconcile error. |
@@ -42,7 +43,7 @@ kubectl get <kind> <name> -o jsonpath='{range .status.conditions[*]}{.type}={.st
 
 | Type | Reasons | Meaning | What to do |
 | --- | --- | --- | --- |
-| `Ready` | `WorkerJobStarted`, `SubmitRetrying`, `SubmitRefused`, `SubmitFailed`, `RunningVerified`, `RunningActivityObserved`, `RunningLegacyWorker`, `LivenessUnverified`, `VerifyingAfterRestart`, `Paused`, `Completed`, `AlreadyTerminal`, `WorkerUnreachable`, `Lost`, `JobStalled` | Current lifecycle and submission state of the Job. | Check message and Agent reachability for submit or verification errors. |
+| `Ready` | `WorkerJobStarted`, `JobResumed`, `SubmitRetrying`, `SubmitRefused`, `SubmitFailed`, `RunningVerified`, `RunningActivityObserved`, `RunningLegacyWorker`, `LivenessUnverified`, `VerifyingAfterRestart`, `Paused`, `Completed`, `AlreadyTerminal`, `WorkerUnreachable`, `Lost`, `JobStalled` | Current lifecycle and submission state of the Job. `JobResumed` marks a Job that followed its worker job after a restart of the Agent (the first `startTime`, the timeout and the stall state are kept). | Check message and Agent reachability for submit or verification errors. |
 | `Queued` | `Pending`, `AgentAtCapacity`, `QuotaExceeded`, `AgentSuspended`, `AgentServerNotReady`, `AgentSandboxNotReady`, `UpdatePending`, `CapacityAvailable`, `NoLimits` | Job is waiting for a free slot, quota, sandbox readiness, update, or un-suspension. | Wait for capacity/readiness or resume the Agent. |
 | `ActionQueued` | `WaitingForCapacity`, `WaitingForQuota`, `WaitingForAgent`, `WaitingForWorker`, `NoQueuedActions` | An execution-starting action (such as `retry`) waits for admission. | Wait for admission; times out after `30m` if blocked permanently. |
 | `Succeeded` | `Completed`, `Failed`, `Incomplete`, `QuotaExhausted`, `Killed`, `SelfTerminated` | Terminal outcome of the Job. | Inspect outputs, diff, and transcript. |
@@ -53,7 +54,7 @@ kubectl get <kind> <name> -o jsonpath='{range .status.conditions[*]}{.type}={.st
 | `QuotaWarning` | `HeldForQuota`, `ProviderQuotaUnreadable`, `Pending` | Job was held or warned under `Warn`/`Audit` quota enforcement. | Wait for reset, adjust thresholds, or override if permitted. |
 | `AgentAvailable` | `AgentAvailable`, `AgentNotFound`, `AgentSuspended`, `AgentError`, `AgentDoesNotHostJobs`, `ProjectNotAttached`, `RepositoryRequired` | Whether the target Agent can accept the Job. | Ensure the Agent exists, hosts `jobs`, attaches the Project, and is not suspended. |
 | `AccessGranted` | `AccessPending`, `AccessRefused` | Whether `spec.access` role bindings and own rules exist. | Allow-list the role in `controller.access.grantableRoles` or grant `bind`/`escalate`. |
-| `AccessToken` | `TokenRequestFailed`, `DeliveryFailed`, `Unsupported` | Whether the run's projected Kubernetes API token was issued and delivered. | Check `controller.access.apiAudiences` and daemon capabilities. |
+| `AccessToken` | `Issued`, `ServerTokenPending`, `AccessRefused`, `Revoked`, `TokenRequestFailed`, `DeliveryFailed`, `Unsupported` | Delivery of the run's own-account tokens: the server token (every run) and the projected Kubernetes API token (only while `spec.access` is granted). `AccessRefused` carries the refusal reason; `Revoked` stays until the access is granted again. | Check `controller.access.apiAudiences`, the access bindings, and daemon capabilities. |
 | `Credentials` | `Delivered`, `Revoked`, `SecretNotFound`, `SecretKeyMissing`, `InvalidCredential`, `DeliveryFailed`, `MountPathUnsupported`, `PayloadTooLarge`, `SettingsInvalid`, `Unsupported` | Delivery state of per-run `spec.credentials`. | Verify the referenced Secret, key, and mount path exist and are permitted. |
 | `ReconcileError` | `ReconcileError`, `ReconcilePanic`, `StatusFallback` | Controller reconcile or status update issue. | Inspect controller logs. |
 
@@ -62,7 +63,7 @@ kubectl get <kind> <name> -o jsonpath='{range .status.conditions[*]}{.type}={.st
 | Resource | Type | Reasons | Meaning |
 | --- | --- | --- | --- |
 | `CronJob` | `Ready` | `Scheduled`, `Suspended`, `RunSkipped`, `MissedDeadline`, `InvalidSchedule` | Tracks cron schedule validity, suspension, skipped runs, and missed deadlines. |
-| `AgentSession` | `Ready`, `Supervised`, `Applied`, `Credentials`, `ShareReady`, `AccessGranted`, `AccessToken`, `QuotaDenied`, `ReconcileError` | `Supervised`: `Synchronized`, `WorkerUnreachable`, `AgentStarting`, `ClientBuildFailed`, `NotReported`; `Applied`: `Applied`, `AppliedPendingRestart`, `RequiresPodRoll`, `ApplyFailed`, `InvalidConfig`; `Credentials`: same as Job; `QuotaDenied`: `ProviderQuotaDenied` | Tracks supervisor status (including suspend/resume failures), live apply, credentials, share link, quota, and `spec.access`. |
+| `AgentSession` | `Ready`, `Supervised`, `Applied`, `Credentials`, `ShareReady`, `AccessGranted`, `AccessToken`, `Memory`, `QuotaDenied`, `ReconcileError` | `Supervised`: `Synchronized`, `WorkerUnreachable`, `AgentStarting`, `ClientBuildFailed`, `NotReported`; `Applied`: `Applied`, `AppliedPendingRestart`, `RequiresPodRoll`, `ApplyFailed`, `InvalidConfig`; `Credentials`: same as Job; `Memory`: `Configured`, `NotEnabled`, `AddressMissing`, `SavesFailing`; `QuotaDenied`: `ProviderQuotaDenied` | Tracks supervisor status (including suspend/resume failures), live apply, credentials, share link, quota, and `spec.access`. |
 | `Project` | `Valid` | `Valid`, `InvalidProjects`, `InvalidContexts` | Validates Project repositories, contexts, and attached configuration. |
 | `Team` | `Ready`, `MembersReady`, `A2AReady` | `Valid`, `NoAgents`, `AllMembersReady`, `MembersExist`, `Enabled`, `Disabled` | Tracks Team membership readiness and A2A enabled/disabled state. |
 | `A2APolicy` | `Ready` | `Ready`, `InvalidRule` | Confirms every rule selector, action, and CEL expression is enforceable. |

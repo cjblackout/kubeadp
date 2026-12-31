@@ -55,9 +55,18 @@ spec:
       {{- end }}
     {{- end }}
   {{- end }}
-  {{- if and .Values.kubeadpConfig.workerDefaults .Values.kubeadpConfig.workerDefaults.stallPolicy }}
-  {{- $sp := .Values.kubeadpConfig.workerDefaults.stallPolicy }}
+  {{- if .Values.kubeadpConfig.workerDefaults }}
+  {{- $wd := .Values.kubeadpConfig.workerDefaults }}
+  {{- $hasWorkerDefaults := false }}
+  {{- range list $wd.gcMaxAgeDays $wd.stallMinutes $wd.stallPolicy $wd.launchTimeoutSecs $wd.shutdownGraceSecs $wd.defaultEffort $wd.maxRuntime $wd.proxy $wd.hindsight $wd.a2a }}
+  {{- if not (kindIs "invalid" .) }}
+  {{- $hasWorkerDefaults = true }}
+  {{- end }}
+  {{- end }}
+  {{- if $hasWorkerDefaults }}
   workerDefaults:
+    {{- if and (hasKey $wd "stallPolicy") (not (kindIs "invalid" $wd.stallPolicy)) }}
+    {{- $sp := $wd.stallPolicy }}
     stallPolicy:
       {{- if and (hasKey $sp "enabled") (not (kindIs "invalid" $sp.enabled)) }}
       enabled: {{ $sp.enabled }}
@@ -74,6 +83,14 @@ spec:
       {{- with $sp.backoffMax }}
       backoffMax: {{ . | quote }}
       {{- end }}
+    {{- end }}
+    {{- range $field := list "gcMaxAgeDays" "stallMinutes" "launchTimeoutSecs" "shutdownGraceSecs" "defaultEffort" "maxRuntime" "proxy" "hindsight" "a2a" }}
+    {{- $value := index $wd $field }}
+    {{- if not (kindIs "invalid" $value) }}
+    {{- dict $field $value | toYaml | nindent 4 }}
+    {{- end }}
+    {{- end }}
+  {{- end }}
   {{- end }}
   {{- range $field := list "agentDefaults" "jobDefaults" "proxy" "cleanup" "a2a" }}
   {{- with index $.Values.kubeadpConfig $field }}

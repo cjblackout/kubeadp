@@ -13,8 +13,8 @@ interface StatusBadgeProps {
 function StatusBadge({ phase, tone }: StatusBadgeProps) {
   const lowerPhase = phase.toLowerCase();
 
-  const style = getJobStatusStyle(tone ? TONES[tone] : phase);
-  const isActive = lowerPhase === 'running' || lowerPhase === 'queued' || lowerPhase === 'compacting';
+  const style = getJobStatusStyle(tone ? TONES[tone] : lowerPhase === 'restarting' ? 'queued' : phase);
+  const isActive = lowerPhase === 'running' || lowerPhase === 'queued' || lowerPhase === 'compacting' || lowerPhase === 'restarting';
 
   return (
     <span

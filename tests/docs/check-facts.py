@@ -6,11 +6,13 @@ occur in the Go, Rust or console sources, bold labels in numbered steps must occ
 the console sources, kubeadp.io keys and Helm values must exist.
 """
 import glob
+import os
 import re
 import sys
 
 import yaml
 
+AGENTS_MD_MAX_BYTES = 24000
 SKIP = ("/reference/resources/", "/reference/helm-values", "/reference/rest-api", "/reference/command-line", "/upgrade-", "/releases/")
 
 
@@ -79,6 +81,11 @@ def main():
                         problems.append((path, f"console label {label}"))
     for path, what in dict.fromkeys(problems):
         print(f"{path}: {what} does not exist")
+    if os.path.isfile("AGENTS.md"):
+        size = os.path.getsize("AGENTS.md")
+        if size > AGENTS_MD_MAX_BYTES:
+            print(f"AGENTS.md: size {size} bytes exceeds the {AGENTS_MD_MAX_BYTES}-byte limit (Antigravity truncates rule files above this size); move descriptions to docs and keep rules and links")
+            problems.append(("AGENTS.md", f"size {size} > {AGENTS_MD_MAX_BYTES}"))
     return 1 if problems else 0
 
 

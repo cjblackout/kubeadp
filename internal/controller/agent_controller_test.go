@@ -11,6 +11,9 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -352,6 +355,94 @@ var _ = Describe("AgentController", func() {
 		})
 	})
 
+	Context("When the size of an Agent volume is raised", func() {
+		It("Should raise the request of the bound claim and follow the resize", func() {
+			agentName := "test-grow-volume-agent"
+			allow := true
+			class := &storagev1.StorageClass{
+				ObjectMeta:           metav1.ObjectMeta{Name: "test-expandable"},
+				Provisioner:          "example.com/none",
+				AllowVolumeExpansion: &allow,
+			}
+			Expect(k8sClient.Create(ctx, class)).Should(Succeed())
+
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: agentName, Namespace: agentNamespace},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
+					Persistence: &kubeadpv1alpha1.PersistenceConfig{
+						Sessions: &kubeadpv1alpha1.VolumePersistence{StorageClassName: &class.Name, Size: "1Gi"},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
+
+			By("Binding the claim, as the storage does")
+			key := types.NamespacedName{Name: ServerSessionPVCName(agentName), Namespace: agentNamespace}
+			setCapacity := func(size string) func() error {
+				return func() error {
+					var pvc corev1.PersistentVolumeClaim
+					if err := k8sClient.Get(ctx, key, &pvc); err != nil {
+						return err
+					}
+					if pvc.Spec.VolumeName == "" {
+						pvc.Spec.VolumeName = "test-grow-volume"
+						if err := k8sClient.Update(ctx, &pvc); err != nil {
+							return err
+						}
+					}
+					pvc.Status.Phase = corev1.ClaimBound
+					pvc.Status.Capacity = corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(size)}
+					return k8sClient.Status().Update(ctx, &pvc)
+				}
+			}
+			Eventually(setCapacity("1Gi"), timeout, interval).Should(Succeed())
+
+			By("Raising the size in the Agent")
+			agentKey := types.NamespacedName{Name: agentName, Namespace: agentNamespace}
+			setSize := func(size string) func() error {
+				return func() error {
+					var current kubeadpv1alpha1.Agent
+					if err := k8sClient.Get(ctx, agentKey, &current); err != nil {
+						return err
+					}
+					current.Spec.Persistence.Sessions.Size = size
+					return k8sClient.Update(ctx, &current)
+				}
+			}
+			expansion := func() string {
+				var current kubeadpv1alpha1.Agent
+				if err := k8sClient.Get(ctx, agentKey, &current); err != nil {
+					return err.Error()
+				}
+				if cond := meta.FindStatusCondition(current.Status.Conditions, AgentConditionStorageExpansion); cond != nil {
+					return cond.Reason
+				}
+				return ""
+			}
+			Eventually(setSize("2Gi"), timeout, interval).Should(Succeed())
+			Eventually(func() string {
+				var pvc corev1.PersistentVolumeClaim
+				if err := k8sClient.Get(ctx, key, &pvc); err != nil {
+					return err.Error()
+				}
+				return pvc.Spec.Resources.Requests.Storage().String()
+			}, timeout, interval).Should(Equal("2Gi"))
+			Eventually(expansion, timeout, interval).Should(Equal("Resizing"))
+
+			By("Finishing the resize, as the storage does")
+			Eventually(setCapacity("2Gi"), timeout, interval).Should(Succeed())
+			Eventually(expansion, timeout, interval).Should(BeEmpty())
+
+			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, class)).Should(Succeed())
+		})
+	})
+
 	Context("When suspending an Agent", func() {
 		It("Should scale Deployment to 0 replicas and set Suspended status", func() {
 			agentName := "test-suspend-agent"
@@ -452,6 +543,56 @@ var _ = Describe("AgentController", func() {
 				}
 				return a.Status.Suspended
 			}, timeout, interval).Should(BeFalse())
+
+			By("Cleaning up the Agent")
+			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
+		})
+	})
+
+	Context("When the Agent Ready condition follows status.ready", func() {
+		agentCondition := func(agentName, condType string) *metav1.Condition {
+			var a kubeadpv1alpha1.Agent
+			if err := k8sClient.Get(ctx, types.NamespacedName{
+				Name: agentName, Namespace: agentNamespace,
+			}, &a); err != nil {
+				return nil
+			}
+			return meta.FindStatusCondition(a.Status.Conditions, condType)
+		}
+
+		It("Should report DeploymentNotReady while the deployment rolls out and Suspended when suspended", func() {
+			agentName := "test-ready-condition-agent"
+
+			By("Creating an Agent")
+			agent := &kubeadpv1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: agentName, Namespace: agentNamespace},
+				Spec: kubeadpv1alpha1.AgentSpec{
+					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
+					Port:         4096,
+				},
+			}
+			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
+
+			By("Expecting the Ready condition to report the deployment not ready")
+			Eventually(func() bool {
+				cond := agentCondition(agentName, "Ready")
+				return cond != nil && cond.Status == metav1.ConditionFalse && cond.Reason == "DeploymentNotReady"
+			}, timeout, interval).Should(BeTrue(), "the Ready condition must follow status.ready while the deployment is not rolled out")
+
+			By("Suspending the Agent")
+			var updatedAgent kubeadpv1alpha1.Agent
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: agentName, Namespace: agentNamespace}, &updatedAgent)).Should(Succeed())
+			updatedAgent.Spec.Suspend = true
+			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
+
+			By("Expecting the Ready condition to report Suspended")
+			Eventually(func() bool {
+				cond := agentCondition(agentName, "Ready")
+				return cond != nil && cond.Status == metav1.ConditionFalse && cond.Reason == "Suspended"
+			}, timeout, interval).Should(BeTrue(), "a suspended Agent must carry a consistent Ready condition")
 
 			By("Cleaning up the Agent")
 			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())

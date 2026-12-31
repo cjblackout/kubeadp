@@ -424,6 +424,7 @@ pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
             "request failed"
         );
     } else if status == StatusCode::CONFLICT {
+        obs::mark_current_request_failure_logged();
         tracing::debug!(
             component = "server",
             method = method,
@@ -436,6 +437,7 @@ pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
             "request conflict"
         );
     } else if status == StatusCode::TOO_MANY_REQUESTS {
+        obs::mark_current_request_failure_logged();
         tracing::warn!(
             component = "server",
             method = method,
@@ -448,6 +450,7 @@ pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
             "request rate limited"
         );
     } else {
+        obs::mark_current_request_failure_logged();
         tracing::info!(
             component = "server",
             method = method,

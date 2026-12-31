@@ -1,22 +1,32 @@
 // Copyright Contributors to the kubeadp project
 
-//! Per-run Kubernetes access credentials (`spec.access`).
+//! Per-run credentials.
 //!
-//! The operator issues a short-lived ServiceAccount token bound to a run and
+//! The operator issues short-lived tokens of the run's own ServiceAccount and
 //! delivers the payload to this daemon: embedded in the job start request and
 //! in the session apply request (so the files exist before the process
-//! starts), afterwards renewed over the dedicated `access-token` routes. This
-//! module materializes the payload as a private per-run directory holding
+//! starts), afterwards renewed over the dedicated `access-token` routes. Every
+//! payload carries `server_token`, the token with the audience of the kubeadp
+//! server that the run's `kubeadp-cli` presents on the operator REST API; a
+//! run whose `spec.access` was granted additionally carries `token`, the
+//! token without audience that the run's kubectl uses against the Kubernetes
+//! API.
+//!
+//! This module materializes the payload as a private per-run directory
+//! holding `server-token`, and for a run with granted access additionally
 //! `token`, `ca.crt` and a `kubeconfig` whose user entry uses `tokenFile`, so
 //! kubectl and every client library read a renewed token by themselves -- no
-//! restart of the pod, the daemon or the run.
+//! restart of the pod, the daemon or the run. The sandbox mounts the
+//! DIRECTORY (not the files) read-only at the same path, so a renewed token
+//! written by rename inside the directory becomes visible to the run, and
+//! `KUBECONFIG` points at the kubeconfig inside it.
 //!
-//! The sandbox mounts the DIRECTORY (not the files) read-only at the same
-//! path, so a renewed token written by rename inside the directory becomes
-//! visible to the run, and `KUBECONFIG` points at the kubeconfig inside it.
-//! The token is never stored in the state database, never returned by an API
-//! and never logged; the marker under the state root records only THAT a run
-//! has access, so a pod roll can recreate the (wiped) runtime directory.
+//! The tokens are never stored in the state database, never returned by an
+//! API and never logged. The marker under the state root records the run's
+//! ENTITLEMENT (`full`: server token + Kubernetes token, `server`: server
+//! token only), so after a pod roll wipes the runtime directory the run's
+//! environment -- grants and variables -- is complete from the very start,
+//! before the operator re-delivers the token a few seconds later.
 
 use std::fs;
 use std::io::{self, Write};
@@ -28,8 +38,28 @@ use serde::Deserialize;
 
 /// Environment variable pointing the run at the per-run kubeconfig.
 pub const KUBECONFIG_ENV: &str = "KUBECONFIG";
+/// Environment variable pointing the run at the per-run server token (the
+/// token of its own ServiceAccount with the audience of the kubeadp server).
+/// The run's `kubeadp-cli` reads it from the file it names, so it works
+/// without `--server` and `--token`.
+pub const SERVER_TOKEN_ENV: &str = "KUBEADP_TOKEN_FILE";
+/// Environment variable with the operator server base URL. The daemon
+/// exports it for every run, so the run's `kubeadp-cli` resolves the server
+/// without `--server` (the flag binds the same name).
+pub const SERVER_ENV: &str = "KUBEADP_SERVER";
+/// Environment variable with the namespace the run executes in. The daemon
+/// exports it for every run, so the run's `kubeadp-cli` resolves the target
+/// namespace without `--namespace` (the flag binds the same name).
+pub const NAMESPACE_ENV: &str = "KUBEADP_NAMESPACE";
+/// Environment variable in the DAEMON's environment with the operator
+/// control-plane base URL (injected by the controller); the daemon copies it
+/// into the runs' `SERVER_ENV`.
+pub const OPERATOR_URL_ENV: &str = "KUBEADP_A2A_OPERATOR_URL";
 /// Token payload file names inside a per-run access directory.
 pub const TOKEN_FILE: &str = "token";
+/// The run's own ServiceAccount token with the audience of the kubeadp
+/// server, delivered for every run.
+pub const SERVER_TOKEN_FILE: &str = "server-token";
 pub const CA_FILE: &str = "ca.crt";
 pub const KUBECONFIG_FILE: &str = "kubeconfig";
 /// Override for the runtime root (tests and unusual deployments).
@@ -41,14 +71,18 @@ const RUNTIME_ROOT: &str = "/run/kubeadp-agent";
 /// read the token through its own file grants).
 const TEMP_ROOT: &str = "kubeadp-agent-access";
 
-/// The Kubernetes API token the operator delivers for one run.
+/// The tokens the operator delivers for one run.
 ///
 /// Deserialized from the operator's payloads; never serialized back (the
-/// token must not leave the daemon through any API response). The `Debug`
-/// implementation hides the token so accident logs stay safe.
+/// tokens must not leave the daemon through any API response). The `Debug`
+/// implementation hides the tokens so accident logs stay safe. `token` is
+/// empty for a run without granted `spec.access`; `server_token` is present
+/// for every run.
 #[derive(Clone, Deserialize)]
 pub struct AccessTokenPayload {
     pub token: String,
+    #[serde(default)]
+    pub server_token: String,
     pub expires_at: String,
     #[serde(default)]
     pub server: String,
@@ -66,6 +100,7 @@ impl std::fmt::Debug for AccessTokenPayload {
             .field("ca", &self.ca)
             .field("namespace", &self.namespace)
             .field("token", &"[REDACTED]")
+            .field("server_token", &"[REDACTED]")
             .finish()
     }
 }
@@ -190,6 +225,23 @@ fn kubeconfig_json(dir: &Path, payload: &AccessTokenPayload) -> String {
 
 fn write_run_files(dir: &Path, payload: &AccessTokenPayload) -> io::Result<()> {
     ensure_dir(dir)?;
+    if payload.server_token.trim().is_empty() {
+        let _ = fs::remove_file(dir.join(SERVER_TOKEN_FILE));
+    } else {
+        write_file_atomic(
+            dir,
+            SERVER_TOKEN_FILE,
+            &format!("{}\n", payload.server_token),
+        )?;
+    }
+    if payload.token.trim().is_empty() {
+        // The run's Kubernetes access is gone (revoked or never granted):
+        // drop its files so the run loses the credentials at once.
+        let _ = fs::remove_file(dir.join(TOKEN_FILE));
+        let _ = fs::remove_file(dir.join(CA_FILE));
+        let _ = fs::remove_file(dir.join(KUBECONFIG_FILE));
+        return Ok(());
+    }
     write_file_atomic(dir, TOKEN_FILE, &format!("{}\n", payload.token))?;
     if payload.ca.trim().is_empty() {
         let _ = fs::remove_file(dir.join(CA_FILE));
@@ -203,7 +255,12 @@ fn write_run_files(dir: &Path, payload: &AccessTokenPayload) -> io::Result<()> {
 ///
 /// The marker goes down BEFORE the directory is considered ready: a run that
 /// starts while the marker exists (pod roll recovery) expects the operator to
-/// re-deliver the token after the boot change.
+/// re-deliver the token after the boot change. Its content records the
+/// ENTITLEMENT -- `full` when the payload carries the Kubernetes token
+/// (`spec.access` granted), `server` when it carries the server token only.
+/// The entitlement, not the presence of the token files, decides what the
+/// run gets at start: right after a pod restart the directory is empty and
+/// the operator re-delivers a few seconds later.
 pub fn install_job(
     state_root: &Path,
     job_id: &str,
@@ -212,7 +269,12 @@ pub fn install_job(
     let dir = job_access_dir(job_id)?;
     let marks = job_marks(state_root);
     fs::create_dir_all(&marks)?;
-    fs::write(marks.join(job_id), b"")?;
+    let mark = if payload.token.trim().is_empty() {
+        "server"
+    } else {
+        "full"
+    };
+    fs::write(marks.join(job_id), mark.as_bytes())?;
     write_run_files(&dir, payload)
 }
 
@@ -225,16 +287,26 @@ pub fn remove_job(state_root: &Path, job_id: &str) {
     }
 }
 
-/// The access directory of a job that SHOULD have access (marker present):
-/// recreated after a pod roll wiped the tmpfs, `None` for runs without
-/// access. The controller re-delivers the token after a boot change.
-pub fn prepare_job_access(state_root: &Path, job_id: &str) -> Option<PathBuf> {
+/// What the access of a job ENTITLES it to: the (recreated) access directory
+/// and whether the run holds the Kubernetes token in addition to the server
+/// token. The entitlement comes from the marker's content (`full` vs
+/// `server`), not from the token files: after a pod roll wiped the tmpfs the
+/// directory is recreated empty and the operator re-delivers the token, so
+/// the run's environment must already be complete at start. An empty marker
+/// (written by an older daemon, which marked only runs with the Kubernetes
+/// token) counts as `full`. `None` for runs without access.
+pub struct JobAccess {
+    pub dir: PathBuf,
+    pub k8s_entitled: bool,
+}
+
+pub fn prepare_job_access(state_root: &Path, job_id: &str) -> Option<JobAccess> {
     let dir = job_access_dir(job_id).ok()?;
-    if !job_marks(state_root).join(job_id).exists() {
-        return None;
-    }
+    let mark = job_marks(state_root).join(job_id);
+    let content = fs::read_to_string(&mark).ok()?;
+    let k8s_entitled = content.trim() != "server";
     ensure_dir(&dir).ok()?;
-    Some(dir)
+    Some(JobAccess { dir, k8s_entitled })
 }
 
 /// Create (or recreate) the empty access directory of a session with
@@ -329,6 +401,7 @@ mod tests {
     fn payload() -> AccessTokenPayload {
         AccessTokenPayload {
             token: "eyJhbGciOiJSUzI1NiJ9.test-token-value.signature".to_string(),
+            server_token: "eyJhbGciOiJSUzI1NiJ9.test-server-token.signature".to_string(),
             expires_at: "2026-12-24T12:00:00Z".to_string(),
             server: "https://kubernetes.default.svc.cluster.local".to_string(),
             ca: "-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n".to_string(),
@@ -349,6 +422,7 @@ mod tests {
                 let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
                 assert_eq!(mode(&dir), 0o700);
                 assert_eq!(mode(&dir.join(TOKEN_FILE)), 0o600);
+                assert_eq!(mode(&dir.join(SERVER_TOKEN_FILE)), 0o600);
                 assert_eq!(mode(&dir.join(KUBECONFIG_FILE)), 0o600);
             }
             assert!(state
@@ -360,6 +434,54 @@ mod tests {
                 fs::read_to_string(dir.join(TOKEN_FILE)).unwrap(),
                 format!("{}\n", payload().token)
             );
+            assert_eq!(
+                fs::read_to_string(dir.join(SERVER_TOKEN_FILE)).unwrap(),
+                format!("{}\n", payload().server_token)
+            );
+        });
+    }
+
+    #[test]
+    fn server_token_only_payload_writes_only_the_server_token() {
+        let tmp = tempfile::tempdir().unwrap();
+        with_access_root(tmp.path(), || {
+            let dir = job_access_dir("job-st").unwrap();
+            let only = AccessTokenPayload {
+                token: String::new(),
+                ..payload()
+            };
+            write_run_files(&dir, &only).unwrap();
+            assert_eq!(
+                fs::read_to_string(dir.join(SERVER_TOKEN_FILE)).unwrap(),
+                format!("{}\n", payload().server_token)
+            );
+            assert!(!dir.join(TOKEN_FILE).exists());
+            assert!(!dir.join(CA_FILE).exists());
+            assert!(!dir.join(KUBECONFIG_FILE).exists());
+        });
+    }
+
+    #[test]
+    fn renewal_from_full_to_server_only_drops_the_k8s_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        with_access_root(tmp.path().join("runtime").as_path(), || {
+            install_job(&state, "job-sr", &payload()).unwrap();
+            let dir = job_access_dir("job-sr").unwrap();
+            assert!(dir.join(TOKEN_FILE).exists());
+            let server_only = AccessTokenPayload {
+                token: String::new(),
+                server_token: "eyJhbGciOiJSUzI1NiJ9.renewed-server-token.signature".to_string(),
+                ..payload()
+            };
+            install_job(&state, "job-sr", &server_only).unwrap();
+            assert_eq!(
+                fs::read_to_string(dir.join(SERVER_TOKEN_FILE)).unwrap(),
+                format!("{}\n", server_only.server_token)
+            );
+            assert!(!dir.join(TOKEN_FILE).exists());
+            assert!(!dir.join(CA_FILE).exists());
+            assert!(!dir.join(KUBECONFIG_FILE).exists());
         });
     }
 
@@ -468,10 +590,41 @@ mod tests {
             install_job(&state, "job-5", &payload()).unwrap();
             // A pod roll wipes the tmpfs; the marker recreates the directory.
             std::fs::remove_dir_all(job_access_dir("job-5").unwrap()).unwrap();
-            let dir = prepare_job_access(&state, "job-5").unwrap();
-            assert!(dir.exists());
+            let access = prepare_job_access(&state, "job-5").unwrap();
+            assert!(access.dir.exists());
+            assert!(
+                access.k8s_entitled,
+                "a full payload marks the run as entitled to the Kubernetes token"
+            );
             // Without a marker there is no access.
             assert!(prepare_job_access(&state, "job-other").is_none());
+        });
+    }
+
+    #[test]
+    fn prepare_job_access_records_the_entitlement_of_the_marker() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        with_access_root(tmp.path().join("runtime").as_path(), || {
+            // Server token only: the entitlement is the server token only.
+            install_job(
+                &state,
+                "job-se",
+                &AccessTokenPayload {
+                    token: String::new(),
+                    ..payload()
+                },
+            )
+            .unwrap();
+            let access = prepare_job_access(&state, "job-se").unwrap();
+            assert!(
+                !access.k8s_entitled,
+                "a server-only payload marks the run without Kubernetes access"
+            );
+            // An empty marker (older daemon) counts as full.
+            fs::write(state.join("access-marks").join("jobs").join("job-old"), b"").unwrap();
+            let access = prepare_job_access(&state, "job-old").unwrap();
+            assert!(access.k8s_entitled, "an empty marker counts as full");
         });
     }
 

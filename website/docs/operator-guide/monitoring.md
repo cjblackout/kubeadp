@@ -20,6 +20,16 @@ kubectl logs -n platform -l kubeadp.io/agent=my-agent -f
 
 For per-Job transcripts and logs, open the Job page in the dashboard or run `kubeadp-cli job logs`.
 
+The control plane logs one JSON event per line. Routinely repeated detail
+runs at debug, so a healthy cluster stays quiet: a lasting condition (an
+update held back by running jobs, a queued run, an unreachable worker) is
+logged once when it begins and once when it ends, and each job and session
+reports one line per phase transition. Set the minimum severity with the
+`--log-level` flag (`debug`, `info`, `warn` or `error`; default `info`) or
+with the Helm values `controller.logLevel`, `server.logLevel` and `tracker.logLevel`. Requests
+and jobs that are cancelled by the caller are debug and are never counted
+as server errors.
+
 ## Scrape Prometheus metrics
 
 The Helm chart does **not** create a `ServiceMonitor` or a controller metrics `Service`. Scrape each component directly:

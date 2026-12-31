@@ -19,6 +19,7 @@ const tones = {
   warning: 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100',
   success: 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100',
   danger: 'border-red-200 bg-red-50 text-red-600 hover:bg-red-100',
+  active: 'border-primary-300 bg-primary-50 text-primary-700 hover:bg-primary-100',
 };
 
 export const DeleteIcon = () => (
@@ -51,6 +52,14 @@ export const RestartIcon = () => (
     <path d="M23 4v6h-6M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
   </svg>
 );
+export const ShareIcon = () => (
+  <svg {...iconProps}>
+    <circle cx="18" cy="5" r="3" />
+    <circle cx="6" cy="12" r="3" />
+    <circle cx="18" cy="19" r="3" />
+    <path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" />
+  </svg>
+);
 
 interface IconButtonProps {
   label: string;
@@ -64,8 +73,9 @@ export function ActionIconButton({
   onClick,
   disabled,
   tone = 'neutral',
+  pressed,
   children,
-}: IconButtonProps & { tone?: keyof typeof tones; children: React.ReactNode }) {
+}: IconButtonProps & { tone?: keyof typeof tones; pressed?: boolean; children: React.ReactNode }) {
   return (
     <button
       type="button"
@@ -73,7 +83,8 @@ export function ActionIconButton({
       disabled={disabled}
       title={label}
       aria-label={label}
-      className={`${detailIconButtonBox} ${tones[tone]} disabled:opacity-50 disabled:cursor-not-allowed`}
+      aria-pressed={pressed}
+      className={`${detailIconButtonBox} ${pressed ? tones.active : tones[tone]} disabled:opacity-50 disabled:cursor-not-allowed`}
     >
       {children}
     </button>
@@ -84,6 +95,24 @@ export function DeleteIconButton({ label = 'Delete', ...props }: Omit<IconButton
   return (
     <ActionIconButton label={label} tone="danger" {...props}>
       <DeleteIcon />
+    </ActionIconButton>
+  );
+}
+
+/** Play icon to run a cron job now; not green, which is Resume beside it. */
+export function PlayIconButton({ label = 'Run Now', ...props }: Omit<IconButtonProps, 'label'> & { label?: string }) {
+  return (
+    <ActionIconButton label={label} {...props}>
+      <PlayIcon />
+    </ActionIconButton>
+  );
+}
+
+/** Share icon for a link others without an account can open. */
+export function ShareIconButton({ label = 'Share', ...props }: Omit<IconButtonProps, 'label'> & { label?: string }) {
+  return (
+    <ActionIconButton label={label} {...props}>
+      <ShareIcon />
     </ActionIconButton>
   );
 }

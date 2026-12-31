@@ -28,6 +28,15 @@ The setting named `sandbox` means different things for the two:
 | Job | Always on | `Job.spec.sandbox` or `KubeadpConfig.spec.jobDefaults.sandbox` adds the sandbox of the engine itself (Antigravity) inside the one of kubeadp | `false` |
 | AgentSession | On unless turned off | `AgentSession.spec.sandbox` or `Agent.spec.sessions.supervisor.defaultSandbox` turns the sandbox of kubeadp on or off | `true` |
 
+## The ssh client configuration
+
+A sandboxed run maps its user 1:1 into its own user namespace, so root-owned system files appear to belong to another user. OpenSSH accepts system configuration only from root or from the calling user, and would refuse the configuration of the pod with "Bad owner or permissions". The sandbox therefore shows the run a read-only copy owned by the user of the run in place of the original (`/etc/ssh/ssh_config` and `/etc/ssh/ssh_config.d`), made fresh at every start of the run.
+
+- Only client configuration is copied: host keys, private keys, and daemon configuration are never shown to a run.
+- Configuration mounted into the Agent pod (for example a ConfigMap volume at `/etc/ssh/ssh_config.d`) appears in the run as plain files, and a changed mount appears at the next start of the run.
+- A run cannot change the copy.
+- A source file that cannot be read does not stop the run: the run starts without it, and the warning names the file.
+
 ## Configure pod security and gVisor
 
 Controller, server, and tracker-bridge pods run hardened by default (`runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: [ALL]`, `seccompProfile.type: RuntimeDefault`).

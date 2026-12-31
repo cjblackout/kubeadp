@@ -38,7 +38,7 @@ Open **Jobs** in the sidebar and click the Job name. The detail page has seven t
 | Tab | What it shows |
 | --- | --- |
 | **Overview** | Phase, worker status, Agent, Project, repository, model, conditions, stall status, and action history. |
-| **Diff** | Unified diff of all changes made inside the Job's Git worktree. |
+| **Diff** | Unified diff of all changes made inside the Job's Git worktree, served up to 16 MiB. For a larger change the tab shows the limit, the file list of the changed files, and the command to read the full patch on the Agent (`kubeadp-cli job diff <job-id>`). |
 | **Files** | File browser for the Job's worktree. |
 | **To-Do List** | Structured task list maintained by the Agent during the run. |
 | **Transcript** | Turn-by-turn conversation, tool calls, and replies from the engine. |

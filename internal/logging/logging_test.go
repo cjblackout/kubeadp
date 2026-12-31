@@ -257,6 +257,31 @@ func TestFailRepetitionControl(t *testing.T) {
 	}
 }
 
+// TestGroupedInfoRefusalGrouped verifies that repeated identical 4xx refusals at
+// info level, grouped per (caller, permission), produce one line instead of one
+// per request, while a different caller or permission logs independently.
+func TestGroupedInfoRefusalGrouped(t *testing.T) {
+	sink, logger := testLogger()
+	now := time.Unix(1700000000, 0)
+	oldNow := rateNow
+	rateNow = func() time.Time { return now }
+	defer func() { rateNow = oldNow }()
+	resetRates()
+
+	key := "refusal:alice/jobs/create"
+	Grouped(logger, LevelInfo, key, "refuse the request: the caller is not allowed", errors.New("Forbidden: missing permission"), Str("user", "alice"))
+	Grouped(logger, LevelInfo, key, "refuse the request: the caller is not allowed", errors.New("Forbidden: missing permission"), Str("user", "alice"))
+	Grouped(logger, LevelInfo, key, "refuse the request: the caller is not allowed", errors.New("Forbidden: missing permission"), Str("user", "alice"))
+	if n := len(sink.lines()); n != 1 {
+		t.Fatalf("want 1 refusal line for repeated identical calls, got %d", n)
+	}
+	// A different caller for the same permission logs independently.
+	Grouped(logger, LevelInfo, "refusal:bob/jobs/create", "refuse the request: the caller is not allowed", errors.New("Forbidden: missing permission"), Str("user", "bob"))
+	if n := len(sink.lines()); n != 2 {
+		t.Fatalf("a different user must log independently, got %d lines", n)
+	}
+}
+
 // TestFailChangedCauseLogsAtOnce proves a changed cause is a new fact: it
 // logs immediately even inside the rate interval, and the comparison ignores
 // numbers, timestamps, uids and resource versions.

@@ -498,6 +498,16 @@ pub enum MountOp {
         target: PathBuf,
         preserved: Vec<Preserved>,
     },
+    /// Copy the pod's ssh client configuration (`/etc/ssh/ssh_config` and
+    /// `/etc/ssh/ssh_config.d`) into the per-run staging directory `stage`,
+    /// owned by the run's user, then bind the copies over the original paths
+    /// (read-only after the tree default-deny). A backend that remaps the
+    /// user shows the run the root-owned originals, and OpenSSH refuses them
+    /// ("Bad owner or permissions"); the user-owned copies are accepted. Only
+    /// client files are copied, never sshd files, host keys or private keys;
+    /// a source file that cannot be read is skipped with a warning and the
+    /// run starts without it.
+    SshClientConfig { stage: PathBuf },
     /// Detach (unmount) a staging mount that is no longer needed.
     Umount { target: PathBuf },
 }
@@ -755,6 +765,15 @@ pub fn plan_mounts(spec: &MountSpec) -> (Vec<MountOp>, Option<PathBuf>) {
         size: Some(AGENT_TMP_OPTS.to_string()),
     });
 
+    // 2b. Copy the pod's ssh client configuration into the staging root and
+    //     bind the copies over the original paths while the tree is still
+    //     writable: the run's user is mapped 1:1 in a user namespace, so the
+    //     root-owned originals would be refused by OpenSSH. The default-deny
+    //     remount (step 4) then locks the copies read-only.
+    plan.push(MountOp::SshClientConfig {
+        stage: ssh_staging_path(),
+    });
+
     // 3. Bind the /tmp-resident policy paths into the staging root while the
     //    real /tmp is still visible.
     for (p, stage) in &tmp_preserved {
@@ -918,6 +937,15 @@ fn staging_root_path() -> PathBuf {
 /// while the fresh /tmp is built and while hide overmounts are being built.
 fn staging_path(idx: usize) -> PathBuf {
     staging_root_path().join(idx.to_string())
+}
+
+/// The per-run staging directory holding the user-owned copy of the pod's
+/// ssh client configuration (see [`MountOp::SshClientConfig`]). It lives on
+/// the staging tmpfs: fresh at every run start, and unreachable from the run
+/// after the staging root is detached (only the read-only binds over
+/// `/etc/ssh` remain).
+fn ssh_staging_path() -> PathBuf {
+    staging_root_path().join("kubeadp-ssh-config")
 }
 
 fn cstr(p: &Path) -> Result<CString, String> {
@@ -1208,6 +1236,49 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
                 }
             }
         }
+        MountOp::SshClientConfig { stage } => {
+            let ssh_dir = Path::new(super::ssh_config::SSH_CLIENT_DIR);
+            // The copy is lenient: an unreadable source file warns and is
+            // skipped, the run starts without it. A bind failure is a setup
+            // error (fail closed, exit 125).
+            super::ssh_config::copy_client_config(ssh_dir, stage);
+            for (src, target) in super::ssh_config::exposed_pairs(stage, ssh_dir) {
+                prepare_mountpoint(&src, &target)?;
+                let src_c = cstr(&src)?;
+                let target_c = cstr(&target)?;
+                unsafe {
+                    if libc::mount(
+                        src_c.as_ptr(),
+                        target_c.as_ptr(),
+                        std::ptr::null(),
+                        libc::MS_BIND | libc::MS_REC,
+                        std::ptr::null(),
+                    ) != 0
+                    {
+                        return Err(format!(
+                            "bind mount {} -> {} failed: {}",
+                            src.display(),
+                            target.display(),
+                            std::io::Error::last_os_error()
+                        ));
+                    }
+                    if libc::mount(
+                        std::ptr::null(),
+                        target_c.as_ptr(),
+                        std::ptr::null(),
+                        libc::MS_REMOUNT | libc::MS_BIND | libc::MS_RDONLY | kept_flags(&target)?,
+                        std::ptr::null(),
+                    ) != 0
+                    {
+                        return Err(format!(
+                            "remount read-only {} failed: {}",
+                            target.display(),
+                            std::io::Error::last_os_error()
+                        ));
+                    }
+                }
+            }
+        }
         MountOp::BindRec { src, target } => {
             prepare_mountpoint(src, target)?;
             let src_c = cstr(src)?;
@@ -1490,7 +1561,8 @@ mod tests {
     use super::super::policy::SandboxPolicy;
     use super::{
         apply_grants, apply_mount_plan, build_agent_env, execute_gvisor, hide_is_file, plan_mounts,
-        relay_mount_plan, staging_root_path, MountOp, MountSpec, AGENT_TMP_OPTS, SHM_PRIVATE_OPTS,
+        relay_mount_plan, ssh_staging_path, staging_root_path, MountOp, MountSpec, AGENT_TMP_OPTS,
+        SHM_PRIVATE_OPTS,
     };
     use std::collections::BTreeMap;
     use std::env;
@@ -1967,6 +2039,54 @@ mod tests {
                 .iter()
                 .any(|op| matches!(op, MountOp::Hide { target, .. } if target == &staging)),
             "the staging root must not be hidden: {plan:?}"
+        );
+    }
+
+    // The ssh client configuration is copied into the staging root and bound
+    // over the original paths while the tree is still writable, so the
+    // default-deny remount locks the copies read-only. The stage lives on the
+    // staging tmpfs, so it is unreachable from the run once the staging root
+    // is detached: only the read-only binds over /etc/ssh remain.
+    #[test]
+    fn test_plan_ssh_client_config_staged_before_remount_and_detached() {
+        let (plan, _) = plan_mounts(&spec(SandboxPolicy::default()));
+        let ssh_op = MountOp::SshClientConfig {
+            stage: ssh_staging_path(),
+        };
+        let ssh_pos = plan
+            .iter()
+            .position(|op| *op == ssh_op)
+            .unwrap_or_else(|| panic!("the ssh client config must be staged: {plan:?}"));
+        let staging = staging_root_path();
+        let tmpfs_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::Tmpfs { target, .. } if target == &staging))
+            .unwrap_or_else(|| panic!("the staging tmpfs must be mounted: {plan:?}"));
+        let tree_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::TreeReadOnly { .. }))
+            .unwrap_or_else(|| panic!("the tree remount is missing: {plan:?}"));
+        assert!(
+            ssh_pos > tmpfs_pos,
+            "the ssh copy must be made after the staging tmpfs is mounted: {plan:?}"
+        );
+        assert!(
+            ssh_pos < tree_pos,
+            "the ssh binds must be made before the tree is read-only: {plan:?}"
+        );
+        // The stage sits on the staging tmpfs, which is detached after the
+        // remount, so the run cannot reach the copy outside the read-only
+        // binds over /etc/ssh.
+        assert!(
+            ssh_staging_path().starts_with(&staging),
+            "the ssh stage must live on the staging tmpfs"
+        );
+        assert_eq!(
+            plan.iter()
+                .filter(|op| matches!(op, MountOp::SshClientConfig { .. }))
+                .count(),
+            1,
+            "the ssh client config is staged exactly once: {plan:?}"
         );
     }
 
@@ -3353,5 +3473,140 @@ mod tests {
         assert!(private_idx < bind_idx);
         assert!(bind_idx < ro_idx);
         assert!(ro_idx < tree_ro_idx);
+    }
+
+    /// End-to-end: a real `sandbox-exec` run sees a user-owned, read-only
+    /// copy of the pod's ssh client configuration in place of the original
+    /// (the user remap of the sandbox would otherwise make OpenSSH refuse
+    /// the root-owned files with "Bad owner or permissions"), and the run
+    /// cannot change the copy.
+    ///
+    /// Skips with a named reason when this platform cannot isolate or when
+    /// the image has no ssh client configuration.
+    #[test]
+    fn test_sandbox_run_sees_user_owned_ssh_client_config() {
+        use super::super::ssh_config;
+        use std::process::Command;
+
+        // Spawns real children; take the process-child test lock.
+        let _proc_lock = crate::core::reaper::lock_proc_child_tests();
+
+        // Probe with the same code `sandbox-exec` uses to decide a backend;
+        // when no mechanism is available here the test is meaningless (the
+        // wrapper would fail closed with exit 125).
+        let runtime = crate::sandbox::detect_runtime();
+        let probe = crate::sandbox::probe_environment(None);
+        if let Err(reason) = crate::sandbox::cli::validate_backend_probe(runtime, &probe) {
+            eprintln!(
+                "skipped: sandbox isolation unavailable on this platform ({reason}); \
+                 the test runs only where the sandbox can run"
+            );
+            return;
+        }
+
+        let ssh_dir = Path::new(ssh_config::SSH_CLIENT_DIR);
+        let has_config = ssh_config::is_regular_file(&ssh_dir.join(ssh_config::SSH_CLIENT_CONFIG));
+        let has_config_d = ssh_config::is_dir(&ssh_dir.join(ssh_config::SSH_CLIENT_CONFIG_D));
+        if !has_config && !has_config_d {
+            eprintln!("skipped: this image has no ssh client configuration under /etc/ssh");
+            return;
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        let wt = tmp.path().join("wt");
+        let home = tmp.path().join("home");
+        for p in [&state_root, &wt, &home] {
+            fs::create_dir_all(p).unwrap();
+        }
+
+        let euid = unsafe { libc::geteuid() };
+
+        // A real job policy: the worktree writable, a temp home shared
+        // read-write (the production default /home/agent is not creatable
+        // on a test host).
+        let policy = SandboxPolicy::for_job(
+            &format!("sbxssh{}", std::process::id()),
+            &wt,
+            None,
+            None,
+            Some(vec![home]),
+        );
+        let policy_path = state_root.join("policy.json");
+        SandboxPolicy::write_policy_file(&policy, &policy_path).unwrap();
+
+        // The run writes its observations into its (writable) worktree.
+        let probe_file = wt.join("ssh-probe.txt");
+        let script = format!(
+            "{{ id -u; \
+             if [ -e /etc/ssh/ssh_config ]; then stat -c 'cfg %u %a' /etc/ssh/ssh_config; fi; \
+             if [ -d /etc/ssh/ssh_config.d ]; then stat -c 'cfgd %u %a' /etc/ssh/ssh_config.d; \
+             if touch /etc/ssh/ssh_config.d/probe-w 2>/dev/null; then echo WRITABLE; rm -f /etc/ssh/ssh_config.d/probe-w; \
+             else echo NOTWRITABLE; fi; \
+             ls /etc/ssh/ssh_config.d | sort | sed 's/^/snip /'; fi; \
+             }} > {probe} 2>&1",
+            probe = probe_file.display(),
+        );
+
+        let launcher = crate::sandbox::find_launcher_exe();
+        let out_file = tmp.path().join("sbx-ssh-out.txt");
+        let err_file = tmp.path().join("sbx-ssh-err.txt");
+        let status = Command::new(&launcher)
+            .arg("sandbox-exec")
+            .arg("--policy")
+            .arg(&policy_path)
+            .arg("--")
+            .arg("/bin/sh")
+            .arg("-c")
+            .arg(&script)
+            .current_dir(&wt)
+            .stdout(fs::File::create(&out_file).unwrap())
+            .stderr(fs::File::create(&err_file).unwrap())
+            .spawn()
+            .expect("the sandbox wrapper must spawn")
+            .wait()
+            .expect("waiting on the sandbox wrapper must succeed");
+        assert!(
+            status.success(),
+            "the sandboxed probe must exit 0; wrapper exit: {status}; stderr: {}",
+            fs::read_to_string(&err_file).unwrap_or_default()
+        );
+
+        let obs = fs::read_to_string(&probe_file).unwrap_or_default();
+        let lines: Vec<&str> = obs.lines().collect();
+        // The run is the launcher's own uid, mapped 1:1.
+        assert_eq!(
+            lines.first().copied(),
+            Some(euid.to_string().as_str()),
+            "the run must be the launcher's own uid: {obs}"
+        );
+        // The exposed copy belongs to the run: mode 644 (file) / 755 (dir).
+        if has_config {
+            assert!(
+                lines.contains(&format!("cfg {euid} 644").as_str()),
+                "the ssh_config copy must be owned by the run with mode 644: {obs}"
+            );
+        }
+        if has_config_d {
+            assert!(
+                lines.contains(&format!("cfgd {euid} 755").as_str()),
+                "the ssh_config.d copy must be owned by the run with mode 755: {obs}"
+            );
+            assert!(
+                lines.contains(&"NOTWRITABLE"),
+                "the run must not be able to write into the copy: {obs}"
+            );
+            assert!(
+                !lines.iter().any(|l| l.trim() == "WRITABLE"),
+                "the copy must be read-only for the run: {obs}"
+            );
+            // Only client configuration is exposed: no key or sshd file.
+            for line in lines.iter().filter_map(|l| l.strip_prefix("snip ")) {
+                assert!(
+                    !ssh_config::is_key_like_name(line),
+                    "a key or sshd file must never reach the run: {line} in {obs}"
+                );
+            }
+        }
     }
 }

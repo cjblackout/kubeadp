@@ -137,6 +137,9 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		Message: "Status is fresh",
 	})
 
+	// Clean up worker jobs whose Job objects were deleted while this Agent was unreachable.
+	drainPendingJobCleanups(ctx, r.Client, r.Recorder, agent, wclient)
+
 	if agent.Status.Worker == nil {
 		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 	}
@@ -177,7 +180,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 
 		// Report the measured volume use on the Agent as a condition and mirror
 		// it into status.worker.storage.
-		r.syncStorageCondition(agent, info.Storage)
+		r.syncStorageCondition(ctx, agent, info.Storage)
 
 		// Mirror the worker's Hindsight memory save status and report it as a
 		// condition (MemoryReady).
@@ -481,11 +484,58 @@ func gibibytes(n int64) string {
 	return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
 }
 
+// claimSizeBytes returns the real size of a PVC: status.capacity[storage] when
+// positive, otherwise spec.resources.requests[storage].
+func claimSizeBytes(pvc *corev1.PersistentVolumeClaim) int64 {
+	if pvc == nil {
+		return 0
+	}
+	if qty, ok := pvc.Status.Capacity[corev1.ResourceStorage]; ok && qty.Value() > 0 {
+		return qty.Value()
+	}
+	if qty, ok := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok && qty.Value() > 0 {
+		return qty.Value()
+	}
+	return 0
+}
+
+// pvcActualBytes resolves the real size of the Agent's persistent volume claim
+// for one volume (sessions or workspace): status.capacity[storage] if set,
+// otherwise spec.resources.requests[storage]. When the claim does not exist yet
+// or no client is configured, it falls back to pvcRequestedBytes. It returns
+// ok=false when reading the claim fails with any error other than NotFound so
+// the caller keeps the last known size and condition unchanged.
+func (r *AgentReconciler) pvcActualBytes(ctx context.Context, agent *kubeadpv1alpha1.Agent, volume string) (int64, bool) {
+	if r.Client != nil {
+		var pvcName string
+		switch volume {
+		case "sessions":
+			pvcName = ServerSessionPVCName(agent.Name)
+		case "workspace":
+			pvcName = ServerWorkspacePVCName(agent.Name)
+		}
+		if pvcName != "" {
+			var pvc corev1.PersistentVolumeClaim
+			if err := r.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: pvcName}, &pvc); err == nil {
+				if size := claimSizeBytes(&pvc); size > 0 {
+					return size, true
+				}
+			} else if !apierrors.IsNotFound(err) {
+				return 0, false
+			}
+		}
+	}
+	return pvcRequestedBytes(agent, volume), true
+}
+
 // syncStorageCondition mirrors the worker's measured volume use into
 // agent.status.worker.storage and reflects it as the StorageBounded
-// condition. When the worker does not report storage usage yet (an older
-// daemon), the condition is set to Unknown without a warning.
-func (r *AgentReconciler) syncStorageCondition(agent *kubeadpv1alpha1.Agent, storage map[string]any) {
+// condition. Usage is compared against the real claim size (status.capacity,
+// else spec.resources.requests), not against the Agent spec. When reading a
+// claim fails with a transient error, the last known size and StorageBounded
+// condition are kept unchanged. When the worker does not report storage usage
+// yet (an older daemon), the condition is set to Unknown without a warning.
+func (r *AgentReconciler) syncStorageCondition(ctx context.Context, agent *kubeadpv1alpha1.Agent, storage map[string]any) {
 	// An older worker that does not report storage: mark Unknown, no warning.
 	if len(storage) == 0 {
 		if agent.Status.Worker == nil {
@@ -505,6 +555,7 @@ func (r *AgentReconciler) syncStorageCondition(agent *kubeadpv1alpha1.Agent, sto
 		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 	}
 
+	prevStorage := agent.Status.Worker.Storage
 	current := &kubeadpv1alpha1.WorkerStorageStatus{
 		Sessions:  storageVolumeFromInfo(storage, "sessions"),
 		Workspace: storageVolumeFromInfo(storage, "workspace"),
@@ -518,25 +569,45 @@ func (r *AgentReconciler) syncStorageCondition(agent *kubeadpv1alpha1.Agent, sto
 			current.MeasuredAt = &metav1.Time{Time: t}
 		}
 	}
+	readFailed := false
 	if current.Sessions != nil {
-		current.Sessions.RequestedBytes = pvcRequestedBytes(agent, "sessions")
+		if actual, ok := r.pvcActualBytes(ctx, agent, "sessions"); ok {
+			current.Sessions.RequestedBytes = actual
+		} else {
+			readFailed = true
+			if prevStorage != nil && prevStorage.Sessions != nil {
+				current.Sessions.RequestedBytes = prevStorage.Sessions.RequestedBytes
+			}
+		}
 	}
 	if current.Workspace != nil {
-		current.Workspace.RequestedBytes = pvcRequestedBytes(agent, "workspace")
+		if actual, ok := r.pvcActualBytes(ctx, agent, "workspace"); ok {
+			current.Workspace.RequestedBytes = actual
+		} else {
+			readFailed = true
+			if prevStorage != nil && prevStorage.Workspace != nil {
+				current.Workspace.RequestedBytes = prevStorage.Workspace.RequestedBytes
+			}
+		}
 	}
 
 	agent.Status.Worker.Storage = current
+	if readFailed {
+		// Keep the existing StorageBounded condition unchanged when a claim
+		// read failed so a transient error never reports the volume as bounded.
+		return
+	}
 
 	exceeded := false
 	var message string
 	if vol := current.Sessions; vol != nil && vol.RequestedBytes > 0 && vol.UsedBytes > vol.RequestedBytes {
 		exceeded = true
-		message = fmt.Sprintf("The sessions volume uses %s, more than the requested %s", gibibytes(vol.UsedBytes), gibibytes(vol.RequestedBytes))
+		message = fmt.Sprintf("The sessions volume uses %s, more than the claim size %s", gibibytes(vol.UsedBytes), gibibytes(vol.RequestedBytes))
 	} else if vol := current.Workspace; vol != nil && vol.RequestedBytes > 0 && vol.UsedBytes > vol.RequestedBytes {
 		exceeded = true
-		message = fmt.Sprintf("The workspace volume uses %s, more than the requested %s", gibibytes(vol.UsedBytes), gibibytes(vol.RequestedBytes))
+		message = fmt.Sprintf("The workspace volume uses %s, more than the claim size %s", gibibytes(vol.UsedBytes), gibibytes(vol.RequestedBytes))
 	} else {
-		message = "Both volumes are within their requested size"
+		message = "Both volumes are within their claim size"
 	}
 
 	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeStorageBounded}
@@ -574,7 +645,10 @@ func instructionsStatusFromInfo(info map[string]any) *kubeadpv1alpha1.WorkerInst
 	if n, ok := numericValue(info["size_bytes"]); ok {
 		st.SizeBytes = n
 	}
-	if st.State == "" && st.Path == "" && st.Reason == "" && st.SizeBytes == 0 {
+	if n, ok := numericValue(info["limit_bytes"]); ok {
+		st.LimitBytes = n
+	}
+	if st.State == "" && st.Path == "" && st.Reason == "" && st.SizeBytes == 0 && st.LimitBytes == 0 {
 		return nil
 	}
 	return st
@@ -665,9 +739,18 @@ func syncInstructionsCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent,
 		if n, ok := numericValue(info["size_bytes"]); ok {
 			size = n
 		}
+		limit := int64(0)
+		if n, ok := numericValue(info["limit_bytes"]); ok {
+			limit = n
+		}
 		cond.Status = metav1.ConditionTrue
-		cond.Reason = kubeadpv1alpha1.ReasonInstructionsLoaded
-		cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes)", path, size)
+		if limit > 0 && size > limit {
+			cond.Reason = kubeadpv1alpha1.ReasonInstructionsExceedLimit
+			cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes, exceeds engine limit of %d bytes)", path, size, limit)
+		} else {
+			cond.Reason = kubeadpv1alpha1.ReasonInstructionsLoaded
+			cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes)", path, size)
+		}
 	case "", "not_configured":
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = kubeadpv1alpha1.ReasonInstructionsNotConfigured

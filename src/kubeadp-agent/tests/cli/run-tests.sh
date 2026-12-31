@@ -5782,6 +5782,13 @@ EOF
     rec T192 FAIL "antigravity witnesses missing (home: $(test -f "$agents" && echo y || echo n), worktree: $(test -f "$per_file" && echo y || echo n))"
     return
   fi
+  # The home of this first job already has them.
+  if ! grep -q "GLOBAL-RULE-192" "$STATE_ROOT/job-data/$id/home/.gemini/config/AGENTS.md"; then
+    cleanup_job "$id"
+    stop_server; start_server; wait_for_server
+    rec T192 FAIL "the home of the job lacks the global rule"
+    return
+  fi
   local gtext ptext
   gtext=$(cat "$agents")
   ptext=$(cat "$per_file")
@@ -5880,6 +5887,12 @@ EOF
     cleanup_job "$id"
     stop_server; start_server; wait_for_server
     rec T193 FAIL "claude witnesses missing (home: $(test -f $FAKE_HOME/.claude/CLAUDE.md && echo y || echo n), worktree: $(test -f $wt/CLAUDE.md && echo y || echo n))"
+    return
+  fi
+  if ! grep -q "GLOBAL-RULE-193" "$STATE_ROOT/job-data/$id/home/.claude/CLAUDE.md"; then
+    cleanup_job "$id"
+    stop_server; start_server; wait_for_server
+    rec T193 FAIL "the home of the job lacks the global rule"
     return
   fi
   gl=$(cat "$FAKE_HOME/.claude/CLAUDE.md")

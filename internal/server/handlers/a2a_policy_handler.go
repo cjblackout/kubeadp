@@ -38,10 +38,11 @@ type A2APolicyHandler struct {
 	store   *a2a.BundleStore
 	nowFunc func() time.Time
 
-	// logMu guards lastLoggedRev: a compile problem is reported once per bundle
-	// revision, not once per request, because the bundle is polled by every agent.
-	logMu         sync.Mutex
-	lastLoggedRev int64
+	// problemMu guards seenProblems: the compile problems of the last served
+	// bundle, keyed by compileProblemKey. A problem that disappears between
+	// two bundles closes its failure episode with a closing line.
+	problemMu    sync.Mutex
+	seenProblems map[string]struct{}
 }
 
 // NewA2APolicyHandler creates a new A2APolicyHandler. The directory handler is
@@ -50,10 +51,11 @@ type A2APolicyHandler struct {
 // compile and serve the same snapshot.
 func NewA2APolicyHandler(reader client.Reader, kubeClient client.Client, clientset kubernetes.Interface, authConfig authmiddleware.AuthConfig, store *a2a.BundleStore) *A2APolicyHandler {
 	return &A2APolicyHandler{
-		dir:     NewA2ADirectoryHandler(kubeClient, clientset, "", authConfig),
-		reader:  reader,
-		store:   store,
-		nowFunc: time.Now,
+		dir:          NewA2ADirectoryHandler(kubeClient, clientset, "", authConfig),
+		reader:       reader,
+		store:        store,
+		nowFunc:      time.Now,
+		seenProblems: make(map[string]struct{}),
 	}
 }
 
@@ -95,19 +97,36 @@ func (h *A2APolicyHandler) GetPolicy(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-// logProblems reports the bundle's compile problems, once per bundle revision.
-// The bundle is polled by every agent, so logging per request floods the log.
+// logProblems reports the bundle's compile problems with the repetition
+// control of the logging package: the first report of a problem is written at
+// once and stays limited until the problem changes, and a problem that
+// disappears from the bundle closes its episode with a closing line. The
+// bundle is polled by every agent, so per-request logging is never used.
+// Finished Jobs of a deleted Agent do not reach this method: the bundle
+// compiler leaves them out without a problem.
 func (h *A2APolicyHandler) logProblems(r *http.Request, revision int64, problems []string) {
-	if len(problems) == 0 {
-		return
-	}
-	h.logMu.Lock()
-	defer h.logMu.Unlock()
-	if revision == h.lastLoggedRev {
-		return
-	}
-	h.lastLoggedRev = revision
+	current := make(map[string]struct{}, len(problems))
 	for _, p := range problems {
-		logging.RequestLog(r, logging.LevelWarn, "a2a policy compile problem", errors.New(p), logging.Raw("revision", revision))
+		key := compileProblemKey(p)
+		current[key] = struct{}{}
+		logging.RequestFail(r, logging.LevelWarn, key, "a2a policy compile problem", errors.New(p), logging.Raw("revision", revision))
+	}
+	h.problemMu.Lock()
+	defer h.problemMu.Unlock()
+	for key := range h.seenProblems {
+		if _, ok := current[key]; ok {
+			continue
+		}
+		logging.Succeeded(key)
+		delete(h.seenProblems, key)
+	}
+	for key := range current {
+		h.seenProblems[key] = struct{}{}
 	}
 }
+
+// compileProblemKey is the repetition-control key of one compile problem. The
+// problem text names the object that causes it, so the key identifies the
+// failing operation and changes exactly when the problem changes; it carries
+// no revision or other changing part.
+func compileProblemKey(problem string) string { return "a2a-compile:" + problem }

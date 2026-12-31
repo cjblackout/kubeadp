@@ -462,11 +462,17 @@ pub fn materialize_run_settings(
                 &mcp_map,
             )?;
             // HOME must be writable so agy, npm (MCP), and git can write there;
-            // only the run's generated config/instructions/skills stay read-only.
+            // only the run's generated config/instructions/skills/rules stay read-only.
             out.rw_dirs.push(agy.home.clone());
             out.ro_paths.push(agy.mcp_config_path.clone());
             out.ro_paths.push(agy.instructions_path.clone());
             out.ro_paths.push(agy.skills_dir.clone());
+            for rule_file in &agy.rule_files {
+                out.ro_paths.push(rule_file.clone());
+            }
+            if let Some(ref full) = agy.full_instructions_path {
+                out.ro_paths.push(full.clone());
+            }
             out.mcp_config_path = Some(agy.mcp_config_path);
             out.instructions_path = Some(agy.instructions_path);
             out.env

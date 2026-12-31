@@ -12,6 +12,7 @@ import api, {
   type A2APolicyAction,
   type A2APolicyItem,
   type A2APolicyRule,
+  namespacesError,
 } from '../api/client';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { DisplayName } from '../components/DisplayName';
@@ -574,7 +575,7 @@ export default function AgentMessagingPage() {
   );
 
   const rulesLoading = ruleQueries.some((q) => q.isLoading);
-  const rulesError = ruleQueries.find((q) => q.error);
+  const rulesError = allNamespaces.error || namespacesError(policyQueries);
   const principalsLoading = directory.isLoading;
   const auditLoading = audit.isLoading;
 
@@ -631,7 +632,7 @@ export default function AgentMessagingPage() {
           </Toolbar>
           <p className="text-sm text-stone-500">Deny rules take precedence over allow rules. Traffic without a matching allow rule is denied.</p>
           {rulesError ? (
-            <ErrorState error={rulesError.error} resource="rules" onRetry={() => ruleQueries.forEach((q) => void q.refetch())} />
+            <ErrorState error={rulesError} resource="rules" onRetry={() => ruleQueries.forEach((q) => void q.refetch())} />
           ) : (
             <ResourceTable
               rows={displayRules}

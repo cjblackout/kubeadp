@@ -29,10 +29,10 @@ func displayTestSession(displayName string) *kubeadpv1alpha1.AgentSession {
 // which would make the controller re-apply the session on the daemon.
 func TestSessionConfigHashIgnoresDisplayName(t *testing.T) {
 	agent := orchestratorEngineTestAgent(false)
-	withHindsight := SessionConfigHashWithHindsight(agent, displayTestSession(""), "/workspace", "", false)
+	withHindsight := SessionConfigHashWithHindsight(agent, displayTestSession(""), "/workspace", SessionHindsightResolved{})
 	plain := SessionConfigHash(agent, displayTestSession(""), "/workspace")
 
-	if got := SessionConfigHashWithHindsight(agent, displayTestSession("Fix login bug"), "/workspace", "", false); got != withHindsight {
+	if got := SessionConfigHashWithHindsight(agent, displayTestSession("Fix login bug"), "/workspace", SessionHindsightResolved{}); got != withHindsight {
 		t.Fatalf("SessionConfigHashWithHindsight changed with the display name: %q vs %q", got, withHindsight)
 	}
 	if got := SessionConfigHash(agent, displayTestSession("Fix login bug"), "/workspace"); got != plain {
@@ -42,7 +42,7 @@ func TestSessionConfigHashIgnoresDisplayName(t *testing.T) {
 	// Sanity check: the hashes must still depend on the object name.
 	sess := displayTestSession("")
 	sess.Name = "session-b"
-	if SessionConfigHashWithHindsight(agent, sess, "/workspace", "", false) == withHindsight {
+	if SessionConfigHashWithHindsight(agent, sess, "/workspace", SessionHindsightResolved{}) == withHindsight {
 		t.Fatal("SessionConfigHashWithHindsight no longer depends on the session name")
 	}
 }
@@ -81,6 +81,26 @@ func TestApplyOrchestratorPodTemplateIgnoresDisplayName(t *testing.T) {
 	applyOrchestrator(depNoSessions, agent, agentConfig{}, nil, "hash", "")
 	if reflect.DeepEqual(before, depNoSessions.Spec.Template) {
 		t.Fatal("orchestrator pod template does not depend on the sessions")
+	}
+}
+
+// TestApplyOrchestratorIgnoresSessionWithoutFolder verifies that a session
+// whose folder is not decided yet leaves the pod template alone: deciding it
+// would restart the pod of a new Agent.
+func TestApplyOrchestratorIgnoresSessionWithoutFolder(t *testing.T) {
+	agent := orchestratorEngineTestAgent(false)
+	template := func(sessions ...kubeadpv1alpha1.AgentSession) any {
+		dep := orchestratorEngineTestDeployment()
+		applyOrchestrator(dep, agent, agentConfig{}, sessions, "hash", "")
+		return dep.Spec.Template
+	}
+	waiting := *displayTestSession("")
+	if !reflect.DeepEqual(template(), template(waiting)) {
+		t.Fatal("a session without a folder changed the pod template")
+	}
+	waiting.Status.WorkDir = "/workspace/sessions/session-a"
+	if reflect.DeepEqual(template(), template(waiting)) {
+		t.Fatal("a session with a folder is missing in the pod template")
 	}
 }
 

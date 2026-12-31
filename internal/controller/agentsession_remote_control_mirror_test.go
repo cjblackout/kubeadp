@@ -80,5 +80,24 @@ func TestMirrorSessionStatusNamesTheMissingSignIn(t *testing.T) {
 		if cond == nil || cond.Message != tc.want {
 			t.Errorf("%s/%s: Supervised = %+v, want %q", tc.status, tc.health, cond, tc.want)
 		}
+		signedOut := meta.FindStatusCondition(s.Status.Conditions, SessionConditionEngineSignedOut)
+		if tc.health == sessionHealthNotSignedIn {
+			if signedOut == nil || signedOut.Status != "True" || signedOut.Reason != "NotSignedIn" {
+				t.Errorf("%s/%s: EngineSignedOut = %+v, want True/NotSignedIn", tc.status, tc.health, signedOut)
+			}
+		} else if signedOut != nil {
+			t.Errorf("%s/%s: EngineSignedOut must be removed, got %+v", tc.status, tc.health, signedOut)
+		}
+	}
+
+	// Running session that becomes signed out sets EngineSignedOut and clears it once signed in.
+	s := &kubeadpv1alpha1.AgentSession{}
+	r.mirrorSessionStatus(s, &kubeadp.Session{Name: "s", Status: "running", LastHealthResult: sessionHealthNotSignedIn})
+	if c := meta.FindStatusCondition(s.Status.Conditions, SessionConditionEngineSignedOut); c == nil || c.Status != "True" || c.Reason != "NotSignedIn" {
+		t.Fatalf("running/not-logged-in: EngineSignedOut = %+v, want True/NotSignedIn", c)
+	}
+	r.mirrorSessionStatus(s, &kubeadp.Session{Name: "s", Status: "running", LastHealthResult: "ok"})
+	if c := meta.FindStatusCondition(s.Status.Conditions, SessionConditionEngineSignedOut); c != nil {
+		t.Fatalf("running/ok: EngineSignedOut must be cleared, got %+v", c)
 	}
 }

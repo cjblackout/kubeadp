@@ -319,7 +319,7 @@ pub fn materialize_claude_code(
         Ok(InjectOutcome::Unchanged) => {}
         Ok(InjectOutcome::Tracked) => {
             log.push(format!(
-                "ERROR: instructions: per-session CLAUDE.md {} is tracked in the repository; not touched",
+                "instructions: per-session CLAUDE.md {} is tracked in the repository; not touched",
                 per_target.display()
             ));
         }
@@ -345,23 +345,102 @@ pub fn materialize_antigravity(
     per_session_text: Option<(PathBuf, String)>,
     log: &mut Vec<String>,
 ) -> bool {
+    use crate::core::antigravity_home::{
+        oversized_repo_rules, remove_prefixed_rule_files, remove_rule_files_from,
+        repo_rule_warning_sentences, split_rule_chunks, FULL_SESSION_INSTRUCTIONS_FILENAME,
+        REPO_WARNING_RULE_FILENAME, RULE_FRONTMATTER, SPLIT_GLOBAL_RULES_PREFIX,
+        SPLIT_SESSION_RULES_PREFIX,
+    };
+    let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
     let mut written = false;
+
     // Global level -> <home>/.gemini/config/AGENTS.md (managed block; user
     // content outside the block is kept, and any legacy combined block is
     // replaced with only the global level or removed when absent).
+    // When the global block exceeds Antigravity's per-file limit, split it at
+    // line endings into <home>/.gemini/config/rules/kubeadp-global-part-XX.md.
     let global_target = home.join(".gemini").join("config").join("AGENTS.md");
+    let rules_dir = home.join(".gemini").join("config").join("rules");
+    let full_global_path = home.join(".gemini").join("kubeadp-global-full.md");
     let global_src = global_text.as_ref().map(|(s, _)| s.display().to_string());
     let global_inner = block_content(render_inner(global_text.iter()));
     let global_set = global_inner.is_some();
-    match write_managed(&global_target, global_inner) {
+
+    let (global_block, global_split_note) = match global_inner {
+        Some(ref inner) if render_block(inner).len() > max_bytes => {
+            if let Err(e) = std::fs::create_dir_all(&rules_dir) {
+                log.push(format!(
+                    "ERROR: instructions: antigravity rules dir create failed: {} (falling back to single file)",
+                    e
+                ));
+                (global_inner.clone(), None)
+            } else {
+                let _ = write_atomic(&full_global_path, inner.as_bytes());
+                let chunk_budget = max_bytes.saturating_sub(RULE_FRONTMATTER.len());
+                let chunks = split_rule_chunks(inner, chunk_budget);
+                let mut ok = true;
+                for (i, chunk) in chunks.iter().enumerate() {
+                    let part =
+                        rules_dir.join(format!("{SPLIT_GLOBAL_RULES_PREFIX}{:02}.md", i + 1));
+                    let body = format!("{RULE_FRONTMATTER}{chunk}");
+                    if let Err(e) = write_atomic(&part, body.as_bytes()) {
+                        log.push(format!(
+                            "ERROR: instructions: antigravity global split write failed: {}",
+                            e
+                        ));
+                        ok = false;
+                        break;
+                    }
+                }
+                // Every part is replaced in one step and only surplus ones are
+                // removed: another run may read them at this moment.
+                remove_rule_files_from(&rules_dir, SPLIT_GLOBAL_RULES_PREFIX, chunks.len() + 1);
+                if ok {
+                    written = true;
+                    let note = format!(
+                        "Global instructions ({} bytes) exceed Antigravity's {}-byte per-file limit and were split in order into {} files under {} ({}01.md..{}{:02}.md). The complete file is at {}. If any part was omitted or truncated, read {} completely before starting.",
+                        inner.len(),
+                        max_bytes,
+                        chunks.len(),
+                        rules_dir.display(),
+                        SPLIT_GLOBAL_RULES_PREFIX,
+                        SPLIT_GLOBAL_RULES_PREFIX,
+                        chunks.len(),
+                        full_global_path.display(),
+                        full_global_path.display()
+                    );
+                    (
+                        Some(note.clone()),
+                        Some(format!("split into {} parts", chunks.len())),
+                    )
+                } else {
+                    (global_inner.clone(), None)
+                }
+            }
+        }
+        _ => {
+            remove_prefixed_rule_files(&rules_dir, SPLIT_GLOBAL_RULES_PREFIX);
+            let _ = std::fs::remove_file(&full_global_path);
+            (global_inner, None)
+        }
+    };
+
+    match write_managed(&global_target, global_block) {
         Ok(true) => {
             written = true;
             log.push(if global_set {
-                format!(
-                    "instructions: antigravity global written: {} -> {}",
-                    global_src.as_deref().unwrap_or_default(),
-                    global_target.display()
-                )
+                match global_split_note {
+                    Some(note) => format!(
+                        "instructions: antigravity global written ({note}): {} -> {}",
+                        global_src.as_deref().unwrap_or_default(),
+                        global_target.display()
+                    ),
+                    None => format!(
+                        "instructions: antigravity global written: {} -> {}",
+                        global_src.as_deref().unwrap_or_default(),
+                        global_target.display()
+                    ),
+                }
             } else {
                 format!(
                     "instructions: antigravity global managed block removed: {}",
@@ -375,41 +454,238 @@ pub fn materialize_antigravity(
             e
         )),
     }
+
+    // Warn about oversized repository rule files without modifying them.
+    let oversized = oversized_repo_rules(workdir);
+    for (path, size) in &oversized {
+        log.push(format!(
+            "WARN: instructions: repository rule file {} is {} bytes (limit {} bytes); engine will truncate it",
+            path.display(),
+            size,
+            max_bytes
+        ));
+    }
+    let repo_warning = if oversized.is_empty() {
+        None
+    } else {
+        Some(repo_rule_warning_sentences(&oversized))
+    };
+
     // Per-session/per-project level -> <workdir>/GEMINI.md (managed block,
     // git-excluded; a tracked GEMINI.md is never touched).
+    // Split files and tracked-GEMINI.md fallbacks live under
+    // `<workdir>/.agents/rules/` so concurrent runs sharing the same `home`
+    // never overwrite or see each other's parts.
     let per_target = workdir.join("GEMINI.md");
     let per_src = per_session_text
         .as_ref()
         .map(|(s, _)| s.display().to_string());
-    let per_inner = block_content(render_inner(per_session_text.iter()));
-    let per_set = per_inner.is_some();
-    match inject_entry(workdir, &per_target, &per_inner) {
-        Ok(InjectOutcome::Written) => {
-            written = true;
-            log.push(if per_set {
-                format!(
-                    "instructions: antigravity per-session written: {} -> {}",
-                    per_src.as_deref().unwrap_or_default(),
-                    per_target.display()
-                )
-            } else {
-                format!(
-                    "instructions: antigravity per-session managed block removed: {}",
-                    per_target.display()
-                )
-            });
+    let session_rules_dir = workdir.join(".agents").join("rules");
+    let full_session_path = workdir
+        .join(".agents")
+        .join(FULL_SESSION_INSTRUCTIONS_FILENAME);
+    let repo_warning_path = session_rules_dir.join(REPO_WARNING_RULE_FILENAME);
+    // Files are removed only in the workdir itself, never behind a link.
+    let clear_session_rules = || {
+        if stays_in_workdir(workdir, &session_rules_dir) {
+            remove_prefixed_rule_files(&session_rules_dir, SPLIT_SESSION_RULES_PREFIX);
+            let _ = std::fs::remove_file(&full_session_path);
         }
-        Ok(InjectOutcome::Unchanged) => {}
-        Ok(InjectOutcome::Tracked) => {
+    };
+    let clear_repo_warning = || {
+        if stays_in_workdir(workdir, &session_rules_dir) {
+            let _ = std::fs::remove_file(&repo_warning_path);
+        }
+    };
+
+    let mut combined_per = render_inner(per_session_text.iter());
+    if let Some(ref warn_text) = repo_warning {
+        if !combined_per.trim().is_empty() {
+            combined_per.push_str("\n\n");
+        }
+        combined_per.push_str(warn_text);
+    }
+
+    let is_tracked = match is_entry_tracked(workdir, "GEMINI.md") {
+        Ok(t) => t,
+        Err(e) => {
             log.push(format!(
-                "ERROR: instructions: per-session GEMINI.md {} is tracked in the repository; not touched",
-                per_target.display()
+                "ERROR: instructions: antigravity GEMINI.md git check failed: {} (continuing without it)",
+                e
             ));
+            false
         }
-        Err(e) => log.push(format!(
-            "ERROR: instructions: antigravity per-session write failed: {} (continuing without it)",
-            e
-        )),
+    };
+
+    if is_tracked {
+        log.push(format!(
+            "instructions: GEMINI.md {} is tracked in the repository and not touched; the instructions go to .agents/rules",
+            per_target.display()
+        ));
+        // Deliver oversized repo rule warnings via <workdir>/.agents/rules/ so
+        // they still reach the run without modifying the tracked GEMINI.md.
+        if let Some(ref warn_text) = repo_warning {
+            let body = format!("{RULE_FRONTMATTER}{warn_text}\n");
+            match write_workdir_rule(
+                workdir,
+                &repo_warning_path,
+                &format!(".agents/rules/{REPO_WARNING_RULE_FILENAME}"),
+                body.as_bytes(),
+            ) {
+                Ok(()) => {
+                    written = true;
+                    log.push(format!(
+                        "instructions: antigravity repo-rule warning written: {}",
+                        repo_warning_path.display()
+                    ));
+                }
+                Err(e) => log.push(format!(
+                    "ERROR: instructions: antigravity repo-rule warning write failed: {}",
+                    e
+                )),
+            }
+        } else {
+            clear_repo_warning();
+        }
+        // Deliver per-session instructions via <workdir>/.agents/rules/ so they
+        // are not lost when the repository tracks GEMINI.md.
+        let session_body = render_inner(per_session_text.iter());
+        clear_session_rules();
+        if !session_body.trim().is_empty() {
+            let chunk_budget = max_bytes.saturating_sub(RULE_FRONTMATTER.len());
+            let chunks = split_rule_chunks(&session_body, chunk_budget);
+            let mut ok = true;
+            if chunks.len() > 1 {
+                if let Err(e) = write_workdir_rule(
+                    workdir,
+                    &full_session_path,
+                    &format!(".agents/{FULL_SESSION_INSTRUCTIONS_FILENAME}"),
+                    session_body.as_bytes(),
+                ) {
+                    log.push(format!(
+                        "ERROR: instructions: antigravity full session copy write failed: {}",
+                        e
+                    ));
+                }
+            }
+            for (i, chunk) in chunks.iter().enumerate() {
+                let name = format!("{SPLIT_SESSION_RULES_PREFIX}{:02}.md", i + 1);
+                let part = session_rules_dir.join(&name);
+                let body = format!("{RULE_FRONTMATTER}{chunk}");
+                if let Err(e) = write_workdir_rule(
+                    workdir,
+                    &part,
+                    &format!(".agents/rules/{name}"),
+                    body.as_bytes(),
+                ) {
+                    log.push(format!(
+                        "ERROR: instructions: antigravity session rule write failed: {}",
+                        e
+                    ));
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                written = true;
+                log.push(format!(
+                    "instructions: antigravity per-session written via rules ({} part(s)): {}",
+                    chunks.len(),
+                    session_rules_dir.display()
+                ));
+            }
+        }
+    } else {
+        // Not tracked: any repo warning goes into our managed block in
+        // GEMINI.md (or the split parts if GEMINI.md exceeds the limit).
+        clear_repo_warning();
+
+        let per_inner = block_content(combined_per.clone());
+        let existing = std::fs::read_to_string(&per_target).unwrap_or_default();
+        let prospective =
+            splice_block(&existing, per_inner.as_deref().map(render_block).as_deref());
+        let exceeds_limit = per_inner.is_some() && prospective.len() > max_bytes;
+
+        let effective_inner = if exceeds_limit {
+            clear_session_rules();
+            let _ = write_workdir_rule(
+                workdir,
+                &full_session_path,
+                &format!(".agents/{FULL_SESSION_INSTRUCTIONS_FILENAME}"),
+                combined_per.as_bytes(),
+            );
+            let chunk_budget = max_bytes.saturating_sub(RULE_FRONTMATTER.len());
+            let chunks = split_rule_chunks(&combined_per, chunk_budget);
+            let mut ok = true;
+            for (i, chunk) in chunks.iter().enumerate() {
+                let name = format!("{SPLIT_SESSION_RULES_PREFIX}{:02}.md", i + 1);
+                let part = session_rules_dir.join(&name);
+                let body = format!("{RULE_FRONTMATTER}{chunk}");
+                if let Err(e) = write_workdir_rule(
+                    workdir,
+                    &part,
+                    &format!(".agents/rules/{name}"),
+                    body.as_bytes(),
+                ) {
+                    log.push(format!(
+                        "ERROR: instructions: antigravity session split write failed: {}",
+                        e
+                    ));
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                written = true;
+                Some(format!(
+                    "Session/project instructions ({} bytes) exceed Antigravity's {}-byte per-file limit and were split in order into {} files under {} ({}01.md..{}{:02}.md). The complete file is at {}. If any part was omitted or truncated, read {} completely before starting.",
+                    combined_per.len(),
+                    max_bytes,
+                    chunks.len(),
+                    session_rules_dir.display(),
+                    SPLIT_SESSION_RULES_PREFIX,
+                    SPLIT_SESSION_RULES_PREFIX,
+                    chunks.len(),
+                    full_session_path.display(),
+                    full_session_path.display()
+                ))
+            } else {
+                per_inner
+            }
+        } else {
+            clear_session_rules();
+            per_inner
+        };
+
+        let per_set = effective_inner.is_some();
+        match inject_entry(workdir, &per_target, &effective_inner) {
+            Ok(InjectOutcome::Written) => {
+                written = true;
+                log.push(if per_set {
+                    format!(
+                        "instructions: antigravity per-session written: {} -> {}",
+                        per_src.as_deref().unwrap_or_default(),
+                        per_target.display()
+                    )
+                } else {
+                    format!(
+                        "instructions: antigravity per-session managed block removed: {}",
+                        per_target.display()
+                    )
+                });
+            }
+            Ok(InjectOutcome::Unchanged) => {}
+            Ok(InjectOutcome::Tracked) => {
+                log.push(format!(
+                    "instructions: per-session GEMINI.md {} is tracked in the repository; not touched",
+                    per_target.display()
+                ));
+            }
+            Err(e) => log.push(format!(
+                "ERROR: instructions: antigravity per-session write failed: {} (continuing without it)",
+                e
+            )),
+        }
     }
     written
 }
@@ -484,7 +760,7 @@ pub fn materialize_opencode(
         Ok(InjectOutcome::Unchanged) => {}
         Ok(InjectOutcome::Tracked) => {
             log.push(format!(
-                "ERROR: instructions: per-session AGENTS.md {} is tracked in the repository; not touched",
+                "instructions: per-session AGENTS.md {} is tracked in the repository; not touched",
                 per_target.display()
             ));
         }
@@ -547,6 +823,64 @@ fn managed_block_span(existing: &str) -> Option<(usize, usize)> {
     let end_begin = begin + BLOCK_BEGIN.len();
     let rel_end = existing[end_begin..].find(BLOCK_END)?;
     Some((begin, end_begin + rel_end + BLOCK_END.len()))
+}
+
+/// Returns `existing` with any kubeadp managed block removed.
+pub(crate) fn strip_managed_block(existing: &str) -> String {
+    splice_block(existing, None)
+}
+
+/// Returns `true` when `entry_name` is tracked in git inside `workdir`.
+fn is_entry_tracked(workdir: &Path, entry_name: &str) -> Result<bool, String> {
+    let is_work_tree = git_in_workdir(workdir, &["rev-parse", "--is-inside-work-tree"])?
+        .map(|s| s == "true")
+        .unwrap_or(false);
+    if !is_work_tree {
+        return Ok(false);
+    }
+    Ok(git_in_workdir(workdir, &["ls-files", "--error-unmatch", "--", entry_name])?.is_some())
+}
+
+/// Whether `dir` lies in `workdir` when every link is followed. A repository or
+/// an earlier run can plant links there, and the agent writes outside of the
+/// sandbox: behind a link the file could end up in the folder of another run.
+fn stays_in_workdir(workdir: &Path, dir: &Path) -> bool {
+    let Ok(root) = workdir.canonicalize() else {
+        return false;
+    };
+    // Folders that do not exist yet are created in the last one that does.
+    dir.ancestors()
+        .find(|d| std::fs::symlink_metadata(d).is_ok())
+        .and_then(|d| d.canonicalize().ok())
+        .is_some_and(|d| d.starts_with(&root))
+}
+
+/// Writes `content` to `target` inside `workdir` and ensures `exclude_rel` is
+/// listed in `.git/info/exclude` when `workdir` is a git work tree.
+fn write_workdir_rule(
+    workdir: &Path,
+    target: &Path,
+    exclude_rel: &str,
+    content: &[u8],
+) -> Result<(), String> {
+    if !target
+        .parent()
+        .is_some_and(|d| stays_in_workdir(workdir, d))
+    {
+        return Err(format!(
+            "{} leads out of the working directory through a link; remove the link",
+            target.display()
+        ));
+    }
+    let is_work_tree = git_in_workdir(workdir, &["rev-parse", "--is-inside-work-tree"])?
+        .map(|s| s == "true")
+        .unwrap_or(false);
+    if is_work_tree {
+        if let Some(exclude) = exclude_file_path(workdir)? {
+            ensure_exclude_entry(&exclude, exclude_rel)?;
+        }
+    }
+    write_atomic(target, content)
 }
 
 /// Splices the managed block into `existing`: it is replaced with `new_block`
@@ -1295,7 +1629,7 @@ mod tests {
         );
         assert!(
             log.iter()
-                .any(|l| l.contains("is tracked in the repository; not touched")),
+                .any(|l| l.contains("is tracked in the repository and not touched")),
             "expected tracked refusal log, got: {log:?}"
         );
         let g = std::fs::read_to_string(home.join(".gemini/config/AGENTS.md")).unwrap();
@@ -1657,6 +1991,303 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&antigravity_repo_agents).unwrap(),
             "# ANTIGRAVITY Repo Docs\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn antigravity_warns_on_oversized_repo_rules_and_splits_oversized_global() {
+        let root = unique_temp_dir("antigravity-oversized");
+        let home = root.join("home");
+        let work_over = root.join("work-over");
+        let work_under = root.join("work-under");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&work_over).unwrap();
+        std::fs::create_dir_all(&work_under).unwrap();
+
+        let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+        let big_agents = "r".repeat(max_bytes + 500);
+        std::fs::write(work_over.join("AGENTS.md"), &big_agents).unwrap();
+        std::fs::write(work_under.join("AGENTS.md"), "short\n").unwrap();
+
+        let mut big_global = String::new();
+        while big_global.len() < 30_000 {
+            big_global.push_str("global rule line with utf8 äöü\n");
+        }
+
+        let mut log_over = Vec::new();
+        materialize_antigravity(
+            &home,
+            &work_over,
+            Some((PathBuf::from("/global.md"), big_global.clone())),
+            Some((PathBuf::from("/per.md"), "run note\n".to_string())),
+            &mut log_over,
+        );
+        // Oversized repo AGENTS.md is never modified.
+        assert_eq!(
+            std::fs::read_to_string(work_over.join("AGENTS.md")).unwrap(),
+            big_agents
+        );
+        // One WARN line logged with path, size, and limit.
+        assert!(
+            log_over.iter().any(|l| l.starts_with("WARN:")
+                && l.contains("AGENTS.md")
+                && l.contains(&(max_bytes + 500).to_string())
+                && l.contains(&max_bytes.to_string())),
+            "expected WARN line, got {log_over:?}"
+        );
+        // Run instructions file contains sentence pointing at oversized AGENTS.md.
+        let gemini_over = std::fs::read_to_string(work_over.join("GEMINI.md")).unwrap();
+        assert!(gemini_over.contains("read ") && gemini_over.contains("AGENTS.md"));
+
+        // Global instructions split into rules/kubeadp-global-part-*.md.
+        let part1 = home.join(".gemini/config/rules/kubeadp-global-part-01.md");
+        let part2 = home.join(".gemini/config/rules/kubeadp-global-part-02.md");
+        assert!(part1.exists() && part2.exists());
+        assert!(std::fs::read_to_string(&part1).unwrap().len() <= max_bytes);
+        assert!(std::fs::read_to_string(&part2).unwrap().len() <= max_bytes);
+
+        // A shorter text leaves no part of the longer one behind.
+        let shorter: String = big_global.split_inclusive('\n').skip(50).collect();
+        std::fs::write(
+            home.join(".gemini/config/rules/kubeadp-global-part-03.md"),
+            "old",
+        )
+        .unwrap();
+        materialize_antigravity(
+            &home,
+            &work_over,
+            Some((PathBuf::from("/global.md"), shorter)),
+            None,
+            &mut Vec::new(),
+        );
+        assert!(part1.exists() && part2.exists());
+        assert!(!home
+            .join(".gemini/config/rules/kubeadp-global-part-03.md")
+            .exists());
+
+        // Repository file under the limit produces no warning and no added sentence.
+        let mut log_under = Vec::new();
+        materialize_antigravity(
+            &home,
+            &work_under,
+            None,
+            Some((PathBuf::from("/per.md"), "run note\n".to_string())),
+            &mut log_under,
+        );
+        assert!(!log_under.iter().any(|l| l.starts_with("WARN:")));
+        let gemini_under = std::fs::read_to_string(work_under.join("GEMINI.md")).unwrap();
+        assert!(!gemini_under.contains("exceeds the"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn antigravity_splits_oversized_session_instructions_and_isolates_shared_home() {
+        let root = unique_temp_dir("antigravity-session-split-iso");
+        let shared_home = root.join("home");
+        let work_a = root.join("work-a");
+        let work_b = root.join("work-b");
+        std::fs::create_dir_all(&shared_home).unwrap();
+        std::fs::create_dir_all(&work_a).unwrap();
+        std::fs::create_dir_all(&work_b).unwrap();
+
+        let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+        let mut session_a = String::new();
+        while session_a.len() < 30_000 {
+            session_a.push_str("SESSION-A rule line with äöü\n");
+        }
+        let mut session_b = String::new();
+        while session_b.len() < 30_000 {
+            session_b.push_str("SESSION-B rule line with €\n");
+        }
+
+        let mut log_a = Vec::new();
+        materialize_antigravity(
+            &shared_home,
+            &work_a,
+            None,
+            Some((PathBuf::from("/a.md"), session_a.clone())),
+            &mut log_a,
+        );
+        let mut log_b = Vec::new();
+        materialize_antigravity(
+            &shared_home,
+            &work_b,
+            None,
+            Some((PathBuf::from("/b.md"), session_b.clone())),
+            &mut log_b,
+        );
+
+        // Neither session's parts leak into the shared home rules folder.
+        let home_rules = shared_home.join(".gemini/config/rules");
+        if home_rules.is_dir() {
+            for ent in std::fs::read_dir(&home_rules).unwrap().flatten() {
+                let name = ent.file_name().to_string_lossy().to_string();
+                assert!(
+                    !name.starts_with(crate::core::antigravity_home::SPLIT_SESSION_RULES_PREFIX),
+                    "session part leaked into shared home: {name}"
+                );
+            }
+        }
+
+        // Workdir A has only A's split parts + full copy + pointer GEMINI.md.
+        let a_p1 = work_a.join(".agents/rules/kubeadp-session-part-01.md");
+        let a_p2 = work_a.join(".agents/rules/kubeadp-session-part-02.md");
+        let a_full = work_a.join(".agents/kubeadp-session-full.md");
+        assert!(a_p1.exists() && a_p2.exists() && a_full.exists());
+        let a_p1_txt = std::fs::read_to_string(&a_p1).unwrap();
+        let a_p2_txt = std::fs::read_to_string(&a_p2).unwrap();
+        assert!(a_p1_txt.len() <= max_bytes && a_p2_txt.len() <= max_bytes);
+        assert!(a_p1_txt.contains("SESSION-A") && !a_p1_txt.contains("SESSION-B"));
+        assert!(std::fs::read_to_string(&a_full)
+            .unwrap()
+            .contains("SESSION-A"));
+        assert!(
+            std::fs::read_to_string(work_a.join("GEMINI.md"))
+                .unwrap()
+                .len()
+                <= max_bytes
+        );
+
+        // Workdir B has only B's split parts.
+        let b_p1 = std::fs::read_to_string(work_b.join(".agents/rules/kubeadp-session-part-01.md"))
+            .unwrap();
+        assert!(b_p1.contains("SESSION-B") && !b_p1.contains("SESSION-A"));
+
+        // Shortening session A removes its stale split parts and full copy.
+        let mut log_a2 = Vec::new();
+        materialize_antigravity(
+            &shared_home,
+            &work_a,
+            None,
+            Some((PathBuf::from("/a.md"), "short A\n".to_string())),
+            &mut log_a2,
+        );
+        assert!(!a_p1.exists() && !a_p2.exists() && !a_full.exists());
+        assert!(std::fs::read_to_string(work_a.join("GEMINI.md"))
+            .unwrap()
+            .contains("short A"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn antigravity_tracked_gemini_delivers_warning_and_session_via_rules() {
+        let root = unique_temp_dir("antigravity-tracked-gemini");
+        let home = root.join("home");
+        let work = root.join("work");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        git_init(&work);
+
+        let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+        let orig_gemini = "# Repo GEMINI\n";
+        std::fs::write(work.join("GEMINI.md"), orig_gemini).unwrap();
+        let _ = git_in_workdir(&work, &["add", "GEMINI.md"]);
+        let _ = git_in_workdir(&work, &["commit", "-m", "track gemini"]);
+
+        let big_agents = "x".repeat(max_bytes + 200);
+        std::fs::write(work.join("AGENTS.md"), &big_agents).unwrap();
+
+        let mut log = Vec::new();
+        materialize_antigravity(
+            &home,
+            &work,
+            None,
+            Some((
+                PathBuf::from("/per.md"),
+                "SESSION-TRACKED-RULE\n".to_string(),
+            )),
+            &mut log,
+        );
+
+        // Tracked GEMINI.md is untouched.
+        assert_eq!(
+            std::fs::read_to_string(work.join("GEMINI.md")).unwrap(),
+            orig_gemini
+        );
+        // Repo warning delivered through .agents/rules/kubeadp-repo-warning.md.
+        let warn_file = work.join(".agents/rules/kubeadp-repo-warning.md");
+        assert!(warn_file.exists());
+        let warn_text = std::fs::read_to_string(&warn_file).unwrap();
+        assert!(warn_text.starts_with(crate::core::antigravity_home::RULE_FRONTMATTER));
+        assert!(
+            warn_text.contains("AGENTS.md") && warn_text.contains(&(max_bytes + 200).to_string())
+        );
+        // Session instructions delivered through .agents/rules/kubeadp-session-part-01.md.
+        let sess_file = work.join(".agents/rules/kubeadp-session-part-01.md");
+        assert!(sess_file.exists());
+        assert!(std::fs::read_to_string(&sess_file)
+            .unwrap()
+            .contains("SESSION-TRACKED-RULE"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn antigravity_rules_never_leave_the_workdir_through_a_link() {
+        for link in [".agents", ".agents/rules"] {
+            let root = unique_temp_dir("antigravity-rules-link");
+            let (home, work, other) = (root.join("home"), root.join("work"), root.join("other"));
+            for dir in [&home, &work, &other] {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            let foreign = other.join("kubeadp-session-part-01.md");
+            std::fs::write(&foreign, "of another run").unwrap();
+            let link = work.join(link);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&other, &link).unwrap();
+
+            let long = "rule line\n".repeat(3_000);
+            for text in [long.as_str(), "short\n"] {
+                let mut log = Vec::new();
+                materialize_antigravity(
+                    &home,
+                    &work,
+                    None,
+                    Some((PathBuf::from("/per.md"), text.to_string())),
+                    &mut log,
+                );
+                assert_eq!(std::fs::read_to_string(&foreign).unwrap(), "of another run");
+                assert_eq!(std::fs::read_dir(&other).unwrap().count(), 1);
+                assert_eq!(
+                    log.iter().any(|l| l.contains("through a link")),
+                    text.len() > 100,
+                    "{log:?}"
+                );
+            }
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn antigravity_second_start_ignores_own_managed_block_in_gemini() {
+        let root = unique_temp_dir("antigravity-own-long-gemini");
+        let home = root.join("home");
+        let work = root.join("work");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+
+        // Simulate an earlier kubeadp start that wrote a >24KB managed block into GEMINI.md.
+        let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+        let long_inner = "m".repeat(max_bytes + 1000);
+        let managed = render_block(&long_inner);
+        std::fs::write(work.join("GEMINI.md"), managed).unwrap();
+
+        let mut log = Vec::new();
+        materialize_antigravity(
+            &home,
+            &work,
+            None,
+            Some((PathBuf::from("/per.md"), "short\n".to_string())),
+            &mut log,
+        );
+        assert!(
+            !log.iter()
+                .any(|l| l.starts_with("WARN:") && l.contains("GEMINI.md")),
+            "must not warn on kubeadp's own managed block: {log:?}"
         );
 
         let _ = std::fs::remove_dir_all(&root);

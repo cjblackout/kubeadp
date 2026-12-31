@@ -228,10 +228,16 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/roles", Resource: "access", Verb: "list", Subresource: "roles"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/access/discovery", Resource: "access", Verb: "list", Subresource: "discovery"},
 
-	// Roles and ClusterRoles (rbac.authorization.k8s.io). Reads and writes run
-	// as the caller through the impersonated client, so no permission here can
-	// let the server act on roles itself: the kubeadp.io rule only gates the
-	// endpoint and the Kubernetes API authorizes the actual object access.
+	// Roles and ClusterRoles (rbac.authorization.k8s.io). Reads list and fetch
+	// only objects labelled kubeadp.io/role=true using the server's account and
+	// authorize callers with kubeadp.io get/list rights on roles/clusterroles.
+	// Writes run as the caller through the impersonated client so Kubernetes
+	// enforces the caller's own RBAC.
+	//
+	// GET /api/v1/roles is mounted outside authzMiddleware so namespace-limited
+	// callers can list their own namespaces; the handler checks per-namespace
+	// and cluster SubjectAccessReviews itself.
+	{Method: http.MethodGet, Pattern: "/api/v1/roles", Resource: "roles", Verb: "list"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/roles/", Resource: "roles", Verb: "list"},
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/roles/", Resource: "roles", Verb: "create"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/roles/{name}", Resource: "roles", Verb: "get"},
@@ -320,11 +326,16 @@ func RequireSubjectAccess(w http.ResponseWriter, r *http.Request, clientset kube
 			message = fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io)", verb, perm)
 		}
 		// A 4xx refusal is info, not an error: the caller's problem, with the
-		// user, the resource and the verb named.
-		logging.RequestLog(r, logging.LevelInfo, "refuse the request: the caller is not allowed",
+		// user, the resource and the verb named. Repeated identical refusals
+		// from the same caller for the same permission are grouped by the
+		// repetition control: one line per (caller, reason), not one per
+		// request.
+		user := authmiddleware.GetUserInfo(r.Context()).Username
+		logging.Grouped(logging.Base().WithValues("method", r.Method, "route", logging.Route(r)), logging.LevelInfo, "refusal:"+user+"/"+perm,
+			"refuse the request: the caller is not allowed",
 			errors.New(message),
 			logging.Object("Request", namespace, perm),
-			logging.Str("user", authmiddleware.GetUserInfo(r.Context()).Username),
+			logging.Str("user", user),
 			logging.Str("verb", verb), logging.Int("status", http.StatusForbidden), logging.Action("ignored"))
 		http.Error(w, message, http.StatusForbidden)
 		return false

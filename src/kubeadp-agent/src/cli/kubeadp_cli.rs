@@ -59,7 +59,11 @@ pub struct KubeadpCli {
     pub global_opts: GlobalOpts,
 
     /// kubeadp server base URL
-    #[arg(global = true, long, env = "KUBEADP_SERVER")]
+    #[arg(
+        global = true,
+        long,
+        env = crate::core::access_token::SERVER_ENV
+    )]
     pub server: Option<String>,
 
     /// Bearer token for kubeadp server authentication
@@ -67,7 +71,12 @@ pub struct KubeadpCli {
     pub token: Option<String>,
 
     /// Target Kubernetes namespace (overrides active context)
-    #[arg(global = true, short = 'n', long)]
+    #[arg(
+        global = true,
+        short = 'n',
+        long,
+        env = crate::core::access_token::NAMESPACE_ENV
+    )]
     pub namespace: Option<String>,
 
     /// Target Agent name when creating jobs or sessions
@@ -990,6 +999,12 @@ fn run_session_command(
                 None,
             )?;
             println!("{}", serde_json::to_string_pretty(&v)?);
+            if v.get("phase").and_then(Value::as_str) == Some("Restarting") {
+                eprintln!(
+                    "Restart accepted for session '{}'; follow status with `kubeadp-cli session get {} -n {}`.",
+                    name, name, ns
+                );
+            }
         }
         SessionCommand::Message { name, message } => {
             let v = client.post_json(
@@ -1003,7 +1018,9 @@ fn run_session_command(
                 "/api/v1/namespaces/{}/agentsessions/{}/log",
                 ns, name
             ))?;
-            print!("{}", text);
+            for line in text.lines() {
+                println!("{}", render_session_log_line(line));
+            }
         }
         SessionCommand::Attach { name, write } => {
             let mode = if write { "rw" } else { "ro" };
@@ -2569,6 +2586,62 @@ fn build_session_share_body(
         );
     }
     Value::Object(obj)
+}
+
+/// Render one JSON event line of a session's persisted event log as a readable
+/// row, so `kubeadp-cli session logs` shows a concise line per event instead of
+/// the raw JSON object. Lines that do not parse as a event object are returned
+/// unchanged.
+fn render_session_log_line(line: &str) -> String {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(trimmed) else {
+        return trimmed.to_string();
+    };
+    let time = obj.get("time").and_then(Value::as_str).unwrap_or("");
+    let event = obj.get("event").and_then(Value::as_str).unwrap_or("");
+    let session = obj.get("session").and_then(Value::as_str).unwrap_or("");
+    let message = obj.get("message").and_then(Value::as_str).unwrap_or("");
+
+    let mut out = format!("[{time}] ");
+    if !event.is_empty() {
+        out.push_str(event);
+        out.push(' ');
+    }
+    if !session.is_empty() {
+        out.push_str(session);
+        out.push(' ');
+    }
+    out.push_str(message);
+
+    let mut extras: Vec<(&String, &Value)> = obj
+        .iter()
+        .filter(|(k, v)| {
+            !v.is_null()
+                && !matches!(
+                    k.as_str(),
+                    "time" | "level" | "component" | "event" | "session" | "message"
+                )
+        })
+        .collect();
+    extras.sort_by(|a, b| a.0.cmp(b.0));
+    for (k, v) in extras {
+        out.push(' ');
+        out.push_str(k);
+        out.push('=');
+        out.push_str(&session_log_value_plain(v));
+    }
+    out
+}
+
+/// Render a JSON event extra value as plain text (a string without quotes).
+fn session_log_value_plain(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
 }
 
 fn format_session_share_text(server: &str, v: &Value) -> String {

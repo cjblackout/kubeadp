@@ -99,6 +99,14 @@ pub struct SandboxPolicy {
     /// a job): it gets the password the worker talks to it with. A job never does.
     #[serde(default)]
     pub serve_password: bool,
+    /// The private access directory of THIS run, when the run is entitled to
+    /// per-run tokens (server token and, with granted `spec.access`, the
+    /// Kubernetes token). Used only by the hard-deny check of
+    /// `KUBEADP_TOKEN_FILE` (see [`is_run_token_file`]): the value must be the
+    /// `server-token` file inside exactly this directory, so a run can never
+    /// name the access directory of another run or the Agent's own token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_access_dir: Option<PathBuf>,
 }
 
 fn default_tmp() -> String {
@@ -249,6 +257,7 @@ impl Default for SandboxPolicy {
             env_allow: default_env_allow(),
             net: default_net(),
             serve_password: false,
+            run_access_dir: None,
         }
     }
 }
@@ -393,6 +402,11 @@ impl SandboxPolicy {
         if let Some(ref sec) = self.secret {
             validate_policy_secret_dest(&sec.dest)?;
         }
+        if let Some(ref dir) = self.run_access_dir {
+            if !dir.is_absolute() {
+                return Err(format!("run_access_dir {:?} must be absolute", dir));
+            }
+        }
         for bind in &self.ro_binds {
             for (label, p) in [("source", &bind.source), ("dest", &bind.dest)] {
                 if !p.is_absolute() {
@@ -477,7 +491,7 @@ impl SandboxPolicy {
             return true;
         }
         let session_opencode_pw = self.role == PolicyRole::Session && opencode_pw;
-        if !session_opencode_pw && is_env_denied(var_name) {
+        if !session_opencode_pw && is_env_denied(var_name, self.run_access_dir.as_deref()) {
             return false;
         }
 
@@ -846,7 +860,9 @@ pub fn expand_hidden_path(path: &Path) -> Vec<PathBuf> {
 /// - KUBEADP_API_TOKEN*
 /// - KUBEADP_JOBSET_ROOT_KEY*
 /// - KUBEADP_GIT_*
-/// - Any variable ending in _TOKEN_FILE or _ROOT_KEY_FILE
+/// - Any variable ending in _TOKEN_FILE or _ROOT_KEY_FILE, with one
+///   exception: `KUBEADP_TOKEN_FILE` pointing at the server token file inside
+///   the access directory of this run (see [`is_run_token_file`])
 /// - Any variable whose value in the host environment matches the operator token file or jobset root key file path
 ///
 /// Note: `KUBEADP_A2A_INBOX_TOKEN` is deliberately NOT denied. It is the
@@ -854,7 +870,7 @@ pub fn expand_hidden_path(path: &Path) -> Vec<PathBuf> {
 /// authenticate against the pod-local inbox HTTP API, so it must reach the
 /// sandbox (it is in the default `env_allow`). It is not an operator or
 /// root-key secret.
-pub fn is_env_denied(var_name: &str) -> bool {
+pub fn is_env_denied(var_name: &str, run_access_dir: Option<&Path>) -> bool {
     if var_name.starts_with("KUBEADP_API_TOKEN")
         || var_name.starts_with("KUBEADP_JOBSET_ROOT_KEY")
         || var_name.starts_with("KUBEADP_GIT_")
@@ -863,7 +879,7 @@ pub fn is_env_denied(var_name: &str) -> bool {
         || var_name == "OPENCODE_PASSWORD"
         || var_name == "OPENCODE_SERVER_PASSWORD"
         || var_name == "KUBEADP_REPO_SYNC_TOKEN"
-        || var_name.ends_with("_TOKEN_FILE")
+        || (var_name.ends_with("_TOKEN_FILE") && !is_run_token_file(var_name, run_access_dir))
         || var_name.ends_with("_ROOT_KEY_FILE")
     {
         return true;
@@ -896,6 +912,49 @@ pub fn is_env_denied(var_name: &str) -> bool {
         }
     }
     false
+}
+
+/// Whether `var_name` is the run's own server token file pointer: the name is
+/// exactly `KUBEADP_TOKEN_FILE` and its value is the `server-token` file
+/// inside the access directory of THIS run (`run_access_dir`, set by the
+/// launcher from the run's entitlement). This is the ONLY `_TOKEN_FILE`
+/// variable a sandboxed run may receive -- it is the run's credential for its
+/// own account, never a credential of the Agent (the Agent's
+/// `KUBEADP_TOKEN_FILE` names a token file in another directory, so it stays
+/// denied) and never a credential of another run (its directory differs).
+///
+/// The check is on the PARENT directory, not the file: right after a daemon
+/// restart the directory is recreated but the token file arrives a few
+/// seconds later, and the variable must pass in the meantime. Fails closed:
+/// a missing or unresolvable directory is denied.
+fn is_run_token_file(var_name: &str, run_access_dir: Option<&Path>) -> bool {
+    if var_name != SERVER_TOKEN_FILE_ENV {
+        return false;
+    }
+    let Some(dir) = run_access_dir else {
+        return false;
+    };
+    let Ok(value) = std::env::var(var_name) else {
+        return false;
+    };
+    let value = value.trim();
+    if value.is_empty() {
+        return false;
+    }
+    let path = Path::new(value);
+    let Some(file_name) = path.file_name().and_then(|f| f.to_str()) else {
+        return false;
+    };
+    if file_name != crate::core::access_token::SERVER_TOKEN_FILE {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    match (std::fs::canonicalize(parent), std::fs::canonicalize(dir)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// Environment variable naming the operator token file (config key
@@ -1282,6 +1341,86 @@ mod tests {
         );
         let filtered = denied.filter_env(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         assert!(filtered.iter().all(|(k, _)| k != CLAUDE_OAUTH_TOKEN_ENV));
+    }
+
+    #[test]
+    fn test_run_server_token_file_passes_only_in_its_own_directory() {
+        // KUBEADP_TOKEN_FILE is hard-denied by name; the deny is lifted only
+        // when its value is the server-token file inside the access directory
+        // of THIS run (the policy's run_access_dir). The check is on the
+        // parent directory: after a daemon restart the directory is recreated
+        // but the token file arrives later, so the file must NOT exist. The
+        // Agent's own token file and every other run's directory stay denied.
+        let _guard = crate::test_env_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("runtime");
+        // The run's directory exists but is EMPTY (restart, token pending).
+        let dir = root.join("jobs").join("job-rt");
+        std::fs::create_dir_all(&dir).unwrap();
+        let other_dir = root.join("jobs").join("job-other");
+        std::fs::create_dir_all(&other_dir).unwrap();
+        let agent_dir = tmp.path().join("agent-tokens");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+
+        let mut policy = SandboxPolicy::for_job(
+            "job-rt",
+            Path::new("/workspace/.agent-jobs/project-a/job-rt"),
+            None,
+            None,
+            None,
+        );
+        policy.env_allow.push(SERVER_TOKEN_FILE_ENV.to_string());
+        policy.run_access_dir = Some(dir.clone());
+
+        // Own directory, file not there yet: allowed (it arrives later).
+        std::env::set_var(SERVER_TOKEN_FILE_ENV, dir.join("server-token"));
+        assert!(
+            policy.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            "the run's own (not yet delivered) server token file passes the sandbox"
+        );
+        // Own directory, file delivered: still allowed.
+        std::fs::write(dir.join("server-token"), b"tok\n").unwrap();
+        assert!(
+            policy.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            "the run's own delivered server token file passes the sandbox"
+        );
+        // Another run's directory: denied.
+        std::env::set_var(SERVER_TOKEN_FILE_ENV, other_dir.join("server-token"));
+        assert!(
+            !policy.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            "another run's server token file stays denied"
+        );
+        // The Agent's own token file (another directory): denied.
+        std::env::set_var(SERVER_TOKEN_FILE_ENV, agent_dir.join("server-token"));
+        assert!(
+            !policy.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            "the agent's own token file stays denied"
+        );
+        // A non-file value fails closed.
+        std::env::set_var(SERVER_TOKEN_FILE_ENV, tmp.path());
+        assert!(
+            !policy.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            "an unresolvable (non-file) value fails closed"
+        );
+        // Without a run access directory the deny never lifts.
+        let mut bare = SandboxPolicy::for_job(
+            "job-rt",
+            Path::new("/workspace/.agent-jobs/project-a/job-rt"),
+            None,
+            None,
+            None,
+        );
+        bare.env_allow.push(SERVER_TOKEN_FILE_ENV.to_string());
+        std::env::set_var(SERVER_TOKEN_FILE_ENV, dir.join("server-token"));
+        assert!(
+            !bare.is_env_allowed(SERVER_TOKEN_FILE_ENV),
+            "without the run's access directory the deny is never lifted"
+        );
+        std::env::remove_var(SERVER_TOKEN_FILE_ENV);
+        assert!(
+            !policy.is_env_allowed("KUBEADP_SOME_OTHER_TOKEN_FILE"),
+            "other _TOKEN_FILE names stay denied by name"
+        );
     }
 
     #[test]

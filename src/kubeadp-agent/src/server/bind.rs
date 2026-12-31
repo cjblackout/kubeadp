@@ -259,7 +259,11 @@ mod tests {
     /// The system picks the port at the bind: a port looked up before can be
     /// taken by another test in between.
     fn bind_any_port(host: &str) -> (Vec<TcpListener>, u16) {
-        let listeners = bind_listen(&format!("{host}:0")).expect("bind the listeners");
+        // The port the kernel picks for the first address may be taken on
+        // another one by a test that runs at the same time.
+        let listeners = (0..50)
+            .find_map(|_| bind_listen(&format!("{host}:0")).ok())
+            .expect("bind a free port on every address");
         let port = listeners[0].local_addr().unwrap().port();
         (listeners, port)
     }
@@ -295,9 +299,7 @@ mod tests {
 
     #[tokio::test]
     async fn port_zero_gives_same_port_on_all_listeners() {
-        let listeners = bind_listen("0.0.0.0:0").expect("bind port 0");
-        assert!(!listeners.is_empty());
-        let first_port = listeners[0].local_addr().unwrap().port();
+        let (listeners, first_port) = bind_any_port("0.0.0.0");
         assert_ne!(first_port, 0);
         for l in &listeners {
             assert_eq!(l.local_addr().unwrap().port(), first_port);

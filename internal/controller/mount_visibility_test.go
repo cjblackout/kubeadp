@@ -18,6 +18,7 @@ func TestDetectMountVisibility(t *testing.T) {
 		cfg            agentConfig
 		wantFindings   int
 		wantSubstrings []string
+		mustNotContain []string
 	}{
 		{
 			name: "no extra mounts or env, nothing flagged",
@@ -37,7 +38,8 @@ func TestDetectMountVisibility(t *testing.T) {
 				},
 			},
 			wantFindings:   1,
-			wantSubstrings: []string{"/tmp/credentials", "private tmpfs"},
+			wantSubstrings: []string{"/tmp/credentials", "private tmpfs", "spec.grants.roPaths"},
+			mustNotContain: []string{"worker.sandbox"},
 		},
 		{
 			name: "extra volume mount under /tmp covered by KUBEADP_SANDBOX_RO_PATHS not flagged",
@@ -120,7 +122,8 @@ func TestDetectMountVisibility(t *testing.T) {
 				},
 			},
 			wantFindings:   1,
-			wantSubstrings: []string{"CI_KUBECONFIG_PATH", "/tmp/kube/config"},
+			wantSubstrings: []string{"CI_KUBECONFIG_PATH", "/tmp/kube/config", "spec.grants.roPaths"},
+			mustNotContain: []string{"worker.sandbox"},
 		},
 		{
 			name: "env var under /tmp auto-allowed via extraEnv flagged",
@@ -193,6 +196,11 @@ func TestDetectMountVisibility(t *testing.T) {
 			for _, sub := range tt.wantSubstrings {
 				if !strings.Contains(joined, sub) {
 					t.Errorf("findings do not mention %q: %v", sub, findings)
+				}
+			}
+			for _, sub := range tt.mustNotContain {
+				if strings.Contains(joined, sub) {
+					t.Errorf("findings must not mention the removed %q: %v", sub, findings)
 				}
 			}
 		})

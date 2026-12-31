@@ -158,4 +158,18 @@ describe('RoleForm', () => {
     // The displayed namespace must equal the one sent (the bug showed the console namespace).
     expect(screen.getByLabelText('Namespace')).toBeInTheDocument();
   });
+
+  it('shows the fixed kubeadp.io/role=true label field on create and edit', () => {
+    const { unmount } = renderForm(<RoleForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    const createField = screen.getByLabelText('Label') as HTMLInputElement;
+    expect(createField).toHaveValue('kubeadp.io/role=true');
+    expect(createField).toBeDisabled();
+    expect(screen.queryByText(/Controls visibility in the console only/)).toBeNull();
+    unmount();
+
+    renderForm(<RoleForm mode="edit" initial={baseItem} onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    const editField = screen.getByLabelText('Label') as HTMLInputElement;
+    expect(editField).toHaveValue('kubeadp.io/role=true');
+    expect(editField).toBeDisabled();
+  });
 });

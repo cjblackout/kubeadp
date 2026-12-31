@@ -14,7 +14,7 @@ describe('TimeAgo', () => {
 
   it('renders relative time', () => {
     render(<TimeAgo date="2026-02-13T11:55:00Z" />);
-    expect(screen.getByText('5m ago')).toBeInTheDocument();
+    expect(screen.getByText('5 minutes ago')).toBeInTheDocument();
   });
 
   it('renders "just now" for recent times', () => {
@@ -31,12 +31,12 @@ describe('TimeAgo', () => {
 
   it('applies custom className', () => {
     render(<TimeAgo date="2026-02-13T11:55:00Z" className="text-red-500" />);
-    const element = screen.getByText('5m ago');
+    const element = screen.getByText('5 minutes ago');
     expect(element.className).toContain('text-red-500');
   });
 
   it('accepts Date objects', () => {
     render(<TimeAgo date={new Date('2026-02-13T11:00:00Z')} />);
-    expect(screen.getByText('1h ago')).toBeInTheDocument();
+    expect(screen.getByText('1 hour ago')).toBeInTheDocument();
   });
 });

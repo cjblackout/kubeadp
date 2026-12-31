@@ -70,13 +70,16 @@ spec:
 
 Instructions give standing guidance to an Agent or run:
 
-- **Global instructions** are set by an operator on the Agent's sessions ConfigMap (`global.md` and `session-<name>.md`). The Agent's `InstructionsLoaded` condition reports whether the worker loaded them (`Loaded`, `NotConfigured`, or `Missing`).
+- **Global instructions** are set by an operator on the Agent's sessions ConfigMap (`global.md` and `session-<name>.md`). The Agent's `InstructionsLoaded` condition reports whether the worker loaded them (`Loaded`, `ExceedLimit`, `NotConfigured`, or `Missing`).
 - **Project, Agent, and Job instructions** select a ConfigMap key holding markdown instructions. A Job's `spec.instructions` is appended after Agent and Project instructions.
+- **Engine rule-file limit (Antigravity)**: Antigravity reads at most 24,000 bytes per rule file (`AGENTS.md`, `GEMINI.md`, or `rules/*.md`). Instructions written by kubeadp that exceed 24,000 bytes are split at line endings : global and run instructions into `<home>/.gemini/config/rules/`, session and project instructions into `.agents/rules/` of the working directory (not part of the diff), each with a complete copy. Repository rule files (`AGENTS.md`, `GEMINI.md`) over 24,000 bytes are never modified; the agent logs a warning and adds a sentence telling the run to read the full file before starting. When an Agent's global instructions exceed the engine limit, `status.worker.instructions.limitBytes` is reported and `InstructionsLoaded` stays `True` with reason `ExceedLimit`.
 
 ## Limits and rules
 
 - A Job cannot combine `contexts` with `fromWorktree` pointing at another Job's worktree.
 - A Job may only reference Secrets that belong to its Agent.
+- A `Git` context of a Project needs a repository under `spec.repos` of the Project that reads the same host with the same `secretRef`. Otherwise the Project is `Valid=False` (reason `GitSecretUnresolved`) and runs of the context fail with `ContextError` until the repository is added or the `secretRef` is removed.
+- A `sync` of a `Git` context is not honoured (a run fetches the repository once when it starts). The Project is `Valid=False` (reason `GitSyncIgnored`) until the repository is moved to `spec.repos` of the Project or the `sync` is removed.
 - A context that cannot be resolved fails the Job with condition reason `ContextError`.
 - Inline credentials in a Git repository URL are refused; always use `secretRef`.
 

@@ -2181,10 +2181,10 @@ func TestBuildServerDeployment_ExtraEnvAllContainers(t *testing.T) {
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
 	podSpec := deployment.Spec.Template.Spec
 
-	// Executor container must have extraEnv
+	// Server container must have extraEnv
 	mainContainer := podSpec.Containers[0]
 	if !hasEnvVar(mainContainer.Env, "CORP_REGISTRY", "registry.corp.example.com") {
-		t.Error("executor container missing CORP_REGISTRY from extraEnv")
+		t.Error("server container missing CORP_REGISTRY from extraEnv")
 	}
 
 	// All init containers must have extraEnv
@@ -2551,8 +2551,8 @@ func TestBuildServerDeployment_FSGroupDefaulting(t *testing.T) {
 // TestBuildServerDeployment_SandboxROPathsDefault verifies the operator-rendered
 // default KUBEADP_SANDBOX_RO_PATHS: the Agent's context mount paths plus the
 // built-in read-only directories, de-duplicated and sorted. An explicit
-// worker.sandbox.roPaths or a KUBEADP_SANDBOX_RO_PATHS in podSpec.extraEnv is
-// merged in without duplicates; invalid (relative or '..') entries are skipped.
+// KUBEADP_SANDBOX_RO_PATHS in podSpec.extraEnv is merged in without
+// duplicates; invalid (relative or '..') entries are skipped.
 func TestBuildServerDeployment_SandboxROPathsDefault(t *testing.T) {
 	tests := []struct {
 		name       string

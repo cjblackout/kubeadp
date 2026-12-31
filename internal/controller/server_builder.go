@@ -601,7 +601,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 			"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
 	}
 	// Names the operator sets via podSpec.extraEnv are added to the allow-list
-	// automatically, so they do not have to be repeated in worker.sandbox.envAllow.
+	// automatically, so they do not have to be repeated in spec.grants.env.
 	// Secret-derived names the worker hard-denies are never advertised.
 	for _, ev := range extraEnvVars(agentCfg) {
 		if envNameDenied(ev.Name, ev.Value) {

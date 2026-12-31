@@ -16,6 +16,7 @@ This page lists every `kubeadp.io/*` label, annotation, and finalizer used by th
 | `kubeadp.io/retry-prompt` | `Job` | Optional follow-up prompt paired with `kubeadp.io/retry`. |
 | `kubeadp.io/retry-compact` | `Job` | Optional compaction override paired with `kubeadp.io/retry`. |
 | `kubeadp.io/retain-worker-job` | `Job` | Set `"true"` to keep the worker job on disk when deleting the Job. |
+| `kubeadp.io/pending-job-cleanups` | `Agent` | Bounded JSON list of worker job IDs from deleted Jobs postponed while the Agent was unreachable. |
 | `kubeadp.io/quota-override` | `Job` | Override a `Warn` quota hold (validated by `quota-override-right` and `quota-cronjob` admission policies). |
 | `kubeadp.io/trigger` | `CronJob` | Set `"true"` to trigger a CronJob immediately. |
 | `kubeadp.io/update-now` | `Agent` | Force a held pod-template update to roll out immediately. |
@@ -40,6 +41,7 @@ This page lists every `kubeadp.io/*` label, annotation, and finalizer used by th
 | `kubeadp.io/tracker-reported` | `Job` | Marks that terminal state was reported to the tracker. |
 | `kubeadp.io/origin` | `Job` | Origin of a run started from another run. |
 | `kubeadp.io/origin-session` | `Job` | Source `AgentSession` name for a Job started from a Session. |
+| `kubeadp.io/role` | `Role`, `ClusterRole` | Set to `true` to show the role on the console Roles page and in the `spec.access` role picker. Does not grant any right. |
 | `kubeadp.io/role-grant` | `Role`, `RoleBinding` | Marks helper RBAC objects created by **Available for Access**. |
 | `kubeadp.io/a2a-lineage` | `Job`, `AgentSession` | Lineage tracking label for A2A-initiated runs. |
 

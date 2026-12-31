@@ -69,12 +69,12 @@ function match(actual, re, label) {
 }
 
 // The dashboard renders times as relative strings (utils/time.ts). The CR/API
-// carry ISO timestamps. This mirrors formatRelativeTime so a displayed "2m ago"
+// carry ISO timestamps. This mirrors formatRelativeTime so a displayed "2 minutes ago"
 // can be checked against a real timestamp within the granularity of the format.
 function expectRelativeTime(displayed, isoDate, label) {
   const expected = formatRelativeTime(new Date(isoDate));
   const shown = (displayed || '').trim().replace(/\s+/g, ' ');
-  const shownNum = shown.match(/^(\d+)([smhd])/);
+  const shownNum = shown.match(/^(\d+) ?([smhd])/);
   const expNum = expected.match(/^(\d+)([smhd])/);
   if (!shownNum || !expNum) {
     fail(`${label}: displayed relative time ${fmt(shown)} does not parse; expected ~${expected}`);

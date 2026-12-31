@@ -494,6 +494,7 @@ type WorkerStatus struct {
 // GET /api/v1/info (`instructions` section). `State` is one of `loaded`,
 // `not_configured`, `missing` or `unreadable`. `Reason` is only set when
 // `State` is `unreadable`. `SizeBytes` is only set when `State` is `loaded`.
+// `LimitBytes` is set only when the default engine enforces a rule-file limit.
 type WorkerInstructionsStatus struct {
 	// State is loaded, not_configured, missing or unreadable.
 	State string `json:"state"`
@@ -503,4 +504,6 @@ type WorkerInstructionsStatus struct {
 	Reason string `json:"reason,omitempty"`
 	// SizeBytes is the size of the loaded file in bytes.
 	SizeBytes int64 `json:"sizeBytes,omitempty"`
+	// LimitBytes is the per-file byte limit enforced by the engine, if any.
+	LimitBytes int64 `json:"limitBytes,omitempty"`
 }

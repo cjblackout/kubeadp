@@ -1079,3 +1079,33 @@ EOF
   }
   poll_until 20 2 "no worker job of a deleted Job keeps running" _no_early_worker_job_runs || return 1
 }
+
+# A Job whose diff exceeds the 16 MiB served limit does not 502: the diff
+# route answers 413 naming the limit, while the stat diff and the file list
+# keep working
+case_jobs_49_diff_above_served_limit_answers_413() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-job-bigdiff
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: head -c 17000000 /dev/zero | tr "\0" "a" > big.txt'
+EOF
+  wait_job_phase "stress-job-bigdiff" "Completed" 120 || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-bigdiff/diff"
+  assert_http_status 413 "GET job diff above the served limit" || return 1
+  assert_contains "$REST_BODY" "16 MiB" "the 413 names the served limit" || return 1
+  assert_contains "$REST_BODY" "file list" "the 413 points at the file list" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-bigdiff/diff?stat=true"
+  assert_http_status 200 "GET job diff stat above the served limit" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-bigdiff/files"
+  assert_http_status 200 "GET job file list above the served limit" || return 1
+  assert_contains "$REST_BODY" "big.txt" "the large file the job wrote is listed" || return 1
+}

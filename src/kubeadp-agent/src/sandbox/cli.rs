@@ -213,7 +213,7 @@ pub fn run_sandbox_exec(args: &[String]) {
 pub const HELPER_FLAG: &str = "--helper";
 
 /// Separates the id of the run from the process id of a helper.
-const HELPER_MARK: &str = "-helper-";
+pub(super) const HELPER_MARK: &str = "-helper-";
 
 /// Gives a helper directories of its own in `/tmp`. The private temporary
 /// directory and the relay directory are named after `agent_id` and are removed
@@ -233,7 +233,10 @@ fn remove_dirs_of_dead_helpers(tmp: &std::path::Path) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if !name.starts_with("agent-sandbox-") && !name.starts_with("kubeadp-relay-") {
+        if !["agent-sandbox-", "kubeadp-relay-", "kubeadp-ssh-"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
             continue;
         }
         let Some((_, pid)) = name.rsplit_once(HELPER_MARK) else {
@@ -368,9 +371,11 @@ mod tests {
         let gone = [
             format!("agent-sandbox-job1-helper-{dead}"),
             format!("kubeadp-relay-one-command-helper-{dead}"),
+            format!("kubeadp-ssh-job1-helper-{dead}"),
         ];
         let kept = [
             format!("agent-sandbox-job1-helper-{me}"),
+            format!("kubeadp-ssh-job1-helper-{me}"),
             "agent-sandbox-job1".to_string(),
             "agent-sandbox-my-helper-tool".to_string(),
             format!("other-helper-{dead}"),

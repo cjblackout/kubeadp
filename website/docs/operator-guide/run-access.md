@@ -38,7 +38,7 @@ Admission enforces Kubernetes privilege-escalation rules for both `kubectl` and 
 
 - For `access.roles`, the caller needs the `bind` verb on the named `Role` or `ClusterRole`.
 - For `access.rules`, the caller needs the `escalate` verb on `roles` (in that namespace) or `clusterroles` (cluster-wide).
-- On the operator side, `controller.access.grantAny: false` (default) allows binding only roles listed in `controller.access.grantableRoles` and forbids inline `access.rules`.
+- On the operator side, `controller.access.grantAny: false` (default) allows binding only roles listed in `controller.access.grantableRoles` and forbids inline `access.rules`. A refused inline rule names the rule by its content (verbs, resources, namespace) and the safe way to grant it: create a `Role` or `ClusterRole` with that rule, allow it in `controller.access.grantableRoles`, and name it in the run's `access.roles`. `controller.access.grantAny: true` is only the second way, and the message warns that it makes the operator as powerful as a cluster administrator.
 
 | Value | Default | Situation to change it |
 | --- | --- | --- |
@@ -50,23 +50,61 @@ Admission enforces Kubernetes privilege-escalation rules for both `kubectl` and 
 
 ## Manage grantable roles in the console
 
-Open **Roles** under *System* in the console to manage native Kubernetes `Role` and `ClusterRole` objects without copying them into kubeadp resources. Toggle **Available for Access** on a role to create a small `kubeadp-grant-<name>` role and binding giving the operator `bind` on that single role.
+Open **Roles** under *System* in the console to manage native Kubernetes `Role` and `ClusterRole` objects without copying them into kubeadp resources. Only roles carrying the label `kubeadp.io/role=true` are shown in the Roles page and offered in the `spec.access` role picker.
+
+What the label does and does not do:
+
+- It controls visibility in the console and the access role picker.
+- It gives **no** right by itself. **Available for Access** (`kubeadp.io/role-grant`) and the controller's `bind` checks stay separate and ignore the label.
+- Removing the label only hides the role from the console. It does **not** revoke an existing grant or binding, and runs that already reference the role still show it on their Access tab.
+- Every role created in the console receives `kubeadp.io/role=true` automatically, and edits in the console keep it.
+
+Set the label in a manifest when managing roles in Git:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: deployment-reader
+  namespace: platform
+  labels:
+    kubeadp.io/role: "true"
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list"]
+```
+
+Or label an existing Role or ClusterRole with `kubectl`:
+
+```bash
+kubectl label role deployment-reader -n platform kubeadp.io/role=true
+kubectl label clusterrole view kubeadp.io/role=true
+```
+
+Toggle **Available for Access** on a role to create a small `kubeadp-grant-<name>` role and binding giving the operator `bind` on that single role.
 
 | Console action | Right you need |
 | --- | --- |
-| List and view roles | `list` and `get` on `roles` or `clusterroles` |
-| Create, edit, or delete a role | `create`, `update`, or `delete` on `roles` or `clusterroles` |
+| List and view labelled roles | `list` and `get` on `roles` or `clusterroles` in API group `kubeadp.io` (no `rbac.authorization.k8s.io` read rights required) |
+| Create, edit, or delete a role | `create`, `update`, or `delete` on `roles` or `clusterroles` in `rbac.authorization.k8s.io` |
 | Bind a run via `access.roles` | `bind` on that role in its namespace (or cluster-wide) |
 | Toggle **Available for Access** | `bind` on the target role plus permission to create the grant role and binding |
 | Declare inline `access.rules` | `escalate` on `roles` or `clusterroles` |
 
-System roles (`system:` prefix or `kubernetes.io/bootstrapping` label) stay read-only behind the *System Roles* filter.
+System roles (`system:` prefix or `kubernetes.io/bootstrapping` label) are not shown unless explicitly labelled, and remain read-only.
 
 ## Per-run API tokens and revocation
 
-Once `AccessGranted` is `True`, the controller issues a short-lived projected ServiceAccount token (`3600s` lifetime) and delivers `token`, `ca.crt`, and `kubeconfig` privately inside the run's sandbox, exporting `KUBECONFIG`. The token is renewed automatically before expiry. Failures appear on the `AccessToken` condition (`TokenRequestFailed`, `DeliveryFailed`, or `Unsupported`).
+Every run acts as its own ServiceAccount (`kubeadp-job-<name>` or `kubeadp-session-<name>`). The controller issues a short-lived projected token (`3600s` lifetime) with the audience of the kubeadp server and delivers it as `server-token` privately inside the run's sandbox, exporting `KUBEADP_TOKEN_FILE`; `kubeadp-cli` inside the run needs no options and no `auth login`. A second token with the audience of the Kubernetes API is issued only while `AccessGranted` is `True` and delivered as `token`, `ca.crt`, and `kubeconfig`, exporting `KUBECONFIG`. Both tokens are renewed automatically before expiry and never leave the private per-run directory.
 
-Bindings are revoked when removed from `spec.access`, when a Job reaches `Completed` or `Failed`, or when the resource is deleted.
+The server token is a convenience, not a start condition: if its request fails, a run without `spec.access` starts anyway (condition `AccessToken`, reason `ServerTokenPending`) and receives the token as soon as the request succeeds; a run with `spec.access` waits for its token as before. Failures and states appear on the `AccessToken` condition: `Issued`, `ServerTokenPending`, `AccessRefused` (with the reason the access is refused), `Revoked`, `TokenRequestFailed`, `DeliveryFailed`, or `Unsupported`. The refused and revoked states stay visible until the access is granted again.
+
+The chart's admission policy lets only the operator's controller ServiceAccount request tokens with the single `kubeadp-server` audience, and only for `kubeadp-job-*` and `kubeadp-session-*` ServiceAccounts.
+
+An Agent running a 2026.12.2 image (without the `access.server_token` capability) receives the payload only while `AccessGranted` is `True`, exactly as in 2026.12.2.
+
+Bindings are revoked when removed from `spec.access`, when a Job reaches `Completed` or `Failed`, or when the resource is deleted; a revocation drops the Kubernetes files at once and keeps the server token.
 
 ## Limits
 

@@ -57,7 +57,7 @@ describe('CronJobDetailPage', () => {
     renderCronJobDetailPage('default', 'daily-vuln-scan');
 
     await waitFor(() => {
-      expect(screen.getByText('Run Now')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Run Now' })).toBeInTheDocument();
     });
 
     expect(screen.getByRole('button', { name: 'Suspend' })).toBeInTheDocument();
@@ -82,7 +82,7 @@ describe('CronJobDetailPage', () => {
     renderCronJobDetailPage('default', 'daily-vuln-scan');
 
     await waitFor(() => {
-      const runNowButton = screen.getByText('Run Now');
+      const runNowButton = screen.getByRole('button', { name: 'Run Now: the limit of 1 retained jobs is reached' });
       expect(runNowButton).toBeDisabled();
     });
   });

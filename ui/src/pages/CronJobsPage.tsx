@@ -7,6 +7,7 @@ import TimeAgo from '../components/TimeAgo';
 import ResourceFilter from '../components/ResourceFilter';
 import EmptyState, { CronIcon } from '../components/EmptyState';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { PauseIcon, PlayIcon } from '../components/ActionIconButtons';
 import ResourceTable, {
   ResourceColumn,
   RowActionButton,
@@ -33,6 +34,26 @@ function CronJobsPage() {
   const [statusFilter] = useListParam('status');
   const [filters] = useFilterState();
   const [deleteTarget, setDeleteTarget] = useState<CronJob | null>(null);
+  const [suspendPending, setSuspendPending] = useState<string | null>(null);
+
+  const toggleSuspend = async (ct: CronJob) => {
+    const key = `${ct.namespace}/${ct.name}`;
+    setSuspendPending(key);
+    try {
+      if (ct.suspend) {
+        await api.resumeCronJob(ct.namespace, ct.name);
+        addToast(`Cron job "${ct.name}" resumed`, 'success');
+      } else {
+        await api.suspendCronJob(ct.namespace, ct.name);
+        addToast(`Cron job "${ct.name}" suspended`, 'success');
+      }
+      void queryClient.invalidateQueries({ queryKey: ['cronjobs'] });
+    } catch (err) {
+      addToast(`Failed to ${ct.suspend ? 'resume' : 'suspend'} cron job: ${(err as Error).message}`, 'error');
+    } finally {
+      setSuspendPending(null);
+    }
+  };
 
   const { data, isLoading, error, refetch } = useListAll<CronJob>(
     ['cronjobs', namespace, filters.name, filters.labelSelector],
@@ -170,7 +191,7 @@ function CronJobsPage() {
         mobileLabel: 'Age',
         sortable: true,
         sortValue: (ct) => (ct.createdAt ? new Date(ct.createdAt).getTime() : 0),
-        render: (ct) => <span className="text-xs text-stone-500"><TimeAgo date={ct.createdAt} /></span>,
+        render: (ct) => <span className="text-xs text-stone-500"><TimeAgo age date={ct.createdAt} /></span>,
       }
     );
     return cols;
@@ -234,6 +255,14 @@ function CronJobsPage() {
             <RowActionLink to={`/cronjobs/${ct.namespace}/${ct.name}/edit`} title={`Edit ${ct.name}`}>
               <EditActionIcon />
             </RowActionLink>
+            <RowActionButton
+              variant={ct.suspend ? 'success' : 'warning'}
+              title={ct.suspend ? `Resume ${ct.name}` : `Suspend ${ct.name}`}
+              onClick={() => toggleSuspend(ct)}
+              disabled={suspendPending === `${ct.namespace}/${ct.name}`}
+            >
+              {ct.suspend ? <PlayIcon /> : <PauseIcon />}
+            </RowActionButton>
             <RowActionButton
               variant="danger"
               title={`Delete ${ct.name}`}

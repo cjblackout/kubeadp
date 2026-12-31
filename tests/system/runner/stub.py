@@ -126,7 +126,7 @@ class StubCluster:
         return {"total_bytes": 0, "used_bytes": 0, "available_bytes": 0,
                 "used_percent": 0.0}
 
-    def default_disk(self) -> Dict[str, Any]:
+    def default_disk(self, namespace: str = "") -> Dict[str, Any]:
         return {"total_bytes": 0, "used_bytes": 0, "available_bytes": 0,
                 "used_percent": 0.0}
 

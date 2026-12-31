@@ -42,4 +42,20 @@ describe('teamHealth', () => {
     expect(res.tone).toBe('error');
     expect(res.notReadyMembers).toEqual(['w1']);
   });
+
+  it('is Healthy and does not count a suspended member as not ready', () => {
+    const res = teamHealth({
+      valid: true,
+      status: 'Healthy',
+      reason: 'All team members are ready',
+      members: [
+        { name: 'agg', hosts: ['sessions'], ready: false, suspended: true, activeJobs: 0 },
+        { name: 'w1', hosts: ['jobs'], ready: true, suspended: false, activeJobs: 0 },
+      ],
+      conditions: [],
+    });
+    expect(res.status).toBe('Healthy');
+    expect(res.tone).toBe('ok');
+    expect(res.notReadyMembers).toEqual([]);
+  });
 });

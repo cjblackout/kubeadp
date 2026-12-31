@@ -131,9 +131,10 @@ impl SupervisorTaskBackend {
 /// - `Failed` -> `TaskState::Failed`
 pub fn map_session_status(status: SessionStatus, paused: bool) -> TaskState {
     match status {
-        SessionStatus::Starting | SessionStatus::Running | SessionStatus::Backoff => {
-            TaskState::Working
-        }
+        SessionStatus::Starting
+        | SessionStatus::Restarting
+        | SessionStatus::Running
+        | SessionStatus::Backoff => TaskState::Working,
         SessionStatus::Stopped => {
             if paused {
                 TaskState::Canceled

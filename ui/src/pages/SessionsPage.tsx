@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { type AgentSession } from '../api/client';
 import { PlayIcon, RestartIcon, StopIcon } from '../components/ActionIconButtons';
+import { useBatchSelection } from '../components/BatchSelection';
 import ConfirmDialog from '../components/ConfirmDialog';
 import CreateButton from '../components/CreateButton';
 import { DisplayName } from '../components/DisplayName';
@@ -12,12 +13,12 @@ import EmptyState, { SessionIcon } from '../components/EmptyState';
 import { EngineLabel } from '../components/EngineLabel';
 import ResourceFilter from '../components/ResourceFilter';
 import ResourceTable, { DeleteActionIcon, EditActionIcon, ResourceColumn, RowActionButton, RowActionLink } from '../components/ResourceTable';
-import StatusBadge from '../components/StatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { useFilterState, useListParam, useSortState } from '../hooks/useFilterState';
 import { LIST_PAGE_SIZE, useListAll } from '../hooks/useListAll';
+import { usePendingRows } from '../hooks/usePendingRows';
 
 type SessionAction = 'start' | 'stop' | 'restart' | 'delete';
 
@@ -28,6 +29,26 @@ const ACTIONS: Record<SessionAction, { run: (ns: string, name: string) => Promis
   delete: { run: (ns, name) => api.deleteAgentSession(ns, name), done: 'deleted' },
 };
 
+/** What is asked before a session is interrupted or deleted. */
+const QUESTIONS = {
+  stop: { label: 'Stop', effect: 'The running turn is interrupted.' },
+  restart: { label: 'Restart', effect: 'The running turn is interrupted.' },
+  delete: { label: 'Delete', effect: 'The folder of the session is deleted; commits that were not pushed are lost.' },
+};
+
+const STATE_DOTS: Record<string, string> = {
+  Running: 'bg-emerald-500',
+  Stopped: 'bg-amber-400',
+  Failed: 'bg-red-500',
+};
+
+/** The state of a session as a dot; the word is its tooltip and accessible name. */
+function StateDot({ phase }: { phase: string }) {
+  return (
+    <span role="img" aria-label={phase} title={phase} className={`inline-block h-2 w-2 shrink-0 rounded-full ${STATE_DOTS[phase] ?? 'bg-stone-400'}`} />
+  );
+}
+
 export default function SessionsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
   const { addToast } = useToast();
@@ -36,7 +57,7 @@ export default function SessionsPage() {
   const [stateFilter] = useListParam('state');
   const [agentFilter] = useListParam('agent');
   const [sort, toggleSort] = useSortState('created', 'desc');
-  const [deleteTarget, setDeleteTarget] = useState<AgentSession | null>(null);
+  const [question, setQuestion] = useState<{ kind: 'stop' | 'restart' | 'delete'; session: AgentSession } | null>(null);
 
   const { data, isLoading, error, refetch } = useListAll<AgentSession>(
     ['agent-sessions', isAllNamespaces ? 'all' : namespace],
@@ -58,15 +79,27 @@ export default function SessionsPage() {
       (agentFilter.length === 0 || agentFilter.includes(s.agentName)),
   );
 
+  const actionPending = usePendingRows(
+    ['session-action'],
+    ({ session }: { session: AgentSession }) => `${session.namespace}/${session.name}`,
+  );
   const action = useMutation({
+    mutationKey: ['session-action'],
     mutationFn: ({ kind, session }: { kind: SessionAction; session: AgentSession }) =>
       ACTIONS[kind].run(session.namespace, session.name),
-    onSuccess: (_result, { kind, session }) => {
-      addToast(`Session "${session.name}" ${ACTIONS[kind].done}`, 'success');
+    onSuccess: (result, { kind, session }) => {
+      const restarting = kind === 'restart' && (result as AgentSession | undefined)?.phase === 'Restarting';
+      addToast(
+        restarting
+          ? `Session "${session.name}" restart started`
+          : `Session "${session.name}" ${ACTIONS[kind].done}`,
+        restarting ? 'info' : 'success',
+      );
       queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
     },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),
-    onSettled: () => setDeleteTarget(null),
+    // The question of another session stays open.
+    onSettled: (_result, _error, { session }) => setQuestion((open) => (open?.session.name === session.name && open.session.namespace === session.namespace ? null : open)),
   });
 
   const columns = useMemo<ResourceColumn<AgentSession>[]>(() => {
@@ -83,12 +116,23 @@ export default function SessionsPage() {
         mobileRole: 'name',
         sortValue: (s) => s.displayName || s.name,
         render: (s) => (
-          <Link
-            to={`/agents/${s.namespace}/${s.agentName}?session=${encodeURIComponent(s.name)}`}
-            className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors truncate"
-          >
-            <DisplayName name={s.name} displayName={s.displayName} />
-          </Link>
+          <span className="inline-flex min-w-0 max-w-full items-center gap-2">
+            <StateDot phase={s.phase || 'Pending'} />
+            <Link
+              to={`/agents/${s.namespace}/${s.agentName}?session=${encodeURIComponent(s.name)}`}
+              className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors truncate"
+            >
+              <DisplayName name={s.name} displayName={s.displayName} />
+            </Link>
+            {s.lastHealthResult === 'not-logged-in' && (
+              <span
+                className="inline-flex shrink-0 items-center rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800"
+                title="Sign in on the Auth tab of the Agent"
+              >
+                Signed out
+              </span>
+            )}
+          </span>
         ),
       },
       {
@@ -97,13 +141,6 @@ export default function SessionsPage() {
         mobileLabel: 'Namespace',
         sortValue: (s) => s.namespace,
         render: (s) => <span className="text-stone-400 font-mono text-xs">{s.namespace}</span>,
-      },
-      {
-        key: 'state',
-        label: 'State',
-        mobileRole: 'state',
-        sortValue: (s) => s.phase || 'Pending',
-        render: (s) => <StatusBadge phase={s.phase || 'Pending'} />,
       },
       {
         key: 'project',
@@ -147,7 +184,7 @@ export default function SessionsPage() {
         sortValue: (s) => (s.createdAt ? new Date(s.createdAt).getTime() : 0),
         render: (s) => (
           <span className="text-xs text-stone-500">
-            <TimeAgo date={s.createdAt} />
+            <TimeAgo age date={s.createdAt} />
           </span>
         ),
       },
@@ -155,12 +192,33 @@ export default function SessionsPage() {
     return isAllNamespaces ? cols : cols.filter((c) => c.key !== 'namespace');
   }, [isAllNamespaces]);
 
+  const selection = useBatchSelection({
+    noun: 'session',
+    rows,
+    keyOf: (s) => `${s.namespace}/${s.name}`,
+    nameOf: (s) => s.displayName || s.name,
+    actions: [
+      { label: 'Start', done: ACTIONS.start.done, run: (s) => ACTIONS.start.run(s.namespace, s.name) },
+      { label: 'Stop', done: ACTIONS.stop.done, run: (s) => ACTIONS.stop.run(s.namespace, s.name), warning: 'Running turns are interrupted.' },
+      { label: 'Restart', done: ACTIONS.restart.done, run: (s) => ACTIONS.restart.run(s.namespace, s.name), warning: 'Running turns are interrupted.' },
+      {
+        label: 'Delete',
+        done: ACTIONS.delete.done,
+        run: (s) => ACTIONS.delete.run(s.namespace, s.name),
+        warning: 'The folders of the sessions are deleted; commits that were not pushed are lost.',
+        danger: true,
+      },
+    ],
+    view: JSON.stringify([isAllNamespaces, namespace, stateFilter, agentFilter, filters]),
+    onDone: () => queryClient.invalidateQueries({ queryKey: ['agent-sessions'] }),
+  });
+
   const rowActions = (s: AgentSession) => {
     const button = (kind: SessionAction, title: string, icon: React.ReactNode) => (
       <RowActionButton
         title={`${title} ${s.name}`}
-        onClick={() => action.mutate({ kind, session: s })}
-        disabled={action.isPending}
+        onClick={() => (kind === 'start' ? action.mutate({ kind, session: s }) : setQuestion({ kind, session: s }))}
+        disabled={actionPending(`${s.namespace}/${s.name}`)}
       >
         {icon}
       </RowActionButton>
@@ -172,7 +230,7 @@ export default function SessionsPage() {
         <RowActionLink to={`/sessions/${s.namespace}/${s.name}/edit`} title={`Edit ${s.name}`}>
           <EditActionIcon />
         </RowActionLink>
-        <RowActionButton variant="danger" title={`Delete ${s.name}`} onClick={() => setDeleteTarget(s)}>
+        <RowActionButton variant="danger" title={`Delete ${s.name}`} onClick={() => setQuestion({ kind: 'delete', session: s })}>
           <DeleteActionIcon />
         </RowActionButton>
       </>
@@ -186,7 +244,10 @@ export default function SessionsPage() {
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Sessions</h2>
           <p className="mt-1 text-sm text-stone-500">Interactive terminals on agents.</p>
         </div>
-        <CreateButton items={[{ label: 'Session', to: '/sessions/create' }]} className="mt-4 sm:mt-0" />
+        <div className="mt-4 flex items-center gap-2 sm:mt-0">
+          <CreateButton items={[{ label: 'Session', to: '/sessions/create' }]} />
+          {selection.toggle}
+        </div>
       </div>
 
       <div className="mb-4">
@@ -213,6 +274,7 @@ export default function SessionsPage() {
         sortOrder={sort.order}
         onSort={toggleSort}
         ariaLabel="Sessions"
+        {...selection.table}
         rowActions={rowActions}
         emptyState={
           sessions.length > 0 ? (
@@ -228,21 +290,23 @@ export default function SessionsPage() {
         }
       />
 
+      {selection.dialog}
+
       <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Delete Session"
+        open={question !== null}
+        title={question ? `${QUESTIONS[question.kind].label} Session` : ''}
         message={
-          deleteTarget && (
+          question && (
             <>
-              Delete session <DisplayName name={deleteTarget.name} displayName={deleteTarget.displayName} />? The folder of the session is deleted; commits that were not pushed are lost.
+              {QUESTIONS[question.kind].label} session <DisplayName name={question.session.name} displayName={question.session.displayName} />? {QUESTIONS[question.kind].effect}
             </>
           )
         }
-        confirmLabel="Delete"
-        variant="danger"
+        confirmLabel={question ? QUESTIONS[question.kind].label : undefined}
+        variant={question?.kind === 'delete' ? 'danger' : 'warning'}
         busy={action.isPending}
-        onConfirm={() => deleteTarget && action.mutate({ kind: 'delete', session: deleteTarget })}
-        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => question && action.mutate(question)}
+        onCancel={() => setQuestion(null)}
       />
     </div>
   );

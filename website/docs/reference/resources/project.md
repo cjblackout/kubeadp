@@ -248,7 +248,7 @@ MCPServerSpec defines a Model Context Protocol server that is installed from the
 
 ## spec.plugins[]
 
-PluginSpec defines an OpenCode plugin to install from the npm registry. OpenCode plugins are async TypeScript functions that extend Agent capabilities. OpenCode supports two plugin targets: - server: backend hooks (tools, auth, events, message interception) — runs in `opencode serve` - tui: terminal UI extensions (commands, themes, UI slots) — runs during interactive sessions The controller creates a plugin-init container that runs `npm install` to download the plugin and all its dependencies into a shared /plugins volume. OpenCode loads plugins from file:///plugins/node_modules/\{package\} — the executor container does not need npm installed.
+PluginSpec defines an OpenCode plugin to install from the npm registry. OpenCode plugins are async TypeScript functions that extend Agent capabilities. OpenCode supports two plugin targets: - server: backend hooks (tools, auth, events, message interception) — runs in `opencode serve` - tui: terminal UI extensions (commands, themes, UI slots) — runs during interactive sessions The controller creates a plugin-init container that runs `npm install` to download the plugin and all its dependencies into a shared /plugins volume. OpenCode loads plugins from file:///plugins/node_modules/\{package\} — the server container does not need npm installed.
 
 | Field | Type | Required | Default | Allowed values or limits | Description |
 |---|---|---|---|---|---|

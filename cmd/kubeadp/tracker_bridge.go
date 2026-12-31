@@ -47,6 +47,8 @@ func init() {
 	trackerBridgeCmd.Flags().DurationVar(&trackerHTTPTimeout, "http-timeout", 15*time.Second, "Timeout for tracker API requests and webhook handling")
 	trackerBridgeCmd.Flags().StringVar(&trackerMetricsAddr, "metrics-bind-address", "0", "Address for controller-runtime metrics (0 disables)")
 	trackerBridgeCmd.Flags().StringVar(&trackerProbeAddr, "health-probe-bind-address", ":8081", "Address for controller-runtime health probes")
+	trackerBridgeCmd.Flags().StringVar(&logLevel, "log-level", "info",
+		"Minimum severity the tracker bridge emits: debug, info, warn or error.")
 	rootCmd.AddCommand(trackerBridgeCmd)
 }
 
@@ -67,6 +69,9 @@ func (s *syncedServer) Start(ctx context.Context) error {
 }
 
 func runTrackerBridge() error {
+	if err := resolveLogLevel(); err != nil {
+		return err
+	}
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(structuredLogOptions())))
 
 	cfg, err := tracker.LoadConfig(trackerConfigPath)

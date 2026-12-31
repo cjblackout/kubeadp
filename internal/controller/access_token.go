@@ -26,12 +26,24 @@ import (
 	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
-// The operator issues a Kubernetes API token for every run (Job or
-// AgentSession) whose spec.access was granted and hands it to the agent
-// daemon, which places it in the run's private directory. The token is
-// renewed when less than a third of its lifetime is left and removed when
-// access is revoked or the run ends. The token value itself never appears in
-// a condition, event, log or error message.
+// The operator issues a token of the run's own ServiceAccount for every run
+// (Job or AgentSession) and hands it to the agent daemon, which places it in
+// the run's private directory: a token with the audience kubeadp-server that
+// the run's CLI uses on the operator REST API, and for a run whose spec.access
+// was granted additionally a token without audience that the run's kubectl
+// uses against the Kubernetes API. The tokens are renewed when less than a
+// third of their lifetime is left and removed when the access is revoked or
+// the run ends. The token values themselves never appear in a condition,
+// event, log or error message.
+//
+// The server token is a convenience, not a condition for a start: when
+// requesting it fails, a run without granted access starts without it and the
+// reconcile delivers it later (reason ServerTokenPending); only a run with
+// granted access waits (reason TokenRequestFailed), and a failed server-token
+// request never delays the revocation of the Kubernetes token. The server
+// token needs its own capability (access.server_token): a daemon without it
+// (an image from before 2026.12.2) receives a payload only for a run with
+// granted access, exactly as before.
 
 const (
 	// AccessTokenCondition reports the delivery state of a run's own API token.
@@ -40,15 +52,33 @@ const (
 	accessTokenReasonIssued             = "Issued"
 	accessTokenReasonUnsupported        = "Unsupported"
 	accessTokenReasonRevoked            = "Revoked"
+	accessTokenReasonAccessRefused      = "AccessRefused"
+	accessTokenReasonServerTokenPending = "ServerTokenPending"
 	accessTokenReasonTokenRequestFailed = "TokenRequestFailed"
 	accessTokenReasonDeliveryFailed     = "DeliveryFailed"
 
 	// accessTokenFeature is the daemon capability that accepts the token.
 	accessTokenFeature = "access.token"
+	// accessTokenServerTokenFeature is the daemon capability that accepts the
+	// server token (audience kubeadp-server) of a run without spec.access. A
+	// daemon without it is a 2026.12.2 image: for it, a payload is delivered
+	// only for a run whose access was granted.
+	accessTokenServerTokenFeature = "access.server_token"
 
 	accessTokenIssuedAtAnnotation  = "kubeadp.io/access-token-issued-at"
 	accessTokenExpiresAtAnnotation = "kubeadp.io/access-token-expires-at"
 	accessTokenBootIDAnnotation    = "kubeadp.io/access-token-boot-id"
+	// accessTokenK8sIssuedAtAnnotation records the delivery of the token
+	// without audience (the one kubectl uses); the token with the server
+	// audience has no separate record, it always rides along with the others.
+	accessTokenK8sIssuedAtAnnotation = "kubeadp.io/access-token-k8s-issued-at"
+	// accessTokenK8sStateAnnotation remembers the state of the Kubernetes
+	// access of the run ("granted" or "revoked"), so the condition keeps
+	// reporting a revoked access until the run ends.
+	accessTokenK8sStateAnnotation = "kubeadp.io/access-token-k8s-state"
+
+	k8sStateGranted = "granted"
+	k8sStateRevoked = "revoked"
 
 	// accessTokenLifetime is the requested token lifetime in seconds, the
 	// longest the admission policy for the operator's TokenRequests allows.
@@ -127,8 +157,12 @@ func (run accessTokenRun) setCondition(status metav1.ConditionStatus, reason, me
 	})
 }
 
-func (run accessTokenRun) setIssued() {
-	run.setCondition(metav1.ConditionTrue, accessTokenReasonIssued, "The run received its own Kubernetes API token")
+func (run accessTokenRun) setIssued(withAccess bool) {
+	message := "The run received the token of its own account"
+	if withAccess {
+		message += "; its Kubernetes API token as well"
+	}
+	run.setCondition(metav1.ConditionTrue, accessTokenReasonIssued, message)
 }
 
 func (run accessTokenRun) setUnsupported() {
@@ -138,7 +172,50 @@ func (run accessTokenRun) setUnsupported() {
 
 func (run accessTokenRun) setTokenRequestFailed() {
 	run.setCondition(metav1.ConditionFalse, accessTokenReasonTokenRequestFailed,
-		"Requesting the Kubernetes API token of the run failed; retrying")
+		"Requesting the token of the run failed; retrying")
+}
+
+// setServerTokenPending reports that the server token (the token of the run's
+// own account) has not been delivered yet; the run continues without it and
+// the reconcile retries the request.
+func (run accessTokenRun) setServerTokenPending() {
+	run.setCondition(metav1.ConditionFalse, accessTokenReasonServerTokenPending,
+		"The token of the run's own account is pending; the run continues without it")
+}
+
+// newK8sState is the state of the run's Kubernetes access after a delivery
+// with withAccess, given the state before it; "" means the run was never
+// granted access, so no state is recorded.
+func newK8sState(withAccess bool, prev string) string {
+	if withAccess {
+		return k8sStateGranted
+	}
+	if prev != "" {
+		return k8sStateRevoked
+	}
+	return ""
+}
+
+// setAccessState reports the state of the run: a delivered token of its own
+// account, and for a run with spec.access the state of its Kubernetes access
+// after the delivery (k8sState). A refused or a revoked access stays visible
+// on the condition as long as it is refused or removed.
+func (run accessTokenRun) setAccessState(withAccess bool, k8sState string) {
+	if withAccess {
+		run.setIssued(true)
+		return
+	}
+	if reason := firstRefusedAccessReason(run.status); reason != "" {
+		run.setCondition(metav1.ConditionFalse, accessTokenReasonAccessRefused,
+			"The Kubernetes access of the run is refused: "+reason+"; it keeps the token of its own account")
+		return
+	}
+	if k8sState == k8sStateRevoked {
+		run.setCondition(metav1.ConditionFalse, accessTokenReasonRevoked,
+			"The access of the run was revoked; the run keeps the token of its own account")
+		return
+	}
+	run.setIssued(false)
 }
 
 // setRevoked turns an existing condition to Revoked; a run that never had a
@@ -155,22 +232,38 @@ func (run accessTokenRun) delivered() bool {
 		meta.IsStatusConditionTrue(*run.conditions, AccessTokenCondition)
 }
 
-// record stores when the delivered token expires and which daemon boot holds
-// it; a nil spec removes the record. Only the annotations and the resource
-// version of the object change, never its unsaved status.
-func (run accessTokenRun) record(ctx context.Context, c client.Client, spec *kubeadp.AccessTokenSpec, bootID string) error {
+// k8sDelivered reports whether the token without audience (the one kubectl
+// uses) was delivered to the daemon.
+func (run accessTokenRun) k8sDelivered() bool {
+	return run.obj.GetAnnotations()[accessTokenK8sIssuedAtAnnotation] != ""
+}
+
+// record stores when the delivered tokens expire, which daemon boot holds
+// them and the state of the run's Kubernetes access; a nil spec removes the
+// record. Only the annotations and the resource version of the object change,
+// never its unsaved status.
+func (run accessTokenRun) record(ctx context.Context, c client.Client, spec *kubeadp.AccessTokenSpec, withAccess bool, bootID string) error {
 	annotations := maps.Clone(run.obj.GetAnnotations())
 	if annotations == nil {
 		annotations = map[string]string{}
 	}
+	prevState := annotations[accessTokenK8sStateAnnotation]
 	delete(annotations, accessTokenIssuedAtAnnotation)
 	delete(annotations, accessTokenExpiresAtAnnotation)
 	delete(annotations, accessTokenBootIDAnnotation)
+	delete(annotations, accessTokenK8sIssuedAtAnnotation)
+	delete(annotations, accessTokenK8sStateAnnotation)
 	if spec != nil {
 		annotations[accessTokenIssuedAtAnnotation] = time.Now().UTC().Format(time.RFC3339)
 		annotations[accessTokenExpiresAtAnnotation] = spec.ExpiresAt
 		if bootID != "" {
 			annotations[accessTokenBootIDAnnotation] = bootID
+		}
+		if withAccess {
+			annotations[accessTokenK8sIssuedAtAnnotation] = time.Now().UTC().Format(time.RFC3339)
+		}
+		if state := newK8sState(withAccess, prevState); state != "" {
+			annotations[accessTokenK8sStateAnnotation] = state
 		}
 	}
 	if maps.Equal(annotations, run.obj.GetAnnotations()) {
@@ -205,6 +298,31 @@ func apiServerCA() string {
 	return string(ca)
 }
 
+// issueRunServerToken requests a token of the run's own ServiceAccount with
+// the audience of the kubeadp server: the token the run's CLI presents on
+// the operator REST API.
+func issueRunServerToken(ctx context.Context, c client.Client, namespace, saName string) (string, string, error) {
+	lifetime := accessTokenLifetime
+	req := &authenticationv1.TokenRequest{
+		Spec: authenticationv1.TokenRequestSpec{
+			ExpirationSeconds: &lifetime,
+			Audiences:         []string{a2a.DefaultServerAudience},
+		},
+	}
+	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: saName, Namespace: namespace}}
+	if err := c.SubResource("token").Create(ctx, sa, req); err != nil {
+		return "", "", err
+	}
+	if req.Status.Token == "" {
+		return "", "", fmt.Errorf("the API server returned an empty token for service account %s", saName)
+	}
+	expires := req.Status.ExpirationTimestamp.Time
+	if expires.IsZero() {
+		expires = time.Now().Add(time.Duration(accessTokenLifetime) * time.Second)
+	}
+	return req.Status.Token, expires.UTC().Format(time.RFC3339), nil
+}
+
 // issueRunAccessToken requests a token for the run's own ServiceAccount. The
 // request names no audience: the API server then uses its own.
 func issueRunAccessToken(ctx context.Context, c client.Client, namespace, saName string) (*kubeadp.AccessTokenSpec, error) {
@@ -230,6 +348,53 @@ func issueRunAccessToken(ctx context.Context, c client.Client, namespace, saName
 		CA:        apiServerCA(),
 		Namespace: namespace,
 	}, nil
+}
+
+// buildRunTokenSpec assembles the token payload of a run: the token with the
+// audience of the kubeadp server when the daemon accepts it, and for a run
+// whose spec.access was granted additionally the token without audience. The
+// payload's expiry is the earlier of the two.
+func buildRunTokenSpec(ctx context.Context, c client.Client, namespace, saName string, withAccess, serverToken bool) (*kubeadp.AccessTokenSpec, error) {
+	spec := &kubeadp.AccessTokenSpec{
+		Server:    apiServerURL(),
+		CA:        apiServerCA(),
+		Namespace: namespace,
+	}
+	if serverToken {
+		token, serverExpires, err := issueRunServerToken(ctx, c, namespace, saName)
+		if err != nil {
+			return nil, err
+		}
+		spec.ServerToken, spec.ExpiresAt = token, serverExpires
+	}
+	if withAccess {
+		k8s, err := issueRunAccessToken(ctx, c, namespace, saName)
+		if err != nil {
+			return nil, err
+		}
+		spec.Token = k8s.Token
+		if spec.ExpiresAt == "" || k8s.ExpiresAt < spec.ExpiresAt {
+			spec.ExpiresAt = k8s.ExpiresAt
+		}
+	}
+	if spec.ExpiresAt == "" {
+		spec.ExpiresAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	return spec, nil
+}
+
+// emptyTokenSpec is the payload without a token. The daemon drops the files
+// it delivered for the run (a revocation) or, at a start, creates the run
+// directory without files, so the environment of the run is set and the token
+// works as soon as it is delivered. The expiry is now, so the operator retries
+// the request on the next reconcile.
+func emptyTokenSpec(namespace string) *kubeadp.AccessTokenSpec {
+	return &kubeadp.AccessTokenSpec{
+		ExpiresAt: time.Now().UTC().Format(time.RFC3339),
+		Server:    apiServerURL(),
+		CA:        apiServerCA(),
+		Namespace: namespace,
+	}
 }
 
 // accessTokenRenewalDue decides from the annotations whether the token of a
@@ -295,7 +460,7 @@ func clearRunAccessToken(ctx context.Context, c client.Client, run accessTokenRu
 				logging.Object(accessTokenRunKind(run), run.obj.GetNamespace(), run.obj.GetName()), logging.Action("retry"), logging.Hint("the token stays valid on the worker until it expires"))
 		}
 	}
-	if err := run.record(ctx, c, nil, ""); err != nil && !apierrors.IsNotFound(err) {
+	if err := run.record(ctx, c, nil, false, ""); err != nil && !apierrors.IsNotFound(err) {
 		logging.Fail(logger, logging.LevelWarn, "access-token-record-clear:"+accessTokenRunKey(run), "clear the access token annotations", err,
 			logging.Object(accessTokenRunKind(run), run.obj.GetNamespace(), run.obj.GetName()), logging.Action("retry"), logging.Hint("the annotations are cleared on the next reconcile"))
 	}
@@ -325,22 +490,9 @@ func reconcileRunAccessToken(
 		return saveStatus()
 	}
 
-	refused := firstRefusedAccessReason(run.status) != ""
-	if !accessEnabled(run.spec) || refused {
-		if !run.delivered() {
-			return nil
-		}
-		clearRunAccessToken(ctx, c, run)
-		message := "The access of the run was removed; its token was revoked"
-		if refused {
-			message = "The access of the run was refused; its token was revoked"
-		}
-		run.setCondition(metav1.ConditionFalse, accessTokenReasonRevoked, message)
-		return save()
-	}
-	if !accessAllGranted(run.status) {
-		return nil
-	}
+	withAccess := accessEnabled(run.spec) &&
+		firstRefusedAccessReason(run.status) == "" &&
+		accessAllGranted(run.status)
 	if agent == nil || agent.Status.Worker == nil {
 		return nil
 	}
@@ -348,44 +500,91 @@ func reconcileRunAccessToken(
 		run.setUnsupported()
 		return save()
 	}
+	// A daemon without the server-token capability (a 2026.12.2 image)
+	// receives a payload only for a run whose access was granted; for every
+	// other run nothing is delivered, exactly as before.
+	serverToken := AgentHasFeature(agent, accessTokenServerTokenFeature)
+	if !serverToken && !withAccess && !run.k8sDelivered() {
+		return nil
+	}
 	if worker == nil || meta.IsStatusConditionFalse(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable) {
 		return nil
 	}
 	bootID := agentBootID(agent)
-	if !accessTokenRenewalDue(run.obj.GetAnnotations(), bootID, time.Now()) {
+	if !accessTokenRenewalDue(run.obj.GetAnnotations(), bootID, time.Now()) && run.k8sDelivered() == withAccess {
 		// The delivery is recorded; a condition lost in a refused status write
-		// comes back.
-		run.setIssued()
+		// comes back, and a refused or revoked access stays visible.
+		run.setAccessState(withAccess, run.obj.GetAnnotations()[accessTokenK8sStateAnnotation])
 		return save()
 	}
 
-	spec, err := issueRunAccessToken(ctx, c, run.obj.GetNamespace(), run.saName)
+	var spec *kubeadp.AccessTokenSpec
+	var err error
+	if serverToken || withAccess {
+		spec, err = buildRunTokenSpec(ctx, c, run.obj.GetNamespace(), run.saName, withAccess, serverToken)
+	} else {
+		// An older daemon and a revoked access: no token request, the K8s
+		// files are simply dropped.
+		spec = emptyTokenSpec(run.obj.GetNamespace())
+	}
 	if err != nil {
-		logReconcileFailure(logger, err, "request the access token of the run", run.obj, logging.Action("retry"))
-		run.setTokenRequestFailed()
+		if withAccess {
+			// A run whose access was granted waits for its token, as before.
+			logReconcileFailure(logger, err, "request the token of the run", run.obj, logging.Action("retry"))
+			run.setTokenRequestFailed()
+			return save()
+		}
+		// The server token is a convenience, not a condition: the K8s token
+		// is revoked even though the request failed, and the run stays
+		// pending until the request succeeds.
+		if run.k8sDelivered() {
+			spec = emptyTokenSpec(run.obj.GetNamespace())
+			if err := putToken(ctx, run, worker, *spec); err != nil {
+				logReconcileFailure(logger, err, "deliver the token of the run", run.obj, logging.Action("retry"))
+				run.setCondition(metav1.ConditionFalse, accessTokenReasonDeliveryFailed,
+					"Delivering the token to the agent failed; retrying")
+				return save()
+			}
+			run.setAccessState(withAccess, newK8sState(withAccess, run.obj.GetAnnotations()[accessTokenK8sStateAnnotation]))
+			if err := save(); err != nil {
+				return err
+			}
+			if err := run.record(ctx, c, spec, withAccess, bootID); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+				return err
+			}
+			return nil
+		}
+		logReconcileFailure(logger, err, "request the token of the run", run.obj, logging.Action("retry"))
+		run.setServerTokenPending()
 		return save()
 	}
-	callCtx, cancel := context.WithTimeout(ctx, accessTokenCallTimeout)
-	defer cancel()
-	if err := run.put(callCtx, worker, *spec); err != nil {
-		logReconcileFailure(logger, err, "deliver the access token of the run", run.obj, logging.Action("retry"))
+	if err := putToken(ctx, run, worker, *spec); err != nil {
+		logReconcileFailure(logger, err, "deliver the token of the run", run.obj, logging.Action("retry"))
 		run.setCondition(metav1.ConditionFalse, accessTokenReasonDeliveryFailed,
-			"Delivering the Kubernetes API token to the agent failed; retrying")
+			"Delivering the token to the agent failed; retrying")
 		return save()
 	}
-	run.setIssued()
+	run.setAccessState(withAccess, newK8sState(withAccess, run.obj.GetAnnotations()[accessTokenK8sStateAnnotation]))
 	if err := save(); err != nil {
 		return err
 	}
-	if err := run.record(ctx, c, spec, bootID); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+	if err := run.record(ctx, c, spec, withAccess, bootID); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
 		return err
 	}
 	return nil
 }
 
-// issueJobAccessToken issues the token of a Job about to start, so it exists
-// before the run starts. It returns nil when the agent does not support access
-// tokens: the run then starts without one.
+// putToken delivers the token payload to the daemon with a bounded timeout.
+func putToken(ctx context.Context, run accessTokenRun, worker *kubeadp.Client, spec kubeadp.AccessTokenSpec) error {
+	callCtx, cancel := context.WithTimeout(ctx, accessTokenCallTimeout)
+	defer cancel()
+	return run.put(callCtx, worker, spec)
+}
+
+// issueJobAccessToken assembles the token payload of a Job about to start, so
+// it exists before the run starts. It returns nil when the agent does not
+// support the token, or when the agent is a 2026.12.2 image and the Job has
+// no granted access: the run then starts without a payload, as before.
 func (r *JobReconciler) issueJobAccessToken(
 	ctx context.Context,
 	job *kubeadpv1alpha1.Job,
@@ -396,16 +595,33 @@ func (r *JobReconciler) issueJobAccessToken(
 		run.setUnsupported()
 		return nil, nil
 	}
-	spec, err := issueRunAccessToken(ctx, r.Client, job.Namespace, run.saName)
+	withAccess := accessEnabled(job.Spec.Access) &&
+		firstRefusedAccessReason(job.Status.Access) == "" &&
+		accessAllGranted(job.Status.Access)
+	serverToken := AgentHasFeature(agent, accessTokenServerTokenFeature)
+	if !serverToken && !withAccess {
+		return nil, nil
+	}
+	spec, err := buildRunTokenSpec(ctx, r.Client, job.Namespace, run.saName, withAccess, serverToken)
 	if err != nil {
-		run.setTokenRequestFailed()
-		return nil, err
+		if withAccess {
+			// A Job whose access was granted waits for its token, as before.
+			run.setTokenRequestFailed()
+			return nil, err
+		}
+		// The server token is a convenience, not a condition for a start: the
+		// Job starts without it and the reconcile delivers it later. The
+		// payload carries the entitlement without a token, so the daemon sets
+		// the environment of the run at start and the token works as soon as
+		// it arrives.
+		run.setServerTokenPending()
+		return emptyTokenSpec(job.Namespace), nil
 	}
 	return spec, nil
 }
 
-// reconcileJobAccessToken keeps the access token of a running Job delivered
-// and renewed. It is a no-op for Jobs without access.
+// reconcileJobAccessToken keeps the token payload of a running Job delivered
+// and renewed.
 func (r *JobReconciler) reconcileJobAccessToken(ctx context.Context, job *kubeadpv1alpha1.Job) error {
 	if job.Status.JobID == "" || isJobFinished(job.Status.Phase) {
 		return nil
@@ -421,12 +637,10 @@ func (r *JobReconciler) reconcileJobAccessToken(ctx context.Context, job *kubead
 
 // restoreJobAccess gives a Job about to be retried its bindings and token
 // back: both were removed when its last run ended. An error means the retry
-// must not start.
+// must not start. Only a Job whose access was granted waits for its token;
+// the server token of the other Jobs is a convenience and never blocks.
 func (r *JobReconciler) restoreJobAccess(ctx context.Context, job *kubeadpv1alpha1.Job) error {
-	if !accessEnabled(job.Spec.Access) {
-		return nil
-	}
-	if !accessAllGranted(job.Status.Access) {
+	if accessEnabled(job.Spec.Access) && !accessAllGranted(job.Status.Access) {
 		if err := r.reconcileJobAccess(ctx, job); err != nil {
 			return err
 		}
@@ -437,6 +651,12 @@ func (r *JobReconciler) restoreJobAccess(ctx context.Context, job *kubeadpv1alph
 	if err := r.syncJobAccessToken(ctx, job); err != nil {
 		return err
 	}
+	withAccess := accessEnabled(job.Spec.Access) &&
+		firstRefusedAccessReason(job.Status.Access) == "" &&
+		accessAllGranted(job.Status.Access)
+	if !withAccess {
+		return nil
+	}
 	if cond := meta.FindStatusCondition(job.Status.Conditions, AccessTokenCondition); cond != nil && cond.Status == metav1.ConditionFalse &&
 		(cond.Reason == accessTokenReasonTokenRequestFailed || cond.Reason == accessTokenReasonDeliveryFailed) {
 		return errors.New(cond.Message)
@@ -446,9 +666,6 @@ func (r *JobReconciler) restoreJobAccess(ctx context.Context, job *kubeadpv1alph
 
 func (r *JobReconciler) syncJobAccessToken(ctx context.Context, job *kubeadpv1alpha1.Job) error {
 	run := jobAccessTokenRun(job)
-	if !accessEnabled(job.Spec.Access) && !run.delivered() {
-		return nil
-	}
 	agent := &kubeadpv1alpha1.Agent{}
 	if err := r.Get(ctx, types.NamespacedName{Name: run.agentName, Namespace: job.Namespace}, agent); err != nil {
 		return client.IgnoreNotFound(err)
@@ -463,8 +680,8 @@ func (r *JobReconciler) syncJobAccessToken(ctx context.Context, job *kubeadpv1al
 	})
 }
 
-// reconcileSessionAccessToken keeps the access token of an AgentSession
-// delivered and renewed. It is a no-op for sessions without access.
+// reconcileSessionAccessToken keeps the token payload of an AgentSession
+// delivered and renewed.
 func (r *AgentSessionReconciler) reconcileSessionAccessToken(
 	ctx context.Context,
 	session *kubeadpv1alpha1.AgentSession,
@@ -487,25 +704,41 @@ type sessionApplyRequest struct {
 	effectiveStatus *kubeadpv1alpha1.RunEffectiveSettings
 }
 
-// sessionApplyBody renders the apply payload of a session. A session with
-// granted access carries a fresh token, so its files exist before the process
-// starts.
+// sessionApplyBody renders the apply payload of a session. The payload
+// carries a fresh token of the session's own account, so the run's files
+// exist before the process starts; a session with granted access
+// additionally carries its Kubernetes API token. A 2026.12.2 image without
+// the server-token capability receives a payload only for a session with
+// granted access, as before.
 func (r *AgentSessionReconciler) sessionApplyBody(
 	ctx context.Context,
 	session *kubeadpv1alpha1.AgentSession,
 	agent *kubeadpv1alpha1.Agent,
 	contexts *kubeadp.JobContexts,
-	workspaceDir, hindsightBank string,
-	turnSync bool,
+	workspaceDir string,
+	hindsight SessionHindsightResolved,
 ) (sessionApplyRequest, error) {
-	body := sessionApplyRequest{supervisorSession: renderSupervisorSessionWithHindsight(agent, session, workspaceDir, hindsightBank, turnSync)}
-	if accessEnabled(session.Spec.Access) && accessAllGranted(session.Status.Access) && AgentHasFeature(agent, accessTokenFeature) {
-		spec, err := issueRunAccessToken(ctx, r.Client, session.Namespace, a2a.SessionSAName(session.Name))
-		if err != nil {
-			sessionAccessTokenRun(session).setTokenRequestFailed()
-			return body, err
+	body := sessionApplyRequest{supervisorSession: renderSupervisorSessionWithHindsight(agent, session, workspaceDir, hindsight)}
+	if AgentHasFeature(agent, accessTokenFeature) {
+		withAccess := accessEnabled(session.Spec.Access) &&
+			firstRefusedAccessReason(session.Status.Access) == "" &&
+			accessAllGranted(session.Status.Access)
+		serverToken := AgentHasFeature(agent, accessTokenServerTokenFeature)
+		if serverToken || withAccess {
+			spec, err := buildRunTokenSpec(ctx, r.Client, session.Namespace, a2a.SessionSAName(session.Name), withAccess, serverToken)
+			if err != nil {
+				if withAccess {
+					sessionAccessTokenRun(session).setTokenRequestFailed()
+					return body, err
+				}
+				// The server token is a convenience, not a condition: the
+				// session starts without it and the reconcile delivers it
+				// later.
+				sessionAccessTokenRun(session).setServerTokenPending()
+			} else {
+				body.AccessToken = spec
+			}
 		}
-		body.AccessToken = spec
 	}
 	run := r.sessionPayloadRun(session, agent)
 	res := buildRunPayload(ctx, r.Client, run, agent, false)

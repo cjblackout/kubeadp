@@ -30,6 +30,13 @@ func sessionPlaced(s *kubeadpv1alpha1.AgentSession) bool {
 	return s.Status.WorkDir != ""
 }
 
+// sessionWaitsForFolder reports whether the session has no folder yet. The
+// engine ties a conversation to the folder it starts in, so such a session
+// stays out of the start configuration of the pod.
+func sessionWaitsForFolder(s *kubeadpv1alpha1.AgentSession) bool {
+	return !sessionPlaced(s) && s.Spec.Repo == nil
+}
+
 // sessionHasProjectFolder reports whether the session lies in the folder of its
 // Project. Sessions of 2026.12.1 and sessions with spec.repo lie in
 // <workspaceDir>/sessions/<name>.

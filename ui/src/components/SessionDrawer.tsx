@@ -5,6 +5,7 @@ import api, { AgentSession, AgentSessionRemoteControlStatus, AgentSessionSpec, R
 import { EngineLabel } from './EngineLabel';
 import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
+import { usePendingRows } from '../hooks/usePendingRows';
 import SessionTerminal from './SessionTerminal';
 import SessionShareDialog from './SessionShareDialog';
 import ConfirmDialog from './ConfirmDialog';
@@ -15,7 +16,7 @@ import HindsightMemoryRows, { HindsightMemoryInfo } from './HindsightMemoryRows'
 import { EditIconButton } from './EditIconButton';
 import FilesViewer from './FilesViewer';
 import SessionLog from './SessionLog';
-import { ActionIconButton, DeleteIconButton, LinkIcon, PlayIcon, RestartIcon, StopIcon } from './ActionIconButtons';
+import { ActionIconButton, DeleteIconButton, PlayIcon, RestartIcon, ShareIconButton, StopIcon } from './ActionIconButtons';
 import { RemoteControlBadge, RemoteControlLink, sessionRemoteControlVisible } from './SessionPanel';
 import { DisplayName } from './DisplayName';
 import { resourceToYaml } from '../lib/yaml';
@@ -295,20 +296,30 @@ export default function SessionDrawer({
   }, [createSignal]);
 
   const startMutation = useMutation({
+    mutationKey: ['agent-session-start', namespace],
     mutationFn: (name: string) => api.startAgentSession(namespace, name),
     onSuccess: () => { addToast('Session started', 'success'); },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),
   });
   const stopMutation = useMutation({
+    mutationKey: ['agent-session-stop', namespace],
     mutationFn: (name: string) => api.stopAgentSession(namespace, name),
     onSuccess: () => { addToast('Session stopped', 'info'); },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),
   });
   const restartMutation = useMutation({
+    mutationKey: ['agent-session-restart', namespace],
     mutationFn: (name: string) => api.restartAgentSession(namespace, name),
-    onSuccess: () => { addToast('Session restarted', 'success'); },
+    onSuccess: (res) => {
+      const restarting = res?.phase === 'Restarting';
+      addToast(restarting ? 'Session restart started' : 'Session restarted', restarting ? 'info' : 'success');
+      queryClient.invalidateQueries({ queryKey });
+    },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),
   });
+  const startPending = usePendingRows(['agent-session-start', namespace], (name: string) => name);
+  const stopPending = usePendingRows(['agent-session-stop', namespace], (name: string) => name);
+  const restartPending = usePendingRows(['agent-session-restart', namespace], (name: string) => name);
   const messageMutation = useMutation({
     mutationFn: (text: string) => api.messageAgentSession(namespace, openSession!, text),
     onSuccess: () => { addToast('Message delivered to session', 'success'); setMessageText(''); },
@@ -401,8 +412,16 @@ export default function SessionDrawer({
                     >
                       <path d="M9 5l7 7-7 7" />
                     </svg>
-                    <span className="shrink-0 inline-flex">
+                    <span className="shrink-0 inline-flex items-center gap-1.5">
                       <StatusBadge phase={phaseLabel(s.phase)} />
+                      {s.lastHealthResult === 'not-logged-in' && (
+                        <span
+                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-amber-100 text-amber-800"
+                          title="Sign in on the Auth tab of the Agent"
+                        >
+                          Signed out
+                        </span>
+                      )}
                     </span>
                     <span className="min-w-0 text-sm text-stone-800 font-medium [overflow-wrap:anywhere] sm:truncate">
                       <DisplayName name={s.name} displayName={s.displayName} className="inline" />
@@ -423,7 +442,7 @@ export default function SessionDrawer({
                       <ActionIconButton
                         label={`Stop session ${s.name}`}
                         onClick={() => setInterruptTarget({ session: s, action: 'stop' })}
-                        disabled={stopMutation.isPending}
+                        disabled={stopPending(s.name)}
                       >
                         <StopIcon />
                       </ActionIconButton>
@@ -431,7 +450,7 @@ export default function SessionDrawer({
                       <ActionIconButton
                         label={`Start session ${s.name}`}
                         onClick={() => startMutation.mutate(s.name)}
-                        disabled={startMutation.isPending}
+                        disabled={startPending(s.name)}
                       >
                         <PlayIcon />
                       </ActionIconButton>
@@ -439,13 +458,11 @@ export default function SessionDrawer({
                     {sessionRemoteControlVisible(s.remoteControl) && s.remoteControl && (
                       <RemoteControlLink rc={s.remoteControl} label={s.displayName || s.name} />
                     )}
-                    <ActionIconButton label={`Share Link ${s.name}`} onClick={() => setShareTarget(s)}>
-                      <LinkIcon />
-                    </ActionIconButton>
+                    <ShareIconButton label={`Share Link ${s.name}`} onClick={() => setShareTarget(s)} />
                     <ActionIconButton
                       label={`Restart session ${s.name}`}
                       onClick={() => setInterruptTarget({ session: s, action: 'restart' })}
-                      disabled={restartMutation.isPending}
+                      disabled={restartPending(s.name)}
                     >
                       <RestartIcon />
                     </ActionIconButton>
@@ -473,7 +490,7 @@ export default function SessionDrawer({
                       listenHash={false}
                     />
                     <EditIconButton to={`/sessions/${s.namespace || namespace}/${s.name}/edit`} label={`Edit session ${s.name}`} />
-                    <DeleteIconButton label={`Delete session ${s.name}`} onClick={() => setDeleteTarget(s)} /> </div> </div> {isOpen && ( <div id={bodyId} className="px-3 sm:px-4 py-4 bg-white space-y-3"> <div className="flex gap-1 overflow-x-auto border-b border-stone-100 -mx-3 sm:-mx-4 px-3 sm:px-4"> {VIEWS.map((v) => ( <button key={v.id} type="button" onClick={() => setView(v.id)} className={`px-3 py-2 text-xs font-medium border-b-2 whitespace-nowrap transition-colors ${ view === v.id ? 'border-primary-600 text-primary-700' : 'border-transparent text-stone-500 hover:text-stone-800' }`} > {v.label} </button> ))} </div> {view === 'terminal' && ( <SessionTerminal namespace={s.namespace} sessionName={s.name}
+                    <DeleteIconButton label={`Delete session ${s.name}`} onClick={() => setDeleteTarget(s)} /> </div> </div> {isOpen && ( <div id={bodyId} className="px-3 sm:px-4 py-4 bg-white space-y-3"> {s.lastHealthResult === 'not-logged-in' && ( <div role="alert" className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"> This session is signed out. Sign in on the Auth tab of the Agent. </div> )} <div className="flex gap-1 overflow-x-auto border-b border-stone-100 -mx-3 sm:-mx-4 px-3 sm:px-4"> {VIEWS.map((v) => ( <button key={v.id} type="button" onClick={() => setView(v.id)} className={`px-3 py-2 text-xs font-medium border-b-2 whitespace-nowrap transition-colors ${ view === v.id ? 'border-primary-600 text-primary-700' : 'border-transparent text-stone-500 hover:text-stone-800' }`} > {v.label} </button> ))} </div> {view === 'terminal' && ( <SessionTerminal namespace={s.namespace} sessionName={s.name}
                         title={s.displayName} exists phase={s.phase} onViewLog={() => setView('log')} />
                     )}
 

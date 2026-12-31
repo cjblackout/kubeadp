@@ -41,6 +41,27 @@ pub struct Migration {
     pub apply: fn(&Connection) -> Result<()>,
 }
 
+/// The persistent per-session event log (`session_events`, migration 19): one
+/// row per structured session event, as a JSON line, so the session log
+/// survives an agent restart and stays bounded. The supervisor appends events
+/// as they happen; the sessions REST API serves a tail ordered by the
+/// autoincrement `id`. Rows are pruned per session to a cap on append.
+fn session_events_v19(conn: &Connection) -> Result<()> {
+    conn.execute_batch(SESSION_EVENTS_V19_SQL)
+        .context("Failed to initialize the session_events table")
+}
+
+const SESSION_EVENTS_V19_SQL: &str = "
+CREATE TABLE IF NOT EXISTS session_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_name TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    event_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_events_session_idx
+    ON session_events (session_name, id);
+";
+
 /// The `jobs` table: the original agent-run job store (pre-framework layout,
 /// kept as migration 1 so an old database migrates in place), followed by
 /// the column upgrades that the old ad-hoc `open_state_db` code applied on
@@ -683,6 +704,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "jobs compact_before_retry column",
         apply: jobs_compact_before_retry_v18,
     },
+    Migration {
+        version: 19,
+        name: "session_events table",
+        apply: session_events_v19,
+    },
 ];
 
 /// One usage row per (job, retry attempt) so that concurrent recorders of the
@@ -884,6 +910,8 @@ mod tests {
             "a2a_expiry",
             "run_meta",
             "a2a_audit",
+            "applied_sessions",
+            "session_events",
         ] {
             let exists: bool = conn
                 .query_row(

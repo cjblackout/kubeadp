@@ -302,4 +302,23 @@ describe('AccessTab', () => {
     expect(screen.getByText('12 of at most 12')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '+ Add Role' })).toBeDisabled();
   });
+
+  it('defaults typed ClusterRole scope to the owner namespace until Cluster-Wide is picked', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getAccessRoles).mockResolvedValue(baseRolesResponse);
+
+    renderWithClient(
+      <AccessTab ownerKind="agentsessions" namespace="team-a" name="sess-1" generation={1} />,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Edit Access' }));
+    await user.click(screen.getByRole('button', { name: '+ Add Role' }));
+    await user.click(document.querySelector<HTMLElement>('[id$="-role"]')!);
+    await user.click(screen.getByRole('option', { name: 'Other (type name)' }));
+    await user.type(screen.getByLabelText(/Role Name/), 'custom-cluster-reader');
+    await user.click(screen.getByLabelText('Kind'));
+    await user.click(screen.getByRole('option', { name: 'ClusterRole' }));
+
+    const rolesSection = within(screen.getByRole('region', { name: 'Roles' }));
+    expect(rolesSection.getByLabelText('Scope')).toHaveTextContent('Namespace team-a');
+  });
 });

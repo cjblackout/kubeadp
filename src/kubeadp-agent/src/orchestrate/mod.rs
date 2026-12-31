@@ -17,6 +17,7 @@ pub mod remote_control;
 pub mod server;
 pub mod session;
 pub mod session_control;
+pub mod session_events;
 pub mod session_file;
 pub mod session_log;
 pub mod session_repo;

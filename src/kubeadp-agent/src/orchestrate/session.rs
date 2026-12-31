@@ -4,6 +4,7 @@ use crate::orchestrate::logging::{log_error, log_event};
 use crate::orchestrate::pty::{
     kill_process_group_with_grace, poll_and_read_pty, spawn_in_pty, KillResult, Pty,
 };
+use crate::orchestrate::session_events::SessionEvents;
 use crate::orchestrate::session_file::{
     classify_transcript, get_transcript_fingerprint, output_contains_resume_not_found,
     quarantine_corrupt_session_file, ResumeFailTracker, TranscriptStatus, RESUME_NOT_FOUND_ERROR,
@@ -30,6 +31,210 @@ pub fn format_tail_utf8_safe(buf: &[u8], max_bytes: usize) -> String {
         buf
     };
     String::from_utf8_lossy(slice).replace('\n', "\\n")
+}
+
+/// Reduces a captured screen buffer to printable lowercase text: ANSI escape
+/// sequences and control characters are removed so known exit-reason phrases
+/// still match. Used only to *classify* a reason; the result is a fixed label,
+/// never free text from the screen.
+fn classify_clean_text(buf: &[u8]) -> String {
+    let raw = String::from_utf8_lossy(buf);
+    let stripped = crate::core::job::strip_ansi_escapes(&raw);
+    stripped
+        .chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// The reason a process ended that was neither asked to stop nor given a reason
+/// while it ran: the sign-in state, the API error the conversation of this run
+/// stands at, then terminal lines in the form the engines print them. A clean
+/// exit is never labelled by an error or a line. The result is a fixed label,
+/// never text of the screen or the conversation.
+fn classify_exit_reason(
+    sign_in: Option<&str>,
+    api_error: Option<&crate::engine::claude_code::transcript::TranscriptApiError>,
+    exit_code: Option<i32>,
+    clean_lines: &str,
+) -> Option<String> {
+    if sign_in == Some("not-logged-in") {
+        return Some("sign-in required or expired".to_string());
+    }
+    if exit_code == Some(0) {
+        return None;
+    }
+    if let Some(error) = api_error {
+        return Some(match (error.status, error.error_kind.as_deref()) {
+            (Some(429), _) | (None, Some("rate_limit")) => "usage limit reached".to_string(),
+            (Some(status), _) => format!("provider error (status {status})"),
+            (None, Some(kind)) => format!("provider error ({kind})"),
+            (None, None) => "provider error".to_string(),
+        });
+    }
+    classify_terminal_patterns(clean_lines)
+}
+
+/// Matches known engine-form terminal lines, each fired only when the phrase is
+/// a whole line (or opens the line) — the form the engines print them — so a
+/// phrase buried in conversation text never matches. The returned version
+/// states that it came from the terminal.
+fn classify_terminal_patterns(clean_lines: &str) -> Option<String> {
+    for line in clean_lines.split('\n') {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(reason) = classify_terminal_line(line) {
+            return Some(reason);
+        }
+    }
+    None
+}
+
+/// Classifies a single whole terminal line against engine-form phrase tables.
+fn classify_terminal_line(line: &str) -> Option<String> {
+    let lower = line.trim().to_lowercase();
+    let l = lower.as_str();
+    if starts_with_any(
+        l,
+        &[
+            "usage limit",
+            "rate limit",
+            "limit reached",
+            "too many requests",
+            "quota exceeded",
+        ],
+    ) {
+        return Some(usage_limit_reason(l));
+    }
+    if starts_with_any(
+        l,
+        &[
+            "provider error",
+            "api error",
+            "internal server error",
+            "bad gateway",
+        ],
+    ) {
+        return Some(match extract_http_status(l) {
+            Some(s) => format!("provider error (status {s}) (from terminal)"),
+            None => "provider error (from terminal)".to_string(),
+        });
+    }
+    if starts_with_any(
+        l,
+        &[
+            "network error",
+            "connection refused",
+            "connection reset",
+            "timed out",
+            "econnrefused",
+            "could not connect",
+        ],
+    ) {
+        return Some("network error (from terminal)".to_string());
+    }
+    if starts_with_any(
+        l,
+        &[
+            "terms of service",
+            "accept the terms",
+            "please accept the terms",
+            "first run",
+            "setup required",
+        ],
+    ) {
+        return Some("terms or first-start screen (from terminal)".to_string());
+    }
+    if starts_with_any(l, &["out of memory", "allocation failed", "killed by oom"]) {
+        return Some("out of memory (from terminal)".to_string());
+    }
+    if starts_with_any(
+        l,
+        &[
+            "invalid configuration",
+            "configuration error",
+            "invalid config",
+            "misconfigured",
+        ],
+    ) {
+        return Some("configuration error (from terminal)".to_string());
+    }
+    None
+}
+
+fn starts_with_any(line: &str, phrases: &[&str]) -> bool {
+    phrases.iter().any(|p| line.starts_with(p))
+}
+
+/// Builds the usage-limit reason, carrying the reset/retry time when the engine
+/// names one (for example "Rate limit exceeded, retry at 14:32").
+fn usage_limit_reason(line: &str) -> String {
+    match extract_reset_time(line) {
+        Some(t) => format!("usage limit reached (resets at {t}) (from terminal)"),
+        None => "usage limit reached (from terminal)".to_string(),
+    }
+}
+
+/// Extracts a clock time (`H:MM` / `HH:MM`) the engine names for a rate limit.
+fn extract_reset_time(line: &str) -> Option<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
+    let colon = (1..chars.len()).find(|&i| chars[i] == ':' && digit(i - 1) && digit(i + 1))?;
+    let start = if colon > 1 && digit(colon - 2) {
+        colon - 2
+    } else {
+        colon - 1
+    };
+    let end = (colon..chars.len())
+        .find(|&i| i > colon && !digit(i))
+        .unwrap_or(chars.len());
+    Some(chars[start..end].iter().collect())
+}
+
+/// Extracts a 3-digit HTTP status that follows a status marker the engine
+/// prints ("HTTP 429", "status 429", "API Error: 429") — never the first
+/// 4xx/5xx number in arbitrary text.
+fn extract_http_status(clean: &str) -> Option<String> {
+    for marker in ["http", "status", "api error"] {
+        if let Some(idx) = clean.find(marker) {
+            let tail: Vec<char> = clean[idx + marker.len()..].chars().take(20).collect();
+            if let Some(code) = find_status_code(&tail) {
+                return Some(code);
+            }
+        }
+    }
+    None
+}
+
+/// Finds the first 3-or-4-digit status code group in a window, preferring a
+/// 4xx/5xx (a real HTTP error) over an earlier 2xx/3xx code.
+fn find_status_code(window: &[char]) -> Option<String> {
+    let mut i = 0;
+    let mut first: Option<String> = None;
+    while i < window.len() {
+        if !window[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < window.len() && window[j].is_ascii_digit() {
+            j += 1;
+        }
+        let digits: String = window[i..j].iter().collect();
+        if digits.len() >= 3 {
+            let code = &digits[..3];
+            if code.starts_with('4') || code.starts_with('5') {
+                return Some(code.to_string());
+            }
+            if first.is_none() {
+                first = Some(code.to_string());
+            }
+        }
+        i = j;
+    }
+    first
 }
 
 /// Ensures a session's working directory exists, creating it if missing.
@@ -87,6 +292,7 @@ pub fn run_session_loop(
     shared_state: Arc<Mutex<SupervisorState>>,
     shutdown: Arc<AtomicBool>,
     session_logs: Arc<SessionLogs>,
+    events: SessionEvents,
 ) {
     // The session config is read from the control's shared slot at the start
     // of every iteration, so a live remote-control switch (which updates the
@@ -192,6 +398,7 @@ pub fn run_session_loop(
                 &pty_input,
                 &control.config_slot,
                 &control.rc_switch,
+                &events,
             )
         }));
 
@@ -258,6 +465,12 @@ pub fn run_session_loop(
                 save_shared_state(&state_root, &shared_state);
 
                 if failed {
+                    events.record(
+                        &session.name,
+                        "failed",
+                        &format!("session failed after {} crashes", restart_count),
+                        &[],
+                    );
                     // Fix #3: failed cooldown instead of sleeping forever.
                     handle_failed_cooldown(
                         &session,
@@ -311,8 +524,13 @@ pub fn run_session_loop(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        SessionMemorySink::from_session(&state_root, &session, Arc::new(TurnState::new()))
-            .session_end();
+        SessionMemorySink::from_session(
+            &state_root,
+            &session,
+            Arc::new(TurnState::new()),
+            events.clone(),
+        )
+        .session_end();
     }
 
     let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -619,9 +837,16 @@ pub(crate) struct SessionMemorySink {
     session_id: String,
     bank: Option<String>,
     turn_sync_enabled: bool,
+    /// Save at the end of the session what was not saved after a turn.
+    save_at_end: bool,
+    tag: Option<String>,
     url: Option<String>,
     api_key: Option<String>,
     turn_state: Arc<TurnState>,
+    events: SessionEvents,
+    /// Key of the turn that was started last: engines call their start hook
+    /// before every model request of a turn.
+    started_turn: Mutex<Option<String>>,
 }
 
 #[cfg(feature = "a2a")]
@@ -630,17 +855,24 @@ impl SessionMemorySink {
         state_root: &Path,
         session: &SessionConfig,
         turn_state: Arc<TurnState>,
+        events: SessionEvents,
     ) -> Self {
-        let turn_sync_enabled = session
-            .env
-            .get("AGENT_RUN_HINDSIGHT_TURN_SYNC")
-            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-            .unwrap_or(false);
-        let bank = session
-            .env
-            .get("AGENT_RUN_HINDSIGHT_BANK")
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
+        let value = |name: &str| {
+            session
+                .env
+                .get(name)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let switch = |name: &str| {
+            value(name).map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        };
+        let turn_sync_enabled = switch("AGENT_RUN_HINDSIGHT_TURN_SYNC").unwrap_or(false);
+        let save_at_end = switch("AGENT_RUN_HINDSIGHT_AUTO_RETAIN").unwrap_or(turn_sync_enabled);
+        let bank = value("AGENT_RUN_HINDSIGHT_BANK");
+        let tag = value("AGENT_RUN_HINDSIGHT_TAG");
+        // The daemon puts the values of its config file into the environment
+        // when it starts.
         let url = std::env::var("AGENT_RUN_HINDSIGHT_URL")
             .ok()
             .map(|v| v.trim().to_string())
@@ -649,13 +881,13 @@ impl SessionMemorySink {
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
-        if turn_sync_enabled && bank.is_none() {
+        if (turn_sync_enabled || save_at_end) && bank.is_none() {
             tracing::warn!(
                 component = "hindsight",
                 session = %session.name,
                 error = "no bank configured",
                 action = "ignored",
-                "per-turn session memory is enabled but no bank is configured; skipping session memory"
+                "session memory is enabled but no bank is configured; skipping session memory"
             );
         }
         Self {
@@ -663,10 +895,19 @@ impl SessionMemorySink {
             session_id: session.name.clone(),
             bank,
             turn_sync_enabled,
+            save_at_end,
+            tag,
             url,
             api_key,
             turn_state,
+            events,
+            started_turn: Mutex::new(None),
         }
+    }
+
+    /// Turns are recorded when they are saved after each turn or at the end.
+    fn records_turns(&self) -> bool {
+        self.turn_sync_enabled || self.save_at_end
     }
 
     #[cfg(test)]
@@ -684,9 +925,13 @@ impl SessionMemorySink {
             session_id,
             bank,
             turn_sync_enabled,
+            save_at_end: turn_sync_enabled,
+            tag: None,
             url,
             api_key,
             turn_state,
+            events: SessionEvents::disabled(),
+            started_turn: Mutex::new(None),
         }
     }
 }
@@ -696,31 +941,60 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
     fn turn_start(&self, turn_key: Option<&str>, user_text: &str) -> Result<(), String> {
         // The turn start is noted regardless of the memory sync: the live
         // remote-control switch reads it.
-        self.turn_state.note_turn_start();
-        if !self.turn_sync_enabled {
+        let known = {
+            let mut started = self.started_turn.lock().unwrap_or_else(|e| e.into_inner());
+            let known = turn_key.is_some() && started.as_deref() == turn_key;
+            *started = turn_key.map(str::to_string);
+            known
+        };
+        if !known {
+            self.turn_state.note_turn_start();
+            self.events
+                .record(&self.session_id, "turn_started", "turn started", &[]);
+        }
+        if !self.records_turns() {
             return Ok(());
         }
         let Some(bank) = self.bank.as_deref() else {
             return Ok(());
         };
-        match crate::orchestrate::hindsight::on_session_turn_start(
+        let recorded = crate::orchestrate::hindsight::set_session_tag(
             &self.state_root,
             &self.session_id,
             bank,
-            true,
-            Some(true),
-            Some(true),
-            turn_key,
-            user_text,
-        ) {
-            Ok(()) => Ok(()),
+            self.tag.as_deref(),
+        )
+        .and_then(|()| {
+            crate::orchestrate::hindsight::on_session_turn_start(
+                &self.state_root,
+                &self.session_id,
+                bank,
+                true,
+                Some(true),
+                Some(true),
+                turn_key,
+                user_text,
+            )
+        });
+        match recorded {
+            Ok(()) => {
+                crate::logging::succeeded(&format!("hindsight-turn-start:{}", self.session_id));
+                Ok(())
+            }
             Err(err) => {
-                tracing::warn!(
-                    component = "hindsight",
-                    session = %self.session_id,
-                    bank = %bank,
-                    error = %err,
-                    "failed to record session turn (continuing)"
+                // Repeated failures are reported once until the save succeeds
+                // again (see logging::fail_event).
+                crate::logging::fail_event(
+                    tracing::Level::WARN,
+                    &format!("hindsight-turn-start:{}", self.session_id),
+                    &crate::logging::FailureContext {
+                        component: "hindsight",
+                        session: Some(&self.session_id),
+                        msg: "failed to record session turn (continuing)",
+                        ..Default::default()
+                    },
+                    "degraded",
+                    &err.to_string(),
                 );
                 Ok(())
             }
@@ -730,24 +1004,29 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
     fn turn_end(&self, turn_key: Option<&str>, assistant_text: &str) -> Result<(), String> {
         // The turn activity is noted regardless of the memory sync: the live
         // remote-control switch reads it.
-        self.turn_state.note_turn_end();
-        if !self.turn_sync_enabled {
+        let duration_ms = self.turn_state.note_turn_end();
+        self.events.record(
+            &self.session_id,
+            "turn_finished",
+            "turn finished",
+            &[("duration_ms", serde_json::json!(duration_ms))],
+        );
+        if !self.records_turns() || assistant_text.trim().is_empty() {
             return Ok(());
         }
         let Some(bank) = self.bank.as_deref() else {
             return Ok(());
         };
-        match crate::orchestrate::hindsight::on_session_turn_end_enqueue(
+        match crate::orchestrate::hindsight::record_turn_end(
             &self.state_root,
             &self.session_id,
             bank,
-            true,
-            Some(true),
-            Some(true),
             turn_key,
             assistant_text,
+            self.turn_sync_enabled,
         ) {
             Ok(true) => {
+                crate::logging::succeeded(&format!("hindsight-turn-end:{}", self.session_id));
                 let state_root = self.state_root.clone();
                 let session_id = self.session_id.clone();
                 let bank = bank.to_string();
@@ -756,31 +1035,73 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
                 let _ = std::thread::Builder::new()
                     .name(format!("hindsight-flush-{}", self.session_id))
                     .spawn(move || {
-                        if let Err(err) =
-                            crate::orchestrate::hindsight::flush_retain_queue_on_startup(
-                                &state_root,
-                                url.as_deref(),
-                                api_key.as_deref(),
-                            )
-                        {
-                            tracing::warn!(
-                                component = "hindsight",
-                                session = %session_id,
-                                bank = %bank,
-                                error = %err,
-                                "failed to flush session turn memory (continuing)"
-                            );
+                        // Repeated failures are reported once until a save
+                        // succeeds again (see logging::fail_event).
+                        match crate::orchestrate::hindsight::flush_retain_queue_on_startup(
+                            &state_root,
+                            url.as_deref(),
+                            api_key.as_deref(),
+                        ) {
+                            Ok(report) => {
+                                if report.sent > 0 {
+                                    crate::logging::succeeded(&format!(
+                                        "hindsight-save:{}",
+                                        session_id
+                                    ));
+                                }
+                                if report.failed > 0 {
+                                    crate::logging::fail_event(
+                                        tracing::Level::WARN,
+                                        &format!("hindsight-save:{}", session_id),
+                                        &crate::logging::FailureContext {
+                                            component: "hindsight",
+                                            session: Some(&session_id),
+                                            msg: "failed to flush session turn memory (continuing)",
+                                            ..Default::default()
+                                        },
+                                        "degraded",
+                                        &format!(
+                                            "{} queued memory item(s) could not be saved (bank {bank})",
+                                            report.failed
+                                        ),
+                                    );
+                                }
+                            }
+                            Err(err) => {
+                                crate::logging::fail_event(
+                                    tracing::Level::WARN,
+                                    &format!("hindsight-save:{}", session_id),
+                                    &crate::logging::FailureContext {
+                                        component: "hindsight",
+                                        session: Some(&session_id),
+                                        msg: "failed to flush session turn memory (continuing)",
+                                        ..Default::default()
+                                    },
+                                    "degraded",
+                                    &err.to_string(),
+                                );
+                            }
                         }
                     });
             }
-            Ok(false) => {}
+            Ok(false) => {
+                // The turn was not recorded (already saved); the queue is
+                // unchanged, but a working sink means the failure episode, if
+                // any, is over.
+                crate::logging::succeeded(&format!("hindsight-turn-end:{}", self.session_id));
+            }
             Err(err) => {
-                tracing::warn!(
-                    component = "hindsight",
-                    session = %self.session_id,
-                    bank = %bank,
-                    error = %err,
-                    "failed to save session turn memory (continuing)"
+                crate::logging::fail_event(
+                    tracing::Level::WARN,
+                    &format!("hindsight-turn-end:{}", self.session_id),
+                    &crate::logging::FailureContext {
+                        component: "hindsight",
+                        session: Some(&self.session_id),
+                        msg: "failed to save session turn memory (continuing)",
+                        ..Default::default()
+                    },
+                    "degraded",
+                    &err.to_string(),
                 );
             }
         }
@@ -788,6 +1109,8 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
     }
 
     fn compaction(&self) -> Result<(), String> {
+        self.events
+            .record(&self.session_id, "compaction", "session compacted", &[]);
         self.session_compaction();
         Ok(())
     }
@@ -828,13 +1151,14 @@ impl TurnState {
         );
     }
 
-    /// The engine reported the end of its turn.
+    /// The engine reported the end of its turn. Returns how long the turn took;
+    /// `None` when no start was observed for it (a message of another agent).
     #[cfg_attr(not(feature = "a2a"), allow(dead_code))]
-    pub(crate) fn note_turn_end(&self) {
-        self.last_turn_end_ms.store(
-            crate::orchestrate::state::now_epoch_millis(),
-            Ordering::SeqCst,
-        );
+    pub(crate) fn note_turn_end(&self) -> Option<u64> {
+        let now = crate::orchestrate::state::now_epoch_millis();
+        let previous_end = self.last_turn_end_ms.swap(now, Ordering::SeqCst);
+        let start = self.turn_start_ms.load(Ordering::SeqCst);
+        (start > 0 && start >= previous_end).then(|| now.saturating_sub(start))
     }
 
     /// Whether a turn is active: a start was observed and no end after it.
@@ -928,7 +1252,7 @@ impl SessionMemorySink {
     /// detached thread so a memory service that does not answer never delays
     /// the stop. Exactly once across stop/delete/suspend/end.
     pub fn session_end(&self) {
-        if !self.turn_sync_enabled {
+        if !self.records_turns() {
             return;
         }
         let Some(bank) = self.bank.as_deref() else {
@@ -938,6 +1262,7 @@ impl SessionMemorySink {
             &self.state_root,
             &self.session_id,
             bank,
+            self.save_at_end,
         ) {
             tracing::warn!(
                 component = "hindsight",
@@ -979,7 +1304,7 @@ impl SessionMemorySink {
     /// user-initiated or program-initiated (an `EngineEvent::Compaction` in the
     /// session's stream), for every engine.
     pub fn session_compaction(&self) {
-        if !self.turn_sync_enabled {
+        if !self.records_turns() {
             return;
         }
         let Some(bank) = self.bank.as_deref() else {
@@ -1001,9 +1326,94 @@ impl SessionMemorySink {
     }
 }
 
-/// Hands a sign-in the engine renewed in the session over to the agent.
-fn take_back_sign_in(session: &SessionConfig, agent_home: &Path, home: &Path) {
-    if let Err(e) = crate::core::run_home::take_back_sign_in(agent_home, home) {
+/// How often a running Claude Code session inspects its transcript for
+/// structured authentication errors and checks whether a newer agent sign-in
+/// has arrived. The file exchange itself runs once per agent in
+/// `daemon::spawn_shared_timers`.
+fn sign_in_check_interval() -> Duration {
+    if cfg!(test) {
+        Duration::from_millis(50)
+    } else {
+        Duration::from_secs(3)
+    }
+}
+
+/// How long the Remote Control of a session must be off before it counts as
+/// lost and not as a short interruption.
+fn remote_off_grace() -> Duration {
+    if cfg!(test) {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_secs(30)
+    }
+}
+
+/// Last sign-in generation that triggered an idle restart per session, so a
+/// session is restarted at most once per new sign-in.
+type SignInGen = (Option<u64>, u64, usize);
+static SIGN_IN_RESTARTED_GEN: std::sync::LazyLock<
+    Mutex<std::collections::HashMap<String, SignInGen>>,
+> = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// Pure decision helper: should a running Claude Code session restart now?
+///
+/// Returns `true` only when all conditions hold:
+/// - `is_claude` is `true`,
+/// - a structured authentication error was recorded in the transcript with no
+///   later successful answer, or the Remote Control of the process went off by
+///   itself (`sign_in_lost`),
+/// - the agent now holds a valid sign-in (`agent_gen = Some(cur)`),
+/// - `cur` differs from the sign-in the process started with (`started_gen`),
+/// - we have not already restarted this session for `cur` (`already_restarted`),
+/// - the session has no running turn (`idle`).
+pub(crate) fn should_restart_for_sign_in(
+    is_claude: bool,
+    sign_in_lost: bool,
+    started_gen: Option<SignInGen>,
+    agent_gen: Option<SignInGen>,
+    already_restarted: Option<SignInGen>,
+    idle: bool,
+) -> bool {
+    if !is_claude || !sign_in_lost || !idle {
+        return false;
+    }
+    let Some(cur) = agent_gen else {
+        return false;
+    };
+    if started_gen == Some(cur) || already_restarted == Some(cur) {
+        return false;
+    }
+    true
+}
+
+/// Tells the log of a session why it has not started yet.
+fn record_waiting(events: &SessionEvents, session: &str, reason: &str) {
+    if reason == "not-logged-in" {
+        events.record(
+            session,
+            "signed_out",
+            "the session starts when the engine is signed in on the agent",
+            &[],
+        );
+    } else {
+        events.record(
+            session,
+            "error",
+            "the engine is not available; the session waits for it",
+            &[("reason", serde_json::json!(reason))],
+        );
+    }
+}
+
+/// Synchronises a session's sign-in copy with the agent home and propagates
+/// any accepted renewal to all other running sessions and jobs of the agent.
+fn take_back_sign_in(session: &SessionConfig, agent_home: &Path, state_root: &Path, home: &Path) {
+    if let Err(e) = crate::core::run_home::sync_sign_in(
+        agent_home,
+        state_root,
+        home,
+        crate::core::run_home::SIGN_IN,
+    ) {
         log_error(
             &session.name,
             "ignored",
@@ -1059,6 +1469,7 @@ fn run_session_iteration(
     pty_input: &Arc<Mutex<crate::orchestrate::pty::PtyInput>>,
     config_slot: &Arc<Mutex<SessionConfig>>,
     rc_switch: &Arc<AtomicBool>,
+    events: &SessionEvents,
 ) -> bool {
     let ctx = SessionIterationContext {
         session,
@@ -1086,6 +1497,12 @@ fn run_session_iteration(
                 "retry",
                 &e.to_string(),
                 "failed to resolve the session engine",
+            );
+            events.record(
+                &session.name,
+                "error",
+                &format!("failed to resolve the session engine: {e}"),
+                &[],
             );
             handle_spawn_error(
                 &ctx,
@@ -1137,14 +1554,31 @@ fn run_session_iteration(
             sess_st.last_health_result = Some(reason.to_string());
         }
     };
+    let last_health = || {
+        let st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+        st.sessions
+            .get(&session.name)
+            .and_then(|s| s.last_health_result.clone())
+    };
+    let on_wait = |reason: &str| {
+        // A session that is tried again waits for the same thing as before.
+        if last_health().as_deref() != Some(reason) {
+            record_waiting(events, &session.name, reason);
+        }
+        set_health(reason);
+    };
     let (ready, health_reason) = eng.readiness(
         session,
         Duration::from_secs_f64(session.readiness_poll_secs),
         shutdown,
         paused,
-        &set_health,
+        &on_wait,
     );
-    set_health(&health_reason);
+    if ready || health_reason == "paused" || health_reason == "shutdown" {
+        set_health(&health_reason);
+    } else {
+        on_wait(&health_reason);
+    }
 
     if !ready {
         // The program is missing: look again after the poll interval, not at once.
@@ -1334,9 +1768,19 @@ fn run_session_iteration(
     }
 
     let fingerprint_before = get_transcript_fingerprint(&session_file);
+    // Position the transcript auth tracker before spawning the child so an
+    // authentication error written right after launch is never skipped.
+    let mut sign_in_tracker =
+        crate::engine::claude_code::transcript::TranscriptAuthTracker::at_end(&session_file);
     let mut session_for_cmd = session.clone();
     let is_antigravity = eng.id() == "antigravity";
     let session_home = session_base_home(session);
+    let sign_in_started_gen =
+        crate::core::run_home::sign_in_generation(&session_home, ".claude/.credentials.json");
+    let mut sign_in_prev_has_file =
+        crate::core::run_home::has_agent_sign_in(&session_home, ".claude/.credentials.json");
+    let mut sign_in_auth_without_file = ready;
+    let mut remote_off_since: Option<Instant> = None;
     let antigravity_state =
         crate::core::antigravity_home::session_state_home(state_root, &session.name);
     if is_antigravity {
@@ -1508,6 +1952,7 @@ fn run_session_iteration(
             state_root,
             session,
             turn_state.clone(),
+            events.clone(),
         ));
         let sink: Option<Box<dyn crate::core::a2a::local_api::LocalSink>> =
             match crate::core::a2a::outbound::OutboundSender::from_env(
@@ -1852,21 +2297,52 @@ fn run_session_iteration(
                 bp.rw
                     .extend(session.env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from));
             }
-            if session.access {
-                match crate::core::access_token::ensure_session_dir(&session.name) {
-                    Ok(dir) => {
-                        bp.ro.push(dir);
+            // Per-run credentials: the operator writes the files into a
+            // private per-run directory. Mount the DIRECTORY read-only -- a
+            // token renewed by rename inside it becomes visible to the run
+            // -- and point KUBEADP_TOKEN_FILE at the server token inside
+            // (every session), and KUBECONFIG at the kubeconfig (a session
+            // whose spec.access was granted). The grant follows the
+            // ENTITLEMENT (session.access), not the token files: after a
+            // daemon restart the directory is empty and the operator
+            // re-delivers the token a few seconds later.
+            match crate::core::access_token::ensure_session_dir(&session.name) {
+                Ok(dir) => {
+                    bp.ro.push(dir.clone());
+                    bp.run_access_dir = Some(dir.clone());
+                    if !bp
+                        .env_allow
+                        .contains(&crate::core::access_token::SERVER_TOKEN_ENV.to_string())
+                    {
+                        bp.env_allow
+                            .push(crate::core::access_token::SERVER_TOKEN_ENV.to_string());
+                    }
+                    if session.access {
                         bp.env_allow
                             .push(crate::core::access_token::KUBECONFIG_ENV.to_string());
                     }
-                    Err(e) => {
-                        log_error(
-                            &session.name,
-                            "retry",
-                            &e.to_string(),
-                            "failed to prepare the access directory of the session",
-                        );
-                    }
+                }
+                Err(e) => {
+                    log_error(
+                        &session.name,
+                        "retry",
+                        &e.to_string(),
+                        "failed to prepare the access directory of the session",
+                    );
+                }
+            }
+            // The operator control plane, for the session's own CLI: the
+            // daemon exports the server URL and the namespace it runs in
+            // (both injected by the controller), so `kubeadp-cli` inside the
+            // session needs neither --server nor --namespace. The session
+            // authenticates with its own access token, never with a
+            // credential of the Agent.
+            for name in [
+                crate::core::access_token::SERVER_ENV,
+                crate::core::access_token::NAMESPACE_ENV,
+            ] {
+                if !bp.env_allow.contains(&name.to_string()) {
+                    bp.env_allow.push(name.to_string());
                 }
             }
             let sess_creds_dir = crate::core::run_creds::session_creds_dir(&session.name);
@@ -1916,6 +2392,7 @@ fn run_session_iteration(
                 "GIT_CONFIG_SYSTEM",
                 "GIT_TERMINAL_PROMPT",
                 "GIT_INDEX_FILE",
+                "GIT_OPTIONAL_LOCKS",
             ] {
                 if !bp.env_allow.iter().any(|e| e == v) {
                     bp.env_allow.push(v.to_string());
@@ -2036,13 +2513,21 @@ fn run_session_iteration(
     // `<A2A_SELF_PREFIX>/<session_name>`.
     crate::core::runner::apply_a2a_self_name(&mut cmd, &session.name);
 
-    // Per-run Kubernetes access credentials: point KUBECONFIG at the
-    // kubeconfig inside the session's access directory (sandboxed sessions
-    // reach it through the read-only directory mount granted above; trusted
-    // sessions read it directly). `tokenFile` makes every client re-read a
+    // Per-run credentials: point KUBEADP_TOKEN_FILE at the server token
+    // inside the session's access directory (every session) and KUBECONFIG
+    // at the kubeconfig (a session whose spec.access was granted). The
+    // variables follow the entitlement (session.access), not the token
+    // files: after a daemon restart the directory is empty and the operator
+    // re-delivers the token a few seconds later. Sandboxed sessions reach
+    // the files through the read-only directory mount granted above; trusted
+    // sessions read them directly. `tokenFile` makes every client re-read a
     // renewed token by itself.
-    if session.access {
-        if let Ok(dir) = crate::core::access_token::session_access_dir(&session.name) {
+    if let Ok(dir) = crate::core::access_token::session_access_dir(&session.name) {
+        cmd.env(
+            crate::core::access_token::SERVER_TOKEN_ENV,
+            dir.join(crate::core::access_token::SERVER_TOKEN_FILE),
+        );
+        if session.access {
             cmd.env(
                 crate::core::access_token::KUBECONFIG_ENV,
                 dir.join(crate::core::access_token::KUBECONFIG_FILE),
@@ -2057,6 +2542,19 @@ fn run_session_iteration(
     }
     for (k, v) in run_settings_env {
         cmd.env(k, v);
+    }
+    // Last, so user-provided environment cannot point the session's CLI at
+    // another server or namespace: the session's token is only valid on its
+    // own operator.
+    if let Ok(url) = std::env::var(crate::core::access_token::OPERATOR_URL_ENV) {
+        if !url.trim().is_empty() {
+            cmd.env(crate::core::access_token::SERVER_ENV, url);
+        }
+    }
+    if let Ok(ns) = std::env::var(crate::core::access_token::NAMESPACE_ENV) {
+        if !ns.trim().is_empty() {
+            cmd.env(crate::core::access_token::NAMESPACE_ENV, ns);
+        }
     }
 
     // phase 1 (a2a builds): name the session's durable A2A inbox for
@@ -2236,6 +2734,21 @@ fn run_session_iteration(
     }
     save_shared_state(state_root, shared_state);
 
+    let started_model = session
+        .model
+        .clone()
+        .unwrap_or_else(|| "default".to_string());
+    events.record(
+        &session.name,
+        "started",
+        &format!("session started on engine {engine}"),
+        &[
+            ("engine", serde_json::json!(engine)),
+            ("model", serde_json::json!(started_model)),
+            ("restart_count", serde_json::json!(*restart_count)),
+        ],
+    );
+
     // 6b. Post-spawn hook: a server-backed engine (opencode) starts a
     // background warm-up here. The per-spawn `spawn_stop` flag is set when this
     // iteration's PTY loop exits (stop, restart, crash, or supervisor shutdown
@@ -2250,6 +2763,15 @@ fn run_session_iteration(
     let mut line_buf: Vec<u8> = Vec::new();
     let mut last_pty_output = Instant::now();
     let mut sign_in_checked = Instant::now();
+    let is_claude_session = eng.id() == "claude-code";
+    let mut sign_in_restart = false;
+    let sign_in_process_start = std::time::SystemTime::now() - Duration::from_millis(20);
+    let mut active_session_file = session_file.clone();
+    let mut previous_transcripts: std::collections::HashSet<PathBuf> =
+        std::collections::HashSet::new();
+    let mut transcript_ambiguous = false;
+    let mut auth_probe_rx: Option<std::sync::mpsc::Receiver<Option<bool>>> = None;
+    let auth_probe_stop = Arc::new(AtomicBool::new(false));
     // Startup screen safety net: if no ready prompt arrives within the limit,
     // transition once to StartBlocked with the last readable redacted lines.
     let mut startup_screen = crate::engine::setup::new_startup_parser();
@@ -2488,6 +3010,20 @@ fn run_session_iteration(
                             "Remote control is now off."
                         },
                     );
+                    events.record(
+                        &session.name,
+                        if target_on {
+                            "remote_control_on"
+                        } else {
+                            "remote_control_off"
+                        },
+                        if target_on {
+                            "remote control switched on"
+                        } else {
+                            "remote control switched off"
+                        },
+                        &[("engine", serde_json::json!(engine))],
+                    );
                     pty_input
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -2641,6 +3177,7 @@ fn run_session_iteration(
                                     sess_st.start_blocked_lines.clear();
                                 }
                             }
+                            exit_reason = None;
                         }
                         crate::engine::setup::StartupGateTransition::EnterBlocked {
                             lines,
@@ -2653,6 +3190,13 @@ fn run_session_iteration(
                                 Some(reason.clone()),
                             );
                             log_event(&session.name, &reason);
+                            events.record(
+                                &session.name,
+                                "waiting_for_input",
+                                "the start screen of the engine waits for an answer",
+                                &[("engine", serde_json::json!(engine))],
+                            );
+                            exit_reason = Some("start blocked".to_string());
                             let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some(sess_st) = st.sessions.get_mut(&session.name) {
                                 sess_st.status = SessionStatus::StartBlocked;
@@ -2663,12 +3207,205 @@ fn run_session_iteration(
                     }
                 }
 
-                // A session lives for weeks: a sign-in it renewed reaches the
-                // agent and the next runs while it is running.
-                if let Some(own) = &own_home {
-                    if sign_in_checked.elapsed() >= Duration::from_secs(60) {
-                        sign_in_checked = Instant::now();
-                        take_back_sign_in(session, &agent_home, &own.home);
+                // Inspect structured transcript entries for Claude Code
+                // authentication errors. Terminal output is never matched, and
+                // an expired access token with a refresh token is normal.
+                // Drain any completed single-shot background auth probe without blocking.
+                if let Some(rx) = auth_probe_rx.as_ref() {
+                    match rx.try_recv() {
+                        Ok(Some(ok)) => {
+                            sign_in_auth_without_file = ok;
+                            auth_probe_rx = None;
+                        }
+                        Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            // Timeout, error, or shutdown = unknown: keep last state.
+                            auth_probe_rx = None;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    }
+                }
+
+                // File exchange across all sessions and jobs runs once per
+                // agent in `daemon::spawn_shared_timers`.
+                if is_claude_session && sign_in_checked.elapsed() >= sign_in_check_interval() {
+                    sign_in_checked = Instant::now();
+                    let agent_has_sign_in = crate::core::run_home::has_agent_sign_in(
+                        &agent_home,
+                        ".claude/.credentials.json",
+                    );
+                    // Only launch a single-shot auth probe on a background thread
+                    // when `.credentials.json` disappears (never every 3 s and
+                    // never blocking the supervision loop). A session using an
+                    // API key, env token, or cloud provider works without it.
+                    if !agent_has_sign_in && sign_in_prev_has_file && auth_probe_rx.is_none() {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        let bin = session.claude_code_binary.clone();
+                        let env_map = session.env.clone();
+                        let stop = Arc::clone(&auth_probe_stop);
+                        let timeout = if cfg!(test) {
+                            Duration::from_millis(400)
+                        } else {
+                            Duration::from_secs(5)
+                        };
+                        std::thread::spawn(move || {
+                            let (ok, reason) = crate::orchestrate::readiness::claude_readiness(
+                                &bin, &env_map, timeout, &stop,
+                            );
+                            let result = if ok {
+                                Some(true)
+                            } else if reason == "not-logged-in" {
+                                Some(false)
+                            } else {
+                                // Timeout, error, or shutdown = unknown.
+                                None
+                            };
+                            let _ = tx.send(result);
+                        });
+                        auth_probe_rx = Some(rx);
+                    } else if agent_has_sign_in {
+                        sign_in_auth_without_file = true;
+                    }
+                    sign_in_prev_has_file = agent_has_sign_in;
+                    let agent_gen = if agent_has_sign_in {
+                        crate::core::run_home::sign_in_generation(
+                            &agent_home,
+                            ".claude/.credentials.json",
+                        )
+                    } else {
+                        None
+                    };
+                    // Follow the active main transcript after /clear or fork.
+                    match crate::engine::claude_code::transcript::discover_active_transcript(
+                        &active_session_file,
+                        sign_in_process_start,
+                        &previous_transcripts,
+                    ) {
+                        crate::engine::claude_code::transcript::ActiveTranscript::Unchanged => {}
+                        crate::engine::claude_code::transcript::ActiveTranscript::Switched {
+                            path,
+                            session_id: new_sid,
+                        } => {
+                            previous_transcripts.insert(active_session_file.clone());
+                            active_session_file = path.clone();
+                            transcript_ambiguous = false;
+                            let _ = sign_in_tracker.switch_to(&active_session_file);
+                            let mut cfg = config_slot.lock().unwrap_or_else(|e| e.into_inner());
+                            cfg.session_id = new_sid;
+                            if cfg.transcript_path.is_some() {
+                                cfg.transcript_path = Some(path);
+                            }
+                            *force_resume = true;
+                        }
+                        crate::engine::claude_code::transcript::ActiveTranscript::Ambiguous => {
+                            transcript_ambiguous = true;
+                        }
+                    }
+                    let _ = sign_in_tracker.poll(&active_session_file);
+
+                    // A quiet session writes no error into its transcript when
+                    // its sign-in is lost; only its Remote Control goes off.
+                    let remote_off = rc_observer.as_deref().is_some_and(|o| {
+                        o.current().state == crate::orchestrate::remote_control::STATE_OFF
+                    });
+                    remote_off_since =
+                        remote_off.then(|| remote_off_since.unwrap_or_else(Instant::now));
+                    let remote_dropped =
+                        remote_off_since.is_some_and(|t| t.elapsed() >= remote_off_grace());
+                    let is_signed_out_now = sign_in_tracker.auth_error
+                        || (!agent_has_sign_in && !sign_in_auth_without_file);
+                    let health_changed = {
+                        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                        match st.sessions.get_mut(&session.name) {
+                            Some(sess_st) => {
+                                let was_signed_out =
+                                    sess_st.last_health_result.as_deref() == Some("not-logged-in");
+                                if is_signed_out_now != was_signed_out {
+                                    let health = if is_signed_out_now {
+                                        "not-logged-in"
+                                    } else {
+                                        "ok"
+                                    };
+                                    sess_st.last_health_result = Some(health.to_string());
+                                }
+                                is_signed_out_now != was_signed_out
+                            }
+                            None => false,
+                        }
+                    };
+                    if health_changed {
+                        if is_signed_out_now {
+                            events.record(
+                                &session.name,
+                                "signed_out",
+                                "sign-in lost; waiting for re-authentication",
+                                &[],
+                            );
+                        } else {
+                            events.record(&session.name, "signed_in", "sign-in restored", &[]);
+                        }
+                        save_shared_state(state_root, shared_state);
+                    }
+
+                    let already_restarted = SIGN_IN_RESTARTED_GEN
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(&session.name)
+                        .copied();
+                    if !transcript_ambiguous
+                        && should_restart_for_sign_in(
+                            true,
+                            sign_in_tracker.auth_error || remote_dropped,
+                            sign_in_started_gen,
+                            agent_gen,
+                            already_restarted,
+                            is_quiet(rc_observer.as_deref()),
+                        )
+                    {
+                        if let Some(cur) = agent_gen {
+                            SIGN_IN_RESTARTED_GEN
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(session.name.clone(), cur);
+                        }
+                        tracing::info!(
+                            component = "sign-in",
+                            session = %session.name,
+                            reason = if sign_in_tracker.auth_error {
+                                "structured authentication error followed by a newer agent sign-in"
+                            } else {
+                                "Remote Control went off and the agent has a newer sign-in"
+                            },
+                            "restarting signed-out idle session to apply new sign-in"
+                        );
+                        log_event(
+                            &session.name,
+                            "Restarting signed-out session now that it is idle and a new sign-in is available on the Agent; conversation will resume.",
+                        );
+                        let reaped = kill_process_group_with_grace(
+                            child_pid,
+                            child_start_time,
+                            Duration::from_secs_f64(session.kill_grace_secs),
+                            Duration::from_secs_f64(session.kill_wait_secs),
+                        );
+                        match reaped {
+                            KillResult::Reaped(Some(status)) => {
+                                captured_status =
+                                    Some(std::os::unix::process::ExitStatusExt::from_raw(status));
+                            }
+                            KillResult::Reaped(None) => {
+                                if let Some(s) = tracked_child.recover_echild(
+                                    &std::io::Error::from_raw_os_error(libc::ECHILD),
+                                ) {
+                                    captured_status = Some(s);
+                                }
+                            }
+                            KillResult::Unkillable => {
+                                child_is_unkillable = true;
+                            }
+                        }
+                        exit_reason = Some("sign-in renewed".to_string());
+                        sign_in_restart = true;
+                        break;
                     }
                 }
 
@@ -2706,7 +3443,7 @@ fn run_session_iteration(
                             child_is_unkillable = true;
                         }
                     }
-                    exit_reason = None;
+                    exit_reason = Some("hang detected".to_string());
                     break;
                 }
 
@@ -2745,6 +3482,9 @@ fn run_session_iteration(
 
     // The spawn's iteration ended (stop, restart, crash, or shutdown): end the
     // background warm-up that was tied to this spawn so it never outlives it.
+    // Signal any in-flight background auth probe to exit promptly.
+    auth_probe_stop.store(true, Ordering::SeqCst);
+    // Stop any per-spawn background warm-up thread.
     spawn_stop.store(true, Ordering::SeqCst);
 
     // Flush any remaining partial line in prefix mode
@@ -2888,46 +3628,124 @@ fn run_session_iteration(
     let exit_code = captured_status.as_ref().and_then(|s| s.code());
     let exit_signal = captured_status.as_ref().and_then(|s| s.signal());
 
-    if exit_reason.is_none() {
-        if exit_code == Some(125) {
-            // 125 is the sandbox launcher's "setup failed, command never ran":
-            // surface the reason in `status` instead of a bare `exit: 125`.
-            let first = String::from_utf8_lossy(&tail_buf)
+    // A reason decided while the run was live (sign-in renewed, pty-closed,
+    // hang, start blocked, unkillable) is authoritative over anything derived
+    // from the terminal. It is taken here so the rc/signal fallback below never
+    // masks the terminal classification for an abnormal exit.
+    let persisted_reason = exit_reason.take();
+
+    // The rc/signal itself is a fact (never free text), used only as a fallback
+    // when neither a reliable reason nor a terminal phrase matched.
+    let code_reason = if exit_code == Some(125) {
+        // 125 is the sandbox launcher's "setup failed, command never ran".
+        // Its first line is the launcher's own message: no engine has written yet.
+        let first: String =
+            crate::core::job::strip_ansi_escapes(&String::from_utf8_lossy(&tail_buf))
                 .lines()
-                .find(|l| !l.trim().is_empty())
+                .map(str::trim)
+                .find(|l| !l.is_empty())
                 .unwrap_or("")
-                .trim()
                 .chars()
+                .filter(|c| !c.is_control())
                 .take(200)
-                .collect::<String>();
-            exit_reason = Some(format!("sandbox-setup-failed (rc=125): {first}"));
-        } else if let Some(code) = exit_code {
-            exit_reason = Some(format!("exit: {}", code));
-        } else if let Some(sig) = exit_signal {
-            exit_reason = Some(format!("signal: {}", sig));
+                .collect();
+        Some(format!("sandbox-setup-failed (rc=125): {first}"))
+    } else if let Some(code) = exit_code {
+        Some(format!("exit: {code}"))
+    } else {
+        exit_signal.map(|sig| format!("signal: {sig}"))
+    };
+
+    // Whether this run ends by request. A stop always names itself as the
+    // reason; it is never shadowed by a pattern or the terminal.
+    let stopped_by_operator = is_desired_stopped(shared_state, &session.name);
+    let paused_by_operator = paused.load(Ordering::SeqCst);
+    let supervisor_stopped =
+        shutdown.load(Ordering::SeqCst) || paused_by_operator || stopped_by_operator;
+    let next = if supervisor_stopped {
+        "stop"
+    } else {
+        "restart"
+    };
+
+    // The reason, from reliable sources first — never free terminal text.
+    // Order: (1) a requested stop, (2) a reason decided while the run was live,
+    // (3) the auth probe's sign-in state, (4) the API error the transcript of this
+    // run ends at, (5) known engine-form terminal lines — and (5) only for a
+    // non-zero, unrequested exit, so a clean exit is never labelled by what the
+    // conversation happened to talk about. The remaining rc/signal is the
+    // fallback.
+    let sign_in_state = {
+        let st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+        st.sessions
+            .get(&session.name)
+            .and_then(|s| s.last_health_result.clone())
+    };
+    let reason = if supervisor_stopped {
+        if stopped_by_operator {
+            "stopped on request".to_string()
+        } else if paused_by_operator {
+            "paused on request".to_string()
         } else {
-            exit_reason = Some("unknown".to_string());
+            "stopped by the supervisor".to_string()
         }
-    }
-
-    // The tail can contain the remote-control URL; keep it out of the log.
-    let tail_snapshot = format_tail_utf8_safe(&tail_buf, 500);
-    let sanitized_tail = match rc_observer.as_ref() {
-        Some(o) => o.redact(&tail_snapshot),
-        None => tail_snapshot,
+    } else if let Some(persisted) = persisted_reason {
+        persisted
+    } else {
+        if eng.has_session_transcript() {
+            // The last lines may have been written after the last look.
+            let _ = sign_in_tracker.poll(&active_session_file);
+        }
+        classify_exit_reason(
+            sign_in_state.as_deref(),
+            sign_in_tracker.api_error.as_ref(),
+            exit_code,
+            &classify_clean_text(&tail_buf),
+        )
+        .or(code_reason)
+        .unwrap_or_else(|| "unknown; see the session transcript and terminal".to_string())
     };
-    let exit_desc = match (exit_code, exit_signal) {
-        (Some(c), _) => format!("rc={}", c),
-        (None, Some(s)) => format!("signal={}", s),
-        (None, None) => "rc=unknown".to_string(),
-    };
 
-    log_event(
+    crate::orchestrate::logging::log_exit(&crate::orchestrate::logging::SessionExit {
+        session_name: session.name.clone(),
+        engine: engine.clone(),
+        exit_code,
+        exit_signal,
+        uptime_secs: uptime,
+        restart_count: *restart_count,
+        supervisor_stopped,
+        next: next.to_string(),
+        reason: reason.clone(),
+    });
+
+    let exit_event = if supervisor_stopped {
+        "stopped"
+    } else {
+        "exited"
+    };
+    events.record(
         &session.name,
-        &format!(
-            "Process exited ({}, uptime={:.1}s); last output: {}",
-            exit_desc, uptime, sanitized_tail
-        ),
+        exit_event,
+        &format!("session exited on engine {engine} ({reason}); {next}"),
+        &[
+            ("engine", serde_json::json!(engine)),
+            (
+                "exit_code",
+                exit_code
+                    .map(|c| serde_json::json!(c))
+                    .unwrap_or(serde_json::Value::Null),
+            ),
+            (
+                "exit_signal",
+                exit_signal
+                    .map(|s| serde_json::json!(s))
+                    .unwrap_or(serde_json::Value::Null),
+            ),
+            ("uptime_secs", serde_json::json!(uptime)),
+            ("restart_count", serde_json::json!(*restart_count)),
+            ("reason", serde_json::json!(reason)),
+            ("next", serde_json::json!(next)),
+        ],
     );
 
     // Self-healing: if launch with --session-id exited within the configured
@@ -3057,7 +3875,7 @@ fn run_session_iteration(
                 None
             };
             sess_st.uptime_secs = Some(uptime);
-            sess_st.last_exit_reason = exit_reason;
+            sess_st.last_exit_reason = Some(reason.clone());
             if child_is_unkillable {
                 sess_st.status = SessionStatus::Failed;
             }
@@ -3115,7 +3933,22 @@ fn run_session_iteration(
     }
 
     if let Some(own) = &own_home {
-        take_back_sign_in(session, &agent_home, &own.home);
+        take_back_sign_in(session, &agent_home, state_root, &own.home);
+    }
+
+    // A planned restart after a new sign-in on the Agent is not a crash: do
+    // not bump crash counters or trip backoff/max_crashes, and relaunch right
+    // away so the conversation resumes with the new sign-in.
+    if sign_in_restart {
+        {
+            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+                sess_st.last_health_result = None;
+                sess_st.last_exit_reason = Some("sign-in renewed".to_string());
+            }
+        }
+        save_shared_state(state_root, shared_state);
+        return !shutdown.load(Ordering::SeqCst);
     }
 
     // 9. Backoff & crash window accounting
@@ -3970,6 +4803,7 @@ mod tests {
         let pty_input = Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1)));
         let config_slot = Arc::new(Mutex::new(session.clone()));
         let rc_switch = Arc::new(AtomicBool::new(false));
+        let events = SessionEvents::disabled();
 
         run_session_iteration(
             &session,
@@ -3993,6 +4827,7 @@ mod tests {
             &pty_input,
             &config_slot,
             &rc_switch,
+            &events,
         );
 
         if let Some(v) = saved_engine {
@@ -4407,6 +5242,7 @@ exit 0\n"
             let mut force_resume = false;
             let mut force_fresh_antigravity = false;
             let mut resume_fail_tracker = ResumeFailTracker::new();
+            let events = SessionEvents::disabled();
             run_session_iteration(
                 &session,
                 &supervisor_config,
@@ -4429,6 +5265,7 @@ exit 0\n"
                 &pty_input,
                 &config_slot,
                 &rc_switch,
+                &events,
             )
         })
     }
@@ -4694,6 +5531,7 @@ exit 0\n"
                 shared_state,
                 shutdown2,
                 SessionLogs::new(64 * 1024).into(),
+                SessionEvents::disabled(),
             )
         });
 
@@ -4828,5 +5666,954 @@ exit 0\n"
         assert!(!crate::orchestrate::entry::differs_only_in_remote_control(
             &base, &e
         ));
+    }
+
+    #[test]
+    fn test_should_restart_for_sign_in_only_when_signed_out_idle_and_new_gen() {
+        let g1 = Some((Some(1_000_u64), 10_u64, 100_usize));
+        let g2 = Some((Some(2_000_u64), 20_u64, 100_usize));
+
+        // Structured auth error, idle, newer sign-in available, not yet restarted -> restart.
+        assert!(should_restart_for_sign_in(true, true, g1, g2, None, true));
+        // Structured auth error when agent had no sign-in -> restart once one arrives.
+        assert!(should_restart_for_sign_in(true, true, None, g2, None, true));
+        // No structured auth error -> never restart.
+        assert!(!should_restart_for_sign_in(true, false, g1, g2, None, true));
+        // Busy session waits until idle.
+        assert!(!should_restart_for_sign_in(true, true, g1, g2, None, false));
+        // Same sign-in active at the error -> do not restart.
+        assert!(!should_restart_for_sign_in(true, true, g1, g1, None, true));
+        // Already restarted for this generation -> no restart loop.
+        assert!(!should_restart_for_sign_in(true, true, g1, g2, g2, true));
+        // Agent still has no valid sign-in -> do not restart.
+        assert!(!should_restart_for_sign_in(
+            true, true, g1, None, None, true
+        ));
+        // Non-Claude engine does not restart.
+        assert!(!should_restart_for_sign_in(false, true, g1, g2, None, true));
+    }
+
+    fn write_claude_creds(home: &Path, access: &str, refresh: &str, expires_at_ms: u64) {
+        let path = home.join(".claude/.credentials.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let body = serde_json::json!({
+            "claudeAiOauth": {
+                "accessToken": access,
+                "refreshToken": refresh,
+                "expiresAt": expires_at_ms,
+            }
+        })
+        .to_string();
+        std::fs::write(path, body).unwrap();
+    }
+
+    struct FakeClaudeLoop {
+        tmp: tempfile::TempDir,
+        home: PathBuf,
+        transcript: PathBuf,
+        session: SessionConfig,
+        sup: SupervisorConfig,
+        shared: Arc<Mutex<SupervisorState>>,
+        shutdown: Arc<AtomicBool>,
+        handle: std::thread::JoinHandle<bool>,
+    }
+
+    fn start_fake_claude_session_loop(
+        name: &str,
+        initial_creds_exp_ms: u64,
+        print_error_prose: bool,
+    ) -> FakeClaudeLoop {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let home = root.join("home");
+        let workdir = root.join("work");
+        let state_root = root.join("state");
+        let cfg_path = root.join("config.json");
+        let settings_path = root.join("settings.json");
+        let transcript = root.join("transcript.jsonl");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&workdir).unwrap();
+        std::fs::create_dir_all(&state_root).unwrap();
+        std::fs::write(&cfg_path, "{}").unwrap();
+        std::fs::write(&settings_path, "{}").unwrap();
+        // Seed with a valid JSONL entry so classify_transcript marks it Usable
+        // (an empty file is quarantined before spawning).
+        std::fs::write(&transcript, "{\"type\":\"system\"}\n").unwrap();
+        write_claude_creds(&home, "at-init", "rt-init", initial_creds_exp_ms);
+
+        let script = root.join("fake-claude.sh");
+        let prose = if print_error_prose {
+            "echo 'API Error: 401 authentication_failed OAuth token has expired'"
+        } else {
+            "echo 'ready'"
+        };
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"auth\" ] && [ \"$2\" = \"status\" ]; then\n  echo '{{\"loggedIn\":true}}'\n  exit 0\nfi\n{prose}\nwhile true; do sleep 1; done\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut session = test_session_config(name);
+        session.sandbox = false;
+        session.remote_control = Some(name.starts_with("si-remote"));
+        session.readiness_poll_secs = 0.05;
+        session.claude_code_binary = script;
+        session.workdir = workdir;
+        session.transcript_path = Some(transcript.clone());
+        session.session_id = "sid-keep-resume".to_string();
+        session
+            .env
+            .insert("HOME".to_string(), home.to_string_lossy().into_owned());
+        session.claude_args.clear();
+        session.hang_timeout_secs = 0.0;
+        session.kill_grace_secs = 1.0;
+        session.kill_wait_secs = 1.0;
+
+        let sup = SupervisorConfig::default();
+
+        let shared = Arc::new(Mutex::new(SupervisorState::new(std::process::id())));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        let pty_input = Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1)));
+        let config_slot = Arc::new(Mutex::new(session.clone()));
+        let rc_switch = Arc::new(AtomicBool::new(false));
+        let handle = run_iteration_in_thread(
+            session.clone(),
+            sup.clone(),
+            state_root,
+            Arc::clone(&shared),
+            Arc::clone(&shutdown),
+            paused,
+            cfg_path,
+            settings_path,
+            pty_input,
+            config_slot,
+            rc_switch,
+        );
+        // Wait for the fake child to start.
+        let mut started = false;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get(name)
+                .and_then(|s| s.pid)
+                .is_some()
+            {
+                started = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            started,
+            "fake claude session '{name}' did not start in time"
+        );
+        FakeClaudeLoop {
+            tmp,
+            home,
+            transcript,
+            session,
+            sup,
+            shared,
+            shutdown,
+            handle,
+        }
+    }
+
+    #[test]
+    fn a_quiet_session_that_lost_remote_control_restarts_with_the_new_sign_in() {
+        let _env_guard = crate::test_env_lock();
+        let saved_engine = std::env::var_os("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+        let now = crate::core::run_home::now_epoch_ms();
+        let l = start_fake_claude_session_loop("si-remote-lost", now + 300_000, false);
+        let report = |bridge: serde_json::Value| {
+            let dir = l.home.join(".claude/sessions");
+            std::fs::create_dir_all(&dir).unwrap();
+            let body = serde_json::json!({
+                "sessionId": "sid-keep-resume", "status": "idle", "bridgeSessionId": bridge,
+            });
+            std::fs::write(dir.join("7.json"), body.to_string()).unwrap();
+        };
+        let remote = || {
+            let st = l.shared.lock().unwrap();
+            let s = st.sessions.get("si-remote-lost");
+            s.and_then(|s| s.remote_control.as_ref().map(|r| r.state.clone()))
+        };
+        let reaches = |state: &str| {
+            let until = Instant::now() + Duration::from_secs(15);
+            while remote().as_deref() != Some(state) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            remote().as_deref() == Some(state)
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        report(serde_json::json!("session_x"));
+        assert!(reaches("On"));
+        // A renewed sign-in alone does not restart a connected session.
+        write_claude_creds(&l.home, "at-new", "rt-new", now + 7_200_000);
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(!l.handle.is_finished());
+        // The connection is gone, nothing is written into the transcript.
+        report(serde_json::Value::Null);
+        assert!(join_with_timeout(
+            l.handle,
+            Duration::from_secs(20),
+            "remote control lost",
+            "si-remote-lost",
+            &l.shared,
+            &l.shutdown,
+        ));
+        let reason = l.shared.lock().unwrap().sessions["si-remote-lost"]
+            .last_exit_reason
+            .clone();
+        assert_eq!(reason.as_deref(), Some("sign-in renewed"));
+        match saved_engine {
+            Some(v) => std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v),
+            None => std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE"),
+        }
+    }
+
+    #[test]
+    fn session_loop_expired_token_and_prose_do_not_restart_and_structured_error_restarts_once() {
+        use std::io::Write as _;
+        let _env_guard = crate::test_env_lock();
+        let saved_quiet = std::env::var_os("KUBEADP_RC_QUIET_SECS");
+        let saved_engine = std::env::var_os("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        std::env::set_var("KUBEADP_RC_QUIET_SECS", "0.5");
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+        let now = crate::core::run_home::now_epoch_ms();
+        let err_line = r#"{"type":"assistant","isApiErrorMessage":true,"error":"authentication_failed","message":{"role":"assistant","content":[{"type":"text","text":"Failed to authenticate"}]}}"#;
+        let prose_user = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"API Error: 401 authentication_failed OAuth token has expired"}]}}"#;
+        let prose_assistant = r#"{"type":"assistant","isApiErrorMessage":false,"message":{"role":"assistant","content":[{"type":"text","text":"We discussed OAuth token has expired and Failed to authenticate"}]}}"#;
+
+        // 1. Expired access token with valid refresh token + error prose in
+        // terminal & transcript: must NOT mark signed out or restart on renewal.
+        let l1 = start_fake_claude_session_loop("si-expired-ok", now.saturating_sub(60_000), true);
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&l1.transcript)
+                .unwrap();
+            writeln!(f, "{prose_user}").unwrap();
+            writeln!(f, "{prose_assistant}").unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(180));
+        // Another session renews the sign-in; wait past the 0.5s quiet window.
+        write_claude_creds(&l1.home, "at-renewed", "rt-renewed", now + 3_600_000);
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(
+            !l1.handle.is_finished(),
+            "idle session with expired token or error prose must not restart"
+        );
+        assert_ne!(
+            l1.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-expired-ok")
+                .and_then(|s| s.last_health_result.as_deref()),
+            Some("not-logged-in")
+        );
+        l1.shutdown.store(true, Ordering::SeqCst);
+        let _ = l1.handle.join().unwrap();
+        drop(l1.tmp);
+
+        // 2. Real structured auth error + new sign-in -> restarts once with
+        // same session_id; a second error on the SAME sign-in does NOT restart again.
+        let l2 = start_fake_claude_session_loop("si-real-err", now + 300_000, false);
+        assert_eq!(l2.session.session_id, "sid-keep-resume");
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&l2.transcript)
+                .unwrap();
+            writeln!(f, "{err_line}").unwrap();
+        }
+        // Wait until health flips to not-logged-in.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if l2
+                .shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-real-err")
+                .and_then(|s| s.last_health_result.as_deref())
+                == Some("not-logged-in")
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(
+            l2.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-real-err")
+                .and_then(|s| s.last_health_result.as_deref()),
+            Some("not-logged-in")
+        );
+        // Same sign-in still present -> must NOT restart.
+        std::thread::sleep(Duration::from_millis(180));
+        assert!(
+            !l2.handle.is_finished(),
+            "must not restart before a newer sign-in arrives"
+        );
+        // Newer sign-in arrives -> idle session restarts once!
+        write_claude_creds(&l2.home, "at-new", "rt-new", now + 7_200_000);
+        let should_continue = l2.handle.join().unwrap();
+        assert!(
+            should_continue,
+            "sign-in restart must ask supervisor to relaunch"
+        );
+        assert_eq!(
+            l2.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-real-err")
+                .and_then(|s| s.last_exit_reason.as_deref()),
+            Some("sign-in renewed")
+        );
+        assert_eq!(l2.session.session_id, "sid-keep-resume");
+
+        // Second iteration with the SAME sign-in + another error -> must NOT restart again.
+        let cfg_path2 = l2.tmp.path().join("config.json");
+        let settings_path2 = l2.tmp.path().join("settings.json");
+        let state_root2 = l2.tmp.path().join("state");
+        let h2b = run_iteration_in_thread(
+            l2.session.clone(),
+            l2.sup,
+            state_root2,
+            Arc::clone(&l2.shared),
+            Arc::clone(&l2.shutdown),
+            Arc::new(AtomicBool::new(false)),
+            cfg_path2,
+            settings_path2,
+            Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1))),
+            Arc::new(Mutex::new(l2.session.clone())),
+            Arc::new(AtomicBool::new(false)),
+        );
+        std::thread::sleep(Duration::from_millis(150));
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&l2.transcript)
+                .unwrap();
+            writeln!(f, "{err_line}").unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(
+            !h2b.is_finished(),
+            "second error with the same sign-in must not restart again"
+        );
+        l2.shutdown.store(true, Ordering::SeqCst);
+        let _ = h2b.join().unwrap();
+        drop(l2.tmp);
+        if let Some(v) = saved_quiet {
+            std::env::set_var("KUBEADP_RC_QUIET_SECS", v);
+        } else {
+            std::env::remove_var("KUBEADP_RC_QUIET_SECS");
+        }
+        if let Some(v) = saved_engine {
+            std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
+        } else {
+            std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        }
+    }
+
+    #[test]
+    fn session_loop_new_sign_in_before_error_still_restarts_once_and_api_key_without_file_is_healthy(
+    ) {
+        use std::io::Write as _;
+        let _env_guard = crate::test_env_lock();
+        let saved_quiet = std::env::var_os("KUBEADP_RC_QUIET_SECS");
+        let saved_engine = std::env::var_os("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        std::env::set_var("KUBEADP_RC_QUIET_SECS", "0.5");
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+        let now = crate::core::run_home::now_epoch_ms();
+        let err_line = r#"{"type":"assistant","isApiErrorMessage":true,"error":"authentication_failed","message":{"role":"assistant","content":[{"type":"text","text":"Failed to authenticate"}]}}"#;
+
+        // 1. Race case: new sign-in arrives on the agent BEFORE the loser's
+        // structured error is appended/polled. Comparing against the process
+        // start generation (`sign_in_started_gen`) must still trigger exactly
+        // one idle restart.
+        let l1 = start_fake_claude_session_loop("si-race-order", now + 300_000, false);
+        write_claude_creds(&l1.home, "at-winner", "rt-winner", now + 7_200_000);
+        std::thread::sleep(Duration::from_millis(120));
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&l1.transcript)
+                .unwrap();
+            writeln!(f, "{err_line}").unwrap();
+        }
+        let should_continue = l1.handle.join().unwrap();
+        assert!(
+            should_continue,
+            "session must restart when a newer sign-in arrived before the error was polled"
+        );
+        assert_eq!(
+            l1.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-race-order")
+                .and_then(|s| s.last_exit_reason.as_deref()),
+            Some("sign-in renewed")
+        );
+        drop(l1.tmp);
+
+        // 2. Session authenticated without `.credentials.json` (API key / env
+        // token / cloud provider): `auth status` reports loggedIn=true, so no
+        // file missing check must mark it signed out or restart it.
+        let l2 = start_fake_claude_session_loop("si-api-key", now + 300_000, false);
+        std::fs::remove_file(l2.home.join(".claude/.credentials.json")).unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(
+            !l2.handle.is_finished(),
+            "API-key session without .credentials.json must not restart"
+        );
+        assert_ne!(
+            l2.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-api-key")
+                .and_then(|s| s.last_health_result.as_deref()),
+            Some("not-logged-in")
+        );
+        l2.shutdown.store(true, Ordering::SeqCst);
+        let _ = l2.handle.join().unwrap();
+        drop(l2.tmp);
+
+        if let Some(v) = saved_quiet {
+            std::env::set_var("KUBEADP_RC_QUIET_SECS", v);
+        } else {
+            std::env::remove_var("KUBEADP_RC_QUIET_SECS");
+        }
+        if let Some(v) = saved_engine {
+            std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
+        } else {
+            std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        }
+    }
+
+    fn join_with_timeout(
+        handle: std::thread::JoinHandle<bool>,
+        timeout: Duration,
+        label: &str,
+        name: &str,
+        shared: &Arc<Mutex<SupervisorState>>,
+        shutdown: &Arc<AtomicBool>,
+    ) -> bool {
+        let dl = Instant::now() + timeout;
+        while !handle.is_finished() && Instant::now() < dl {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if !handle.is_finished() {
+            let st = shared.lock().unwrap().sessions.get(name).cloned();
+            shutdown.store(true, Ordering::SeqCst);
+            let _ = handle.join();
+            panic!("{label}: session '{name}' did not exit within {timeout:?}; state={st:?}");
+        }
+        handle.join().unwrap()
+    }
+
+    struct ProbeLoop {
+        tmp: tempfile::TempDir,
+        home: PathBuf,
+        flag: PathBuf,
+        shared: Arc<Mutex<SupervisorState>>,
+        stop: Arc<AtomicBool>,
+        handle: std::thread::JoinHandle<bool>,
+    }
+
+    fn start_probe_loop(name: &str, flag_name: &str, auth_branch: &str, now: u64) -> ProbeLoop {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let flag = root.join(flag_name);
+        let script = root.join("fake-claude.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"auth\" ] && [ \"$2\" = \"status\" ]; then\n  if [ -f \"{}\" ]; then {auth_branch}; fi\n  echo '{{\"loggedIn\":true}}'; exit 0\nfi\necho 'ready'\nwhile true; do sleep 1; done\n",
+                flag.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (home, work, state, tr) = (
+            root.join("home"),
+            root.join("work"),
+            root.join("state"),
+            root.join("t.jsonl"),
+        );
+        for d in [&home, &work, &state] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(root.join("cfg.json"), "{}").unwrap();
+        std::fs::write(root.join("settings.json"), "{}").unwrap();
+        std::fs::write(&tr, "{\"type\":\"system\"}\n").unwrap();
+        write_claude_creds(&home, "at-1", "rt-1", now + 300_000);
+        let mut s = test_session_config(name);
+        s.sandbox = false;
+        s.remote_control = Some(false);
+        s.readiness_poll_secs = 0.05;
+        s.claude_code_binary = script;
+        s.workdir = work;
+        s.transcript_path = Some(tr);
+        s.env
+            .insert("HOME".to_string(), home.to_string_lossy().into_owned());
+        s.claude_args.clear();
+        let shared = Arc::new(Mutex::new(SupervisorState::new(std::process::id())));
+        let stop = Arc::new(AtomicBool::new(false));
+        let h = run_iteration_in_thread(
+            s.clone(),
+            SupervisorConfig::default(),
+            state,
+            Arc::clone(&shared),
+            Arc::clone(&stop),
+            Arc::new(AtomicBool::new(false)),
+            root.join("cfg.json"),
+            root.join("settings.json"),
+            Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1))),
+            Arc::new(Mutex::new(s)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let dl = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < dl
+            && shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get(name)
+                .and_then(|st| st.pid)
+                .is_none()
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ProbeLoop {
+            tmp,
+            home,
+            flag,
+            shared,
+            stop,
+            handle: h,
+        }
+    }
+
+    #[test]
+    fn a_session_that_waits_for_its_engine_says_so_in_its_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::state::StateDb::open(tmp.path()).unwrap();
+        let events = SessionEvents::from_store(Some(Arc::new(crate::state::SessionStore::new(db))));
+        record_waiting(&events, "waits", "not-logged-in");
+        record_waiting(&events, "waits", "claude-not-found");
+        let log: Vec<serde_json::Value> = events
+            .tail("waits", 10)
+            .unwrap()
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(log.len(), 2, "{log:?}");
+        assert_eq!(log[0]["event"], "signed_out");
+        assert_eq!(log[1]["event"], "error");
+        assert_eq!(log[1]["reason"], "claude-not-found");
+    }
+
+    #[test]
+    fn session_loop_nonblocking_auth_probe_signed_out_and_hanging() {
+        let _env_guard = crate::test_env_lock();
+        let saved_quiet = std::env::var_os("KUBEADP_RC_QUIET_SECS");
+        let saved_engine = std::env::var_os("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        std::env::set_var("KUBEADP_RC_QUIET_SECS", "0.5");
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+        let now = crate::core::run_home::now_epoch_ms();
+
+        // Case 1: auth status reports not logged in once .credentials.json is deleted.
+        let p1 = start_probe_loop(
+            "si-probe-out",
+            "signed_out",
+            "echo '{\"loggedIn\":false}'; exit 1",
+            now,
+        );
+        std::fs::write(&p1.flag, "1").unwrap();
+        std::fs::remove_file(p1.home.join(".claude/.credentials.json")).unwrap();
+        let dl = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < dl
+            && p1
+                .shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-probe-out")
+                .and_then(|s| s.last_health_result.as_deref())
+                != Some("not-logged-in")
+        {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(
+            p1.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-probe-out")
+                .and_then(|s| s.last_health_result.as_deref()),
+            Some("not-logged-in")
+        );
+        let t1 = Instant::now();
+        p1.stop.store(true, Ordering::SeqCst);
+        join_with_timeout(
+            p1.handle,
+            Duration::from_secs(5),
+            "probe-out-stop",
+            "si-probe-out",
+            &p1.shared,
+            &p1.stop,
+        );
+        assert!(t1.elapsed() < Duration::from_secs(3));
+        drop(p1.tmp);
+
+        // Case 2: auth status hangs -> loop stays responsive, state unchanged.
+        let p2 = start_probe_loop("si-probe-hang", "hang", "sleep 30; exit 1", now);
+        std::fs::write(&p2.flag, "1").unwrap();
+        std::fs::remove_file(p2.home.join(".claude/.credentials.json")).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let t2 = Instant::now();
+        p2.stop.store(true, Ordering::SeqCst);
+        join_with_timeout(
+            p2.handle,
+            Duration::from_secs(5),
+            "probe-hang-stop",
+            "si-probe-hang",
+            &p2.shared,
+            &p2.stop,
+        );
+        assert!(
+            t2.elapsed() < Duration::from_secs(3),
+            "hanging auth probe must never block supervision loop or stop"
+        );
+        assert_ne!(
+            p2.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-probe-hang")
+                .and_then(|s| s.last_health_result.as_deref()),
+            Some("not-logged-in")
+        );
+        drop(p2.tmp);
+
+        if let Some(v) = saved_quiet {
+            std::env::set_var("KUBEADP_RC_QUIET_SECS", v);
+        } else {
+            std::env::remove_var("KUBEADP_RC_QUIET_SECS");
+        }
+        if let Some(v) = saved_engine {
+            std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
+        } else {
+            std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        }
+    }
+
+    #[test]
+    fn session_loop_after_clear_switches_resume_id_and_ambiguous_does_not_restart() {
+        let _env_guard = crate::test_env_lock();
+        let saved_quiet = std::env::var_os("KUBEADP_RC_QUIET_SECS");
+        let saved_engine = std::env::var_os("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        std::env::set_var("KUBEADP_RC_QUIET_SECS", "0.5");
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+        let now = crate::core::run_home::now_epoch_ms();
+
+        // Case 1: new transcript after /clear with structured auth error + new sign-in.
+        let l1 = start_fake_claude_session_loop("si-clear-switch", now + 300_000, false);
+        std::thread::sleep(Duration::from_millis(80));
+        let cleared = l1.transcript.parent().unwrap().join("cleared-sid.jsonl");
+        std::fs::write(
+            &cleared,
+            "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"error\":\"authentication_failed\",\"sessionId\":\"cleared-sid\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Failed to authenticate\"}]}}\n",
+        )
+        .unwrap();
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(&cleared)
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(1));
+        write_claude_creds(
+            &l1.home,
+            "at-after-clear",
+            "rt-after-clear",
+            now + 7_200_000,
+        );
+        let should_continue = join_with_timeout(
+            l1.handle,
+            Duration::from_secs(5),
+            "after-clear-restart",
+            "si-clear-switch",
+            &l1.shared,
+            &l1.shutdown,
+        );
+        assert!(should_continue);
+        assert_eq!(
+            l1.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get("si-clear-switch")
+                .and_then(|s| s.last_exit_reason.as_deref()),
+            Some("sign-in renewed")
+        );
+        drop(l1.tmp);
+
+        // Case 2: two candidate transcripts created at the same time -> no restart.
+        let l2 = start_fake_claude_session_loop("si-clear-ambig", now + 300_000, false);
+        let pdir = l2.transcript.parent().unwrap();
+        std::fs::write(
+            pdir.join("cand-a.jsonl"),
+            "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"error\":\"authentication_failed\",\"sessionId\":\"cand-a\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Failed to authenticate\"}]}}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pdir.join("cand-b.jsonl"),
+            "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"error\":\"authentication_failed\",\"sessionId\":\"cand-b\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Failed to authenticate\"}]}}\n",
+        )
+        .unwrap();
+        write_claude_creds(&l2.home, "at-ambig", "rt-ambig", now + 7_200_000);
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(
+            !l2.handle.is_finished(),
+            "ambiguous transcripts must not auto-restart"
+        );
+        l2.shutdown.store(true, Ordering::SeqCst);
+        let _ = l2.handle.join().unwrap();
+        drop(l2.tmp);
+
+        if let Some(v) = saved_quiet {
+            std::env::set_var("KUBEADP_RC_QUIET_SECS", v);
+        } else {
+            std::env::remove_var("KUBEADP_RC_QUIET_SECS");
+        }
+        if let Some(v) = saved_engine {
+            std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
+        } else {
+            std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        }
+    }
+
+    #[test]
+    fn classify_clean_text_removes_control_chars_and_ansi() {
+        // ANSI escapes + control characters + conversation text. Line endings
+        // are preserved so whole-line phrase matching still works.
+        let buf = b"\x1b[31muser: hello\x1b[0m\r\nassistant: how can I help?\x1b[2K";
+        let clean = classify_clean_text(buf);
+        assert!(!clean.contains('\x1b'), "ANSI sequences removed: {clean:?}");
+        assert!(!clean.contains('\r'), "CR removed: {clean:?}");
+        assert!(
+            !clean.contains("\x1b[2K"),
+            "erased line escape removed: {clean:?}"
+        );
+        assert!(
+            clean.contains("assistant: how can i help?"),
+            "conversation text lowered and kept printable: {clean:?}"
+        );
+        assert!(clean.chars().all(|c| c == '\n' || !c.is_control()));
+    }
+
+    #[test]
+    fn classify_exit_reason_sign_in_state_wins() {
+        // Sign-in state from the auth probe is reliable and always wins.
+        assert_eq!(
+            classify_exit_reason(Some("not-logged-in"), None, Some(1), "garbage screen text"),
+            Some("sign-in required or expired".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(Some("not-logged-in"), None, None, ""),
+            Some("sign-in required or expired".to_string())
+        );
+    }
+
+    #[test]
+    fn classify_exit_reason_names_the_api_error_of_the_run() {
+        use crate::engine::claude_code::transcript::TranscriptApiError;
+        let error = |kind: Option<&str>, status| TranscriptApiError {
+            error_kind: kind.map(str::to_string),
+            status,
+        };
+        for (e, want) in [
+            (error(Some("rate_limit"), Some(429)), "usage limit reached"),
+            (error(Some("rate_limit"), None), "usage limit reached"),
+            (error(None, Some(529)), "provider error (status 529)"),
+            (
+                error(Some("overloaded_error"), None),
+                "provider error (overloaded_error)",
+            ),
+        ] {
+            assert_eq!(
+                classify_exit_reason(None, Some(&e), Some(1), "connection refused").as_deref(),
+                Some(want)
+            );
+            // The user left the program: the error is not why it ended.
+            assert_eq!(classify_exit_reason(None, Some(&e), Some(0), ""), None);
+        }
+    }
+
+    #[test]
+    fn classify_exit_reason_known_patterns() {
+        assert_eq!(
+            classify_exit_reason(None, None, Some(1), "Rate limit exceeded, retry at 14:32"),
+            Some("usage limit reached (resets at 14:32) (from terminal)".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(
+                None,
+                None,
+                Some(1),
+                "provider error: got HTTP 429 from the API"
+            ),
+            Some("provider error (status 429) (from terminal)".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(None, None, Some(1), "connection refused: no route to host"),
+            Some("network error (from terminal)".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(
+                None,
+                None,
+                Some(1),
+                "Please accept the Terms of Service to continue"
+            ),
+            Some("terms or first-start screen (from terminal)".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(None, None, Some(1), "out of memory: allocation failed"),
+            Some("out of memory (from terminal)".to_string())
+        );
+        assert_eq!(
+            classify_exit_reason(
+                None,
+                None,
+                Some(1),
+                "invalid configuration file at /etc/claude"
+            ),
+            Some("configuration error (from terminal)".to_string())
+        );
+    }
+
+    #[test]
+    fn classify_exit_reason_sign_in_phrase_never_a_reason() {
+        // A bare sign-in phrase that is not on a whole engine-form line must
+        // never label an exit: it is usually the conversation talking about auth.
+        assert_eq!(
+            classify_exit_reason(None, None, Some(1), "Session expired, please sign in again"),
+            None
+        );
+        // A conversation line that merely quotes a phrase is not a reason.
+        assert_eq!(
+            classify_exit_reason(
+                None,
+                None,
+                Some(1),
+                "user: can you fix the rate limit issue?"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn classify_exit_reason_conversation_text_never_reason_on_clean_exit() {
+        // A normal (rc 0) exit is never labelled by what the conversation said,
+        // even when a phrase appears on its own line.
+        let conversation =
+            "user: hi there\nassistant: how can i help?\nnote: rate limit mentioned\n";
+        assert_eq!(
+            classify_exit_reason(None, None, Some(0), conversation),
+            None
+        );
+        // A quoted phrase on its own line is still not a reason for a clean exit.
+        assert_eq!(
+            classify_exit_reason(None, None, Some(0), "please accept the terms of service\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn classify_exit_reason_unknown_returns_none() {
+        assert_eq!(
+            classify_exit_reason(None, None, Some(7), "weird unknown output"),
+            None
+        );
+        assert_eq!(classify_exit_reason(None, None, None, "   "), None);
+    }
+
+    #[test]
+    fn log_exit_emits_facts_and_never_screen_text() {
+        use crate::logging::capture_lines;
+        let lines = capture_lines("supervisor", "info", || {
+            crate::orchestrate::logging::log_exit(&crate::orchestrate::logging::SessionExit {
+                session_name: "sess-1".to_string(),
+                engine: "claude".to_string(),
+                exit_code: Some(1),
+                exit_signal: None,
+                uptime_secs: 12.5,
+                restart_count: 3,
+                supervisor_stopped: false,
+                next: "restart".to_string(),
+                reason: "provider error (status 429)".to_string(),
+            });
+        });
+        assert_eq!(lines.len(), 1);
+        let l = &lines[0];
+        assert_eq!(l["level"], "info");
+        assert_eq!(l["component"], "supervisor");
+        assert_eq!(l["session"], "sess-1");
+        assert_eq!(l["engine"], "claude");
+        assert_eq!(l["exit_code"], 1);
+        assert_eq!(l["uptime_secs"], 12.5);
+        assert_eq!(l["restart_count"], 3);
+        assert_eq!(l["supervisor_stopped"], false);
+        assert_eq!(l["next"], "restart");
+        assert_eq!(l["reason"], "provider error (status 429)");
+        // The structured line must not echo the raw screen / conversation text.
+        let raw = l.to_string();
+        assert!(
+            !raw.contains("user:") && !raw.contains("\x1b"),
+            "no screen text: {raw}"
+        );
+    }
+
+    #[test]
+    fn log_exit_supervisor_session_uses_orchestrator_component() {
+        use crate::logging::capture_lines;
+        let lines = capture_lines("supervisor", "info", || {
+            crate::orchestrate::logging::log_exit(&crate::orchestrate::logging::SessionExit {
+                session_name: "supervisor".to_string(),
+                engine: "opencode".to_string(),
+                exit_code: None,
+                exit_signal: Some(9),
+                uptime_secs: 3.0,
+                restart_count: 0,
+                supervisor_stopped: true,
+                next: "stop".to_string(),
+                reason: "signal 9".to_string(),
+            });
+        });
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["component"], "orchestrator");
+        assert_eq!(lines[0]["session"], serde_json::Value::Null);
+        assert_eq!(lines[0]["exit_signal"], 9);
+        assert_eq!(lines[0]["supervisor_stopped"], true);
+        assert_eq!(lines[0]["next"], "stop");
     }
 }

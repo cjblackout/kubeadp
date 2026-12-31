@@ -1,6 +1,11 @@
 // Copyright Contributors to the kubeadp project
 import type { RoleItem, RoleUser } from '../api/client';
 
+/** Label that opts a Kubernetes Role or ClusterRole into the kubeadp console. */
+export const KUBEADP_ROLE_LABEL = 'kubeadp.io/role';
+export const KUBEADP_ROLE_LABEL_VALUE = 'true';
+export const KUBEADP_ROLE_LABEL_SELECTOR = `${KUBEADP_ROLE_LABEL}=${KUBEADP_ROLE_LABEL_VALUE}`;
+
 /** Detail route for a role, namespaced or cluster-scoped. */
 export function roleDetailPath(item: RoleItem): string {
   return item.scope === 'cluster'

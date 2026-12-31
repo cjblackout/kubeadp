@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  formatAge,
   formatRelativeTime,
   formatFullTime,
   formatDateTime,
@@ -31,58 +32,66 @@ describe('time utilities', () => {
       expect(formatRelativeTime(date)).toBe('just now');
     });
 
-    it('returns "in Xs" for future times beyond 5 seconds', () => {
+    it('returns "in X seconds" for future times beyond 5 seconds', () => {
       const date = new Date('2026-02-13T12:00:10Z');
-      expect(formatRelativeTime(date)).toBe('in 10s');
+      expect(formatRelativeTime(date)).toBe('in 10 seconds');
     });
 
-    it('returns "in Xm" for future times in minutes', () => {
+    it('returns "in X minutes" for future times in minutes', () => {
       const date = new Date('2026-02-13T12:05:00Z');
-      expect(formatRelativeTime(date)).toBe('in 5m');
+      expect(formatRelativeTime(date)).toBe('in 5 minutes');
     });
 
-    it('returns "in Xh" for future times in hours', () => {
+    it('returns "in X hours" for future times in hours', () => {
       const date = new Date('2026-02-13T15:00:00Z');
-      expect(formatRelativeTime(date)).toBe('in 3h');
+      expect(formatRelativeTime(date)).toBe('in 3 hours');
     });
 
     it('returns seconds ago for times between 6-59 seconds', () => {
       const date = new Date('2026-02-13T11:59:30Z');
-      expect(formatRelativeTime(date)).toBe('30s ago');
+      expect(formatRelativeTime(date)).toBe('30 seconds ago');
     });
 
     it('returns minutes ago', () => {
       const date = new Date('2026-02-13T11:55:00Z');
-      expect(formatRelativeTime(date)).toBe('5m ago');
+      expect(formatRelativeTime(date)).toBe('5 minutes ago');
     });
 
     it('returns hours ago', () => {
       const date = new Date('2026-02-13T09:00:00Z');
-      expect(formatRelativeTime(date)).toBe('3h ago');
+      expect(formatRelativeTime(date)).toBe('3 hours ago');
     });
 
     it('returns days ago', () => {
       const date = new Date('2026-02-11T12:00:00Z');
-      expect(formatRelativeTime(date)).toBe('2d ago');
+      expect(formatRelativeTime(date)).toBe('2 days ago');
     });
 
     it('returns weeks ago', () => {
       const date = new Date('2026-01-30T12:00:00Z');
-      expect(formatRelativeTime(date)).toBe('2w ago');
+      expect(formatRelativeTime(date)).toBe('2 weeks ago');
     });
 
     it('returns months ago', () => {
       const date = new Date('2025-11-13T12:00:00Z');
-      expect(formatRelativeTime(date)).toBe('3mo ago');
+      expect(formatRelativeTime(date)).toBe('3 months ago');
     });
 
     it('returns years ago', () => {
       const date = new Date('2025-02-13T12:00:00Z');
-      expect(formatRelativeTime(date)).toBe('1y ago');
+      expect(formatRelativeTime(date)).toBe('1 year ago');
     });
 
     it('accepts string dates', () => {
-      expect(formatRelativeTime('2026-02-13T11:55:00Z')).toBe('5m ago');
+      expect(formatRelativeTime('2026-02-13T11:55:00Z')).toBe('5 minutes ago');
+    });
+  });
+
+  describe('formatAge', () => {
+    it('writes the unit in full and without "ago"', () => {
+      expect(formatAge('2026-01-30T12:00:00Z')).toBe('2 weeks');
+      expect(formatAge('2026-02-13T11:00:00Z')).toBe('1 hour');
+      expect(formatAge('2026-02-13T12:00:30Z')).toBe('0 seconds');
     });
   });
 

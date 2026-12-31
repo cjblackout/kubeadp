@@ -65,6 +65,7 @@ func TestRenderOrchestratorConfig_NonTeamGrantSerializes(t *testing.T) {
 				ROPaths: []string{"/opt/tools"},
 			},
 		},
+		Status: kubeadpv1alpha1.AgentSessionStatus{WorkDir: "/workspace/sessions/s1"},
 	}
 	raw := RenderOrchestratorConfig(orch, []kubeadpv1alpha1.AgentSession{s}, "/workspace")
 	var cfg supervisorConfig

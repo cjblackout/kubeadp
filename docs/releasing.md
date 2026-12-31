@@ -46,6 +46,7 @@ kubeadp uses calendar versioning (`YYYY.M.N`) computed automatically by CI (`.gi
 2. List remote git tags matching `^YYYY\.M\.[0-9]+$`.
 3. Take the highest `N` plus `1`, or `1` if none exist yet for the month.
 4. Format `V` (and `semver`) as `YYYY.M.N` (unpadded, e.g., `2026.12.1`, `2027.1.1`).
+5. When the newest file in `docs/releases/` names a version without a git tag, that version is used instead. A hotfix keeps its number that way when the month changes.
 
 ### kubeadp-agent Image Versioning
 

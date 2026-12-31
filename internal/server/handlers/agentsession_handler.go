@@ -595,14 +595,15 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 		}
 	}
 
+	var ws *kubeadp.Session
 	var actErr error
 	switch action {
 	case "start":
-		_, actErr = client.SessionStart(ctx, name)
+		ws, actErr = client.SessionStart(ctx, name)
 	case "stop":
-		_, actErr = client.SessionStop(ctx, name)
+		ws, actErr = client.SessionStop(ctx, name)
 	case "restart":
-		_, actErr = client.SessionRestart(ctx, name)
+		ws, actErr = client.SessionRestart(ctx, name)
 	}
 
 	// The agent does not know a session that was created a moment ago. Its
@@ -618,7 +619,13 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 		writeK8sError(w, "Failed to refresh session", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.toResponse(&session))
+	resp := h.toResponse(&session)
+	if action == "restart" && ws != nil && ws.Status == "restarting" {
+		resp.Phase = "Restarting"
+		writeJSON(w, http.StatusAccepted, resp)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *AgentSessionHandler) getWorkerClientForSession(ctx context.Context, k8sClient client.Client, namespace, name string) (*kubeadp.Client, error) {
@@ -688,6 +695,13 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 			shareInfo.URL = s.Status.Share.URL
 		}
 	}
+	phase := string(s.Status.Phase)
+	for _, c := range s.Status.Conditions {
+		if c.Type == "Supervised" && c.Reason == "Restarting" {
+			phase = "Restarting"
+			break
+		}
+	}
 	return types.AgentSessionResponse{
 		Name:              s.Name,
 		ID:                s.Status.ID,
@@ -699,7 +713,7 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 		Namespace:         s.Namespace,
 		AgentName:         s.Spec.AgentRef.Name,
 		Engine:            s.Status.Engine,
-		Phase:             string(s.Status.Phase),
+		Phase:             phase,
 		PID:               s.Status.PID,
 		StartTime:         st,
 		UptimeSecs:        s.Status.UptimeSecs,

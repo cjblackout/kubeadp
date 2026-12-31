@@ -37,7 +37,7 @@ var pluginInitCmd = &cobra.Command{
 
 It runs 'npm install --production' to download plugins from the npm registry.
 The installed packages are placed in /plugins/node_modules/ and shared with the
-executor container via an emptyDir volume. The executor container does not need
+server container via an emptyDir volume. The server container does not need
 npm installed — it only needs to read the pre-installed packages.
 
 Environment variables:
@@ -111,12 +111,12 @@ func runPluginInit(cmd *cobra.Command, args []string, logger logr.Logger) error 
 
 	logging.Log(logger, logging.LevelInfo, "the plugins are installed", nil, logging.Int("packages", len(entries)))
 
-	// Set permissions for the executor container (which may run as a different user)
+	// Set permissions for the server container (which may run as a different user)
 	chmodCmd := exec.Command("chmod", "-R", "a+rX", pluginDir) //nolint:gosec // pluginDir from controlled env var
 	if err := chmodCmd.Run(); err != nil {
 		logging.Log(logger, logging.LevelWarn, "set the permissions of the plugin directory", err,
 			logging.Object("Directory", "", pluginDir), logging.Action("ignored"),
-			logging.Hint("the executor container may not be able to read the plugins"))
+			logging.Hint("the server container may not be able to read the plugins"))
 	}
 
 	return nil

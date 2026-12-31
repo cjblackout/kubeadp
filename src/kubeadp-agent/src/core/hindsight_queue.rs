@@ -390,11 +390,25 @@ impl HindsightRetainQueue {
         finding: &str,
         context: &str,
     ) -> Result<()> {
+        self.enqueue_session_document(doc_id, doc_id, bank, tags, finding, context)
+    }
+
+    /// Enqueues a document of a session. The outcome of its save is reported
+    /// under the session, whatever the document is called.
+    pub fn enqueue_session_document(
+        &mut self,
+        session_id: &str,
+        doc_id: &str,
+        bank: &str,
+        tags: Vec<String>,
+        finding: &str,
+        context: &str,
+    ) -> Result<()> {
         let clean_finding = redact_secrets(&strip_all_recalled_blocks(finding));
         let clean_context = redact_secrets(&strip_all_recalled_blocks(context));
         self.upsert(RetainQueueItem {
             id: doc_id.to_string(),
-            session_id: doc_id.to_string(),
+            session_id: session_id.to_string(),
             turn_index: 0,
             bank: bank.to_string(),
             tag: None,
@@ -1316,6 +1330,56 @@ mod tests {
         assert_eq!(st_s1.bank.as_deref(), Some("bank-s"));
         assert_eq!(st_s1.waiting, 1);
         assert!(st_s1.last_success_at.is_none());
+    }
+
+    #[test]
+    fn the_saves_of_a_session_are_reported_under_the_session() {
+        use crate::core::hindsight_mock::{HindsightMock, MockResponse};
+        use crate::core::hindsight_session::HindsightSessionState;
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let mut session = HindsightSessionState::load(&state_root, "sess", "bank-a").unwrap();
+        session
+            .record_turn_text("question", "answer", &state_root)
+            .unwrap();
+        let mut queue = HindsightRetainQueue::load(&state_root).unwrap();
+        assert!(session
+            .enqueue_current_segment(&state_root, &mut queue, "bank-a")
+            .unwrap());
+
+        // Nothing listens on this port.
+        let refused = HttpRetainExecutor {
+            url: Some("http://127.0.0.1:9"),
+            api_key: None,
+            config: None,
+            job_proxy: None,
+        };
+        let report = queue.drain_with_limit(&refused, Utc::now()).unwrap();
+        assert_eq!(report.failed, 1);
+        let status = memory_status_for_key(&state_root, "sess", None);
+        assert_eq!(status.waiting, 1);
+        assert!(status.last_error.is_some(), "{status:?}");
+
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+        let working = HttpRetainExecutor {
+            url: Some(&url),
+            api_key: None,
+            config: None,
+            job_proxy: None,
+        };
+        assert_eq!(
+            queue.drain_with_limit(&working, Utc::now()).unwrap().sent,
+            1
+        );
+        let status = memory_status_for_key(&state_root, "sess", None);
+        assert_eq!(status.waiting, 0);
+        assert!(status.last_error.is_none(), "{status:?}");
+        assert!(status.last_success_at.is_some());
     }
 
     #[test]

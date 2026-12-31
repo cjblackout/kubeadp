@@ -182,6 +182,11 @@ EOF
 
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/log"
     assert_http_status "200" "GET failed session log (${eng}) returns 200" || rc=1
+    # Every line is one JSON event; output of the terminal is never in the log.
+    if ! jq -es 'length > 0 and all(.[]; .event != null and .session != null)' <<<"$REST_BODY" >/dev/null; then
+      echo "Expected one JSON event per line in the log of ${sess_name} (${eng}), got: ${REST_BODY:0:400}"
+      rc=1
+    fi
 
     rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/stop"
     assert_http_status "200" "POST failed session stop (${eng}) returns 200" || rc=1

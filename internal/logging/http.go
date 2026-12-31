@@ -56,6 +56,9 @@ func (s *requestState) hasFailureLogged() bool {
 	return s.failureLogged
 }
 
+// User is the authenticated caller, empty before or without authentication.
+func (s *requestState) User() string { return s.getUser() }
+
 // HasFailureLogged is the exported read of the failure-logged state, so the
 // access middleware can decide whether the cause of a 5xx was recorded.
 func (s *requestState) HasFailureLogged() bool { return s.hasFailureLogged() }

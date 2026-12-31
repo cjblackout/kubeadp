@@ -4,8 +4,11 @@ package middleware
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	authv1 "k8s.io/api/authentication/v1"
@@ -428,5 +431,229 @@ func TestAuth_CookieRequiresOIDCConfigured(t *testing.T) {
 	}
 	if counter != 0 {
 		t.Fatalf("TokenReview was called %d times, want 0", counter)
+	}
+}
+
+// audienceToken builds a JWT-shaped token whose (unverified) "aud" claim is
+// the given value; the fake clientset below does not know it by name, so the
+// reviews refuse it regardless of the claim.
+func audienceToken(aud any) string {
+	payload := base64.RawURLEncoding.EncodeToString(mustJSON(map[string]any{"aud": aud}))
+	return "header." + payload + ".signature"
+}
+
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// fakeToken is one token of the audience-aware fake: its required audiences
+// (nil = the default audience) and the identity the API server reports.
+type fakeToken struct {
+	aud  []string
+	user string
+}
+
+// fakeAudienceClientset emulates the API server's audience rules: a token
+// without a required audience authenticates only in a review without
+// audiences, and a token with required audiences authenticates only when the
+// review requests a non-empty set of audiences all contained in the token's,
+// reporting the requested audiences in the status. It counts the reviews.
+func fakeAudienceClientset(tokens map[string]fakeToken) (*fake.Clientset, *int) {
+	cs := fake.NewSimpleClientset()
+	calls := 0
+	cs.PrependReactor("create", "tokenreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
+		review := action.(kubetesting.CreateAction).GetObject().(*authv1.TokenReview)
+		calls++
+		status := authv1.TokenReviewStatus{}
+		if ft, known := tokens[review.Spec.Token]; known {
+			switch {
+			case len(review.Spec.Audiences) == 0:
+				if len(ft.aud) == 0 {
+					status.Authenticated = true
+					status.User = authv1.UserInfo{Username: ft.user, UID: "uid-" + ft.user}
+				}
+			default:
+				match := len(ft.aud) > 0
+				for _, want := range review.Spec.Audiences {
+					if !slices.Contains(ft.aud, want) {
+						match = false
+						break
+					}
+				}
+				if match {
+					status.Authenticated = true
+					status.Audiences = review.Spec.Audiences
+					status.User = authv1.UserInfo{Username: ft.user, UID: "uid-" + ft.user}
+				}
+			}
+		}
+		review.Status = status
+		return true, review, nil
+	})
+	return cs, &calls
+}
+
+func authMiddlewareRequest(t *testing.T, cs *fake.Clientset, token string) (int, *UserInfo) {
+	t.Helper()
+	var got *UserInfo
+	h := Auth(cs, AuthConfig{Enabled: true})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = GetUserInfo(r.Context())
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w.Code, got
+}
+
+func TestAuth_ServerAudienceTokenIsAccepted(t *testing.T) {
+	token := audienceToken("kubeadp-server")
+	cs, calls := fakeAudienceClientset(map[string]fakeToken{
+		token: {aud: []string{"kubeadp-server"}, user: "system:serviceaccount:agents:server"},
+	})
+	code, got := authMiddlewareRequest(t, cs, token)
+	if code != http.StatusOK {
+		t.Fatalf("status %d, want 200 for the server-audience token", code)
+	}
+	if got == nil || got.Username != "system:serviceaccount:agents:server" {
+		t.Fatalf("unexpected user %+v", got)
+	}
+	if *calls != 2 {
+		t.Fatalf("TokenReview called %d times, want 2 (plain, then with the server audience)", *calls)
+	}
+}
+
+func TestAuth_MeshAudienceTokenIsRefused(t *testing.T) {
+	token := audienceToken("kubeadp-mesh")
+	cs, calls := fakeAudienceClientset(map[string]fakeToken{
+		token: {aud: []string{"kubeadp-mesh"}, user: "system:serviceaccount:agents:mesh"},
+	})
+	code, got := authMiddlewareRequest(t, cs, token)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401 for the mesh-audience token", code)
+	}
+	if got != nil {
+		t.Fatalf("unexpected user %+v", got)
+	}
+	// The "aud" claim names no server audience: the second review is skipped.
+	if *calls != 1 {
+		t.Fatalf("TokenReview called %d times, want 1 (the aud claim must skip the second review)", *calls)
+	}
+}
+
+func TestAuth_UnknownAudienceTokenIsRefused(t *testing.T) {
+	token := audienceToken("some-other-audience")
+	cs, calls := fakeAudienceClientset(map[string]fakeToken{
+		token: {aud: []string{"some-other-audience"}, user: "system:serviceaccount:agents:other"},
+	})
+	code, _ := authMiddlewareRequest(t, cs, token)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401 for the unknown-audience token", code)
+	}
+	// The "aud" claim is readable and names no server audience: one review.
+	if *calls != 1 {
+		t.Fatalf("TokenReview called %d times, want 1", *calls)
+	}
+}
+
+func TestAuth_DefaultAudienceTokenUnchanged(t *testing.T) {
+	// A plain (non-JWT) token the API server accepts without an audience:
+	// it authenticates in the first review and no second review runs.
+	cs, calls := fakeAudienceClientset(map[string]fakeToken{
+		"default-token": {aud: nil, user: "system:serviceaccount:agents:default"},
+	})
+	code, got := authMiddlewareRequest(t, cs, "default-token")
+	if code != http.StatusOK {
+		t.Fatalf("status %d, want 200 for the default-audience token", code)
+	}
+	if got == nil || got.Username != "system:serviceaccount:agents:default" {
+		t.Fatalf("unexpected user %+v", got)
+	}
+	if *calls != 1 {
+		t.Fatalf("TokenReview called %d times, want 1", *calls)
+	}
+}
+
+func TestAuth_InvalidTokenIsRefused(t *testing.T) {
+	cs, calls := fakeAudienceClientset(map[string]fakeToken{})
+	code, _ := authMiddlewareRequest(t, cs, "not-a-jwt")
+	if code != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401 for the invalid token", code)
+	}
+	// The token is not a decodable JWT, so the claim cannot be read and the
+	// second review still runs (the reviews stay authoritative).
+	if *calls != 2 {
+		t.Fatalf("TokenReview called %d times, want 2", *calls)
+	}
+}
+
+func TestAuth_AudClaimIsNotTrustedToAccept(t *testing.T) {
+	// A token whose aud claim names the server audience but which the API
+	// server refuses (an unknown/forged token) must be refused: the claim only
+	// decides whether the second review runs, never whether it passes.
+	token := audienceToken([]string{"kubeadp-server"})
+	cs, calls := fakeAudienceClientset(map[string]fakeToken{})
+	code, _ := authMiddlewareRequest(t, cs, token)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401 for the forged server-audience token", code)
+	}
+	if *calls != 2 {
+		t.Fatalf("TokenReview called %d times, want 2", *calls)
+	}
+}
+
+func TestAuth_ServerAudienceWithExtraAudienceIsRefused(t *testing.T) {
+	// A second review that authenticates but reports a further audience must
+	// be refused: only a token whose verified audience is exactly the server
+	// audience is admitted.
+	cs := fake.NewSimpleClientset()
+	cs.PrependReactor("create", "tokenreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
+		review := action.(kubetesting.CreateAction).GetObject().(*authv1.TokenReview)
+		review.Status = authv1.TokenReviewStatus{
+			Authenticated: len(review.Spec.Audiences) == 1 && review.Spec.Audiences[0] == "kubeadp-server",
+			Audiences:     review.Spec.Audiences,
+			User:          authv1.UserInfo{Username: "system:serviceaccount:agents:multi"},
+		}
+		// Emulate a review that reports one more audience than it was asked.
+		if len(review.Spec.Audiences) == 1 {
+			review.Status.Audiences = append(review.Status.Audiences, "another")
+		}
+		return true, review, nil
+	})
+	code, _ := authMiddlewareRequest(t, cs, "multi-token")
+	if code != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401 when the review reports an extra audience", code)
+	}
+}
+
+func TestJWTAudiences(t *testing.T) {
+	tests := []struct {
+		name   string
+		token  string
+		want   []string
+		wantOK bool
+	}{
+		{name: "string aud", token: audienceToken("kubeadp-server"), want: []string{"kubeadp-server"}, wantOK: true},
+		{name: "array aud", token: audienceToken([]string{"a", "b"}), want: []string{"a", "b"}, wantOK: true},
+		{name: "no aud", token: "header." + base64.RawURLEncoding.EncodeToString(mustJSON(map[string]any{"sub": "x"})) + ".s", wantOK: false},
+		{name: "not a jwt", token: "plain-token", wantOK: false},
+		{name: "bad payload", token: "header.!!!.s", wantOK: false},
+		{name: "non-string aud", token: audienceToken(42), wantOK: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := jwtAudiences(tt.token)
+			if ok != tt.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tt.wantOK)
+			}
+			if ok && !slices.Equal(got, tt.want) {
+				t.Fatalf("aud = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

@@ -10,7 +10,7 @@ For configuration, contexts, authentication, and in-pod automatic discovery (`KU
 |---|---|---|
 | `--server <URL>` | `KUBEADP_SERVER` | kubeadp server base URL |
 | `--token <TOKEN>` | `KUBEADP_TOKEN` | Bearer token for kubeadp server authentication |
-| `-n`, `--namespace <NS>` | — | Target Kubernetes namespace (overrides active context) |
+| `-n`, `--namespace <NS>` | `KUBEADP_NAMESPACE` | Target Kubernetes namespace (overrides active context) |
 | `--agent <NAME>` | — | Target Agent name when creating jobs or sessions |
 | `--json` | — | Print JSON output instead of human-readable text |
 | `-y`, `--yes` | — | Skip interactive confirmation prompts on destructive commands |

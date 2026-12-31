@@ -4,7 +4,9 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"reflect"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/go-logr/logr"
 
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
@@ -36,6 +39,19 @@ func isNamespaceTerminatingRefusal(err error) bool {
 // logged at debug and never retried through the error path.
 func isHarmlessWriteError(err error) bool {
 	return isWriteConflict(err) || isNamespaceTerminatingRefusal(err)
+}
+
+// isOwnObjectGone reports a write to the reconciled object itself after it was
+// deleted: its last finalizer went away during the reconcile. Nothing is left
+// to do. A missing object of another kind or name stays a failure.
+func isOwnObjectGone(err error, kind, name string) bool {
+	var status apierrors.APIStatus
+	if !apierrors.IsNotFound(err) || !errors.As(err, &status) {
+		return false
+	}
+	details := status.Status().Details
+	return details != nil && details.Group == kubeadpv1alpha1.GroupVersion.Group &&
+		details.Name == name && strings.EqualFold(details.Kind, kind+"s")
 }
 
 // objectKind returns the kind of a typed object for log lines. Typed client

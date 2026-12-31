@@ -252,9 +252,19 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		}
 
 		started := job.Status.StartTime != nil && !isJobFinished(job.Status.Phase)
+		origPhase := job.Status.Phase
 		res, err := r.reconcileJob(ctx, job)
 		if err == nil && started && isJobFinished(job.Status.Phase) {
 			r.recordJobDuration(job)
+		}
+		// One info line per stored phase transition, wherever in this reconcile
+		// the phase was set (Pending, Queued, submit, a failure, stop or
+		// timeout): compares the phase read from storage with the phase now
+		// stored, so a phase that did not change is silent and a transition
+		// that happened is reported exactly once. The empty phase between the
+		// queue and the start is not a state of its own.
+		if err == nil && job.Status.Phase != origPhase && job.Status.Phase != "" {
+			logJobPhaseChange(log, string(origPhase), job)
 		}
 		if err == nil && job.DeletionTimestamp.IsZero() && !isJobFinished(job.Status.Phase) {
 			if !res.Requeue && res.RequeueAfter <= 0 {
@@ -262,6 +272,11 @@ func (r *JobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 			} else if res.RequeueAfter > JobMaxRequeueInterval {
 				res.RequeueAfter = JobMaxRequeueInterval
 			}
+		}
+		// The end of a Job is followed by its clean-up, and a status change alone
+		// does not start another reconcile.
+		if err == nil && started && isJobFinished(job.Status.Phase) && !res.Requeue && res.RequeueAfter <= 0 {
+			res.RequeueAfter = JobDefaultPollInterval
 		}
 		return res, err
 	})
@@ -562,7 +577,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 		// Check if agent is suspended
 		if cfg.suspend {
-			log.Info("agent is suspended, queueing job", "agent", refName)
+			log.V(1).Info("agent is suspended, queueing job", "agent", refName)
 			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "Agent %q is suspended, job queued", refName)
 
 			job.Status.ObservedGeneration = job.Generation
@@ -586,7 +601,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 
 		// Check if the agent takes no new jobs for now.
 		if reason, message := agentHold(agentForGates); !admitted && reason != "" {
-			log.Info("agent takes no new jobs, queueing job", "agent", refName, "reason", reason)
+			log.V(1).Info("agent takes no new jobs, queueing job", "agent", refName, "reason", reason)
 			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "%s", message)
 
 			job.Status.ObservedGeneration = job.Generation
@@ -610,7 +625,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 
 		// Check if agent server is ready (e.g., resuming from standby)
 		if !cfg.serverReady {
-			log.Info("agent server not ready, queueing job", "agent", refName)
+			log.V(1).Info("agent server not ready, queueing job", "agent", refName)
 			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "Agent %q server not ready, job queued", refName)
 
 			job.Status.ObservedGeneration = job.Generation
@@ -648,7 +663,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			}
 
 			if !hasCapacity {
-				log.Info("agent at capacity, queueing job", "agent", refName, "maxConcurrent", *cfg.maxConcurrentJobs)
+				log.V(1).Info("agent at capacity, queueing job", "agent", refName, "maxConcurrent", *cfg.maxConcurrentJobs)
 				r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "Agent %q at capacity (max: %d), job queued", refName, *cfg.maxConcurrentJobs)
 
 				job.Status.ObservedGeneration = job.Generation
@@ -689,7 +704,7 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 			}
 
 			if !hasQuota {
-				log.Info("agent quota exceeded, queueing job",
+				log.V(1).Info("agent quota exceeded, queueing job",
 					"agent", refName,
 					"maxJobStarts", *cfg.quota.MaxJobStarts,
 					"windowSeconds", *cfg.quota.WindowSeconds)
@@ -791,10 +806,10 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 	}
 	if job.Spec.Access != nil && job.Spec.Access.HasAccess() && !accessAllGranted(job.Status.Access) {
 		if reason := firstRefusedAccessReason(job.Status.Access); reason != "" {
-			log.Info("Job access refused; failing Job", "job", job.Name, "reason", reason)
+			log.V(1).Info("Job access refused; failing Job", "job", job.Name, "reason", reason)
 			return r.failJobForRefusedAccess(ctx, job, reason)
 		}
-		log.Info("Job access bindings not yet granted; delaying submission", "job", job.Name)
+		log.V(1).Info("Job access bindings not yet granted; delaying submission", "job", job.Name)
 		if err := r.Status().Update(ctx, job); err != nil {
 			if errors.IsConflict(err) {
 				return ctrl.Result{Requeue: true}, nil
@@ -865,7 +880,11 @@ func (r *JobReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // enqueueJobsForAgentPod enqueues all non-terminal Jobs referencing an Agent
-// when one of that Agent's server Pods changes (e.g. restart/eviction).
+// when one of that Agent's server Pods changes (e.g. restart/eviction), plus
+// finished Jobs whose worker job may run again (mayRunAgain): a pod change is
+// the restart signal that a self-terminated or lost job must be compared with
+// its worker job, so the resume is picked up without waiting for the periodic
+// re-enqueue.
 func (r *JobReconciler) enqueueJobsForAgentPod(ctx context.Context, obj client.Object) []reconcile.Request {
 	labels := obj.GetLabels()
 	if labels == nil || labels["app.kubernetes.io/component"] != "server" {
@@ -882,10 +901,11 @@ func (r *JobReconciler) enqueueJobsForAgentPod(ctx context.Context, obj client.O
 			return nil
 		}
 	}
+	now := time.Now()
 	var reqs []reconcile.Request
 	for i := range jobs.Items {
 		j := &jobs.Items[i]
-		if isJobFinished(j.Status.Phase) {
+		if isJobFinished(j.Status.Phase) && !mayRunAgain(j, now) {
 			continue
 		}
 		if j.Spec.AgentRef != nil && j.Spec.AgentRef.Name == agentName {
@@ -1180,7 +1200,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 
 	// If neither limit is configured, proceed to initialize
 	if !hasCapacityLimit && !hasQuotaLimit {
-		log.Info("no limits configured, proceeding with job", "agent", agentName)
+		log.V(1).Info("no limits configured, proceeding with job", "agent", agentName)
 		job.Status.Phase = ""
 		job.Status.QueuedAt = nil // admitted: the Job no longer waits for the Agent
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
@@ -1267,7 +1287,7 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 	}
 
 	// Capacity available, transition to empty phase to trigger initializeJob
-	log.Info("agent capacity available, transitioning to initialize", "agent", agentName)
+	log.V(1).Info("agent capacity available, transitioning to initialize", "agent", agentName)
 	job.Status.Phase = ""
 	meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 		Type:    kubeadpv1alpha1.ConditionTypeQueued,
@@ -1321,7 +1341,7 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 
 	switch {
 	case dec.Held:
-		log.Info("provider quota warning, holding job", "agent", refName, "reasons", dec.Reasons)
+		log.V(1).Info("provider quota warning, holding job", "agent", refName, "reasons", dec.Reasons)
 		// The override annotation releases a held Job in Warn mode only.
 		overrideNote := ""
 		if dec.Mode == kubeadpv1alpha1.QuotaEnforcementWarn {
@@ -1393,7 +1413,7 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 		}
 		return ctrl.Result{RequeueAfter: heldQuotaRefreshInterval}, nil
 	case !dec.Allowed:
-		log.Info("provider quota denied, failing job", "agent", refName, "reasons", dec.Reasons)
+		log.V(1).Info("provider quota denied, failing job", "agent", refName, "reasons", dec.Reasons)
 		detail := fmt.Sprintf("Provider quota denied: can use %d%%, window %q resets, reasons: %s", dec.CanUsePercent, firstDeniedWindow(dec), strings.Join(dec.Reasons, "; "))
 		if agent.Status.Quota != nil && agent.Status.Quota.BlockedMessage != "" {
 			detail = agent.Status.Quota.BlockedMessage

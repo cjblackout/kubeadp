@@ -188,9 +188,9 @@ async function runSection(page, h, ctx) {
       await webAppRow.first().waitFor({ state: 'visible', timeout: 10000 });
       const defaultText = await defaultRow.first().innerText();
       const webAppText = await webAppRow.first().innerText();
-      h.assert(/Valid/.test(defaultText) && /Contexts:\s*1/.test(defaultText) && /Agents:\s*1/.test(defaultText),
+      h.assert(/Valid/.test(defaultText) && /Contexts\s*1/.test(defaultText) && /Agents\s*1/.test(defaultText),
         `Expected the Valid state and context and agent counts on the default project row, got: ${defaultText}`);
-      h.assert(/Valid/.test(webAppText) && /Contexts:\s*1/.test(webAppText) && /Agents:\s*2/.test(webAppText),
+      h.assert(/Valid/.test(webAppText) && /Contexts\s*1/.test(webAppText) && /Agents\s*2/.test(webAppText),
         `Expected the Valid state and context and agent counts on the web-app project row, got: ${webAppText}`);
     }
   });

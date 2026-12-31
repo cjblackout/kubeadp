@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, fireEvent } from '@testing-library/react';
+import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
@@ -185,5 +185,27 @@ describe('JobsPage', () => {
         expect(lastRequestUrl).toContain('/namespaces/production/jobs');
       });
     }
+  });
+
+  it('deletes the selected jobs from the Actions dropdown after confirmation', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
+
+    await waitFor(() => {
+      expect(screen.getByText('Auth hotfix')).toBeInTheDocument();
+    });
+
+    const table = screen.getByRole('table');
+    expect(within(table).queryAllByRole('checkbox')).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Select' }));
+    await user.click(within(table).getByRole('checkbox', { name: 'Select job Auth hotfix' }));
+    expect(screen.getByText('1 job selected')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete Selected' }));
+    // Confirmation comes before deletion.
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => {
+      expect(screen.queryByText('1 job selected')).toBeNull();
+    });
   });
 });

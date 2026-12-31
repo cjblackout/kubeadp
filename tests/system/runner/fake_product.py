@@ -1078,7 +1078,7 @@ class FakeCluster:
     def disk_stats(self, root: str) -> Dict[str, Any]:
         return disk_stats(root)
 
-    def default_disk(self) -> Dict[str, Any]:
+    def default_disk(self, namespace: str = "") -> Dict[str, Any]:
         """The filesystem the fake worker pod mounts: the fake workdir root."""
         return disk_stats(self.root)
 

@@ -54,9 +54,23 @@ You see `agentsession.kubeadp.io/api-pairing created`. Both `agentRef` and `proj
 
 **CLI:** Run `kubeadp-cli session attach api-pairing -n demo`. An active browser or CLI connection prevents standby auto-suspend.
 
+## Session log
+
+The **Log** tab of a Session and `kubeadp-cli session logs` show what happened to the Session: started, stopped or exited with the reason, turns with their duration, compaction, a start screen that waits for an answer, sign-in lost and restored, and Remote Control switched on or off. The log keeps the newest 2000 events and survives a restart of the Agent. It is deleted with the Session.
+
+The output of the terminal is not part of the log; it is on the **Terminal** tab.
+
 ## Session memory
 
-Sessions do not recall Hindsight memory for themselves. When the Project has memory enabled, saving is on by default (`turnSync: false` turns it off): the Session records your prompt at turn start and saves it with the final answer at turn end, capped at one document every 10 minutes (rolling over past 64 KiB).
+Sessions do not recall Hindsight memory for themselves. When the Project has memory enabled, saving is on by default (`turnSync: false` turns it off): the Session records your prompt at turn start and saves it with the final answer at turn end, capped at one document every 10 minutes (rolling over past 64 KiB). The end of the Session saves the turns since the last document.
+
+| `spec.hindsight` | Effect |
+| --- | --- |
+| `turnSync` | Saves after a turn. Default: on when memory is enabled. |
+| `autoRetain` | Saves at the end of the Session what was not saved before. Default: the value of `turnSync`. With `turnSync: false` and `autoRetain: true` only the end saves. |
+| `tag` | Tag of every saved document. Default: the tag of the Project, then of the Agent. |
+
+The Session saves to the memory server of its Agent. Its condition `Memory` shows when turns are not saved; see [Memory](../operator-guide/memory.md).
 
 ## Most-used settings
 

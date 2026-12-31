@@ -11,6 +11,7 @@ use std::time::SystemTime;
 #[serde(rename_all = "lowercase")]
 pub enum SessionStatus {
     Starting,
+    Restarting,
     Running,
     Backoff,
     Failed,
@@ -24,6 +25,7 @@ impl std::fmt::Display for SessionStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SessionStatus::Starting => write!(f, "starting"),
+            SessionStatus::Restarting => write!(f, "restarting"),
             SessionStatus::Running => write!(f, "running"),
             SessionStatus::Backoff => write!(f, "backoff"),
             SessionStatus::Failed => write!(f, "failed"),
@@ -39,6 +41,7 @@ impl SessionStatus {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "starting" => Some(SessionStatus::Starting),
+            "restarting" => Some(SessionStatus::Restarting),
             "running" => Some(SessionStatus::Running),
             "backoff" => Some(SessionStatus::Backoff),
             "failed" => Some(SessionStatus::Failed),
@@ -542,6 +545,24 @@ mod tests {
         // A second start (the file no longer exists) imports nothing.
         let again = import_legacy_state(&legacy_file, &root).unwrap();
         assert!(again.is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_restarting_session_survives_reload_not_stopped() {
+        let root = test_state_root("restarting-reload");
+        let mut st = SupervisorState::new(std::process::id());
+        let mut sess = SessionState::new("sess-r".to_string());
+        sess.status = SessionStatus::Restarting;
+        sess.desired_state = None;
+        st.sessions.insert("sess-r".to_string(), sess);
+
+        save_supervisor_state(&root, &st).unwrap();
+        let reloaded = load_supervisor_state(&root).unwrap().unwrap();
+        let s = &reloaded.sessions["sess-r"];
+        assert_eq!(s.status, SessionStatus::Restarting);
+        assert_eq!(s.desired_state, None);
 
         let _ = fs::remove_dir_all(&root);
     }

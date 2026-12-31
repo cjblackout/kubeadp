@@ -113,23 +113,53 @@ pub fn is_user_text(text: &str) -> bool {
     !t.starts_with("--- BEGIN CONTENT (") && !t.starts_with("--- A2A INCOMING MESSAGE")
 }
 
-/// True when per-turn Hindsight sync is switched on for this session.
-fn turn_sync_enabled() -> bool {
-    std::env::var("AGENT_RUN_HINDSIGHT_TURN_SYNC")
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        .unwrap_or(false)
+/// True when this session saves its turns, after each turn or at its end.
+fn saves_turns() -> bool {
+    [
+        "AGENT_RUN_HINDSIGHT_TURN_SYNC",
+        "AGENT_RUN_HINDSIGHT_AUTO_RETAIN",
+    ]
+    .iter()
+    .filter_map(|name| std::env::var(name).ok())
+    .any(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+/// The text of a turn as it is sent to the supervisor. A session that saves no
+/// turns reports only that a turn started or ended (its event log and the live
+/// remote-control switch read that), never what was said.
+fn reported_text(text: &str) -> &str {
+    if saves_turns() {
+        text
+    } else {
+        ""
+    }
+}
+
+/// Reports a turn that did not reach the supervisor. Without saving nothing is
+/// lost but an event, and a job has no supervisor that listens.
+fn warn_not_reported(err: &dyn std::fmt::Display, msg: &str) {
+    if saves_turns() {
+        tracing::warn!(
+            component = "hindsight-hook",
+            error = %err,
+            action = "degraded",
+            "{msg}"
+        );
+    }
 }
 
 /// Returns the session's delivery socket client when `KUBEADP_A2A_LOCAL_SOCKET`
-/// is set. Logs a single warning when per-turn sync is on and the socket env
-/// var is missing.
+/// is set. Logs a single warning when the session saves its turns and the
+/// socket env var is missing.
 fn memory_socket() -> Option<SocketInbox> {
     static WARNED_MISSING_SOCKET: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
     match SocketInbox::from_socket_env() {
         Some(sock) => Some(sock),
         None => {
-            if !WARNED_MISSING_SOCKET.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if saves_turns()
+                && !WARNED_MISSING_SOCKET.swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
                 tracing::warn!(
                     component = "hindsight-hook",
                     error = "KUBEADP_A2A_LOCAL_SOCKET not set",
@@ -171,9 +201,6 @@ fn truncate_chars(text: &str) -> String {
 /// turn to the host supervisor over the session's delivery socket, and never
 /// blocks or fails the hook on memory errors.
 pub fn record_turn_start_once(turn_key: Option<&str>, raw_user_text: &str) {
-    if !turn_sync_enabled() {
-        return;
-    }
     let cleaned = truncate_chars(&strip_recalled_context(raw_user_text));
     if !is_user_text(&cleaned) {
         return;
@@ -181,12 +208,10 @@ pub fn record_turn_start_once(turn_key: Option<&str>, raw_user_text: &str) {
     let Some(sock) = memory_socket() else {
         return;
     };
-    if let Err(err) = sock.memory_turn_start(turn_key, &cleaned) {
-        tracing::warn!(
-            component = "hindsight-hook",
-            error = %err,
-            action = "degraded",
-            "failed to record session turn start over delivery socket (continuing)"
+    if let Err(err) = sock.memory_turn_start(turn_key, reported_text(&cleaned)) {
+        warn_not_reported(
+            &err,
+            "failed to record session turn start over delivery socket (continuing)",
         );
     }
 }
@@ -195,22 +220,14 @@ pub fn record_turn_start_once(turn_key: Option<&str>, raw_user_text: &str) {
 /// assistant answer to the host supervisor over the session's delivery socket
 /// and never blocks or fails the hook on memory errors.
 pub fn save_turn_end_once(turn_key: Option<&str>, raw_assistant_text: &str) {
-    if !turn_sync_enabled() {
-        return;
-    }
     let assistant = truncate_chars(raw_assistant_text);
-    if assistant.trim().is_empty() {
-        return;
-    }
     let Some(sock) = memory_socket() else {
         return;
     };
-    if let Err(err) = sock.memory_turn_end(turn_key, &assistant) {
-        tracing::warn!(
-            component = "hindsight-hook",
-            error = %err,
-            action = "degraded",
-            "failed to save session turn memory over delivery socket (continuing)"
+    if let Err(err) = sock.memory_turn_end(turn_key, reported_text(&assistant)) {
+        warn_not_reported(
+            &err,
+            "failed to save session turn memory over delivery socket (continuing)",
         );
     }
 }
@@ -221,18 +238,13 @@ pub fn save_turn_end_once(turn_key: Option<&str>, raw_assistant_text: &str) {
 /// host supervisor can finalise session memory exactly once. Never blocks or
 /// fails the hook on memory errors.
 pub fn record_session_compact() {
-    if !turn_sync_enabled() {
-        return;
-    }
     let Some(sock) = memory_socket() else {
         return;
     };
     if let Err(err) = sock.memory_compact() {
-        tracing::warn!(
-            component = "hindsight-hook",
-            error = %err,
-            action = "degraded",
-            "failed to report session compaction over delivery socket (continuing)"
+        warn_not_reported(
+            &err,
+            "failed to report session compaction over delivery socket (continuing)",
         );
     }
 }
@@ -241,9 +253,6 @@ pub fn record_session_compact() {
 /// from the given reader and only records it for the end-of-turn save. It no
 /// longer recalls or injects any memory into the turn.
 pub fn handle_user_prompt_submit<R: Read>(reader: R) {
-    if !turn_sync_enabled() {
-        return;
-    }
     let Some(payload) = read_payload(reader) else {
         return;
     };
@@ -257,9 +266,6 @@ pub fn handle_user_prompt_submit<R: Read>(reader: R) {
 /// Handles the Claude Code `Stop` hook: reads the final assistant message from
 /// the given reader and records the end-of-turn Hindsight segment.
 pub fn handle_stop<R: Read>(reader: R) {
-    if !turn_sync_enabled() {
-        return;
-    }
     let Some(payload) = read_payload(reader) else {
         return;
     };
@@ -273,9 +279,6 @@ pub fn handle_stop<R: Read>(reader: R) {
 /// Handles the OpenCode plugin `turn-start` hook: reads `{message_id?, text}`
 /// on stdin and records the real user text once per `message_id` (no recall).
 pub fn handle_opencode_turn_start<R: Read>(reader: R) {
-    if !turn_sync_enabled() {
-        return;
-    }
     let Some(payload) = read_payload(reader) else {
         return;
     };
@@ -293,9 +296,6 @@ pub fn handle_opencode_turn_start<R: Read>(reader: R) {
 /// Handles the OpenCode plugin `turn-end` hook: reads `{message_id?, text}`
 /// on stdin and saves the final assistant answer for that user turn.
 pub fn handle_opencode_turn_end<R: Read>(reader: R) {
-    if !turn_sync_enabled() {
-        return;
-    }
     let Some(payload) = read_payload(reader) else {
         return;
     };
@@ -585,9 +585,6 @@ fn antigravity_turn_key(conv_id: &str, step_index: u64) -> String {
 /// Handles the Antigravity `PreInvocation` hook: finds the newest real user
 /// prompt in `transcript.jsonl` and recalls memory once per conversation step.
 pub fn handle_antigravity_pre_invocation<R: Read>(reader: R) {
-    if !turn_sync_enabled() {
-        return;
-    }
     let payload: Option<StopPayload> =
         read_payload(reader).and_then(|raw| serde_json::from_str(&raw).ok());
     let Some((conv_id, turn)) = read_antigravity_latest_turn(payload.as_ref()) else {
@@ -602,9 +599,6 @@ pub fn handle_antigravity_pre_invocation<R: Read>(reader: R) {
 /// the hook payload or `transcript.jsonl` and saves it once for the latest
 /// real user step in that conversation.
 pub fn handle_antigravity_stop<R: Read>(reader: R) {
-    if !turn_sync_enabled() {
-        return;
-    }
     let payload: Option<StopPayload> =
         read_payload(reader).and_then(|raw| serde_json::from_str(&raw).ok());
     let Some((conv_id, turn)) = read_antigravity_latest_turn(payload.as_ref()) else {
@@ -614,10 +608,8 @@ pub fn handle_antigravity_stop<R: Read>(reader: R) {
         .as_ref()
         .and_then(|p| p.last_assistant_message.as_deref())
         .filter(|s| !s.trim().is_empty())
-        .or(turn.assistant_text.as_deref());
-    let Some(assistant) = assistant else {
-        return;
-    };
+        .or(turn.assistant_text.as_deref())
+        .unwrap_or_default();
     let key = antigravity_turn_key(&conv_id, turn.user_step_index);
     save_turn_end_once(Some(&key), assistant);
     report_antigravity_compact(payload.as_ref());
@@ -752,6 +744,60 @@ mod tests {
         assert!(retains[0].body.contains("the user typed this"));
         assert!(retains[0].body.contains("claude final answer"));
         assert!(!retains[0].body.contains("Hooked memory"));
+    }
+
+    #[test]
+    fn a_session_without_memory_reports_its_turns_but_no_text() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let db = crate::state::StateDb::open(&state_root).unwrap();
+        let events = crate::orchestrate::session_events::SessionEvents::from_store(Some(
+            std::sync::Arc::new(crate::state::SessionStore::new(db)),
+        ));
+        let session: crate::orchestrate::config::SessionConfig =
+            serde_json::from_value(serde_json::json!({
+                "name": "plain", "workdir": "/tmp", "session_id": "s1",
+            }))
+            .unwrap();
+        let memory = Box::new(SessionMemorySink::from_session(
+            &state_root,
+            &session,
+            std::sync::Arc::new(crate::orchestrate::session::TurnState::new()),
+            events.clone(),
+        ));
+        let sock = DeliverySocket::bind(
+            &state_root,
+            "plain",
+            None,
+            "session/plain".to_string(),
+            Some(memory),
+        )
+        .unwrap();
+        let path = sock.path().to_string_lossy().into_owned();
+        let _guard = testenv::Guard::set(&[
+            ("AGENT_RUN_HINDSIGHT_TURN_SYNC", None),
+            ("AGENT_RUN_HINDSIGHT_AUTO_RETAIN", None),
+            ("KUBEADP_A2A_LOCAL_SOCKET", Some(path.as_str())),
+        ]);
+        let turn = r#"{"message_id":"m1","text":"private words"}"#;
+        // The engine calls the start hook before every model request.
+        handle_opencode_turn_start(turn.as_bytes());
+        handle_opencode_turn_start(turn.as_bytes());
+        handle_opencode_turn_end(r#"{"message_id":"m1","text":"private answer"}"#.as_bytes());
+        record_session_compact();
+        let log = events.tail("plain", 10).unwrap();
+        let names: Vec<String> = log
+            .iter()
+            .map(|l| {
+                serde_json::from_str::<serde_json::Value>(l).unwrap()["event"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(names, ["turn_started", "turn_finished", "compaction"]);
+        assert!(log[1].contains("\"duration_ms\":"), "{log:?}");
+        assert!(!log.join("").contains("private"), "{log:?}");
     }
 
     #[test]
@@ -955,6 +1001,106 @@ mod tests {
         // The open turn is finalised exactly once on compaction.
         assert_eq!(retains.len(), 1);
         assert!(retains[0].body.contains("open turn question"));
+    }
+
+    /// The documents a session with these settings saves: after its turns and
+    /// after its end.
+    fn saved_by_session(env: serde_json::Value) -> (usize, Vec<String>) {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let (mock, url) = start_test_mock();
+        let session: crate::orchestrate::config::SessionConfig =
+            serde_json::from_value(serde_json::json!({
+                "name": "s1", "workdir": "/tmp", "session_id": "s1", "env": env,
+            }))
+            .unwrap();
+        let _guard = testenv::Guard::set(&[
+            ("AGENT_RUN_STATE_ROOT", Some(state_root.to_str().unwrap())),
+            ("AGENT_RUN_HINDSIGHT_URL", Some(url.as_str())),
+        ]);
+        let sink = SessionMemorySink::from_session(
+            &state_root,
+            &session,
+            std::sync::Arc::new(crate::orchestrate::session::TurnState::new()),
+            crate::orchestrate::session_events::SessionEvents::disabled(),
+        );
+        for turn in ["one", "two"] {
+            sink.turn_start(Some(turn), &format!("question {turn}"))
+                .unwrap();
+            sink.turn_end(Some(turn), &format!("answer {turn}"))
+                .unwrap();
+        }
+        let saves = || -> Vec<String> {
+            mock.recorded()
+                .into_iter()
+                .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+                .map(|r| r.body)
+                .collect()
+        };
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let after_turns = saves().len();
+        sink.session_end();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        // A second end has nothing new to save.
+        sink.session_end();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        (after_turns, saves())
+    }
+
+    #[test]
+    fn the_end_of_a_session_saves_the_turns_that_were_not_saved_yet() {
+        // The second turn ends within the 10 minutes between two saves.
+        let (after_turns, saved) = saved_by_session(serde_json::json!({
+            "AGENT_RUN_HINDSIGHT_BANK": "bank-a",
+            "AGENT_RUN_HINDSIGHT_TURN_SYNC": "true",
+            "AGENT_RUN_HINDSIGHT_TAG": "team-a",
+        }));
+        assert_eq!((after_turns, saved.len()), (1, 2), "{saved:?}");
+        assert!(saved[1].contains("answer one") && saved[1].contains("answer two"));
+        assert!(saved.iter().all(|body| body.contains("team-a")));
+    }
+
+    #[test]
+    fn the_hook_sends_turns_that_only_the_end_saves() {
+        for (env, want) in [
+            (vec![], false),
+            (vec![("AGENT_RUN_HINDSIGHT_TURN_SYNC", Some("true"))], true),
+            (
+                vec![("AGENT_RUN_HINDSIGHT_AUTO_RETAIN", Some("true"))],
+                true,
+            ),
+            (
+                vec![("AGENT_RUN_HINDSIGHT_AUTO_RETAIN", Some("false"))],
+                false,
+            ),
+        ] {
+            let _guard = testenv::Guard::set(&env);
+            assert_eq!(saves_turns(), want, "{env:?}");
+        }
+    }
+
+    #[test]
+    fn auto_retain_decides_whether_the_end_of_a_session_saves() {
+        // Only the end saves.
+        let (after_turns, saved) = saved_by_session(serde_json::json!({
+            "AGENT_RUN_HINDSIGHT_BANK": "bank-a",
+            "AGENT_RUN_HINDSIGHT_AUTO_RETAIN": "true",
+        }));
+        assert_eq!((after_turns, saved.len()), (0, 1), "{saved:?}");
+        assert!(saved[0].contains("question one") && saved[0].contains("answer two"));
+
+        // Only the turns save.
+        let (after_turns, saved) = saved_by_session(serde_json::json!({
+            "AGENT_RUN_HINDSIGHT_BANK": "bank-a",
+            "AGENT_RUN_HINDSIGHT_TURN_SYNC": "true",
+            "AGENT_RUN_HINDSIGHT_AUTO_RETAIN": "false",
+        }));
+        assert_eq!((after_turns, saved.len()), (1, 1), "{saved:?}");
+
+        // Nothing saves.
+        let (after_turns, saved) =
+            saved_by_session(serde_json::json!({"AGENT_RUN_HINDSIGHT_BANK": "bank-a"}));
+        assert_eq!((after_turns, saved.len()), (0, 0), "{saved:?}");
     }
 
     #[test]

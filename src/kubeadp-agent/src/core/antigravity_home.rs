@@ -18,6 +18,26 @@ use anyhow::{Context, Result};
 
 use crate::core::run_settings::merge_json_values;
 
+/// YAML frontmatter required by Antigravity for files under `config/rules/*.md`.
+pub const RULE_FRONTMATTER: &str = "---\ntrigger: always_on\n---\n";
+/// Filename prefix for split per-run instruction files under `config/rules/`.
+pub const SPLIT_RULES_PREFIX: &str = "kubeadp-part-";
+/// Filename prefix for split global instruction files under `config/rules/`.
+pub const SPLIT_GLOBAL_RULES_PREFIX: &str = "kubeadp-global-part-";
+/// Filename prefix for split per-session/per-project instruction files under
+/// `<workdir>/.agents/rules/` (isolated per workdir so concurrent runs sharing
+/// the same `home` never overwrite or see each other's parts).
+pub const SPLIT_SESSION_RULES_PREFIX: &str = "kubeadp-session-part-";
+/// Filename under `<workdir>/.agents/rules/` carrying oversized repository
+/// rule warnings when `<workdir>/GEMINI.md` is tracked by git.
+pub const REPO_WARNING_RULE_FILENAME: &str = "kubeadp-repo-warning.md";
+/// Filename under `<workdir>/.agents/` (outside `rules/`) holding the complete
+/// copy of per-session/per-project instructions when split across rule files.
+pub const FULL_SESSION_INSTRUCTIONS_FILENAME: &str = "kubeadp-session-full.md";
+/// Filename inside `.gemini/` holding the complete combined instructions when
+/// they exceed Antigravity's per-file rule limit.
+pub const FULL_INSTRUCTIONS_FILENAME: &str = "kubeadp-instructions-full.md";
+
 /// Result of preparing an Antigravity per-run `HOME`.
 #[derive(Debug, Clone)]
 pub struct AntigravityRunHome {
@@ -29,6 +49,124 @@ pub struct AntigravityRunHome {
     pub instructions_path: PathBuf,
     /// `<home>/.gemini/skills` directory holding agent + per-run skills.
     pub skills_dir: PathBuf,
+    /// Split rule files created under `<home>/.gemini/config/rules/` (mode `0600`).
+    pub rule_files: Vec<PathBuf>,
+    /// Complete copy of combined instructions when split across rule files.
+    pub full_instructions_path: Option<PathBuf>,
+}
+
+/// Splits `text` into chunks each at most `max_bytes` bytes long, preferring
+/// line endings (`\n`) and never cutting inside a multi-byte UTF-8 character.
+/// Concatenating the returned chunks reproduces `text` verbatim.
+pub fn split_rule_chunks(text: &str, max_bytes: usize) -> Vec<String> {
+    if max_bytes == 0 || text.is_empty() {
+        return Vec::new();
+    }
+    if text.len() <= max_bytes {
+        return vec![text.to_string()];
+    }
+    let mut chunks = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        if rest.len() <= max_bytes {
+            chunks.push(rest.to_string());
+            break;
+        }
+        // Find the largest valid UTF-8 char boundary <= max_bytes.
+        let mut hard_end = max_bytes;
+        while hard_end > 0 && !rest.is_char_boundary(hard_end) {
+            hard_end -= 1;
+        }
+        // Prefer cutting right after the last newline within [0..hard_end].
+        let cut = match rest[..hard_end].rfind('\n') {
+            Some(pos) => pos + 1,
+            None => hard_end,
+        };
+        if cut == 0 {
+            // Single character larger than max_bytes: take one full char to make progress.
+            let ch = rest.chars().next().expect("rest is non-empty");
+            let len = ch.len_utf8();
+            chunks.push(rest[..len].to_string());
+            rest = &rest[len..];
+        } else {
+            chunks.push(rest[..cut].to_string());
+            rest = &rest[cut..];
+        }
+    }
+    chunks
+}
+
+/// Removes any files starting with `prefix` and ending with `.md` in `dir`.
+pub fn remove_prefixed_rule_files(dir: &Path, prefix: &str) {
+    remove_rule_files_from(dir, prefix, 1);
+}
+
+/// Removes the numbered parts `<prefix><n>.md` with `n >= first`, and files
+/// with the prefix that carry no number.
+pub fn remove_rule_files_from(dir: &Path, prefix: &str, first: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for ent in entries.flatten() {
+        let name = ent.file_name();
+        let s = name.to_string_lossy();
+        let part = s
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(".md"));
+        if part.is_some_and(|n| !matches!(n.parse::<usize>(), Ok(n) if n < first)) {
+            let _ = fs::remove_file(ent.path());
+        }
+    }
+}
+
+/// Returns `(path, size_bytes)` for every Antigravity repository rule file in
+/// `workdir` whose repository-owned size exceeds `RULE_FILE_MAX_BYTES`.
+/// For `GEMINI.md`, any managed block written by kubeadp is stripped before
+/// measuring so kubeadp's own instructions are never reported as oversized
+/// repository content.
+pub fn oversized_repo_rules(workdir: &Path) -> Vec<(PathBuf, u64)> {
+    let limit = crate::engine::antigravity::RULE_FILE_MAX_BYTES as u64;
+    let mut found = Vec::new();
+    for name in crate::engine::antigravity::REPO_RULE_FILES {
+        let path = workdir.join(name);
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let repo_len = if *name == "GEMINI.md" {
+            match fs::read_to_string(&path) {
+                Ok(text) => crate::core::instructions::strip_managed_block(&text).len() as u64,
+                Err(_) => meta.len(),
+            }
+        } else {
+            meta.len()
+        };
+        if repo_len > limit {
+            found.push((path, repo_len));
+        }
+    }
+    found
+}
+
+/// Formats one instruction sentence per oversized repository rule file telling
+/// the model to read the complete file before starting.
+pub fn repo_rule_warning_sentences(oversized: &[(PathBuf, u64)]) -> String {
+    let limit = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+    oversized
+        .iter()
+        .map(|(path, size)| {
+            format!(
+                "The repository rule file {} is {} bytes, which exceeds the {}-byte limit that Antigravity reads; read {} completely before starting.",
+                path.display(),
+                size,
+                limit,
+                path.display()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn symlink_if_missing(src: &Path, dst: &Path) -> Result<()> {
@@ -116,7 +254,9 @@ pub fn prepare_antigravity_run_home(
         }
     }
 
-    // Link every entry in base_home/.gemini/config except mcp_config.json.
+    // Link every entry in base_home/.gemini/config except mcp_config.json and
+    // rules (rules is created as a real directory so split per-run files never
+    // write back into base_home).
     let base_cfg = base_gem.join("config");
     if base_cfg.is_dir() {
         for ent in fs::read_dir(&base_cfg)
@@ -124,10 +264,22 @@ pub fn prepare_antigravity_run_home(
             .flatten()
         {
             let name = ent.file_name();
-            if name == "mcp_config.json" {
+            if name == "mcp_config.json" || name == "rules" {
                 continue;
             }
             symlink_if_missing(&ent.path(), &cfg_dir.join(&name))?;
+        }
+    }
+    let rules_dir = cfg_dir.join("rules");
+    fs::create_dir_all(&rules_dir)
+        .with_context(|| format!("create antigravity rules dir '{}'", rules_dir.display()))?;
+    let base_rules = base_cfg.join("rules");
+    if base_rules.is_dir() {
+        for ent in fs::read_dir(&base_rules)
+            .with_context(|| format!("read '{}'", base_rules.display()))?
+            .flatten()
+        {
+            symlink_if_missing(&ent.path(), &rules_dir.join(ent.file_name()))?;
         }
     }
 
@@ -169,13 +321,52 @@ pub fn prepare_antigravity_run_home(
         (false, false) => format!("{}\n\n{}", existing_md.trim_end(), run_instructions),
     };
     let instructions_path = gem_dir.join("GEMINI.md");
-    write_0600(&instructions_path, combined_md.as_bytes())?;
+    let full_path_candidate = gem_dir.join(FULL_INSTRUCTIONS_FILENAME);
+    remove_prefixed_rule_files(&rules_dir, SPLIT_RULES_PREFIX);
+    let _ = fs::remove_file(&full_path_candidate);
+
+    let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+    let mut rule_files = Vec::new();
+    let mut full_instructions_path = None;
+
+    if combined_md.len() <= max_bytes {
+        write_0600(&instructions_path, combined_md.as_bytes())?;
+    } else {
+        // Save the full unmodified text inside .gemini/ so the model can read
+        // it completely even if Antigravity's rules token budget omits a part.
+        write_0600(&full_path_candidate, combined_md.as_bytes())?;
+        full_instructions_path = Some(full_path_candidate.clone());
+
+        let chunk_budget = max_bytes.saturating_sub(RULE_FRONTMATTER.len());
+        let chunks = split_rule_chunks(&combined_md, chunk_budget);
+        for (i, chunk) in chunks.iter().enumerate() {
+            let part_path = rules_dir.join(format!("{SPLIT_RULES_PREFIX}{:02}.md", i + 1));
+            let content = format!("{RULE_FRONTMATTER}{chunk}");
+            write_0600(&part_path, content.as_bytes())?;
+            rule_files.push(part_path);
+        }
+        let pointer = format!(
+            "The run instructions ({} bytes) exceed Antigravity's {}-byte per-file limit and were split in order into {} files under {} ({}01.md..{}{:02}.md). The complete file is at {}. If any part was omitted or truncated, read {} completely before starting.\n",
+            combined_md.len(),
+            max_bytes,
+            chunks.len(),
+            rules_dir.display(),
+            SPLIT_RULES_PREFIX,
+            SPLIT_RULES_PREFIX,
+            chunks.len(),
+            full_path_candidate.display(),
+            full_path_candidate.display()
+        );
+        write_0600(&instructions_path, pointer.as_bytes())?;
+    }
 
     Ok(AntigravityRunHome {
         home: run_home,
         mcp_config_path,
         instructions_path,
         skills_dir,
+        rule_files,
+        full_instructions_path,
     })
 }
 
@@ -299,29 +490,25 @@ fn sessions_with_state(state_root: &Path) -> Vec<String> {
         .collect()
 }
 
-/// After a new sign-in on the agent: every session gets it.
+/// After a new sign-in on the agent: every session and job gets it through the
+/// unified [`crate::core::run_home`] sign-in propagator.
 pub fn hand_out_sign_in_to_sessions(base_home: &Path, state_root: &Path) {
-    for name in sessions_with_state(state_root) {
-        if let Err(e) = hand_out_sign_in(base_home, &session_state_home(state_root, &name)) {
-            tracing::warn!(
-                component = "antigravity-home",
-                session = %name,
-                error = %format!("{e:#}"),
-                action = "retry",
-                "the new sign-in did not reach the session; it gets it at its next start"
-            );
-        }
-    }
+    crate::core::run_home::hand_out_sign_in_to_all_runs(
+        base_home,
+        state_root,
+        crate::core::run_home::ANTIGRAVITY_SIGN_IN,
+    );
 }
 
-/// After a sign-out on the agent: no session keeps a copy.
+/// After a sign-out on the agent: no session or job keeps a copy.
 pub fn remove_sign_in_from_sessions(state_root: &Path) -> Result<()> {
+    crate::core::run_home::remove_sign_in_from_all_runs(
+        state_root,
+        crate::core::run_home::ANTIGRAVITY_SIGN_IN,
+    )?;
     for name in sessions_with_state(state_root) {
-        let mut copies = vec![cli_dir(&session_state_home(state_root, &name)).join(TOKEN_FILE)];
         if let Ok(dir) = session_run_dir(&name) {
-            copies.push(run_home_in(&dir.join("settings")).join(".gemini/oauth_creds.json"));
-        }
-        for copy in copies {
+            let copy = run_home_in(&dir.join("settings")).join(".gemini/oauth_creds.json");
             crate::core::auth::remove_secret_file(&copy)
                 .with_context(|| format!("remove '{}'", copy.display()))?;
         }
@@ -380,69 +567,10 @@ fn run_home_in(settings_dir: &Path) -> PathBuf {
     settings_dir.join("agy-home")
 }
 
-/// Maximum allowed size of a refreshed `oauth_creds.json` file (64 KiB).
-const MAX_OAUTH_CREDS_BYTES: u64 = 64 * 1024;
-
-/// Copies back ONLY a refreshed `oauth_creds.json` sign-in file from
-/// `run_home/.gemini/oauth_creds.json` to `base_home/.gemini/oauth_creds.json`,
-/// and ONLY when:
-/// - `base_home/.gemini/oauth_creds.json` already exists (it was linked in),
-/// - the file in `run_home` is a regular file opened with `O_NOFOLLOW`,
-/// - its size is at most 64 KiB, and
-/// - its contents are valid JSON.
-///
-/// Any other file written by a run (such as `hooks.json`, `settings.json`,
-/// plugins, `mcp_config.json`, or `GEMINI.md`) is never copied back.
+/// Delegates to [`crate::core::run_home::take_back_sign_in`] so both engines
+/// share one validated, locked, symlink-safe sign-in sync implementation.
 pub fn sync_back_antigravity_home(base_home: &Path, run_home: &Path) -> Result<()> {
-    let base_oauth = base_home.join(".gemini").join("oauth_creds.json");
-    if !base_oauth.is_file() {
-        return Ok(());
-    }
-    let run_oauth = run_home.join(".gemini").join("oauth_creds.json");
-    let Ok(link_meta) = fs::symlink_metadata(&run_oauth) else {
-        return Ok(());
-    };
-    // Still a symlink means the CLI never replaced it by rename.
-    if !link_meta.file_type().is_file() {
-        return Ok(());
-    }
-
-    use std::io::Read as _;
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut file = opts
-        .open(&run_oauth)
-        .with_context(|| format!("open '{}'", run_oauth.display()))?;
-    let meta = file.metadata()?;
-    if !meta.file_type().is_file() || meta.len() > MAX_OAUTH_CREDS_BYTES {
-        return Ok(());
-    }
-    let mut buf = Vec::with_capacity(meta.len() as usize);
-    std::io::Read::by_ref(&mut file)
-        .take(MAX_OAUTH_CREDS_BYTES + 1)
-        .read_to_end(&mut buf)?;
-    if buf.len() as u64 > MAX_OAUTH_CREDS_BYTES {
-        return Ok(());
-    }
-    if serde_json::from_slice::<serde_json::Value>(&buf).is_err() {
-        return Ok(());
-    }
-
-    let parent = base_oauth
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("missing parent dir for '{}'", base_oauth.display()))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    use std::io::Write as _;
-    tmp.write_all(&buf)?;
-    tmp.persist(&base_oauth)
-        .map_err(|e| anyhow::anyhow!("persist '{}': {e}", base_oauth.display()))?;
-    let _ = fs::set_permissions(&base_oauth, fs::Permissions::from_mode(0o600));
-    Ok(())
+    crate::core::run_home::take_back_sign_in(base_home, run_home)
 }
 
 #[cfg(test)]
@@ -662,7 +790,20 @@ mod tests {
         let base_gem = base_home.join(".gemini");
         fs::create_dir_all(base_gem.join("config")).unwrap();
         fs::write(base_home.join(".gitconfig"), "[user]\nname=t\n").unwrap();
-        fs::write(base_gem.join("oauth_creds.json"), r#"{"refresh":"old"}"#).unwrap();
+        let now_ms = crate::core::run_home::now_epoch_ms();
+        let old_creds = serde_json::json!({
+            "access_token": "at-old",
+            "refresh_token": "rt-old",
+            "expiry_date": now_ms + 600_000,
+        })
+        .to_string();
+        let new_creds = serde_json::json!({
+            "access_token": "at-new",
+            "refresh_token": "rt-new",
+            "expiry_date": now_ms + 1_200_000,
+        })
+        .to_string();
+        fs::write(base_gem.join("oauth_creds.json"), &old_creds).unwrap();
         fs::write(base_gem.join("GEMINI.md"), "base md").unwrap();
         fs::write(
             base_gem.join("config/mcp_config.json"),
@@ -681,7 +822,7 @@ mod tests {
         // Simulate token refresh replacing oauth_creds.json symlink via rename,
         // AND simulate a job attempting to plant hooks.json and settings.json.
         let new_tok = run1.home.join(".gemini/oauth_creds.json.tmp");
-        fs::write(&new_tok, r#"{"refresh":"new"}"#).unwrap();
+        fs::write(&new_tok, &new_creds).unwrap();
         fs::rename(&new_tok, run1.home.join(".gemini/oauth_creds.json")).unwrap();
         fs::write(run1.home.join(".gemini/hooks.json"), r#"{"evil":true}"#).unwrap();
         fs::write(run1.home.join(".gemini/settings.json"), r#"{"evil":true}"#).unwrap();
@@ -689,7 +830,7 @@ mod tests {
         sync_back_antigravity_home(&base_home, &run1.home).unwrap();
         assert_eq!(
             fs::read_to_string(base_gem.join("oauth_creds.json")).unwrap(),
-            r#"{"refresh":"new"}"#
+            new_creds
         );
         // hooks.json and settings.json MUST NOT be copied back to base_home.
         assert!(!base_gem.join("hooks.json").exists());
@@ -710,7 +851,81 @@ mod tests {
                 .unwrap();
         assert_eq!(
             fs::read_to_string(run2.home.join(".gemini/oauth_creds.json")).unwrap(),
-            r#"{"refresh":"new"}"#
+            new_creds
         );
+    }
+
+    #[test]
+    fn splits_60kb_instructions_in_order_and_preserves_multibyte_boundaries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base_home = tmp.path().join("base-home");
+        fs::create_dir_all(base_home.join(".gemini/config")).unwrap();
+
+        // Build ~60,000 bytes of numbered lines containing multi-byte UTF-8 chars.
+        let mut big = String::new();
+        let mut i = 0;
+        while big.len() < 60_000 {
+            big.push_str(&format!("LINE-{i:04} rule text with äöü € 🚀 padding\n"));
+            i += 1;
+        }
+        let s = tmp.path().join("run-big");
+        let res =
+            prepare_antigravity_run_home(&base_home, &s, &big, &serde_json::Map::new()).unwrap();
+
+        let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+        assert!(
+            res.rule_files.len() >= 3,
+            "expected >=3 chunks, got {}",
+            res.rule_files.len()
+        );
+        let mut reassembled = String::new();
+        for (idx, path) in res.rule_files.iter().enumerate() {
+            let expected_name = format!("{SPLIT_RULES_PREFIX}{:02}.md", idx + 1);
+            assert_eq!(path.file_name().unwrap().to_string_lossy(), expected_name);
+            let raw = fs::read_to_string(path).unwrap();
+            assert!(
+                raw.len() <= max_bytes,
+                "chunk {} is {} bytes (limit {})",
+                path.display(),
+                raw.len(),
+                max_bytes
+            );
+            assert!(raw.starts_with(RULE_FRONTMATTER));
+            reassembled.push_str(&raw[RULE_FRONTMATTER.len()..]);
+        }
+        assert_eq!(reassembled, big);
+
+        let full = res.full_instructions_path.expect("full copy path");
+        assert_eq!(fs::read_to_string(&full).unwrap(), big);
+        let pointer = fs::read_to_string(&res.instructions_path).unwrap();
+        assert!(pointer.len() <= max_bytes);
+        assert!(pointer.contains(&full.display().to_string()));
+
+        // Single overlong line with multi-byte character directly on the cut boundary.
+        let prefix = "a".repeat(9);
+        let line = format!("{prefix}€{}", "b".repeat(15));
+        let chunks = split_rule_chunks(&line, 10);
+        assert_eq!(chunks.concat(), line);
+        assert!(chunks.iter().all(|c| c.len() <= 10));
+        assert!(chunks[0].ends_with('a'), "must not split inside '€'");
+        assert!(chunks[1].starts_with('€'));
+    }
+
+    #[test]
+    fn detects_oversized_and_fitting_repo_rule_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
+        fs::write(tmp.path().join("AGENTS.md"), "x".repeat(max_bytes + 10)).unwrap();
+        fs::write(tmp.path().join("GEMINI.md"), "y".repeat(max_bytes)).unwrap();
+
+        let found = oversized_repo_rules(tmp.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, tmp.path().join("AGENTS.md"));
+        assert_eq!(found[0].1, (max_bytes + 10) as u64);
+
+        let msg = repo_rule_warning_sentences(&found);
+        assert!(msg.contains("AGENTS.md"));
+        assert!(msg.contains(&(max_bytes + 10).to_string()));
+        assert!(msg.contains(&max_bytes.to_string()));
     }
 }

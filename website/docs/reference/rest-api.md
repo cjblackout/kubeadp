@@ -188,6 +188,7 @@ Reference for every route of the kubeadp server REST API, generated from the rou
 |---|---|---|
 | GET | `/api/v1/namespaces/{namespace}/roles/` | `list` on `roles` |
 | GET | `/api/v1/namespaces/{namespace}/roles/{name}` | `get` on `roles` |
+| GET | `/api/v1/roles` | `list` on `roles` |
 | POST | `/api/v1/namespaces/{namespace}/roles/` | `create` on `roles` |
 | POST | `/api/v1/namespaces/{namespace}/roles/{name}/available` | `update` on `roles` (subresource `available`) |
 | PUT | `/api/v1/namespaces/{namespace}/roles/{name}` | `update` on `roles` |

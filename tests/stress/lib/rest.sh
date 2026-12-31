@@ -40,7 +40,7 @@ start_port_forward() {
       wait "$!"
       sleep 1
     done
-  ) >/tmp/kubeadp-stress-pf.log 2>&1 &
+  ) >"${TMPDIR:-/tmp}/kubeadp-stress-pf.log" 2>&1 &
   PF_PID=$!
   local scheme="${STRESS_SERVER_SCHEME:-http}"
   STRESS_BASE_URL="${scheme}://127.0.0.1:${local_port}"

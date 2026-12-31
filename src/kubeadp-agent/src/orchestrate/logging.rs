@@ -34,6 +34,49 @@ pub fn log_error(session_name: &str, action: &str, error: &str, message: &str) {
     tracing::error!(component, session, action, error = %error, "{message}");
 }
 
+/// Facts about a session's process exit, passed together so the log line stays
+/// one structured JSON record of facts and never free screen text.
+#[derive(Debug, Clone)]
+pub struct SessionExit {
+    pub session_name: String,
+    pub engine: String,
+    pub exit_code: Option<i32>,
+    pub exit_signal: Option<i32>,
+    pub uptime_secs: f64,
+    pub restart_count: u32,
+    pub supervisor_stopped: bool,
+    pub next: String,
+    pub reason: String,
+}
+
+/// Logs a session's process-exit as *facts*: engine, exit code or signal,
+/// uptime, restart count, whether the supervisor stopped it, what happens next
+/// and a short reason. Structured fields, one JSON line — never the raw screen
+/// or conversation text (that is what `SessionLogs` and the PTY broadcast are
+/// for; it must not appear in the process log).
+pub fn log_exit(exit: &SessionExit) {
+    let supervisor = exit.session_name.eq_ignore_ascii_case("supervisor");
+    let component = if supervisor {
+        "orchestrator"
+    } else {
+        "supervisor"
+    };
+    let session = (!supervisor).then_some(exit.session_name.as_str());
+    tracing::info!(
+        component,
+        session,
+        engine = %exit.engine,
+        exit_code = exit.exit_code,
+        exit_signal = exit.exit_signal,
+        uptime_secs = exit.uptime_secs,
+        restart_count = exit.restart_count,
+        supervisor_stopped = exit.supervisor_stopped,
+        next = %exit.next,
+        reason = %exit.reason,
+        "session process exited"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

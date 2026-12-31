@@ -69,7 +69,11 @@ Never place API keys inline in `spec.config`. For your own OpenAI-compatible ser
 
 ## When credentials expire
 
-When an interactive login or token expires, the Agent marks the engine as signed out in `status.worker.auth` and displays an alert on the **Auth** tab. Running Jobs fail on provider authentication errors until you re-authenticate in the **Auth** tab (or rotate the Secret and roll the Agent pod).
+Every Agent has a single sign-in per engine; Sessions and Jobs hold only copies of it. A daemon-level sync loop keeps the Agent's sign-in and all running Sessions and Jobs aligned within a few seconds without reading unchanged files. A failed renewal, empty file, expired copy, or transient read error never overwrites or removes the Agent's sign-in.
+
+An expired access token accompanied by a valid refresh token is normal — an idle engine renews it on its next request and is not restarted. If a renewal race occurs when several Sessions expire at the same time, the newest valid renewal wins and every other Session receives it. When a Session records a structured authentication error (or the Agent has no sign-in at all), the Session reports `EngineSignedOut=True` (`NotSignedIn`) and shows a **Signed out** badge in the console. After you sign in again on the **Auth** tab of the Agent, only Sessions that recorded an authentication error restart automatically once they are idle, resuming their conversation; healthy Sessions and Sessions that renewed themselves are not restarted.
+
+Signing out on the **Auth** tab removes the sign-in from the Agent and from all of its Session and Job copies.
 
 ## How models appear in the model list
 

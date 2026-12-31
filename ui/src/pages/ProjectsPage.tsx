@@ -2,7 +2,7 @@ import { DisplayName } from '../components/DisplayName';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
-import api, { Project } from '../api/client';
+import api, { namespacesError, Project } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
@@ -10,6 +10,7 @@ import { useFilterState, useSortState } from '../hooks/useFilterState';
 import EmptyState from '../components/EmptyState';
 import ResourceFilter from '../components/ResourceFilter';
 import TimeAgo from '../components/TimeAgo';
+import { useBatchSelection } from '../components/BatchSelection';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ResourceTable, {
   ResourceColumn,
@@ -75,7 +76,7 @@ export const ProjectsPage: React.FC = () => {
     : singleQuery.isLoading;
 
   const error = isAllNamespaces
-    ? namespacesQuery.error || perNsQueries.find((q) => q.error)?.error || null
+    ? namespacesQuery.error || namespacesError(perNsQueries)
     : singleQuery.error;
 
   const allProjects: ProjectRow[] = [];
@@ -175,13 +176,31 @@ export const ProjectsPage: React.FC = () => {
         sortValue: (r) => (r.project.createdAt ? new Date(r.project.createdAt).getTime() : 0),
         render: ({ project }) => (
           <span className="text-xs text-stone-500">
-            {project.createdAt ? <TimeAgo date={project.createdAt} /> : '—'}
+            {project.createdAt ? <TimeAgo age date={project.createdAt} /> : '—'}
           </span>
         ),
       }
     );
     return cols;
   }, [isAllNamespaces]);
+
+  const selection = useBatchSelection({
+    noun: 'project',
+    rows: filtered,
+    keyOf: (r) => `${r.namespace}/${r.project.name}`,
+    nameOf: (r) => r.project.name,
+    actions: [
+      {
+        label: 'Delete',
+        done: 'deleted',
+        run: (r) => api.deleteProject(r.namespace, r.project.name),
+        warning: 'This action cannot be undone.',
+        danger: true,
+      },
+    ],
+    view: JSON.stringify([isAllNamespaces, namespace, filters]),
+    onDone: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  });
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
@@ -207,7 +226,10 @@ export const ProjectsPage: React.FC = () => {
             Contexts, skills, credentials and memory shared by agents.
           </p>
         </div>
-        <CreateButton items={[{ label: 'Project', to: '/projects/create' }]} className="mt-4 sm:mt-0" />
+        <div className="mt-4 flex items-center gap-2 sm:mt-0">
+          <CreateButton items={[{ label: 'Project', to: '/projects/create' }]} />
+          {selection.toggle}
+        </div>
       </div>
 
       <div className="mb-4">
@@ -229,6 +251,7 @@ export const ProjectsPage: React.FC = () => {
         sortOrder={sort.order}
         onSort={toggleSort}
         ariaLabel="Projects"
+        {...selection.table}
         emptyState={
           <EmptyState
             icon={<FolderIcon />}
@@ -251,6 +274,8 @@ export const ProjectsPage: React.FC = () => {
           </>
         )}
       />
+
+      {selection.dialog}
 
       <ConfirmDialog
         open={deleteTarget !== null}

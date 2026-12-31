@@ -154,6 +154,89 @@ func TestJobActionHandler(t *testing.T) {
 	}
 }
 
+// A diff over the served limit answers 413 naming the limit and the way to
+// see the changes, not a 502 from the client's body limit; a diff at the
+// limit is served in full.
+func TestJobActionHandler_DiffTooLarge(t *testing.T) {
+	fw := fakekubeadp.New("token-123")
+	defer fw.Close()
+
+	fw.AddJob(&kubeadp.Job{
+		JobID:  "job-1",
+		Status: "running",
+		Engine: "opencode",
+	})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-agent",
+			Namespace: "default",
+		},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL:   fw.URL(),
+			Ready: true,
+		},
+	}
+
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      controller.KubeadpSecretName("test-agent"),
+			Namespace: "default",
+		},
+		Data: map[string][]byte{
+			controller.KubeadpAPITokenKey: []byte("token-123"),
+		},
+	}
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-job",
+			Namespace: "default",
+		},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{
+				Name: "test-agent",
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			JobID:  "job-1",
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).Build()
+	handler := NewJobActionHandler(cl, nil, "cluster.local")
+
+	r := chi.NewRouter()
+	r.Get("/namespaces/{namespace}/jobs/{name}/diff", handler.Diff)
+
+	// Over the limit: 413, naming the limit and the way to see the changes.
+	fw.SetDiff("job-1", strings.Repeat("x", diffServeLimit+1))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/namespaces/default/jobs/test-job/diff", nil))
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("diff over the limit: status %d %s, want 413", w.Code, w.Body.String())
+	}
+	if got := w.Body.String(); !strings.Contains(got, "16 MiB") || !strings.Contains(got, "kubeadp-cli job diff") {
+		t.Errorf("the 413 must name the limit and kubeadp-cli job diff, got %s", got)
+	}
+
+	// At the limit: served in full.
+	fw.SetDiff("job-1", strings.Repeat("x", diffServeLimit))
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/namespaces/default/jobs/test-job/diff", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("diff at the limit: status %d, want 200", w.Code)
+	}
+	if got := w.Body.Len(); got != diffServeLimit {
+		t.Errorf("diff at the limit: served %d bytes, want %d", got, diffServeLimit)
+	}
+}
+
 func stringsReader(s string) *strings.Reader {
 	return strings.NewReader(s)
 }

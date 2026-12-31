@@ -627,7 +627,7 @@ export const mockAgents: Agent[] = [
         type: 'MountsVisible',
         status: 'False',
         reason: 'Invisible',
-        message: 'Some mounted files or environment variables are invisible to jobs: mount is under /tmp, which jobs replace with a private tmpfs; add its directory to worker.sandbox.roPaths or move it outside /tmp',
+        message: 'Some mounted files or environment variables are invisible to jobs: mount is under /tmp, which jobs replace with a private tmpfs; list its directory in spec.grants.roPaths of the Job, Session or Project, or move it outside /tmp',
       },
     ],
     credentials: [
@@ -1175,6 +1175,23 @@ export const mockProjects = [
     agents: ['claude-dev'],
     valid: true,
   },
+  {
+    name: 'docs',
+    displayName: 'Shared Docs',
+    description: 'External documentation with a Git context whose Secret no repository resolves',
+    repos: [],
+    agents: [],
+    valid: false,
+    conditions: [
+      {
+        type: 'Valid',
+        status: 'False',
+        reason: 'GitSecretUnresolved',
+        message:
+          'context "ctx-docs": no repository under spec.repos reads host "docs.example.com" with Secret "docs-token"; add the repository to spec.repos of the Project, or remove the secretRef',
+      },
+    ],
+  },
 ];
 
 export const mockProjectBranches: Record<string, { branches: string[]; default: string }> = {
@@ -1424,7 +1441,11 @@ export const mockRoleItems = [
     object: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind: 'Role',
-      metadata: { name: 'configmap-reader', namespace: 'default' },
+      metadata: {
+        name: 'configmap-reader',
+        namespace: 'default',
+        labels: { 'kubeadp.io/role': 'true' },
+      },
       rules: [{ apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'watch'] }],
     },
   },
@@ -1443,7 +1464,10 @@ export const mockRoleItems = [
     object: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind: 'ClusterRole',
-      metadata: { name: 'view' },
+      metadata: {
+        name: 'view',
+        labels: { 'kubeadp.io/role': 'true' },
+      },
       rules: [{ apiGroups: [''], resources: ['pods', 'services'], verbs: ['get', 'list'] }],
     },
   },

@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
+import api from '../../api/client';
 import AgentsPage from '../AgentsPage';
 
 describe('AgentsPage', () => {
@@ -34,7 +35,7 @@ describe('AgentsPage', () => {
     );
   });
 
-  it('shows required table columns', async () => {
+  it('shows the table columns in order', async () => {
     renderWithProviders(<AgentsPage />, { initialEntries: ['/agents'] });
 
     await waitFor(() => {
@@ -42,9 +43,9 @@ describe('AgentsPage', () => {
     });
 
     const table = screen.getByRole('table', { name: 'Agents' });
-    for (const col of ['Name', 'State', 'Engine', 'Jobs', 'Sessions', 'Team', 'Projects', 'Age']) {
-      expect(within(table).getByRole('columnheader', { name: col })).toBeInTheDocument();
-    }
+    // The all-namespaces view adds a Namespace column after Name.
+    const headers = Array.from(within(table).queryAllByRole('columnheader')).map((h) => h.textContent?.trim());
+    expect(headers).toEqual(['Name', 'Namespace', 'Engine', 'Hosts', 'Jobs', 'Sessions', 'State', 'Team', 'Projects', 'Age', 'Actions']);
   });
 
   it('shows running / max jobs and team link', async () => {
@@ -75,6 +76,23 @@ describe('AgentsPage', () => {
     expect(screen.getByText('Delete Agent')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByText('Delete Agent')).not.toBeInTheDocument();
+  });
+
+  it('toggles suspend for an agent from the row', async () => {
+    const user = userEvent.setup();
+    const suspend = vi.spyOn(api, 'suspendAgent').mockResolvedValue(undefined as never);
+    renderWithProviders(<AgentsPage />, { initialEntries: ['/agents'] });
+
+    await waitFor(() => {
+      expect(screen.getByRole('table', { name: 'Agents' })).toBeInTheDocument();
+    });
+
+    const table = screen.getByRole('table', { name: 'Agents' });
+    // The suspend action sits directly left of delete.
+    const suspendBtn = within(table).getByRole('button', { name: 'Suspend opencode-agent' });
+    await user.click(suspendBtn);
+    expect(suspend).toHaveBeenCalledWith('default', 'opencode-agent');
+    suspend.mockRestore();
   });
 
   it('renders template filter and search input', async () => {

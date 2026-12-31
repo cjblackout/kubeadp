@@ -34,16 +34,19 @@ func newTestAccessRouter(t *testing.T, grantAny bool, grantRoles []string, allow
 
 	objs := []runtime.Object{
 		&rbacv1.Role{
-			ObjectMeta: metav1.ObjectMeta{Name: "editor", Namespace: "team-a"},
+			ObjectMeta: metav1.ObjectMeta{Name: "editor", Namespace: "team-a", Labels: map[string]string{RoleLabelKey: RoleLabelValue}},
 			Rules: []rbacv1.PolicyRule{
 				{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get", "list"}},
 			},
 		},
 		&rbacv1.Role{
-			ObjectMeta: metav1.ObjectMeta{Name: "secret-reader", Namespace: "team-a"},
+			ObjectMeta: metav1.ObjectMeta{Name: "secret-reader", Namespace: "team-a", Labels: map[string]string{RoleLabelKey: RoleLabelValue}},
+		},
+		&rbacv1.Role{
+			ObjectMeta: metav1.ObjectMeta{Name: "unlabelled-role", Namespace: "team-a"},
 		},
 		&rbacv1.ClusterRole{
-			ObjectMeta: metav1.ObjectMeta{Name: "view"},
+			ObjectMeta: metav1.ObjectMeta{Name: "view", Labels: map[string]string{RoleLabelKey: RoleLabelValue}},
 			Rules: []rbacv1.PolicyRule{
 				{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list"}},
 			},
@@ -138,7 +141,10 @@ func TestGetRoles_GrantAnyIncludesClusterRole(t *testing.T) {
 		names[ro.Kind+"/"+ro.Name] = true
 	}
 	if !names["Role/editor"] || !names["Role/secret-reader"] || !names["ClusterRole/view"] {
-		t.Fatalf("grantAny should report all roles, got %+v", resp.Roles)
+		t.Fatalf("grantAny should report all labelled roles, got %+v", resp.Roles)
+	}
+	if names["Role/unlabelled-role"] {
+		t.Fatalf("unlabelled role must not appear in the access picker, got %+v", resp.Roles)
 	}
 }
 

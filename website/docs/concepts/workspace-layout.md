@@ -27,8 +27,8 @@ Every Project attached to an Agent has its own folder under `spec.workspaceDir`.
 | Path or identifier | Behavior |
 | --- | --- |
 | `<project>/<context>` | Repository key used by the worker to identify a repository unambiguously across Projects. |
-| Empty Project repository | A Project with no Git repositories receives an empty repository at `contexts/<project>`. |
-| `.roots/<name>/.git` | Written exclusively by `repo-sync`. Objects are never deleted, and Jobs and Sessions borrow from it. |
+| Empty Project repository | A Project with no Git repositories receives an empty repository at `contexts/<project>`. When the Project later gets a repository of that name, `repo-sync` replaces the folder if it is untouched and keeps it otherwise. |
+| `.roots/<name>/.git` | Written exclusively by `repo-sync`. Objects are never deleted, and Jobs and Sessions borrow from it. A borrower keeps the source's objects in `objects/info/alternates` and, at every start, makes its `shallow` file the union of its own boundary lines and the source's, written atomically — so a repository made before its source had a shallow boundary is repaired. |
 | Job, Session, and fork IDs | 12 random hexadecimal characters. For a Session, `spec.sessionId` is the engine conversation UUID, not this 12-character ID. |
 | Legacy links | Unique repository names keep symlinks under `<workspaceDir>/projects/<name>` so earlier runs keep their paths. |
 

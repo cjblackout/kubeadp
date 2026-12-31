@@ -74,6 +74,11 @@ func legacyRepositoryLinks(workspaceDir string, gms []gitMount) []string {
 	return cmds
 }
 
+// initialCommitSubject starts the subject of the commit in the empty repository
+// of a Project without repositories. repo-sync recognises the repository by it
+// (GENERATED_SUBJECT in src/kubeadp-agent/src/core/reposync.rs).
+const initialCommitSubject = "kubeadp: initial commit for project "
+
 // workspaceInitScript returns the shell snippet that prepares the folders of
 // the Projects and runs the worker command. The folders of the jobs and
 // sessions exist from the start, so the sandbox of the first run hides them. A
@@ -100,10 +105,15 @@ func workspaceInitScript(workspaceDir, workerCommand string, projects, emptyProj
 		repo := path.Join(workspaceDir, contextMountPath(project, project))
 		legacy := path.Join(legacyRoot, project)
 		cmds = append(cmds,
+			// The link to a repository the Project had. Its source stays, because
+			// earlier runs borrow from it.
+			fmt.Sprintf("if [ -L %[1]s ]; then rm %[1]s; fi", shellEscape(repo)),
 			fmt.Sprintf(`if [ ! -e %[1]s ] && [ -d %[2]s/.git ] && [ ! -L %[2]s ]; then mv %[2]s %[1]s && ln -s %[1]s %[2]s; fi`,
 				shellEscape(repo), shellEscape(legacy)),
-			fmt.Sprintf(`if [ ! -d %[1]s/.git ]; then mkdir -p %[1]s && git -C %[1]s init -q -b main && git -C %[1]s -c user.name=kubeadp -c user.email=kubeadp@localhost commit -q --allow-empty -m "kubeadp: initial commit for project %[2]s"; fi`,
-				shellEscape(repo), project))
+			fmt.Sprintf(`if [ ! -d %[1]s/.git ]; then mkdir -p %[1]s && git -C %[1]s init -q -b main && git -C %[1]s -c user.name=kubeadp -c user.email=kubeadp@localhost commit -q --allow-empty -m "%[3]s%[2]s"; fi`,
+				shellEscape(repo), project, initialCommitSubject),
+			// repo-sync left this when the Project had a repository (place_taken_marker).
+			"rm -f "+shellEscape(path.Join(workspaceDir, ".roots", ".place-taken-"+project+"."+project)))
 	}
 	return strings.Join(append(cmds, workerCommand), "; ")
 }

@@ -15,6 +15,11 @@ pub use crate::orchestrate::state::{SessionState, SessionStatus, SupervisorState
 #[cfg(feature = "server")]
 const SUPERVISOR_STATE_ROW_VERSION: i64 = 1;
 
+/// Upper bound on persisted session-events rows kept per session. The log is
+/// pruned to this many newest rows on every append.
+#[cfg(feature = "server")]
+const MAX_SESSION_EVENTS_PER_SESSION: i64 = 2000;
+
 /// Store handle for supervisor state and session states.
 #[derive(Debug, Clone)]
 pub struct SessionStore {
@@ -460,6 +465,123 @@ impl SessionStore {
         }
         Ok(out)
     }
+
+    /// Appends one structured session event to the persistent event log,
+    /// bounded per session: after inserting, the oldest `session_events` rows
+    /// beyond [`MAX_SESSION_EVENTS_PER_SESSION`] for that session are pruned
+    /// in the same transaction, so the log stays bounded and ordered by the
+    /// autoincrement `id`.
+    /// If the database is unavailable the event is dropped (the event log is
+    /// best-effort; it never blocks a session).
+    #[cfg(feature = "server")]
+    pub fn append_session_event(
+        &self,
+        name: &str,
+        ts: i64,
+        event_json: &str,
+    ) -> Result<(), String> {
+        if event_json.trim().is_empty() {
+            return Ok(());
+        }
+        let db_path = StateDb::db_path(self.db.state_root());
+        let conn = self.db.connection().map_err(|e| {
+            format!(
+                "Failed to open state database {}: {:#}",
+                db_path.display(),
+                e
+            )
+        })?;
+        let tx = conn.unchecked_transaction().map_err(|e| {
+            format!(
+                "Failed to begin transaction on {}: {}",
+                db_path.display(),
+                e
+            )
+        })?;
+        tx.execute(
+            "INSERT INTO session_events (session_name, ts, event_json) VALUES (?1, ?2, ?3)",
+            params![name, ts, event_json],
+        )
+        .map_err(|e| format!("Failed to append session event for '{}': {}", name, e))?;
+        tx.execute(
+            "DELETE FROM session_events WHERE session_name = ?1 AND id <= (
+                 SELECT id FROM session_events WHERE session_name = ?1
+                 ORDER BY id DESC LIMIT 1 OFFSET ?2
+             )",
+            params![name, MAX_SESSION_EVENTS_PER_SESSION],
+        )
+        .map_err(|e| format!("Failed to prune session events for '{}': {}", name, e))?;
+        tx.commit()
+            .map_err(|e| format!("Failed to commit session event for '{}': {}", name, e))?;
+        Ok(())
+    }
+
+    /// Returns the last `n` `event_json` lines for the session, oldest first,
+    /// ordered by the autoincrement `id`. `None` when the database or the
+    /// session is unknown.
+    #[cfg(feature = "server")]
+    pub fn tail_session_events(&self, name: &str, n: usize) -> Result<Option<Vec<String>>, String> {
+        let db_path = StateDb::db_path(self.db.state_root());
+        if !db_path.exists() {
+            return Ok(None);
+        }
+        let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| {
+                format!(
+                    "Failed to open state database {} read-only: {}",
+                    db_path.display(),
+                    e
+                )
+            })?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| format!("Failed to set busy timeout on {}: {}", db_path.display(), e))?;
+        let n = n.max(1) as i64;
+        let mut stmt = conn
+            .prepare(
+                "SELECT event_json FROM (
+                     SELECT id, event_json FROM session_events
+                     WHERE session_name = ?1
+                     ORDER BY id DESC LIMIT ?2
+                 ) ORDER BY id ASC",
+            )
+            .map_err(|e| format!("Failed to prepare session event read: {}", e))?;
+        let rows = stmt
+            .query_map(params![name, n], |row| row.get::<_, String>(0))
+            .map_err(|e| format!("Failed to read session events: {}", e))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| format!("Failed to decode session event: {}", e))?);
+        }
+        if out.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+
+    /// Deletes every persisted event row of `session_name`, so a freshly
+    /// recreated same-name session starts with an empty event log. Best-effort:
+    /// when the database is unavailable this returns an error and the deletion
+    /// of the session still proceeds.
+    #[cfg(feature = "server")]
+    pub fn delete_session_events(&self, name: &str) -> Result<(), String> {
+        let db_path = StateDb::db_path(self.db.state_root());
+        if !db_path.exists() {
+            return Ok(());
+        }
+        let conn = self.db.connection().map_err(|e| {
+            format!(
+                "Failed to open state database {}: {:#}",
+                db_path.display(),
+                e
+            )
+        })?;
+        conn.execute(
+            "DELETE FROM session_events WHERE session_name = ?1",
+            params![name],
+        )
+        .map_err(|e| format!("Failed to delete session events for '{}': {}", name, e))?;
+        Ok(())
+    }
 }
 
 /// Persisted row from `applied_sessions`.
@@ -568,5 +690,96 @@ mod tests {
             rc.url.as_deref(),
             Some("https://antigravity.google.com/r/abc12")
         );
+    }
+
+    #[test]
+    fn session_events_append_and_tail_ordered_and_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StateDb::open(dir.path()).unwrap();
+        let store = SessionStore::new(db.clone());
+        let name = "sess-a";
+        for i in 0..3 {
+            store
+                .append_session_event(name, i as i64, &format!(r#"{{"event":"evt{i}"}}"#))
+                .unwrap();
+        }
+        let got = store.tail_session_events(name, 100).unwrap().unwrap();
+        assert_eq!(got.len(), 3, "all events returned: {got:?}");
+        assert!(got[0].contains("evt0"), "oldest first: {got:?}");
+        assert!(got[2].contains("evt2"), "newest last: {got:?}");
+        // Unknown session -> None.
+        assert!(store.tail_session_events("ghost", 10).unwrap().is_none());
+        // An event with only whitespace is dropped.
+        store.append_session_event(name, 99, "   ").unwrap();
+        let got = store.tail_session_events(name, 100).unwrap().unwrap();
+        assert_eq!(got.len(), 3, "whitespace event must be skipped");
+    }
+
+    #[test]
+    fn session_events_prune_keeps_only_newest_per_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StateDb::open(dir.path()).unwrap();
+        let store = SessionStore::new(db.clone());
+        // Append far more than the cap: only the newest MAX_... are kept.
+        for i in 0..(MAX_SESSION_EVENTS_PER_SESSION + 50) {
+            store
+                .append_session_event("s", i, &format!(r#"{{"event":"e{i}"}}"#))
+                .unwrap();
+        }
+        let got = store.tail_session_events("s", 10_000_000).unwrap().unwrap();
+        assert_eq!(
+            got.len() as i64,
+            MAX_SESSION_EVENTS_PER_SESSION,
+            "log must stay bounded"
+        );
+        assert!(
+            !got[0].contains("e0"),
+            "oldest rows must be pruned: first={}",
+            got[0]
+        );
+    }
+
+    #[test]
+    fn session_events_survive_new_store_handle_database_reopen() {
+        // A fresh SessionStore over the same database sees the events, proving
+        // the session log survives an agent restart.
+        let dir = tempfile::tempdir().unwrap();
+        let state_root = dir.path();
+        {
+            let db = StateDb::open(state_root).unwrap();
+            let store = SessionStore::new(db);
+            store
+                .append_session_event("s", 1, r#"{"event":"started"}"#)
+                .unwrap();
+            store
+                .append_session_event("s", 2, r#"{"event":"stopped"}"#)
+                .unwrap();
+        }
+        let db = StateDb::open(state_root).unwrap();
+        let store = SessionStore::new(db);
+        let got = store.tail_session_events("s", 10).unwrap().unwrap();
+        assert_eq!(got.len(), 2, "events survive a database reopen");
+        assert!(got[1].contains("stopped"));
+    }
+
+    #[test]
+    fn delete_session_events_leaves_no_events_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StateDb::open(dir.path()).unwrap();
+        let store = SessionStore::new(db.clone());
+        for i in 0..4 {
+            store
+                .append_session_event("s", i as i64, &format!(r#"{{"event":"e{i}"}}"#))
+                .unwrap();
+        }
+        assert_eq!(
+            store.tail_session_events("s", 100).unwrap().unwrap().len(),
+            4
+        );
+        store.delete_session_events("s").unwrap();
+        // A fresh same-name session must start empty.
+        assert!(store.tail_session_events("s", 100).unwrap().is_none());
+        // Deleting an unknown session is a no-op, not an error.
+        store.delete_session_events("never-existed").unwrap();
     }
 }

@@ -385,6 +385,7 @@ fn spawn_session_thread(
     _shutdown_flag: &Arc<AtomicBool>,
     control: &Arc<SessionControl>,
     session_logs: &Arc<SessionLogs>,
+    events: crate::orchestrate::session_events::SessionEvents,
 ) -> Option<thread::JoinHandle<()>> {
     // The session thread reads its config from the shared slot at the start
     // of every iteration, so a live remote-control switch (which updates the
@@ -401,6 +402,7 @@ fn spawn_session_thread(
     control.running.store(true, Ordering::SeqCst);
     let session_logs = session_logs.clone();
     let control_clone = Arc::clone(control);
+    let events = events.clone();
 
     let handle = thread::Builder::new()
         .name(format!("session-{name}"))
@@ -412,6 +414,7 @@ fn spawn_session_thread(
                 state_clone,
                 shut_clone,
                 session_logs,
+                events,
             );
         });
 
@@ -437,6 +440,7 @@ struct SupervisorDynamicManager {
     shutdown_flag: Arc<AtomicBool>,
     controls: SessionControlRegistry,
     session_logs: Arc<SessionLogs>,
+    events: crate::orchestrate::session_events::SessionEvents,
     handles: Arc<Mutex<HashMap<String, thread::JoinHandle<()>>>>,
 }
 
@@ -541,6 +545,7 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
             &self.shutdown_flag,
             &ctrl,
             &self.session_logs,
+            self.events.clone(),
         ) {
             self.handles.lock().unwrap().insert(name.to_string(), h);
         }
@@ -601,15 +606,6 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
             std::process::exit(1);
         }
     };
-
-    log_event(
-        "supervisor",
-        &format!(
-            "Starting session supervisor (pid={}, sessions={})...",
-            std::process::id(),
-            config.sessions.len()
-        ),
-    );
 
     let shutdown_flag = Arc::new(AtomicBool::new(false));
 
@@ -711,6 +707,16 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
     // below always agrees with the engine actually launched.
     let agent_session_engine = core_config.default_session_engine.clone();
 
+    tracing::info!(
+        component = "supervisor",
+        version = crate::build_version(),
+        hosts_jobs = hosts.jobs,
+        hosts_sessions = hosts.sessions,
+        engine = agent_session_engine.as_deref().unwrap_or("default"),
+        sessions = config.sessions.len(),
+        "session supervisor started",
+    );
+
     // One-time import of the legacy JSON state file (the deprecated
     // `state_file` config key): imported once into the state db, then
     // renamed to `*.migrated`.
@@ -738,9 +744,9 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
         // JSON file) or start fresh.
         let mut restored = match load_supervisor_state(&state_root) {
             Ok(Some(prev)) => {
-                log_event(
-                    "supervisor",
-                    "Restored the previous session state from the state database",
+                tracing::debug!(
+                    component = "supervisor",
+                    "restored the previous session state from the state database"
                 );
                 prev
             }
@@ -899,6 +905,11 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
     let handles: Arc<Mutex<HashMap<String, thread::JoinHandle<()>>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
+    // The persistent, per-session *event* log (facts, not terminal output),
+    // shared by every session thread and the sessions API.
+    let session_events =
+        crate::orchestrate::session_events::SessionEvents::from_store(session_store.clone());
+
     // Spawn the initial thread for each session (file + persisted API).
     for ctrl in controls.all() {
         let name = ctrl.config.name.clone();
@@ -910,6 +921,7 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
             &shutdown_flag,
             &ctrl,
             &session_logs,
+            session_events.clone(),
         );
         if let Some(h) = handle {
             handles.lock().unwrap().insert(name, h);
@@ -973,6 +985,7 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
             shutdown_flag: shutdown_flag.clone(),
             controls: controls.clone(),
             session_logs: session_logs.clone(),
+            events: session_events.clone(),
             handles: handles.clone(),
         });
 
@@ -1074,6 +1087,7 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
                     &shutdown_flag,
                     &fresh,
                     &session_logs,
+                    session_events.clone(),
                 ) {
                     controls.insert(fresh);
                     handles.lock().unwrap().insert(name.clone(), h);
@@ -1251,6 +1265,7 @@ mod tests {
             shutdown_flag: Arc::new(AtomicBool::new(false)),
             controls: SessionControlRegistry::new(),
             session_logs: Arc::new(SessionLogs::new(1024)),
+            events: crate::orchestrate::session_events::SessionEvents::disabled(),
             handles: Arc::new(Mutex::new(HashMap::new())),
         };
         let (end, wait) = std::sync::mpsc::channel::<()>();

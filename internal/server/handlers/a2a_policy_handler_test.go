@@ -27,31 +27,31 @@ import (
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
 
-// countingSink is a logr sink that counts warn lines matching one message and
-// discards the rest, so a test can assert on how often a line is logged.
+// countingSink is a logr sink that counts lines whose message is one of the
+// given messages (at any level) and discards the rest, so a test can assert
+// on how often a line is logged.
 type countingSink struct {
-	match string
-	count *atomic.Int64
+	counts map[string]*atomic.Int64
 }
 
 func (h *countingSink) Init(logr.RuntimeInfo) {}
 func (h *countingSink) Enabled(int) bool      { return true }
 func (h *countingSink) Info(level int, msg string, _ ...any) {
-	if level < 0 && msg == h.match { // warn is logr level -1
-		h.count.Add(1)
+	if c, ok := h.counts[msg]; ok {
+		c.Add(1)
 	}
 }
 func (h *countingSink) Error(error, string, ...any)    {}
 func (h *countingSink) WithValues(...any) logr.LogSink { return h }
 func (h *countingSink) WithName(string) logr.LogSink   { return h }
 
-// useCountingLog installs a logger that counts the named warn message and
+// useCountingLog installs a logger that counts the named messages and
 // restores the previous logger on cleanup.
-func useCountingLog(t *testing.T, match string, count *atomic.Int64) {
+func useCountingLog(t *testing.T, counts map[string]*atomic.Int64) {
 	t.Helper()
 	old := logging.Base()
 	t.Cleanup(func() { logging.SetBase(old) })
-	logging.SetBase(logr.New(&countingSink{match: match, count: count}))
+	logging.SetBase(logr.New(&countingSink{counts: counts}))
 }
 
 // agentWithUnknownTeam returns an Agent whose teamRef names a team that does not
@@ -126,15 +126,22 @@ func TestA2APolicyHandler_ServesStampedBody(t *testing.T) {
 	}
 }
 
-// TestA2APolicyHandler_LogsProblemsOncePerRevision verifies a compile problem is
-// logged once per bundle revision, not once per request (the bundle is polled by
-// every agent). A new revision logs the problem once more.
-func TestA2APolicyHandler_LogsProblemsOncePerRevision(t *testing.T) {
-	var warns atomic.Int64
-	useCountingLog(t, "a2a policy compile problem", &warns)
+// TestA2APolicyHandler_LogsProblemsOnceUntilChanged verifies a compile problem
+// is logged once and stays logged until it changes: repeated requests and
+// unchanged bundle revisions do not repeat it, a different problem logs once
+// more, and a problem that disappears from the bundle closes its episode with
+// a closing line.
+func TestA2APolicyHandler_LogsProblemsOnceUntilChanged(t *testing.T) {
+	var warns, closings atomic.Int64
+	useCountingLog(t, map[string]*atomic.Int64{
+		"a2a policy compile problem":                &warns,
+		"failure ended: a2a policy compile problem": &closings,
+	})
 
-	agent := agentWithUnknownTeam("ns", "a", "team")
-	base := ctrlfake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(agent).Build()
+	// Unique names: the repetition control is process-wide and keyed by the
+	// problem text, which names the object.
+	base := ctrlfake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithObjects(agentWithUnknownTeam("log-ns", "log-a", "log-team")).Build()
 	store := a2a.NewBundleStore()
 	router, h := newTestPolicyHandler(t, base, store)
 
@@ -143,6 +150,7 @@ func TestA2APolicyHandler_LogsProblemsOncePerRevision(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	h.nowFunc = func() time.Time { return now }
 
+	// Three requests of one revision log the problem once, not per request.
 	for i := 0; i < 3; i++ {
 		w := doGetPolicy(t, router, "/api/v1/a2a/v1/policy")
 		if w.Code != http.StatusOK {
@@ -150,25 +158,53 @@ func TestA2APolicyHandler_LogsProblemsOncePerRevision(t *testing.T) {
 		}
 	}
 	if got := warns.Load(); got != 1 {
-		t.Fatalf("problem logged %d times for one revision, want 1", got)
+		t.Fatalf("problem logged %d times for three requests, want 1", got)
 	}
 
-	// A change produces a new revision and logs the problem once more. The new
-	// agent is benign (no team), so the bundle still carries exactly one problem.
-	if err := base.Create(context.Background(), &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "b", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// An unchanged problem in a new revision does not repeat the line.
 	store.MarkDirty()
 	now = now.Add(2 * time.Second)
 	w := doGetPolicy(t, router, "/api/v1/a2a/v1/policy")
 	if w.Code != http.StatusOK {
 		t.Fatalf("post-change status = %d, want 200", w.Code)
 	}
+	if got := warns.Load(); got != 1 {
+		t.Fatalf("unchanged problem logged %d times across revisions, want 1", got)
+	}
+
+	// A different problem logs once more.
+	if err := base.Create(context.Background(), agentWithUnknownTeam("log-ns", "log-b", "log-team2")); err != nil {
+		t.Fatal(err)
+	}
+	store.MarkDirty()
+	now = now.Add(2 * time.Second)
+	w = doGetPolicy(t, router, "/api/v1/a2a/v1/policy")
+	if w.Code != http.StatusOK {
+		t.Fatalf("second problem status = %d, want 200", w.Code)
+	}
 	if got := warns.Load(); got != 2 {
-		t.Fatalf("problem logged %d times across two revisions, want 2", got)
+		t.Fatalf("two problems logged %d times, want 2", got)
+	}
+
+	// Both problems disappear: each episode closes with one line, without
+	// repeating the warn.
+	if err := base.Delete(context.Background(), agentWithUnknownTeam("log-ns", "log-a", "log-team")); err != nil {
+		t.Fatal(err)
+	}
+	if err := base.Delete(context.Background(), agentWithUnknownTeam("log-ns", "log-b", "log-team2")); err != nil {
+		t.Fatal(err)
+	}
+	store.MarkDirty()
+	now = now.Add(2 * time.Second)
+	w = doGetPolicy(t, router, "/api/v1/a2a/v1/policy")
+	if w.Code != http.StatusOK {
+		t.Fatalf("clean bundle status = %d, want 200", w.Code)
+	}
+	if got := warns.Load(); got != 2 {
+		t.Fatalf("warns after the problems disappeared = %d, want 2", got)
+	}
+	if got := closings.Load(); got != 2 {
+		t.Fatalf("closing lines = %d, want 2", got)
 	}
 }
 

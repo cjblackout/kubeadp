@@ -109,9 +109,14 @@ func init() {
 
 	serverCmd.Flags().StringVar(&serverTLSCert, "tls-cert", "", "Path to a PEM server certificate. When set (together with --tls-key) the server serves HTTPS on the same port and reloads the certificate when the files change. The certificate must cover the in-cluster service DNS name. Leave empty to keep plain HTTP.")
 	serverCmd.Flags().StringVar(&serverTLSKey, "tls-key", "", "Path to the PEM private key paired with --tls-cert")
+	serverCmd.Flags().StringVar(&logLevel, "log-level", "info",
+		"Minimum severity the server emits: debug, info, warn or error.")
 }
 
 func runServer(cmd *cobra.Command, args []string) error {
+	if err := resolveLogLevel(); err != nil {
+		return err
+	}
 	// One JSON logger for everything: cap the logr verbosity at debug so no
 	// line is printed with an unnamed level, install it as the root logger,
 	// and route the klog output of the libraries through the same logger.

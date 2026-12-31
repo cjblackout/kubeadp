@@ -178,7 +178,7 @@ describe('AgentDetailPage', () => {
 
     expect(screen.getByText(/Worker loaded global instructions from \/etc\/kubeadp-agent\/instructions\/global\.md/)).toBeInTheDocument();
     expect(screen.getByText(/Invisible/)).toBeInTheDocument();
-    expect(screen.getByText(/worker\.sandbox\.roPaths/)).toBeInTheDocument();
+    expect(screen.getByText(/spec\.grants\.roPaths of the Job, Session or Project/)).toBeInTheDocument();
   });
 
   it('shows "New Job" button', async () => {
@@ -318,6 +318,37 @@ describe('AgentDetailPage', () => {
     // Workspace volume: 3.0 GiB used of 20.0 GiB requested.
     expect(screen.getByText(/3\.0 GiB 20\.0 GiB/)).toBeInTheDocument();
   });
+
+  it('shows wanted and actual claim size when they differ', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/agents/:name', ({ params }) =>
+        HttpResponse.json({
+          name: params.name,
+          namespace: params.namespace,
+          persistence: {
+            sessions: { size: '5Gi', storageClassName: 'local-path' },
+            workspace: { size: '10Gi', storageClassName: 'standard' },
+          },
+          workerStatus: {
+            storage: {
+              sessions: { usedBytes: 512 * 1024 * 1024, requestedBytes: 1024 * 1024 * 1024 },
+              workspace: { usedBytes: 2 * 1024 * 1024 * 1024, requestedBytes: 10 * 1024 * 1024 * 1024 },
+            },
+          },
+        }),
+      ),
+    );
+
+    renderAgentDetailPage('test', 'mismatch-agent');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('1.0 GiB (wanted 5Gi)')).toBeInTheDocument();
+    expect(screen.getByText('Claim', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('10Gi')).toBeInTheDocument();
+  });
 });
 
 describe('AgentDetailPage — session sections (orchestrator)', () => {
@@ -390,7 +421,11 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Running session sess-1/ }));
     await userEvent.click(within(drawer()).getByRole('button', { name: 'Log' }));
 
-    expect(await screen.findAllByText(/session log line/)).toHaveLength(3);
+    // The session log shows readable event rows (verb + message), not raw JSON.
+    expect(await screen.findAllByText(/STARTED/)).not.toHaveLength(0);
+    expect(await screen.findByText(/Session sess-1 started/)).toBeInTheDocument();
+    expect(await screen.findByText(/SIGNED IN\s+sign-in restored/)).toBeInTheDocument();
+    expect(await screen.findByText(/Turn 1 finished on sess-1/)).toBeInTheDocument();
   });
 
   it('hides the Message option for an orchestrator session', async () => {

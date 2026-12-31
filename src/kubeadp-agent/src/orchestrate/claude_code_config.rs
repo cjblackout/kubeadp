@@ -85,6 +85,9 @@ fn check_cfg_satisfied(map: &serde_json::Map<String, Value>, workdirs: &[&Path])
     if map.get("bypassPermissionsModeAccepted") != Some(&Value::Bool(true)) {
         return false;
     }
+    if map.get("hasSeenAutoDefaultNudge") != Some(&Value::Bool(true)) {
+        return false;
+    }
     if let Some(Value::Object(ref projects)) = map.get("projects") {
         for dir in workdirs {
             let dir_key = dir.to_string_lossy().to_string();
@@ -114,6 +117,11 @@ fn update_cfg_map(map: &mut serde_json::Map<String, Value>, workdirs: &[&Path]) 
     }
     if map.get("bypassPermissionsModeAccepted") != Some(&Value::Bool(true)) {
         map.insert("bypassPermissionsModeAccepted".to_string(), json!(true));
+    }
+    // The question for another default permission mode, which a start without a
+    // valid sign-in shows, takes every message until somebody answers it.
+    if map.get("hasSeenAutoDefaultNudge") != Some(&Value::Bool(true)) {
+        map.insert("hasSeenAutoDefaultNudge".to_string(), json!(true));
     }
     if !map.contains_key("projects") || !map["projects"].is_object() {
         map.insert("projects".to_string(), json!({}));
@@ -332,6 +340,7 @@ fn update_a2a_hooks(map: &mut serde_json::Map<String, Value>) {
 ///   - hasCompletedOnboarding=true
 ///   - theme (present with any value)
 ///   - bypassPermissionsModeAccepted=true
+///   - hasSeenAutoDefaultNudge=true
 ///   - projects[<each workdir>].hasTrustDialogAccepted=true
 ///   - settings: skipDangerousModePermissionPrompt=true
 ///   - settings: permissions.defaultMode="bypassPermissions"
@@ -450,6 +459,7 @@ mod tests {
         assert_eq!(cfg_json["theme"], "dark");
         assert_eq!(cfg_json["lastOnboardingVersion"], "2.1.278");
         assert_eq!(cfg_json["bypassPermissionsModeAccepted"], true);
+        assert_eq!(cfg_json["hasSeenAutoDefaultNudge"], true);
         assert_eq!(
             cfg_json["projects"]["/home/coder"]["hasTrustDialogAccepted"],
             true
@@ -608,7 +618,7 @@ mod tests {
         let workdirs = vec![Path::new("/workspace/custom")];
 
         // Custom formatting: minified single-line JSON, custom theme, custom onboarding version, extra keys
-        let custom_cfg = r#"{"extraKey":"val","theme":"my-solarized","hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true,"lastOnboardingVersion":"0.9.0","projects":{"/workspace/custom":{"hasTrustDialogAccepted":true,"customProjectMeta":123}}}"#;
+        let custom_cfg = r#"{"extraKey":"val","theme":"my-solarized","hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true,"hasSeenAutoDefaultNudge":true,"lastOnboardingVersion":"0.9.0","projects":{"/workspace/custom":{"hasTrustDialogAccepted":true,"customProjectMeta":123}}}"#;
         let custom_settings = r#"{"unrelated":true,"skipDangerousModePermissionPrompt":true,"permissions":{"defaultMode":"bypassPermissions","extra":1}}"#;
 
         fs::write(&cfg_path, custom_cfg).unwrap();

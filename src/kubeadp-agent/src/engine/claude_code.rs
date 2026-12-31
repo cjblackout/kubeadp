@@ -1253,6 +1253,20 @@ impl Engine for ClaudeCodeEngine {
         let mut cmd = std::process::Command::new(&program);
         cmd.args(["auth", "logout"]);
         let _ = crate::core::reaper::output_tracked(&mut cmd);
+        let _ = crate::core::auth::remove_secret_file(
+            &config.home.join(".claude").join(".credentials.json"),
+        );
+        if let Err(e) = crate::core::run_home::remove_sign_in_from_all_runs(
+            &config.state_root,
+            crate::core::run_home::CLAUDE_SIGN_IN,
+        ) {
+            tracing::warn!(
+                component = "claude-code",
+                error = %format!("{e:#}"),
+                action = "ignored",
+                "failed to remove Claude Code sign-in copies from runs"
+            );
+        }
         forget_auth_answers();
         Ok(())
     }
@@ -1409,7 +1423,7 @@ impl Engine for ClaudeCodeEngine {
 
     fn auth_submit_code(
         &self,
-        _config: &crate::core::config::Config,
+        config: &crate::core::config::Config,
         code: &str,
     ) -> Result<crate::core::auth::AuthResult, EngineError> {
         let no_flow = || {
@@ -1538,6 +1552,11 @@ impl Engine for ClaudeCodeEngine {
             }
             return Err(EngineError::Internal(message));
         }
+        crate::core::run_home::hand_out_sign_in_to_all_runs(
+            &config.home,
+            &config.state_root,
+            crate::core::run_home::CLAUDE_SIGN_IN,
+        );
         forget_auth_answers();
 
         Ok(crate::core::auth::AuthResult {

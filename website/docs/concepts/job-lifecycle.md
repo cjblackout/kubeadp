@@ -33,13 +33,17 @@ The controller records `status.worker.live`, `status.worker.observedAt`, and `st
 
 If the worker no longer has a record for the Job (for example, after a restart without persistence), the Job fails with worker status `lost`.
 
+## Resume after an Agent restart
+
+The worker resumes its interrupted jobs on startup, and the controller follows that: a Job that ended `self-terminated` (or was given up as `lost`) because its Agent restarted is compared with its worker job after the restart, and when the worker runs the job again the Job returns to `Running` with the `Ready` reason `JobResumed` — the `completionTime` is removed, the first `startTime` is kept, and the timeout and stall clocks go on. The comparison is triggered by a change of the Agent's server pod and by the periodic re-check inside the 24 h reopen window (immediately after a controller restart). A retry request that waits for that Job is answered as done by the resumed run, without starting a second turn; a retry with a prompt delivers the prompt to the running job as a message, once. The Job counts against the capacity of the Agent once. A Job the user stopped or killed, or that ended `done` or `failed`, is never reopened.
+
 ## Stall recovery
 
 Keep `stallPolicy` enabled (the default) unless you want stalled runs left idle for manual inspection. When a `Running` Job shows no activity and no live descendant process beyond the stall threshold, the controller flags `JobStalled`, stops the current turn, and retries the same worker job with a follow-up prompt that keeps the worktree and conversation. Attempts back off exponentially and abort as `Failed` (`JobStalled`) after `stallPolicy.maxRetries`. When disabled, the controller only sets `WorkerSyncStale` and emits a Warning event.
 
 ## Deletion and finalizer
 
-The `kubeadp.io/worker-job` finalizer kills a running worker job and cleans its workspace on deletion. An unreachable worker does not block deletion. To keep the worker job after deleting the `Job`, set annotation `kubeadp.io/retain-worker-job: "true"` before deleting.
+The `kubeadp.io/worker-job` finalizer kills a running worker job and cleans its workspace on deletion. An unreachable worker does not block deletion: the job ID is recorded on the `Agent` (`kubeadp.io/pending-job-cleanups`, bounded) and cleaned once the worker is reachable again. Retained, adopted, and foreign worker jobs are never cleaned, and a worktree shared with another worker job is skipped. To keep the worker job after deleting the `Job`, set annotation `kubeadp.io/retain-worker-job: "true"` before deleting.
 
 ## Related pages
 

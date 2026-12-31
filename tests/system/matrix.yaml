@@ -382,13 +382,13 @@ rows:
     cases:
     - J7-04
     - J7-07
-    note: the session log carries injected message lines; tail keeps the last N lines
+    note: the session log lists events as JSON lines and never the text of a message; tail keeps the last N events
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agentsessions/{name}/message
     capability: session.message
     cases:
     - J7-04
-    note: a non-empty message -> 202 and appears in the session log; empty -> 400
+    note: a non-empty message -> 202; empty -> 400
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal
     capability: unproven.terminal

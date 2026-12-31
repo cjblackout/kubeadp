@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 
 /// Written by repo-sync after every fetch: the depth the history was fetched
 /// with. Its presence says that the repository keeps its history.
@@ -47,6 +47,33 @@ pub fn git_dir(workspace_root: &Path, checkout: &Path) -> Option<PathBuf> {
     .then(|| git_dir.to_path_buf())
 }
 
+/// The file beside the source `root` that says that a folder is in the place of
+/// its checkout. Repo-sync writes and removes it; the start script of the Agent
+/// removes it for a project without repositories.
+pub fn place_taken_marker(root: &Path) -> Option<PathBuf> {
+    let name = root.file_name()?.to_str()?;
+    Some(root.parent()?.join(format!(".place-taken-{name}")))
+}
+
+/// Fails when repo-sync could not put the checkout of the repository `key` in
+/// its place yet, because a folder is there.
+pub fn require_checkout(workspace_root: &Path, key: &str, checkout: &Path) -> Result<()> {
+    let Some((project, context)) = crate::core::workspace_layout::split_key(key) else {
+        return Ok(());
+    };
+    let root = workspace_root
+        .join(".roots")
+        .join(format!("{project}.{context}"));
+    if place_taken_marker(&root).is_some_and(|m| m.exists()) {
+        bail!(
+            "the repository '{key}' has no checkout yet: another folder is in its place, {}; \
+             the log of repo-sync names the cause and the remedy",
+            checkout.display()
+        );
+    }
+    Ok(())
+}
+
 /// The objects a run on the repository `key` reads from its source.
 pub fn borrowed_objects(config: &crate::core::config::Config, key: &str) -> Option<PathBuf> {
     crate::core::workspace_layout::split_key(key)?;
@@ -66,23 +93,55 @@ pub fn borrowed_in_project(config: &crate::core::config::Config, project: &str) 
 }
 
 /// Makes the new git directory `git_dir` borrow the objects of `source`. The
-/// boundary of a shallow history is copied once: the history of the source only
-/// grows, so it stays valid, and later refs bring their own.
+/// boundary of a shallow history is the union of the lines already in `git_dir`
+/// and those of `source`, so a repository made before its source kept its
+/// boundary is repaired at every call. It is written atomically and only when
+/// it changes; the alternates file is kept pointing at the source.
 pub fn borrow_objects(git_dir: &Path, source: &Path) -> Result<()> {
     let info = git_dir.join("objects").join("info");
     fs::create_dir_all(&info).with_context(|| format!("failed to create {}", info.display()))?;
     let alternates = info.join("alternates");
     let wanted = format!("{}\n", source.join("objects").display());
-    if fs::read_to_string(&alternates).ok().as_deref() == Some(wanted.as_str()) {
-        return Ok(());
+    if fs::read_to_string(&alternates).ok().as_deref() != Some(wanted.as_str()) {
+        fs::write(&alternates, wanted)
+            .with_context(|| format!("failed to write {}", alternates.display()))?;
     }
-    let shallow = source.join("shallow");
-    if shallow.is_file() && !git_dir.join("shallow").exists() {
-        fs::copy(&shallow, git_dir.join("shallow"))
-            .with_context(|| format!("failed to copy {}", shallow.display()))?;
+    // The boundary: the union of the lines this repository already has and the
+    // source's. Repo-sync never removes a line it wrote, so keeping the old
+    // lines only makes the job's own boundary a little wider than the source's
+    // latest one -- never wrong for walking the history, because git only
+    // stops at a boundary it knows and what is borrowed stays valid.
+    let from = |path: &Path| -> Vec<String> {
+        fs::read_to_string(path)
+            .map(|s| {
+                s.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let shallow_path = git_dir.join("shallow");
+    let mut lines = from(&shallow_path);
+    for line in from(&source.join("shallow")) {
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
     }
-    fs::write(&alternates, wanted)
-        .with_context(|| format!("failed to write {}", alternates.display()))
+    if !lines.is_empty() {
+        let content = format!("{}\n", lines.join("\n"));
+        if fs::read_to_string(&shallow_path).ok().as_deref() != Some(content.as_str()) {
+            let dir = git_dir;
+            let mut tmp = tempfile::NamedTempFile::new_in(dir)
+                .with_context(|| format!("failed to create a temp file in {}", dir.display()))?;
+            std::io::Write::write_all(&mut tmp, content.as_bytes())
+                .with_context(|| format!("failed to write {}", shallow_path.display()))?;
+            tmp.persist(&shallow_path)
+                .with_context(|| format!("failed to write {}", shallow_path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// The arguments of the git that takes over the branches of `source`.
@@ -129,6 +188,11 @@ pub fn request_refresh(source: &Path, timeout: Duration) -> Result<Refresh> {
             return Ok(Refresh::Failed);
         }
         if !request.exists() {
+            // The answer may have come between the two looks: a failure renames
+            // the request, a success removes it.
+            if fs::remove_file(&failed).is_ok() {
+                return Ok(Refresh::Failed);
+            }
             return Ok(Refresh::Done);
         }
         if Instant::now() >= deadline {
@@ -237,5 +301,56 @@ mod tests {
         fs::remove_file(&checkout).unwrap();
         std::os::unix::fs::symlink(&planted, &checkout).unwrap();
         assert_eq!(git_dir(ws, &checkout), None);
+    }
+
+    fn borrow_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let git_dir = tmp.path().join("job.git");
+        let source = tmp.path().join("source.git");
+        fs::create_dir_all(git_dir.join("objects").join("info")).unwrap();
+        fs::create_dir_all(source.join("objects")).unwrap();
+        (tmp, git_dir, source)
+    }
+
+    #[test]
+    fn borrow_objects_unions_an_old_boundary_with_the_source() {
+        let (_tmp, git_dir, source) = borrow_fixture();
+        // The job repository predates its source and carries an older, narrower
+        // boundary.
+        fs::write(git_dir.join("shallow"), "aaaa\n").unwrap();
+        fs::write(source.join("shallow"), "aaaa\nbbbb\n").unwrap();
+
+        borrow_objects(&git_dir, &source).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(git_dir.join("shallow")).unwrap(),
+            "aaaa\nbbbb\n",
+            "the boundary is the union of both, in the job's order first"
+        );
+        assert_eq!(
+            fs::read_to_string(git_dir.join("objects").join("info").join("alternates")).unwrap(),
+            format!("{}\n", source.join("objects").display()),
+            "the borrow is in place"
+        );
+    }
+
+    #[test]
+    fn borrow_objects_is_idempotent() {
+        let (_tmp, git_dir, source) = borrow_fixture();
+        fs::write(source.join("shallow"), "aaaa\nbbbb\n").unwrap();
+        borrow_objects(&git_dir, &source).unwrap();
+        let after_first = fs::read_to_string(git_dir.join("shallow")).unwrap();
+
+        borrow_objects(&git_dir, &source).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(git_dir.join("shallow")).unwrap(),
+            after_first,
+            "a second call rewrites nothing (idempotence)"
+        );
+        assert_eq!(
+            fs::read_to_string(git_dir.join("objects").join("info").join("alternates")).unwrap(),
+            format!("{}\n", source.join("objects").display())
+        );
     }
 }

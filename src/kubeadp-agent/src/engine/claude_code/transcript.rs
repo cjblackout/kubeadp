@@ -269,6 +269,331 @@ pub fn transcript_path(claude_dir: &Path, session_id: &str, workdir: &Path) -> s
         .join(format!("{session_id}.jsonl"))
 }
 
+/// Structured authentication outcome extracted from one line of a Claude Code
+/// main-conversation transcript (`~/.claude/projects/<slug>/<session>.jsonl`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranscriptAuthEvent {
+    /// A structured API authentication failure (`isApiErrorMessage: true` with
+    /// `authentication_failed` / `authentication_error` / `invalid_api_key` or
+    /// HTTP status `401`).
+    AuthError,
+    /// A real non-error assistant answer, ending any prior signed-out state.
+    Success,
+}
+
+/// Parses one JSONL line of a Claude Code transcript for structured
+/// authentication events.
+///
+/// Only top-level entries of the main conversation (`isSidechain != true`) are
+/// inspected. Text from users, normal assistant answers, tools, or sidechains
+/// never triggers [`TranscriptAuthEvent::AuthError`].
+pub fn parse_transcript_auth_event(line: &str) -> Option<TranscriptAuthEvent> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || !trimmed.starts_with('{') {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    if value.get("isSidechain").and_then(|v| v.as_bool()) == Some(true) {
+        return None;
+    }
+    if value.get("type").and_then(|v| v.as_str()) != Some("assistant") {
+        return None;
+    }
+    let is_api_error = value
+        .get("isApiErrorMessage")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if is_api_error {
+        let error_kind = value
+            .get("error")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_ascii_lowercase());
+        if matches!(
+            error_kind.as_deref(),
+            Some("authentication_failed" | "authentication_error" | "invalid_api_key")
+        ) {
+            return Some(TranscriptAuthEvent::AuthError);
+        }
+        let status = value
+            .get("status")
+            .or_else(|| value.get("statusCode"))
+            .or_else(|| value.get("message").and_then(|m| m.get("status")))
+            .and_then(|v| v.as_u64());
+        if status == Some(401) {
+            return Some(TranscriptAuthEvent::AuthError);
+        }
+        if let Some(parts) = value
+            .get("message")
+            .and_then(|m| m.get("content"))
+            .and_then(|c| c.as_array())
+        {
+            for part in parts {
+                if let Some(text) = part.get("text").and_then(|t| t.as_str()) {
+                    let lower = text.trim_start().to_ascii_lowercase();
+                    if lower.starts_with("failed to authenticate")
+                        || lower.starts_with("api error: 401")
+                        || lower.starts_with("invalid bearer token")
+                        || lower.starts_with("oauth token has expired")
+                    {
+                        return Some(TranscriptAuthEvent::AuthError);
+                    }
+                }
+            }
+        }
+        return None;
+    }
+
+    // A non-error assistant message with content ends a prior signed-out state.
+    let has_content = value
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_array())
+        .is_some_and(|a| !a.is_empty());
+    if has_content {
+        return Some(TranscriptAuthEvent::Success);
+    }
+    None
+}
+
+/// A structured API error recorded in a Claude Code main transcript
+/// (`isApiErrorMessage: true`): the engine's error kind and the HTTP status,
+/// either of which may be absent. Used to classify an exit from a reliable
+/// source instead of from free terminal text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptApiError {
+    /// The engine's `error` kind, lowercased (`rate_limit`, `invalid_api_key`, ...).
+    pub error_kind: Option<String>,
+    /// The HTTP status (`status`, `statusCode` or `message.status`).
+    pub status: Option<u64>,
+}
+
+/// Parses one transcript line into the API error it records. `None` for every
+/// other line and for sidechains, as in [`parse_transcript_auth_event`].
+pub fn parse_transcript_api_error(line: &str) -> Option<TranscriptApiError> {
+    let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    if value.get("isSidechain").and_then(|v| v.as_bool()) == Some(true)
+        || value.get("type").and_then(|v| v.as_str()) != Some("assistant")
+        || value.get("isApiErrorMessage").and_then(|v| v.as_bool()) != Some(true)
+    {
+        return None;
+    }
+    Some(TranscriptApiError {
+        error_kind: value
+            .get("error")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_ascii_lowercase()),
+        status: value
+            .get("status")
+            .or_else(|| value.get("statusCode"))
+            .or_else(|| value.get("message").and_then(|m| m.get("status")))
+            .and_then(|v| v.as_u64()),
+    })
+}
+
+/// Incremental reader that watches newly appended complete lines of a Claude
+/// Code transcript starting at the process start offset so pre-existing entries
+/// are never re-evaluated.
+#[derive(Debug, Clone)]
+pub struct TranscriptAuthTracker {
+    offset: u64,
+    partial: Vec<u8>,
+    pub auth_error: bool,
+    /// The API error the conversation stands at; an answer after it clears it.
+    pub api_error: Option<TranscriptApiError>,
+}
+
+impl TranscriptAuthTracker {
+    /// Creates a tracker positioned at the current end of `path` (`0` if absent).
+    pub fn at_end(path: &Path) -> Self {
+        let offset = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        Self {
+            offset,
+            partial: Vec::new(),
+            auth_error: false,
+            api_error: None,
+        }
+    }
+
+    /// Reads any newly appended complete lines from `path` and updates
+    /// [`Self::auth_error`]. Returns `true` when `auth_error` transitioned to
+    /// `true` during this poll.
+    pub fn poll(&mut self, path: &Path) -> bool {
+        use std::io::{Read as _, Seek as _, SeekFrom};
+        let Ok(meta) = std::fs::metadata(path) else {
+            return false;
+        };
+        let len = meta.len();
+        if len < self.offset {
+            // File was truncated or replaced; start from the beginning.
+            self.offset = 0;
+            self.partial.clear();
+        }
+        if len == self.offset {
+            return false;
+        }
+        let Ok(mut file) = std::fs::File::open(path) else {
+            return false;
+        };
+        if file.seek(SeekFrom::Start(self.offset)).is_err() {
+            return false;
+        }
+        // Cap each incremental read to 4 MiB so a huge burst stays bounded.
+        let mut buf = Vec::new();
+        let to_read = (len - self.offset).min(4 * 1024 * 1024);
+        if file.take(to_read).read_to_end(&mut buf).is_err() {
+            return false;
+        }
+        self.offset += buf.len() as u64;
+        self.partial.extend_from_slice(&buf);
+
+        let was_error = self.auth_error;
+        while let Some(nl) = self.partial.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = self.partial.drain(..=nl).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
+            if let Some(error) = parse_transcript_api_error(&line) {
+                self.api_error = Some(error);
+            }
+            match parse_transcript_auth_event(&line) {
+                Some(TranscriptAuthEvent::AuthError) => self.auth_error = true,
+                Some(TranscriptAuthEvent::Success) => {
+                    self.auth_error = false;
+                    self.api_error = None;
+                }
+                None => {}
+            }
+        }
+        !was_error && self.auth_error
+    }
+
+    /// Switches the tracker to a new transcript file and resets the read offset
+    /// to `0` so the entire new conversation is scanned.
+    pub fn switch_to(&mut self, path: &Path) -> bool {
+        self.offset = 0;
+        self.partial.clear();
+        self.auth_error = false;
+        self.api_error = None;
+        self.poll(path)
+    }
+}
+
+/// Two transcripts written within this time do not tell which one is active.
+const SAME_TIME: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Outcome of scanning a session's project folder for the active main
+/// transcript written after process start (for example after `/clear` or a
+/// fork).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActiveTranscript {
+    /// Keep watching the current transcript file.
+    Unchanged,
+    /// Exactly one newer main transcript file was identified.
+    Switched {
+        path: std::path::PathBuf,
+        session_id: String,
+    },
+    /// Two or more candidate transcript files changed at the same time; the
+    /// active conversation cannot be determined with certainty.
+    Ambiguous,
+}
+
+/// Verifies that a transcript file's `sessionId` JSON field (when present on
+/// any of its first lines) matches `expected_stem`. Returns `false` if a line
+/// reports a different session id.
+fn file_session_id_matches(path: &Path, expected_stem: &str) -> bool {
+    use std::io::{BufRead as _, BufReader};
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    for line in BufReader::new(file).lines().take(20).flatten() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if let Some(sid) = val.get("sessionId").and_then(|v| v.as_str()) {
+                return sid.trim() == expected_stem;
+            }
+        }
+    }
+    true
+}
+
+/// Scans only the direct children of `current`'s project directory (never
+/// sub-agent subdirectories) for `*.jsonl` files started or modified at or
+/// after `started_at`. A `previous` transcript counts again only when it was
+/// written clearly later than the current one: the user went back to it.
+pub fn discover_active_transcript(
+    current: &Path,
+    started_at: std::time::SystemTime,
+    previous: &std::collections::HashSet<std::path::PathBuf>,
+) -> ActiveTranscript {
+    let Some(project_dir) = current.parent() else {
+        return ActiveTranscript::Unchanged;
+    };
+    let Ok(entries) = std::fs::read_dir(project_dir) else {
+        return ActiveTranscript::Unchanged;
+    };
+    let current_modified = std::fs::metadata(current).and_then(|m| m.modified()).ok();
+    let mut new_cands: Vec<(std::path::PathBuf, String, std::time::SystemTime)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == current {
+            continue;
+        }
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        if modified < started_at {
+            continue;
+        }
+        if previous.contains(&path) && current_modified.is_some_and(|c| modified <= c + SAME_TIME) {
+            continue;
+        }
+        let Some(stem) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty() && !s.contains('/') && !s.contains('\\'))
+            .map(ToOwned::to_owned)
+        else {
+            continue;
+        };
+        if !file_session_id_matches(&path, &stem) {
+            continue;
+        }
+        new_cands.push((path, stem, modified));
+    }
+
+    match new_cands.len() {
+        0 => ActiveTranscript::Unchanged,
+        1 => {
+            let (path, session_id, _) = new_cands.remove(0);
+            ActiveTranscript::Switched { path, session_id }
+        }
+        _ => {
+            new_cands.sort_by_key(|c| std::cmp::Reverse(c.2));
+            let gap = new_cands[0]
+                .2
+                .duration_since(new_cands[1].2)
+                .unwrap_or_default();
+            if gap <= SAME_TIME {
+                ActiveTranscript::Ambiguous
+            } else {
+                let (path, session_id, _) = new_cands.remove(0);
+                ActiveTranscript::Switched { path, session_id }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,5 +868,200 @@ mod tests {
                 tokens_after: None,
             }]
         ));
+    }
+
+    #[test]
+    fn parse_transcript_auth_event_ignores_prose_tools_and_sidechains() {
+        // User text mentioning auth errors must never match.
+        let user = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"API Error: 401 authentication_failed OAuth token has expired"}]}}"#;
+        assert_eq!(parse_transcript_auth_event(user), None);
+
+        // Normal assistant answer quoting auth error text is a Success, not an error.
+        let normal = r#"{"type":"assistant","isApiErrorMessage":false,"message":{"role":"assistant","content":[{"type":"text","text":"Failed to authenticate: invalid_grant happens when expired"}]}}"#;
+        assert_eq!(
+            parse_transcript_auth_event(normal),
+            Some(TranscriptAuthEvent::Success)
+        );
+
+        // Sidechain API error must be ignored.
+        let sidechain = r#"{"type":"assistant","isSidechain":true,"isApiErrorMessage":true,"error":"authentication_failed","message":{"role":"assistant","content":[{"type":"text","text":"Failed to authenticate"}]}}"#;
+        assert_eq!(parse_transcript_auth_event(sidechain), None);
+
+        // Non-auth API error (e.g. rate limit) must be ignored.
+        let rate_limit = r#"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","status":429,"message":{"role":"assistant","content":[{"type":"text","text":"Rate limit exceeded"}]}}"#;
+        assert_eq!(parse_transcript_auth_event(rate_limit), None);
+
+        // Structured auth errors match.
+        let err_kind = r#"{"type":"assistant","isApiErrorMessage":true,"error":"authentication_failed","message":{"role":"assistant","content":[{"type":"text","text":"Not signed in"}]}}"#;
+        assert_eq!(
+            parse_transcript_auth_event(err_kind),
+            Some(TranscriptAuthEvent::AuthError)
+        );
+        let err_status = r#"{"type":"assistant","isApiErrorMessage":true,"status":401,"message":{"role":"assistant","content":[{"type":"text","text":"Unauthorized"}]}}"#;
+        assert_eq!(
+            parse_transcript_auth_event(err_status),
+            Some(TranscriptAuthEvent::AuthError)
+        );
+        let err_text = r#"{"type":"assistant","isApiErrorMessage":true,"message":{"role":"assistant","content":[{"type":"text","text":"Failed to authenticate. API Error: 401"}]}}"#;
+        assert_eq!(
+            parse_transcript_auth_event(err_text),
+            Some(TranscriptAuthEvent::AuthError)
+        );
+    }
+
+    #[test]
+    fn tracker_keeps_the_api_error_the_run_ended_at() {
+        use std::io::Write as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("s.jsonl");
+        let rate = r#"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","status":429,"message":{"role":"assistant","content":[{"type":"text","text":"Rate limit exceeded"}]}}"#;
+        let side = r#"{"type":"assistant","isSidechain":true,"isApiErrorMessage":true,"error":"overloaded_error","status":529}"#;
+        let answer = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hello"}]}}"#;
+        let mut f = std::fs::File::create(&path).unwrap();
+        // An error of an earlier run says nothing about this one.
+        writeln!(f, "{rate}").unwrap();
+        let mut tracker = TranscriptAuthTracker::at_end(&path);
+        tracker.poll(&path);
+        assert_eq!(tracker.api_error, None);
+        writeln!(f, "{side}").unwrap();
+        tracker.poll(&path);
+        assert_eq!(tracker.api_error, None);
+        writeln!(f, "{rate}").unwrap();
+        tracker.poll(&path);
+        assert_eq!(
+            tracker.api_error,
+            Some(TranscriptApiError {
+                error_kind: Some("rate_limit".to_string()),
+                status: Some(429),
+            })
+        );
+        // The conversation went on: the error is over.
+        writeln!(f, "{answer}").unwrap();
+        tracker.poll(&path);
+        assert_eq!(tracker.api_error, None);
+    }
+
+    #[test]
+    fn transcript_auth_tracker_ignores_old_entries_and_clears_on_success() {
+        use std::io::Write as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("s.jsonl");
+        let err_line = r#"{"type":"assistant","isApiErrorMessage":true,"error":"authentication_failed","message":{"role":"assistant","content":[{"type":"text","text":"Failed to authenticate"}]}}"#;
+        let ok_line = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hello"}]}}"#;
+
+        // Pre-existing error before process start is ignored.
+        std::fs::write(&path, format!("{err_line}\n")).unwrap();
+        let mut tracker = TranscriptAuthTracker::at_end(&path);
+        assert!(!tracker.poll(&path));
+        assert!(!tracker.auth_error);
+
+        // Appended error triggers auth_error.
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        writeln!(f, "{err_line}").unwrap();
+        assert!(tracker.poll(&path));
+        assert!(tracker.auth_error);
+
+        // Subsequent real assistant answer clears auth_error.
+        writeln!(f, "{ok_line}").unwrap();
+        assert!(!tracker.poll(&path));
+        assert!(!tracker.auth_error);
+    }
+
+    #[test]
+    fn discover_active_transcript_follows_clear_ignores_subagents_and_detects_ambiguity() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let started_at = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
+        let initial = dir.join("old-sid.jsonl");
+        std::fs::write(
+            &initial,
+            "{\"type\":\"system\",\"sessionId\":\"old-sid\"}\n",
+        )
+        .unwrap();
+
+        // Sub-agent transcript in a nested directory must be ignored.
+        let sub_dir = dir.join("old-sid").join("subagents");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        std::fs::write(
+            sub_dir.join("sub-sid.jsonl"),
+            "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"error\":\"authentication_failed\",\"sessionId\":\"sub-sid\"}\n",
+        )
+        .unwrap();
+        let empty = std::collections::HashSet::new();
+        assert_eq!(
+            discover_active_transcript(&initial, started_at, &empty),
+            ActiveTranscript::Unchanged
+        );
+
+        // File with mismatched sessionId must be ignored.
+        let mismatched = dir.join("wrong-name.jsonl");
+        std::fs::write(
+            &mismatched,
+            "{\"type\":\"system\",\"sessionId\":\"other-sid\"}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            discover_active_transcript(&initial, started_at, &empty),
+            ActiveTranscript::Unchanged
+        );
+        std::fs::remove_file(&mismatched).unwrap();
+
+        // Single new main transcript after /clear is selected.
+        let cleared = dir.join("new-sid.jsonl");
+        std::fs::write(
+            &cleared,
+            "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"error\":\"authentication_failed\",\"sessionId\":\"new-sid\"}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            discover_active_transcript(&initial, started_at, &empty),
+            ActiveTranscript::Switched {
+                path: cleared.clone(),
+                session_id: "new-sid".to_string(),
+            }
+        );
+
+        // Switching the tracker reads the new file from offset 0.
+        let mut tracker = TranscriptAuthTracker::at_end(&initial);
+        assert!(tracker.switch_to(&cleared));
+        assert!(tracker.auth_error);
+
+        // Never ping-pong back to the previous transcript.
+        let mut previous = std::collections::HashSet::new();
+        previous.insert(initial.clone());
+        assert_eq!(
+            discover_active_transcript(&cleared, started_at, &previous),
+            ActiveTranscript::Unchanged
+        );
+
+        // Back to the previous conversation: it is written again, later.
+        std::fs::File::options()
+            .write(true)
+            .open(&initial)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(
+            discover_active_transcript(&cleared, started_at, &previous),
+            ActiveTranscript::Switched {
+                path: initial.clone(),
+                session_id: "old-sid".to_string(),
+            }
+        );
+
+        // Two candidates modified at the same time -> Ambiguous.
+        let second = dir.join("fork-sid.jsonl");
+        std::fs::write(
+            &second,
+            "{\"type\":\"system\",\"sessionId\":\"fork-sid\"}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            discover_active_transcript(&initial, started_at, &empty),
+            ActiveTranscript::Ambiguous
+        );
     }
 }

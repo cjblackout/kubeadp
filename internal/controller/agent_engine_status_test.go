@@ -122,7 +122,7 @@ func TestUpdateAgentStatus_RecordsEffectiveEngine(t *testing.T) {
 				WithStatusSubresource(tc.agent).
 				Build()
 			r := &AgentReconciler{Client: c, Scheme: scheme}
-			if err := r.updateAgentStatus(context.Background(), tc.agent); err != nil {
+			if err := r.updateAgentStatus(context.Background(), tc.agent, nil); err != nil {
 				t.Fatalf("updateAgentStatus() error = %v", err)
 			}
 			var got kubeadpv1alpha1.Agent

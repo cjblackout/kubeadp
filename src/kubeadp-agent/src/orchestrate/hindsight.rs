@@ -128,6 +128,20 @@ pub fn on_session_turn_end_enqueue(
     if !resolve_turn_sync_enabled(hindsight_enabled, agent_turn_sync, session_turn_sync) {
         return Ok(false);
     }
+    record_turn_end(state_root, session_id, bank, turn_key, assistant_text, true)
+}
+
+/// Records the final assistant answer of a turn. With `save_due` the open
+/// segment is queued when its save is due; without it the text waits for the
+/// end of the session. Returns `true` when a segment was queued.
+pub fn record_turn_end(
+    state_root: &Path,
+    session_id: &str,
+    bank: &str,
+    turn_key: Option<&str>,
+    assistant_text: &str,
+    save_due: bool,
+) -> Result<bool> {
     let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
     if let Some(key) = turn_key {
         if sess.last_saved_turn_key.as_deref() == Some(key) {
@@ -139,14 +153,14 @@ pub fn on_session_turn_end_enqueue(
         sess.last_saved_turn_key = Some(key.to_string());
     }
     sess.record_turn_text("", assistant_text, state_root)?;
-    if sess.segment_due(Utc::now(), false) {
+    if save_due && sess.segment_due(Utc::now(), false) {
         let mut queue = HindsightRetainQueue::load(state_root)?;
         let saved = sess.enqueue_current_segment(state_root, &mut queue, bank)?;
         if saved {
             record_memory_bank(state_root, bank);
             return Ok(true);
         }
-    } else if turn_key.is_some() {
+    } else if turn_key.is_some() || !save_due {
         sess.save(state_root)?;
     }
     Ok(false)
@@ -217,10 +231,38 @@ pub fn on_session_end(
 /// suspended, or SIGTERM within the grace period). Saves any still-open
 /// interrupted turn into the on-disk retain queue WITHOUT touching the network,
 /// so a memory service that does not answer never delays the stop. The queued
-/// item is sent at the next start (or by the detached HTTP flush).
-pub fn on_session_end_save_open(state_root: &Path, session_id: &str, bank: &str) -> Result<()> {
+/// item is sent at the next start (or by the detached HTTP flush). With
+/// `save_all` the completed turns that were not queued yet are saved too; the
+/// segment stays open, so a resumed session replaces the document.
+pub fn on_session_end_save_open(
+    state_root: &Path,
+    session_id: &str,
+    bank: &str,
+    save_all: bool,
+) -> Result<()> {
     let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
-    let _ = sess.flush_unsaved_open_turn(state_root)?;
+    sess.flush_unsaved_open_turn(state_root)?;
+    if save_all && sess.unsaved {
+        let mut queue = HindsightRetainQueue::load(state_root)?;
+        if sess.enqueue_current_segment(state_root, &mut queue, bank)? {
+            record_memory_bank(state_root, bank);
+        }
+    }
+    Ok(())
+}
+
+/// Sets the tag of the documents a session saves.
+pub fn set_session_tag(
+    state_root: &Path,
+    session_id: &str,
+    bank: &str,
+    tag: Option<&str>,
+) -> Result<()> {
+    let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
+    if sess.tag.as_deref() != tag {
+        sess.tag = tag.map(str::to_string);
+        sess.save(state_root)?;
+    }
     Ok(())
 }
 

@@ -14,6 +14,7 @@ Controller configuration
 | `controller.image.pullPolicy` | `IfNotPresent` | — |
 | `controller.image.tag` | `""` | Overrides the image tag whose default is the chart appVersion. |
 | `controller.replicas` | `1` | Number of controller replicas (only 1 active with leader election) |
+| `controller.logLevel` | `info` | Minimum severity the controller emits: debug, info, warn or error. |
 | `controller.leaderElection` | — | Leader election times. The controller stops when it cannot renew its lease for renewDeadline, so an outage of the Kubernetes API shorter than that is survived. retryPeriod &lt; renewDeadline &lt; leaseDuration. |
 | `controller.leaderElection.leaseDuration` | `60s` | — |
 | `controller.leaderElection.renewDeadline` | `45s` | — |
@@ -96,6 +97,7 @@ Server configuration (UI + API)
 | `server.image.pullPolicy` | `IfNotPresent` | — |
 | `server.image.tag` | `""` | Overrides the image tag whose default is the chart appVersion. |
 | `server.replicas` | `1` | Number of server replicas |
+| `server.logLevel` | `info` | Minimum severity the server emits: debug, info, warn or error. |
 | `server.trustedProxyCIDRs` | `[]` | CIDRs (or IPs) of the reverse proxies / gateways in front of the server. Only for a request whose direct peer is in this list is X-Forwarded-For used as the client IP (share-link allowedIPs, rate limits); empty ignores forwarded headers, so behind a proxy every client then appears with the proxy address. |
 | `server.containerPort` | `2746` | Service configuration Port the server listens on inside the Pod (unprivileged). |
 | `server.service.type` | `ClusterIP` | — |
@@ -181,6 +183,7 @@ External task-tracker bridge (e.g. Vikunja) Runs as a single replica with strate
 | Value | Default | Description |
 |---|---|---|
 | `tracker.enabled` | `false` | Enable the tracker-bridge Deployment, Service, ConfigMap, ServiceAccount and namespaced Roles |
+| `tracker.logLevel` | `info` | Minimum severity the tracker bridge emits: debug, info, warn or error. |
 | `tracker.containerPort` | `8090` | HTTP listen port for incoming webhooks |
 | `tracker.httpTimeout` | `15s` | Timeout for tracker API calls and webhook processing |
 | `tracker.secretName` | `""` | Secret containing the webhook signing secret and per-agent API tokens |
@@ -232,8 +235,18 @@ KubeadpConfig - system-level configuration This creates a default KubeadpConfig 
 | `kubeadpConfig.observability.openTelemetry.enableLLMTraces` | `false` | Inject experimental.openTelemetry into OpenCode config to enable LLM call traces with GenAI semantic conventions (model, tokens, latency). |
 | `kubeadpConfig.observability.openTelemetry.recordContent` | `false` | Whether to record full prompt/response content on LLM spans. Default false; set true only in trusted environments. |
 | `kubeadpConfig.observability.openTelemetry.resourceAttributes` | `{}` | Additional resource attributes for all spans. The controller also automatically injects: kubeadp.job.name, kubeadp.job.namespace, kubeadp.agent.name, k8s.namespace.name, k8s.pod.name. |
-| `kubeadpConfig.workerDefaults` | — | Cluster-wide defaults for the stalled-job handling policy. Jobs whose own spec.stallPolicy (or their agent's worker.stallPolicy) does not specify a field inherit these. Precedence: job &gt; agent/template &gt; workerDefaults &gt; built-in defaults (enabled=true, threshold=20m, maxRetries=2, backoff=1m, backoffMax=10m). |
-| `kubeadpConfig.agentDefaults` | `{}` | enabled: true   # default true — set false to only warn on stall threshold: 20m  # inactivity before a job is considered stalled maxRetries: 2   # stalled attempts before abort (0 = abort on first stall) backoff: 1m     # initial delay before acting; doubles per attempt backoffMax: 10m # cap on the doubled backoff Values of every Agent that neither the Agent nor its template sets (workspaceDir, podSpec, caBundle, imagePullSecrets). |
+| `kubeadpConfig.workerDefaults` | — | Cluster-wide defaults for the worker (the daemon that runs jobs and hosts sessions). A field neither the Agent nor its template sets inherits the value here. Precedence: Agent &gt; template &gt; workerDefaults &gt; built-in defaults. A field left null is not set. |
+| `kubeadpConfig.workerDefaults.gcMaxAgeDays` | `null` | Maximum age in days before finished jobs are garbage collected. |
+| `kubeadpConfig.workerDefaults.stallMinutes` | `null` | Inactivity in minutes before a job is flagged stalled (legacy knob; stallPolicy below supersedes it). |
+| `kubeadpConfig.workerDefaults.stallPolicy` | — | Stalled-job handling policy: enabled (default true; false only warns), threshold (inactivity before a job is considered stalled, default 20m), maxRetries (stalled attempts before abort, 0 aborts on the first stall, default 2), backoff (initial delay before acting, doubles per attempt, default 1m), backoffMax (cap on the doubled backoff, default 10m). |
+| `kubeadpConfig.workerDefaults.launchTimeoutSecs` | `null` | Seconds to wait for the engine to launch before the job fails. |
+| `kubeadpConfig.workerDefaults.shutdownGraceSecs` | `null` | Seconds of grace for job processes to finish on stop before they are killed. |
+| `kubeadpConfig.workerDefaults.defaultEffort` | `null` | Default reasoning effort of a job (e.g. "low", "medium", "high"). |
+| `kubeadpConfig.workerDefaults.maxRuntime` | `null` | Maximum runtime of a job (e.g. "2h", "30m"). |
+| `kubeadpConfig.workerDefaults.proxy` | `null` | Proxy settings of the worker (http, https, noProxy); each entry is an inline value or a secretKeyRef. |
+| `kubeadpConfig.workerDefaults.hindsight` | `null` | Hindsight memory settings (enabled, tag, url, profile, autoRecall, autoRetain, turnSync). url is the Hindsight API base URL that jobs and the per-turn session memory save to; the API key comes from apiKeySecretRef (a Secret) and is never set inline. turnSync enables the per-turn memory sync of sessions. |
+| `kubeadpConfig.workerDefaults.a2a` | `null` | Messages between agents, sessions and jobs (enabled, liveStdin, ackSecs, forceSecs, echo, ...). |
+| `kubeadpConfig.agentDefaults` | `{}` | Values of every Agent that neither the Agent nor its template sets (workspaceDir, podSpec, caBundle, imagePullSecrets). |
 | `kubeadpConfig.jobDefaults` | `{}` | Values of every Job that neither the Job nor its Agent sets. |
 | `kubeadpConfig.proxy` | `{}` | Proxy of every pod (httpProxy, httpsProxy, noProxy). |
 | `kubeadpConfig.cleanup` | `{}` | Removal of finished Jobs (ttlSecondsAfterFinished, maxRetainedJobs). |
@@ -249,7 +262,7 @@ Helm lifecycle hooks
 
 | Value | Default | Description |
 |---|---|---|
-| `hooks.preflight.enabled` | `true` | Run pre-install/pre-upgrade checks (CRD currency and Agent.spec.teamRef) |
+| `hooks.preflight.enabled` | `true` | Run pre-install/pre-upgrade checks (CRD currency, Agent.spec.teamRef, and the upgrade prerequisites: removed fields, missing engines/models, reserved Project names) |
 | `hooks.preflight.activeDeadlineSeconds` | `120` | Active deadline and backoff limit so a failing/unpullable hook cannot hang |
 | `hooks.preflight.backoffLimit` | `1` | — |
 | `hooks.preDelete.enabled` | `true` | Remove operator finalizers from Jobs before uninstall so deletion does not hang |

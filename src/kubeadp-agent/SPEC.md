@@ -276,10 +276,13 @@ per-pod database.
 The run registry is not a table: a run is the union view of a `jobs` row or a
 `session_state` row with its optional `run_meta` row (§3.8).
 
-Not in the database, by design: job log files and session log rings (bulk
+Not in the database, by design: job log files and session terminal log rings (bulk
 append-only output), Git worktrees and the checkpoint refs of §3.6 (Git data),
 engine-owned files (transcripts, engine conversation databases), configuration
-and secrets.
+and secrets. The session EVENT log (one JSON object per event, §5.4) is stored
+in the database as `session_events` rows so it survives a supervisor restart;
+the raw terminal ring stays out of the database and is served only to the live
+Terminal tab.
 
 ### 2.4 Launch semantics
 - Jobs are launched detached and session-leading: the child must be its own
@@ -357,6 +360,7 @@ processes run at nice 10, so a busy job does not starve the worker.
   restart even if the state store survived.
 - Non-terminal jobs carry a `live` object in `/api/v1/info` and job JSON:
   `{pid_alive, pid_start_time_match, last_activity_at, child_count, busy_child, compacting}`.
+  A job that is starting has no process yet and reports `pid_alive: true`.
   The child scan counts non-zombie descendants of the job PID; `busy_child` is
   `true` when at least one exists or while `compacting` is `true`.
 - At startup, `startup_scan` recomputes non-terminal job rows with
@@ -828,7 +832,7 @@ PUT    /api/v1/sessions/{name}/credentials    attach per-session credentials
 DELETE /api/v1/sessions/{name}/credentials    remove per-session credentials
 POST   /api/v1/sessions/{name}/start
 POST   /api/v1/sessions/{name}/stop
-POST   /api/v1/sessions/{name}/restart
+POST   /api/v1/sessions/{name}/restart              (202 Accepted with status="restarting"; 409 restart_in_progress while running)
 GET    /api/v1/sessions/{name}/log?tail=<n>
 GET    /api/v1/sessions/{name}/files?path=&depth=         files of the folder of the session, rules of the job route
 GET    /api/v1/sessions/{name}/cat?path=&lines=&max_bytes= text of one file
@@ -989,7 +993,7 @@ corrupt JSON → quarantined transcript.
 ### 4.7 Claude configuration management
 The supervisor manages `~/.claude.json`/`settings.json` so claude runs
 headlessly: `hasCompletedOnboarding=true`,
-`bypassPermissionsModeAccepted=true`, project `hasTrustDialogAccepted=true`,
+`bypassPermissionsModeAccepted=true`, `hasSeenAutoDefaultNudge=true`, project `hasTrustDialogAccepted=true`,
 `settings.skipDangerousModePermissionPrompt=true`,
 `settings.permissions.defaultMode="bypassPermissions"`. Writes are atomic
 (tmp+rename), existing modes preserved (new files 0600), idempotent (no write
@@ -1019,6 +1023,7 @@ supervisor's `PATH` in the workspace directory.
 - A repository is named by its key `<project>/<context>`. A name without a slash is a repository of 2026.12.1 (`<workspace_root>/projects/<name>`, jobs in `<workspace_root>/<jobs_dir_name>/<name>/<id>`, branch `agent-run/<id>`); its runs keep their paths.
 - The id of a job, session or fork is 12 random lowercase hexadecimal characters. Ids of 8 characters of 2026.12.1 stay valid.
 - A repository created in the workspace (a project without repositories) reports the source `created in the workspace`; a synced one reports `origin` without credentials.
+- When a project without repositories gets a repository with the name of the project, repo-sync replaces the generated empty repository with its link, after the fetch, and only when the folder is untouched (one generated commit without files, no other ref, object, worktree or file). Any other folder, and one that cannot be checked, is kept and the cycle fails with the folder, the cause and the remedy. While a folder is in the place of the link (`.roots/.place-taken-<project>.<context>`), a job or session on that repository is refused.
 
 #### 4.8.2 The source of a repository
 
@@ -1026,12 +1031,12 @@ The repository of repo-sync, `<workspace_root>/.roots/<name>/.git`, is the singl
 
 - Only repo-sync writes to it. It fetches the configured ref and all branches as `refs/remotes/origin/*`, with the configured depth at the first fetch; later fetches add commits and never shorten the history.
 - No object is ever deleted (`gc.auto=0`, `gc.pruneExpire=never`; repacking keeps unreachable objects), because jobs and sessions borrow them. A damaged repository is repaired in place: unreadable packs are removed and fetched again, everything else stays.
-- A borrower has the object folder of the source in `objects/info/alternates` and a copy of its `shallow` file. It holds its own commits, branches and settings.
+- A borrower keeps the object folder of the source in `objects/info/alternates` and, at every start, makes its `shallow` file the union of its own boundary lines and the source's, written atomically and only when it changes. That repairs a repository made before its source had a boundary, so it can walk the whole history.
 - A run asks for a refresh with a file in the source, which repo-sync answers. Without an answer in 60 s, or with a failed fetch, the run starts from the last state and logs a warning.
 
 #### 4.8.3 Repositories of jobs and sessions
 
-- **Job:** `<workspace_root>/.agent-repos/<project>/<context>.git` borrows from the source and holds the branches, commits and worktree entries of all jobs of the repository. The sandbox opens to a job its worktree, its worktree entry and branch, and the objects read-only. Creating worktrees, changing the configuration and renaming or deleting branches are refused. A hook removes the state of a finished cherry-pick, which the job may not delete itself.
+- **Job:** `<workspace_root>/.agent-repos/<project>/<context>.git` borrows from the source and holds the branches, commits and worktree entries of all jobs of the repository. The sandbox opens to a job its worktree, its worktree entry and branch, and the objects and the shallow file read-only (`shallow` is the boundary of a shallow history the job must read to walk it). Creating worktrees, changing the configuration and renaming or deleting branches are refused. A hook removes the state of a finished cherry-pick, which the job may not delete itself.
 - **Session:** the session config carries `repository {key, branch, base_branch}` (feature `session.repository`). The copy is built beside its folder and renamed into place before the first start; an existing repository is never touched, a folder with files and without a repository is refused. The session has every right in its folder and none outside it.
 - **New commits:** every 15 s the supervisor compares the branches of the source with those it passed on, and fetches changed ones into `refs/remotes/origin/*` of the session: from the local source, in the sandbox of the session, without network, hooks or credentials. Branches and files of the session never change by this.
 - **Removal:** deleting the session removes its folder; the path must be the one of a session of that project.
@@ -1301,7 +1306,7 @@ PUT    /api/v1/sessions/{name}/credentials    attach per-session credentials
 DELETE /api/v1/sessions/{name}/credentials    remove per-session credentials
 POST   /api/v1/sessions/{name}/start
 POST   /api/v1/sessions/{name}/stop
-POST   /api/v1/sessions/{name}/restart
+POST   /api/v1/sessions/{name}/restart              (202 Accepted with status="restarting"; 409 restart_in_progress while running)
 GET    /api/v1/sessions/{name}/log?tail=
 GET    /api/v1/sessions/{name}/files?path=&depth=
 GET    /api/v1/sessions/{name}/cat?path=&lines=&max_bytes=
@@ -1319,6 +1324,27 @@ by default):
   and text JSON `{"type":"error","code":"...","message":"..."}`.
 - Client-to-server frames (in `rw` mode): binary stdin bytes and text JSON
   `{"type":"resize","cols":n,"rows":n}` (clamped to `1..=500`).
+
+`GET /api/v1/sessions/{name}/log?tail=<n>` returns `{session, log}`; `log` is the
+event log of the session, one JSON object per line with `time`, `event`,
+`message` and the facts of the event: `started` (engine, model),
+`turn_started`, `turn_finished` (`duration_ms`), `compaction`,
+`waiting_for_input`, `signed_out`, `signed_in`, `remote_control_on`,
+`remote_control_off`, `stopped` and `exited` (exit code or signal, uptime,
+`reason`, `next`), `failed` and `error`. A session that waits for its first
+start says why: `signed_out`, or `error` when the program of the engine is not
+available. Turns and compaction come from the hooks
+of the engine. `tail` selects the newest `n` events (default 1000), oldest
+first. The log is kept in the state database (2000 events per session, deleted
+with the session) and survives a restart. It never contains output of the
+terminal or text of the conversation: the terminal is the WebSocket above. The
+operator serves the lines as plain text; the console and `kubeadp-cli` show
+each as a readable row.
+
+`reason` is, in this order: the request to stop, a reason found while the
+process ran (hang, blocked start, renewed sign-in), a missing sign-in, the API
+error the conversation of this run ends at, a known error line of the engine,
+the exit code or signal. A clean exit is never explained by an error.
 
 ### 5.4.1 Engine auth (native login per engine)
 The auth surface lets a client log an engine into its provider backend through
@@ -1387,15 +1413,18 @@ progress answers `404 auth_not_in_progress` on `auth/code` and `auth/cancel`
   "features": ["quota.v2", ...]
 }
 ```
-`"features"` always includes `"quota.v2"`, `"a2a.mesh"`, `"job.contexts"`, and
-`"access.token"` (§6.6a), and additionally
+`"features"` always includes `"quota.v2"`, `"a2a.mesh"`, `"job.contexts"`,
+`"access.token"` and `"access.server_token"` (§6.6a), and additionally
 includes `"sessions.apply"` and `"session.attach"` when `SessionsApiState` is
 mounted (when the daemon hosts sessions). The operator uses `"a2a.mesh"` to refuse the A2A
 surface of non-mesh daemons (condition `A2AReady=False`, reason
-`DaemonTooOld`, §7.16, §11.2), and `"access.token"` to decide whether a run's
+`DaemonTooOld`, §7.16, §11.2), `"access.token"` to decide whether a run's
 Kubernetes token may be delivered (condition `AccessToken=False`, reason
-`Unsupported`, when absent). It is behind the API bearer like every
-`/api/v1` route.
+`Unsupported`, when absent), and `"access.server_token"` to decide whether the
+per-run server token is delivered at all: without it (a daemon from
+2026.12.2) the operator keeps the older behaviour exactly, and a run receives
+the payload only while `spec.access` is granted. It is behind the API bearer
+like every `/api/v1` route.
 
 ### 5.6 Authentication (API bearer)
 The API bearer guards `/api/v1` and `/metrics` and nothing else. It is never
@@ -1686,7 +1715,7 @@ JSON, snake_case keys, no renames; unknown keys are a hard parse error
 | `hide` | paths | `["/workspace/.agent-jobs"]` (or `<workspace_root>/<jobs_dir_name>`); the `jobs` and `sessions` folders of every project are always added | paths hidden from the agent |
 | `tmp` | string | `"auto"` | private tmp: `""` off; `"auto"` → `/tmp/agent-sandbox-<agent_id\|agent>` (a helper: `…-helper-<pid>`); else verbatim |
 | `secret` | object | absent | secret channel `{fd, dest}` |
-| `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID","GIT_AUTHOR_NAME","GIT_AUTHOR_EMAIL","GIT_COMMITTER_NAME","GIT_COMMITTER_EMAIL","KUBEADP_SERVER_CA_FILE","CLAUDE_CODE_AUTO_COMPACT_WINDOW","DISABLE_AUTO_COMPACT","AGY_CLI_AUTO_COMPACT_OVERRIDE"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |
+| `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID","GIT_AUTHOR_NAME","GIT_AUTHOR_EMAIL","GIT_COMMITTER_NAME","GIT_COMMITTER_EMAIL","KUBEADP_SERVER_CA_FILE","CLAUDE_CODE_AUTO_COMPACT_WINDOW","DISABLE_AUTO_COMPACT","AGY_CLI_AUTO_COMPACT_OVERRIDE"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE` - with the single exception of `KUBEADP_TOKEN_FILE` whose value is the `server-token` inside the run's own private directory named by the policy (`run_access_dir`), §6.6a - and `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |
 | `net` | `host`/`shared`/`relay` | `host` | `shared` = legacy alias of `host` |
 
 `grants` (`GrantsConfig`): `ro_paths`,
@@ -1805,12 +1834,92 @@ of the run may be alive):
 
 The engine sign-in files (`.claude/.credentials.json`,
 `.gemini/oauth_creds.json`, `.gemini/antigravity-cli/antigravity-oauth-token`)
-are handed out with the home and renewed by the engine itself; a renewed copy
-goes back to the agent home, so the next run and the agent use it, and signing
-out on the agent removes the copies. A job's home is kept for its retries and
-removed with its data; a session's home is kept for its restarts and removed
-with the session. A session that sets `HOME` in its environment does not get a
-run home and works in the named directory instead.
+belong exclusively to the agent; a session or job never holds a sign-in of its
+own. Each run home holds an atomic mode-`0600` copy (never a symlink, because
+engines replace the file on renewal). One implementation in `core::run_home`
+serves both Claude Code and Antigravity, serialised by a per-agent lock so an
+older copy can never overwrite a newer one:
+
+- A single daemon-level loop (`SignInWatcher` in `daemon::spawn_shared_timers`)
+  synchronises all session homes, Antigravity session state homes, and job
+  homes every `3 s`, comparing file stamps (`len`, `modified`, `ino`) so
+  unchanged files are never read or parsed. `auth_submit_code` and job exit
+  also trigger immediate propagation.
+- A run can never remove or degrade the agent's sign-in. Only a small regular
+  file opened with `O_NOFOLLOW` holding a complete, unexpired sign-in (Claude
+  Code: non-empty `claudeAiOauth.accessToken`, `claudeAiOauth.refreshToken`,
+  and `claudeAiOauth.expiresAt` in the future and strictly later than the
+  agent's expiry; Antigravity `oauth_creds.json`: non-empty `access_token`,
+  `refresh_token`, and future/newer `expiry_date` when present;
+  `antigravity-oauth-token`: non-empty non-HTML token blob matching the form of
+  the agent's present file — same non-empty string fields when JSON, or plain
+  text with no internal whitespace, matching prefix, and plausible length) is
+  accepted. Empty, signed-out, incomplete, expired, truncated, foreign, or
+  older files are ignored and the run receives the agent's copy back.
+- The agent's own file may be a symlink (for example a mounted Secret or
+  ConfigMap); run home paths are never followed. Only `ErrorKind::NotFound` on
+  the agent file (or explicit sign-out on the agent page) removes run copies;
+  read errors, oversized files, or transient replacements change nothing.
+- During simultaneous renewals, the newest valid copy wins and `hand_out` never
+  overwrites a strictly newer valid copy already written by a run. Any run that
+  lost the race receives the winner on its next sync.
+- Each change to the agent's sign-in logs one structured `info` line naming the
+  source (run or `agent-auth-page`), the new expiry (`expires_at_ms`), and the
+  number of recipient runs — never any token or fragment.
+- Signing out on the agent removes the agent's file and every copy in session
+  homes, Antigravity session state homes, and job homes.
+- An expired access token accompanied by a valid refresh token is normal (an
+  idle engine renews it on its next request) and is never treated as signed
+  out. When `.credentials.json` is absent or disappears, the session checks the
+  engine's own start gate (`auth status`) only at start or on disappearance
+  (never every `3 s`), so API-key, env-token, and cloud-provider sessions stay
+  healthy. A running Claude Code session is marked signed out
+  (`last_health_result = "not-logged-in"`) only when the engine reports not
+  signed in or when a structured authentication error entry
+  (`isApiErrorMessage: true` with `authentication_failed` /
+  `authentication_error` / `invalid_api_key` or status `401`) is appended to
+  the main conversation transcript after process start with no later non-error
+  assistant answer. Terminal output is never matched.
+- When a structured authentication error is active, or the Remote Control of
+  the process has been off for 30 s after it was on (a quiet session writes no
+  error when its sign-in is lost), a valid sign-in that
+  differs from the one the process started with is on the agent, and the
+  session is idle (no running turn), the supervisor logs the restart reason and
+  restarts that session process at most once per new sign-in (without crash
+  accounting) so it resumes its conversation with the new sign-in.
+- A job's home is kept for its retries and removed with its data; a session's
+  home is kept for its restarts and removed with the session. A session that
+  sets `HOME` in its environment does not get a run home and works in the named
+  directory instead.
+
+### 6.5b The ssh client configuration
+The user namespace of a sandbox maps only the uid of the run, so the
+root-owned files of the pod appear to the run owned by an unknown user
+(`65534`), and OpenSSH accepts system configuration only from root or from
+the calling user ("Bad owner or permissions on
+`/etc/ssh/ssh_config.d/…`"). The user mapping is not changed. Instead, every
+backend that remaps the user shows the run a **user-owned, read-only copy**
+of the ssh client configuration in place of the original:
+
+- **What is copied:** only the client configuration — `/etc/ssh/ssh_config`
+  and the entries of `/etc/ssh/ssh_config.d`. Mounted files (for example the
+  links of a ConfigMap volume) are copied by their content. Host keys,
+  private keys and daemon configuration (names like `ssh_host_*`, `*_key`,
+  `*.key`, `sshd_*`) are never copied.
+- **Ownership and mode:** the copy belongs to the uid of the run (files
+  `0644`, the directory `0755`). A run cannot change the copy: the mounts
+  are read-only, the staging area of the copy is detached from the tree of
+  the run, and a run cannot mount (system call filter, §6.2).
+- **Every start:** the copy is made fresh at every start of a run from what
+  the pod has then, so a changed mount appears at the next start.
+- **Unreadable source:** a source file that cannot be read does not stop
+  the run: the run starts without it, and one warning names the file.
+- **Backends:** the namespace backend applies the copy always; the Landlock
+  backend applies it in the child that has the private mount namespace
+  (§6.2), which in every current path is the child that is also user
+  remapped. Where OpenSSH accepts the original (no user remapping), the
+  original stays visible. When the user is remapped without a mount
+  namespace, the run starts and one warning says that ssh does not work.
 
 ### 6.6 Session grants
 - Grants are trusted supervisor config (validated at load), never a runtime API.
@@ -1843,33 +1952,66 @@ run home and works in the named directory instead.
   session load with a warning, and no sandboxed agent of any role holds the API
   bearer (agents use §5.6.1).
 
-### 6.6a Per-run Kubernetes access tokens (`spec.access`)
+### 6.6a Per-run tokens (the run's own account, and `spec.access`)
 
-- For a run with granted `spec.access`, the operator issues a bound
-  ServiceAccount token (Kubernetes API server audience, 3600 s) and delivers
-  the payload (`token`, `expires_at`, `server`, `ca`, `namespace`) to the
-  daemon: embedded in the job start request and the session apply request
-  (so the files exist before the process starts) and renewed over
-  `PUT /api/v1/jobs/{id}/access-token` and
+- The operator issues short-lived tokens (3600 s) of the run's own
+  ServiceAccount and delivers the payload (`server_token`, and for a run with
+  granted `spec.access` additionally `token`, plus `expires_at`, `server`,
+  `ca`, `namespace`) to the daemon: embedded in the job start request and the
+  session apply request (so the files exist before the process starts) and
+  renewed over `PUT /api/v1/jobs/{id}/access-token` and
   `PUT /api/v1/sessions/{name}/access-token` when a third of the lifetime is
   left or the daemon's boot id changed; `DELETE` on the same routes revokes.
+  `server_token` carries the audience of the kubeadp server (the run's
+  credential for the operator REST API) and is delivered for every run;
+  `token` names no audience (the run's credential for the Kubernetes API)
+  and is delivered only when `spec.access` was granted. A failed request for
+  the server token is a convenience failure, not a start condition: a run
+  without `spec.access` starts without the token (condition `AccessToken`,
+  reason `ServerTokenPending`) and receives it as soon as the request
+  succeeds; a run with `spec.access` waits, as a failed Kubernetes token
+  request always has. The revocation of the Kubernetes token is never
+  delayed by a failed server token request.
 - The daemon keeps one private directory per run on the tmpfs at
   `/run/kubeadp-agent` (fallback: system temp; override
   `KUBEADP_ACCESS_ROOT`; never the workspace): `jobs/<id>` and
-  `sessions/<name>` with `token`, `ca.crt` and a `kubeconfig` whose user
-  entry uses `tokenFile`, so a renewed token is read by `kubectl` and client
-  libraries without restarting the run. Directory `0700`, files `0600`;
-  replacements are written to a temporary name and renamed inside the
-  directory. The sandbox of every run hides the whole runtime root; a run
-  with access gets its own directory back read-only (the directory, not the
-  files) and the sandbox exports `KUBECONFIG` at the kubeconfig inside it.
+  `sessions/<name>` with `server-token` (every run) and, for a run with
+  granted access, `token`, `ca.crt` and a `kubeconfig` whose user entry uses
+  `tokenFile`, so a renewed token is read by `kubectl` and client libraries
+  without restarting the run. A payload without `token` removes the three
+  Kubernetes files, so a revocation drops them at once. Directory `0700`,
+  files `0600`; replacements are written to a temporary name and renamed
+  inside the directory.
+- What a run is entitled to, not which file is present, decides its
+  environment: for jobs the entitlement is the marker (below), for sessions
+  the `access` config flag. The sandbox of every run hides the whole runtime
+  root and gets its own directory back read-only (the directory, not the
+  files); the run's sandbox policy names that private directory, and the
+  hard deny of `*_TOKEN_FILE` environment variables makes exactly one
+  exception — `KUBEADP_TOKEN_FILE` whose value is the `server-token` inside
+  THIS run's directory. The check compares directories, not files, so it
+  holds before the file is written; the Agent's own token file and the
+  directories of other runs stay denied. The process environment is set at
+  start from the entitlement: `KUBEADP_TOKEN_FILE` at the server token of
+  every run and, for a run entitled to the Kubernetes token, `KUBECONFIG` at
+  the kubeconfig — without waiting for the files. After a pod roll the tmpfs
+  is empty, but the environment is complete from the first start, and the
+  tools work as soon as the operator delivers the token again.
 - For jobs the state root carries a marker (`access-marks/jobs/<id>`) that
-  records THAT a run has access (never the token), so a pod roll recreates
-  the wiped directory; for sessions the `access` config flag plays that role.
-  Access directories of finished, deleted or unknown runs are removed at
-  daemon start and by a 60 s sweep.
-- The token is never stored in the state database, never returned by an API,
-  never logged, and the redactor masks ServiceAccount JWTs (`eyJ…`).
+  records the entitlement of the run — `full` (Kubernetes token delivered)
+  or `server` (server token only) — and never the token, so a pod roll
+  recreates the wiped directory and the same environment; for sessions the
+  `access` config flag plays that role. A marker written by an older daemon
+  (empty content) counts as `full`. Token directories of finished, deleted
+  or unknown runs are removed at daemon start and by a 60 s sweep.
+- The tokens are never stored in the state database, never returned by an
+  API, never logged, and the redactor masks ServiceAccount JWTs (`eyJ…`).
+- The files make `kubeadp-cli` work inside the run without options: the
+  daemon exports `KUBEADP_SERVER` (the operator control-plane URL it
+  received from the controller) and `KUBEADP_NAMESPACE` (the namespace the
+  run executes in) into every run, and the CLI reads its token from the file
+  named by `KUBEADP_TOKEN_FILE`. A run acts as its own account and never sees
+  a credential of the Agent.
 
 ### 6.7 Network modes
 The sandbox does not isolate the network by default: `host`/`shared` (the
@@ -2984,6 +3126,7 @@ Unknown sections (including a `[repo_sync]` section) and unknown keys are errors
 | `KUBEADP_KUBECONFIG` | `kubeadp-cli` | kubeconfig path; falls back to `KUBECONFIG` then `~/.kube/config` |
 | `KUBEADP_LOG_LEVEL` | daemon / `repo-sync` | minimum structured log level; default `info` (fallback `RUST_LOG`) |
 | `KUBEADP_MCP_SERVERS` | worker | JSON list of MCP servers configured for runs; operator-set |
+| `KUBEADP_NAMESPACE` | `kubeadp-cli` | target namespace (`--namespace`); the daemon exports it into every run (§6.6a) |
 | `KUBEADP_OPENCODE_DEPS_DIR` | worker | directory containing preinstalled OpenCode dependencies; operator-set |
 | `KUBEADP_PLUGINS_DIR` | worker | directory containing installed plugins (e.g. `/plugins`); operator-set |
 | `KUBEADP_PROJECT_BANKS_FILE` | both roles | path to JSON map of Project name to Hindsight bank; operator-set |
@@ -2995,8 +3138,9 @@ Unknown sections (including a `[repo_sync]` section) and unknown keys are errors
 | `KUBEADP_REPO_SYNC_RUNTIME_DIR` | `repo-sync` | runtime directory for sync refresh requests; operator-set |
 | `KUBEADP_REPO_SYNC_TOKEN_FILE` | `repo-sync` | path to Git token file; operator-set |
 | `KUBEADP_SANDBOX_LAUNCHER` | sandbox / engine | override path to sandbox launcher binary |
-| `KUBEADP_SERVER` | `kubeadp-cli` | operator REST API base URL |
+| `KUBEADP_SERVER` | `kubeadp-cli` | operator REST API base URL; the daemon exports it into every run (§6.6a) |
 | `KUBEADP_SERVER_CA_FILE` | `kubeadp-cli`, A2A client | CA certificate file for verifying the operator server |
+| `KUBEADP_TOKEN_FILE` | `kubeadp-cli` | the run's own server token file (`server-token` of §6.6a, audience of the kubeadp server); the daemon exports it into every run, and the CLI reads its token from the file it names |
 | `KUBEADP_SESSION_NAME` | session launcher | current session name passed to hooks/tools; operator-set |
 | `KUBEADP_WORKER_TOKEN` | worker | worker token stripped from child sandboxes; operator-set |
 | `KUBEADP_AGENT_NAME` | worker / runner | Agent object name; operator-set |
@@ -3042,8 +3186,11 @@ relative symlink `link`; prune old worktrees retaining the active commit and the
 two preceding revisions. A crash at any step leaves `link` pointing at a complete
 previous checkout. The token is never printed or placed in argv; fed to Git via
 `git credential approve` on stdin (`GIT_TERMINAL_PROMPT=0`, private per-process
-git config). Each cycle prints `repo-sync <name>: <old sha> -> <new sha> (<ms>)`
-to stderr; `--once` exits 1 on any failure, 0 on success. In `--loop`, a failed
+git config). A cycle with no change logs nothing; a changed sync logs
+`repository updated` once, with the repository, ref, old and new revision
+and the number of new commits; a sync that fails logs once at the start of
+its failed run and the closing failure line when it recovers. `--once` exits 1
+on any failure, 0 on success. In `--loop`, a failed
 repository is retried with capped exponential backoff (30 s, doubling per
 consecutive failure, never longer than its period) and returns to its normal
 period after a success; a broken repository never delays the others, and the
@@ -3293,7 +3440,7 @@ covered without a new test.
 - **Config Switches**: For sessions, per-turn save is on by default once Hindsight (memory) is switched on (`resolve_turn_sync_enabled`), and an explicit `turnSync: false` switches it off; per-session, per-project and per-worker overrides take precedence in that order. Jobs are unchanged: they still recall Hindsight memory at start and on retry and save at the end.
 - **Persistence Requirement**: The Hindsight cursor (`retained_log_offset`, `current_turn`, `segment`, `segment_content`, `last_retain_at`, `last_user_turn_key`) and retain queue live under `<state_root>/hindsight/` (`AGENT_RUN_STATE_ROOT`). Enable Agent persistence to keep the cursor and unsent queue across pod restarts; without persistence, deterministic document IDs (`<session_id>:turn:<offset>:<hash>`) still prevent duplicate documents on resend.
   - Specifically, persistence only changes whether **unsent** turns in the retain queue survive a pod restart; deduplication/no-duplicate correctness never depends on local state because document IDs are derived deterministically from `<session_id>:turn:<offset>:<fnv1a_64>`.
-- **Toggle (`hindsight_turn_sync` / `AGENT_RUN_HINDSIGHT_TURN_SYNC` / `spec.worker.hindsight.turnSync`)**: For jobs turn sync is off by default; for sessions it defaults on once memory is switched on (see above). It is independent of `hindsight_auto_recall` and `hindsight_auto_retain`. The orchestrator role applies `hindsight_*` keys from `[worker]` (and no other `[worker]` keys); environment variables still win. All three engines share the same delivery-socket path (`memory_turn_start` / `memory_turn_end` over `KUBEADP_A2A_LOCAL_SOCKET`) via `core::a2a::hindsight_hook`, for both sandboxed and non-sandboxed sessions. The hook only parses engine payloads and sends optional `turn_key` and bounded text; the supervisor supplies run identity, bank and turn-sync from `session.env`, and URL/API key/state root from its own resolved config, calling `on_session_turn_start` (records the user text only) and `on_session_turn_end_once` off the async runtime threads. `AGENT_RUN_HINDSIGHT_API_KEY`, `AGENT_RUN_HINDSIGHT_URL`, and `AGENT_RUN_STATE_ROOT` never enter a session sandbox, and requests cannot choose a bank. Missing bank or socket with turn sync enabled logs a warning.
+- **Toggle (`hindsight_turn_sync` / `AGENT_RUN_HINDSIGHT_TURN_SYNC` / `spec.worker.hindsight.turnSync`)**: For jobs turn sync is off by default; for sessions it defaults on once memory is switched on (see above). It is independent of `hindsight_auto_recall` and `hindsight_auto_retain`. The orchestrator role applies `hindsight_*` keys from `[worker]` (and no other `[worker]` keys); environment variables still win. All three engines share the same delivery-socket path (`memory_turn_start` / `memory_turn_end` over `KUBEADP_A2A_LOCAL_SOCKET`) via `core::a2a::hindsight_hook`, for both sandboxed and non-sandboxed sessions. The hook only parses engine payloads and sends optional `turn_key` and bounded text; the supervisor supplies run identity, bank and turn-sync from `session.env`, and URL/API key/state root from its own resolved config, calling `on_session_turn_start` (records the user text only) and `on_session_turn_end_once` off the async runtime threads. `AGENT_RUN_HINDSIGHT_API_KEY`, `AGENT_RUN_HINDSIGHT_URL`, and `AGENT_RUN_STATE_ROOT` never enter a session sandbox, and requests cannot choose a bank. Missing bank or socket with turn sync enabled logs a warning. For a session `AGENT_RUN_HINDSIGHT_AUTO_RETAIN` in `session.env` decides whether its end saves the turns that were not queued yet (default: the turn-sync value; alone it records every turn and saves only at the end), and `AGENT_RUN_HINDSIGHT_TAG` is the tag of its documents. Repeated failures to save are reported with the repetition control of §14.
   - **Claude Code**: `UserPromptSubmit` (`{"prompt": ...}`) records the real user prompt (sessions never recall) and `Stop` (`{"last_assistant_message": ...}`) saves.
   - **OpenCode**: the harness plugin (`worker::opencode_config::plugin_js`) ignores child sub-agent sessions (`parentID` set via `ctx.session.get`, cached per `sessionID`, lookup failures non-blocking), records the newest real user message from `ctx.session.hook("context")` (ignoring synthetic messages where `metadata.source === "a2a"` and A2A frames) once per message id to `a2a-hook turn-start`; `ctx.session.hook("experimental.idle")` reads the latest assistant answer via `ctx.session.context({ sessionID })` and sends it to `a2a-hook turn-end` only when the root session's turn had a real user message. Both `turn-start` and `turn-end` bypass `a2a_synthetic_enabled()` and do not touch the A2A inbox.
   - **Antigravity**: `a2a-hook pre-invocation` reads the newest `USER_EXPLICIT`/`USER_INPUT` step (`<USER_REQUEST>`) from `$HOME/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` (only when identified by `conversationId`/`conversation_id`, `transcriptPath`/`transcript_path` confined under `brain/`, or `KUBEADP_CONVERSATION_ID`; no newest-file fallback), records it once per `agy:<conv_id>:step:<step_index>` (sessions never recall); `a2a-hook stop` saves the final `MODEL`/`PLANNER_RESPONSE` text (or `last_assistant_message` if present) once per conversation step. Recalled `<recalled-context>` blocks are stripped before recording or saving on all three engines.

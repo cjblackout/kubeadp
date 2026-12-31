@@ -1,13 +1,14 @@
 import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, agentHostsJobs, agentHostsSessions, engineDisplayName } from '../api/client';
+import api, { Agent, agentHostsJobs, agentHostsSessions, engineDisplayName, formatHosts } from '../api/client';
 import { EngineLabel } from '../components/EngineLabel';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import EmptyState, { AgentIcon } from '../components/EmptyState';
 import ResourceFilter from '../components/ResourceFilter';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { PauseIcon, PlayIcon } from '../components/ActionIconButtons';
 import ResourceTable, {
   ResourceColumn,
   RowActionButton,
@@ -45,6 +46,30 @@ function AgentsPage() {
   const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
   const [deleteTarget, setDeleteTarget] = useState<Agent | null>(null);
+  const [suspendPending, setSuspendPending] = useState<string | null>(null);
+
+  const toggleSuspend = async (a: Agent) => {
+    const key = `${a.namespace}/${a.name}`;
+    const suspended = !!a.serverStatus?.suspended;
+    setSuspendPending(key);
+    try {
+      if (suspended) {
+        await api.resumeAgent(a.namespace, a.name);
+        addToast(`Agent "${a.name}" resumed`, 'success');
+      } else {
+        await api.suspendAgent(a.namespace, a.name);
+        addToast(`Agent "${a.name}" suspended`, 'success');
+      }
+      void queryClient.invalidateQueries({ queryKey: ['agents'] });
+    } catch (err) {
+      addToast(
+        `Failed to ${suspended ? 'resume' : 'suspend'} agent: ${(err as Error).message}`,
+        'error',
+      );
+    } finally {
+      setSuspendPending(null);
+    }
+  };
 
   const { data: templatesData } = useQuery({
     queryKey: ['templates-for-filter', namespace],
@@ -123,19 +148,6 @@ function AgentsPage() {
     }
     cols.push(
       {
-        key: 'state',
-        label: 'State',
-        mobileRole: 'state',
-        sortValue: (a) => getAgentStatus(a),
-        render: (a) => (
-          <AgentStatusBadge
-            suspended={a.serverStatus?.suspended}
-            ready={a.serverStatus?.ready}
-            deleting={a.serverStatus?.deleting}
-          />
-        ),
-      },
-      {
         key: 'engine',
         label: 'Engine',
         mobileLabel: 'Engine',
@@ -145,6 +157,14 @@ function AgentsPage() {
             <EngineLabel engine={a.engine || 'opencode'} />
           </span>
         ),
+      },
+      {
+        key: 'hosts',
+        label: 'Hosts',
+        hideBelow: 'md',
+        mobileLabel: 'Hosts',
+        sortValue: (a) => formatHosts(a.hosts),
+        render: (a) => <span className="text-xs text-stone-600">{formatHosts(a.hosts)}</span>,
       },
       {
         key: 'jobs',
@@ -177,6 +197,19 @@ function AgentsPage() {
           ) : (
             <span className="text-stone-400 text-xs">—</span>
           ),
+      },
+      {
+        key: 'state',
+        label: 'State',
+        mobileRole: 'state',
+        sortValue: (a) => getAgentStatus(a),
+        render: (a) => (
+          <AgentStatusBadge
+            suspended={a.serverStatus?.suspended}
+            ready={a.serverStatus?.ready}
+            deleting={a.serverStatus?.deleting}
+          />
+        ),
       },
       {
         key: 'team',
@@ -218,7 +251,7 @@ function AgentsPage() {
         label: 'Age',
         mobileLabel: 'Age',
         sortValue: (a) => (a.createdAt ? new Date(a.createdAt).getTime() : 0),
-        render: (a) => <span className="text-xs text-stone-500"><TimeAgo date={a.createdAt} /></span>,
+        render: (a) => <span className="text-xs text-stone-500"><TimeAgo age date={a.createdAt} /></span>,
       }
     );
     return cols;
@@ -285,6 +318,14 @@ function AgentsPage() {
             <RowActionLink to={`/agents/${a.namespace}/${a.name}/edit`} title={`Edit ${a.name}`}>
               <EditActionIcon />
             </RowActionLink>
+            <RowActionButton
+              variant={a.serverStatus?.suspended ? 'success' : 'warning'}
+              title={a.serverStatus?.suspended ? `Resume ${a.name}` : `Suspend ${a.name}`}
+              onClick={() => toggleSuspend(a)}
+              disabled={suspendPending === `${a.namespace}/${a.name}`}
+            >
+              {a.serverStatus?.suspended ? <PlayIcon /> : <PauseIcon />}
+            </RowActionButton>
             <RowActionButton
               variant="danger"
               title={`Delete ${a.name}`}

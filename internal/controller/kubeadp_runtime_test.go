@@ -374,8 +374,8 @@ func TestReconcileKubeadpSecretIgnoresDeprecatedRotationAnnotation(t *testing.T)
 	}
 }
 
-// spec.proxy and worker.sandbox.envAllow must reach the job sandbox: they are part of the allow-list the
-// worker reads (the environment variable wins over the worker config file).
+// spec.proxy and the operator-set env var names must reach the job sandbox: they are part of the
+// allow-list the worker reads (the environment variable wins over the worker config file).
 func TestBuildServerDeployment_SandboxAllowsProxyAndConfiguredNames(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},

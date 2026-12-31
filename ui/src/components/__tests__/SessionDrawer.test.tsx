@@ -173,6 +173,23 @@ describe('SessionDrawer', () => {
     expect(screen.getByRole('link', { name: 'Edit session rc-session' })).toHaveAttribute('href', '/sessions/default/rc-session/edit');
   });
 
+  it('keeps Share and Open Remote Control as separate buttons', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue(orchestrator);
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: [sessionRow({ state: 'On', name: 'rc-name', url: 'https://rc.example/sessions/rc', message: 'connected' })],
+      total: 1,
+    });
+
+    renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
+
+    // The share link and the remote-control link are distinct controls with
+    // their own labels and icons.
+    const share = await screen.findByRole('button', { name: 'Share Link rc-session' });
+    expect(share).toBeInTheDocument();
+    const remote = screen.getByRole('link', { name: 'Open remote control for rc-session' });
+    expect(remote).toBeInTheDocument();
+  });
+
   it('does not link a remote control address that is not https', async () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue(orchestrator);
     vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
@@ -202,5 +219,40 @@ describe('SessionDrawer', () => {
     });
     expect(screen.queryByText('NotSupported')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Open remote control/i })).not.toBeInTheDocument();
+  });
+
+  it('disables the restart button only for the session that restarts', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue({
+      name: 'orch-1',
+      namespace: 'default',
+      hosts: ['sessions'],
+      engine: 'claude-code',
+      workspaceDir: '/workspace',
+      credentialsCount: 0,
+      pluginsCount: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: ['one', 'two'].map((name) => ({
+        name,
+        namespace: 'default',
+        agentName: 'orch-1',
+        project: 'web',
+        phase: 'Running',
+        paused: false,
+        controlled: true,
+        createdAt: '2026-01-01T00:00:00Z',
+      })),
+      total: 2,
+    });
+    const restart = vi.spyOn(api, 'restartAgentSession').mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart session one' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Restart session one' })).toBeDisabled());
+    expect(restart).toHaveBeenCalledWith('default', 'one');
+    expect(screen.getByRole('button', { name: 'Restart session two' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Stop session two' })).toBeEnabled();
   });
 });

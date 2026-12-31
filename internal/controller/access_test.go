@@ -504,6 +504,75 @@ func TestReconcileAccess_OwnRulesRefusedWhenGrantAnyFalse(t *testing.T) {
 	if len(status.Bindings) != 1 || status.Bindings[0].State != kubeadpv1alpha1.AccessBindingRefused {
 		t.Fatalf("expected refused own-rule under grantAny=false, got %+v", status.Bindings)
 	}
+	reason := status.Bindings[0].Reason
+	// The reason names the rule by its content, the safe way first (a Role or
+	// ClusterRole allowed in grantableRoles and named in access.roles), and
+	// grantAny only as the second way with its warning.
+	if !strings.Contains(reason, "get pods in namespace agents") {
+		t.Errorf("reason must name the rule by its content, got %q", reason)
+	}
+	if strings.Contains(reason, "kubeadp-ao-") {
+		t.Errorf("reason must not name the generated role, got %q", reason)
+	}
+	if safe := strings.Index(reason, "grantableRoles"); safe < 0 || strings.Index(reason, "grantAny") < safe {
+		t.Errorf("reason must name the safe way before grantAny, got %q", reason)
+	}
+	if !strings.Contains(reason, "\"agents/<name>\" for a Role") {
+		t.Errorf("reason must show the grantableRoles entry for a Role, got %q", reason)
+	}
+	if !strings.Contains(reason, "access.roles") {
+		t.Errorf("reason must name access.roles, got %q", reason)
+	}
+	if !strings.Contains(reason, "controller.access.grantAny") {
+		t.Errorf("reason must name the second way (chart value), got %q", reason)
+	}
+	if !strings.Contains(reason, "as powerful as a cluster administrator") {
+		t.Errorf("reason must warn about grantAny, got %q", reason)
+	}
+}
+
+func TestReconcileAccess_OwnClusterRuleRefusedNamesRuleAndRemedy(t *testing.T) {
+	scheme := accessTestScheme()
+	policy := AccessConfig{GrantAny: false, GrantableRoles: []string{"agents/editor"}}
+
+	owner := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-4", Namespace: "agents", UID: "job-uid-4"},
+	}
+	spec := &kubeadpv1alpha1.AccessSpec{
+		Rules: []kubeadpv1alpha1.AccessRule{{Namespace: "", APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(owner).Build()
+	ctx := context.Background()
+
+	status, err := reconcileAccess(ctx, c, scheme, policy, owner, spec, a2a.JobSAName("job-4"))
+	if err != nil {
+		t.Fatalf("reconcileAccess: %v", err)
+	}
+	if len(status.Bindings) != 1 || status.Bindings[0].State != kubeadpv1alpha1.AccessBindingRefused {
+		t.Fatalf("expected refused own cluster-rule under grantAny=false, got %+v", status.Bindings)
+	}
+	reason := status.Bindings[0].Reason
+	if !strings.Contains(reason, "get pods cluster-wide") {
+		t.Errorf("reason must name the rule by its content, got %q", reason)
+	}
+	if strings.Contains(reason, "kubeadp-ao-") {
+		t.Errorf("reason must not name the generated role, got %q", reason)
+	}
+	if safe := strings.Index(reason, "grantableRoles"); safe < 0 || strings.Index(reason, "grantAny") < safe {
+		t.Errorf("reason must name the safe way before grantAny, got %q", reason)
+	}
+	if !strings.Contains(reason, "its plain name for a ClusterRole") {
+		t.Errorf("reason must show the grantableRoles entry for a ClusterRole, got %q", reason)
+	}
+	if !strings.Contains(reason, "access.roles") {
+		t.Errorf("reason must name access.roles, got %q", reason)
+	}
+	if !strings.Contains(reason, "controller.access.grantAny") {
+		t.Errorf("reason must name the second way (chart value), got %q", reason)
+	}
+	if !strings.Contains(reason, "as powerful as a cluster administrator") {
+		t.Errorf("reason must warn about grantAny, got %q", reason)
+	}
 }
 
 func TestAccessGrantedCondition_PendingIsNotGranted(t *testing.T) {

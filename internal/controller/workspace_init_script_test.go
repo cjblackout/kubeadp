@@ -46,6 +46,59 @@ func TestWorkspaceInitScriptRuns(t *testing.T) {
 		return head(t, dir)
 	}
 
+	t.Run("the generated commit is the one repo-sync recognises", func(t *testing.T) {
+		ws := t.TempDir()
+		marker := filepath.Join(ws, ".roots", ".place-taken-notes.notes")
+		if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run(t, ws, []string{"notes"}, "notes")
+		out, err := exec.Command("git", "-C", filepath.Join(ws, "notes", "contexts", "notes"), "log", "-1", "--format=%s").Output()
+		if err != nil || strings.TrimSpace(string(out)) != initialCommitSubject+"notes" {
+			t.Fatalf("subject %q: %v", out, err)
+		}
+		agent, err := os.ReadFile("../../src/kubeadp-agent/src/core/reposync.rs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(agent), `GENERATED_SUBJECT: &str = "`+initialCommitSubject+`"`) {
+			t.Fatal("GENERATED_SUBJECT of the agent differs from initialCommitSubject")
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("a project without repositories must not wait for a checkout: %v", err)
+		}
+	})
+	t.Run("a project that lost its repository gets an empty one", func(t *testing.T) {
+		ws := t.TempDir()
+		source := filepath.Join(ws, ".roots", "shop.shop")
+		if err := os.MkdirAll(filepath.Join(ws, "shop", "contexts"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		old := commit(t, source)
+		worktree := filepath.Join(source, ".worktrees", "abc")
+		if out, err := exec.Command("git", "-C", source, "worktree", "add", "-q", "--detach", worktree).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		repo := filepath.Join(ws, "shop", "contexts", "shop")
+		if err := os.Symlink("../../.roots/shop.shop/.worktrees/abc", repo); err != nil {
+			t.Fatal(err)
+		}
+		run(t, ws, []string{"shop"}, "shop")
+		created := head(t, repo)
+		run(t, ws, []string{"shop"}, "shop")
+		if fi, err := os.Lstat(repo); err != nil || !fi.IsDir() {
+			t.Fatalf("the link must be replaced by a repository: %v", err)
+		}
+		if created == old || head(t, repo) != created {
+			t.Fatal("the project needs one empty repository that later starts keep")
+		}
+		if head(t, worktree) != old || head(t, source) != old {
+			t.Fatal("the source of the removed repository must not change")
+		}
+	})
 	t.Run("every project has its folders", func(t *testing.T) {
 		ws := t.TempDir()
 		run(t, ws, []string{"shop", "notes"}, "notes")

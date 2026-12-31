@@ -19,6 +19,8 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Write;
+#[cfg(test)]
+use std::sync::Arc;
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -706,6 +708,45 @@ where
         .event_format(JsonLines { default_component })
         .with_writer(writer)
         .finish()
+}
+
+/// Captures the JSON log lines a closure emits, for tests that must assert on
+/// the log output of a code path (for example "an unchanged repo-sync writes no
+/// line"). Uses the same JSON formatter as production so the assertion matches
+/// what an operator actually sees.
+#[cfg(test)]
+pub(crate) fn capture_lines(
+    default_component: &'static str,
+    filter: &str,
+    f: impl FnOnce(),
+) -> Vec<Value> {
+    let buf = CaptureBuf::default();
+    let sink = buf.clone();
+    let log = subscriber(default_component, EnvFilter::new(filter), move || {
+        sink.clone()
+    });
+    tracing::subscriber::with_default(log, f);
+    let bytes = buf.0.lock().unwrap().clone();
+    String::from_utf8(bytes)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("each log line is JSON"))
+        .collect()
+}
+
+#[cfg(test)]
+#[derive(Clone, Default)]
+struct CaptureBuf(Arc<Mutex<Vec<u8>>>);
+
+#[cfg(test)]
+impl Write for CaptureBuf {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Starts the log of a daemon process and installs the JSON panic hook.

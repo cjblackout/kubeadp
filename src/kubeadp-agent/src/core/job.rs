@@ -1060,9 +1060,13 @@ pub fn compute_live_info(
     // works for it, so it is neither lost nor stalled.
     let compacting = crate::core::compacting::is_compacting(&meta.job_id);
     let busy_child = child_count.map(|c| c > 0).or(compacting.then_some(true));
+    // Neither has a job that is starting: `compute_status` reports it running
+    // only for as long as the start may take.
+    let starting = status == JobStatus::Running && meta.pid.is_none();
+    let works = compacting || starting;
     Some(LiveJobInfo {
-        pid_alive: pid_alive || compacting,
-        pid_start_time_match: pid_start_time_match || compacting,
+        pid_alive: pid_alive || works,
+        pid_start_time_match: pid_start_time_match || works,
         last_activity_at,
         child_count,
         busy_child,
@@ -6190,6 +6194,30 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             compute_live_info(&meta, status_after, state_root).is_none(),
             "terminal job must have no live info"
         );
+    }
+
+    #[test]
+    fn a_job_that_is_starting_is_not_reported_dead() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let state_root = temp_dir.path();
+        // A retry clears the PID of the run before; the engine starts later.
+        let mut meta = make_test_metadata("job-starting", "workspace", 1);
+        meta.engine = Some("claude-code".to_string());
+        meta.pid = None;
+        meta.pid_start_time = None;
+        meta.exit_code = None;
+        meta.status = Some(JobStatus::Running);
+        meta.started_at = Some(Utc::now());
+
+        let status = compute_status(&meta, state_root);
+        assert_eq!(status, JobStatus::Running);
+        let live = compute_live_info(&meta, status, state_root).unwrap();
+        assert!(live.pid_alive && live.pid_start_time_match);
+
+        // A start that never came to an engine is not running any more.
+        meta.started_at = Some(Utc::now() - Duration::minutes(10));
+        meta.created_at = Utc::now() - Duration::minutes(10);
+        assert!(compute_status(&meta, state_root).is_terminal());
     }
 
     #[test]

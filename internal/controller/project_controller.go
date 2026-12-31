@@ -14,8 +14,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -55,14 +57,26 @@ func (r *ProjectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 	cond := metav1.Condition{Type: ConditionTypeProjectValid, Status: metav1.ConditionTrue, Reason: "Valid", Message: "Configuration is valid", ObservedGeneration: project.Generation}
 	var secrets []kubeadpv1alpha1.ProjectSecretStatus
+	var reason string
+	var problem error
 	if err := validateProject(&project); err != nil {
-		cond.Status, cond.Reason, cond.Message = metav1.ConditionFalse, "InvalidConfiguration", err.Error()
+		// A configuration that cannot be given to Agents (validateProject) is not reconciled:
+		// the ExternalSecrets are left as they were.
+		reason, problem = "InvalidConfiguration", err
 		secrets = project.Status.Secrets
 	} else {
+		// A Project that only carries a Git context that a run cannot deliver (GitSecretUnresolved,
+		// GitSyncIgnored) still works for the rest of its configuration, so its ExternalSecrets
+		// are created, updated and polled as usual.
+		var err error
 		secrets, err = r.reconcileProjectSecrets(ctx, &project)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
+		reason, problem = projectContextsProblem(&project)
+	}
+	if problem != nil {
+		cond.Status, cond.Reason, cond.Message = metav1.ConditionFalse, reason, problem.Error()
 	}
 	before := project.Status.DeepCopy()
 	project.Status.ObservedGeneration = project.Generation
@@ -130,7 +144,7 @@ func (r *ProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: a.Namespace, Name: projects.Items[i].Name}})
 			}
 			return reqs
-		})).
+		}), builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Complete(r)
 }
 
@@ -183,6 +197,46 @@ func validateProject(p *kubeadpv1alpha1.Project) error {
 		}
 	}
 	return nil
+}
+
+// projectGitContextProblem reports why a Git context of a Project cannot be delivered to a run
+// of an attached Agent. The worker holds the Secret of a Git context only when a repository
+// under spec.repos of the Project reads the same host with the same Secret; a sync of a Git
+// context is honoured only for repositories under spec.repos, a run fetches the repository of a
+// context once when it starts.
+func projectGitContextProblem(p *kubeadpv1alpha1.Project, name string, item *kubeadpv1alpha1.ContextItem) (string, error) {
+	if item.Type != kubeadpv1alpha1.ContextTypeGit || item.Git == nil {
+		return "", nil
+	}
+	git := item.Git
+	if git.SecretRef != nil {
+		host := gitHost(git.Repository)
+		if host != "" {
+			for i := range p.Spec.Repos {
+				repo := p.Spec.Repos[i]
+				if repo.Git.SecretRef != nil && repo.Git.SecretRef.Name == git.SecretRef.Name && gitHost(repo.Git.Repository) == host {
+					return "", nil
+				}
+			}
+			return "GitSecretUnresolved", fmt.Errorf("context %q: no repository under spec.repos reads host %q with Secret %q; add the repository to spec.repos of the Project, or remove the secretRef", name, host, git.SecretRef.Name)
+		}
+	}
+	if git.Sync != nil && git.Sync.Enabled {
+		return "GitSyncIgnored", fmt.Errorf("context %q: a sync is honoured only for repositories under spec.repos, a run fetches the repository of a context once when it starts; add the repository to spec.repos of the Project, or remove the sync", name)
+	}
+	return "", nil
+}
+
+// projectContextsProblem reports the first Git context of the Project that cannot be delivered
+// to a run.
+func projectContextsProblem(p *kubeadpv1alpha1.Project) (string, error) {
+	for i := range p.Spec.Contexts {
+		name := defaultString(p.Spec.Contexts[i].Name, fmt.Sprintf("context-%d", i+1))
+		if reason, err := projectGitContextProblem(p, name, &p.Spec.Contexts[i]); err != nil {
+			return reason, err
+		}
+	}
+	return "", nil
 }
 
 // projectReposAsContexts returns only a Project's Git repositories as ContextItems

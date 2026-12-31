@@ -126,6 +126,11 @@ const (
 	// stallPolicy retries: the worker reported the job process alive but
 	// idle (with no busy child) across the configured threshold.
 	ReasonJobStalled = "JobStalled"
+	// ReasonJobResumed is set when a Job that ended self-terminated (or was
+	// given up as lost) is reopened because the worker runs its job again after
+	// a restart of the agent. The first startTime, the timeout and the stall
+	// state are kept; only the worker-side start is renewed.
+	ReasonJobResumed = "JobResumed"
 
 	// ReasonSubmitFailed is set when the worker did not accept the job
 	ReasonSubmitFailed = "SubmitFailed"
@@ -163,6 +168,9 @@ const (
 	ReasonInstructionsMissing = "Missing"
 	// ReasonInstructionsLoaded is the reason when the worker loaded its global instructions.
 	ReasonInstructionsLoaded = "Loaded"
+	// ReasonInstructionsExceedLimit is the reason when global instructions were loaded
+	// and exceed the engine's per-file limit (nothing is lost; the agent handles splitting).
+	ReasonInstructionsExceedLimit = "ExceedLimit"
 	// ConditionTypeSandboxReady reports whether the sandbox every job and session
 	// runs in can start in the Pod of the Agent.
 	ConditionTypeSandboxReady = "SandboxReady"
@@ -182,7 +190,8 @@ const (
 	ReasonEngineSetupBlocked = "SetupBlocked"
 	// ConditionTypeMountsVisible reports volume mounts or environment variables
 	// a job cannot see: mounted under the sandbox /tmp or under the server HOME
-	// without being covered by worker.sandbox.roPaths / envAllow.
+	// without being covered by spec.grants.roPaths / env of the Job, Session
+	// or Project.
 	ConditionTypeMountsVisible = "MountsVisible"
 	// ReasonMountsVisibleInvisible is the reason when files/env a job is expected
 	// to use are not visible inside the job sandbox.

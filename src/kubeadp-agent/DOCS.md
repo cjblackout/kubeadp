@@ -707,6 +707,10 @@ Each synchronization cycle executes the following steps under a per-repository f
 
 A crash or failure at any step leaves `link` pointing at a complete previous checkout.
 
+A project without repositories has a generated empty repository at `<workspace_root>/<project>/contexts/<project>`. When the project gets a repository of the same name, repo-sync fetches it, moves the generated folder aside, publishes the link and then removes the folder. It does so only when the folder is untouched: one commit with the generated subject and no files, one branch, no stash, no linked worktree, no file beside `.git`, and no other object in the repository (a commit that was reset away counts as work). Any other folder, and one that cannot be checked, is kept; the cycle fails and the message names the folder, what it holds and the remedy: move the folder to another place, the next cycle puts the repository there. A failed fetch leaves the folder where it is.
+
+While a folder is in the place of the link, the file `.roots/.place-taken-<project>.<context>` exists and the worker refuses to start a job or a session on that repository.
+
 ### 6.4 Failure Behaviour
 
 | Mode | Failure handling |
