@@ -1226,13 +1226,13 @@ class Cluster:
             stderr = (e.stderr or "").strip()
             if "NotFound" in stderr and allow_fail:
                 return None
-            raise ClusterError("kubectl %s failed: %s" % (" ".join(args[1:4]), stderr[:500]))
+            raise ClusterError("kubectl %s failed: %s" % (" ".join(args[1:4]), stderr))
         except (OSError, subprocess.TimeoutExpired) as e:
             raise ClusterError("kubectl %s unavailable: %s" % (" ".join(args[1:4]), e))
         if proc.returncode != 0:
             if allow_fail:
                 return None
-            raise ClusterError("kubectl %s exited %d: %s" % (" ".join(args[1:4]), proc.returncode, (proc.stderr or "")[:500]))
+            raise ClusterError("kubectl %s exited %d: %s" % (" ".join(args[1:4]), proc.returncode, (proc.stderr or "").strip()))
         return proc.stdout
 
 
