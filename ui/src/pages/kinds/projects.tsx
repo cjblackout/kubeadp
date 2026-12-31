@@ -57,7 +57,7 @@ export const projectsKind: ResourceKindSpec<NsRow<Project>> = {
       (r) => <DisplayName name={r.item.name} displayName={r.item.displayName} />,
       (r) => r.item.displayName || r.item.name,
     ),
-    ...nsCol(isAllNamespaces, (r) => r.namespace),
+    ...nsCol<NsRow<Project>>(isAllNamespaces, (r) => r.namespace),
     {
       key: 'state',
       label: 'State',

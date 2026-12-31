@@ -93,7 +93,7 @@ export const agentsKind: ResourceKindSpec<Agent> = {
   },
   columns: (_rows, isAllNamespaces) => [
     nameLink((a) => `/agents/${a.namespace}/${a.name}`, (a) => a.name, (a) => a.name),
-    ...nsCol(isAllNamespaces, (a) => a.namespace),
+    ...nsCol<Agent>(isAllNamespaces, (a) => a.namespace),
     {
       key: 'engine',
       label: 'Engine',

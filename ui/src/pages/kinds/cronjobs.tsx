@@ -63,7 +63,7 @@ export const cronjobsKind: ResourceKindSpec<CronJob> = {
   },
   columns: (_rows, isAllNamespaces) => [
     nameLink((ct) => `/cronjobs/${ct.namespace}/${ct.name}`, (ct) => ct.name, (ct) => ct.name),
-    ...nsCol(isAllNamespaces, (ct) => ct.namespace),
+    ...nsCol<CronJob>(isAllNamespaces, (ct) => ct.namespace),
     {
       key: 'schedule',
       label: 'Schedule',

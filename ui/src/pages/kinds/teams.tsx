@@ -60,7 +60,7 @@ export const teamsKind: ResourceKindSpec<NsRow<Team>> = {
       (r) => <DisplayName name={r.item.group} displayName={r.item.displayName} />,
       (r) => r.item.displayName || r.item.group,
     ),
-    ...nsCol(isAllNamespaces, (r) => r.namespace),
+    ...nsCol<NsRow<Team>>(isAllNamespaces, (r) => r.namespace),
     {
       key: 'state',
       label: 'State',

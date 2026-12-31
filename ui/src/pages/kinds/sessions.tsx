@@ -140,7 +140,7 @@ export const sessionsKind: ResourceKindSpec<AgentSession> = {
         </span>
       ),
     },
-    ...nsCol(isAllNamespaces, (s) => s.namespace, true),
+    ...nsCol<AgentSession>(isAllNamespaces, (s) => s.namespace, true),
     {
       key: 'project',
       label: 'Project',

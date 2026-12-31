@@ -41,7 +41,7 @@ export const templatesKind: ResourceKindSpec<AgentTemplate> = {
   },
   columns: (_rows, isAllNamespaces) => [
     nameLink((t) => `/templates/${t.namespace}/${t.name}`, (t) => t.name, (t) => t.name),
-    ...nsCol(isAllNamespaces, (t) => t.namespace),
+    ...nsCol<AgentTemplate>(isAllNamespaces, (t) => t.namespace),
     {
       key: 'engine',
       label: 'Engine',

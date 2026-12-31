@@ -73,7 +73,7 @@ export default function ResourceFormPage<T>({
     );
   }
 
-  const form = spec.form.renderEdit!(query.data, {
+  const form = spec.form.renderEdit!(query.data!, {
     navigate,
     namespace,
     name,

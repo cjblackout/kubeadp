@@ -165,7 +165,7 @@ export const jobsKind: ResourceKindSpec<Job> = {
           </div>
         ),
       },
-      ...nsCol(isAllNamespaces, (j) => j.namespace, true),
+      ...nsCol<Job>(isAllNamespaces, (j) => j.namespace, true),
       {
         key: 'state',
         label: 'State',
