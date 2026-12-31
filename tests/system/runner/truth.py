@@ -210,10 +210,15 @@ class Cluster:
         )
         return proc.returncode, (proc.stderr + proc.stdout).decode("utf-8", "replace")
 
-    def delete_kind(self, kind: str, name: str, namespace: str) -> None:
+    def delete_kind(self, kind: str, name: str, namespace: str,
+                    wait: bool = True) -> None:
+        # wait=False issues the delete (setting the deletionTimestamp) and
+        # returns without waiting for the object to disappear: a deletion a
+        # finalizer blocks would hang the call otherwise.
+        extra = [] if wait else ["--wait=false"]
         self._run(
             "kubectl", "delete", resource(kind), name, "-n", namespace,
-            "--ignore-not-found", allow_fail=True,
+            "--ignore-not-found", *extra, allow_fail=True,
         )
 
     def exec_in_pod(self, pod: str, namespace: str, command: List[str],

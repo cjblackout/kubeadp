@@ -73,8 +73,10 @@ class StubCluster:
         """The stub answers nothing."""
         return ""
 
-    def delete_kind(self, kind: str, name: str, namespace: str) -> None:
+    def delete_kind(self, kind: str, name: str, namespace: str,
+                    wait: bool = True) -> None:
         # Nothing was stored; nothing to delete.
+        del wait
         return None
 
     def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:

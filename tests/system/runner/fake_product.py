@@ -916,7 +916,11 @@ class FakeCluster:
             return 1, str(e)
         return 0, ""
 
-    def delete_kind(self, kind: str, name: str, namespace: str) -> None:
+    def delete_kind(self, kind: str, name: str, namespace: str,
+                    wait: bool = True) -> None:
+        # The fake deletes immediately and never blocks, so `wait` only keeps
+        # the signature in sync with the real cluster client.
+        del wait
         self.objects.pop((kind.lower(), namespace, name), None)
 
     def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:
