@@ -388,7 +388,14 @@ impl HindsightSessionState {
         );
         let context = format!("session: {}\nbank: {}", self.session_id, bank);
         let tags = self.tag.clone().into_iter().collect();
-        queue.enqueue_document_with_tags(&doc_id, bank, tags, &content, &context)?;
+        queue.enqueue_session_document(
+            &self.session_id,
+            &doc_id,
+            bank,
+            tags,
+            &content,
+            &context,
+        )?;
         self.unsaved = false;
         self.last_retain_at = Some(Utc::now());
         self.save(state_root)?;
