@@ -31,6 +31,7 @@ sys.path.insert(0, "/tests/system/runner")
 
 from framework import CaseSpec  # noqa: E402
 from gitea import ensure_gitea, ensure_git_secret  # noqa: E402
+from lib.wait import poll_until  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -96,6 +97,26 @@ def run_project_repos_and_skills(ctx, engine) -> None:
             "engine": engine, "workspaceDir": "/workspace",
             "projects": [{"name": proj}],
         })
+        # The project's repository is checked out into the shared workspace by
+        # the agent's repo-sync (server_builder.go). Agent Ready does not
+        # guarantee the checkout is in place: the init container exits
+        # successfully when another instance holds the root lock of a root
+        # (src/kubeadp-agent, run_once: "another instance is running for root;
+        # exiting"), so the catch-up sync can lag behind a job that starts
+        # right away. Wait for the documented precondition (the checkout)
+        # before the run that reads it.
+        def _checked_out():
+            pod, container = c.env.cluster.agent_server_pod(ag, ns)
+            out = c.env.cluster.exec_in_pod(
+                pod, ns,
+                ["sh", "-c",
+                 "cat /workspace/%s/contexts/j560-repo/README.md 2>/dev/null" % proj],
+                container,
+            )
+            return out and "repo repo-a @ HEAD" in out
+
+        poll_until(_checked_out, timeout=180, interval=2.0,
+                   desc="repo-sync checks out the project repository into the agent workspace")
         jo = c.env.cluster.create_job(
             job, ns, {
                 "agentRef": {"name": ag},
