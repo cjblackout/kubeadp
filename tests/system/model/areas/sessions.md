@@ -285,6 +285,61 @@ the probe still to write.
 | `share.expiresAt` | a future time | a past time → `ShareReady=False/Expired`, viewers lost | - | rest-side at once | J73-10 (future), J32-01 (expiry + condition) |
 | `share.allowedIPs[]` | `["10.0.0.1"]` | a second IP | a request from an unlisted IP is refused | rest-side at once | J73-10 (allowlist enforced) |
 
+## Rows file (`model/rows/sessions.py`)
+
+The walker rows live in `tests/system/model/rows/sessions.py` — one row per
+field (or field group), a probe that reads the effect in the product, never
+the field just written, and drivers for message/start/stop over REST and the
+CLI. Contract: `tests/system/model/contract.py`; the catalogue bound is the
+134 `AgentSession.spec...` points. File order matters and is documented in
+the file: the share sub-field rows need the share on (`share.enabled` flips
+to `good=(False, True)` and leads the share rows), `sandbox` precedes the
+grants rows (a grant change with `sandbox=false` is refused, CEL
+`grants require sandbox=true`), and `suspended` is last (it leaves the
+world paused).
+
+Rows carried so far (batch 1 + 2), by probe:
+
+- `rest_flat_view` — `displayName` (REST flat view, `agentsession_handler.go:669-678`).
+- `engine_child_restarted` — `model` (engine pid moves, `restartCount` stays quiet — it counts crashes only; the mock invocation log carries the new model).
+- `remote_control_state` — `remoteControl` (engine-aware: opencode `NotSupported`, others `Pending/On` ↔ `Off`).
+- `session_pause_state` — `suspended` (paused/`Stopped` ↔ `Running`, and no process left with the session workdir as its cwd).
+- `status_base_branch` — `baseBranch` (resolved into `status.baseBranch`).
+- `memory_condition` — `hindsight.enabled` (`NotEnabled` ↔ `NothingSavedYet/Configured`).
+- `settings_effective` — `mcpServers`, `contexts` (names in `status.effective`).
+- `share_secret_lifecycle` — `share.enabled` (owned Secret `<name>-share` appears / is removed).
+- `config_reapplied` — the six tuning fields, `sessionId`, `remoteName`, `sandbox` (the daemon's `config_hash` over the session API moves; `Applied=True/Applied`).
+- `refused_stays` — `agentRef`, `agentRef.name`, `project` (the probe performs the PATCH itself and reads the refusal text plus the unchanged `metadata.generation`).
+- `pod_rolled` — `instructions` (`effect=RESTART`; the agent pod uid changes, the pod set does not grow).
+- `share_answer` — `share.readOnly`, `share.allowedIPs` (the share route answers the applied values, `agentsession_share_handler.go:25-60`).
+- `share_expiry` — `share.expiresAt` (a past time turns `ShareReady=False/Expired`, checked before `Active`, `share.go:180-183`).
+- `grants_effective` — `grants.env`, `grants.roPaths`, `grants.rwPaths` (`status.effective.grants` with `grantsOrigin=session`).
+- `engine_args_seen` — `claudeArgs` (claude-code: the flags reach the engine argv; other engines: the `config_hash` moved).
+
+Deferred rows, with the reason:
+
+- `repo` / `repo.url` / `repo.ref` / `repo.secretRef.name` — a repo change
+  clones through the session-clone init container on the agent pod
+  (`agentsession_apply.go:504+`); an uncloneable URL hangs the pod and kills
+  the world, so repo rows need a real git fixture and belong in a scenario.
+- `credentials[]` — needs a Secret fixture plus the payload channel
+  (scenario territory).
+- `access.roles[]` / `access.rules[]` beyond the first binding — the test
+  cluster posture is `grantAny=false`, `grantableRoles=[view]`
+  (`access.go:126-148`, `:190`); a second role/rule is refused. The granted
+  `ClusterRole/view` binding entry is proven in J601-06.
+- `hindsight.tag` / `autoRetain` / `turnSync` — need a memory service in the
+  walker world; J601-05 proves the path on the cluster with an in-pod mock.
+- `contexts[]` / `skills[]` / `mcpServers[]` sub-fields and other list-item
+  points — the walker's list mechanics; the whole-list rows above already
+  prove the payload re-delivery effect.
+- `acceptTerms=false` — the refusal renders at start and would gate the
+  world's health (journey posture, J601-01 proves the defaulted create).
+- `sessionId` value-level continuation (resume of a real prior conversation)
+  — needs a real prior id; J163-01 and J601-03 own it.
+- `repository` — Q5: the doc says immutable, the code accepts silently; a
+  row would fail forever, so it stays a journey expectation (J601-04).
+
 ## CRD defaults — 10
 
 J565-01 proves the stored object after create-only: `acceptTerms`,

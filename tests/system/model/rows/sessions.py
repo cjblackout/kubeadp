@@ -11,12 +11,17 @@ Change channels behind the effects (code truth):
            the run payload re-delivers (run_creds.go runPayloadHash), or the
            change is REST/controller-side only (share, displayName).
   RESTART  spec.repo and spec.instructions roll the agent pod
-           (ClassifySessionChange, orchestrator.go:366-369).
+           (ClassifySessionChange, orchestrator.go:366-369); spec.model
+           restarts the engine child in place.
   REFUSED  the CRD rule refuses the change (agentRef, project).
+
+Fields deliberately without a row, with their reasons, are listed in
+model/areas/sessions.md.
 """
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import contract as c
 from lib.wait import poll_until
@@ -116,6 +121,12 @@ def _session_procs(world) -> list:
 
 
 # --- rows ---------------------------------------------------------------------
+#
+# Order matters: the walker walks one world top down. The share sub-rows need
+# their share on (so share.enabled is flipped and first among them), sandbox
+# sits before the grants rows and ends on true (grants with sandbox=false are
+# refused, orchestrator.go ValidateSessionGrants), and the suspended row is
+# last because it leaves the world with a paused session.
 
 c.rows(
     c.Row("AgentSession.spec.displayName", good=("a first name", "a second name"),
@@ -124,8 +135,6 @@ c.rows(
           probe="engine_child_restarted", effect=c.RESTART),
     c.Row("AgentSession.spec.remoteControl", good=(True, False),
           probe="remote_control_state", effect=c.NOW),
-    c.Row("AgentSession.spec.suspended", good=(False, True),
-          probe="session_pause_state", effect=c.NOW),
     c.Row("AgentSession.spec.baseBranch", good=("main", "release-one"),
           probe="status_base_branch", effect=c.NOW),
     c.Row("AgentSession.spec.hindsight.enabled", good=(False, True),
@@ -138,19 +147,76 @@ c.rows(
           good=([{"name": "ctx-one", "text": "ctx one note"}],
                 [{"name": "ctx-two", "text": "ctx two note"}]),
           probe="settings_effective", effect=c.NOW),
-    c.Row("AgentSession.spec.share.enabled", good=(True, False),
+)
+
+# The share: enabled first (it stays on for its sub-fields); readOnly and
+# allowedIPs are answered by the server on the share route (GetShare,
+# agentsession_share_handler.go); the expiry is the controller's ShareReady
+# condition (Expired is checked first, share.go:180-183).
+c.rows(
+    c.Row("AgentSession.spec.share.enabled", good=(False, True),
           probe="share_secret_lifecycle", effect=c.NOW),
-    # The tuning fields sit in the supervisor entry: a change re-applies live.
+    c.Row("AgentSession.spec.share.readOnly", good=(False, True),
+          probe="share_answer", effect=c.NOW),
+    c.Row("AgentSession.spec.share.allowedIPs",
+          good=(["10.0.0.0/8"], ["192.168.0.0/16"]),
+          probe="share_answer", effect=c.NOW),
+    c.Row("AgentSession.spec.share.expiresAt",
+          good=("2030-01-01T00:00:00Z", "2020-01-01T00:00:00Z"),
+          probe="share_expiry", effect=c.NOW),
+)
+
+# The supervisor-entry fields: every change re-applies live and the daemon's
+# config_hash moves. claudeArgs reaches only the claude-code launch (the
+# mock logs it in its argv); the other engines prove the configuration
+# change over the daemon API.
+c.rows(
     *[c.Row("AgentSession.spec.%s" % name, good=values,
             probe="config_reapplied", effect=c.NOW)
       for name, values in _TUNING],
-    # The CRD refuses every change (deploy/crds/kubeadp.io_agentsessions.yaml
-    # "agentRef is immutable", "project is immutable").
+    c.Row("AgentSession.spec.sessionId",
+          good=("11111111-2222-3333-4444-555555555555",
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+          probe="config_reapplied", effect=c.NOW),
+    c.Row("AgentSession.spec.remoteName", good=("rows-rc-one", "rows-rc-two"),
+          probe="config_reapplied", effect=c.NOW),
+    c.Row("AgentSession.spec.claudeArgs", good=(["--rows-flag-one"], ["--rows-flag-two"]),
+          probe="engine_args_seen", effect=c.NOW),
+    c.Row("AgentSession.spec.sandbox", good=(False, True),
+          probe="config_reapplied", effect=c.NOW),
+    c.Row("AgentSession.spec.grants.env", good=(["ROWS_GRANT_A"], ["ROWS_GRANT_B"]),
+          probe="grants_effective", effect=c.NOW),
+    c.Row("AgentSession.spec.grants.roPaths",
+          good=(["/tmp/rows-ro-a"], ["/tmp/rows-ro-b"]),
+          probe="grants_effective", effect=c.NOW),
+    c.Row("AgentSession.spec.grants.rwPaths",
+          good=(["/tmp/rows-rw-a"], ["/tmp/rows-rw-b"]),
+          probe="grants_effective", effect=c.NOW),
+    # instructions rolls the agent pod (ClassifySessionChange); it references
+    # optional ConfigMaps the walker does not create, so the mount itself is
+    # a scenario's proof, not this row's.
+    c.Row("AgentSession.spec.instructions",
+          good=({"name": "rows-instr-a", "key": "a.md", "optional": True},
+                {"name": "rows-instr-b", "key": "b.md", "optional": True}),
+          probe="pod_rolled", effect=c.RESTART),
+)
+
+# The CRD refuses every change (deploy/crds/kubeadp.io_agentsessions.yaml
+# "agentRef is immutable", "project is immutable").
+c.rows(
     c.Row("AgentSession.spec.agentRef",
           good=({"name": "first-agent"}, {"name": "second-agent"}),
           probe="refused_stays", effect=c.REFUSED),
+    c.Row("AgentSession.spec.agentRef.name", good=("first-agent", "second-agent"),
+          probe="refused_stays", effect=c.REFUSED),
     c.Row("AgentSession.spec.project", good=("first-project", "second-project"),
           probe="refused_stays", effect=c.REFUSED),
+)
+
+# Last: the pause leaves the world with a paused session.
+c.rows(
+    c.Row("AgentSession.spec.suspended", good=(False, True),
+          probe="session_pause_state", effect=c.NOW),
 )
 
 
@@ -319,8 +385,14 @@ def config_reapplied(world, row, value):
     """A live field change reaches the daemon: the config_hash of the
     session it runs moves (read over the daemon's session API), and the
     Applied condition reads True/Applied."""
-    cond = _cond(world, "Applied")
     if value == row.good[0]:
+        try:
+            poll_until(lambda: (_cond(world, "Applied").get("status"),
+                                _cond(world, "Applied").get("reason")) == ("True", "Applied"),
+                       timeout=90, interval=2, desc="the configuration to apply")
+        except TimeoutError:
+            pass
+        cond = _cond(world, "Applied")
         return ((cond.get("status"), cond.get("reason")), ("True", "Applied"))
     base = world.notes.setdefault("hash0:" + row.point,
                                   _daemon_config_hash(world))
@@ -349,6 +421,107 @@ def refused_stays(world, row, value):
     named = "immutable" in text or "forbidden" in text.lower()
     gen1 = (world.get("AgentSession").get("metadata") or {}).get("generation")
     return ((refused, named, gen1 == gen0), (True, True, True))
+
+
+def _agent_pod_uids(world) -> list:
+    pods = world.ctx.env.cluster.list_labeled(
+        "pod", world.ctx.env.namespace, "kubeadp.io/agent", world.names["Agent"])
+    return sorted(((p.get("metadata") or {}).get("uid") or "") for p in pods)
+
+
+@c.probe("pod_rolled")
+def pod_rolled(world, row, value):
+    """A pod-roll field brings a new agent pod: the uid set changes while
+    the world stays the same (ClassifySessionChange sends repo and
+    instructions to a roll, orchestrator.go:366-369). The first visit
+    waits for the pod to settle so the base uid is a quiet one."""
+    if value == row.good[0]:
+        try:
+            poll_until(lambda: len(_agent_pod_uids(world)) <= 1,
+                       timeout=120, interval=2, desc="the pod roll to settle")
+        except TimeoutError:
+            pass
+        uids = _agent_pod_uids(world)
+        world.notes["pod0:" + row.point] = set(uids)
+        return (bool(uids), True)
+    base = world.notes.get("pod0:" + row.point) or set()
+    try:
+        poll_until(lambda: bool(set(_agent_pod_uids(world)) - base),
+                   timeout=300, interval=3, desc="the agent pod to roll")
+    except TimeoutError:
+        pass
+    return (bool(set(_agent_pod_uids(world)) - base), True)
+
+
+@c.probe("share_answer")
+def share_answer(world, row, value):
+    """The share posture the server reports for the session: its answer on
+    the share route carries readOnly and allowedIPs (GetShare,
+    agentsession_share_handler.go)."""
+    leaf = row.path.split(".")[-1]
+    answer = world.ctx.env.rest.get_json(world.url("AgentSession") + "/share") or {}
+    if leaf == "allowedIPs":
+        return (sorted(answer.get("allowedIPs") or []), sorted(value))
+    return (answer.get("readOnly"), value)
+
+
+@c.probe("share_expiry")
+def share_expiry(world, row, value):
+    """An expiry in the past reports ShareReady False/Expired (checked
+    first, share.go:180-183); a future one reads True/Active while the
+    session runs."""
+    at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    want = (False, "Expired") if at <= datetime.now(timezone.utc) else (True, "Active")
+    try:
+        poll_until(lambda: (_cond(world, "ShareReady").get("status"),
+                            _cond(world, "ShareReady").get("reason")) == want,
+                   timeout=120, interval=2, desc="the ShareReady condition")
+    except TimeoutError:
+        pass
+    cond = _cond(world, "ShareReady")
+    return ((cond.get("status"), cond.get("reason")), want)
+
+
+@c.probe("grants_effective")
+def grants_effective(world, row, value):
+    """The sandbox grants of the session land in status.effective with the
+    session as their origin (run_settings_types.go RunEffectiveSettings)."""
+    leaf = row.path.split(".")[-1]
+    want = sorted(value)
+
+    def _seen():
+        eff = _status(world).get("effective") or {}
+        return sorted((eff.get("grants") or {}).get(leaf) or [])
+
+    try:
+        poll_until(lambda: _seen() == want, timeout=180, interval=2,
+                   desc="the effective grants")
+    except TimeoutError:
+        pass
+    origin = (_status(world).get("effective") or {}).get("grantsOrigin")
+    return ((_seen(), origin), (want, "session"))
+
+
+@c.probe("engine_args_seen")
+def engine_args_seen(world, row, value):
+    """The engine args reach the engine launch: the claude-code mock logs
+    them in its argv (claude_code.rs parses session.claude_args into the
+    launch); the other engines do not take them, there the daemon's
+    config_hash moves."""
+    if (world.settings or {}).get("engine") == "claude-code":
+        try:
+            poll_until(lambda: all(_engine_model_seen(world, flag) for flag in value),
+                       timeout=240, interval=3, desc="the engine args in the launch")
+        except TimeoutError:
+            pass
+        return (all(_engine_model_seen(world, flag) for flag in value), True)
+    base = world.notes.setdefault("hash0:" + row.point, _daemon_config_hash(world))
+    try:
+        poll_until(lambda: _daemon_config_hash(world) not in ("", base),
+                   timeout=180, interval=2, desc="the daemon configuration")
+    except TimeoutError:
+        pass
+    return (_daemon_config_hash(world) not in ("", base), True)
 
 
 # --- actions in several ways ---------------------------------------------------
