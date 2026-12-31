@@ -125,6 +125,11 @@ pub fn execute_gvisor(
     } else {
         None
     };
+    // Guard the relay setup: every error path below (before or after the fork)
+    // and the successful exit stop the proxy and remove the socket dir, so a
+    // failed launch never leaks the proxy process or its socket folder. The
+    // forked shim forgets its inherited copy (it `_exit`s, never dropping).
+    let _relay_scope = relay_setup.as_ref().map(relay_lib::RelayScope::new);
 
     // 2. Read the secret bytes: after the proxy fork above (so the proxy does
     //    not carry them) and before unsharing (if the fd is inherited).
@@ -183,14 +188,11 @@ pub fn execute_gvisor(
     if pid1 > 0 {
         // Parent outside PID ns: wait for PID 1 to exit with signal forwarding.
         let code = super::init_shim::wait_with_signal_forwarding(pid1);
-        // Stop and reap the outer proxy (a separate child process), then remove
-        // the relay socket dir (best-effort): a crashed launcher leaves a stale
-        // dir behind, which the next launch reuses (owner-checked). The proxy
-        // would otherwise live forever holding the socket.
-        if let Some(setup) = &relay_setup {
-            setup.stop_proxy();
-            let _ = fs::remove_dir_all(&setup.dir);
-        }
+        // The relay scope drops here (on `return Ok(code)` below), stopping the
+        // outer proxy and removing the private socket dir now that the sandbox
+        // has exited: a crashed launcher leaves a stale dir behind, which the
+        // next launch reuses (owner-checked), and the proxy would otherwise
+        // live forever holding the socket.
         // `ensure_writable_dirs` creates the private tmp in the shared /tmp too;
         // the run writes to a tmpfs, so the directory there is empty.
         if policy.tmp == "auto" {
@@ -202,6 +204,11 @@ pub fn execute_gvisor(
     }
 
     // --- INSIDE PID 1 of the new PID namespace (the shim) ---
+    // The relay scope was inherited from the launcher; this child does not own
+    // the proxy (the parent does), and it `_exit`s rather than returns, so it
+    // must forget the guard -- never let a drop here stop the proxy behind the
+    // parent's back or remove the socket dir the running sandbox still uses.
+    std::mem::forget(_relay_scope);
     // The shim is a fork of the launcher, so it carries the launcher's full
     // (unfiltered) environment and the secret bytes on its heap. Because the
     // agent is a child of PID 1 in the same user namespace (same uid), the
@@ -1571,7 +1578,7 @@ fn execute_target(cmd: &str, args: &[String], env: &[(String, String)]) -> ! {
 
 #[cfg(test)]
 mod tests {
-    use super::super::init_shim::{close_fds_above_2, status_to_exit_code};
+    use super::super::init_shim::close_fds_above_2;
     use super::super::policy::SandboxPolicy;
     use super::{
         apply_grants, apply_mount_plan, build_agent_env, execute_gvisor, hide_is_file, plan_mounts,
@@ -1692,24 +1699,44 @@ mod tests {
         // The child inherits the test process's (non-empty) environment, so we
         // first assert it actually has entries before clearing; otherwise the
         // "empty after" check would be a vacuous pass.
-        let child = unsafe { libc::fork() };
-        assert!(child >= 0, "fork clearenv child");
-        if child == 0 {
+        // The check runs in a fresh single-threaded subprocess (the same test
+        // binary re-executed with a helper marker) rather than a forked child:
+        // `libc::clearenv` takes glibc's environment lock, and a child forked
+        // from this multi-threaded test process can deadlock on that lock if
+        // another test thread held it at the moment of the fork. In a freshly
+        // exec'd process no other thread can hold it. The real shim clears its
+        // environment after forking too, but the launcher forks it while
+        // single-threaded (see the fork audit), so it cannot deadlock either.
+        const HELPER: &str = "KUBEADP_TEST_SHIM_ENV_HELPER";
+        if std::env::var_os(HELPER).is_some() {
+            // HELPER PROCESS: mirror the shim's clearenv action directly. The
+            // helper inherits this (non-empty) environment; confirm it has
+            // entries first, otherwise the "empty after" check would be a
+            // vacuous pass.
             unsafe {
-                if !environ_has_entry() {
-                    libc::_exit(2); // child started empty: test is meaningless
-                }
-                libc::clearenv();
-                libc::_exit(if environ_has_entry() { 1 } else { 0 });
+                libc::_exit(if !environ_has_entry() {
+                    2 // started empty: test is meaningless
+                } else {
+                    libc::clearenv();
+                    if environ_has_entry() {
+                        1
+                    } else {
+                        0
+                    }
+                });
             }
         }
-        let mut st = 0;
-        let r = unsafe { libc::waitpid(child, &mut st, 0) };
-        assert_eq!(r, child, "waitpid(clearenv child)");
-        assert_eq!(
-            status_to_exit_code(st),
-            0,
-            "shim environment must be non-empty before, empty after clearenv"
+        let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .arg("--exact")
+            .arg("sandbox::backend_gvisor::tests::test_shim_environment_is_cleared")
+            .args(["--test-threads", "1"])
+            .env(HELPER, "1")
+            .status()
+            .expect("run shim-environment helper");
+        assert!(
+            status.success(),
+            "shim environment must be non-empty before, empty after clearenv (helper exit {})",
+            status.code().unwrap_or(-1)
         );
     }
 

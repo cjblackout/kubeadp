@@ -118,6 +118,45 @@ impl RelaySetup {
     pub fn stop_proxy(&self) {
         self.proxy.stop();
     }
+
+    /// A `RelaySetup` for tests that only need the paths (no live proxy): the
+    /// handle is inert (validated positive so every method is a no-op).
+    #[cfg(test)]
+    pub(crate) fn for_test(dir: PathBuf, sock: PathBuf, exe: PathBuf) -> Self {
+        Self {
+            dir,
+            sock,
+            exe,
+            proxy: ProxyHandle { pid: -1 },
+        }
+    }
+}
+
+/// RAII guard around a running [`RelaySetup`]: stops the outer proxy and
+/// removes the private socket dir on drop, so every error path of a backend
+/// AFTER `setup_relay_launcher` cleans up -- not only the successful-exit path.
+/// Idempotent, because [`ProxyHandle::stop`] is safe to call more than once and
+/// `remove_dir_all` of an already-removed path is a no-op.
+///
+/// A backend that forks the sandbox AFTER taking the guard must
+/// `std::mem::forget` its copy in the forked child (which otherwise would never
+/// drop, as the child `_exit`s) so the child does not try to stop a proxy it
+/// does not own.
+pub struct RelayScope<'a> {
+    setup: &'a RelaySetup,
+}
+
+impl<'a> RelayScope<'a> {
+    pub fn new(setup: &'a RelaySetup) -> Self {
+        Self { setup }
+    }
+}
+
+impl Drop for RelayScope<'_> {
+    fn drop(&mut self) {
+        self.setup.stop_proxy();
+        let _ = std::fs::remove_dir_all(&self.setup.dir);
+    }
 }
 
 /// Relay pre-flight in the launcher process: creates the private socket dir
@@ -324,16 +363,41 @@ pub struct ProxyHandle {
 }
 
 impl ProxyHandle {
-    /// Kills and reaps the proxy process. Idempotent.
+    /// Kills and reaps the proxy process. Idempotent and safe to call more
+    /// than once: it only signals and reaps while `waitpid` says the child is
+    /// still ours, so a pid that has already been reaped elsewhere (for example
+    /// kata's tree-kill) is never signalled again -- its number may have been
+    /// reused by an unrelated process.
     pub fn stop(&self) {
         if self.pid <= 0 {
             return;
         }
         unsafe {
-            libc::kill(self.pid, libc::SIGKILL);
             let mut status: libc::c_int = 0;
-            libc::waitpid(self.pid, &mut status, 0);
+            let waited = libc::waitpid(self.pid, &mut status, libc::WNOHANG);
+            if waited == self.pid {
+                // Exited and reaped here already: nothing left to do.
+                return;
+            }
+            if waited == 0 {
+                // Still running and ours: kill it, then reap it exactly once.
+                libc::kill(self.pid, libc::SIGKILL);
+                loop {
+                    let w = libc::waitpid(self.pid, &mut status, 0);
+                    if w >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR)
+                    {
+                        break;
+                    }
+                }
+            }
+            // waited < 0 (ECHILD): not our child any more -- never signal it.
         }
+    }
+
+    /// The proxy's process id (tests signal it directly).
+    #[cfg(test)]
+    pub(crate) fn pid(&self) -> libc::pid_t {
+        self.pid
     }
 }
 
@@ -406,6 +470,13 @@ pub(crate) fn spawn_outer_proxy_with_filter(
         // policy/secret fds and control sockets are not the proxy's business).
         close_fds_except(&[write_end, listener.as_raw_fd()]);
         reset_child_signals();
+        // The proxy must survive the termination signals the daemon sends to
+        // the launcher's process group when a run is stopped: the engine needs
+        // its egress (last answer, saving) during the grace period, which used
+        // to last until the launcher ended. The launcher ends the proxy with
+        // `stop_proxy` (SIGKILL) and the parent-death signal covers the
+        // launcher dying.
+        ignore_termination_signals();
         // Report readiness: one byte tells the launcher the proxy is up.
         unsafe {
             let byte = [1u8];
@@ -466,6 +537,19 @@ fn close_fds_except(keep: &[libc::c_int]) {
     for fd in close_me {
         unsafe {
             libc::close(fd);
+        }
+    }
+}
+
+/// The outer proxy must not end on the termination signals the daemon sends to
+/// the launcher's process group when a run is stopped (see
+/// `spawn_outer_proxy_with_filter`): the engine needs its egress during the
+/// grace period. Termination of the proxy is driven solely by `stop_proxy`
+/// (SIGKILL) and the parent-death signal.
+fn ignore_termination_signals() {
+    unsafe {
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::signal(sig, libc::SIG_IGN);
         }
     }
 }
@@ -1129,6 +1213,37 @@ mod tests {
         proxy.stop();
     }
 
+    #[test]
+    fn test_outer_proxy_survives_termination_signal() {
+        // Regresses the run-stop defect: the proxy is a process in the
+        // launcher's group, so the daemon sends it SIGTERM too when a run is
+        // stopped. It must ignore SIGTERM/SIGINT/SIGHUP and keep serving while
+        // the engine saves its last answer; only `stop_proxy` (SIGKILL) or the
+        // parent-death signal may end it.
+        let port = echo_server();
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("proxy.sock");
+        let allow_all: AddrFilter = Arc::new(|_: IpAddr| true);
+        let proxy = spawn_outer_proxy_with_filter(&sock, allow_all).expect("proxy binds");
+        // Signal the proxy process (its group shares the stop, but signalling
+        // only the proxy keeps the test runner alive); it must keep serving.
+        unsafe {
+            libc::kill(proxy.pid(), libc::SIGTERM);
+        }
+        // Give the kernel a moment to deliver; the proxy must keep its socket.
+        std::thread::sleep(Duration::from_millis(100));
+        let mut c = UnixStream::connect(&sock).unwrap();
+        client_timeouts(&c);
+        c.write_all(format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n").as_bytes())
+            .unwrap();
+        let (head, _) = read_head(&mut c).unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"), "head: {head}");
+        c.write_all(b"hello\n").unwrap();
+        let mut echo = [0u8; 6];
+        c.read_exact(&mut echo).unwrap();
+        assert_eq!(&echo, b"hello\n");
+        proxy.stop();
+    }
     #[test]
     fn test_outer_proxy_absolute_uri_forwarded_as_origin_form() {
         let port = echo_server();
