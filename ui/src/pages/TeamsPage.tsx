@@ -1,41 +1,15 @@
-import { DisplayName } from '../components/DisplayName';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueries } from '@tanstack/react-query';
 import api, { Team } from '../api/client';
+import { DisplayName } from '../components/DisplayName';
 import StatusBadge from '../components/StatusBadge';
 import { useNamespace } from '../contexts/NamespaceContext';
-import { useToast } from '../contexts/ToastContext';
 import { useFilterState, useSortState } from '../hooks/useFilterState';
-import EmptyState from '../components/EmptyState';
+import EmptyState, { UsersIcon } from '../components/EmptyState';
 import { teamHealth } from '../utils/teamHealth';
-import ResourceFilter from '../components/ResourceFilter';
-import TimeAgo from '../components/TimeAgo';
-import ConfirmDialog from '../components/ConfirmDialog';
-import ResourceTable, {
-  ResourceColumn,
-  RowActionButton,
-  RowActionLink,
-  EditActionIcon,
-  DeleteActionIcon,
-} from '../components/ResourceTable';
-import CreateButton from '../components/CreateButton';
-
-const UsersIcon = () => (
-  <svg
-    className="w-7 h-7 text-stone-400"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.5"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-    <circle cx="9" cy="7" r="4" />
-    <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
-  </svg>
-);
+import { type ResourceColumn } from '../components/ResourceTable';
+import ResourceListPage, { namespaceColumn, ageColumn } from '../components/ResourceListPage';
 
 interface TeamRow {
   team: Team;
@@ -51,18 +25,14 @@ function teamPolicyLabel(team: Team): string {
 
 function TeamsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
-  const queryClient = useQueryClient();
-  const { addToast } = useToast();
   const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
-  const [deleteTarget, setDeleteTarget] = useState<TeamRow | null>(null);
 
   const namespacesQuery = useQuery({
     queryKey: ['namespaces'],
     queryFn: () => api.getNamespaces(),
     enabled: isAllNamespaces,
   });
-
   const namespaces = namespacesQuery.data?.namespaces || [];
 
   const perNsQueries = useQueries({
@@ -132,15 +102,7 @@ function TeamsPage() {
         ),
       },
     ];
-    if (isAllNamespaces) {
-      cols.push({
-        key: 'namespace',
-        label: 'Namespace',
-        mobileLabel: 'Namespace',
-        sortValue: (r) => r.namespace,
-        render: (r) => <span className="text-stone-500 text-xs font-mono">{r.namespace}</span>,
-      });
-    }
+    if (isAllNamespaces) cols.push(namespaceColumn((r) => r.namespace));
     cols.push(
       {
         key: 'state',
@@ -149,9 +111,7 @@ function TeamsPage() {
         sortValue: (r) => teamHealth(r.team).status,
         render: ({ team }) => {
           const health = teamHealth(team);
-          return (
-            <StatusBadge phase={health.status} tone={health.tone} />
-          );
+          return <StatusBadge phase={health.status} tone={health.tone} />;
         },
       },
       {
@@ -181,104 +141,45 @@ function TeamsPage() {
         hideBelow: 'lg',
         mobileRole: 'hidden',
         sortValue: (r) => teamPolicyLabel(r.team),
-        render: ({ team }) => (
-          <span className="text-xs text-stone-600">{teamPolicyLabel(team)}</span>
-        ),
+        render: ({ team }) => <span className="text-xs text-stone-600">{teamPolicyLabel(team)}</span>,
       },
-      {
-        key: 'age',
-        label: 'Age',
-        mobileLabel: 'Age',
-        sortValue: (r) => (r.team.createdAt ? new Date(r.team.createdAt).getTime() : 0),
-        render: ({ team }) => (
-          <span className="text-xs text-stone-500">
-            {team.createdAt ? <TimeAgo date={team.createdAt} /> : '—'}
-          </span>
-        ),
-      }
+      ageColumn((r) => r.team.createdAt),
     );
     return cols;
   }, [isAllNamespaces]);
 
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-    try {
-      await api.deleteTeam(deleteTarget.namespace, deleteTarget.team.group);
-      addToast(`Team "${deleteTarget.team.group}" deleted`, 'success');
-      queryClient.invalidateQueries({ queryKey: ['teams'] });
-    } catch (err) {
-      addToast(`Failed to delete team: ${(err as Error).message}`, 'error');
-    } finally {
-      setDeleteTarget(null);
-    }
-  };
-
   return (
-    <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
-        <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">
-            Teams
-          </h2>
-          <p className="mt-1 text-sm text-stone-500">
-            Groups of cooperating agents.
-          </p>
-        </div>
-        <CreateButton items={[{ label: 'Team', to: '/teams/create' }]} className="mt-4 sm:mt-0" />
-      </div>
-
-      <div className="mb-4">
-        <ResourceFilter
-          placeholder="Filter teams by name or namespace"
+    <ResourceListPage
+      title="Teams"
+      description="Groups of cooperating agents."
+      createItems={[{ label: 'Team', to: '/teams/create' }]}
+      filterProps={{ placeholder: 'Filter teams by name or namespace' }}
+      rows={filtered}
+      columns={columns}
+      getRowKey={(r) => `${r.namespace}/${r.team.group}`}
+      isLoading={isLoading}
+      error={error as Error | null}
+      errorTitle="Error loading teams"
+      onRetry={() => (isAllNamespaces ? namespacesQuery.refetch() : singleQuery.refetch())}
+      sortKey={sort.key}
+      sortOrder={sort.order}
+      onSort={toggleSort}
+      ariaLabel="Teams"
+      emptyState={
+        <EmptyState
+          icon={<UsersIcon />}
+          title="No Teams"
+          description="Groups of cooperating agents."
         />
-      </div>
-
-      <ResourceTable
-        paged
-        rows={filtered}
-        columns={columns}
-        getRowKey={(r) => `${r.namespace}/${r.team.group}`}
-        isLoading={isLoading}
-        error={error as Error | null}
-        errorTitle="Error loading teams"
-        onRetry={() => (isAllNamespaces ? namespacesQuery.refetch() : singleQuery.refetch())}
-        sortKey={sort.key}
-        sortOrder={sort.order}
-        onSort={toggleSort}
-        ariaLabel="Teams"
-        emptyState={
-          <EmptyState
-            icon={<UsersIcon />}
-            title="No Teams"
-            description="Groups of cooperating agents."
-          />
-        }
-        rowActions={(r) => (
-          <>
-            <RowActionLink to={`/teams/${r.namespace}/${r.team.group}/edit`} title={`Edit ${r.team.group}`}>
-              <EditActionIcon />
-            </RowActionLink>
-            <RowActionButton
-              variant="danger"
-              title={`Delete ${r.team.group}`}
-              onClick={() => setDeleteTarget(r)}
-            >
-              <DeleteActionIcon />
-            </RowActionButton>
-          </>
-        )}
-      />
-
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Delete Team"
-        message={`Are you sure you want to delete team "${deleteTarget?.team.group}"? This action cannot be undone.`}
-        confirmLabel="Delete"
-        variant="danger"
-        onConfirm={handleDelete}
-        onCancel={() => setDeleteTarget(null)}
-      />
-    </div>
+      }
+      editPath={(r) => `/teams/${r.namespace}/${r.team.group}/edit`}
+      deleteConfig={{
+        title: 'Delete Team',
+        label: (r) => r.team.group,
+        onDelete: (r) => api.deleteTeam(r.namespace, r.team.group),
+        invalidateKeys: [['teams']],
+      }}
+    />
   );
 }
 

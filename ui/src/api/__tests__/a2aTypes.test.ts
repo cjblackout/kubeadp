@@ -15,6 +15,7 @@ const SERVER_TYPES = path.join(REPO_ROOT, 'internal/server/types/types.go');
 const A2A_POLICIES_HANDLER = path.join(REPO_ROOT, 'internal/server/handlers/a2apolicies.go');
 const A2A_POLICY_CRD = path.join(REPO_ROOT, 'api/v1alpha1/a2apolicy_types.go');
 const CLIENT = path.join(REPO_ROOT, 'ui/src/api/client.ts');
+const GENERATED = path.join(REPO_ROOT, 'ui/src/api/generated.ts');
 
 /** JSON tag names of one Go struct, in declaration order. */
 function goStructTags(src: string, name: string): string[] {
@@ -39,7 +40,7 @@ function tsInterfaceKeys(src: string, name: string): string[] {
 const serverTypes = fs.readFileSync(SERVER_TYPES, 'utf8');
 const policiesHandler = fs.readFileSync(A2A_POLICIES_HANDLER, 'utf8');
 const policyCrd = fs.readFileSync(A2A_POLICY_CRD, 'utf8');
-const client = fs.readFileSync(CLIENT, 'utf8');
+const client = fs.readFileSync(CLIENT, 'utf8') + '\n' + fs.readFileSync(GENERATED, 'utf8');
 
 // [TypeScript interface, Go file, Go struct]
 const PAIRS: Array<[string, string, string]> = [

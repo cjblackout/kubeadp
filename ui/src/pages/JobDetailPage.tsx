@@ -1,4 +1,3 @@
-import FactChip from '../components/FactChip';
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useHashTab } from '../hooks/useHashTab';
@@ -16,10 +15,6 @@ import TimeAgo from '../components/TimeAgo';
 import HindsightMemoryRows from '../components/HindsightMemoryRows';
 import { DisplayName, displayNameText } from '../components/DisplayName';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { EditIconButton } from '../components/EditIconButton';
-import Breadcrumbs from '../components/Breadcrumbs';
-import { ErrorState } from '../components/ErrorState';
-import RawButton from '../components/RawButton';
 import JobActionBar from '../components/JobActionBar';
 import { JobWorkerPanel, JobActionsPanel } from '../components/JobWorkerPanel';
 import EffectiveSettingsPanel from '../components/EffectiveSettingsPanel';
@@ -30,84 +25,21 @@ import JobTranscriptViewer from '../components/JobTranscriptViewer';
 import { JobReport } from '../components/JobReport';
 import ConditionsSection from '../components/ConditionsSection';
 import CopyButton from '../components/CopyButton';
-import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 import AccessTab from '../components/AccessTab';
-import { ActionIconButton, DeleteIconButton, RestartIcon, StopIcon } from '../components/ActionIconButtons';
+import { ActionIconButton, RestartIcon, StopIcon } from '../components/ActionIconButtons';
+import ResourceDetailPage, { type DetailTab } from '../components/ResourceDetailPage';
 
 type JobTabId = 'overview' | 'transcript' | 'logs' | 'diff' | 'files' | 'todo' | 'access';
 
-const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
-  {
-    id: 'overview',
-    label: 'Overview',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="3" width="7" height="7" rx="1" />
-        <rect x="14" y="3" width="7" height="7" rx="1" />
-        <rect x="3" y="14" width="7" height="7" rx="1" />
-        <rect x="14" y="14" width="7" height="7" rx="1" />
-      </svg>
-    ),
-  },
-  {
-    id: 'diff',
-    label: 'Diff',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
-      </svg>
-    ),
-  },
-  {
-    id: 'files',
-    label: 'Files',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-      </svg>
-    ),
-  },
-  {
-    id: 'todo',
-    label: 'To-Do List',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-        <polyline points="9 11 12 14 22 4" />
-        <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-      </svg>
-    ),
-  },
-  {
-    id: 'transcript',
-    label: 'Transcript',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-      </svg>
-    ),
-  },
-  {
-    id: 'logs',
-    label: 'Logs',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-        <polyline points="14 2 14 8 20 8" />
-        <line x1="16" y1="13" x2="8" y2="13" />
-        <line x1="16" y1="17" x2="8" y2="17" />
-      </svg>
-    ),
-  },
-  {
-    id: 'access',
-    label: 'Access',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-      </svg>
-    ),
-  },
+const JOB_TABS: readonly DetailTab<JobTabId>[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'diff', label: 'Diff' },
+  { id: 'files', label: 'Files' },
+  { id: 'todo', label: 'To-Do List' },
+  { id: 'transcript', label: 'Transcript' },
+  { id: 'logs', label: 'Logs' },
+  { id: 'access', label: 'Access' },
 ];
 
 const TAB_IDS: readonly JobTabId[] = JOB_TABS.map((t) => t.id);
@@ -118,29 +50,17 @@ function JobDetailPage() {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
   const [showStopDialog, setShowStopDialog] = useState(false);
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showEditNameDialog, setShowEditNameDialog] = useState(false);
   const [editName, setEditName] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   const [activeTab, handleTabChange] = useHashTab(TAB_IDS, 'overview');
-
-  const deleteMutation = useMutation({
-    mutationFn: () => api.deleteJob(namespace!, name!),
-    onSuccess: () => {
-      addToast(`Job "${job?.displayName || name}" deleted`, 'success');
-      queryClient.invalidateQueries({ queryKey: ['jobs'] });
-      navigate('/jobs');
-    },
-    onError: (err: Error) => {
-      addToast(`Failed to delete job: ${err.message}`, 'error');
-    },
-  });
 
   const { data: job, isLoading, error } = useQuery({
     queryKey: ['job', namespace, name],
     queryFn: () => api.getJob(namespace!, name!),
-    refetchInterval: deleteMutation.isPending ? false : 3000,
-    enabled: !!namespace && !!name && !deleteMutation.isSuccess,
+    refetchInterval: deleting ? false : 3000,
+    enabled: !!namespace && !!name && !deleting,
   });
 
   const stopMutation = useMutation({
@@ -192,26 +112,15 @@ function JobDetailPage() {
   });
   const quotaOverrideAllowed = quotaOverrideRight.data?.allowed === true;
 
-  if (isLoading) {
-    return <DetailSkeleton />;
-  }
-
-  if (deleteMutation.isPending || deleteMutation.isSuccess) {
+  if (isLoading || !job) {
     return (
-      <div className="text-center py-16">
-        <div className="inline-block animate-spin rounded-full h-6 w-6 border-2 border-stone-200 border-t-stone-600"></div>
-        <p className="mt-3 text-sm text-stone-400">Deleting job...</p>
-      </div>
-    );
-  }
-
-  if (!job) {
-    return (
-      <ErrorState
-        error={error}
-        resource="Job"
-        notFoundDetail={`The job "${name}" in namespace "${namespace}" does not exist.`}
+      <ResourceDetailPage
         breadcrumbs={[{ label: 'Jobs', to: '/jobs' }, { label: name || '' }]}
+        isLoading={isLoading}
+        notFound={!isLoading && !job}
+        error={error}
+        errorResource="Job"
+        notFoundDetail={`The job "${name}" in namespace "${namespace}" does not exist.`}
         backTo="/jobs"
         backLabel="Jobs"
       />
@@ -250,100 +159,136 @@ function JobDetailPage() {
   const quotaOverridePossible = quotaHoldMessage.includes('kubeadp.io/quota-override=true');
   const quotaNextCheckText = job.quotaNextCheck ? formatDateTime(job.quotaNextCheck) : '';
 
+  const visibleTabs = JOB_TABS.filter((tab) => {
+    if (tab.id === 'logs' && (!hasLogs || isLost)) return false;
+    if ((tab.id === 'diff' || tab.id === 'files' || tab.id === 'todo' || tab.id === 'transcript') && isLost) return false;
+    return true;
+  });
+
   return (
-    <div className="animate-fade-in">
-      <Breadcrumbs items={[
+    <ResourceDetailPage
+      breadcrumbs={[
         { label: 'Jobs', to: '/jobs' },
         { label: displayNameText(job.name, job.displayName) },
-      ]} />
-
-      <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-        {/* Header */}
-        <div className="px-4 sm:px-6 py-5 border-b border-stone-100">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="font-display text-xl font-bold text-stone-900 break-words">
-                  <DisplayName name={job.name} displayName={job.displayName} />
-                </h2>
-                <StatusBadge phase={jobStateLabel(job)} />
-              </div>
-              <div className="mt-1.5">
-                <FactChip label="Namespace">{job.namespace}</FactChip>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto sm:shrink-0">
-            <JobActionBar
-              namespace={namespace!}
-              name={name!}
-              agentName={job.agentRef?.name}
-              jobId={job.jobId}
-              engine={job.worker?.engine}
-              workerStatus={job.worker?.status}
-              isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
-              hasUncommitted={(job.worker?.diff?.files ?? 0) > 0}
-              compactBeforeRetry={job.spec?.compaction?.beforeRetry ?? true}
-              model={job.worker?.model || job.model}
-            />
-              {['Running', 'Queued', 'Pending'].includes(job.phase) && (
-                <ActionIconButton
-                  label="Stop"
-                  onClick={() => setShowStopDialog(true)}
-                  disabled={stopMutation.isPending}
+      ]}
+      title={<DisplayName name={job.name} displayName={job.displayName} />}
+      titleBadges={<StatusBadge phase={jobStateLabel(job)} />}
+      namespace={job.namespace}
+      actions={
+        <>
+          <JobActionBar
+            namespace={namespace!}
+            name={name!}
+            agentName={job.agentRef?.name}
+            jobId={job.jobId}
+            engine={job.worker?.engine}
+            workerStatus={job.worker?.status}
+            isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
+            hasUncommitted={(job.worker?.diff?.files ?? 0) > 0}
+            compactBeforeRetry={job.spec?.compaction?.beforeRetry ?? true}
+            model={job.worker?.model || job.model}
+          />
+          {['Running', 'Queued', 'Pending'].includes(job.phase) && (
+            <ActionIconButton
+              label="Stop"
+              onClick={() => setShowStopDialog(true)}
+              disabled={stopMutation.isPending}
+            >
+              <StopIcon />
+            </ActionIconButton>
+          )}
+          <ActionIconButton
+            label="Rerun"
+            onClick={() => navigate(`/jobs/create?rerun=${name}&namespace=${namespace}`)}
+          >
+            <RestartIcon />
+          </ActionIconButton>
+        </>
+      }
+      rawAction={{
+        queryKey: ['job', namespace!, name!],
+        loadYaml: () => api.getJobYaml(namespace!, name!),
+        resource: 'Job',
+        subtitle: `${namespace}/${name}`,
+      }}
+      editAction={
+        job.phase !== 'Completed' && job.phase !== 'Failed'
+          ? {
+              onClick: () => {
+                setEditName(job.displayName ?? '');
+                setShowEditNameDialog(true);
+              },
+              label: 'Edit Display Name',
+            }
+          : undefined
+      }
+      deleteAction={{
+        title: 'Delete Job',
+        message: (
+          <>
+            Are you sure you want to delete job{' '}
+            <DisplayName name={name!} displayName={job.displayName} />
+            ? This action cannot be undone.
+          </>
+        ),
+        onDelete: () => api.deleteJob(namespace!, name!),
+        onDeletingChange: setDeleting,
+        successMessage: `Job "${job.displayName || name}" deleted`,
+        navigateTo: '/jobs',
+        invalidateKeys: [['jobs']],
+      }}
+      tabs={visibleTabs}
+      activeTab={activeTab}
+      onTabChange={handleTabChange}
+      afterCard={
+        <>
+          <ConfirmDialog
+            open={showStopDialog}
+            title="Stop Job"
+            message={
+              <>
+                Stop job <DisplayName name={name!} displayName={job?.displayName} />? The run is terminated. The files are retained.
+              </>
+            }
+            confirmLabel="Stop"
+            variant="warning"
+            onConfirm={() => {
+              setShowStopDialog(false);
+              stopMutation.mutate();
+            }}
+            onCancel={() => setShowStopDialog(false)}
+          />
+          <ConfirmDialog
+            open={showEditNameDialog}
+            title="Edit Display Name"
+            message={
+              <div>
+                <label
+                  className="block text-[11px] font-display font-medium text-stone-500 mb-1.5"
+                  htmlFor="job-display-name-input"
                 >
-                  <StopIcon />
-                </ActionIconButton>
-              )}
-              <ActionIconButton
-                label="Rerun"
-                onClick={() => navigate(`/jobs/create?rerun=${name}&namespace=${namespace}`)}
-              >
-                <RestartIcon />
-              </ActionIconButton>
-              <RawButton
-                queryKey={['job', namespace!, name!]}
-                loadYaml={() => api.getJobYaml(namespace!, name!)}
-                resource="Job"
-                subtitle={`${namespace}/${name}`}
-              />
-              {job.phase !== 'Completed' && job.phase !== 'Failed' && (
-                <EditIconButton
-                  onClick={() => {
-                    setEditName(job.displayName ?? '');
-                    setShowEditNameDialog(true);
-                  }}
-                  label="Edit Display Name"
+                  Display Name
+                </label>
+                <input
+                  id="job-display-name-input"
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="e.g. Fix login bug"
+                  disabled={editNameMutation.isPending}
+                  className="block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400"
                 />
-              )}
-              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} disabled={deleteMutation.isPending} />
-            </div>
-          </div>
-        </div>
-
-        {/* Tab Bar */}
-        <div className="tabbar">
-          <nav className="tabbar-nav" aria-label="Tabs">
-            {JOB_TABS.map((tab) => {
-              const isActive = activeTab === tab.id;
-              if (tab.id === 'logs' && (!hasLogs || isLost)) return null;
-              if ((tab.id === 'diff' || tab.id === 'files' || tab.id === 'todo' || tab.id === 'transcript') && isLost) return null;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => handleTabChange(tab.id)}
-                  className={`tab ${
-                    isActive
-                      ? 'tab-active'
-                      : 'tab-idle'
-                  }`}
-                >
-                  <span className={isActive ? 'text-primary-600' : 'text-stone-400'}>{tab.icon}</span>
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+              </div>
+            }
+            confirmLabel="Save"
+            busy={editNameMutation.isPending}
+            error={editNameMutation.error?.message ?? null}
+            onConfirm={() => editNameMutation.mutate()}
+            onCancel={() => setShowEditNameDialog(false)}
+          />
+        </>
+      }
+    >
 
         {/* Overview Tab */}
         {activeTab === 'overview' && (
@@ -599,73 +544,7 @@ function JobDetailPage() {
             />
           </div>
         )}
-      </div>
-
-      <ConfirmDialog
-        open={showStopDialog}
-        title="Stop Job"
-        message={
-          <>
-            Stop job <DisplayName name={name!} displayName={job?.displayName} />? The run is terminated. The files are retained.
-          </>
-        }
-        confirmLabel="Stop"
-        variant="warning"
-        onConfirm={() => {
-          setShowStopDialog(false);
-          stopMutation.mutate();
-        }}
-        onCancel={() => setShowStopDialog(false)}
-      />
-
-      <ConfirmDialog
-        open={showDeleteDialog}
-        title="Delete Job"
-        message={
-          <>
-            Are you sure you want to delete job{' '}
-            <DisplayName name={name!} displayName={job?.displayName} />
-            ? This action cannot be undone.
-          </>
-        }
-        confirmLabel="Delete"
-        variant="danger"
-        onConfirm={() => {
-          setShowDeleteDialog(false);
-          deleteMutation.mutate();
-        }}
-        onCancel={() => setShowDeleteDialog(false)}
-      />
-
-      <ConfirmDialog
-        open={showEditNameDialog}
-        title="Edit Display Name"
-        message={
-          <div>
-            <label
-              className="block text-[11px] font-display font-medium text-stone-500 mb-1.5"
-              htmlFor="job-display-name-input"
-            >
-              Display Name
-            </label>
-            <input
-              id="job-display-name-input"
-              type="text"
-              value={editName}
-              onChange={(e) => setEditName(e.target.value)}
-              placeholder="e.g. Fix login bug"
-              disabled={editNameMutation.isPending}
-              className="block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400"
-            />
-          </div>
-        }
-        confirmLabel="Save"
-        busy={editNameMutation.isPending}
-        error={editNameMutation.error?.message ?? null}
-        onConfirm={() => editNameMutation.mutate()}
-        onCancel={() => setShowEditNameDialog(false)}
-      />
-    </div>
+    </ResourceDetailPage>
   );
 }
 

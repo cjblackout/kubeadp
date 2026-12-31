@@ -1,38 +1,30 @@
 // Copyright Contributors to the kubeadp project
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueries } from '@tanstack/react-query';
 import { api, isForbiddenError, type RoleItem } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
-import ResourceTable, {
+import {
   type ResourceColumn,
   RowActionLink,
   RowActionButton,
   EditActionIcon,
   DeleteActionIcon,
 } from '../components/ResourceTable';
-import EmptyState from '../components/EmptyState';
-import ResourceFilter from '../components/ResourceFilter';
+import ResourceListPage from '../components/ResourceListPage';
+import EmptyState, { ShieldIcon } from '../components/EmptyState';
 import TimeAgo from '../components/TimeAgo';
-import ConfirmDialog from '../components/ConfirmDialog';
 import { useFilterState, useListParam, useSortState, useStringParam } from '../hooks/useFilterState';
-import { useToast } from '../contexts/ToastContext';
-import { roleDetailPath, roleEditPath, roleUserPath } from '../utils/roleRoutes';
+import { roleDetailPath, roleEditPath } from '../utils/roleRoutes';
 import { describeRoleDeletion } from '../components/RoleRuleRows';
-import CreateButton from '../components/CreateButton';
-
 
 export default function RolesPage() {
   const { namespace, isAllNamespaces } = useNamespace();
-  const queryClient = useQueryClient();
-  const { addToast } = useToast();
   const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
   const [scopeFilter] = useListParam('scope');
   const [systemParam] = useStringParam('system');
   const showSystem = systemParam === '1';
-  const [deleteTarget, setDeleteTarget] = useState<RoleItem | null>(null);
-  const [deleting, setDeleting] = useState(false);
 
   const namespacesQuery = useQuery({
     queryKey: ['namespaces'],
@@ -64,15 +56,12 @@ export default function RolesPage() {
 
   // A 403 on one source is a partial permission gap, not a hard failure: we still
   // show whatever the caller may list and annotate the missing sources with a note.
-  const clusterForbidden =
-    Boolean(clusterQuery.error) && isForbiddenError(clusterQuery.error);
+  const clusterForbidden = Boolean(clusterQuery.error) && isForbiddenError(clusterQuery.error);
   const clusterHard =
-    clusterQuery.error && !isForbiddenError(clusterQuery.error)
-      ? clusterQuery.error
-      : undefined;
+    clusterQuery.error && !isForbiddenError(clusterQuery.error) ? clusterQuery.error : undefined;
 
   const forbiddenNs: string[] = [];
-  let nsHard: Error | undefined = undefined;
+  let nsHard: Error | undefined;
   if (isAllNamespaces) {
     namespaces.forEach((ns, i) => {
       const q = perNsQueries[i];
@@ -87,7 +76,7 @@ export default function RolesPage() {
     if (isForbiddenError(singleQuery.error)) forbiddenNs.push(namespace);
     else nsHard = singleQuery.error;
   }
-  const error = nsHard || clusterHard;
+  const error = nsHard || clusterHard || null;
 
   const permissionNotes: string[] = [];
   if (clusterForbidden) permissionNotes.push('Cluster Roles: No Permission');
@@ -99,9 +88,14 @@ export default function RolesPage() {
     const sources = isAllNamespaces
       ? [...perNsQueries.map((q) => q.data?.items ?? []), clusterQuery.data?.items ?? []]
       : [singleQuery.data?.items ?? [], clusterQuery.data?.items ?? []];
-    for (const src of sources) for (const it of src) {
-      const k = `${it.kind}:${it.namespace ?? ''}:${it.name}`;
-      if (!seen.has(k)) { seen.add(k); rows.push(it); }
+    for (const src of sources) {
+      for (const it of src) {
+        const k = `${it.kind}:${it.namespace ?? ''}:${it.name}`;
+        if (!seen.has(k)) {
+          seen.add(k);
+          rows.push(it);
+        }
+      }
     }
     const name = filters.name.trim().toLowerCase();
     return rows
@@ -109,8 +103,13 @@ export default function RolesPage() {
       .filter((it) => (scopeFilter.length === 0 ? true : scopeFilter.includes(it.scope)))
       .filter((it) => (showSystem ? true : !it.system));
   }, [
-    isAllNamespaces, perNsQueries, singleQuery.data, clusterQuery.data,
-    filters.name, scopeFilter.join(','), showSystem,
+    isAllNamespaces,
+    perNsQueries,
+    singleQuery.data,
+    clusterQuery.data,
+    filters.name,
+    scopeFilter.join(','),
+    showSystem,
   ]);
 
   const columns = useMemo<ResourceColumn<RoleItem>[]>(
@@ -154,9 +153,7 @@ export default function RolesPage() {
         align: 'right',
         mobileRole: 'meta',
         mobileLabel: 'Rules',
-        render: (item) => (
-          <span className="tabular-nums">{item.rules?.length ?? 0}</span>
-        ),
+        render: (item) => <span className="tabular-nums">{item.rules?.length ?? 0}</span>,
       },
       {
         key: 'available',
@@ -188,11 +185,7 @@ export default function RolesPage() {
         render: (item) => (
           <div
             className="flex items-center justify-end gap-1"
-            title={
-              item.usedByIncomplete
-                ? 'The list of references is incomplete.'
-                : undefined
-            }
+            title={item.usedByIncomplete ? 'The list of references is incomplete.' : undefined}
           >
             <span className="tabular-nums text-stone-600">
               {item.usedBy?.length ?? 0}
@@ -211,49 +204,21 @@ export default function RolesPage() {
         label: 'Age',
         sortValue: (item) => (item.creationTimestamp ? new Date(item.creationTimestamp).getTime() : null),
         mobileRole: 'hidden',
-        render: (item) => (
-          <TimeAgo date={item.creationTimestamp} />
-        ),
+        render: (item) => <TimeAgo date={item.creationTimestamp} />,
       },
     ],
     [],
   );
 
-  const confirmDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      if (deleteTarget.scope === 'cluster') {
-        await api.deleteClusterRole(deleteTarget.name);
-      } else {
-        await api.deleteRole(deleteTarget.namespace!, deleteTarget.name);
-      }
-      addToast(`Role "${deleteTarget.name}" deleted`, 'success');
-      setDeleteTarget(null);
-      queryClient.invalidateQueries({ queryKey: ['roles'] });
-      queryClient.invalidateQueries({ queryKey: ['clusterroles'] });
-    } catch (e) {
-      addToast(`Could not delete role: ${errText(e)}`, 'error');
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-
   return (
-    <div className="space-y-6">
-      <header className="flex items-center justify-between">
-        <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900">Roles</h2>
-          <p className="mt-1 text-sm text-stone-500">Kubernetes roles for sessions, jobs and cron jobs.</p>
-        </div>
-        <CreateButton items={[{ label: 'Role', to: '/roles/create' }]} />
-      </header>
-
-      <ResourceFilter
-        placeholder="Filter by role name"
-        hideLabels
-        selects={[
+    <ResourceListPage
+      title="Roles"
+      description="Kubernetes roles for sessions, jobs and cron jobs."
+      createItems={[{ label: 'Role', to: '/roles/create' }]}
+      filterProps={{
+        placeholder: 'Filter by role name',
+        hideLabels: true,
+        selects: [
           {
             param: 'scope',
             label: 'Scope',
@@ -262,79 +227,72 @@ export default function RolesPage() {
               { value: 'cluster', label: 'Cluster' },
             ],
           },
-        ]}
-        toggles={[{ param: 'system', label: 'System Roles' }]}
-      />
-
-      {permissionNotes.length > 0 && (
-        <div className="space-y-1">
-          {permissionNotes.map((note) => (
-            <p key={note} className="text-sm text-amber-700">{note}</p>
-          ))}
-        </div>
-      )}
-
-      <ResourceTable
-        paged
-        rows={items}
-        columns={columns}
-        getRowKey={(it) => `${it.kind}:${it.namespace ?? ''}:${it.name}`}
-        isLoading={loading}
-        error={error}
-        onRetry={() => {
-          if (isAllNamespaces) {
-            void namespacesQuery.refetch();
-            // A failed per-namespace list still holds its error and is not
-            // covered by the namespace-list refetch: retry those too.
-            perNsQueries.forEach((q) => {
-              if (q.error) void q.refetch();
-            });
-          } else {
-            void singleQuery.refetch();
-          }
-          void clusterQuery.refetch();
-        }}
-        sortKey={sort.key}
-        sortOrder={sort.order}
-        onSort={toggleSort}
-        ariaLabel="Roles and Cluster Roles"
-        emptyState={
-          <EmptyState
-            icon={<ShieldIcon />}
-            title="No Roles"
-            description="Kubernetes roles for sessions and jobs."
-          />
+        ],
+        toggles: [{ param: 'system', label: 'System Roles' }],
+      }}
+      beforeTable={
+        permissionNotes.length > 0 ? (
+          <div className="space-y-1 mb-4">
+            {permissionNotes.map((note) => (
+              <p key={note} className="text-sm text-amber-700">{note}</p>
+            ))}
+          </div>
+        ) : undefined
+      }
+      rows={items}
+      columns={columns}
+      getRowKey={(it) => `${it.kind}:${it.namespace ?? ''}:${it.name}`}
+      isLoading={loading}
+      error={error}
+      onRetry={() => {
+        if (isAllNamespaces) {
+          void namespacesQuery.refetch();
+          perNsQueries.forEach((q) => {
+            if (q.error) void q.refetch();
+          });
+        } else {
+          void singleQuery.refetch();
         }
-        rowActions={(item) => (
-          <>
-            {!item.system && (
-              <RowActionLink to={roleEditPath(item)} title="Edit role">
-                <EditActionIcon />
-              </RowActionLink>
-            )}
-            <RowActionButton
-              title="Delete role"
-              variant="danger"
-              disabled={item.system}
-              onClick={() => setDeleteTarget(item)}
-            >
-              <DeleteActionIcon />
-            </RowActionButton>
-          </>
-        )}
-      />
-
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Delete Role"
-        message={describeRoleDeletion(deleteTarget)}
-        confirmLabel="Delete"
-        variant="danger"
-        busy={deleting}
-        onConfirm={confirmDelete}
-        onCancel={() => setDeleteTarget(null)}
-      />
-    </div>
+        void clusterQuery.refetch();
+      }}
+      sortKey={sort.key}
+      sortOrder={sort.order}
+      onSort={toggleSort}
+      ariaLabel="Roles and Cluster Roles"
+      emptyState={
+        <EmptyState
+          icon={<ShieldIcon />}
+          title="No Roles"
+          description="Kubernetes roles for sessions and jobs."
+        />
+      }
+      rowActions={(item, openDelete) => (
+        <>
+          {!item.system && (
+            <RowActionLink to={roleEditPath(item)} title="Edit role">
+              <EditActionIcon />
+            </RowActionLink>
+          )}
+          <RowActionButton
+            title="Delete role"
+            variant="danger"
+            disabled={item.system}
+            onClick={() => openDelete(item)}
+          >
+            <DeleteActionIcon />
+          </RowActionButton>
+        </>
+      )}
+      deleteConfig={{
+        title: 'Delete Role',
+        label: (it) => it.name,
+        message: (it) => describeRoleDeletion(it),
+        onDelete: (it) =>
+          it.scope === 'cluster' ? api.deleteClusterRole(it.name) : api.deleteRole(it.namespace!, it.name),
+        invalidateKeys: [['roles'], ['clusterroles']],
+        errorPrefix: 'Could not delete role',
+      }}
+    />
   );
 }
 
@@ -342,14 +300,4 @@ function usedByText(item: RoleItem): string {
   return (item.usedBy ?? [])
     .map((u) => `${u.kind.toLowerCase()}/${u.name} (${u.namespace})`)
     .join(', ');
-}
-
-function ShieldIcon() {
-  return <svg className="w-7 h-7 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z" /></svg>;
-}
-
-function errText(e: unknown): string {
-  if (typeof e === 'string') return e;
-  if (e instanceof Error) return e.message;
-  return 'unknown error';
 }

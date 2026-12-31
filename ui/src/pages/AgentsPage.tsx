@@ -1,26 +1,16 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import api, { Agent, agentHostsJobs, agentHostsSessions, engineDisplayName } from '../api/client';
 import { EngineLabel } from '../components/EngineLabel';
 import AgentStatusBadge from '../components/AgentStatusBadge';
-import TimeAgo from '../components/TimeAgo';
 import EmptyState, { AgentIcon } from '../components/EmptyState';
-import ResourceFilter from '../components/ResourceFilter';
-import ConfirmDialog from '../components/ConfirmDialog';
-import ResourceTable, {
-  ResourceColumn,
-  RowActionButton,
-  RowActionLink,
-  EditActionIcon,
-  DeleteActionIcon,
-} from '../components/ResourceTable';
+import { type ResourceColumn } from '../components/ResourceTable';
+import ResourceListPage, { namespaceColumn, ageColumn } from '../components/ResourceListPage';
 import { useFilterState, useSortState, useListParam } from '../hooks/useFilterState';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { useNamespace } from '../contexts/NamespaceContext';
-import { useToast } from '../contexts/ToastContext';
 import { LABEL_AGENT_TEMPLATE, appendLabelSelector } from '../utils/labels';
-import CreateButton from '../components/CreateButton';
 
 const STATUS_OPTIONS = [
   { value: 'live', label: 'Live' },
@@ -38,13 +28,10 @@ function getAgentStatus(agent: Agent): string {
 
 function AgentsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
-  const queryClient = useQueryClient();
-  const { addToast } = useToast();
   const [templateFilter] = useListParam('template');
   const [statusFilter] = useListParam('status');
   const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
-  const [deleteTarget, setDeleteTarget] = useState<Agent | null>(null);
 
   const { data: templatesData } = useQuery({
     queryKey: ['templates-for-filter', namespace],
@@ -82,8 +69,8 @@ function AgentsPage() {
     },
     {
       refetchInterval: (query) => {
-        const agents = query.state.data;
-        if (agents?.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)) return 5000;
+        const list = query.state.data;
+        if (list?.some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)) return 5000;
         return 15000;
       },
     },
@@ -112,15 +99,7 @@ function AgentsPage() {
         ),
       },
     ];
-    if (isAllNamespaces) {
-      cols.push({
-        key: 'namespace',
-        label: 'Namespace',
-        mobileLabel: 'Namespace',
-        sortValue: (a) => a.namespace,
-        render: (a) => <span className="text-stone-500 text-xs font-mono">{a.namespace}</span>,
-      });
-    }
+    if (isAllNamespaces) cols.push(namespaceColumn((a) => a.namespace));
     cols.push(
       {
         key: 'state',
@@ -213,100 +192,50 @@ function AgentsPage() {
           );
         },
       },
-      {
-        key: 'age',
-        label: 'Age',
-        mobileLabel: 'Age',
-        sortValue: (a) => (a.createdAt ? new Date(a.createdAt).getTime() : 0),
-        render: (a) => <span className="text-xs text-stone-500"><TimeAgo date={a.createdAt} /></span>,
-      }
+      ageColumn((a) => a.createdAt),
     );
     return cols;
   }, [isAllNamespaces]);
 
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-    try {
-      await api.deleteAgent(deleteTarget.namespace, deleteTarget.name);
-      addToast(`Agent "${deleteTarget.name}" deleted`, 'success');
-      queryClient.invalidateQueries({ queryKey: ['agents'] });
-    } catch (err) {
-      addToast(`Failed to delete agent: ${(err as Error).message}`, 'error');
-    } finally {
-      setDeleteTarget(null);
-    }
-  };
-
-
   return (
-    <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
-        <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Agents</h2>
-          <p className="mt-1 text-sm text-stone-500">
-            Agents with their jobs and sessions.
-          </p>
-        </div>
-        <CreateButton items={[{ label: 'Agent', to: '/agents/create' }]} className="mt-4 sm:mt-0" />
-      </div>
-
-      <div className="mb-4">
-        <ResourceFilter
-          placeholder="Filter agents by name"
-          selects={[
-            { param: 'status', label: 'State', options: STATUS_OPTIONS },
-            { param: 'template', label: 'Template', options: templateOptions },
-          ]}
+    <ResourceListPage
+      title="Agents"
+      description="Agents with their jobs and sessions."
+      createItems={[{ label: 'Agent', to: '/agents/create' }]}
+      filterProps={{
+        placeholder: 'Filter agents by name',
+        selects: [
+          { param: 'status', label: 'State', options: STATUS_OPTIONS },
+          { param: 'template', label: 'Template', options: templateOptions },
+        ],
+      }}
+      rows={filteredAgents}
+      columns={columns}
+      getRowKey={(a) => `${a.namespace}/${a.name}`}
+      isLoading={isLoading}
+      error={error as Error | null}
+      errorTitle="Error loading agents"
+      onRetry={() => refetch()}
+      sortKey={sort.key}
+      sortOrder={sort.order}
+      onSort={toggleSort}
+      ariaLabel="Agents"
+      emptyState={
+        <EmptyState
+          icon={<AgentIcon />}
+          title="No Agents Found"
+          description="Agents run jobs and host sessions."
+          link={{ label: 'View Templates', to: '/templates' }}
         />
-      </div>
-
-      <ResourceTable
-        rows={filteredAgents}
-        columns={columns}
-        getRowKey={(a) => `${a.namespace}/${a.name}`}
-        isLoading={isLoading}
-        error={error as Error | null}
-        errorTitle="Error loading agents"
-        onRetry={() => refetch()}
-        sortKey={sort.key}
-        sortOrder={sort.order}
-        onSort={toggleSort}
-        ariaLabel="Agents"
-        emptyState={
-          <EmptyState
-            icon={<AgentIcon />}
-            title="No Agents Found"
-            description="Agents run jobs and host sessions."
-            link={{ label: 'View Templates', to: '/templates' }}
-          />
-        }
-        rowActions={(a) => (
-          <>
-            <RowActionLink to={`/agents/${a.namespace}/${a.name}/edit`} title={`Edit ${a.name}`}>
-              <EditActionIcon />
-            </RowActionLink>
-            <RowActionButton
-              variant="danger"
-              title={`Delete ${a.name}`}
-              onClick={() => setDeleteTarget(a)}
-            >
-              <DeleteActionIcon />
-            </RowActionButton>
-          </>
-        )}
-        paged
-      />
-
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Delete Agent"
-        message={`Are you sure you want to delete agent "${deleteTarget?.name}"? This action cannot be undone.`}
-        confirmLabel="Delete"
-        variant="danger"
-        onConfirm={handleDelete}
-        onCancel={() => setDeleteTarget(null)}
-      />
-    </div>
+      }
+      editPath={(a) => `/agents/${a.namespace}/${a.name}/edit`}
+      deleteConfig={{
+        title: 'Delete Agent',
+        label: (a) => a.name,
+        onDelete: (a) => api.deleteAgent(a.namespace, a.name),
+        invalidateKeys: [['agents']],
+      }}
+    />
   );
 }
 

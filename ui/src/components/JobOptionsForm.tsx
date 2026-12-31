@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import Checkbox from './Checkbox';
-import DurationInput from './DurationInput';
 import EffortSelect from './EffortSelect';
 import FormField from './FormField';
 import { countSet } from './FormShell';
@@ -12,7 +11,8 @@ import ReferencePicker from './ReferencePicker';
 import WorktreePicker from './WorktreePicker';
 import Select from './Select';
 import TriSelect from './TriSelect';
-import { inputClass, monoInputClass } from '../lib/formStyles';
+import { monoInputClass } from '../lib/formStyles';
+import { FieldGrid, specFields, type FieldDef } from '../forms/specFields';
 
 /** Worker job options shared by the Job and CronJob forms. */
 export interface JobOptions {
@@ -162,9 +162,9 @@ export function jobOptionsToRequest(o: JobOptions) {
   } else if (o.fromPatch.trim()) {
     req.fromPatch = { text: o.fromPatch.trim() };
   }
-  if (o.fromWorktree.trim()) req.fromWorktree = o.fromWorktree.trim();
-  if (o.timeout.trim()) req.timeout = o.timeout.trim();
-  if (o.maxRuntime.trim()) req.maxRuntime = o.maxRuntime.trim();
+  if (o.fromWorktree?.trim()) req.fromWorktree = o.fromWorktree.trim();
+  if (o.timeout?.trim()) req.timeout = o.timeout.trim();
+  if (o.maxRuntime?.trim()) req.maxRuntime = o.maxRuntime.trim();
   if (
     o.stallPolicyEnabled ||
     o.stallPolicyThreshold ||
@@ -174,10 +174,10 @@ export function jobOptionsToRequest(o: JobOptions) {
   ) {
     req.stallPolicy = {
       enabled: o.stallPolicyEnabled ? o.stallPolicyEnabled === 'true' : undefined,
-      threshold: o.stallPolicyThreshold.trim() || undefined,
-      maxRetries: o.stallPolicyMaxRetries.trim() ? Number(o.stallPolicyMaxRetries) : undefined,
-      backoff: o.stallPolicyBackoff.trim() || undefined,
-      backoffMax: o.stallPolicyBackoffMax.trim() || undefined,
+      threshold: o.stallPolicyThreshold?.trim() || undefined,
+      maxRetries: String(o.stallPolicyMaxRetries ?? '').trim() ? Number(o.stallPolicyMaxRetries) : undefined,
+      backoff: o.stallPolicyBackoff?.trim() || undefined,
+      backoffMax: o.stallPolicyBackoffMax?.trim() || undefined,
     };
   }
   if (o.compactBeforeRetry) {
@@ -346,32 +346,27 @@ export function JobStartFields({ value, onChange, namespace, agent }: PartProps 
 
 /** Time limits, and what happens to a job that makes no progress. */
 export function JobLimitFields({ value, onChange, engine }: PartProps & { engine?: string }) {
-  const duration = (
-    key: 'timeout' | 'maxRuntime' | 'printTimeout' | 'stallPolicyThreshold' | 'stallPolicyBackoff' | 'stallPolicyBackoffMax',
-    label: string,
-    hint: string,
-    defaultValue?: string,
-    defaultUnit?: 's' | 'm' | 'h',
-  ) => (
-    <FormField id={`job-${key}`} label={label} hint={hint}>
-      <DurationInput
-        id={`job-${key}`}
-        label={label}
-        value={value[key]}
-        onChange={(next) => onChange({ ...value, [key]: next })}
-        defaultValue={defaultValue}
-        defaultUnit={defaultUnit}
-      />
-    </FormField>
-  );
+  const f = specFields({ spec: value, onChange, idPrefix: 'job-' });
+  const timeFields: FieldDef[] = [
+    { control: 'duration', path: 'timeout', label: 'Time Limit', hint: 'Stops the job after this runtime. Queue time is excluded. Default: unlimited.', defaultUnit: 'h' },
+    { control: 'duration', path: 'maxRuntime', label: 'Maximum Runtime', hint: 'Maximum runtime of one attempt. Default: the time limit.', defaultUnit: 'h' },
+    {
+      control: 'duration',
+      path: 'printTimeout',
+      label: 'Answer Limit',
+      hint: 'Maximum response time of the engine. Antigravity only.',
+      hide: Boolean(engine && engine !== 'antigravity' && !value.printTimeout),
+    },
+  ];
+  const retryFields: FieldDef[] = [
+    { control: 'duration', path: 'stallPolicyThreshold', label: 'Stalled After', hint: 'Time without progress until a retry.', default: '20m' },
+    { control: 'number', path: 'stallPolicyMaxRetries', label: 'Retries', hint: 'Maximum number of retries before the job fails.', min: 0, placeholder: '2' },
+    { control: 'duration', path: 'stallPolicyBackoff', label: 'Retry Backoff', hint: 'Doubles with each retry.', default: '1m' },
+    { control: 'duration', path: 'stallPolicyBackoffMax', label: 'Maximum Backoff', hint: 'Upper limit of the retry backoff.', default: '10m' },
+  ];
   return (
     <div className="space-y-4">
-      <div className={gridClass}>
-        {duration('timeout', 'Time Limit', 'Stops the job after this runtime. Queue time is excluded. Default: unlimited.', undefined, 'h')}
-        {duration('maxRuntime', 'Maximum Runtime', 'Maximum runtime of one attempt. Default: the time limit.', undefined, 'h')}
-        {(!engine || engine === 'antigravity' || value.printTimeout) &&
-          duration('printTimeout', 'Answer Limit', 'Maximum response time of the engine. Antigravity only.')}
-      </div>
+      <FieldGrid f={f} fields={timeFields} />
       <div className={gridClass}>
         <TriSelect
           id="job-stallPolicyEnabled"
@@ -389,31 +384,15 @@ export function JobLimitFields({ value, onChange, engine }: PartProps & { engine
           hint="Summarizes the conversation before each retry."
           effectiveDefault="On"
         />
-        {value.stallPolicyEnabled !== 'false' && (
-          <>
-            {duration('stallPolicyThreshold', 'Stalled After', 'Time without progress until a retry.', '20m')}
-            <FormField id="job-stallPolicyMaxRetries" label="Retries" hint="Maximum number of retries before the job fails.">
-              <input
-                id="job-stallPolicyMaxRetries"
-                type="number"
-                min={0}
-                value={value.stallPolicyMaxRetries}
-                onChange={(e) => onChange({ ...value, stallPolicyMaxRetries: e.target.value })}
-                placeholder="2"
-                className={inputClass}
-              />
-            </FormField>
-            {duration('stallPolicyBackoff', 'Retry Backoff', 'Doubles with each retry.', '1m')}
-            {duration('stallPolicyBackoffMax', 'Maximum Backoff', 'Upper limit of the retry backoff.', '10m')}
-          </>
-        )}
       </div>
+      {value.stallPolicyEnabled !== 'false' && <FieldGrid f={f} fields={retryFields} />}
     </div>
   );
 }
 
 /** The sandbox of the engine and the network of the job. */
 export function JobSandboxFields({ value, onChange }: PartProps) {
+  const f = specFields({ spec: value, onChange, idPrefix: 'job-' });
   return (
     <div className="space-y-4">
       <div className={gridClass}>
@@ -425,16 +404,7 @@ export function JobSandboxFields({ value, onChange }: PartProps) {
           hint="Additional sandbox of the engine within the job sandbox."
           effectiveDefault="Off"
         />
-        <FormField id="job-proxy" label="Proxy" hint="Default: the proxy of the agent.">
-          <input
-            id="job-proxy"
-            type="text"
-            value={value.proxy}
-            onChange={(e) => onChange({ ...value, proxy: e.target.value })}
-            placeholder="http://proxy:3128"
-            className={monoInputClass}
-          />
-        </FormField>
+        {f.code({ path: 'proxy', label: 'Proxy', hint: 'Default: the proxy of the agent.', placeholder: 'http://proxy:3128' })}
       </div>
       <FormField id="job-addDirs" label="Workspace Directories" hint="Additional directories in the workspace of the engine.">
         <ListEditor
@@ -452,6 +422,7 @@ export function JobSandboxFields({ value, onChange }: PartProps) {
 
 /** Memory of the job; the bank is the one of the project. */
 export function JobMemoryFields({ value, onChange }: PartProps) {
+  const f = specFields({ spec: value, onChange, idPrefix: 'job-' });
   return (
     <div className="space-y-4">
       <div className={gridClass}>
@@ -472,16 +443,7 @@ export function JobMemoryFields({ value, onChange }: PartProps) {
           effectiveDefault="inherited from project"
         />
       </div>
-      <FormField id="job-hindsightQuery" label="Recall Query" hint="Search query before the job. Default: the prompt.">
-        <input
-          id="job-hindsightQuery"
-          type="text"
-          value={value.hindsightQuery}
-          onChange={(e) => onChange({ ...value, hindsightQuery: e.target.value })}
-          placeholder="Decisions on the login flow"
-          className={inputClass}
-        />
-      </FormField>
+      {f.text({ path: 'hindsightQuery', label: 'Recall Query', hint: 'Search query before the job. Default: the prompt.', placeholder: 'Decisions on the login flow' })}
     </div>
   );
 }

@@ -157,7 +157,7 @@ export function specFields<T extends object>({
         />
       )),
 
-    duration: (o: FieldOptions & { default?: string | number; base?: DurationBase }) =>
+    duration: (o: FieldOptions & { default?: string | number; base?: DurationBase; defaultUnit?: 's' | 'm' | 'h' }) =>
       field(o, (id, above) => {
         const base = o.base ?? 'duration';
         return (
@@ -168,6 +168,7 @@ export function specFields<T extends object>({
             value={str(get(o.path))}
             onChange={(v) => set(o.path, v === '' ? undefined : base === 'duration' ? v : Number(v))}
             defaultValue={str(above ?? o.default)}
+            defaultUnit={o.defaultUnit}
             invalid={!!o.error}
           />
         );
@@ -310,3 +311,65 @@ export function specFields<T extends object>({
 }
 
 export type SpecFields = ReturnType<typeof specFields>;
+
+export type FieldDef =
+  | { control: 'text'; path: string; label: string; hint?: ReactNode; required?: boolean; placeholder?: string; className?: string; hide?: boolean }
+  | { control: 'code'; path: string; label: string; hint?: ReactNode; required?: boolean; placeholder?: string; className?: string; hide?: boolean }
+  | { control: 'number'; path: string; label: string; hint?: ReactNode; required?: boolean; placeholder?: number | string; min?: number; max?: number; className?: string; hide?: boolean }
+  | { control: 'area'; path: string; label: string; hint?: ReactNode; required?: boolean; placeholder?: string; rows?: number; className?: string; hide?: boolean }
+  | { control: 'duration'; path: string; label: string; hint?: ReactNode; required?: boolean; default?: string | number; base?: DurationBase; defaultUnit?: 's' | 'm' | 'h'; className?: string; hide?: boolean }
+  | { control: 'onOff'; path: string; label: string; hint?: string; default?: string; hide?: boolean }
+  | { control: 'check'; path: string; label: string; hint?: ReactNode; hide?: boolean }
+  | { control: 'select'; path: string; label: string; hint?: ReactNode; required?: boolean; options: SelectOption[]; placeholder?: string; className?: string; hide?: boolean }
+  | { control: 'effort'; path: string; label: string; hint?: ReactNode; className?: string; hide?: boolean }
+  | { control: 'list'; path: string; label: string; hint?: ReactNode; placeholder?: string; addLabel?: string; className?: string; hide?: boolean }
+  | { control: 'secretOrValue'; path: string; label: string; placeholder?: string; hide?: boolean }
+  | { control: 'reference'; path: string; label: string; hint?: ReactNode; required?: boolean; kind: ReferenceKind; className?: string; hide?: boolean };
+
+export function renderFieldDef(f: SpecFields, def: FieldDef, error?: string): ReactNode {
+  if (def.hide) return null;
+  switch (def.control) {
+    case 'text':
+      return f.text({ ...def, error });
+    case 'code':
+      return f.code({ ...def, error });
+    case 'number':
+      return f.number({ ...def, error });
+    case 'area':
+      return f.area({ ...def, error });
+    case 'duration':
+      return f.duration({ ...def, error });
+    case 'onOff':
+      return f.onOff(def);
+    case 'check':
+      return f.check(def);
+    case 'select':
+      return f.select({ ...def, error });
+    case 'effort':
+      return f.effort({ ...def, error });
+    case 'list':
+      return f.list({ ...def, error });
+    case 'secretOrValue':
+      return f.secretOrValue(def);
+    case 'reference':
+      return f.reference({ ...def, error });
+  }
+}
+
+export function FieldGrid({
+  f,
+  fields,
+  errors,
+  className = 'grid grid-cols-1 sm:grid-cols-2 gap-4',
+}: {
+  f: SpecFields;
+  fields: readonly FieldDef[];
+  errors?: Record<string, string>;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      {fields.map((def) => renderFieldDef(f, def, errors?.[def.path]))}
+    </div>
+  );
+}

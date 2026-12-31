@@ -1,33 +1,19 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
 import api, { AgentTemplate, engineDisplayName } from '../api/client';
 import { EngineLabel } from '../components/EngineLabel';
 import { templateScope } from '../utils/templates';
-import TimeAgo from '../components/TimeAgo';
 import EmptyState, { TemplateIcon } from '../components/EmptyState';
-import ResourceFilter from '../components/ResourceFilter';
-import ConfirmDialog from '../components/ConfirmDialog';
-import ResourceTable, {
-  ResourceColumn,
-  RowActionButton,
-  RowActionLink,
-  EditActionIcon,
-  DeleteActionIcon,
-} from '../components/ResourceTable';
+import { type ResourceColumn } from '../components/ResourceTable';
+import ResourceListPage, { namespaceColumn, ageColumn } from '../components/ResourceListPage';
 import { useFilterState, useSortState } from '../hooks/useFilterState';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { useNamespace } from '../contexts/NamespaceContext';
-import { useToast } from '../contexts/ToastContext';
-import CreateButton from '../components/CreateButton';
 
 function AgentTemplatesPage() {
   const { namespace, isAllNamespaces } = useNamespace();
-  const queryClient = useQueryClient();
-  const { addToast } = useToast();
   const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
-  const [deleteTarget, setDeleteTarget] = useState<AgentTemplate | null>(null);
 
   const { data: templates, isLoading, error, refetch } = useListAll<AgentTemplate>(
     ['agent-templates', namespace, filters.name, filters.labelSelector],
@@ -62,15 +48,7 @@ function AgentTemplatesPage() {
         ),
       },
     ];
-    if (isAllNamespaces) {
-      cols.push({
-        key: 'namespace',
-        label: 'Namespace',
-        mobileLabel: 'Namespace',
-        sortValue: (t) => t.namespace,
-        render: (t) => <span className="text-stone-500 text-xs font-mono">{t.namespace}</span>,
-      });
-    }
+    if (isAllNamespaces) cols.push(namespaceColumn((t) => t.namespace));
     cols.push(
       {
         key: 'engine',
@@ -98,96 +76,43 @@ function AgentTemplatesPage() {
         sortValue: (t) => t.agentCount ?? 0,
         render: (t) => <span className="text-xs font-mono text-stone-600">{t.agentCount ?? 0}</span>,
       },
-      {
-        key: 'age',
-        label: 'Age',
-        mobileLabel: 'Age',
-        sortValue: (t) => (t.createdAt ? new Date(t.createdAt).getTime() : 0),
-        render: (t) => <span className="text-xs text-stone-500"><TimeAgo date={t.createdAt} /></span>,
-      }
+      ageColumn((t) => t.createdAt),
     );
     return cols;
   }, [isAllNamespaces]);
 
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-    try {
-      await api.deleteAgentTemplate(deleteTarget.namespace, deleteTarget.name);
-      addToast(`Template "${deleteTarget.name}" deleted`, 'success');
-      queryClient.invalidateQueries({ queryKey: ['agent-templates'] });
-    } catch (err) {
-      addToast(`Failed to delete template: ${(err as Error).message}`, 'error');
-    } finally {
-      setDeleteTarget(null);
-    }
-  };
-
-  const rows = templates || [];
-
   return (
-    <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
-        <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Templates</h2>
-          <p className="mt-1 text-sm text-stone-500">
-            Reusable base configurations for agents.
-          </p>
-        </div>
-        <CreateButton items={[{ label: 'Template', to: '/templates/create' }]} className="mt-4 sm:mt-0" />
-      </div>
-
-      <div className="mb-4">
-        <ResourceFilter
-          placeholder="Filter templates by name"
+    <ResourceListPage
+      title="Templates"
+      description="Reusable base configurations for agents."
+      createItems={[{ label: 'Template', to: '/templates/create' }]}
+      filterProps={{ placeholder: 'Filter templates by name' }}
+      rows={templates || []}
+      columns={columns}
+      getRowKey={(t) => `${t.namespace}/${t.name}`}
+      isLoading={isLoading}
+      error={error as Error | null}
+      errorTitle="Error loading templates"
+      onRetry={() => refetch()}
+      sortKey={sort.key}
+      sortOrder={sort.order}
+      onSort={toggleSort}
+      ariaLabel="Templates"
+      emptyState={
+        <EmptyState
+          icon={<TemplateIcon />}
+          title="No Templates Found"
+          description="Reusable base configurations for agents."
         />
-      </div>
-
-      <ResourceTable
-        rows={rows}
-        columns={columns}
-        getRowKey={(t) => `${t.namespace}/${t.name}`}
-        isLoading={isLoading}
-        error={error as Error | null}
-        errorTitle="Error loading templates"
-        onRetry={() => refetch()}
-        sortKey={sort.key}
-        sortOrder={sort.order}
-        onSort={toggleSort}
-        ariaLabel="Templates"
-        emptyState={
-          <EmptyState
-            icon={<TemplateIcon />}
-            title="No Templates Found"
-            description="Reusable base configurations for agents."
-          />
-        }
-        rowActions={(t) => (
-          <>
-            <RowActionLink to={`/templates/${t.namespace}/${t.name}/edit`} title={`Edit ${t.name}`}>
-              <EditActionIcon />
-            </RowActionLink>
-            <RowActionButton
-              variant="danger"
-              title={`Delete ${t.name}`}
-              onClick={() => setDeleteTarget(t)}
-            >
-              <DeleteActionIcon />
-            </RowActionButton>
-          </>
-        )}
-        paged
-      />
-
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Delete Template"
-        message={`Are you sure you want to delete template "${deleteTarget?.name}"? This action cannot be undone.`}
-        confirmLabel="Delete"
-        variant="danger"
-        onConfirm={handleDelete}
-        onCancel={() => setDeleteTarget(null)}
-      />
-    </div>
+      }
+      editPath={(t) => `/templates/${t.namespace}/${t.name}/edit`}
+      deleteConfig={{
+        title: 'Delete Template',
+        label: (t) => t.name,
+        onDelete: (t) => api.deleteAgentTemplate(t.namespace, t.name),
+        invalidateKeys: [['agent-templates']],
+      }}
+    />
   );
 }
 

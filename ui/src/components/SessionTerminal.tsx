@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { createXterm } from '../utils/terminal';
+import { closeSocket, useCtrlEscape } from './TerminalShell';
 import { getToken } from '../auth';
 import { formatSeconds } from '../utils/time';
 
@@ -120,12 +121,8 @@ function SessionTerminal({ namespace, sessionName, title, exists = true, phase, 
       setAttachError({ code: 'not_running' });
       return;
     }
-    if (wsRef.current) {
-      const old = wsRef.current;
-      old.onopen = old.onmessage = old.onclose = old.onerror = null;
-      try { old.close(); } catch { /* already closed */ }
-      wsRef.current = null;
-    }
+    closeSocket(wsRef.current);
+    wsRef.current = null;
     setAttachError(null);
     const ws = new WebSocket(sessionTerminalUrl(namespace, sessionName, m));
     ws.binaryType = 'arraybuffer';
@@ -221,12 +218,8 @@ function SessionTerminal({ namespace, sessionName, title, exists = true, phase, 
       clearReconnectTimer();
       dataDisposable?.dispose();
       resizeDisposable?.dispose();
-      if (wsRef.current) {
-        const old = wsRef.current;
-        old.onopen = old.onmessage = old.onclose = old.onerror = null;
-        try { old.close(); } catch { /* already closed */ }
-        wsRef.current = null;
-      }
+      closeSocket(wsRef.current);
+      wsRef.current = null;
       term.dispose();
       terminalRef.current = null;
       fitAddonRef.current = null;
@@ -240,12 +233,8 @@ function SessionTerminal({ namespace, sessionName, title, exists = true, phase, 
   useEffect(() => {
     if (unmountRef.current) return;
     if (!exists) {
-      if (wsRef.current) {
-        const old = wsRef.current;
-        old.onopen = old.onmessage = old.onclose = old.onerror = null;
-        try { old.close(); } catch { /* already closed */ }
-        wsRef.current = null;
-      }
+      closeSocket(wsRef.current);
+      wsRef.current = null;
       clearReconnectTimer();
       setConnected(false);
       setAttachError({ code: 'session_not_found' });
@@ -287,18 +276,7 @@ function SessionTerminal({ namespace, sessionName, title, exists = true, phase, 
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Ctrl+Esc exits maximized.
-  useEffect(() => {
-    if (!maximized) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && e.ctrlKey) {
-        e.stopPropagation();
-        setMaximized(false);
-      }
-    };
-    document.addEventListener('keydown', handler, true);
-    return () => document.removeEventListener('keydown', handler, true);
-  }, [maximized]);
+  useCtrlEscape(maximized, () => setMaximized(false));
 
   const showEmptyState = !connected && !reconnecting && !!attachError;
 

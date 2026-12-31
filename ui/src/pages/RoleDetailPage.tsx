@@ -1,10 +1,8 @@
 // Copyright Contributors to the kubeadp project
-import FactChip from '../components/FactChip';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { type RoleItem } from '../api/client';
-import Breadcrumbs from '../components/Breadcrumbs';
+import api from '../api/client';
 import { ErrorState } from '../components/ErrorState';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
@@ -12,10 +10,10 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import RawButton from '../components/RawButton';
 import { EditIconButton } from '../components/EditIconButton';
 import { resourceToYaml } from '../lib/yaml';
-import ConfirmDialog from '../components/ConfirmDialog';
 import { roleUserPath } from '../utils/roleRoutes';
 import { RoleRuleRows, describeRoleDeletion } from '../components/RoleRuleRows';
 import { ActionIconButton, DeleteIconButton, RestartIcon } from '../components/ActionIconButtons';
+import ResourceDetailPage, { DetailCard } from '../components/ResourceDetailPage';
 
 function RoleDetailPage() {
   const { namespace, name = '' } = useParams<{ namespace: string; name: string }>();
@@ -56,7 +54,7 @@ function RoleDetailPage() {
     );
   }
 
-  if (error || !item) {
+  if (!item) {
     return (
       <ErrorState
         error={error}
@@ -92,142 +90,120 @@ function RoleDetailPage() {
   );
 
   return (
-    <div className="animate-fade-in">
-      <Breadcrumbs
-        items={[
-          { label: 'Roles', to: '/roles' },
-          { label: item.name },
-        ]}
-      />
-
-      <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-        {/* Header */}
-        <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <h2 className="font-display text-xl font-bold text-stone-900 break-words">
-                  {item.name}
-                </h2>
-                <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-stone-100 text-stone-700">
-                  {item.scope === 'cluster' ? 'Cluster Role' : 'Role'}
-                </span>
-                {item.system && (
-                  <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-amber-100 text-amber-800">
-                    System
-                  </span>
-                )}
-              </div>
-              {!isCluster && (
-                <div className="mt-1.5">
-                  <FactChip label="Namespace">{item.namespace || globalNs}</FactChip>
-                </div>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              <ActionIconButton label="Refresh" onClick={() => refetch()}>
-                <RestartIcon />
-              </ActionIconButton>
-              <RawButton
-                queryKey={['role', isCluster ? 'cluster' : namespace, name]}
-                loadYaml={() =>
-                  resourceToYaml(item.object ?? {
-                    apiVersion: 'rbac.authorization.k8s.io/v1',
-                    kind: item.kind,
-                    metadata: { name: item.name, ...(item.namespace ? { namespace: item.namespace } : {}) },
-                    rules: item.rules,
-                  })
-                }
-                resource="Role"
-                subtitle={`${item.kind === 'ClusterRole' ? 'Cluster' : item.namespace}/${item.name}`}
-              />
-              {!item.system && <EditIconButton to={`/roles/${isCluster ? 'cluster' : item.namespace}/${item.name}/edit`} />}
-              {!item.system && (
-                <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="p-6 space-y-6">
-          {/* Available for Access */}
-          <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-sm font-semibold text-stone-800">
-                Available for Access
-              </h3>
-              <span
-                className={`px-2.5 py-0.5 rounded-md text-xs font-medium ${
-                  item.availableForAccess === true
-                    ? 'bg-emerald-100 text-emerald-700'
-                    : item.availableForAccess === false
-                      ? 'bg-stone-200 text-stone-600'
-                      : 'bg-amber-100 text-amber-800'
-                }`}
-              >
-                {item.availableForAccess === true
-                  ? 'Available'
+    <ResourceDetailPage
+      breadcrumbs={[{ label: 'Roles', to: '/roles' }, { label: item.name }]}
+      title={item.name}
+      titleBadges={
+        <>
+          <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-stone-100 text-stone-700">
+            {item.scope === 'cluster' ? 'Cluster Role' : 'Role'}
+          </span>
+          {item.system && (
+            <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-amber-100 text-amber-800">
+              System
+            </span>
+          )}
+        </>
+      }
+      namespace={!isCluster ? (item.namespace || globalNs) : undefined}
+      actions={
+        <>
+          <ActionIconButton label="Refresh" onClick={() => refetch()}>
+            <RestartIcon />
+          </ActionIconButton>
+          <RawButton
+            queryKey={['role', isCluster ? 'cluster' : namespace, name]}
+            loadYaml={() =>
+              resourceToYaml(item.object ?? {
+                apiVersion: 'rbac.authorization.k8s.io/v1',
+                kind: item.kind,
+                metadata: { name: item.name, ...(item.namespace ? { namespace: item.namespace } : {}) },
+                rules: item.rules,
+              })
+            }
+            resource="Role"
+            subtitle={`${item.kind === 'ClusterRole' ? 'Cluster' : item.namespace}/${item.name}`}
+          />
+          {!item.system && <EditIconButton to={`/roles/${isCluster ? 'cluster' : item.namespace}/${item.name}/edit`} />}
+          {!item.system && (
+            <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
+          )}
+        </>
+      }
+      deleteDialog={{
+        open: deleteOpen,
+        title: 'Delete Role',
+        busy: deleteMutation.isPending,
+        message: describeRoleDeletion(item),
+        onConfirm: () => deleteMutation.mutate(),
+        onCancel: () => setDeleteOpen(false),
+      }}
+    >
+      <div className="p-6 space-y-6">
+        <DetailCard
+          title="Available for Access"
+          action={
+            <span
+              className={`px-2.5 py-0.5 rounded-md text-xs font-medium ${
+                item.availableForAccess === true
+                  ? 'bg-emerald-100 text-emerald-700'
                   : item.availableForAccess === false
-                    ? 'Not Available'
-                    : 'Unknown'}
-              </span>
-            </div>
-            {item.availableError && (
-              <p className="text-xs text-stone-500 mt-2">{item.availableError}</p>
-            )}
-          </div>
+                    ? 'bg-stone-200 text-stone-600'
+                    : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {item.availableForAccess === true
+                ? 'Available'
+                : item.availableForAccess === false
+                  ? 'Not Available'
+                  : 'Unknown'}
+            </span>
+          }
+        >
+          {item.availableError && <p className="text-xs text-stone-500">{item.availableError}</p>}
+        </DetailCard>
 
-          {/* Rules */}
-          <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-card">
-            <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between">
-              <h3 className="font-display text-sm font-semibold text-stone-800">Rules</h3>
-              <span className="text-xs text-stone-400">
-                {item.rules.length} rule{item.rules.length === 1 ? '' : 's'}
-              </span>
-            </div>
-            <div className="p-2">
-              <RoleRuleRows rules={item.rules} />
-            </div>
+        <DetailCard
+          tone="white"
+          title="Rules"
+          action={
+            <span className="text-xs text-stone-400">
+              {item.rules.length} rule{item.rules.length === 1 ? '' : 's'}
+            </span>
+          }
+        >
+          <div className="p-2">
+            <RoleRuleRows rules={item.rules} />
           </div>
+        </DetailCard>
 
-          {/* Used By */}
-          <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-card">
-            <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between">
-              <h3 className="font-display text-sm font-semibold text-stone-800">Used By</h3>
-              <span className="text-xs text-stone-400">
-                {users.length}
-                {item.usedByIncomplete ? '+' : ''} user{users.length === 1 ? '' : 's'}
-              </span>
-            </div>
-            {item.usedByIncomplete ? (
-              <div className="p-5 space-y-3">
-                <p className="text-sm text-amber-700">
-                  The list of users of this role is incomplete; more may reference it.
-                </p>
-                {users.length === 0 ? null : userList}
-              </div>
-            ) : users.length === 0 ? (
-              <p className="px-5 py-6 text-sm text-stone-500">
-                No session, job or cron job references this role.
+        <DetailCard
+          tone="white"
+          title="Used By"
+          action={
+            <span className="text-xs text-stone-400">
+              {users.length}
+              {item.usedByIncomplete ? '+' : ''} user{users.length === 1 ? '' : 's'}
+            </span>
+          }
+        >
+          {item.usedByIncomplete ? (
+            <div className="p-5 space-y-3">
+              <p className="text-sm text-amber-700">
+                The list of users of this role is incomplete; more may reference it.
               </p>
-            ) : (
-              userList
-            )}
-          </div>
-        </div>
+              {users.length === 0 ? null : userList}
+            </div>
+          ) : users.length === 0 ? (
+            <p className="px-5 py-6 text-sm text-stone-500">
+              No session, job or cron job references this role.
+            </p>
+          ) : (
+            userList
+          )}
+        </DetailCard>
       </div>
-
-      <ConfirmDialog
-        open={deleteOpen}
-        title="Delete Role"
-        variant="danger"
-        confirmLabel="Delete"
-        busy={deleteMutation.isPending}
-        message={describeRoleDeletion(item)}
-        onConfirm={() => deleteMutation.mutate()}
-        onCancel={() => setDeleteOpen(false)}
-      />
-    </div>
+    </ResourceDetailPage>
   );
 }
 

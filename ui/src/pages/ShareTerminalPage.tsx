@@ -1,11 +1,6 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
-import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
-import { ClipboardAddon } from '@xterm/addon-clipboard';
-import { WebglAddon } from '@xterm/addon-webgl';
-import { WebLinksAddon } from '@xterm/addon-web-links';
-import '@xterm/xterm/css/xterm.css';
+import { useXtermSocket } from '../components/TerminalShell';
 
 interface ShareInfo {
   sessionName: string;
@@ -48,22 +43,6 @@ function ShareTerminalPage() {
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [errorMessage, setErrorMessage] = useState('');
   const [isMaximized, setIsMaximized] = useState(false);
-  const termRef = useRef<HTMLDivElement>(null);
-  const terminalRef = useRef<Terminal | null>(null);
-  const fitAddonRef = useRef<FitAddon | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
-
-  const cleanup = useCallback(() => {
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-    if (terminalRef.current) {
-      terminalRef.current.dispose();
-      terminalRef.current = null;
-    }
-    fitAddonRef.current = null;
-  }, []);
 
   // Fetch share info
   useEffect(() => {
@@ -88,101 +67,34 @@ function ShareTerminalPage() {
       });
   }, [token]);
 
-  // Initialize terminal once share info is loaded
-  useEffect(() => {
-    if (!shareInfo || !termRef.current || !token) return;
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const wsUrl = token ? `${protocol}//${location.host}/s/${token}/terminal` : '';
 
-    const term = new Terminal({
-      cursorBlink: true,
-      fontSize: 13,
-      fontFamily: 'ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", monospace',
-      theme: {
-        background: '#020617',
-        foreground: '#e7e5e4',
-        cursor: '#10b981',
-        selectionBackground: '#44403c',
-      },
-    });
-
-    const fitAddon = new FitAddon();
-    term.loadAddon(fitAddon);
-    term.loadAddon(new ClipboardAddon());
-    term.loadAddon(new WebLinksAddon());
-    term.open(termRef.current);
-    try { term.loadAddon(new WebglAddon()); } catch { /* fallback to canvas */ }
-    fitAddon.fit();
-
-    terminalRef.current = term;
-    fitAddonRef.current = fitAddon;
-
-    // Connect WebSocket
-    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${location.host}/s/${token}/terminal`;
-    const ws = new WebSocket(wsUrl);
-    ws.binaryType = 'arraybuffer';
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      setConnectionState('connected');
-      const dims = fitAddon.proposeDimensions();
-      if (dims) {
-        ws.send(JSON.stringify({ type: 'resize', cols: dims.cols, rows: dims.rows }));
-      }
-    };
-
-    ws.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) {
-        term.write(new Uint8Array(event.data));
-      }
-    };
-
-    ws.onclose = (event) => {
+  const { containerRef: termRef, fit } = useXtermSocket({
+    active: Boolean(shareInfo && token),
+    url: wsUrl,
+    writable: Boolean(shareInfo && !shareInfo.readOnly),
+    onOpen: () => setConnectionState('connected'),
+    onClose: (event, term) => {
       setConnectionState('disconnected');
-      if (event.code === 1011) {
-        term.write('\r\n\x1b[90m[Session ended with error]\x1b[0m\r\n');
-      } else {
-        term.write('\r\n\x1b[90m[Session ended]\x1b[0m\r\n');
-      }
-    };
-
-    ws.onerror = () => {
+      term.write(
+        event.code === 1011
+          ? '\r\n\x1b[90m[Session ended with error]\x1b[0m\r\n'
+          : '\r\n\x1b[90m[Session ended]\x1b[0m\r\n',
+      );
+    },
+    onError: (term) => {
       setConnectionState('error');
       setErrorMessage('Connection error');
       term.write('\r\n\x1b[31m[Connection error]\x1b[0m\r\n');
-    };
-
-    // Send keystrokes only when the share link allows writing
-    term.onData((data) => {
-      if (!shareInfo.readOnly && ws.readyState === WebSocket.OPEN) {
-        const encoder = new TextEncoder();
-        ws.send(encoder.encode(data));
-      }
-    });
-
-    // Send resize events
-    term.onResize(({ cols, rows }) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'resize', cols, rows }));
-      }
-    });
-
-    return cleanup;
-  }, [shareInfo, token, cleanup]);
+    },
+  });
 
   // Re-fit on maximize/restore
   useEffect(() => {
-    if (fitAddonRef.current) {
-      const timer = setTimeout(() => fitAddonRef.current?.fit(), 200);
-      return () => clearTimeout(timer);
-    }
+    const timer = setTimeout(() => fit(), 200);
+    return () => clearTimeout(timer);
   }, [isMaximized]);
-
-  // Handle window resize
-  useEffect(() => {
-    const handleResize = () => fitAddonRef.current?.fit();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
 
   // Error state
   if (connectionState === 'error' && !shareInfo) {

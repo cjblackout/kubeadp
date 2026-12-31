@@ -1,43 +1,25 @@
-import { useNavigate, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import CronJobForm from '../components/CronJobForm';
-import { DetailSkeleton } from '../components/Skeleton';
-import { ErrorState } from '../components/ErrorState';
+import ResourceEditPage from '../components/ResourceEditPage';
 
-function CronJobEditPage() {
-  const { namespace, name } = useParams<{ namespace: string; name: string }>();
+export default function CronJobEditPage() {
   const navigate = useNavigate();
-
-  const { data: cronJob, isLoading, error } = useQuery({
-    queryKey: ['cronjob', namespace, name],
-    queryFn: () => api.getCronJob(namespace!, name!),
-    enabled: !!namespace && !!name,
-  });
-
-  if (isLoading) return <DetailSkeleton />;
-
-  if (!cronJob) {
-    return (
-      <ErrorState
-        error={error}
-        resource="Cron Job"
-        notFoundDetail={`The cron job "${name}" in namespace "${namespace}" does not exist.`}
-        breadcrumbs={[{ label: 'Cron Jobs', to: '/cronjobs' }, { label: name || '' }]}
-        backTo="/cronjobs"
-        backLabel="Cron Jobs"
-      />
-    );
-  }
-
   return (
-    <CronJobForm
-      mode="edit"
-      initial={cronJob}
-      onSuccess={(updated) => navigate(`/cronjobs/${updated.namespace}/${updated.name}`)}
-      onCancel={() => navigate(`/cronjobs/${cronJob.namespace}/${cronJob.name}`)}
+    <ResourceEditPage
+      queryKeyPrefix="cronjob"
+      resource="Cron Job"
+      plural="Cron Jobs"
+      basePath="/cronjobs"
+      fetchOne={(ns, name) => api.getCronJob(ns, name)}
+      renderForm={(cronJob) => (
+        <CronJobForm
+          mode="edit"
+          initial={cronJob}
+          onSuccess={(updated) => navigate(`/cronjobs/${updated.namespace}/${updated.name}`)}
+          onCancel={() => navigate(`/cronjobs/${cronJob.namespace}/${cronJob.name}`)}
+        />
+      )}
     />
   );
 }
-
-export default CronJobEditPage;

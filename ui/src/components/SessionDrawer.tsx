@@ -23,7 +23,7 @@ import { formatConditionType, formatReason, formatStatus, formatConditionMessage
 import { formatSeconds } from '../utils/time';
 import StatusBadge from './StatusBadge';
 
-type View = 'terminal' | 'log' | 'message' | 'files' | 'config' | 'access';
+type View = 'terminal' | 'log' | 'files' | 'config' | 'access';
 
 const VIEWS: Array<{ id: View; label: string }> = [
   { id: 'terminal', label: 'Terminal' },
@@ -250,7 +250,6 @@ export default function SessionDrawer({
   const [openSession, setOpenSession] = useState<string | null>(initialOpenSession);
   const [view, setView] = useState<View>('terminal');
   const [creating, setCreating] = useState(false);
-  const [messageText, setMessageText] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<AgentSession | null>(null);
   const [interruptTarget, setInterruptTarget] = useState<{ session: AgentSession; action: 'stop' | 'restart' } | null>(null);
   const [shareTarget, setShareTarget] = useState<AgentSession | null>(null);
@@ -285,7 +284,6 @@ export default function SessionDrawer({
   // Reset the sub-view and message buffer whenever a different session opens.
   useEffect(() => {
     setView('terminal');
-    setMessageText('');
   }, [openSession]);
 
   // Honor the "new session" request coming from the page header.
@@ -308,11 +306,6 @@ export default function SessionDrawer({
     mutationFn: (name: string) => api.restartAgentSession(namespace, name),
     onSuccess: () => { addToast('Session restarted', 'success'); },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),
-  });
-  const messageMutation = useMutation({
-    mutationFn: (text: string) => api.messageAgentSession(namespace, openSession!, text),
-    onSuccess: () => { addToast('Message delivered to session', 'success'); setMessageText(''); },
-    onError: (err: Error) => addToast(`Message rejected: ${err.message}`, 'error'),
   });
   const deleteMutation = useMutation({
     mutationFn: (name: string) => api.deleteAgentSession(namespace, name),
@@ -478,34 +471,6 @@ export default function SessionDrawer({
                     )}
 
                     {view === 'log' && <SessionLog namespace={s.namespace || namespace} name={s.name} />}
-
-                    {view === 'message' && (
-                      <div>
-                        <h4 className="text-xs font-display font-semibold text-stone-500 mb-2">
-                          Send a message
-                        </h4>
-                        <div className="flex flex-wrap sm:flex-nowrap gap-2">
-                          <input
-                            type="text"
-                            placeholder="Message"
-                            value={messageText}
-                            onChange={(e) => setMessageText(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && messageText.trim()) messageMutation.mutate(messageText);
-                            }}
-                            className="flex-1 min-w-0 px-3 py-2 text-sm border border-stone-200 rounded-lg font-mono focus:border-primary-500 bg-white"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => messageMutation.mutate(messageText)}
-                            disabled={!messageText.trim() || messageMutation.isPending}
-                            className="px-4 py-2 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50"
-                          >
-                            Send
-                          </button>
-                        </div>
-                      </div>
-                    )}
 
                     {view === 'files' && (
                       <FilesViewer

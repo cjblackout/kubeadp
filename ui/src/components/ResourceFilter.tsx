@@ -11,7 +11,7 @@ export interface FilterSelect {
   options: MultiSelectOption[];
 }
 
-interface ResourceFilterProps {
+export interface ResourceFilterProps {
   placeholder?: string;
   /** For kinds that carry no labels. */
   hideLabels?: boolean;

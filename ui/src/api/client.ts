@@ -1,34 +1,101 @@
+import type {
+  A2AAuditQueryResponse,
+  A2ADirectoryResponse,
+  AccessDiscoveryResponse,
+  ProjectRepoResponse,
+  ProjectResponse,
+  SessionSummaryResponse,
+  SystemLogsResponse,
+  TeamSessionResponse,
+  TokenUsageResponse,
+} from './generated';
+export type {
+  A2AAuditQueryResponse,
+  A2ADirectoryResponse,
+  AccessDiscoveryResponse,
+  SystemLogsResponse,
+} from './generated';
+export type Project = ProjectResponse;
+export type ProjectRepo = ProjectRepoResponse;
+export type SessionSummary = SessionSummaryResponse;
+export type TeamSession = TeamSessionResponse;
+export type TokenUsage = TokenUsageResponse;
+
+import type {
+  A2AAuditEntry,
+  A2ACanMessageResponse,
+  A2ARunRef,
+  AccessAPIGroup,
+  AccessAPIResource,
+  AgentQuotaSummary,
+  AgentReference,
+  CleanupConfig,
+  Condition,
+  ContextConfigMapSource,
+  ContextContentResponse,
+  ContextFile,
+  CreateAgentSessionRequest,
+  CredentialInfo,
+  GitSyncConfig,
+  GitSyncStatusInfo,
+  LogEvent,
+  NamespaceList,
+  Pagination,
+  PluginInfo,
+  ProxyConfigInfo,
+  QuotaInfo,
+  RoleRequest,
+  RoleUser,
+  ServerStatusInfo,
+  SetRoleAvailableRequest,
+  ShareStatusInfo,
+  ShareTokenResponse,
+  StandbyInfo,
+  SystemImageConfig,
+  SystemLogSource,
+  UpdatePolicyInfo,
+  UpdateShareRequest,
+} from './generated';
+export type {
+  A2AAuditEntry,
+  A2ACanMessageResponse,
+  A2ARunRef,
+  AccessAPIGroup,
+  AccessAPIResource,
+  AgentQuotaSummary,
+  AgentReference,
+  CleanupConfig,
+  Condition,
+  ContextConfigMapSource,
+  ContextContentResponse,
+  ContextFile,
+  CreateAgentSessionRequest,
+  CredentialInfo,
+  GitSyncConfig,
+  GitSyncStatusInfo,
+  LogEvent,
+  NamespaceList,
+  Pagination,
+  PluginInfo,
+  ProxyConfigInfo,
+  QuotaInfo,
+  RoleRequest,
+  RoleUser,
+  ServerStatusInfo,
+  SetRoleAvailableRequest,
+  ShareStatusInfo,
+  ShareTokenResponse,
+  StandbyInfo,
+  SystemImageConfig,
+  SystemLogSource,
+  UpdatePolicyInfo,
+  UpdateShareRequest,
+} from './generated';
+
 import { AUTH_REQUIRED_EVENT, providerDown, refreshToken } from '../auth';
 // API Client for kubeadp
 
 const API_BASE = '/api/v1';
-
-export interface AgentReference {
-  name: string;
-}
-
-export interface Condition {
-  type: string;
-  status: string;
-  reason?: string;
-  message?: string;
-}
-
-export interface TokenUsage {
-  input?: number;
-  output?: number;
-  reasoning?: number;
-  cache?: number;
-}
-
-export interface SessionSummary {
-  messageCount?: number;
-  tokenUsage?: TokenUsage;
-  cost?: string;
-  filesChanged?: number;
-  additions?: number;
-  deletions?: number;
-}
 
 export interface SessionInfo {
   id?: string;
@@ -163,13 +230,6 @@ export interface Job {
   podSpec?: AgentPodSpec;
   /** Resolved run settings and their origins (status.effective). */
   effective?: RunEffectiveSettings;
-}
-
-export interface Pagination {
-  limit: number;
-  offset: number;
-  totalCount: number;
-  hasMore: boolean;
 }
 
 export interface JobListResponse {
@@ -523,14 +583,6 @@ export interface SpecPatch {
   spec: Record<string, unknown>;
 }
 
-export interface StandbyInfo {
-  idleTimeout: string;
-}
-
-export interface UpdatePolicyInfo {
-  maxWait?: string;
-}
-
 export interface ContextSyncConfig {
   enabled: boolean;
   interval?: string;
@@ -545,12 +597,6 @@ export interface ContextGitSource {
   recurseSubmodules?: boolean;
   secretRef?: { name: string };
   sync?: ContextSyncConfig;
-}
-
-export interface ContextConfigMapSource {
-  name: string;
-  key?: string;
-  optional?: boolean;
 }
 
 export interface ContextUrlSource {
@@ -627,63 +673,6 @@ export interface ContextInfo {
   origin?: string;
 }
 
-export interface ContextFile {
-  name: string;
-  content: string;
-  /** True when the file is binary; content is empty and size holds its length. */
-  binary?: boolean;
-  size?: number;
-}
-
-export interface ContextContentResponse {
-  name?: string;
-  type: string;
-  content?: string;
-  files?: ContextFile[];
-  source?: string;
-  truncated?: boolean;
-  /** True when a single-file context is binary; content is empty and size holds its length. */
-  binary?: boolean;
-  size?: number;
-}
-
-export interface GitSyncConfig {
-  enabled: boolean;
-  interval?: string;
-  policy?: string;
-}
-
-export interface CredentialInfo {
-  name: string;
-  secretRef: string;
-  mountPath?: string;
-  env?: string;
-}
-
-export interface QuotaInfo {
-  maxJobStarts?: number;
-  windowSeconds?: number;
-}
-
-export interface GitSyncStatusInfo {
-  name: string;
-  commitHash?: string;
-  lastSynced?: string;
-}
-
-export interface ServerStatusInfo {
-  deploymentName?: string;
-  serviceName?: string;
-  url?: string;
-  ready: boolean;
-  port?: number;
-  suspended: boolean;
-  /** The Agent is being deleted; its pod has not ended yet. */
-  deleting?: boolean;
-  idleSince?: string;
-  gitSyncStatuses?: GitSyncStatusInfo[];
-}
-
 export interface SkillGitInfo {
   repository: string;
   ref?: string;
@@ -694,39 +683,6 @@ export interface SkillGitInfo {
 export interface SkillInfo {
   name: string;
   git?: SkillGitInfo;
-}
-
-export interface PluginInfo {
-  name: string;
-  target?: string;
-  options?: Record<string, unknown>;
-}
-
-export interface ShareStatusInfo {
-  enabled: boolean;
-  active: boolean;
-  readOnly?: boolean;
-  secretName?: string;
-  url?: string;
-  expiresAt?: string;
-  allowedIPs?: string[];
-}
-
-export interface ShareTokenResponse {
-  enabled: boolean;
-  active: boolean;
-  readOnly?: boolean;
-  token?: string;
-  path?: string;
-  expiresAt?: string;
-  allowedIPs?: string[];
-}
-
-export interface UpdateShareRequest {
-  enabled: boolean;
-  readOnly?: boolean;
-  expiresIn?: string;
-  allowedIPs?: string[];
 }
 
 export type CapabilitySupport = 'native' | 'emulated' | 'unsupported';
@@ -858,12 +814,6 @@ export interface AgentQuota {
 }
 
 /** Compact quota view the server attaches to Agent list/detail items (no extra request). */
-export interface AgentQuotaSummary {
-  enforcement?: QuotaEnforcement;
-  canUsePercent?: number;
-  violation?: boolean;
-}
-
 export interface ProjectEntry {
   name: string;
   path?: string;
@@ -1288,15 +1238,6 @@ export interface TeamJob {
   state: string;
 }
 
-export interface TeamSession {
-  name: string;
-  displayName?: string;
-  phase: string;
-  engine?: string;
-  restarts?: number;
-  jobs?: TeamJob[];
-}
-
 export interface TeamMember {
   name: string;
   hosts: AgentHost[];
@@ -1347,22 +1288,6 @@ export interface TeamListResponse {
   total: number;
 }
 
-export interface CreateAgentSessionRequest {
-  name?: string;
-  /** Human readable name; when name is empty the server derives the object name from it. */
-  displayName?: string;
-  agentName: string;
-  project?: string;
-  sandbox?: boolean;
-  repoURL?: string;
-  repoRef?: string;
-  instructionsName?: string;
-  instructionsKey?: string;
-  access?: AccessSpec;
-  /** Full session spec; short fields above take precedence and a differing value is refused. */
-  spec?: AgentSessionRawSpec;
-}
-
 export interface AgentTemplateListResponse {
   templates: AgentTemplate[];
   total: number;
@@ -1373,22 +1298,6 @@ export interface AgentListResponse {
   agents: Agent[];
   total: number;
   pagination?: Pagination;
-}
-
-export interface SystemImageConfig {
-  image?: string;
-  imagePullPolicy?: string;
-}
-
-export interface CleanupConfig {
-  ttlSecondsAfterFinished?: number;
-  maxRetainedJobs?: number;
-}
-
-export interface ProxyConfigInfo {
-  httpProxy?: string;
-  httpsProxy?: string;
-  noProxy?: string;
 }
 
 export interface ConfigResponse {
@@ -1503,18 +1412,7 @@ export interface ServerInfo {
   };
 }
 
-export interface NamespaceList {
-  namespaces: string[];
-}
-
 // Log streaming event types
-export interface LogEvent {
-  type: 'status' | 'log' | 'error' | 'info' | 'complete';
-  phase?: string;
-  content?: string;
-  message?: string;
-}
-
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -1631,6 +1529,28 @@ export interface JobFileEntry {
   mtime?: string;
 }
 
+function listQuery(params?: ListJobsParams): string {
+  if (!params) return '';
+  const sp = new URLSearchParams();
+  if (params.name) sp.set('name', params.name);
+  if (params.labelSelector) sp.set('labelSelector', params.labelSelector);
+  if (params.state) sp.set('state', params.state);
+  if (params.limit) sp.set('limit', params.limit.toString());
+  if (params.offset !== undefined) sp.set('offset', params.offset.toString());
+  if (params.sortBy) sp.set('sortBy', params.sortBy);
+  if (params.sortOrder) sp.set('sortOrder', params.sortOrder);
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+const httpPost = <T>(p: string, body?: unknown) =>
+  request<T>(p, body === undefined ? { method: 'POST' } : { method: 'POST', body: JSON.stringify(body) });
+const httpPut = <T>(p: string, body: unknown) =>
+  request<T>(p, { method: 'PUT', body: JSON.stringify(body) });
+const httpPatch = <T>(p: string, body: unknown) =>
+  request<T>(p, { method: 'PATCH', body: JSON.stringify(body) });
+const httpDel = <T = void>(p: string) => request<T>(p, { method: 'DELETE' });
+
 export const api = {
   // Info
   getInfo: () => request<ServerInfo>('/info'),
@@ -1665,31 +1585,11 @@ export const api = {
   },
 
   // Jobs
-  listAllJobs: (params?: ListJobsParams) => {
-    const searchParams = new URLSearchParams();
-    if (params?.name) searchParams.set('name', params.name);
-    if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.state) searchParams.set('state', params.state);
-    if (params?.limit) searchParams.set('limit', params.limit.toString());
-    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
-    if (params?.sortBy) searchParams.set('sortBy', params.sortBy);
-    if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
-    const queryString = searchParams.toString();
-    return request<JobListResponse>(`/jobs${queryString ? `?${queryString}` : ''}`);
-  },
+  listAllJobs: (params?: ListJobsParams) =>
+    request<JobListResponse>(`/jobs${listQuery(params)}`),
 
-  listJobs: (namespace: string, params?: ListJobsParams) => {
-    const searchParams = new URLSearchParams();
-    if (params?.name) searchParams.set('name', params.name);
-    if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.state) searchParams.set('state', params.state);
-    if (params?.limit) searchParams.set('limit', params.limit.toString());
-    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
-    if (params?.sortBy) searchParams.set('sortBy', params.sortBy);
-    if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
-    const queryString = searchParams.toString();
-    return request<JobListResponse>(`/namespaces/${namespace}/jobs${queryString ? `?${queryString}` : ''}`);
-  },
+  listJobs: (namespace: string, params?: ListJobsParams) =>
+    request<JobListResponse>(`/namespaces/${namespace}/jobs${listQuery(params)}`),
 
   getJob: (namespace: string, name: string) =>
     request<Job>(`/namespaces/${namespace}/jobs/${name}`),
@@ -1698,117 +1598,66 @@ export const api = {
     requestText(`/namespaces/${namespace}/jobs/${name}?output=yaml`),
 
   createJob: (namespace: string, job: CreateJobRequest) =>
-    request<Job>(`/namespaces/${namespace}/jobs`, {
-      method: 'POST',
-      body: JSON.stringify(job),
-    }),
+    httpPost<Job>(`/namespaces/${namespace}/jobs`, job),
 
   /** Changes the display name of a job; the object name is immutable. */
   patchJobDisplayName: (namespace: string, name: string, displayName: string, generation?: number) =>
-    request<Job>(`/namespaces/${namespace}/jobs/${name}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ generation, spec: { displayName } }),
-    }),
+    httpPatch<Job>(`/namespaces/${namespace}/jobs/${name}`, { generation, spec: { displayName } }),
 
   /** Asks the server for the object name a session or job would derive from a
    * display name and agent, without creating anything. The naming rule lives
    * only on the server; the console never duplicates it. */
   previewObjectName: (namespace: string, resource: 'agentsessions' | 'jobs', displayName: string, agentName: string) =>
-    request<{ name: string }>(`/namespaces/${namespace}/${resource}/name-preview`, {
-      method: 'POST',
-      body: JSON.stringify({ displayName, agentName }),
-    }),
+    httpPost<{ name: string }>(`/namespaces/${namespace}/${resource}/name-preview`, { displayName, agentName }),
 
   deleteJob: (namespace: string, name: string) =>
-    request<void>(`/namespaces/${namespace}/jobs/${name}`, {
-      method: 'DELETE',
-    }),
+    httpDel<void>(`/namespaces/${namespace}/jobs/${name}`),
 
   stopJob: (namespace: string, name: string) =>
-    request<Job>(`/namespaces/${namespace}/jobs/${name}/stop`, {
-      method: 'POST',
-    }),
+    httpPost<Job>(`/namespaces/${namespace}/jobs/${name}/stop`),
 
   // Job Actions
   retryJob: (namespace: string, name: string, prompt?: string, compact?: boolean, model?: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/retry`, {
-      method: 'POST',
-      body: JSON.stringify({ prompt, compact, model }),
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/retry`, { prompt, compact, model }),
 
   killJob: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/kill`, {
-      method: 'POST',
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/kill`),
 
   commitJob: (namespace: string, name: string, message: string, only?: string[], exclude?: string[]) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/commit`, {
-      method: 'POST',
-      body: JSON.stringify({ message, only, exclude }),
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/commit`, { message, only, exclude }),
 
   discardJob: (namespace: string, name: string, files: string[]) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/discard`, {
-      method: 'POST',
-      body: JSON.stringify({ files }),
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/discard`, { files }),
 
   cleanJob: (namespace: string, name: string, force?: boolean, purgeLog?: boolean) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/clean`, {
-      method: 'POST',
-      body: JSON.stringify({ force, purge_log: purgeLog }),
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/clean`, { force, purge_log: purgeLog }),
 
   reviewJob: (namespace: string, name: string, reviewerModel?: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/review`, {
-      method: 'POST',
-      body: JSON.stringify({ reviewer_model: reviewerModel }),
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/review`, { reviewer_model: reviewerModel }),
 
   messageJob: (namespace: string, name: string, text: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/message`, {
-      method: 'POST',
-      body: JSON.stringify({ text }),
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/message`, { text }),
 
   interruptJob: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/interrupt`, {
-      method: 'POST',
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/interrupt`),
 
   pauseJob: (namespace: string, name: string, paused: boolean) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/pause`, {
-      method: 'POST',
-      body: JSON.stringify({ paused }),
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/pause`, { paused }),
 
   compactJob: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/compact`, {
-      method: 'POST',
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/compact`),
 
   forkJob: (namespace: string, name: string, prompt?: string, model?: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/fork`, {
-      method: 'POST',
-      body: JSON.stringify({ prompt, model }),
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/fork`, { prompt, model }),
 
   resumeJob: (namespace: string, name: string, prompt?: string) =>
-    request<{ status: string; actionId?: string }>(`/namespaces/${namespace}/jobs/${name}/resume`, {
-      method: 'POST',
-      body: JSON.stringify({ prompt }),
-    }),
+    httpPost<{ status: string; actionId?: string }>(`/namespaces/${namespace}/jobs/${name}/resume`, { prompt }),
 
   unrevertJob: (namespace: string, name: string) =>
-    request<{ status: string; actionId?: string }>(`/namespaces/${namespace}/jobs/${name}/unrevert`, {
-      method: 'POST',
-    }),
+    httpPost<{ status: string; actionId?: string }>(`/namespaces/${namespace}/jobs/${name}/unrevert`),
 
   revertJob: (namespace: string, name: string, commit: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/revert`, {
-      method: 'POST',
-      body: JSON.stringify({ commit }),
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/revert`, { commit }),
 
   getJobDiff: (namespace: string, name: string, stat?: boolean) =>
     requestText(`/namespaces/${namespace}/jobs/${name}/diff${stat ? '?stat=true' : ''}`),
@@ -1882,27 +1731,11 @@ export const api = {
   },
 
   // Agents
-  listAllAgents: (params?: FilterParams) => {
-    const searchParams = new URLSearchParams();
-    if (params?.name) searchParams.set('name', params.name);
-    if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.limit) searchParams.set('limit', params.limit.toString());
-    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
-    if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
-    const queryString = searchParams.toString();
-    return request<AgentListResponse>(`/agents${queryString ? `?${queryString}` : ''}`);
-  },
+  listAllAgents: (params?: FilterParams) =>
+    request<AgentListResponse>(`/agents${listQuery(params)}`),
 
-  listAgents: (namespace: string, params?: FilterParams) => {
-    const searchParams = new URLSearchParams();
-    if (params?.name) searchParams.set('name', params.name);
-    if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.limit) searchParams.set('limit', params.limit.toString());
-    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
-    if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
-    const queryString = searchParams.toString();
-    return request<AgentListResponse>(`/namespaces/${namespace}/agents${queryString ? `?${queryString}` : ''}`);
-  },
+  listAgents: (namespace: string, params?: FilterParams) =>
+    request<AgentListResponse>(`/namespaces/${namespace}/agents${listQuery(params)}`),
 
   getAgent: (namespace: string, name: string) =>
     request<Agent>(`/namespaces/${namespace}/agents/${name}`),
@@ -1911,28 +1744,22 @@ export const api = {
     requestText(`/namespaces/${namespace}/agents/${name}?output=yaml`),
 
   createAgent: (namespace: string, name: string, spec: AgentSpecInput) =>
-    request<Agent>(`/namespaces/${namespace}/agents`, {
-      method: 'POST',
-      body: JSON.stringify({ metadata: { name }, spec }),
-    }),
+    httpPost<Agent>(`/namespaces/${namespace}/agents`, { metadata: { name }, spec }),
 
   patchAgent: (namespace: string, name: string, patch: SpecPatch) =>
-    request<Agent>(`/namespaces/${namespace}/agents/${name}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    httpPatch<Agent>(`/namespaces/${namespace}/agents/${name}`, patch),
 
   suspendAgent: (namespace: string, name: string) =>
-    request<Agent>(`/namespaces/${namespace}/agents/${name}/suspend`, { method: 'POST' }),
+    httpPost<Agent>(`/namespaces/${namespace}/agents/${name}/suspend`),
 
   resumeAgent: (namespace: string, name: string) =>
-    request<Agent>(`/namespaces/${namespace}/agents/${name}/resume`, { method: 'POST' }),
+    httpPost<Agent>(`/namespaces/${namespace}/agents/${name}/resume`),
 
   updateAgentNow: (namespace: string, name: string) =>
-    request<Agent>(`/namespaces/${namespace}/agents/${name}/update-now`, { method: 'POST' }),
+    httpPost<Agent>(`/namespaces/${namespace}/agents/${name}/update-now`),
 
   deleteAgent: (namespace: string, name: string) =>
-    request<void>(`/namespaces/${namespace}/agents/${name}`, { method: 'DELETE' }),
+    httpDel<void>(`/namespaces/${namespace}/agents/${name}`),
 
   // Agent Quota (provider enforcement snapshot)
   getAgentQuota: (namespace: string, name: string) =>
@@ -1946,7 +1773,7 @@ export const api = {
   },
 
   overrideJobQuota: (namespace: string, name: string) =>
-    request<{ overridden: boolean }>(`/namespaces/${namespace}/jobs/${name}/quota-override`, { method: 'POST' }),
+    httpPost<{ overridden: boolean }>(`/namespaces/${namespace}/jobs/${name}/quota-override`),
 
   // Whether the current user may start a quota-held job anyway (the right the
   // quota-override action requires).
@@ -1958,15 +1785,10 @@ export const api = {
     request<ShareTokenResponse>(`/namespaces/${namespace}/agentsessions/${name}/share`),
 
   updateSessionShare: (namespace: string, name: string, data: UpdateShareRequest) =>
-    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/share`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+    httpPost<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/share`, data),
 
   deleteSessionShare: (namespace: string, name: string) =>
-    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/share`, {
-      method: 'DELETE',
-    }),
+    httpDel<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/share`),
 
   // Agent Sessions
   listAllAgentSessions: (params?: FilterParams) => {
@@ -1993,28 +1815,22 @@ export const api = {
     request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}`),
 
   createAgentSession: (namespace: string, data: CreateAgentSessionRequest) =>
-    request<AgentSession>(`/namespaces/${namespace}/agentsessions`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+    httpPost<AgentSession>(`/namespaces/${namespace}/agentsessions`, data),
 
   patchAgentSession: (namespace: string, name: string, patch: SpecPatch) =>
-    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    httpPatch<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}`, patch),
 
   deleteAgentSession: (namespace: string, name: string) =>
-    request<void>(`/namespaces/${namespace}/agentsessions/${name}`, { method: 'DELETE' }),
+    httpDel<void>(`/namespaces/${namespace}/agentsessions/${name}`),
 
   startAgentSession: (namespace: string, name: string) =>
-    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/start`, { method: 'POST' }),
+    httpPost<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/start`),
 
   stopAgentSession: (namespace: string, name: string) =>
-    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/stop`, { method: 'POST' }),
+    httpPost<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/stop`),
 
   restartAgentSession: (namespace: string, name: string) =>
-    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/restart`, { method: 'POST' }),
+    httpPost<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/restart`),
 
   getAgentSessionLog: (namespace: string, name: string, tail?: number) => {
     const p = new URLSearchParams();
@@ -2024,90 +1840,43 @@ export const api = {
   },
 
   messageAgentSession: (namespace: string, name: string, text: string) =>
-    request<any>(`/namespaces/${namespace}/agentsessions/${name}/message`, {
-      method: 'POST',
-      body: JSON.stringify({ text }),
-    }),
+    httpPost<any>(`/namespaces/${namespace}/agentsessions/${name}/message`, { text }),
 
   // Teams (computed from agents, sessions and jobs)
-  listTeams: (namespace: string, params?: FilterParams) => {
-    const searchParams = new URLSearchParams();
-    if (params?.name) searchParams.set('name', params.name);
-    if (params?.limit) searchParams.set('limit', params.limit.toString());
-    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
-    const queryString = searchParams.toString();
-    return request<TeamListResponse>(`/namespaces/${namespace}/teams${queryString ? `?${queryString}` : ''}`);
-  },
+  listTeams: (namespace: string, params?: FilterParams) =>
+    request<TeamListResponse>(`/namespaces/${namespace}/teams${listQuery(params)}`),
 
   getTeam: (namespace: string, group: string) =>
     request<Team>(`/namespaces/${namespace}/teams/${encodeURIComponent(group)}`),
 
   // Agent Templates
-  listAllAgentTemplates: (params?: FilterParams) => {
-    const searchParams = new URLSearchParams();
-    if (params?.name) searchParams.set('name', params.name);
-    if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.limit) searchParams.set('limit', params.limit.toString());
-    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
-    if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
-    const queryString = searchParams.toString();
-    return request<AgentTemplateListResponse>(`/agenttemplates${queryString ? `?${queryString}` : ''}`);
-  },
+  listAllAgentTemplates: (params?: FilterParams) =>
+    request<AgentTemplateListResponse>(`/agenttemplates${listQuery(params)}`),
 
-  listAgentTemplates: (namespace: string, params?: FilterParams) => {
-    const searchParams = new URLSearchParams();
-    if (params?.name) searchParams.set('name', params.name);
-    if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.limit) searchParams.set('limit', params.limit.toString());
-    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
-    if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
-    const queryString = searchParams.toString();
-    return request<AgentTemplateListResponse>(`/namespaces/${namespace}/agenttemplates${queryString ? `?${queryString}` : ''}`);
-  },
+  listAgentTemplates: (namespace: string, params?: FilterParams) =>
+    request<AgentTemplateListResponse>(`/namespaces/${namespace}/agenttemplates${listQuery(params)}`),
 
   getAgentTemplate: (namespace: string, name: string) =>
     request<AgentTemplate>(`/namespaces/${namespace}/agenttemplates/${name}`),
 
   createAgentTemplate: (namespace: string, name: string, spec: AgentTemplateSpecInput) =>
-    request<AgentTemplate>(`/namespaces/${namespace}/agenttemplates`, {
-      method: 'POST',
-      body: JSON.stringify({ metadata: { name }, spec }),
-    }),
+    httpPost<AgentTemplate>(`/namespaces/${namespace}/agenttemplates`, { metadata: { name }, spec }),
 
   patchAgentTemplate: (namespace: string, name: string, patch: SpecPatch) =>
-    request<AgentTemplate>(`/namespaces/${namespace}/agenttemplates/${name}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    httpPatch<AgentTemplate>(`/namespaces/${namespace}/agenttemplates/${name}`, patch),
 
   deleteAgentTemplate: (namespace: string, name: string) =>
-    request<void>(`/namespaces/${namespace}/agenttemplates/${name}`, { method: 'DELETE' }),
+    httpDel<void>(`/namespaces/${namespace}/agenttemplates/${name}`),
 
   getAgentTemplateYaml: (namespace: string, name: string) =>
     requestText(`/namespaces/${namespace}/agenttemplates/${name}?output=yaml`),
 
   // CronJobs
-  listAllCronJobs: (params?: FilterParams) => {
-    const searchParams = new URLSearchParams();
-    if (params?.name) searchParams.set('name', params.name);
-    if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.limit) searchParams.set('limit', params.limit.toString());
-    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
-    if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
-    const queryString = searchParams.toString();
-    return request<CronJobListResponse>(`/cronjobs${queryString ? `?${queryString}` : ''}`);
-  },
+  listAllCronJobs: (params?: FilterParams) =>
+    request<CronJobListResponse>(`/cronjobs${listQuery(params)}`),
 
-  listCronJobs: (namespace: string, params?: FilterParams) => {
-    const searchParams = new URLSearchParams();
-    if (params?.name) searchParams.set('name', params.name);
-    if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.limit) searchParams.set('limit', params.limit.toString());
-    if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
-    if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
-    const queryString = searchParams.toString();
-    return request<CronJobListResponse>(`/namespaces/${namespace}/cronjobs${queryString ? `?${queryString}` : ''}`);
-  },
+  listCronJobs: (namespace: string, params?: FilterParams) =>
+    request<CronJobListResponse>(`/namespaces/${namespace}/cronjobs${listQuery(params)}`),
 
   getCronJob: (namespace: string, name: string) =>
     request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`),
@@ -2116,36 +1885,25 @@ export const api = {
     requestText(`/namespaces/${namespace}/cronjobs/${name}?output=yaml`),
 
   createCronJob: (namespace: string, cronJob: CreateCronJobRequest) =>
-    request<CronJob>(`/namespaces/${namespace}/cronjobs`, {
-      method: 'POST',
-      body: JSON.stringify(cronJob),
-    }),
+    httpPost<CronJob>(`/namespaces/${namespace}/cronjobs`, cronJob),
 
   updateCronJob: (namespace: string, name: string, data: Partial<CreateCronJobRequest>) =>
-    request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    }),
+    httpPut<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`, data),
 
   patchCronJob: (namespace: string, name: string, patch: SpecPatch) =>
-    request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    httpPatch<CronJob>(`/namespaces/${namespace}/cronjobs/${name}`, patch),
 
   deleteCronJob: (namespace: string, name: string) =>
-    request<void>(`/namespaces/${namespace}/cronjobs/${name}`, {
-      method: 'DELETE',
-    }),
+    httpDel<void>(`/namespaces/${namespace}/cronjobs/${name}`),
 
   suspendCronJob: (namespace: string, name: string) =>
-    request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}/suspend`, { method: 'POST' }),
+    httpPost<CronJob>(`/namespaces/${namespace}/cronjobs/${name}/suspend`),
 
   resumeCronJob: (namespace: string, name: string) =>
-    request<CronJob>(`/namespaces/${namespace}/cronjobs/${name}/resume`, { method: 'POST' }),
+    httpPost<CronJob>(`/namespaces/${namespace}/cronjobs/${name}/resume`),
 
   triggerCronJob: (namespace: string, name: string) =>
-    request<{ message: string }>(`/namespaces/${namespace}/cronjobs/${name}/trigger`, { method: 'POST' }),
+    httpPost<{ message: string }>(`/namespaces/${namespace}/cronjobs/${name}/trigger`),
 
   getCronJobHistory: (namespace: string, name: string, params?: FilterParams) => {
     const searchParams = new URLSearchParams();
@@ -2205,46 +1963,28 @@ export const api = {
     request<AuthMethodsResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/methods`),
 
   setAgentWorkerAuthCredentials: (namespace: string, name: string, req: AuthCredentialsRequest) =>
-    request<AuthCredentialsResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/credentials`, {
-      method: 'PUT',
-      body: JSON.stringify(req),
-    }),
+    httpPut<AuthCredentialsResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/credentials`, req),
 
   deleteAgentWorkerAuthCredentials: (namespace: string, name: string, provider: string) =>
-    request<AuthDeleteResponse>(
-      `/namespaces/${namespace}/agents/${name}/worker/auth/credentials/${encodeURIComponent(provider)}`,
-      { method: 'DELETE' }
-    ),
+    httpDel<AuthDeleteResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/credentials/${encodeURIComponent(provider)}`),
 
   startAgentWorkerAuth: (namespace: string, name: string, req?: AuthStartRequest) =>
-    request<AuthStartResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/start`, {
-      method: 'POST',
-      body: JSON.stringify(req || {}),
-    }).then((res) => normalizeAuthStart(res)),
+    httpPost<AuthStartResponse>(`/namespaces/${namespace}/agents/${name}/worker/auth/start`, req || {}).then((res) => normalizeAuthStart(res)),
 
   submitAgentWorkerAuthCode: (namespace: string, name: string, code: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/auth/code`, {
-      method: 'POST',
-      body: JSON.stringify({ code }),
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/auth/code`, { code }),
 
   cancelAgentWorkerAuth: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/auth/cancel`, { method: 'POST' }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/auth/cancel`),
 
   runAgentWorkerGC: (namespace: string, name: string, req?: GCRequest) =>
-    request<GCResult>(`/namespaces/${namespace}/agents/${name}/worker/gc`, {
-      method: 'POST',
-      body: JSON.stringify(req || {}),
-    }),
+    httpPost<GCResult>(`/namespaces/${namespace}/agents/${name}/worker/gc`, req || {}),
 
   initAgentWorker: (namespace: string, name: string, req?: any) =>
-    request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/init`, {
-      method: 'POST',
-      body: JSON.stringify(req || {}),
-    }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/init`, req || {}),
 
   repairAgentWorkerJobs: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/jobs/repair`, { method: 'POST' }),
+    httpPost<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/jobs/repair`),
 
 
   listProjects: (namespace: string) =>
@@ -2257,57 +1997,39 @@ export const api = {
     namespace: string,
     data: CreateProjectRequest,
   ) =>
-    request<Project>(`/namespaces/${namespace}/projects`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+    httpPost<Project>(`/namespaces/${namespace}/projects`, data),
 
   updateProject: (
     namespace: string,
     name: string,
     data: ProjectSpec,
   ) =>
-    request<Project>(`/namespaces/${namespace}/projects/${name}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    }),
+    httpPut<Project>(`/namespaces/${namespace}/projects/${name}`, data),
 
   patchProject: (
     namespace: string,
     name: string,
     patch: SpecPatch,
   ) =>
-    request<Project>(`/namespaces/${namespace}/projects/${name}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    httpPatch<Project>(`/namespaces/${namespace}/projects/${name}`, patch),
 
   deleteProject: (namespace: string, name: string) =>
-    request<void>(`/namespaces/${namespace}/projects/${name}`, { method: 'DELETE' }),
+    httpDel<void>(`/namespaces/${namespace}/projects/${name}`),
 
   createTeam: (
     namespace: string,
     data: CreateTeamRequest,
   ) =>
-    request<unknown>(`/namespaces/${namespace}/teams`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+    httpPost<unknown>(`/namespaces/${namespace}/teams`, data),
 
   updateTeam: (namespace: string, group: string, data: TeamSpec) =>
-    request<unknown>(`/namespaces/${namespace}/teams/${group}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    }),
+    httpPut<unknown>(`/namespaces/${namespace}/teams/${group}`, data),
 
   deleteTeam: (namespace: string, group: string) =>
-    request<void>(`/namespaces/${namespace}/teams/${group}`, { method: 'DELETE' }),
+    httpDel<void>(`/namespaces/${namespace}/teams/${group}`),
 
   moveTeamMember: (namespace: string, group: string, agent: string, targetTeam: string) =>
-    request<unknown>(`/namespaces/${namespace}/teams/${group}/members/${agent}/move`, {
-      method: 'POST',
-      body: JSON.stringify({ targetTeam }),
-    }),
+    httpPost<unknown>(`/namespaces/${namespace}/teams/${group}/members/${agent}/move`, { targetTeam }),
 
   getFeatures: (namespace?: string, kind?: string, name?: string) => {
     const params = new URLSearchParams();
@@ -2371,16 +2093,10 @@ export const api = {
     request<AccessDiscoveryResponse>(`/namespaces/${namespace}/access/discovery`),
 
   updateSessionAccess: (namespace: string, name: string, access: AccessSpec | null, generation: number) =>
-    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/access`, {
-      method: 'PUT',
-      body: JSON.stringify({ access, generation }),
-    }),
+    httpPut<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/access`, { access, generation }),
 
   updateJobAccess: (namespace: string, name: string, access: AccessSpec | null, generation: number) =>
-    request<Job>(`/namespaces/${namespace}/jobs/${name}/access`, {
-      method: 'PUT',
-      body: JSON.stringify({ access, generation }),
-    }),
+    httpPut<Job>(`/namespaces/${namespace}/jobs/${name}/access`, { access, generation }),
 
   listReferences: (
     namespace: string,
@@ -2407,29 +2123,29 @@ export const api = {
 
   listRoles: (namespace: string) => request<ListRolesResponse>(`/namespaces/${namespace}/roles`),
   createRole: (namespace: string, body: RoleRequest) =>
-    request<RoleWriteResponse>(`/namespaces/${namespace}/roles`, { method: 'POST', body: JSON.stringify(body) }),
+    httpPost<RoleWriteResponse>(`/namespaces/${namespace}/roles`, body),
   getRole: (namespace: string, name: string) => request<RoleItem>(`/namespaces/${namespace}/roles/${name}`),
   updateRole: (namespace: string, name: string, body: RoleRequest) =>
-    request<RoleWriteResponse>(`/namespaces/${namespace}/roles/${name}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteRole: (namespace: string, name: string) => request<void>(`/namespaces/${namespace}/roles/${name}`, { method: 'DELETE' }),
+    httpPut<RoleWriteResponse>(`/namespaces/${namespace}/roles/${name}`, body),
+  deleteRole: (namespace: string, name: string) => httpDel<void>(`/namespaces/${namespace}/roles/${name}`),
   setRoleAvailable: (namespace: string, name: string, available: boolean) =>
-    request<SetRoleAvailableRequest>(`/namespaces/${namespace}/roles/${name}/available`, { method: 'POST', body: JSON.stringify({ available }) }),
+    httpPost<SetRoleAvailableRequest>(`/namespaces/${namespace}/roles/${name}/available`, { available }),
 
   listClusterRoles: (namespace?: string) => {
     const q = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
     return request<ListRolesResponse>(`/clusterroles${q}`);
   },
   createClusterRole: (body: RoleRequest) =>
-    request<RoleWriteResponse>(`/clusterroles`, { method: 'POST', body: JSON.stringify(body) }),
+    httpPost<RoleWriteResponse>(`/clusterroles`, body),
   getClusterRole: (name: string, namespace?: string) => {
     const q = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
     return request<RoleItem>(`/clusterroles/${name}${q}`);
   },
   updateClusterRole: (name: string, body: RoleRequest) =>
-    request<RoleWriteResponse>(`/clusterroles/${name}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteClusterRole: (name: string) => request<void>(`/clusterroles/${name}`, { method: 'DELETE' }),
+    httpPut<RoleWriteResponse>(`/clusterroles/${name}`, body),
+  deleteClusterRole: (name: string) => httpDel<void>(`/clusterroles/${name}`),
   setClusterRoleAvailable: (name: string, available: boolean) =>
-    request<SetRoleAvailableRequest>(`/clusterroles/${name}/available`, { method: 'POST', body: JSON.stringify({ available }) }),
+    httpPost<SetRoleAvailableRequest>(`/clusterroles/${name}/available`, { available }),
 };
 
 export type AccessRoleKind = 'Role' | 'ClusterRole';
@@ -2490,28 +2206,7 @@ export interface AccessRolesResponse {
   canUpdate?: boolean;
 }
 
-export interface AccessAPIResource {
-  name: string;
-  namespaced: boolean;
-  verbs: string[];
-}
-
-export interface AccessAPIGroup {
-  name: string;
-  resources: AccessAPIResource[];
-}
-
-export interface AccessDiscoveryResponse {
-  groups: AccessAPIGroup[];
-}
-
 export type RoleScope = 'namespace' | 'cluster';
-
-export interface RoleUser {
-  kind: 'Job' | 'AgentSession' | 'CronJob';
-  name: string;
-  namespace: string;
-}
 
 /** A policy rule of a native Role/ClusterRole, including nonResourceURLs. */
 export interface RolePolicyRule {
@@ -2545,26 +2240,9 @@ export interface ListRolesResponse {
   items: RoleItem[];
 }
 
-export interface RoleRequest {
-  name: string;
-  rules: RolePolicyRule[];
-  availableForAccess?: boolean | null;
-  resourceVersion: string;
-}
-
 export interface RoleWriteResponse {
   item: RoleItem;
   warning?: string;
-}
-
-export interface SetRoleAvailableRequest {
-  available: boolean;
-}
-
-export interface ProjectRepo {
-  name: string;
-  url: string;
-  defaultBranch?: string;
 }
 
 export interface ProjectGitContextSpec {
@@ -2685,22 +2363,6 @@ export interface ProjectSecretStatus {
   message?: string;
 }
 
-export interface Project {
-  name: string;
-  namespace?: string;
-  generation?: number;
-  displayName?: string;
-  description?: string;
-  repos: ProjectRepo[];
-  agents: string[];
-  valid: boolean;
-  spec?: ProjectSpec;
-  secrets?: ProjectSecretStatus[];
-  hindsightBank?: string;
-  conditions?: Condition[];
-  createdAt?: string;
-}
-
 export interface ProjectListResponse {
   projects: Project[];
 }
@@ -2765,25 +2427,6 @@ export interface LogEntry {
 
 // System control-plane logs.
 // One source is a control-plane pod of the release the server runs in.
-export interface SystemLogSource {
-  /** Component: controller, server or tracker. */
-  component: string;
-  /** Pod name. */
-  pod: string;
-  /** Containers the pod exposes logs for. */
-  containers: string[];
-  /** Pod start time (RFC 3339). */
-  start: string;
-  /** Container restart count. */
-  restarts: number;
-  /** Whether the pod is ready. */
-  ready: boolean;
-}
-
-export interface SystemLogsResponse {
-  sources: SystemLogSource[];
-}
-
 // Agent messaging
 // A2ADirectoryEntry mirrors internal/server/types.DirectoryEntry (JSON tags are
 // the source of truth; ui/src/api/__tests__/a2aTypes.test.tsx compares them).
@@ -2801,32 +2444,10 @@ export interface A2ADirectoryEntry {
   agent?: string;
 }
 
-export interface A2ADirectoryResponse {
-  entries: A2ADirectoryEntry[];
-  total: number;
-}
-
 // A2ARunRef mirrors internal/server/types.A2ARunRef: the specific session or
 // job (kind/name), the agent that hosts it and its namespace.
-export interface A2ARunRef {
-  kind: string;
-  name: string;
-  agent: string;
-  namespace: string;
-}
-
 // A2ACanMessageResponse mirrors internal/server/types.A2ACanMessageResponse:
 // the server answer to "Can A message B?".
-export interface A2ACanMessageResponse {
-  from: A2ARunRef;
-  to: A2ARunRef;
-  action: string;
-  allowed: boolean;
-  decision: 'allowed' | 'denied_by_rule' | 'denied_by_default' | 'unknown_sender' | 'unknown_receiver';
-  rule?: string;
-  reason: string;
-}
-
 export type A2APolicyEffect = 'Allow' | 'Deny';
 export type A2APolicyAction =
   | 'send'
@@ -2896,30 +2517,6 @@ export interface A2APolicyUpdateRequest {
 
 // A2AAuditEntry mirrors internal/server/types.A2AAuditEntry: metadata only,
 // never message text. Timestamps are unix seconds.
-export interface A2AAuditEntry {
-  timestamp: number;
-  fromAgentId: string;
-  toAgentId: string;
-  fromRun?: A2ARunRef;
-  toRun?: A2ARunRef;
-  messageId: string;
-  messageSize?: number;
-  channel?: string;
-  deliveredAt?: number;
-  injectedAt?: number;
-  outcome: string;
-  reason?: string;
-  rule?: string;
-  namespace?: string;
-}
-
-export interface A2AAuditQueryResponse {
-  rows: A2AAuditEntry[];
-  total: number;
-  truncated: boolean;
-  enabled: boolean;
-}
-
 export interface A2ACanMessageQuery {
   from: string;
   to: string;
@@ -2961,32 +2558,17 @@ export const a2aApi = {
     namespace: string,
     req: A2APolicyCreateRequest
   ): Promise<A2APolicyItem> => {
-    return request<A2APolicyItem>(
-      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies`,
-      {
-        method: 'POST',
-        body: JSON.stringify(req),
-      }
-    );
+    return httpPost<A2APolicyItem>(`/namespaces/${encodeURIComponent(namespace)}/a2apolicies`, req);
   },
   updatePolicy: async (
     namespace: string,
     name: string,
     req: A2APolicyUpdateRequest
   ): Promise<A2APolicyItem> => {
-    return request<A2APolicyItem>(
-      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies/${encodeURIComponent(name)}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify(req),
-      }
-    );
+    return httpPut<A2APolicyItem>(`/namespaces/${encodeURIComponent(namespace)}/a2apolicies/${encodeURIComponent(name)}`, req);
   },
   deletePolicy: async (namespace: string, name: string): Promise<void> => {
-    await request<void>(
-      `/namespaces/${encodeURIComponent(namespace)}/a2apolicies/${encodeURIComponent(name)}`,
-      { method: 'DELETE' }
-    );
+    await httpDel<void>(`/namespaces/${encodeURIComponent(namespace)}/a2apolicies/${encodeURIComponent(name)}`);
   },
   getAudit: async (namespace?: string, limit = 100): Promise<A2AAuditQueryResponse> => {
     const params = new URLSearchParams({ limit: String(limit) });

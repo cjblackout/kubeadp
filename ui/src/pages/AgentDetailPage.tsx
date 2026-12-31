@@ -1,6 +1,5 @@
-import FactChip from '../components/FactChip';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { useParams, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useHashTab } from '../hooks/useHashTab';
 import { formatDateTime, formatISODate } from '../utils/time';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -14,14 +13,9 @@ import CopyButton from '../components/CopyButton';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { DisplayName } from '../components/DisplayName';
 import ResourceTable, { type ResourceColumn } from '../components/ResourceTable';
-import Breadcrumbs from '../components/Breadcrumbs';
-import { ErrorState } from '../components/ErrorState';
-import RawButton from '../components/RawButton';
-import { EditIconButton } from '../components/EditIconButton';
 import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
 import { EnforcementBadge } from '../components/QuotaPanel';
-import { DetailSkeleton } from '../components/Skeleton';
 import SessionDrawer from '../components/SessionDrawer';
 import HindsightMemoryRows from '../components/HindsightMemoryRows';
 import AgentTemplateCard from '../components/AgentTemplateCard';
@@ -29,8 +23,9 @@ import MessagingCard from '../components/messaging/MessagingCard';
 import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
 import MultiSelect from '../components/MultiSelect';
 import ListEditor from '../components/ListEditor';
-import { DeleteIconButton, SuspendIconButton } from '../components/ActionIconButtons';
+import { SuspendIconButton } from '../components/ActionIconButtons';
 import CreateButton from '../components/CreateButton';
+import ResourceDetailPage, { type DetailTab } from '../components/ResourceDetailPage';
 
 type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'maintenance' | 'terminal';
 
@@ -147,143 +142,18 @@ function ServerConnectCommands({ namespace, agentName }: { namespace: string; ag
   );
 }
 
-// Validate a comma-separated list of CIDR/IP entries.
-// Returns null if valid, or an error string if invalid.
-function validateAllowedIPs(input: string): string | null {
-  if (!input.trim()) return null;
-  const entries = input.split(',').map(s => s.trim()).filter(Boolean);
-  for (const entry of entries) {
-    // Match IPv4 with optional CIDR prefix
-    if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(\/\d{1,2})?$/.test(entry)) {
-      return `Invalid format: "${entry}". Expected IPv4 or CIDR (e.g. 10.0.0.0/8)`;
-    }
-    // Validate each octet
-    const ipPart = entry.split('/')[0];
-    const octets = ipPart.split('.').map(Number);
-    if (octets.some(o => o < 0 || o > 255)) {
-      return `Invalid IP: "${entry}". Each octet must be 0-255`;
-    }
-    // Validate CIDR prefix length
-    if (entry.includes('/')) {
-      const prefix = Number(entry.split('/')[1]);
-      if (prefix < 0 || prefix > 32) {
-        return `Invalid CIDR prefix: "${entry}". Must be 0-32`;
-      }
-    }
-  }
-  return null;
-}
-
-
 // Order: activity, live access, setup, security, upkeep.
-const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
-  {
-    id: 'overview',
-    label: 'Overview',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="3" width="7" height="7" rx="1" />
-        <rect x="14" y="3" width="7" height="7" rx="1" />
-        <rect x="3" y="14" width="7" height="7" rx="1" />
-        <rect x="14" y="14" width="7" height="7" rx="1" />
-      </svg>
-    ),
-  },
-  {
-    id: 'projects',
-    label: 'Projects',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-      </svg>
-    ),
-  },
-  {
-    id: 'sessions',
-    label: 'Sessions',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-        <line x1="8" y1="21" x2="16" y2="21" />
-        <line x1="12" y1="17" x2="12" y2="21" />
-      </svg>
-    ),
-  },
-  {
-    id: 'jobs',
-    label: 'Jobs',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-        <polyline points="14 2 14 8 20 8" />
-        <line x1="16" y1="13" x2="8" y2="13" />
-        <line x1="16" y1="17" x2="8" y2="17" />
-        <polyline points="10 9 9 9 8 9" />
-      </svg>
-    ),
-  },
-  {
-    id: 'terminal',
-    label: 'Terminal',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="4 17 10 11 4 5" />
-        <line x1="12" y1="19" x2="20" y2="19" />
-      </svg>
-    ),
-  },
-  {
-    id: 'logs',
-    label: 'Logs',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-        <polyline points="14 2 14 8 20 8" />
-        <line x1="16" y1="13" x2="8" y2="13" />
-        <line x1="16" y1="17" x2="8" y2="17" />
-      </svg>
-    ),
-  },
-  {
-    id: 'models',
-    label: 'Models',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="4" y="4" width="16" height="16" rx="2" />
-        <rect x="9" y="9" width="6" height="6" />
-        <path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" />
-      </svg>
-    ),
-  },
-  {
-    id: 'quota',
-    label: 'Quota',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="10" />
-        <polyline points="12 6 12 12 16 14" />
-      </svg>
-    ),
-  },
-  {
-    id: 'auth',
-    label: 'Auth',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-      </svg>
-    ),
-  },
-  {
-    id: 'maintenance',
-    label: 'Maintenance',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
-      </svg>
-    ),
-  },
+const TABS: readonly DetailTab<TabId>[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'projects', label: 'Projects' },
+  { id: 'sessions', label: 'Sessions' },
+  { id: 'jobs', label: 'Jobs' },
+  { id: 'terminal', label: 'Terminal' },
+  { id: 'logs', label: 'Logs' },
+  { id: 'models', label: 'Models' },
+  { id: 'quota', label: 'Quota' },
+  { id: 'auth', label: 'Auth' },
+  { id: 'maintenance', label: 'Maintenance' },
 ];
 
 // TeamPanel shows the team (peer group) an agent belongs to: the group name,
@@ -342,11 +212,8 @@ const TAB_IDS: readonly TabId[] = TABS.map((t) => t.id);
 
 function AgentDetailPage() {
   const { namespace, name } = useParams<{ namespace: string; name: string }>();
-  const navigate = useNavigate();
   const location = useLocation();
   const { addToast } = useToast();
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [showUpdateDialog, setShowUpdateDialog] = useState(false);
 
   const [activeTab, handleTabChange, setActiveTab] = useHashTab(TAB_IDS, 'overview');
@@ -390,19 +257,17 @@ function AgentDetailPage() {
     }
   }, [agent, activeTab]);
 
-  if (isLoading) {
-    return <DetailSkeleton />;
-  }
-
   // A page left open shows the end of a deleted Agent, not its last state.
   const gone = (error as { status?: number } | null)?.status === 404;
-  if (!agent || gone) {
+  if (isLoading || !agent || gone) {
     return (
-      <ErrorState
-        error={error}
-        resource="Agent"
-        notFoundDetail={`The agent "${name}" in namespace "${namespace}" does not exist.`}
+      <ResourceDetailPage
         breadcrumbs={[{ label: 'Agents', to: '/agents' }, { label: name || '' }]}
+        isLoading={isLoading}
+        notFound={!isLoading && (!agent || gone)}
+        error={error}
+        errorResource="Agent"
+        notFoundDetail={`The agent "${name}" in namespace "${namespace}" does not exist.`}
         backTo="/agents"
         backLabel="Agents"
         onRetry={() => refetch()}
@@ -418,149 +283,119 @@ function AgentDetailPage() {
   const hasPlugins = agent.plugins && agent.plugins.length > 0;
   const hasConfig = agent.config && Object.keys(agent.config).length > 0;
 
+  const blockingConditions = (agent.conditions ?? []).filter(
+    (c) =>
+      (c.status === 'False' && ['TeamValid', 'ConfigValid', 'SandboxReady'].includes(c.type)) ||
+      (c.status === 'True' && c.type === 'EngineSetupRequired')
+  );
+
+  const visibleTabs = TABS.filter((tab) => {
+    if (tab.id === 'jobs' && !agentHostsJobs(agent)) return false;
+    if (tab.id === 'sessions' && !agentHostsSessions(agent)) return false;
+    if (tab.id === 'terminal' && !terminalReady) return false;
+    return true;
+  });
 
   return (
-    <div className="animate-fade-in">
-      <Breadcrumbs items={[
-        { label: 'Agents', to: '/agents' },
-        { label: name! },
-      ]} />
-
-      <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-        {/* Header */}
-        <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-[60%] sm:min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <h2 className="font-display text-xl font-bold text-stone-900 break-words">{agent.name}</h2>
-                <span className="text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200">
-                  <EngineLabel engine={agent.engine || 'opencode'} />
-                  {agent.engineSource === 'default' && (
-                    <span className="text-stone-500 ml-1">(default)</span>
-                  )}
-                </span>
-                <AgentStatusBadge
-                  suspended={agent.serverStatus?.suspended}
-                  ready={agent.serverStatus?.ready}
-                  deleting={agent.serverStatus?.deleting}
-                />
-              </div>
-              <div className="mt-1.5">
-                <FactChip label="Namespace">{agent.namespace}</FactChip>
-              </div>
-              {(() => {
-                const blockingConditions = (agent.conditions ?? []).filter(
-                  (c) =>
-                    (c.status === 'False' &&
-                      ['TeamValid', 'ConfigValid', 'SandboxReady'].includes(c.type)) ||
-                    (c.status === 'True' && c.type === 'EngineSetupRequired')
-                );
-                if (blockingConditions.length === 0) return null;
-                return (
-                  <div
-                    role="alert"
-                    data-testid="agent-blocking-conditions"
-                    className="mt-2 space-y-1"
-                  >
-                    {blockingConditions.map((c) => (
-                      <div
-                        key={c.type}
-                        className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300"
-                      >
-                        <span className="font-semibold">{c.type}</span>
-                        {c.reason && <span className="font-mono text-[11px] opacity-80">({c.reason})</span>}
-                        {c.message && <span className="whitespace-pre-line break-words">— {c.message}</span>}
-                      </div>
-                    ))}
-                  </div>
-                );
-              })()}
-              {updatePending && (
+    <ResourceDetailPage
+      breadcrumbs={[{ label: 'Agents', to: '/agents' }, { label: name! }]}
+      title={agent.name}
+      titleBadges={
+        <>
+          <span className="text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200">
+            <EngineLabel engine={agent.engine || 'opencode'} />
+            {agent.engineSource === 'default' && (
+              <span className="text-stone-500 ml-1">(default)</span>
+            )}
+          </span>
+          <AgentStatusBadge suspended={agent.serverStatus?.suspended} ready={agent.serverStatus?.ready} deleting={agent.serverStatus?.deleting} />
+        </>
+      }
+      namespace={agent.namespace}
+      subHeader={
+        <>
+          {blockingConditions.length > 0 && (
+            <div role="alert" data-testid="agent-blocking-conditions" className="mt-2 space-y-1">
+              {blockingConditions.map((c) => (
                 <div
-                  role="status"
-                  data-testid="agent-update-pending"
-                  className="mt-2 inline-flex flex-wrap items-center gap-2 px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-700 dark:text-amber-300"
+                  key={c.type}
+                  className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300"
                 >
-                  <span>{updatePending.message}</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowUpdateDialog(true)}
-                    className="px-2 py-0.5 rounded font-medium border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors"
-                  >
-                    Update Now
-                  </button>
+                  <span className="font-semibold">{c.type}</span>
+                  {c.reason && <span className="font-mono text-[11px] opacity-80">({c.reason})</span>}
+                  {c.message && <span className="whitespace-pre-line break-words">— {c.message}</span>}
                 </div>
-              )}
+              ))}
             </div>
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              {!agent.serverStatus?.deleting && (
-                <CreateButton
-                  items={[
-                    ...(agentHostsJobs(agent)
-                      ? [{ label: 'Job', to: `/jobs/create?agent=${agent.namespace}/${agent.name}` }]
-                      : []),
-                    ...(agentHostsSessions(agent)
-                      ? [
-                          {
-                            label: 'Session',
-                            onClick: () => {
-                              setActiveTab('sessions');
-                              setCreateSignal((n) => n + 1);
-                            },
-                          },
-                        ]
-                      : []),
-                  ]}
-                />
-              )}
-              {agent.serverStatus && !agent.serverStatus.deleting && (
-                <SuspendResumeButton
-                  namespace={agent.namespace}
-                  name={agent.name}
-                  suspended={agent.serverStatus.suspended}
-                  onSuccess={() => refetch()}
-                />
-              )}
-              <RawButton
-                queryKey={['agent', namespace!, name!]}
-                loadYaml={() => api.getAgentYaml(namespace!, name!)}
-                resource="Agent"
-                subtitle={`${namespace}/${name}`}
-              />
-              <EditIconButton to={`/agents/${agent.namespace}/${agent.name}/edit`} />
-              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} />
+          )}
+          {updatePending && (
+            <div
+              role="status"
+              data-testid="agent-update-pending"
+              className="mt-2 inline-flex flex-wrap items-center gap-2 px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-700 dark:text-amber-300"
+            >
+              <span>{updatePending.message}</span>
+              <button
+                type="button"
+                onClick={() => setShowUpdateDialog(true)}
+                className="px-2 py-0.5 rounded font-medium border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors"
+              >
+                Update Now
+              </button>
             </div>
-          </div>
-        </div>
-
-        {/* Tab Bar */}
-        <div className="tabbar">
-          <nav className="tabbar-nav" aria-label="Tabs">
-            {TABS.filter((tab) => {
-            if (tab.id === 'jobs' && !agentHostsJobs(agent)) return false;
-            if (tab.id === 'sessions' && !agentHostsSessions(agent)) return false;
-            return true;
-          }).map((tab) => {
-              const isActive = activeTab === tab.id;
-              // Hide terminal tab if server not ready
-              if (tab.id === 'terminal' && !terminalReady) return null;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => handleTabChange(tab.id)}
-                  className={`tab ${
-                    isActive
-                      ? 'tab-active'
-                      : 'tab-idle'
-                  }`}
-                >
-                  <span className={isActive ? 'text-primary-600' : 'text-stone-400'}>{tab.icon}</span>
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+          )}
+        </>
+      }
+      actions={
+        <>
+          {!agent.serverStatus?.deleting && (
+            <CreateButton
+              items={[
+                ...(agentHostsJobs(agent)
+                  ? [{ label: 'Job', to: `/jobs/create?agent=${agent.namespace}/${agent.name}` }]
+                  : []),
+                ...(agentHostsSessions(agent)
+                  ? [
+                      {
+                        label: 'Session',
+                        onClick: () => {
+                          setActiveTab('sessions');
+                          setCreateSignal((n) => n + 1);
+                        },
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          )}
+          {agent.serverStatus && !agent.serverStatus.deleting && (
+            <SuspendResumeButton
+              namespace={agent.namespace}
+              name={agent.name}
+              suspended={agent.serverStatus.suspended}
+              onSuccess={() => refetch()}
+            />
+          )}
+        </>
+      }
+      rawAction={{
+        queryKey: ['agent', namespace!, name!],
+        loadYaml: () => api.getAgentYaml(namespace!, name!),
+        resource: 'Agent',
+        subtitle: `${namespace}/${name}`,
+      }}
+      editTo={`/agents/${agent.namespace}/${agent.name}/edit`}
+      deleteAction={{
+        title: 'Delete Agent',
+        message: `Are you sure you want to delete agent "${name}"? This will remove the deployment, service, and all associated resources. This action cannot be undone.`,
+        onDelete: () => api.deleteAgent(namespace!, name!),
+        successMessage: `Agent "${name}" deleted`,
+        navigateTo: '/agents',
+      }}
+      tabs={visibleTabs}
+      activeTab={activeTab}
+      onTabChange={handleTabChange}
+    >
 
         {/* Tab Content */}
         {activeTab === 'overview' && (
@@ -1020,28 +855,6 @@ function AgentDetailPage() {
             <AgentPodLogsViewer namespace={namespace!} agentName={name!} />
           </div>
         )}
-      </div>
-
-      <ConfirmDialog
-        open={showDeleteDialog}
-        title="Delete Agent"
-        message={`Are you sure you want to delete agent "${name}"? This will remove the deployment, service, and all associated resources. This action cannot be undone.`}
-        confirmLabel="Delete"
-        variant="danger"
-        onConfirm={async () => {
-          setShowDeleteDialog(false);
-          setDeleting(true);
-          try {
-            await api.deleteAgent(namespace!, name!);
-            addToast(`Agent "${name}" deleted`, 'success');
-            navigate('/agents');
-          } catch (err) {
-            addToast(`Failed to delete agent: ${(err as Error).message}`, 'error');
-            setDeleting(false);
-          }
-        }}
-        onCancel={() => setShowDeleteDialog(false)}
-      />
 
       <ConfirmDialog
         open={showUpdateDialog}
@@ -1061,7 +874,7 @@ function AgentDetailPage() {
         }}
         onCancel={() => setShowUpdateDialog(false)}
       />
-    </div>
+    </ResourceDetailPage>
   );
 }
 

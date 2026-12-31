@@ -1,17 +1,15 @@
 // Copyright Contributors to the kubeadp project
 
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { type AgentSession } from '../api/client';
 import { PlayIcon, RestartIcon, StopIcon } from '../components/ActionIconButtons';
-import ConfirmDialog from '../components/ConfirmDialog';
-import CreateButton from '../components/CreateButton';
 import { DisplayName } from '../components/DisplayName';
 import EmptyState, { SessionIcon } from '../components/EmptyState';
 import { EngineLabel } from '../components/EngineLabel';
-import ResourceFilter from '../components/ResourceFilter';
-import ResourceTable, { DeleteActionIcon, EditActionIcon, ResourceColumn, RowActionButton, RowActionLink } from '../components/ResourceTable';
+import { DeleteActionIcon, EditActionIcon, type ResourceColumn, RowActionButton, RowActionLink } from '../components/ResourceTable';
+import ResourceListPage, { namespaceColumn } from '../components/ResourceListPage';
 import StatusBadge from '../components/StatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import { useNamespace } from '../contexts/NamespaceContext';
@@ -19,13 +17,12 @@ import { useToast } from '../contexts/ToastContext';
 import { useFilterState, useListParam, useSortState } from '../hooks/useFilterState';
 import { LIST_PAGE_SIZE, useListAll } from '../hooks/useListAll';
 
-type SessionAction = 'start' | 'stop' | 'restart' | 'delete';
+type SessionAction = 'start' | 'stop' | 'restart';
 
 const ACTIONS: Record<SessionAction, { run: (ns: string, name: string) => Promise<unknown>; done: string }> = {
   start: { run: (ns, name) => api.startAgentSession(ns, name), done: 'started' },
   stop: { run: (ns, name) => api.stopAgentSession(ns, name), done: 'stopped' },
   restart: { run: (ns, name) => api.restartAgentSession(ns, name), done: 'restarted' },
-  delete: { run: (ns, name) => api.deleteAgentSession(ns, name), done: 'deleted' },
 };
 
 export default function SessionsPage() {
@@ -36,7 +33,6 @@ export default function SessionsPage() {
   const [stateFilter] = useListParam('state');
   const [agentFilter] = useListParam('agent');
   const [sort, toggleSort] = useSortState('created', 'desc');
-  const [deleteTarget, setDeleteTarget] = useState<AgentSession | null>(null);
 
   const { data, isLoading, error, refetch } = useListAll<AgentSession>(
     ['agent-sessions', isAllNamespaces ? 'all' : namespace],
@@ -66,7 +62,6 @@ export default function SessionsPage() {
       queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
     },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),
-    onSettled: () => setDeleteTarget(null),
   });
 
   const columns = useMemo<ResourceColumn<AgentSession>[]>(() => {
@@ -91,13 +86,9 @@ export default function SessionsPage() {
           </Link>
         ),
       },
-      {
-        key: 'namespace',
-        label: 'Namespace',
-        mobileLabel: 'Namespace',
-        sortValue: (s) => s.namespace,
-        render: (s) => <span className="text-stone-400 font-mono text-xs">{s.namespace}</span>,
-      },
+    ];
+    if (isAllNamespaces) cols.push(namespaceColumn((s) => s.namespace));
+    cols.push(
       {
         key: 'state',
         label: 'State',
@@ -145,105 +136,82 @@ export default function SessionsPage() {
         label: 'Age',
         mobileLabel: 'Age',
         sortValue: (s) => (s.createdAt ? new Date(s.createdAt).getTime() : 0),
-        render: (s) => (
-          <span className="text-xs text-stone-500">
-            <TimeAgo date={s.createdAt} />
-          </span>
-        ),
+        render: (s) => <span className="text-xs text-stone-500"><TimeAgo date={s.createdAt} /></span>,
       },
-    ];
-    return isAllNamespaces ? cols : cols.filter((c) => c.key !== 'namespace');
+    );
+    return cols;
   }, [isAllNamespaces]);
 
-  const rowActions = (s: AgentSession) => {
-    const button = (kind: SessionAction, title: string, icon: React.ReactNode) => (
-      <RowActionButton
-        title={`${title} ${s.name}`}
-        onClick={() => action.mutate({ kind, session: s })}
-        disabled={action.isPending}
-      >
-        {icon}
-      </RowActionButton>
-    );
-    return (
-      <>
-        {s.phase === 'Running' ? button('stop', 'Stop', <StopIcon />) : button('start', 'Start', <PlayIcon />)}
-        {button('restart', 'Restart', <RestartIcon />)}
-        <RowActionLink to={`/sessions/${s.namespace}/${s.name}/edit`} title={`Edit ${s.name}`}>
-          <EditActionIcon />
-        </RowActionLink>
-        <RowActionButton variant="danger" title={`Delete ${s.name}`} onClick={() => setDeleteTarget(s)}>
-          <DeleteActionIcon />
-        </RowActionButton>
-      </>
-    );
-  };
-
   return (
-    <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
-        <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Sessions</h2>
-          <p className="mt-1 text-sm text-stone-500">Interactive terminals on agents.</p>
-        </div>
-        <CreateButton items={[{ label: 'Session', to: '/sessions/create' }]} className="mt-4 sm:mt-0" />
-      </div>
-
-      <div className="mb-4">
-        <ResourceFilter
-          placeholder="Filter sessions by name"
-          hideLabels
-          selects={[
-            { param: 'state', label: 'State', options: states.map((v) => ({ value: v, label: v })) },
-            { param: 'agent', label: 'Agent', options: agentNames.map((v) => ({ value: v, label: v })) },
-          ]}
-        />
-      </div>
-
-      <ResourceTable
-        paged
-        rows={rows}
-        columns={columns}
-        getRowKey={(s) => `${s.namespace}/${s.name}`}
-        isLoading={isLoading}
-        error={error as Error | null}
-        errorTitle="Error loading sessions"
-        onRetry={() => refetch()}
-        sortKey={sort.key}
-        sortOrder={sort.order}
-        onSort={toggleSort}
-        ariaLabel="Sessions"
-        rowActions={rowActions}
-        emptyState={
-          sessions.length > 0 ? (
-            <EmptyState icon={<SessionIcon />} title="No Sessions Found" description="No session matches the filter." />
-          ) : (
-            <EmptyState
-              icon={<SessionIcon />}
-              title="No Sessions Found"
-              description="Interactive terminals on agents."
-              link={{ label: 'View Agents', to: '/agents' }}
-            />
-          )
-        }
-      />
-
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Delete Session"
-        message={
-          deleteTarget && (
-            <>
-              Delete session <DisplayName name={deleteTarget.name} displayName={deleteTarget.displayName} />? The folder of the session is deleted; commits that were not pushed are lost.
-            </>
-          )
-        }
-        confirmLabel="Delete"
-        variant="danger"
-        busy={action.isPending}
-        onConfirm={() => deleteTarget && action.mutate({ kind: 'delete', session: deleteTarget })}
-        onCancel={() => setDeleteTarget(null)}
-      />
-    </div>
+    <ResourceListPage
+      title="Sessions"
+      description="Interactive terminals on agents."
+      createItems={[{ label: 'Session', to: '/sessions/create' }]}
+      filterProps={{
+        placeholder: 'Filter sessions by name',
+        hideLabels: true,
+        selects: [
+          { param: 'state', label: 'State', options: states.map((v) => ({ value: v, label: v })) },
+          { param: 'agent', label: 'Agent', options: agentNames.map((v) => ({ value: v, label: v })) },
+        ],
+      }}
+      rows={rows}
+      columns={columns}
+      getRowKey={(s) => `${s.namespace}/${s.name}`}
+      isLoading={isLoading}
+      error={error as Error | null}
+      errorTitle="Error loading sessions"
+      onRetry={() => refetch()}
+      sortKey={sort.key}
+      sortOrder={sort.order}
+      onSort={toggleSort}
+      ariaLabel="Sessions"
+      rowActions={(s, openDelete) => {
+        const button = (kind: SessionAction, title: string, icon: React.ReactNode) => (
+          <RowActionButton
+            title={`${title} ${s.name}`}
+            onClick={() => action.mutate({ kind, session: s })}
+            disabled={action.isPending}
+          >
+            {icon}
+          </RowActionButton>
+        );
+        return (
+          <>
+            {s.phase === 'Running' ? button('stop', 'Stop', <StopIcon />) : button('start', 'Start', <PlayIcon />)}
+            {button('restart', 'Restart', <RestartIcon />)}
+            <RowActionLink to={`/sessions/${s.namespace}/${s.name}/edit`} title={`Edit ${s.name}`}>
+              <EditActionIcon />
+            </RowActionLink>
+            <RowActionButton variant="danger" title={`Delete ${s.name}`} onClick={() => openDelete(s)}>
+              <DeleteActionIcon />
+            </RowActionButton>
+          </>
+        );
+      }}
+      emptyState={
+        sessions.length > 0 ? (
+          <EmptyState icon={<SessionIcon />} title="No Sessions Found" description="No session matches the filter." />
+        ) : (
+          <EmptyState
+            icon={<SessionIcon />}
+            title="No Sessions Found"
+            description="Interactive terminals on agents."
+            link={{ label: 'View Agents', to: '/agents' }}
+          />
+        )
+      }
+      deleteConfig={{
+        title: 'Delete Session',
+        label: (s) => s.name,
+        message: (s) => (
+          <>
+            Delete session <DisplayName name={s.name} displayName={s.displayName} />? The folder of the session is deleted; commits that were not pushed are lost.
+          </>
+        ),
+        onDelete: (s) => api.deleteAgentSession(s.namespace, s.name),
+        invalidateKeys: [['agent-sessions']],
+      }}
+    />
   );
 }

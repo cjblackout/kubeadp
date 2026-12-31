@@ -1,27 +1,20 @@
-import { DisplayName, displayNameText } from '../components/DisplayName';
-import FactChip from '../components/FactChip';
-import React, { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import React, { useMemo } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import api, { Job, type Team, formatHosts } from '../api/client';
+import { DisplayName, displayNameText } from '../components/DisplayName';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import { EngineLabel } from '../components/EngineLabel';
-import Breadcrumbs from '../components/Breadcrumbs';
-import { ErrorState } from '../components/ErrorState';
 import { teamHealth } from '../utils/teamHealth';
 import { jobStateLabel } from '../utils/jobStatus';
-import { DetailSkeleton } from '../components/Skeleton';
-import { useToast } from '../contexts/ToastContext';
-import RawButton from '../components/RawButton';
-import { EditIconButton } from '../components/EditIconButton';
 import MessagingCard from '../components/messaging/MessagingCard';
 import SessionDrawer from '../components/SessionDrawer';
 import AgentJobsTable from '../components/AgentJobsTable';
 import { LIST_PAGE_SIZE, useListAll } from '../hooks/useListAll';
 import { resourceToYaml } from '../lib/yaml';
-import ConfirmDialog from '../components/ConfirmDialog';
-import { ActionIconButton, DeleteIconButton, RestartIcon } from '../components/ActionIconButtons';
+import { ActionIconButton, RestartIcon } from '../components/ActionIconButtons';
 import { ResourceTable, type ResourceColumn } from '../components/ResourceTable';
+import ResourceDetailPage, { DetailCard } from '../components/ResourceDetailPage';
 
 type TeamMember = Team['members'][number];
 
@@ -61,11 +54,6 @@ const memberColumns = (namespace: string): ResourceColumn<TeamMember>[] => [
 
 function TeamDetailPage() {
   const { namespace = '', group = '' } = useParams<{ namespace: string; group: string }>();
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const { addToast } = useToast();
-
-  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const { data: team, isLoading, error, refetch } = useQuery({
     queryKey: ['team', namespace, group],
@@ -134,267 +122,185 @@ function TeamDetailPage() {
       }));
   }, [jobsData, jobHostNames, startedBy]);
 
-  const deleteMutation = useMutation({
-    mutationFn: () => api.deleteTeam(namespace, group),
-    onSuccess: () => {
-      setDeleteOpen(false);
-      queryClient.invalidateQueries({ queryKey: ['teams', namespace] });
-      addToast(`Team "${group}" deleted`, 'success');
-      navigate('/teams');
-    },
-    onError: (err: Error) => {
-      addToast(`Failed to delete team: ${err.message}`, 'error');
-    },
-  });
-
-  if (isLoading) {
-    return (
-      <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-        <DetailSkeleton />
-      </div>
-    );
-  }
-
-  if (error || !team) {
-    return (
-      <ErrorState
-        error={error}
-        resource="Team"
-        notFoundDetail={`Team "${group}" not found in namespace "${namespace}".`}
-        breadcrumbs={[{ label: 'Teams', to: '/teams' }, { label: group || '' }]}
-        backTo="/teams"
-        backLabel="Teams"
-      />
-    );
-  }
-
-  const effectiveSpec = team.spec;
+  const health = team ? teamHealth(team) : null;
 
   return (
-    <div className="animate-fade-in">
-      <Breadcrumbs
-        items={[
-          { label: 'Teams', to: '/teams' },
-          { label: displayNameText(team.group, team.displayName) },
-        ]}
-      />
-
-      <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-        {/* Header */}
-        <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <h2 className="font-display text-xl font-bold text-stone-900 break-words">
-                  <DisplayName name={team.group} displayName={team.displayName} />
-                </h2>
-              </div>
-              <div className="mt-1.5">
-                <FactChip label="Namespace">{namespace}</FactChip>
-              </div>
+    <ResourceDetailPage
+      breadcrumbs={[
+        { label: 'Teams', to: '/teams' },
+        { label: team ? displayNameText(team.group, team.displayName) : group },
+      ]}
+      isLoading={isLoading}
+      notFound={!team}
+      error={error}
+      errorResource="Team"
+      notFoundDetail={`Team "${group}" not found in namespace "${namespace}".`}
+      backTo="/teams"
+      backLabel="Teams"
+      title={team && <DisplayName name={team.group} displayName={team.displayName} />}
+      namespace={namespace}
+      actions={
+        <ActionIconButton label="Refresh" onClick={() => refetch()}>
+          <RestartIcon />
+        </ActionIconButton>
+      }
+      rawAction={
+        team
+          ? {
+              queryKey: ['team', namespace, group],
+              loadYaml: () =>
+                resourceToYaml({
+                  apiVersion: 'kubeadp.io/v1alpha1',
+                  kind: 'Team',
+                  metadata: { name: team.group, namespace },
+                  spec: team.spec,
+                  status: {
+                    ...(team.members ? { members: team.members.length } : {}),
+                    ...(team.conditions ? { conditions: team.conditions } : {}),
+                  },
+                }),
+              resource: 'Team',
+              subtitle: `${namespace}/${team.group}`,
+            }
+          : undefined
+      }
+      editTo={team ? `/teams/${namespace}/${team.group}/edit` : undefined}
+      deleteAction={
+        team
+          ? {
+              title: 'Delete Team',
+              message: `This removes the team "${group}" in "${namespace}" and its shared group secret. Agents that are still members block the deletion and stay in the team until they leave it.`,
+              onDelete: () => api.deleteTeam(namespace, group),
+              successMessage: `Team "${group}" deleted`,
+              navigateTo: '/teams',
+              invalidateKeys: [['teams', namespace]],
+            }
+          : undefined
+      }
+    >
+      {team && health && (
+        <div className="p-6 space-y-6">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
+              <p className="text-[11px] font-display font-medium text-stone-500">Health</p>
+              <p className={`font-display text-lg font-semibold mt-1 ${health.textClass}`}>{health.status}</p>
+              {health.status !== 'Healthy' && (
+                <p className="mt-1 text-xs text-stone-500">
+                  {health.reason}
+                  {health.notReadyMembers.length > 0 && <> (not ready: {health.notReadyMembers.join(', ')})</>}
+                </p>
+              )}
             </div>
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              <ActionIconButton label="Refresh" onClick={() => refetch()}>
-                <RestartIcon />
-              </ActionIconButton>
-              <RawButton
-                queryKey={['team', namespace, group]}
-                loadYaml={() =>
-                  resourceToYaml({
-                    apiVersion: 'kubeadp.io/v1alpha1',
-                    kind: 'Team',
-                    metadata: {
-                      name: team.group,
-                      namespace,
-                    },
-                    spec: effectiveSpec,
-                    status: {
-                      ...(team.members ? { members: team.members.length } : {}),
-                      ...(team.conditions ? { conditions: team.conditions } : {}),
-                    },
-                  })
-                }
-                resource="Team"
-                subtitle={`${namespace}/${team.group}`}
-              />
-              <EditIconButton to={`/teams/${namespace}/${team.group}/edit`} />
-              <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
+            <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
+              <p className="text-[11px] font-display font-medium text-stone-500">Running Jobs</p>
+              <p className="font-display text-lg font-semibold text-stone-900 mt-1">{team.jobs.running}</p>
+            </div>
+            <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
+              <p className="text-[11px] font-display font-medium text-stone-500">Queued Jobs</p>
+              <p className="font-display text-lg font-semibold text-stone-900 mt-1">{team.jobs.queued}</p>
             </div>
           </div>
-        </div>
 
-        <div className="p-6">
-            <div className="space-y-6">
-              {/* Health + job counts */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500">Health</p>
-                  {(() => {
-                    const h = teamHealth(team);
-                    return (
-                      <>
-                        <p className={`font-display text-lg font-semibold mt-1 ${h.textClass}`}>
-                          {h.status}
-                        </p>
-                        {h.status !== 'Healthy' && (
-                          <p className="mt-1 text-xs text-stone-500">
-                            {h.reason}
-                            {h.notReadyMembers.length > 0 && (
-                              <> (not ready: {h.notReadyMembers.join(', ')})</>
-                            )}
-                          </p>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
-                <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500">Running Jobs</p>
-                  <p className="font-display text-lg font-semibold text-stone-900 mt-1">
-                    {team.jobs.running}
-                  </p>
-                </div>
-                <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500">Queued Jobs</p>
-                  <p className="font-display text-lg font-semibold text-stone-900 mt-1">
-                    {team.jobs.queued}
-                  </p>
-                </div>
-              </div>
+          <MessagingCard namespace={namespace} team={team.group} />
 
-              <MessagingCard namespace={namespace} team={team.group} />
+          {team.spec?.a2a && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <DetailCard title="Messaging">
+                <dl className="space-y-1.5 text-sm">
+                  <div className="flex justify-between">
+                    <dt className="text-stone-500">Enabled</dt>
+                    <dd className="text-stone-800">{team.spec.a2a.enabled !== false ? 'Yes' : 'No'}</dd>
+                  </div>
+                </dl>
+              </DetailCard>
+            </div>
+          )}
 
-              {/* Spec summary if configured */}
-              {effectiveSpec && (effectiveSpec.description || effectiveSpec.a2a) && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {effectiveSpec.a2a && (
-                    <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
-                      <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">
-                        Messaging
-                      </h3>
-                      <dl className="space-y-1.5 text-sm">
-                        <div className="flex justify-between">
-                          <dt className="text-stone-500">Enabled</dt>
-                          <dd className="text-stone-800">
-                            {effectiveSpec.a2a.enabled !== false ? 'Yes' : 'No'}
-                          </dd>
-                        </div>
-                      </dl>
-                    </div>
-                  )}
-                </div>
-              )}
+          <DetailCard
+            tone="white"
+            title="Agents"
+            action={
+              <span className="text-xs text-stone-400">
+                {team.members.length} {team.members.length === 1 ? 'member' : 'members'}
+              </span>
+            }
+          >
+            {team.members.length === 0 ? (
+              <p className="px-5 py-6 text-sm text-stone-500">No members in this team.</p>
+            ) : (
+              <ResourceTable<TeamMember>
+                rows={team.members}
+                columns={memberColumns(namespace)}
+                getRowKey={(m) => m.name}
+                emptyState={null}
+                ariaLabel="Agents"
+              />
+            )}
+          </DetailCard>
 
-              {/* Agents Table */}
-              <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-card">
-                <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between">
-                  <h3 className="font-display text-sm font-semibold text-stone-800">
-                    Agents
-                  </h3>
-                  <span className="text-xs text-stone-400">
-                    {team.members.length} {team.members.length === 1 ? 'member' : 'members'}
-                  </span>
+          {sessionHostNames.length > 0 && (
+            <DetailCard
+              tone="white"
+              title="Sessions"
+              action={
+                <Link to="/sessions" className="text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400">
+                  View All
+                </Link>
+              }
+            >
+              <SessionDrawer
+                namespace={namespace}
+                agentNames={sessionHostNames}
+                showAgentColumn
+                showHeader={false}
+                emptyMessage="No sessions in this team."
+              />
+            </DetailCard>
+          )}
+
+          {jobHostNames.length > 0 && (
+            <DetailCard
+              tone="white"
+              title="Jobs"
+              badge={<span className="text-xs text-stone-400">{teamJobRows.length}</span>}
+              action={
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => refetchJobs()}
+                    className="px-2.5 py-1 text-xs text-stone-600 bg-stone-100 hover:bg-stone-200 rounded font-medium transition-colors"
+                  >
+                    Refresh
+                  </button>
+                  <Link to="/jobs" className="text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400">
+                    View All
+                  </Link>
                 </div>
-                {team.members.length === 0 ? (
-                  <p className="px-5 py-6 text-sm text-stone-500">No members in this team.</p>
+              }
+            >
+              <div className="p-4">
+                {jobsLoading ? (
+                  <p className="text-xs text-stone-400">Loading jobs...</p>
+                ) : jobsError ? (
+                  <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
+                    <p className="text-red-700 dark:text-red-300 text-sm">
+                      Could not load jobs: {(jobsError as Error).message}
+                    </p>
+                  </div>
                 ) : (
-                  <ResourceTable<TeamMember>
-                    rows={team.members}
-                    columns={memberColumns(namespace)}
-                    getRowKey={(m) => m.name}
-                    emptyState={null}
-                    ariaLabel="Agents"
+                  <AgentJobsTable
+                    namespace={namespace}
+                    rows={teamJobRows}
+                    showAgentColumn
+                    emptyMessage="No jobs in this team."
                   />
                 )}
               </div>
-
-              {/* Sessions (only when at least one team agent hosts sessions) */}
-              {sessionHostNames.length > 0 && (
-                <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-card">
-                  <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between gap-3">
-                    <h3 className="font-display text-sm font-semibold text-stone-800">
-                      Sessions
-                    </h3>
-                    <Link
-                      to="/sessions"
-                      className="text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400"
-                    >
-                      View All
-                    </Link>
-                  </div>
-                  <SessionDrawer
-                    namespace={namespace}
-                    agentNames={sessionHostNames}
-                    showAgentColumn
-                    showHeader={false}
-                    emptyMessage="No sessions in this team."
-                  />
-                </div>
-              )}
-
-              {/* Jobs (only when at least one team agent hosts jobs) */}
-              {jobHostNames.length > 0 && (
-                <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-card">
-                  <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-display text-sm font-semibold text-stone-800">
-                        Jobs
-                      </h3>
-                      <span className="text-xs text-stone-400">
-                        {teamJobRows.length}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => refetchJobs()}
-                        className="px-2.5 py-1 text-xs text-stone-600 bg-stone-100 hover:bg-stone-200 rounded font-medium transition-colors"
-                      >
-                        Refresh
-                      </button>
-                      <Link
-                        to="/jobs"
-                        className="text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400"
-                      >
-                        View All
-                      </Link>
-                    </div>
-                  </div>
-                  <div className="p-4">
-                    {jobsLoading ? (
-                      <p className="text-xs text-stone-400">Loading jobs...</p>
-                    ) : jobsError ? (
-                      <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
-                        <p className="text-red-700 dark:text-red-300 text-sm">
-                          Could not load jobs: {(jobsError as Error).message}
-                        </p>
-                      </div>
-                    ) : (
-                      <AgentJobsTable
-                        namespace={namespace}
-                        rows={teamJobRows}
-                        showAgentColumn
-                        emptyMessage="No jobs in this team."
-                      />
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            </DetailCard>
+          )}
         </div>
-      </div>
-
-      <ConfirmDialog
-        open={deleteOpen}
-        title="Delete Team"
-        variant="danger"
-        confirmLabel="Delete"
-        busy={deleteMutation.isPending}
-        onConfirm={() => deleteMutation.mutate()}
-        onCancel={() => setDeleteOpen(false)}
-        message={`This removes the team "${group}" in "${namespace}" and its shared group secret. Agents that are still members block the deletion and stay in the team until they leave it.`}
-      />
-    </div>
+      )}
+    </ResourceDetailPage>
   );
 }
 

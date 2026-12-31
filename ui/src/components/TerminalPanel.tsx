@@ -1,9 +1,7 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
-import { createXterm } from '../utils/terminal';
+import React, { useState, useEffect } from 'react';
 import { getToken } from '../auth';
 import { httpError } from '../api/client';
+import { useXtermSocket } from './TerminalShell';
 
 interface TerminalPanelProps {
   namespace: string;
@@ -15,77 +13,26 @@ type PanelMode = 'collapsed' | 'expanded' | 'maximized';
 
 function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: TerminalPanelProps) {
   const [mode, setMode] = useState<PanelMode>(defaultMode);
-  const termRef = useRef<HTMLDivElement>(null);
-  const terminalRef = useRef<Terminal | null>(null);
-  const fitAddonRef = useRef<FitAddon | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
 
-  const cleanup = useCallback(() => {
-    if (wsRef.current) {
-      wsRef.current.onopen = null;
-      wsRef.current.onmessage = null;
-      wsRef.current.onclose = null;
-      wsRef.current.onerror = null;
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-    if (terminalRef.current) {
-      terminalRef.current.dispose();
-      terminalRef.current = null;
-    }
-    fitAddonRef.current = null;
-    setConnected(false);
-  }, []);
-
   const isOpen = mode !== 'collapsed';
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const wsUrl = `${protocol}//${location.host}/api/v1/namespaces/${namespace}/agents/${agentName}/terminal${getToken() ? `?access_token=${encodeURIComponent(getToken())}` : ''}`;
 
-  // Initialize terminal when expanded/maximized
-  useEffect(() => {
-    if (!isOpen || !termRef.current) {
-      return;
-    }
-
-    const { term, fitAddon } = createXterm(termRef.current);
-
-    terminalRef.current = term;
-    fitAddonRef.current = fitAddon;
-
-    // Connect WebSocket
-    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${location.host}/api/v1/namespaces/${namespace}/agents/${agentName}/terminal${getToken() ? `?access_token=${encodeURIComponent(getToken())}` : ''}`;
-    const ws = new WebSocket(wsUrl);
-    let opened = false;
-    ws.binaryType = 'arraybuffer';
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      opened = true;
-      setConnected(true);
-      // Send initial terminal size
-      const dims = fitAddon.proposeDimensions();
-      if (dims) {
-        ws.send(JSON.stringify({ type: 'resize', cols: dims.cols, rows: dims.rows }));
-      }
-    };
-
-    ws.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) {
-        term.write(new Uint8Array(event.data));
-      }
-    };
-
-    ws.onclose = (event) => {
+  const { containerRef: termRef, terminalRef, fit } = useXtermSocket({
+    active: isOpen,
+    url: wsUrl,
+    connectionKey: `${namespace}/${agentName}`,
+    onOpen: () => setConnected(true),
+    onClose: (event, term) => {
       setConnected(false);
-      if (event.code === 1011) {
-        // Error close - the error message was already written to the terminal as binary data
-        term.write('\r\n\x1b[90m[Session ended with error]\x1b[0m\r\n');
-      } else {
-        term.write('\r\n\x1b[90m[Session ended]\x1b[0m\r\n');
-      }
-    };
-
-    ws.onerror = () => {
+      term.write(
+        event.code === 1011
+          ? '\r\n\x1b[90m[Session ended with error]\x1b[0m\r\n'
+          : '\r\n\x1b[90m[Session ended]\x1b[0m\r\n',
+      );
+    },
+    onError: (term, opened) => {
       setConnected(false);
       term.write('\r\n\x1b[31m[Connection error]\x1b[0m\r\n');
       if (opened) return;
@@ -98,41 +45,20 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
           term.write(`\x1b[31m${message.replace(/\p{Cc}+/gu, ' ')}\x1b[0m\r\n`);
         })
         .catch(() => undefined);
-    };
+    },
+  });
 
-    // Send keystrokes to server
-    term.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        const encoder = new TextEncoder();
-        ws.send(encoder.encode(data));
-      }
-    });
-
-    // Send resize events
-    term.onResize(({ cols, rows }) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'resize', cols, rows }));
-      }
-    });
-
-    return cleanup;
-  }, [isOpen, namespace, agentName, cleanup]);
+  // Reset connected state when collapsed
+  useEffect(() => {
+    if (!isOpen) setConnected(false);
+  }, [isOpen]);
 
   // Re-fit terminal when mode changes between expanded/maximized
   useEffect(() => {
-    if (mode !== 'collapsed' && fitAddonRef.current) {
-      // Small delay to allow CSS transitions to complete
-      const timer = setTimeout(() => fitAddonRef.current?.fit(), 200);
+    if (mode !== 'collapsed') {
+      const timer = setTimeout(() => fit(), 200);
       return () => clearTimeout(timer);
     }
-  }, [mode]);
-
-  // Handle window resize
-  useEffect(() => {
-    if (mode === 'collapsed') return;
-    const handleResize = () => fitAddonRef.current?.fit();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
   }, [mode]);
 
   // ESC key to exit maximized mode
@@ -236,7 +162,7 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
             </button>
             <div className="w-px h-4 bg-stone-700/50 mx-1.5" />
             <button
-              onClick={() => { cleanup(); setMode('collapsed'); }}
+              onClick={() => setMode('collapsed')}
               className="p-1.5 rounded-md text-stone-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
               title="Close"
             >

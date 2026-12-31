@@ -297,14 +297,14 @@ function ContextExpandedBody({
           {current.binary ? (
             <BinaryNote size={current.size} />
           ) : (
-            <ContentBlock label={current.name} text={current.content} isMd={isMarkdown(current.name)} />
+            <ContentBlock label={current.name} text={current.content ?? ''} isMd={isMarkdown(current.name)} />
           )}
         </div>
       );
     } else {
       const single = data.files && data.files.length === 1 ? data.files[0] : null;
       const label = single ? single.name : item.configMap?.key || 'content';
-      const text = single ? single.content : data.content || '';
+      const text = single ? (single.content ?? '') : data.content || '';
       body = (
         <div className="space-y-1">
           {trunc}

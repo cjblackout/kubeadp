@@ -4,37 +4,17 @@ import { useQuery } from '@tanstack/react-query';
 import api, { isNotFoundError } from '../api/client';
 import Labels from '../components/Labels';
 import Breadcrumbs from '../components/Breadcrumbs';
-import RawButton from '../components/RawButton';
 import CopyButton from '../components/CopyButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import ConfigForm from '../components/ConfigForm';
 import ConfigOverview from '../components/ConfigOverview';
+import ResourceDetailPage, { type DetailTab } from '../components/ResourceDetailPage';
 
 type ConfigTabId = 'overview' | 'settings';
 
-const CONFIG_TABS: { id: ConfigTabId; label: string; icon: React.ReactNode }[] = [
-  {
-    id: 'overview',
-    label: 'Overview',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="3" width="7" height="7" rx="1" />
-        <rect x="14" y="3" width="7" height="7" rx="1" />
-        <rect x="3" y="14" width="7" height="7" rx="1" />
-        <rect x="14" y="14" width="7" height="7" rx="1" />
-      </svg>
-    ),
-  },
-  {
-    id: 'settings',
-    label: 'Settings',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="3" />
-        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-      </svg>
-    ),
-  },
+const CONFIG_TABS: readonly DetailTab<ConfigTabId>[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'settings', label: 'Settings' },
 ];
 
 const CONFIG_TEMPLATE = `apiVersion: kubeadp.io/v1alpha1
@@ -46,7 +26,7 @@ spec:
     ttlSecondsAfterFinished: 3600
     maxRetainedJobs: 100`;
 
-const TAB_IDS: readonly ConfigTabId[] = ['overview', 'settings'];
+const TAB_IDS: readonly ConfigTabId[] = CONFIG_TABS.map((t) => t.id);
 
 function ConfigPage() {
   const { data: config, isLoading, error } = useQuery({
@@ -56,9 +36,7 @@ function ConfigPage() {
 
   const [activeTab, handleTabChange] = useHashTab(TAB_IDS, 'overview');
 
-  if (isLoading) {
-    return <DetailSkeleton />;
-  }
+  if (isLoading) return <DetailSkeleton />;
 
   if (!config) {
     const errorMessage = (error as Error)?.message || 'Not found';
@@ -95,78 +73,47 @@ function ConfigPage() {
   }
 
   return (
-    <div className="animate-fade-in">
-      <Breadcrumbs items={[{ label: 'Configuration' }]} />
-
-      <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
-        {/* Header */}
-        <div className="px-6 py-5 border-b border-stone-100">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <h2 className="font-display text-xl font-bold text-stone-900">Cluster Configuration</h2>
-              <p className="text-xs text-stone-400 mt-0.5">Cluster-wide settings</p>
+    <ResourceDetailPage
+      breadcrumbs={[{ label: 'Configuration' }]}
+      title="Cluster Configuration"
+      subHeader={<p className="text-xs text-stone-400 mt-0.5">Cluster-wide settings</p>}
+      actions={
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap border bg-red-50 text-red-600 border-red-200">
+          Cluster-scoped
+        </span>
+      }
+      rawAction={{
+        queryKey: ['config'],
+        loadYaml: () => api.getConfigYaml(),
+        resource: 'KubeadpConfig',
+        subtitle: 'cluster',
+      }}
+      tabs={CONFIG_TABS}
+      activeTab={activeTab}
+      onTabChange={handleTabChange}
+    >
+      {activeTab === 'overview' && (
+        <>
+          <ConfigOverview spec={config.rawSpec ?? {}} />
+          {config.labels && Object.keys(config.labels).length > 0 && (
+            <div className="px-6 pb-5">
+              <h3 className="text-xs font-display font-semibold text-stone-500 mb-2">Labels</h3>
+              <Labels labels={config.labels} />
             </div>
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap border bg-red-50 text-red-600 border-red-200">
-                Cluster-scoped
-              </span>
-              <RawButton
-                queryKey={['config']}
-                loadYaml={() => api.getConfigYaml()}
-                resource="KubeadpConfig"
-                subtitle="cluster"
-              />
-            </div>
-          </div>
+          )}
+        </>
+      )}
+
+      {activeTab === 'settings' && (
+        <div className="p-6">
+          <ConfigForm
+            initial={config}
+            onSuccess={() => handleTabChange('overview')}
+            onCancel={() => handleTabChange('overview')}
+          />
         </div>
-
-        {/* Tab Bar */}
-        <div className="tabbar">
-          <nav className="tabbar-nav" aria-label="Tabs">
-            {CONFIG_TABS.map((tab) => {
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => handleTabChange(tab.id)}
-                  className={`tab ${
-                    isActive
-                      ? 'tab-active'
-                      : 'tab-idle'
-                  }`}
-                >
-                  <span className={isActive ? 'text-primary-600' : 'text-stone-400'}>{tab.icon}</span>
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Overview Tab */}
-        {activeTab === 'overview' && (
-          <>
-            <ConfigOverview spec={config.rawSpec ?? {}} />
-            {config.labels && Object.keys(config.labels).length > 0 && (
-              <div className="px-6 pb-5">
-                <h3 className="text-xs font-display font-semibold text-stone-500 mb-2">Labels</h3>
-                <Labels labels={config.labels} />
-              </div>
-            )}
-          </>
-        )}
-
-        {activeTab === 'settings' && (
-          <div className="p-6">
-            <ConfigForm
-              initial={config}
-              onSuccess={() => handleTabChange('overview')}
-              onCancel={() => handleTabChange('overview')}
-            />
-          </div>
-        )}
-      </div>
-    </div>
+      )}
+    </ResourceDetailPage>
   );
 }
 

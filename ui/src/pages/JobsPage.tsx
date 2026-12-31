@@ -10,16 +10,14 @@ import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
 import { DisplayName, displayNameText } from '../components/DisplayName';
 import { formatTokens, formatCost } from '../components/SessionPanel';
-import ResourceFilter from '../components/ResourceFilter';
 import ConfirmDialog from '../components/ConfirmDialog';
 import EmptyState, { JobIcon } from '../components/EmptyState';
-import ResourceTable, {
-  ResourceColumn,
-  RowActionButton,
-  DeleteActionIcon,
+import {
+  type ResourceColumn,
   DEFAULT_PAGE_SIZE,
   PAGE_SIZE_OPTIONS,
 } from '../components/ResourceTable';
+import ResourceListPage from '../components/ResourceListPage';
 import {
   useFilterState,
   useSortState,
@@ -28,7 +26,6 @@ import {
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { LABEL_AGENT, LABEL_CRONJOB, appendLabelSelector } from '../utils/labels';
-import CreateButton from '../components/CreateButton';
 
 /** The server sorts all jobs before it cuts the page: column to its sort key. */
 const JOB_SORT_KEYS: Record<string, ListJobsParams['sortBy']> = {
@@ -67,7 +64,6 @@ function JobsPage() {
   const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
   const [batchAction, setBatchAction] = useState<'delete' | 'stop' | null>(null);
   const [batchProcessing, setBatchProcessing] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<Job | null>(null);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -198,19 +194,6 @@ function JobsPage() {
       addToast(`${success} ${success === 1 ? 'job' : 'jobs'} ${action === 'delete' ? 'deleted' : 'stopped'}`, 'success');
     } else {
       addToast(`${success} succeeded, ${failed} failed`, 'error');
-    }
-  };
-
-  const handleDeleteOne = async () => {
-    if (!deleteTarget) return;
-    try {
-      await api.deleteJob(deleteTarget.namespace, deleteTarget.name);
-      addToast(`Job "${deleteTarget.displayName || deleteTarget.name}" deleted`, 'success');
-      queryClient.invalidateQueries({ queryKey: ['jobs'] });
-    } catch (err) {
-      addToast(`Failed to delete job: ${(err as Error).message}`, 'error');
-    } finally {
-      setDeleteTarget(null);
     }
   };
 
@@ -381,52 +364,41 @@ function JobsPage() {
   }, [isAllNamespaces, hasLabels]);
 
   return (
-    <div className="animate-fade-in">
-      <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
-        <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Jobs</h2>
-          <p className="mt-1 text-sm text-stone-500">
-            Non-interactive runs on agents.
-          </p>
-        </div>
-        <div className="mt-4 sm:mt-0">
-          <CreateButton items={[{ label: 'Job', to: '/jobs/create' }]} />
-        </div>
-      </div>
-
-      <div className="mb-4">
-        <ResourceFilter
-          placeholder="Filter jobs by name"
-          selects={[
-            { param: 'state', label: 'State', options: STATE_OPTIONS },
-            { param: 'agent', label: 'Agent', options: agentOptions },
-            { param: 'cronjob', label: 'Cron Job', options: cronJobOptions },
-          ]}
-        />
-      </div>
-
-      <ResourceTable
-        rows={currentJobs}
-        columns={columns}
-        getRowKey={(j) => `${j.namespace}/${j.name}`}
-        isLoading={isLoading}
-        error={error as Error | null}
-        errorTitle="Error loading jobs"
-        onRetry={() => refetch()}
-        sortKey={sort.key}
-        sortOrder={sort.order}
-        onSort={(key) => {
-          toggleSort(key);
-          setCurrentPage(1);
-        }}
-        serverSort
-        ariaLabel="Jobs"
-        selectedKeys={selectedJobs}
-        onToggleRow={toggleJob}
-        onToggleAll={toggleAll}
-        selectAllLabel="Select all jobs"
-        getSelectLabel={(j) => `Select job ${j.name}`}
-        batchBar={
+    <ResourceListPage
+      title="Jobs"
+      description="Non-interactive runs on agents."
+      createItems={[{ label: 'Job', to: '/jobs/create' }]}
+      filterProps={{
+        placeholder: 'Filter jobs by name',
+        selects: [
+          { param: 'state', label: 'State', options: STATE_OPTIONS },
+          { param: 'agent', label: 'Agent', options: agentOptions },
+          { param: 'cronjob', label: 'Cron Job', options: cronJobOptions },
+        ],
+      }}
+      rows={currentJobs}
+      columns={columns}
+      getRowKey={(j) => `${j.namespace}/${j.name}`}
+      isLoading={isLoading}
+      error={error as Error | null}
+      errorTitle="Error loading jobs"
+      onRetry={() => refetch()}
+      sortKey={sort.key}
+      sortOrder={sort.order}
+      onSort={(key) => {
+        toggleSort(key);
+        setCurrentPage(1);
+      }}
+      paged={false}
+      ariaLabel="Jobs"
+      tableProps={{
+        serverSort: true,
+        selectedKeys: selectedJobs,
+        onToggleRow: toggleJob,
+        onToggleAll: toggleAll,
+        selectAllLabel: 'Select all jobs',
+        getSelectLabel: (j) => `Select job ${j.name}`,
+        batchBar:
           selectedJobs.size > 0 ? (
             <div className="bg-primary-50 border-b border-primary-200 px-4 py-2.5 flex items-center justify-between gap-3">
               <span className="text-xs font-medium text-primary-700">
@@ -458,47 +430,49 @@ function JobsPage() {
                 </button>
               </div>
             </div>
-          ) : null
-        }
-        emptyState={
-          filtered ? (
-            <EmptyState icon={<JobIcon />} title="No Jobs Found" description="No job matches the filter." />
-          ) : (
-            <EmptyState
-              icon={<JobIcon />}
-              title="No Jobs Found"
-              description="Non-interactive runs of an agent."
-              link={{ label: 'View Agents', to: '/agents' }}
-            />
-          )
-        }
-        rowActions={(job) => (
-          <RowActionButton
-            variant="danger"
-            title={`Delete ${job.name}`}
-            onClick={() => setDeleteTarget(job)}
-          >
-            <DeleteActionIcon />
-          </RowActionButton>
-        )}
-        pagination={
-          data?.pagination
-            ? {
-                page: currentPage,
-                pageSize,
-                totalCount: data.pagination.totalCount,
-                hasMore: data.pagination.hasMore,
-                onPageChange: setCurrentPage,
-                onPageSizeChange: (size) => {
-                  setPageSize(size);
-                  setCurrentPage(1);
-                },
-                pageSizeOptions: PAGE_SIZE_OPTIONS,
-              }
-            : undefined
-        }
-      />
-
+          ) : null,
+        pagination: data?.pagination
+          ? {
+              page: currentPage,
+              pageSize,
+              totalCount: data.pagination.totalCount,
+              hasMore: data.pagination.hasMore,
+              onPageChange: setCurrentPage,
+              onPageSizeChange: (size) => {
+                setPageSize(size);
+                setCurrentPage(1);
+              },
+              pageSizeOptions: PAGE_SIZE_OPTIONS,
+            }
+          : undefined,
+      }}
+      emptyState={
+        filtered ? (
+          <EmptyState icon={<JobIcon />} title="No Jobs Found" description="No job matches the filter." />
+        ) : (
+          <EmptyState
+            icon={<JobIcon />}
+            title="No Jobs Found"
+            description="Non-interactive runs of an agent."
+            link={{ label: 'View Agents', to: '/agents' }}
+          />
+        )
+      }
+      deleteConfig={{
+        title: 'Delete Job',
+        label: (j) => j.name,
+        successMessage: (j) => `Job "${j.displayName || j.name}" deleted`,
+        message: (j) => (
+          <>
+            Are you sure you want to delete job{' '}
+            <DisplayName name={j.name} displayName={j.displayName} />
+            ? This action cannot be undone.
+          </>
+        ),
+        onDelete: (j) => api.deleteJob(j.namespace, j.name),
+        invalidateKeys: [['jobs']],
+      }}
+    >
       <ConfirmDialog
         open={batchAction !== null}
         title={batchAction === 'delete' ? 'Delete Jobs' : 'Stop Jobs'}
@@ -510,23 +484,7 @@ function JobsPage() {
         }}
         onCancel={() => setBatchAction(null)}
       />
-
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Delete Job"
-        message={
-          <>
-            Are you sure you want to delete job{' '}
-            <DisplayName name={deleteTarget?.name ?? ''} displayName={deleteTarget?.displayName} />
-            ? This action cannot be undone.
-          </>
-        }
-        confirmLabel="Delete"
-        variant="danger"
-        onConfirm={handleDeleteOne}
-        onCancel={() => setDeleteTarget(null)}
-      />
-    </div>
+    </ResourceListPage>
   );
 }
 
