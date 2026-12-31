@@ -41,7 +41,6 @@ use crate::engine::{
     Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, SessionDef, SessionSpec,
     StdinMode, TurnInput,
 };
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The stable antigravity engine id (the value `config`/request `engine` bodies and
@@ -754,13 +753,9 @@ impl AntigravityEngine {
 
             let probe =
                 std::sync::Arc::new(std::sync::Mutex::new(AntigravityCompactProbe::default()));
+            let reader_probe = std::sync::Arc::clone(&probe);
             let reader = std::thread::spawn(move || {
-                read_antigravity_compact_stream(
-                    stdout,
-                    stdin,
-                    first_line,
-                    std::sync::Arc::clone(&probe),
-                )
+                read_antigravity_compact_stream(stdout, stdin, first_line, reader_probe)
             });
 
             match antigravity_compact_await(&mut guard, &probe, reader).await {
