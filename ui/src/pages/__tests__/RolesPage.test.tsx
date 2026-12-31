@@ -57,7 +57,7 @@ describe('RolesPage', () => {
       }),
     );
     renderWithProviders(<RolesPage />, { initialEntries: ['/roles'] });
-    const table = await screen.findByRole('table', { name: 'Roles and Cluster Roles' });
+    const table = await screen.findByRole('table', { name: 'Roles' });
     expect(await within(table).findByText('configmap-reader')).toBeTruthy();
     expect(within(table).getByText('view')).toBeTruthy();
     expect(within(table).queryByText('system:controller')).toBeNull();
