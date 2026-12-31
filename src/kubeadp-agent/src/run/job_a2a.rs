@@ -190,7 +190,7 @@ impl JobTarget {
     fn resume_with(&self, m: &JobMetadata, prompt: &str, synth: bool) -> Result<(), SdkA2AError> {
         let (root, id) = (&self.config.state_root, &m.job_id);
         if let (true, Some(pid)) = (compute_status(m, root) == JobStatus::Running, m.pid) {
-            let mut log_fn = |_stderr: bool, line: &str| {
+            let mut log_fn = |_stderr: bool, line: String| {
                 let p = JobMetadata::log_path(root, id);
                 if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(p) {
                     let _ = f.write_all(format!("[a2a interrupt] {line}\n").as_bytes());

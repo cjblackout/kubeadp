@@ -152,7 +152,7 @@ fn build_router_for(
             crate::core::a2a::a2a_router(
                 model,
                 Arc::clone(&a2a),
-                Some(a2a),
+                Some(a2a.message_sink()),
                 crate::server::auth::auth_verifier_from_state(&auth_state),
             ),
             deliver.layer(crate::server::auth::BearerAuthLayer::new(&auth_state)),

@@ -355,6 +355,28 @@ impl MessageSink for Arc<RunA2A> {
     }
 }
 
+struct SinkHandle(Arc<RunA2A>);
+
+impl MessageSink for SinkHandle {
+    fn deliver_with_meta(
+        &self,
+        id: &str,
+        sender: &str,
+        text: &str,
+        msg_id: &str,
+        meta: DeliveryMeta,
+    ) -> Result<(), SdkA2AError> {
+        self.0.deliver_with_meta(id, sender, text, msg_id, meta)
+    }
+}
+
+impl RunA2A {
+    /// Returns a [`MessageSink`] trait object backed by this runtime.
+    pub fn message_sink(self: &Arc<Self>) -> Arc<dyn MessageSink> {
+        Arc::new(SinkHandle(Arc::clone(self)))
+    }
+}
+
 /// `POST /api/v1/a2a/deliver` handler shared by every registered host layout.
 pub async fn deliver(State(a2a): State<Arc<RunA2A>>, Json(req): Json<DeliverMessage>) -> Response {
     let Some(target) = a2a.target_by_kind(&req.to.kind) else {

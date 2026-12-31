@@ -508,7 +508,7 @@ mod tests {
         let app = a2a_router(
             model.clone(),
             Arc::clone(&a2a),
-            Some(Arc::clone(&a2a)),
+            Some(a2a.message_sink()),
             None,
         );
         let res = app
@@ -558,7 +558,12 @@ mod tests {
                 .and_then(|v| v.to_str().ok())
                 == Some("Bearer test-secret")
         });
-        let authed = a2a_router(model, Arc::clone(&a2a), Some(a2a), Some(auth));
+        let authed = a2a_router(
+            model,
+            Arc::clone(&a2a),
+            Some(a2a.message_sink()),
+            Some(auth),
+        );
         assert_eq!(
             authed
                 .clone()

@@ -123,7 +123,7 @@ pub async fn run() -> Result<()> {
         let a2a_routes = crate::core::a2a::a2a_router(
             a2a_model,
             Arc::clone(&a2a),
-            Some(a2a),
+            Some(a2a.message_sink()),
             crate::server::auth::auth_verifier_from_state(&auth_state),
         );
         // The sandboxed run's inbox API: reachable pod-locally by the run's
