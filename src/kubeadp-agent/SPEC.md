@@ -1880,7 +1880,9 @@ older copy can never overwrite a newer one:
   `authentication_error` / `invalid_api_key` or status `401`) is appended to
   the main conversation transcript after process start with no later non-error
   assistant answer. Terminal output is never matched.
-- When a structured authentication error is active, a valid sign-in that
+- When a structured authentication error is active, or the Remote Control of
+  the process has been off for 30 s after it was on (a quiet session writes no
+  error when its sign-in is lost), a valid sign-in that
   differs from the one the process started with is on the agent, and the
   session is idle (no running turn), the supervisor logs the restart reason and
   restarts that session process at most once per new sign-in (without crash

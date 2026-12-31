@@ -1338,6 +1338,16 @@ fn sign_in_check_interval() -> Duration {
     }
 }
 
+/// How long the Remote Control of a session must be off before it counts as
+/// lost and not as a short interruption.
+fn remote_off_grace() -> Duration {
+    if cfg!(test) {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_secs(30)
+    }
+}
+
 /// Last sign-in generation that triggered an idle restart per session, so a
 /// session is restarted at most once per new sign-in.
 type SignInGen = (Option<u64>, u64, usize);
@@ -1350,20 +1360,21 @@ static SIGN_IN_RESTARTED_GEN: std::sync::LazyLock<
 /// Returns `true` only when all conditions hold:
 /// - `is_claude` is `true`,
 /// - a structured authentication error was recorded in the transcript with no
-///   later successful answer (`has_auth_error`),
+///   later successful answer, or the Remote Control of the process went off by
+///   itself (`sign_in_lost`),
 /// - the agent now holds a valid sign-in (`agent_gen = Some(cur)`),
 /// - `cur` differs from the sign-in the process started with (`started_gen`),
 /// - we have not already restarted this session for `cur` (`already_restarted`),
 /// - the session has no running turn (`idle`).
 pub(crate) fn should_restart_for_sign_in(
     is_claude: bool,
-    has_auth_error: bool,
+    sign_in_lost: bool,
     started_gen: Option<SignInGen>,
     agent_gen: Option<SignInGen>,
     already_restarted: Option<SignInGen>,
     idle: bool,
 ) -> bool {
-    if !is_claude || !has_auth_error || !idle {
+    if !is_claude || !sign_in_lost || !idle {
         return false;
     }
     let Some(cur) = agent_gen else {
@@ -1769,6 +1780,7 @@ fn run_session_iteration(
     let mut sign_in_prev_has_file =
         crate::core::run_home::has_agent_sign_in(&session_home, ".claude/.credentials.json");
     let mut sign_in_auth_without_file = ready;
+    let mut remote_off_since: Option<Instant> = None;
     let antigravity_state =
         crate::core::antigravity_home::session_state_home(state_root, &session.name);
     if is_antigravity {
@@ -3290,6 +3302,15 @@ fn run_session_iteration(
                     }
                     let _ = sign_in_tracker.poll(&active_session_file);
 
+                    // A quiet session writes no error into its transcript when
+                    // its sign-in is lost; only its Remote Control goes off.
+                    let remote_off = rc_observer.as_deref().is_some_and(|o| {
+                        o.current().state == crate::orchestrate::remote_control::STATE_OFF
+                    });
+                    remote_off_since =
+                        remote_off.then(|| remote_off_since.unwrap_or_else(Instant::now));
+                    let remote_dropped =
+                        remote_off_since.is_some_and(|t| t.elapsed() >= remote_off_grace());
                     let is_signed_out_now = sign_in_tracker.auth_error
                         || (!agent_has_sign_in && !sign_in_auth_without_file);
                     let health_changed = {
@@ -3333,7 +3354,7 @@ fn run_session_iteration(
                     if !transcript_ambiguous
                         && should_restart_for_sign_in(
                             true,
-                            sign_in_tracker.auth_error,
+                            sign_in_tracker.auth_error || remote_dropped,
                             sign_in_started_gen,
                             agent_gen,
                             already_restarted,
@@ -3349,7 +3370,11 @@ fn run_session_iteration(
                         tracing::info!(
                             component = "sign-in",
                             session = %session.name,
-                            reason = "structured authentication error followed by a newer agent sign-in",
+                            reason = if sign_in_tracker.auth_error {
+                                "structured authentication error followed by a newer agent sign-in"
+                            } else {
+                                "Remote Control went off and the agent has a newer sign-in"
+                            },
                             "restarting signed-out idle session to apply new sign-in"
                         );
                         log_event(
@@ -5734,7 +5759,7 @@ exit 0\n"
 
         let mut session = test_session_config(name);
         session.sandbox = false;
-        session.remote_control = Some(false);
+        session.remote_control = Some(name.starts_with("si-remote"));
         session.readiness_poll_secs = 0.05;
         session.claude_code_binary = script;
         session.workdir = workdir;
@@ -5799,6 +5824,60 @@ exit 0\n"
             shared,
             shutdown,
             handle,
+        }
+    }
+
+    #[test]
+    fn a_quiet_session_that_lost_remote_control_restarts_with_the_new_sign_in() {
+        let _env_guard = crate::test_env_lock();
+        let saved_engine = std::env::var_os("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+        let now = crate::core::run_home::now_epoch_ms();
+        let l = start_fake_claude_session_loop("si-remote-lost", now + 300_000, false);
+        let report = |bridge: serde_json::Value| {
+            let dir = l.home.join(".claude/sessions");
+            std::fs::create_dir_all(&dir).unwrap();
+            let body = serde_json::json!({
+                "sessionId": "sid-keep-resume", "status": "idle", "bridgeSessionId": bridge,
+            });
+            std::fs::write(dir.join("7.json"), body.to_string()).unwrap();
+        };
+        let remote = || {
+            let st = l.shared.lock().unwrap();
+            let s = st.sessions.get("si-remote-lost");
+            s.and_then(|s| s.remote_control.as_ref().map(|r| r.state.clone()))
+        };
+        let reaches = |state: &str| {
+            let until = Instant::now() + Duration::from_secs(15);
+            while remote().as_deref() != Some(state) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            remote().as_deref() == Some(state)
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        report(serde_json::json!("session_x"));
+        assert!(reaches("On"));
+        // A renewed sign-in alone does not restart a connected session.
+        write_claude_creds(&l.home, "at-new", "rt-new", now + 7_200_000);
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(!l.handle.is_finished());
+        // The connection is gone, nothing is written into the transcript.
+        report(serde_json::Value::Null);
+        assert!(join_with_timeout(
+            l.handle,
+            Duration::from_secs(20),
+            "remote control lost",
+            "si-remote-lost",
+            &l.shared,
+            &l.shutdown,
+        ));
+        let reason = l.shared.lock().unwrap().sessions["si-remote-lost"]
+            .last_exit_reason
+            .clone();
+        assert_eq!(reason.as_deref(), Some("sign-in renewed"));
+        match saved_engine {
+            Some(v) => std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v),
+            None => std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE"),
         }
     }
 
