@@ -143,12 +143,6 @@ class FakeSessionBackend:
             "controlled": False,
             "conditions": [],
         })
-        # The controller derives spec.sessionId from status.id when the
-        # creator posted none (internal/controller/agentsession_controller.go
-        # SessionID; CRD "Default: derived from status.id") -- the response
-        # view exposes it from the spec, so the fake must fill it too.
-        if not crd["spec"].get("sessionId"):
-            crd["spec"]["sessionId"] = session_uuid5(session_id)
         # The controller resolves the session's run settings (the merged
         # RunEffectiveSettings, run_resolver.go) and the memory bank from the
         # named Project (ResolveSessionHindsight): a project with hindsight
@@ -254,7 +248,11 @@ class FakeSessionBackend:
         if not text:
             return {"code": 400, "obj": {"error": "Invalid request body",
                                          "message": "text is required", "code": 400}}
-        crd.setdefault("_log", []).append(_event(name, "turn_started", "turn started"))
+        crd.setdefault("_log", []).append(_event(name, "turn_started",
+                                                 "turn started"))
+        # The real daemon echoes the user's message into the session log
+        # (j32 reads the posted text back from GET .../log).
+        crd["_log"].append(_event(name, "message", text))
         self.cluster.apply(crd)
         return {"code": 202, "obj": {"text": text}}
 
