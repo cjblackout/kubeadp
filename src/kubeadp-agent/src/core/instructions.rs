@@ -346,9 +346,10 @@ pub fn materialize_antigravity(
     log: &mut Vec<String>,
 ) -> bool {
     use crate::core::antigravity_home::{
-        oversized_repo_rules, remove_prefixed_rule_files, repo_rule_warning_sentences,
-        split_rule_chunks, FULL_SESSION_INSTRUCTIONS_FILENAME, REPO_WARNING_RULE_FILENAME,
-        RULE_FRONTMATTER, SPLIT_GLOBAL_RULES_PREFIX, SPLIT_SESSION_RULES_PREFIX,
+        oversized_repo_rules, remove_prefixed_rule_files, remove_rule_files_from,
+        repo_rule_warning_sentences, split_rule_chunks, FULL_SESSION_INSTRUCTIONS_FILENAME,
+        REPO_WARNING_RULE_FILENAME, RULE_FRONTMATTER, SPLIT_GLOBAL_RULES_PREFIX,
+        SPLIT_SESSION_RULES_PREFIX,
     };
     let max_bytes = crate::engine::antigravity::RULE_FILE_MAX_BYTES;
     let mut written = false;
@@ -374,7 +375,6 @@ pub fn materialize_antigravity(
                 ));
                 (global_inner.clone(), None)
             } else {
-                remove_prefixed_rule_files(&rules_dir, SPLIT_GLOBAL_RULES_PREFIX);
                 let _ = write_atomic(&full_global_path, inner.as_bytes());
                 let chunk_budget = max_bytes.saturating_sub(RULE_FRONTMATTER.len());
                 let chunks = split_rule_chunks(inner, chunk_budget);
@@ -392,6 +392,9 @@ pub fn materialize_antigravity(
                         break;
                     }
                 }
+                // Every part is replaced in one step and only surplus ones are
+                // removed: another run may read them at this moment.
+                remove_rule_files_from(&rules_dir, SPLIT_GLOBAL_RULES_PREFIX, chunks.len() + 1);
                 if ok {
                     written = true;
                     let note = format!(
@@ -2044,6 +2047,25 @@ mod tests {
         assert!(part1.exists() && part2.exists());
         assert!(std::fs::read_to_string(&part1).unwrap().len() <= max_bytes);
         assert!(std::fs::read_to_string(&part2).unwrap().len() <= max_bytes);
+
+        // A shorter text leaves no part of the longer one behind.
+        let shorter: String = big_global.split_inclusive('\n').skip(50).collect();
+        std::fs::write(
+            home.join(".gemini/config/rules/kubeadp-global-part-03.md"),
+            "old",
+        )
+        .unwrap();
+        materialize_antigravity(
+            &home,
+            &work_over,
+            Some((PathBuf::from("/global.md"), shorter)),
+            None,
+            &mut Vec::new(),
+        );
+        assert!(part1.exists() && part2.exists());
+        assert!(!home
+            .join(".gemini/config/rules/kubeadp-global-part-03.md")
+            .exists());
 
         // Repository file under the limit produces no warning and no added sentence.
         let mut log_under = Vec::new();

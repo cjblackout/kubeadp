@@ -98,13 +98,22 @@ pub fn split_rule_chunks(text: &str, max_bytes: usize) -> Vec<String> {
 
 /// Removes any files starting with `prefix` and ending with `.md` in `dir`.
 pub fn remove_prefixed_rule_files(dir: &Path, prefix: &str) {
+    remove_rule_files_from(dir, prefix, 1);
+}
+
+/// Removes the numbered parts `<prefix><n>.md` with `n >= first`, and files
+/// with the prefix that carry no number.
+pub fn remove_rule_files_from(dir: &Path, prefix: &str, first: usize) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for ent in entries.flatten() {
         let name = ent.file_name();
         let s = name.to_string_lossy();
-        if s.starts_with(prefix) && s.ends_with(".md") {
+        let part = s
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(".md"));
+        if part.is_some_and(|n| !matches!(n.parse::<usize>(), Ok(n) if n < first)) {
             let _ = fs::remove_file(ent.path());
         }
     }

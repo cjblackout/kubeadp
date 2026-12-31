@@ -1229,12 +1229,35 @@ metadata:
 spec:
   displayName: ${ag}
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${ag}-standin
+  namespace: ${STRESS_NS}
+data:
+  agy: |
+    #!/bin/sh
+    # A run gets its prompt on stdin; every other call is a question of the agent.
+    case \"\$*\" in *--input-format*) sleep 60 ;; esac
+    echo ok
+---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: ${ag}
   namespace: ${STRESS_NS}
 spec:
+  podSpec:
+    extraVolumes:
+    - name: standin
+      configMap:
+        name: ${ag}-standin
+        defaultMode: 0755
+    extraVolumeMounts:
+    - name: standin
+      mountPath: /usr/local/libexec/agy
+      subPath: agy
+      readOnly: true
   persistence:
     sessions:
       size: 256Mi
@@ -1257,10 +1280,6 @@ spec:
     return 1
   fi
   wait_agent_ready "$ag" 120 || return 1
-
-  local state_root
-  state_root=`kctl -n "$STRESS_NS" exec "deploy/${ag}-server" -c kubeadp-agent -- sh -c 'echo $AGENT_RUN_STATE_ROOT' 2>/dev/null`
-  assert_ne "" "$state_root" "the agent state root is known" || return 1
 
   _i01_cond_reason() { kctl -n "$STRESS_NS" get agents.kubeadp.io "$ag" -o jsonpath='{.status.conditions[?(@.type=="InstructionsLoaded")].reason}' 2>/dev/null; }
   _i01_cond_message() { kctl -n "$STRESS_NS" get agents.kubeadp.io "$ag" -o jsonpath='{.status.conditions[?(@.type=="InstructionsLoaded")].message}' 2>/dev/null; }
@@ -1296,6 +1315,9 @@ spec:
   if ! kctl -n "$STRESS_NS" apply -f - <<<"$jobobj" >/dev/null; then
     return 1
   fi
+  local state_root
+  state_root=`kctl -n "$STRESS_NS" exec "deploy/${ag}-server" -c kubeadp-agent -- sh -c 'echo $AGENT_RUN_STATE_ROOT' 2>/dev/null`
+  assert_ne "" "$state_root" "the agent state root is known" || return 1
   local jobid agy
   _i01_jobid_set() { [[ -n `kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}' 2>/dev/null` ]]; }
   if ! poll_until 60 2 "the worker job id is recorded" _i01_jobid_set; then
@@ -1303,13 +1325,14 @@ spec:
     return 1
   fi
   jobid=`kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}'`
+  # The home of the run: the instructions are there before the engine starts.
   _i01_agy_home() {
     kctl -n "$STRESS_NS" exec "deploy/${ag}-server" -c kubeadp-agent -- sh -c \
-      "find ${state_root}/job-data/${jobid} -maxdepth 4 -type d -name agy-home 2>/dev/null | head -n 1" 2>/dev/null
+      "ls -d ${state_root}/job-data/${jobid}/home/.gemini 2>/dev/null" 2>/dev/null | sed 's|/.gemini$||'
   }
   _i01_home_ready() { [[ -n "`_i01_agy_home`" ]]; }
   if ! poll_until 60 2 "the run antigravity home exists" _i01_home_ready; then
-    fail_case "run antigravity home" "no agy-home under job-data/${jobid}" "$job"
+    fail_case "run antigravity home" "no home of ${jobid}" "$job"
     return 1
   fi
   agy=`_i01_agy_home`
@@ -1367,12 +1390,12 @@ spec:
   _i01_jobid_set2() { [[ -n `kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}' 2>/dev/null` ]]; }
   poll_until 60 2 "the worker job id is recorded (second run)" _i01_jobid_set2 || return 1
   jobid=`kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}'`
-  _i01_home_ready2() { [[ -n `kctl -n "$STRESS_NS" exec "deploy/${ag}-server" -c kubeadp-agent -- sh -c "find ${state_root}/job-data/${jobid} -maxdepth 4 -type d -name agy-home 2>/dev/null | head -n 1" 2>/dev/null` ]]; }
+  _i01_home_ready2() { [[ -n "`_i01_agy_home`" ]]; }
   if ! poll_until 60 2 "the second run antigravity home exists" _i01_home_ready2; then
     fail_case "second run antigravity home" "" "$job"
     return 1
   fi
-  agy=`kctl -n "$STRESS_NS" exec "deploy/${ag}-server" -c kubeadp-agent -- sh -c "find ${state_root}/job-data/${jobid} -maxdepth 4 -type d -name agy-home 2>/dev/null | head -n 1" 2>/dev/null`
+  agy=`_i01_agy_home`
   kctl -n "$STRESS_NS" exec "deploy/${ag}-server" -c kubeadp-agent -- sh -c \
     "test ! -e ${agy}/.gemini/kubeadp-global-full.md && test -z \"\$(ls ${agy}/.gemini/config/rules/kubeadp-global-part-*.md 2>/dev/null)\" && grep -q 'small rule one' ${agy}/.gemini/config/AGENTS.md" 2>/dev/null \
     || { fail_case "below-limit load has no split and the content in AGENTS.md" `kctl -n "$STRESS_NS" exec "deploy/${ag}-server" -c kubeadp-agent -- sh -c "ls -la ${agy}/.gemini/config ${agy}/.gemini 2>&1 | head -n 12" 2>/dev/null` "$job"; return 1; }

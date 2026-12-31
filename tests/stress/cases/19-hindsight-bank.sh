@@ -944,9 +944,9 @@ EOF
     fail_case "session runs again with the new address" "(timed out)" "the agent did not take over the address"
     return 1
   fi
-  _send_turn "$sess" "${marker}-saved" || return 1
-  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "${marker}-saved" 120; then
-    fail_case "a turn is saved once the address is set" "(timed out)" "turn text not retained"
+  # The turn that could not be saved was kept; the agent sends it once a minute.
+  if ! wait_memory_doc_contains "$HINDSIGHT_PROJECT_A" "$marker" 180; then
+    fail_case "the waiting turn is saved once the address is set" "(timed out)" "turn text not retained"
     return 1
   fi
   if ! _wait_session_memory_condition "$sess" "True/Configured" 90; then
