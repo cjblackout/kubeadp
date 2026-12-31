@@ -1626,7 +1626,14 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   with `live.compacting`, `live.pid_alive` and `live.busy_child` true; kill and
   pause end the compaction and start nothing. When a step before the start
   fails, the attempt is `failed` with the reason `not started: ...`. A restart
-  of the worker in this time is continued like one during a run.
+  of the worker in this time is continued like one during a run. On antigravity
+  the `/compact` line is delivered only after the engine's `init` event, so it
+  is not answered as a text prompt; a clean end with no checkpoint (the engine
+  still loading its commands) is retried up to 3 times with a pause before the
+  retry is refused. A compaction refusal (no confirmed checkpoint after the
+  retries) restores the job to the terminal state it had before the retry (a
+  done job stays done with its exit code) and the log names the way out
+  (`kubeadp-cli job retry <job> --compact off`), instead of marking it failed.
   Engine support (single source of truth: the "Engine Support" table in
   `website/docs/operator-guide/compaction.md`): OpenCode applies `auto`
   (`compaction.auto`), `keep_tokens` (`compaction.keep.tokens`) and `model`

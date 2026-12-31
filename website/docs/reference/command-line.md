@@ -703,7 +703,7 @@ Retry a Job continuing the previous conversation
 | `--hindsight <on\|off>` | — | Hindsight long-term memory for this retry: `on` re-enables it using the server's configured recall/retain defaults, `off` disables it entirely (no recall, no retain), absent: the stored per-job choice (or the server default) applies. one of: on, off |
 | `--hindsight-query <HINDSIGHT-QUERY>` | — | Hindsight recall query for this job (replaces the full prompt as the query; at most 2000 characters) |
 | `--hindsight-turn-sync <HINDSIGHT-TURN-SYNC>` | — | — |
-| `--compact <on\|off>` | — | Whether to compact the conversation before this retry (`on`/`off`; unset = the job's compaction.beforeRetry, else the agent default, which is on). one of: on, off |
+| `--compact <on\|off>` | — | Whether to compact the conversation before this retry (`on`/`off`; unset = the job's current `compaction.beforeRetry`, read at retry time, else the agent default, which is on). one of: on, off |
 | `--prompt <PROMPT>` | — | Follow-up prompt for the new turn: continue the job's existing conversation with this prompt instead of re-running the stored one. The CLI shim resolves `@<file>` prompts locally (against the caller's cwd) and sends the file contents as literal text, exactly like `start`. Allowed on `done` jobs as well (a plain retry still refuses them). |
 | `--model <MODEL>` | — | Model for this attempt and the ones after it (default: the model of the job). |
 | `--wait` | — | Wait for the retried run to finish (ignores the previous completion) |
