@@ -82,6 +82,87 @@ pub fn delivery_socket_path(state_root: &Path, run_id: &str) -> PathBuf {
     delivery_dir_path(state_root, run_id).join(SOCKET_FILE)
 }
 
+/// Removes the message-socket folder (`<state_root>/a2a-sock/<run_id>`) of
+/// every run that is no longer live.
+///
+/// The folder is created by [`DeliverySocket::bind`] and on the happy path is
+/// removed when the run's launcher exits. A launcher that dies (or an agent
+/// that restarts) while a run lives leaves the folder behind -- one such
+/// folder survives days on disk. This sweep reclaims those leftovers and is
+/// run at daemon startup and periodically, mirroring the credential sweeps.
+///
+/// A folder is kept whenever its `run_id` is a live job (non-terminal
+/// `JobMetadata`) or a live session (present in the supervisor state with a
+/// non-terminal status). It is never removed for a running job or session; a
+/// job or session awaiting restart is treated as live. When the supervisor
+/// state database cannot be read the sweep removes nothing at all, so a running
+/// session can never lose its socket folder.
+///
+/// Returns how many folders were removed.
+pub fn sweep_orphan_delivery_dirs(state_root: &Path) -> usize {
+    use std::collections::HashSet;
+    use std::fs;
+
+    let base = state_root.join("a2a-sock");
+    let Ok(entries) = fs::read_dir(&base) else {
+        return 0;
+    };
+
+    // Resolve the live sessions once, from the supervisor state. Fail closed:
+    // an unreadable state database means we cannot tell a live session from a
+    // dead one, and a live session must never lose its socket folder.
+    let live_sessions: HashSet<String> = match crate::state::StateDb::open(state_root) {
+        Ok(db) => {
+            let store = crate::state::SessionStore::new(db);
+            match store.load() {
+                Ok(Some(supervisor)) => supervisor
+                    .sessions
+                    .iter()
+                    .filter(|(_, s)| !is_terminal_session(&s.status.to_string()))
+                    .map(|(name, _)| name.clone())
+                    .collect(),
+                Ok(None) => HashSet::new(),
+                Err(_) => return 0,
+            }
+        }
+        Err(_) => HashSet::new(),
+    };
+
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_dir() {
+            continue;
+        }
+        let Some(run_id) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if live_sessions.contains(&run_id) {
+            continue;
+        }
+        let live_job = crate::core::job::JobMetadata::load(state_root, &run_id)
+            .map(|m| !m.status.is_some_and(|s| s.is_terminal()))
+            .unwrap_or(false);
+        if live_job {
+            continue;
+        }
+        if fs::remove_dir_all(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Whether a session status is terminal (`SessionStatus` rendered lowercase).
+/// Starting, restarting, running and backoff are all live (a session in backoff
+/// is still managed and may come back); failed, stopped and start-blocked are
+/// final.
+fn is_terminal_session(status: &str) -> bool {
+    matches!(status, "failed" | "stopped" | "start_blocked")
+}
+
 /// A bound per-agent delivery socket.
 ///
 /// The socket is a thin transport: each accepted connection is served on a
@@ -909,5 +990,115 @@ mod tests {
         let new = DeliverySocket::bind(root.path(), "resumed", None, String::new(), None).unwrap();
         drop(old);
         assert!(request(&new.path(), "peek").ok);
+    }
+
+    #[test]
+    fn sweep_orphan_delivery_dirs_keeps_live_runs_and_removes_finished_ones() {
+        use crate::core::job::{JobMetadata, JobStatus};
+        use crate::state::{SessionState, SessionStatus, SupervisorState};
+        use chrono::Utc;
+        use std::collections::HashMap;
+        use std::path::PathBuf;
+
+        let root = tempdir().unwrap();
+        let state = root.path();
+
+        // Message-socket folders left on disk for a mix of runs.
+        let dirs = [
+            "ghost",
+            "done-job",
+            "live-job",
+            "dead-session",
+            "live-session",
+        ];
+        for d in dirs {
+            std::fs::create_dir_all(delivery_dir_path(state, d)).unwrap();
+        }
+
+        // A finished job and a running job, persisted in the state database.
+        for (job_id, status) in [
+            ("done-job", JobStatus::Done),
+            ("live-job", JobStatus::Running),
+        ] {
+            let meta = JobMetadata {
+                job_id: job_id.to_string(),
+                project: "p".to_string(),
+                prompt: "do something".to_string(),
+                resolved_prompt: "do something".to_string(),
+                model: None,
+                effort: None,
+                sandbox: false,
+                mode: "accept-edits".to_string(),
+                add_dirs: vec![],
+                print_timeout: None,
+                created_at: Utc::now(),
+                worktree_path: PathBuf::from("/w"),
+                branch: format!("job/{job_id}"),
+                base_ref: "main".to_string(),
+                conversation_id: None,
+                retry_count: 0,
+                pid: None,
+                exit_code: None,
+                status: Some(status),
+                hindsight: None,
+                auto_recall: None,
+                auto_retain: None,
+                retry_prompt: None,
+                read_only: false,
+                external_worktree: false,
+                pid_start_time: None,
+                hindsight_bank: None,
+                proxy: None,
+                max_runtime: None,
+                started_at: None,
+                hindsight_query: None,
+                hindsight_turn_sync: None,
+                compact_before_retry: None,
+                sandbox_info: None,
+                finished_at: None,
+                engine: None,
+                forked_from: None,
+                continuation_count: 0,
+            };
+            meta.insert_new(state, None).unwrap();
+        }
+
+        // A stopped (final) session and a live one, recorded in the supervisor
+        // state the sweep reads to decide liveness.
+        let mut live_sess = SessionState::new("live-session".to_string());
+        live_sess.status = SessionStatus::Running;
+        let mut dead_sess = SessionState::new("dead-session".to_string());
+        dead_sess.status = SessionStatus::Stopped;
+        let mut sessions = HashMap::new();
+        sessions.insert("live-session".to_string(), live_sess);
+        sessions.insert("dead-session".to_string(), dead_sess);
+        let sup = SupervisorState {
+            supervisor_pid: 1234,
+            heartbeat: "2026-01-01T00:00:00Z".to_string(),
+            heartbeat_epoch: 100,
+            heartbeat_epoch_ms: 100_000,
+            status: "running".to_string(),
+            sessions,
+        };
+        let db = crate::state::StateDb::open(state).unwrap();
+        crate::state::SessionStore::new(db).save(&sup).unwrap();
+
+        let removed = sweep_orphan_delivery_dirs(state);
+
+        assert_eq!(
+            removed, 3,
+            "ghost dir + finished job + stopped session are removed"
+        );
+        assert!(!delivery_dir_path(state, "ghost").exists());
+        assert!(!delivery_dir_path(state, "done-job").exists());
+        assert!(!delivery_dir_path(state, "dead-session").exists());
+        assert!(
+            delivery_dir_path(state, "live-job").exists(),
+            "the socket folder of a running job is kept"
+        );
+        assert!(
+            delivery_dir_path(state, "live-session").exists(),
+            "the socket folder of a running session is kept"
+        );
     }
 }

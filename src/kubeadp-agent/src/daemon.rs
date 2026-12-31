@@ -170,6 +170,21 @@ pub fn prepare_jobs(config: &Config) {
             "dropped credentials of finished jobs"
         );
     }
+
+    // Remove the message-socket folders of finished runs left behind by a
+    // launcher that died (or an agent restart) while a run was live.
+    #[cfg(feature = "a2a")]
+    {
+        let swept_socks =
+            crate::core::a2a::delivery_sock::sweep_orphan_delivery_dirs(&config.state_root);
+        if swept_socks > 0 {
+            tracing::info!(
+                component = "worker",
+                count = swept_socks,
+                "removed message socket folders of finished runs"
+            );
+        }
+    }
 }
 
 /// Starts the background work every agent has, whatever it hosts. Must be called
@@ -286,6 +301,12 @@ pub fn spawn_job_timers(config: &Config) {
                 let _ = tokio::task::spawn_blocking(move || {
                     let a = crate::core::access_token::sweep_jobs(&cfg.state_root);
                     let c = crate::core::run_creds::sweep_job_creds(&cfg.state_root);
+                    // Leave the message-socket folders of finished runs to the
+                    // periodic sweep too, not just startup.
+                    #[cfg(feature = "a2a")]
+                    let _ = crate::core::a2a::delivery_sock::sweep_orphan_delivery_dirs(
+                        &cfg.state_root,
+                    );
                     a + c
                 })
                 .await;
