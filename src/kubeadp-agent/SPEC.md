@@ -104,6 +104,21 @@ A job has exactly one status (serde `kebab-case`): `running`, `paused`, `done`,
 Terminal statuses: `done`, `failed`, `self-terminated`, `killed`, `incomplete`,
 `quota-exhausted`. Non-terminal statuses: `running` and `paused`.
 
+A non-done terminal outcome carries its recorded cause in `jobs.reason` (one
+line). A stopped or timed-out job records the kill reason (`stopped by user`,
+`timed out (max runtime reached)`); any other non-done terminal status records
+the engine's error text: for `opencode` the error field of the final
+structured error event, otherwise the last error-bearing line of the last
+attempt (`final_error_text`), falling back to the last plain (non-JSON,
+non-`[agent-run:ctl]`) line of the last attempt's log, prefixed
+`exit code <n>: ` when the exit code is known (`extract_failure_cause`). The
+cause is normalized to one line, secret-redacted and bounded to 500
+characters; it is recorded once at the terminal transition, never overwritten,
+and cleared by a retry. `result` prints it (a stopped or timed-out job prints
+`Job ended: <reason>` instead of repeating the reason as an agent error) and
+exits `1` for every non-done terminal status — `done` exits `0` — and carries
+the cause as `reason` in the machine payload (`data`).
+
 Classification (`compute_status`) follows this order: (1) recorded PID alive
 and its documented start time matches -> `running` (fallback to a command-line
 check when no start time was recorded); (2) an explicitly recorded `killed` is
@@ -177,7 +192,8 @@ no conversation, status `done`, is marked finished and holds no parallel slot;
 a retry with a prompt starts a fresh conversation whose first prompt is the
 compact summary of the source worktree plus the new prompt), and
 `idempotency_key` (unique when set; repeated start requests with the same key
-are deduplicated).
+are deduplicated), `reason` (one line; the recorded cause of a non-done
+terminal outcome, §2.1).
 
 ### 2.3 State store
 All durable state of a pod lives in ONE SQLite database,
@@ -216,8 +232,10 @@ file; the exceptions are listed at the end of this section.
 | 16 | `run_meta` compaction status columns | compaction | persisted compaction outcome |
 | 17 | `session_state.remote_control` | session supervisor | per-session remote control flag |
 | 18 | `jobs.compact_before_retry` | job commands | per-job compaction-before-retry override |
+| 19 | `session_events` (index `session_events_session_idx`) | session supervisor | in-memory-only session event log |
+| 20 | `jobs.reason` | job commands and the job monitor | one-line recorded cause of a non-done terminal outcome |
 
-The highest declared migration in `state/migrations.rs` is version `18`.
+The highest declared migration in `state/migrations.rs` is version `20`.
 Recipients, senders and their task views are resolved from the
 operator-pushed policy bundle and directory (§7.3, §7.7).
 
@@ -252,7 +270,7 @@ usage_ledger(id INTEGER PRIMARY KEY, ts INTEGER NOT NULL,
        input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
        cost_usd REAL, job_id TEXT, retry_count INTEGER)
 ```
-All 18 migrations above are implemented. Usage is recorded exactly once per
+All 20 migrations above are implemented. Usage is recorded exactly once per
 run attempt: `record_usage` (`core/quota/ledger.rs`) deduplicates on the
 `(job_id, retry_count)` pair (NULL `retry_count` dedups among itself), so a
 retried attempt — same `job_id`, bumped `retry_count` — records its own new
@@ -1474,10 +1492,11 @@ deterministically), `agent_requests_total{class="<2xx|3xx|4xx|5xx>"}`.
 
 ### 5.8 Remote CLI (`kubeadp-cli`)
 `kubeadp-cli` dispatches to the same core commands as the server:
-`init`, `start`, `status`, `log`, `tail`, `diff`, `list`, `projects`, `info`,
+`init`, `start`, `status`, `log`, `diff`, `list`, `projects`, `info`,
 `models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`,
-`review`, `commit`, `files`, `cat`, `discard`, `export`, `auth`, `cancel`,
-`watch`, and the job control surface (`interrupt`/`pause`/`message`/`fork`/`compact`/`revert`/`todo`).
+`review`, `commit`, `files`, `cat`, `archive`, `discard`, `export`, `auth`,
+`cancel`, and the job control surface
+(`interrupt`/`pause`/`fork`/`compact`/`revert`/`todo`).
 
 **Deletion confirmation.** The deletion commands (`clean`, `discard`, `gc`
 without `--dry-run`, `session delete`, `session unshare`) ask for confirmation

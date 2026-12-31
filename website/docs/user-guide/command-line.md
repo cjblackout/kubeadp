@@ -70,8 +70,8 @@ For every command and flag, see the generated [command-line reference](../refere
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Command succeeded (`job wait`, `job watch`, `job logs --follow`: Job completed). |
-| `1` | Server error, authentication refusal (`401`/`403`), untrusted TLS, or validation failure. |
+| `0` | Command succeeded (`job wait`, `job watch`, `job logs --follow`: Job completed; `job get`, `job result`: Job completed). |
+| `1` | Server error, authentication refusal (`401`/`403`), untrusted TLS, or validation failure; for `job get` and `job result`: the Job ended in a non-completed terminal state (the recorded cause is printed). |
 | `2` | Invalid CLI usage or unknown flags; for `job wait`, `job watch`, and `job logs --follow`: Job ended in a non-`Completed` terminal state. |
 | `3` | `job wait`, `job watch`, or `job logs --follow` reached `--timeout` while the Job was still running. |
 

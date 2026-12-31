@@ -551,7 +551,7 @@ List Jobs
 
 ### job get
 
-Get a Job by name
+Get a Job by name; a job that did not complete prints its cause and exits 1
 
 | Option | Default | Description |
 |---|---|---|
@@ -603,7 +603,7 @@ Show git diff inside the Job's worktree
 
 ### job result
 
-Print the final report (result) of a finished Job
+Print the final report (result) of a finished Job; a job that did not complete exits 1 and prints the recorded cause
 
 | Option | Default | Description |
 |---|---|---|

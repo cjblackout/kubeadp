@@ -204,7 +204,7 @@ Controller-managed hashes, timestamps and boot ID annotations are internal and a
 1. `Pending` — controller decisions (quota gate, reachability gate, submission to the worker).
 2. `Queued` — held by the controller until the Agent has capacity (`maxConcurrentJobs`) or its start-rate quota allows the start.
 3. `Running` — the worker runs the engine; `status.startTime` starts any `spec.timeout` clock.
-4. `Completed` or `Failed` — terminal; conditions say how it ended.
+4. `Completed` or `Failed` — terminal; conditions say how it ended. A non-done ending carries its cause: the worker records one line on the job row (the engine's error text, or `stopped by user` / `timed out (max runtime reached)` for a stopped or timed-out job), and the terminal `Succeeded`/`Stopped` condition message appends it after `Job finished with status <status>` / `Job stopped with status <status>`. `kubeadp-cli job get` and `job result` of such a Job exit `1` and print the cause; a done Job exits `0`.
 
 Rules that must always hold:
 
@@ -329,8 +329,8 @@ The server listens on port 2746 (in-cluster `kubeadp-server`). Route groups (det
 
 One binary, two planes:
 
-- **Cluster plane** (talks to the operator): `get`, `describe`, `list` (agents, jobs, templates, sessions, projects, teams, cronjobs; `-o table|wide|yaml|json|name`; `--all-namespaces` except projects/teams; `--watch`), `config` (contexts), `auth` (login), plus one group per object (`agent`, `cronjob`, `session` including `files`, `cat`, `share`/`unshare`, `team`, `template`), `a2a` (directory, policies, audit), `job` (start, status, stop, logs, wait, result, review, commit, files, cat, discard, export, interrupt, pause, retry, kill, clean, diff, watch, tail), `quota`, `worker`. Global flags: `--server`, `--token`, `--namespace`, `--agent`.
-- **Worker plane** (talks to the agent's own API, locally or through the operator with `--agent`): `init`, `start`, `status`, `log`, `tail`, `diff`, `list`, `projects`, `info`, `models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`, `review`, `commit`, `files`, `cat`, `fetch`, `discard`, `export`, `auth`, `watch`, `interrupt`, `pause`, `message`, `fork`, `compact`, `revert`, `todo`. The server renders the same output as the local CLI, byte-identical.
+- **Cluster plane** (talks to the operator): `get`, `describe`, `list` (agents, jobs, templates, sessions, projects, teams, cronjobs; `-o table|wide|yaml|json|name`; `--all-namespaces` except projects/teams; `--watch`), `config` (contexts), `auth` (login), plus one group per object (`agent`, `cronjob`, `session` including `files`, `cat`, `share`/`unshare`, `team`, `template`), `a2a` (directory, policies, audit), `job` (start, list, get, logs, watch, wait, diff, result, files, cat, export, commit, discard, clean, review, message, retry, stop, delete, interrupt, pause, fork, compact, revert, todo, quota-override), `completion`, `version`. The `job get`/`job result` of a job that did not complete exit `1` and print the recorded cause; `get jobs` derives the STATUS cell from the worker status (a failed or stopped job is not shown as `Completed`) and `get agents` reports server readiness. Global flags: `--server`, `--token`, `--namespace`, `--agent`.
+- **Worker plane** (talks to the agent's own API, locally or through the operator with `--agent`): `init`, `start`, `status`, `log`, `diff`, `list`, `projects`, `info`, `models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`, `review`, `commit`, `files`, `cat`, `archive`, `discard`, `export`, `auth`, `interrupt`, `pause`, `fork`, `compact`, `revert`, `todo`. The server renders the same output as the local CLI, byte-identical.
 
 ## 10. Console page by page
 

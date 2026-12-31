@@ -538,7 +538,7 @@ pub enum JobCommand {
     Start(JobStartCliArgs),
     /// List Jobs
     List(JobListCliArgs),
-    /// Get a Job by name
+    /// Get a Job by name; a job that did not complete prints its cause and exits 1
     Get(JobGetCliArgs),
     /// Stream or print a Job's logs
     Logs(JobLogsCliArgs),
@@ -548,7 +548,7 @@ pub enum JobCommand {
     Wait(WaitArgs),
     /// Show git diff inside the Job's worktree
     Diff(DiffArgs),
-    /// Print the final report (result) of a finished Job
+    /// Print the final report (result) of a finished Job; a job that did not complete exits 1 and prints the recorded cause
     Result(ResultArgs),
     /// List files in a Job's worktree
     Files(FilesArgs),
