@@ -298,7 +298,8 @@ def run_lifecycle(ctx, engine):
                     "actual=%r expected=200 resp=%r" % (code, _r))
     ctx.assert_eq("stopped.phase", _wait_phase(ctx, NAME, "Stopped"), "Stopped")
     rcode, _r2 = ctx.env.rest.post_json("%s/%s/restart" % (_base(ctx), NAME))
-    ctx.assert_eq("restart.code", rcode, 200)
+    # The restart happens in the background: accepted.
+    ctx.assert_in("restart.code", rcode, (200, 202))
     ctx.assert_eq("restarted.phase", _wait_phase(ctx, NAME, "Running"), "Running")
     st = (_crd(ctx, NAME) or {}).get("status") or {}
     # A controlled restart is not a crash: restartCount is not incremented (SPEC); it is a new
