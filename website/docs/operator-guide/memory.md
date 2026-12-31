@@ -56,7 +56,7 @@ The condition `Memory` of an AgentSession shows whether its turns are saved:
 |---|---|
 | `True`, `Configured` | Turns are saved. |
 | `True`, `NotEnabled` | Saving turns is off for this Session. |
-| `Unknown`, `AddressMissing` | No address is configured and nothing has been saved yet. |
+| `Unknown`, `NothingSavedYet` | The session has not saved a turn yet and no address is configured: the agent uses its built-in address. |
 | `False`, `AddressMissing` | No address is configured and the built-in address fails. The message names the fields to set. |
 | `False`, `SavesFailing` | The configured address fails; see `status.hindsightMemory.lastError`. |
 

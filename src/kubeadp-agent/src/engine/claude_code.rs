@@ -3333,7 +3333,10 @@ mod tests {
         };
         let policy = crate::sandbox::SandboxPolicy::default();
         for (name, _) in compaction_env(&c) {
-            assert!(policy.is_env_allowed(&name), "{name} must reach the engine");
+            assert!(
+                policy.is_env_allowed(&name, "value"),
+                "{name} must reach the engine"
+            );
         }
     }
 

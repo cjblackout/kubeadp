@@ -822,7 +822,7 @@ EOF
 }
 
 # Turn sync without any Hindsight address: the built-in address of the agent does
-# not exist here, so the session reports AddressMissing and keeps running. With
+# not exist here, so the session reports NothingSavedYet, then AddressMissing, and keeps running. With
 # the address set on the Agent the next turn is saved and the condition clears.
 case_hindsight_18_session_missing_address_condition() {
   ensure_memory_mock || return 1
@@ -920,8 +920,8 @@ EOF
     assert_http_in "200 202" "session message accepted"
   }
 
-  if ! _wait_session_memory_condition "$sess" "Unknown/AddressMissing" 60; then
-    fail_case "session without an address reports it before the first save" "(timed out)" "expected Unknown/AddressMissing"
+  if ! _wait_session_memory_condition "$sess" "Unknown/NothingSavedYet" 60; then
+    fail_case "session without an address reports it before the first save" "(timed out)" "expected Unknown/NothingSavedYet"
     return 1
   fi
   _send_turn "$sess" "$marker" || return 1

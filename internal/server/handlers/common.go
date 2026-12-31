@@ -657,7 +657,7 @@ func parseSinceSeconds(q url.Values) *int64 {
 // parameter (a Go duration such as "10m" or an RFC 3339 time) and the
 // "sinceSeconds" query parameter (a positive integer of seconds, limited
 // server-side) are applied here so both callers share the same semantics.
-func streamPodLogs(w http.ResponseWriter, r *http.Request, clientset kubernetes.Interface, ns, podName string, logOptions *corev1.PodLogOptions) {
+func streamPodLogs(w http.ResponseWriter, r *http.Request, clientset kubernetes.Interface, pod *corev1.Pod, logOptions *corev1.PodLogOptions) {
 	if s := r.URL.Query().Get("since"); s != "" {
 		if d, err := time.ParseDuration(s); err == nil {
 			seconds := int64(d / time.Second)
@@ -670,12 +670,18 @@ func streamPodLogs(w http.ResponseWriter, r *http.Request, clientset kubernetes.
 	if ss := parseSinceSeconds(r.URL.Query()); ss != nil {
 		logOptions.SinceSeconds = ss
 	}
-	stream, err := clientset.CoreV1().Pods(ns).GetLogs(podName, logOptions).Stream(r.Context())
-	if err != nil && logOptions.Container != "" {
-		logOptions.Container = ""
-		stream, err = clientset.CoreV1().Pods(ns).GetLogs(podName, logOptions).Stream(r.Context())
+	// Without a container name the API server refuses a pod with several
+	// containers; the first one is the main container.
+	if logOptions.Container == "" && len(pod.Spec.Containers) > 0 {
+		logOptions.Container = pod.Spec.Containers[0].Name
 	}
+	stream, err := clientset.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, logOptions).Stream(r.Context())
 	if err != nil {
+		// The container does not exist, has not started yet or has no previous run.
+		if apierrors.IsBadRequest(err) {
+			writeError(w, http.StatusConflict, "Logs are not available", err.Error())
+			return
+		}
 		if apierrors.IsForbidden(err) {
 			writeError(w, http.StatusForbidden, "Forbidden", err.Error())
 			return
