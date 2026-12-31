@@ -16,6 +16,8 @@ Every Agent runs one execution engine set with `spec.engine` (`opencode`, `antig
 | Claude Code | `claude-code` | OAuth (Claude Subscription), OAuth (Anthropic Console), API Key | `CLAUDE_CODE_OAUTH_TOKEN`, created with `claude setup-token` |
 | Antigravity | `antigravity` | OAuth (Google), API Key (Gemini) | Not available: sign in on the **Auth** tab |
 
+Every kubeadp release contains one fixed version of each engine, named in its [release notes](https://github.com/cjblackout/kubeadp/releases). The engines do not update themselves; a new version comes with a new agent image.
+
 OpenCode also takes its own configuration in `spec.config` or `spec.configRef`, for example for a model server of your own.
 
 ## Sign in through the console
@@ -26,7 +28,7 @@ Use the **Auth** tab for Antigravity, for a personal subscription, or to try an 
 2. Choose the provider and the method.
 3. With an API key: paste the key and save.
 4. With OAuth: start the sign-in, open the link, sign in at the provider, copy the code you are given and submit it on the tab.
-5. The provider is now shown as signed in; `status.worker.auth` of the Agent reports the same. If a sign-in was interrupted, cancel it and start again.
+5. The provider is now shown as signed in; `status.worker.auth` of the Agent reports the same. If a sign-in was interrupted, cancel it and start again. A refused code ends the sign-in: start it again and use the new link.
 
 ## Sign in with a Kubernetes Secret
 
