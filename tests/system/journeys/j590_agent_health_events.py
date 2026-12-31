@@ -146,13 +146,20 @@ def _case_oom(ctx, engine):
     if ctx.env.mode != "real":
         ctx.assert_eq("j590.2.offline.skipped", ctx.env.mode, "fake")
         return
-    """A server container that cannot fit in its memory limit is OOM-killed."""
+    """A server container that cannot fit in its memory limit is OOM-killed.
+
+    The pod template uses container resources verbatim (server_builder.go
+    applies podSpec.resources without merging defaults); the product sizes
+    agents to a 1Gi request / 4Gi limit, so a 256Mi limit did not OOM at
+    boot. 64Mi is small enough that the daemon+orchestrator exceeds it on
+    startup, which kubelet reports as OOMKilled (exit 137).
+    """
     ns = _ns(ctx)
     agent = "j590-oom-%s" % engine
     with CleanupStack() as cleanup:
         ctx.env.cluster.create_agent(agent, ns, {
             "engine": engine,
-            "podSpec": {"resources": {"limits": {"memory": "256Mi"}}}})
+            "podSpec": {"resources": {"limits": {"memory": "64Mi"}}}})
         cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns), "agent " + agent)
         _wait_event(ctx, "agent", agent, "OOMKilled", 240, "j590-02 server OOM")
         last = [None]
@@ -182,7 +189,14 @@ def _case_audit(ctx, engine):
     if ctx.env.mode != "real":
         ctx.assert_eq("j590.3.offline.skipped", ctx.env.mode, "fake")
         return
-    """An audit-mode quota over budget lets the run go and records the would-deny."""
+    """An audit-mode quota over budget lets the run go and records the would-deny.
+
+    The would-deny fires only when the provider's CURRENT usage is already
+    over the budget at a job's admission. The first run is admitted with an
+    empty ledger and only fills the window (2304 > 2000) when it finishes; the
+    second run is admitted against that filled ledger, so audit mode records
+    the would-deny on it (job_controller.go admission + AnnotationQuotaAudit).
+    """
     ns = _ns(ctx)
     agent = "j590-audit-%s" % engine
     with CleanupStack() as cleanup:
@@ -191,14 +205,24 @@ def _case_audit(ctx, engine):
             "quota": {"provider": {"enforcement": "Audit",
                                    "budgets": {"fiveHour": {"tokens": 2000}}}}})
         cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns), "agent " + agent)
-        job = ctx.env.create_job(ctx.case.case_id, engine, USAGE,
-                                 "scenario:%s" % USAGE, agent=agent,
-                                 wait_terminal=False)
-        name = job["metadata"]["name"]
+        # First run: admitted with an empty ledger, reports 2304 tokens on
+        # finish and fills the window. Audit mode does not block.
+        first = ctx.env.create_job(ctx.case.case_id, engine, USAGE,
+                                   "scenario:%s" % USAGE, agent=agent,
+                                   wait_terminal=False)
+        first_name = first["metadata"]["name"]
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("job", first_name, ns),
+                    "job " + first_name)
+        _wait_phase(ctx, "job", first_name, "Completed", 300,
+                    "j590-03 first job completed")
+        # Second run: admitted against the filled ledger (2304 > 2000), so the
+        # audit mode records the would-deny on it and still lets it run.
+        second = ctx.env.create_job(ctx.case.case_id, engine, USAGE,
+                                    "scenario:%s" % USAGE, agent=agent,
+                                    wait_terminal=False)
+        name = second["metadata"]["name"]
         cleanup.add(lambda: ctx.env.cluster.delete_kind("job", name, ns), "job " + name)
-        # Audit mode does not block: the job runs to its end (usage 2304 > 2000).
-        _wait_phase(ctx, "job", name, "Completed", 300, "j590-03 job completed")
-        _wait_event(ctx, "job", name, "QuotaAuditWouldDeny", 60, "j590-03 audit")
+        _wait_event(ctx, "job", name, "QuotaAuditWouldDeny", 120, "j590-03 audit")
         fresh = ctx.env.cluster.get("job", name, ns)
         ann = (fresh.get("metadata") or {}).get("annotations") or {}
         ctx.assert_in("j590-03 audit annotation", "quota-audit", json.dumps(ann))

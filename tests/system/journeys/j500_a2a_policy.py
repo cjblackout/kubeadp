@@ -188,8 +188,13 @@ def _audit_real(ctx, engine) -> None:
               lambda: "job phase %s" % last["phase"], 120.0, 3.0)
 
         pod, container = cluster.agent_server_pod(agent, ns)
+        # The mesh credential is a projected SA-token volume mounted at
+        # /var/run/secrets/kubeadp/mesh (a directory); the kubeadp-mesh
+        # audience token is the file named 'token' inside it.
+        # (server_builder.go MeshTokenVolumeName / MeshTokenMountPath /
+        #  MeshTokenKey -> /var/run/secrets/kubeadp/mesh/token)
         mesh = cluster.exec_in_pod(
-            pod, ns, ["cat", "/var/run/secrets/kubeadp/mesh"],
+            pod, ns, ["cat", "/var/run/secrets/kubeadp/mesh/token"],
             container).strip()
         ctx.assert_true("j500.mesh.token", len(mesh) > 0,
                         "the agent server pod exposes no mesh token")
