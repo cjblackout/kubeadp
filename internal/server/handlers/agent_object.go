@@ -31,6 +31,24 @@ func (agentKind) KindName() string        { return "Agent" }
 func (agentKind) PatchKind() string       { return "agent" }
 func (agentKind) FilterAndPaginate() bool { return true }
 func (agentKind) UseResourceOutput() bool { return true }
+func (agentKind) ErrorTexts() ErrorTexts {
+	return ErrorTexts{
+		List:        "Failed to list agents",
+		Create:      "Failed to create agent",
+		Update:      "Failed to update agent",
+		Delete:      "Failed to delete agent",
+		ExistsTitle: "Agent already exists",
+		ConflictMsg: "This agent was modified by another user. Reload the page and repeat the change.",
+	}
+}
+
+func (agentKind) WriteNotFound(w http.ResponseWriter, op, _ string, err error) bool {
+	if op != "get" && apierrors.IsNotFound(err) {
+		writeError(w, http.StatusNotFound, "Agent not found", err.Error())
+		return true
+	}
+	return false
+}
 
 func (agentKind) NewList() (client.ObjectList, func() []kubeadpv1alpha1.Agent) {
 	l := &kubeadpv1alpha1.AgentList{}
@@ -111,7 +129,7 @@ func requireAgentProject(w http.ResponseWriter, a *kubeadpv1alpha1.Agent) bool {
 func (h *AgentHandler) UpdateNow(w http.ResponseWriter, r *http.Request) {
 	_, _, key := h.key(r)
 	k8s := h.getClient(r.Context())
-	agent, ok := h.get(w, r, k8s, key)
+	agent, ok := h.get(w, r, k8s, key, "update")
 	if !ok {
 		return
 	}
@@ -130,7 +148,7 @@ func (h *AgentHandler) UpdateNow(w http.ResponseWriter, r *http.Request) {
 func (h *AgentHandler) ListPods(w http.ResponseWriter, r *http.Request) {
 	ns, name, key := h.key(r)
 	k8s := h.getClient(r.Context())
-	if _, ok := h.get(w, r, k8s, key); !ok {
+	if _, ok := h.get(w, r, k8s, key, "get"); !ok {
 		return
 	}
 	var podList corev1.PodList

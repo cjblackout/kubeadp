@@ -20,13 +20,19 @@ type configKind struct{}
 
 func (configKind) KindName() string        { return "Config" }
 func (configKind) UseResourceOutput() bool { return true }
+func (configKind) ErrorTexts() ErrorTexts {
+	return ErrorTexts{
+		Get:    "Failed to get the configuration",
+		Update: "Failed to update the configuration",
+	}
+}
 
 func (configKind) ObjectKey(_ *http.Request) (string, string, client.ObjectKey) {
 	return "", "cluster", client.ObjectKey{Name: "cluster"}
 }
 
-func (configKind) WriteNotFound(w http.ResponseWriter, _ string, err error) bool {
-	if apierrors.IsNotFound(err) {
+func (configKind) WriteNotFound(w http.ResponseWriter, op, _ string, err error) bool {
+	if op == "update" && apierrors.IsNotFound(err) {
 		writeError(w, http.StatusNotFound, "Config not found", "Create a KubeadpConfig named 'cluster' first")
 		return true
 	}

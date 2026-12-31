@@ -28,10 +28,22 @@ type ProjectHandler struct {
 type projectKind struct{}
 
 func (projectKind) KindName() string { return "Project" }
+func (projectKind) ErrorTexts() ErrorTexts {
+	return ErrorTexts{
+		List:   "Failed to list projects",
+		Create: "Failed to create project",
+		Update: "Failed to update project",
+		Delete: "Failed to delete project",
+	}
+}
 
-func (projectKind) WriteNotFound(w http.ResponseWriter, name string, err error) bool {
-	if apierrors.IsNotFound(err) {
+func (projectKind) WriteNotFound(w http.ResponseWriter, op, name string, err error) bool {
+	if op == "get" && apierrors.IsNotFound(err) {
 		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("Project %q not found", name))
+		return true
+	}
+	if op == "update" || op == "delete" {
+		writeK8sError(w, "Project not found", err)
 		return true
 	}
 	return false
@@ -145,7 +157,7 @@ func projectToResponse(p *kubeadpv1alpha1.Project) types.ProjectResponse {
 func (h *ProjectHandler) GetContext(w http.ResponseWriter, r *http.Request) {
 	ns, _, key := h.key(r)
 	k8s := h.getClient(r.Context())
-	proj, ok := h.get(w, r, k8s, key)
+	proj, ok := h.get(w, r, k8s, key, "get")
 	if !ok {
 		return
 	}
@@ -165,7 +177,7 @@ func (h *ProjectHandler) Branches(w http.ResponseWriter, r *http.Request) {
 	ns, name, key := h.key(r)
 	repo := chi.URLParam(r, "repo")
 	k8s := h.getClient(r.Context())
-	proj, ok := h.get(w, r, k8s, key)
+	proj, ok := h.get(w, r, k8s, key, "get")
 	if !ok {
 		return
 	}

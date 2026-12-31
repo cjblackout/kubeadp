@@ -30,6 +30,9 @@ type cronJobKind struct {
 func (cronJobKind) KindName() string        { return "CronJob" }
 func (cronJobKind) FilterAndPaginate() bool { return true }
 func (cronJobKind) UseResourceOutput() bool { return true }
+func (cronJobKind) ErrorTexts() ErrorTexts {
+	return ErrorTexts{List: "Failed to list CronJobs"}
+}
 
 func (cronJobKind) NewList() (client.ObjectList, func() []kubeadpv1alpha1.CronJob) {
 	l := &kubeadpv1alpha1.CronJobList{}
@@ -158,7 +161,11 @@ func (h *CronJobHandler) decodeUpdate(w http.ResponseWriter, r *http.Request, ex
 	k8s := h.getClient(r.Context())
 	if strings.Contains(r.Header.Get("Content-Type"), "yaml") {
 		var submitted kubeadpv1alpha1.CronJob
-		if !decodeBody(w, r, &submitted, false) || checkConflict(w, submitted.Generation, existing.Generation, "cron job") {
+		if !decodeBody(w, r, &submitted, false) {
+			return nil, false
+		}
+		if submitted.Generation > 0 && submitted.Generation != existing.Generation {
+			writeError(w, http.StatusConflict, "Conflict", "This cron job was modified by another user. Reload the page and repeat the change.")
 			return nil, false
 		}
 		existing.Spec = submitted.Spec
@@ -171,7 +178,8 @@ func (h *CronJobHandler) decodeUpdate(w http.ResponseWriter, r *http.Request, ex
 	if !decodeJSON(w, r, &req, "Invalid request body") {
 		return nil, false
 	}
-	if req.Generation != nil && checkConflict(w, *req.Generation, existing.Generation, "cron job") {
+	if req.Generation != nil && *req.Generation > 0 && *req.Generation != existing.Generation {
+		writeError(w, http.StatusConflict, "Conflict", "This cron job was modified by another user. Reload the page and repeat the change.")
 		return nil, false
 	}
 	return func() {
@@ -210,7 +218,7 @@ func validateCronJobProject(w http.ResponseWriter, r *http.Request, c client.Cli
 func (h *CronJobHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 	_, name, key := h.key(r)
 	k8s := h.getClient(r.Context())
-	cj, ok := h.get(w, r, k8s, key)
+	cj, ok := h.get(w, r, k8s, key, "get")
 	if !ok {
 		return
 	}

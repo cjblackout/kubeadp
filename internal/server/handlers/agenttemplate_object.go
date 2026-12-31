@@ -4,7 +4,9 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -22,6 +24,23 @@ func (agentTemplateKind) KindName() string        { return "AgentTemplate" }
 func (agentTemplateKind) PatchKind() string       { return "agent template" }
 func (agentTemplateKind) FilterAndPaginate() bool { return true }
 func (agentTemplateKind) UseResourceOutput() bool { return true }
+func (agentTemplateKind) ErrorTexts() ErrorTexts {
+	return ErrorTexts{
+		List:        "Failed to list agent templates",
+		Create:      "Failed to create agent template",
+		Update:      "Failed to update agent template",
+		Delete:      "Failed to delete agent template",
+		ExistsTitle: "AgentTemplate already exists",
+	}
+}
+
+func (agentTemplateKind) WriteNotFound(w http.ResponseWriter, op, _ string, err error) bool {
+	if op != "get" && apierrors.IsNotFound(err) {
+		writeError(w, http.StatusNotFound, "AgentTemplate not found", err.Error())
+		return true
+	}
+	return false
+}
 
 func (agentTemplateKind) NewList() (client.ObjectList, func() []kubeadpv1alpha1.AgentTemplate) {
 	l := &kubeadpv1alpha1.AgentTemplateList{}

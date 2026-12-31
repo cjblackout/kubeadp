@@ -24,6 +24,21 @@ type TeamHandler struct {
 type teamKind struct{}
 
 func (teamKind) KindName() string { return "Team" }
+func (teamKind) ErrorTexts() ErrorTexts {
+	return ErrorTexts{
+		Create: "Failed to create team",
+		Update: "Failed to update team",
+		Delete: "Failed to delete team",
+	}
+}
+
+func (teamKind) WriteNotFound(w http.ResponseWriter, op, _ string, err error) bool {
+	if op == "update" || op == "delete" {
+		writeK8sError(w, "Team not found", err)
+		return true
+	}
+	return false
+}
 
 func (teamKind) ObjectKey(r *http.Request) (string, string, client.ObjectKey) {
 	ns := chi.URLParam(r, "namespace")

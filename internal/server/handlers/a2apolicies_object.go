@@ -56,6 +56,9 @@ type a2aPolicyKind struct {
 
 func (a2aPolicyKind) KindName() string { return "A2APolicy" }
 func (a2aPolicyKind) SortByName() bool { return true }
+func (a2aPolicyKind) ErrorTexts() ErrorTexts {
+	return ErrorTexts{List: "Failed to list A2APolicies"}
+}
 
 func (k a2aPolicyKind) RefuseEdit(w http.ResponseWriter) bool {
 	if !k.authEnabled {

@@ -74,9 +74,27 @@ type KeyKind interface {
 	ObjectKey(r *http.Request) (ns, name string, key client.ObjectKey)
 }
 
-// NotFoundFormatter overrides the default 404 "<Kind> not found" response.
+// ErrorTexts overrides default error titles/messages where a resource's REST
+// contract differs from the generic "<Kind>" wording.
+type ErrorTexts struct {
+	List        string
+	Get         string
+	Create      string
+	Update      string
+	Delete      string
+	ExistsTitle string
+	ConflictMsg string
+}
+
+// ErrorTextProvider supplies custom ErrorTexts for a kind.
+type ErrorTextProvider interface {
+	ErrorTexts() ErrorTexts
+}
+
+// NotFoundFormatter overrides the default not-found response for an operation
+// ("get", "update", "delete", or "suspend").
 type NotFoundFormatter interface {
-	WriteNotFound(w http.ResponseWriter, name string, err error) bool
+	WriteNotFound(w http.ResponseWriter, op, name string, err error) bool
 }
 
 // ResourceOutputter writes Get/Update/Patch responses via writeResourceOutput
@@ -170,17 +188,50 @@ func (h *ObjectHandler[T, P, R]) key(r *http.Request) (string, string, client.Ob
 	return ns, name, client.ObjectKey{Namespace: ns, Name: name}
 }
 
-func (h *ObjectHandler[T, P, R]) get(w http.ResponseWriter, r *http.Request, k8s client.Client, key client.ObjectKey) (P, bool) {
+func (h *ObjectHandler[T, P, R]) texts() ErrorTexts {
+	k := h.kind.KindName()
+	t := ErrorTexts{
+		List:        "Failed to list " + k,
+		Get:         "Failed to get " + k,
+		Create:      "Failed to create " + k,
+		Update:      "Failed to update " + k,
+		Delete:      "Failed to delete " + k,
+		ConflictMsg: "The " + k + " was modified by another user. Reload the page and repeat the change.",
+	}
+	if p, ok := h.kind.(ErrorTextProvider); ok {
+		ov := p.ErrorTexts()
+		if ov.List != "" {
+			t.List = ov.List
+		}
+		if ov.Get != "" {
+			t.Get = ov.Get
+		}
+		if ov.Create != "" {
+			t.Create = ov.Create
+		}
+		if ov.Update != "" {
+			t.Update = ov.Update
+		}
+		if ov.Delete != "" {
+			t.Delete = ov.Delete
+		}
+		if ov.ExistsTitle != "" {
+			t.ExistsTitle = ov.ExistsTitle
+		}
+		if ov.ConflictMsg != "" {
+			t.ConflictMsg = ov.ConflictMsg
+		}
+	}
+	return t
+}
+
+func (h *ObjectHandler[T, P, R]) get(w http.ResponseWriter, r *http.Request, k8s client.Client, key client.ObjectKey, op string) (P, bool) {
 	obj := P(new(T))
 	if err := k8s.Get(r.Context(), key, obj); err != nil {
-		if nf, ok := h.kind.(NotFoundFormatter); ok && nf.WriteNotFound(w, key.Name, err) {
+		if nf, ok := h.kind.(NotFoundFormatter); ok && nf.WriteNotFound(w, op, key.Name, err) {
 			return nil, false
 		}
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, h.kind.KindName()+" not found", err.Error())
-			return nil, false
-		}
-		writeK8sError(w, "Failed to get "+h.kind.KindName(), err)
+		writeK8sError(w, h.texts().Get, err)
 		return nil, false
 	}
 	return obj, true
@@ -235,7 +286,7 @@ func (h *ObjectHandler[T, P, R]) list(w http.ResponseWriter, r *http.Request, ns
 	}
 	listObj, getItems := lk.NewList()
 	if err := k8s.List(ctx, listObj, listOpts...); err != nil {
-		writeK8sError(w, "Failed to list "+h.kind.KindName(), err)
+		writeK8sError(w, h.texts().List, err)
 		return
 	}
 	items := getItems()
@@ -274,7 +325,7 @@ func (h *ObjectHandler[T, P, R]) list(w http.ResponseWriter, r *http.Request, ns
 func (h *ObjectHandler[T, P, R]) Get(w http.ResponseWriter, r *http.Request) {
 	_, _, key := h.key(r)
 	k8s := h.getClient(r.Context())
-	obj, ok := h.get(w, r, k8s, key)
+	obj, ok := h.get(w, r, k8s, key, "get")
 	if !ok {
 		return
 	}
@@ -311,11 +362,12 @@ func (h *ObjectHandler[T, P, R]) Create(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := h.getClient(r.Context()).Create(r.Context(), obj); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			writeError(w, http.StatusConflict, h.kind.KindName()+" already exists", err.Error())
+		tx := h.texts()
+		if tx.ExistsTitle != "" && apierrors.IsAlreadyExists(err) {
+			writeError(w, http.StatusConflict, tx.ExistsTitle, err.Error())
 			return
 		}
-		writeK8sError(w, "Failed to create "+h.kind.KindName(), err)
+		writeK8sError(w, tx.Create, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, h.kind.ToResp(obj, false))
@@ -331,7 +383,7 @@ func (h *ObjectHandler[T, P, R]) Update(w http.ResponseWriter, r *http.Request) 
 	var apply func()
 	var ok bool
 	if ud, hasUD := h.kind.(UpdateDecoder[P]); hasUD {
-		if existing, ok = h.get(w, r, k8s, key); !ok {
+		if existing, ok = h.get(w, r, k8s, key, "update"); !ok {
 			return
 		}
 		if apply, ok = ud.DecodeUpdate(w, r, existing); !ok {
@@ -342,10 +394,11 @@ func (h *ObjectHandler[T, P, R]) Update(w http.ResponseWriter, r *http.Request) 
 		if !decodeManifest(w, r, submitted) {
 			return
 		}
-		if existing, ok = h.get(w, r, k8s, key); !ok {
+		if existing, ok = h.get(w, r, k8s, key, "update"); !ok {
 			return
 		}
-		if checkConflict(w, submitted.GetGeneration(), existing.GetGeneration(), h.kind.KindName()) {
+		if submitted.GetGeneration() > 0 && submitted.GetGeneration() != existing.GetGeneration() {
+			writeError(w, http.StatusConflict, "Conflict", h.texts().ConflictMsg)
 			return
 		}
 		if uv, ok := h.kind.(UpdateValidator[P]); ok && !uv.ValidateUpdate(w, r, k8s, submitted) {
@@ -357,7 +410,7 @@ func (h *ObjectHandler[T, P, R]) Update(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if err := updateSpec(r.Context(), k8s, existing, apply); err != nil {
-		writeK8sError(w, "Failed to update "+h.kind.KindName(), err)
+		writeK8sError(w, h.texts().Update, err)
 		return
 	}
 	h.writeOut(w, r, existing, h.kind.ToResp(existing, false))
@@ -387,12 +440,12 @@ func (h *ObjectHandler[T, P, R]) Delete(w http.ResponseWriter, r *http.Request) 
 	if dg, ok := h.kind.(DeleteGuard); ok && !dg.BeforeDelete(r.Context(), k8s, w, ns, name) {
 		return
 	}
-	obj, ok := h.get(w, r, k8s, key)
+	obj, ok := h.get(w, r, k8s, key, "delete")
 	if !ok {
 		return
 	}
 	if err := k8s.Delete(r.Context(), obj); err != nil {
-		writeK8sError(w, "Failed to delete "+h.kind.KindName(), err)
+		writeK8sError(w, h.texts().Delete, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -406,7 +459,7 @@ func (h *ObjectHandler[T, P, R]) setSuspend(w http.ResponseWriter, r *http.Reque
 	}
 	ns, name, key := h.key(r)
 	k8s := h.getClient(r.Context())
-	obj, ok := h.get(w, r, k8s, key)
+	obj, ok := h.get(w, r, k8s, key, "suspend")
 	if !ok {
 		return
 	}
@@ -414,7 +467,7 @@ func (h *ObjectHandler[T, P, R]) setSuspend(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := updateField(r.Context(), k8s, obj, func() { sp.SetSuspend(obj, suspend) }); err != nil {
-		writeK8sError(w, "Failed to update "+h.kind.KindName(), err)
+		writeK8sError(w, h.texts().Update, err)
 		return
 	}
 	resp := h.kind.ToResp(obj, false)
