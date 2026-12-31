@@ -1197,6 +1197,9 @@ func TestRetryCarriesCurrentCompactionBeforeRetry(t *testing.T) {
 		t.Helper()
 		fw := fakekubeadp.New("tok")
 		t.Cleanup(fw.Close)
+		// The retry route on the fake worker only dispatches for a registered
+		// job, so register this Job's worker job before dispatching the retry.
+		fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "completed"})
 		agent := &kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
 			Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
