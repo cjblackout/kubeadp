@@ -2,24 +2,11 @@
 
 import api, { type Project } from '../../api/client';
 import { DisplayName } from '../../components/DisplayName';
+import { ProjectIcon } from '../../components/EmptyState';
 import ProjectForm from '../../components/ProjectForm';
 import StatusBadge from '../../components/StatusBadge';
 import { ageCol, countCol, nameLink, nsCol, useNamespacedList } from './columns';
 import type { NsRow, ResourceKindSpec } from './types';
-
-const FolderIcon = () => (
-  <svg
-    className="w-7 h-7 text-stone-400"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.5"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-  </svg>
-);
 
 const contextCount = (p: Project) =>
   (p.spec?.repos ?? p.repos ?? []).length +
@@ -35,7 +22,6 @@ export const projectsKind: ResourceKindSpec<NsRow<Project>> = {
   filterPlaceholder: 'Filter projects by name or description',
   defaultSort: ['name', 'asc'],
   queryKey: 'projects',
-  editQueryKey: 'project',
   useList: ({ namespace, isAllNamespaces, filters }) =>
     useNamespacedList(
       'projects',
@@ -87,7 +73,7 @@ export const projectsKind: ResourceKindSpec<NsRow<Project>> = {
   editPath: (r) => `/projects/${r.namespace}/${r.item.name}/edit`,
   deleteOne: (r) => api.deleteProject(r.namespace, r.item.name),
   empty: {
-    icon: <FolderIcon />,
+    icon: <ProjectIcon />,
     title: 'No Projects',
     description: 'Contexts, skills, credentials and memory shared by agents.',
   },

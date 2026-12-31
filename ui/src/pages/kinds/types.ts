@@ -45,7 +45,6 @@ export interface ExtraRowActions {
 export interface KindFormEditSpec<T> {
   paramName?: string;
   isCluster?: boolean;
-  notFoundNoun?: string;
   queryKey?: (ns: string | undefined, name: string, isCluster: boolean) => unknown[];
   fetchOne: (
     ns: string | undefined,
@@ -53,14 +52,7 @@ export interface KindFormEditSpec<T> {
     isCluster: boolean,
     globalNs: string,
   ) => Promise<T>;
-  notFoundDetail?: (name: string, ns?: string) => string;
-  errorBackTo?: (ns: string | undefined, name: string, isCluster: boolean) => string;
-  errorBackLabel?: string;
-  errorBreadcrumbs?: (name: string) => { label: string; to?: string }[];
-  loadingView?: React.ReactNode;
-  retryOnError?: boolean;
   stickyConflict?: boolean;
-  conflictMessage?: string;
 }
 
 export interface ResourceKindSpec<T> {
@@ -69,13 +61,9 @@ export interface ResourceKindSpec<T> {
   noun: string;
   title: string;
   subtitle: string;
-  ariaLabel?: string;
-  basePath?: string;
   filterPlaceholder: string;
-  hideFilterLabels?: boolean;
   defaultSort: [string, 'asc' | 'desc'];
   queryKey: string;
-  editQueryKey?: string;
   invalidateKeys?: string[];
   serverSort?: boolean;
   useList: (ctx: ListContext) => ListResult<T>;
@@ -88,7 +76,6 @@ export interface ResourceKindSpec<T> {
     isComplete?: (p: { totalCount: number } | undefined, rows: T[]) => boolean;
   };
   editPath?: (row: T) => string;
-  editTitle?: string;
   hideEdit?: (row: T) => boolean;
   toggleSuspend?: {
     isSuspended: (row: T) => boolean;
@@ -96,10 +83,8 @@ export interface ResourceKindSpec<T> {
     resume: (row: T) => Promise<unknown>;
   };
   deleteOne: (row: T) => Promise<unknown>;
-  deleteActionTitle?: string;
   deleteDisabled?: (row: T) => boolean;
   deleteMessage?: (row: T) => React.ReactNode;
-  deleteErrorPrefix?: string;
   useExtraRowActions?: () => ExtraRowActions;
   renderRowActions?: (row: T, extra: ExtraRowActions, onDelete: () => void) => React.ReactNode;
   empty: {

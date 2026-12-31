@@ -231,12 +231,6 @@ export const agentsKind: ResourceKindSpec<Agent> = {
     ),
     edit: {
       fetchOne: (ns, name) => api.getAgent(ns!, name),
-      loadingView: (
-        <div className="bg-white rounded-xl border border-stone-200 p-8 text-center text-sm text-stone-500">
-          Loading agent...
-        </div>
-      ),
-      retryOnError: true,
     },
   },
 };

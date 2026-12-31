@@ -18,7 +18,6 @@ export const templatesKind: ResourceKindSpec<AgentTemplate> = {
   filterPlaceholder: 'Filter templates by name',
   defaultSort: ['name', 'asc'],
   queryKey: 'agent-templates',
-  editQueryKey: 'agent-template',
   useList: ({ namespace, isAllNamespaces, filters }) => {
     const { data, isLoading, error, refetch } = useListAll<AgentTemplate>(
       ['agent-templates', namespace, filters.name, filters.labelSelector],
@@ -88,6 +87,6 @@ export const templatesKind: ResourceKindSpec<AgentTemplate> = {
         onCancel={() => navigate(`/templates/${t.namespace}/${t.name}`)}
       />
     ),
-    edit: { notFoundNoun: 'agent template', fetchOne: (ns, name) => api.getAgentTemplate(ns!, name) },
+    edit: { fetchOne: (ns, name) => api.getAgentTemplate(ns!, name) },
   },
 };

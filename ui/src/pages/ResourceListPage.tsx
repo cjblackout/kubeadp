@@ -81,7 +81,7 @@ export default function ResourceListPage<T>({ spec }: { spec: ResourceKindSpec<T
       setDeleteTarget(null);
     } catch (err) {
       const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : 'unknown error';
-      addToast(`${spec.deleteErrorPrefix ?? `Failed to delete ${spec.noun}: `}${msg}`, 'error');
+      addToast(`Failed to delete ${spec.noun}: ${msg}`, 'error');
     } finally {
       setDeleting(false);
     }
@@ -117,7 +117,7 @@ export default function ResourceListPage<T>({ spec }: { spec: ResourceKindSpec<T
     return (
       <>
         {editPath && !spec.hideEdit?.(row) && (
-          <RowActionLink to={editPath} title={spec.editTitle ?? `Edit ${name}`}>
+          <RowActionLink to={editPath} title={`Edit ${name}`}>
             <EditActionIcon />
           </RowActionLink>
         )}
@@ -133,7 +133,7 @@ export default function ResourceListPage<T>({ spec }: { spec: ResourceKindSpec<T
         )}
         <RowActionButton
           variant="danger"
-          title={spec.deleteActionTitle ?? `Delete ${name}`}
+          title={`Delete ${name}`}
           disabled={spec.deleteDisabled?.(row)}
           onClick={() => setDeleteTarget(row)}
         >
@@ -143,7 +143,7 @@ export default function ResourceListPage<T>({ spec }: { spec: ResourceKindSpec<T
     );
   };
 
-  const basePath = spec.basePath ?? `/${spec.id}`;
+  const basePath = `/${spec.id}`;
   return (
     <div className="animate-fade-in">
       <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
@@ -160,7 +160,6 @@ export default function ResourceListPage<T>({ spec }: { spec: ResourceKindSpec<T
       <div className="mb-4">
         <ResourceFilter
           placeholder={spec.filterPlaceholder}
-          hideLabels={spec.hideFilterLabels}
           selects={list.selects}
         />
       </div>
@@ -180,7 +179,7 @@ export default function ResourceListPage<T>({ spec }: { spec: ResourceKindSpec<T
           list.onSortChange?.();
         }}
         serverSort={spec.serverSort}
-        ariaLabel={spec.ariaLabel ?? spec.title}
+        ariaLabel={spec.title}
         paged={spec.serverSort ? undefined : true}
         {...(spec.selection ? selection.table : {})}
         emptyState={empty}

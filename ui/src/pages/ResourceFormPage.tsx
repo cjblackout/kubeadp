@@ -23,7 +23,7 @@ export default function ResourceFormPage<T>({
   const [conflict, setConflict] = useState(false);
 
   const edit = spec.form.edit;
-  const basePath = spec.basePath ?? `/${spec.id}`;
+  const basePath = `/${spec.id}`;
   const namespace = params.namespace;
   const name = params[edit?.paramName ?? 'name'] ?? '';
   const isCluster = Boolean(edit?.isCluster && namespace === undefined);
@@ -34,7 +34,7 @@ export default function ResourceFormPage<T>({
     queryKey: edit
       ? edit.queryKey
         ? edit.queryKey(namespace, name, isCluster)
-        : [spec.editQueryKey ?? spec.queryKey, namespace, name]
+        : [spec.noun.replace(/\s+/g, ''), namespace, name]
       : ['noop'],
     queryFn: () => edit!.fetchOne(namespace, name, isCluster, globalNamespace),
     enabled: mode === 'edit' && Boolean(edit && name && (isCluster || namespace)),
@@ -47,7 +47,7 @@ export default function ResourceFormPage<T>({
     return <>{spec.form.renderCreate({ navigate, searchParams })}</>;
   }
   if (query.isLoading) {
-    return edit.loadingView ? <>{edit.loadingView}</> : <DetailSkeleton />;
+    return <DetailSkeleton />;
   }
 
   // In stickyConflict mode, a failed reload keeps the loaded object and typed input.
@@ -57,18 +57,14 @@ export default function ResourceFormPage<T>({
         error={query.error}
         resource={spec.label}
         notFoundDetail={
-          edit.notFoundDetail
-            ? edit.notFoundDetail(name, namespace)
-            : `The ${edit.notFoundNoun ?? spec.noun} "${name}" in namespace "${namespace}" does not exist.`
+          isCluster
+            ? `This ${spec.noun} no longer exists.`
+            : `The ${spec.noun} "${name}" in namespace "${namespace}" does not exist.`
         }
-        breadcrumbs={
-          edit.errorBreadcrumbs
-            ? edit.errorBreadcrumbs(name)
-            : [{ label: spec.title, to: basePath }, { label: name || '' }]
-        }
-        backTo={edit.errorBackTo ? edit.errorBackTo(namespace, name, isCluster) : basePath}
-        backLabel={edit.errorBackLabel ?? spec.title}
-        onRetry={edit.retryOnError ? () => void query.refetch() : undefined}
+        breadcrumbs={[{ label: spec.title, to: basePath }, { label: name || '' }]}
+        backTo={basePath}
+        backLabel={spec.title}
+        onRetry={() => void query.refetch()}
       />
     );
   }
@@ -89,7 +85,7 @@ export default function ResourceFormPage<T>({
           role="alert"
           className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 sm:flex-row sm:items-center sm:justify-between"
         >
-          <span>{edit.conflictMessage}</span>
+          <span>This {spec.noun} was modified by another user. Reload to load the current version.</span>
           <button
             type="button"
             onClick={() =>

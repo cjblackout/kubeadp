@@ -58,10 +58,8 @@ export const sessionsKind: ResourceKindSpec<AgentSession> = {
   title: 'Sessions',
   subtitle: 'Interactive terminals on agents.',
   filterPlaceholder: 'Filter sessions by name',
-  hideFilterLabels: true,
   defaultSort: ['created', 'desc'],
   queryKey: 'agent-sessions',
-  editQueryKey: 'agentsession',
   useList: ({ namespace, isAllNamespaces, filters }) => {
     const [stateFilter] = useListParam('state');
     const [agentFilter] = useListParam('agent');

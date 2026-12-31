@@ -25,7 +25,6 @@ export const cronjobsKind: ResourceKindSpec<CronJob> = {
   filterPlaceholder: 'Filter cron jobs by name',
   defaultSort: ['age', 'desc'],
   queryKey: 'cronjobs',
-  editQueryKey: 'cronjob',
   useList: ({ namespace, isAllNamespaces, filters }) => {
     const [statusFilter] = useListParam('status');
     const { data, isLoading, error, refetch } = useListAll<CronJob>(

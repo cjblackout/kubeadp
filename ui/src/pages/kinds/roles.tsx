@@ -4,32 +4,13 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import api, { isForbiddenError, type RoleItem } from '../../api/client';
+import { RoleIcon } from '../../components/EmptyState';
 import RoleForm from '../../components/RoleForm';
 import { describeRoleDeletion } from '../../components/RoleRuleRows';
-import { DetailSkeleton } from '../../components/Skeleton';
 import TimeAgo from '../../components/TimeAgo';
 import { useListParam } from '../../hooks/useFilterState';
 import { KUBEADP_ROLE_LABEL_SELECTOR, roleDetailPath, roleEditPath } from '../../utils/roleRoutes';
 import type { ResourceKindSpec } from './types';
-
-function ShieldIcon() {
-  return (
-    <svg
-      className="w-7 h-7 text-stone-400"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      aria-hidden="true"
-    >
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z"
-      />
-    </svg>
-  );
-}
 
 function usedByText(item: RoleItem): string {
   return (item.usedBy ?? [])
@@ -43,9 +24,7 @@ export const rolesKind: ResourceKindSpec<RoleItem> = {
   noun: 'role',
   title: 'Roles',
   subtitle: 'Kubernetes roles for sessions, jobs and cron jobs.',
-  ariaLabel: 'Roles and Cluster Roles',
   filterPlaceholder: 'Filter by role name',
-  hideFilterLabels: true,
   defaultSort: ['name', 'asc'],
   queryKey: 'roles',
   invalidateKeys: ['roles', 'clusterroles'],
@@ -178,16 +157,13 @@ export const rolesKind: ResourceKindSpec<RoleItem> = {
   getRowKey: (it) => `${it.kind}:${it.namespace ?? ''}:${it.name}`,
   getName: (it) => it.name,
   editPath: roleEditPath,
-  editTitle: 'Edit role',
   hideEdit: (it) => Boolean(it.system),
   deleteOne: (it) =>
     it.scope === 'cluster' ? api.deleteClusterRole(it.name) : api.deleteRole(it.namespace!, it.name),
-  deleteActionTitle: 'Delete role',
   deleteDisabled: (it) => Boolean(it.system),
   deleteMessage: describeRoleDeletion,
-  deleteErrorPrefix: 'Could not delete role: ',
   empty: {
-    icon: <ShieldIcon />,
+    icon: <RoleIcon />,
     title: 'No Roles',
     forbidden: 'You do not have permission to view roles.',
     description: `Only Roles and ClusterRoles labelled ${KUBEADP_ROLE_LABEL_SELECTOR} are shown here. The label does not grant access.`,
@@ -222,20 +198,9 @@ export const rolesKind: ResourceKindSpec<RoleItem> = {
     edit: {
       isCluster: true,
       stickyConflict: true,
-      conflictMessage: 'This role was modified by another user. Reload to load the current version.',
       queryKey: (ns, name, isCluster) => ['role-edit', isCluster ? 'cluster' : ns, name],
       fetchOne: (ns, name, isCluster, globalNs) =>
         isCluster ? api.getClusterRole(name, globalNs) : api.getRole(ns!, name),
-      notFoundDetail: () => 'This role no longer exists.',
-      errorBackTo: (ns, name, isCluster) =>
-        isCluster ? `/roles/cluster/${name}` : `/roles/${ns}/${name}`,
-      errorBackLabel: 'Role',
-      errorBreadcrumbs: () => [{ label: 'Roles', to: '/roles' }],
-      loadingView: (
-        <div className="rounded-xl border border-stone-200 bg-white">
-          <DetailSkeleton />
-        </div>
-      ),
     },
   },
 };

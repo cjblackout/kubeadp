@@ -2,27 +2,12 @@
 
 import api, { type Team } from '../../api/client';
 import { DisplayName } from '../../components/DisplayName';
+import { TeamIcon } from '../../components/EmptyState';
 import StatusBadge from '../../components/StatusBadge';
 import TeamForm from '../../components/TeamForm';
 import { teamHealth } from '../../utils/teamHealth';
 import { ageCol, countCol, nameLink, nsCol, useNamespacedList } from './columns';
 import type { NsRow, ResourceKindSpec } from './types';
-
-const UsersIcon = () => (
-  <svg
-    className="w-7 h-7 text-stone-400"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.5"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-    <circle cx="9" cy="7" r="4" />
-    <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
-  </svg>
-);
 
 function teamPolicyLabel(team: Team): string {
   const a2a = team.spec?.a2a;
@@ -39,7 +24,6 @@ export const teamsKind: ResourceKindSpec<NsRow<Team>> = {
   filterPlaceholder: 'Filter teams by name or namespace',
   defaultSort: ['name', 'asc'],
   queryKey: 'teams',
-  editQueryKey: 'team',
   useList: ({ namespace, isAllNamespaces, filters }) =>
     useNamespacedList(
       'teams',
@@ -111,7 +95,7 @@ export const teamsKind: ResourceKindSpec<NsRow<Team>> = {
   editPath: (r) => `/teams/${r.namespace}/${r.item.group}/edit`,
   deleteOne: (r) => api.deleteTeam(r.namespace, r.item.group),
   empty: {
-    icon: <UsersIcon />,
+    icon: <TeamIcon />,
     title: 'No Teams',
     description: 'Groups of cooperating agents.',
   },
