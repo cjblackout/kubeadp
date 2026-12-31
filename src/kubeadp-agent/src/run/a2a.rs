@@ -405,3 +405,228 @@ pub fn deliver_router(a2a: Arc<RunA2A>) -> Router {
         .route("/api/v1/a2a/deliver", axum::routing::post(deliver))
         .with_state(a2a)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::a2a::delivery::{ApplyOutcome, LadderConfig};
+    use crate::core::a2a::inbox::inbox_dir_for;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tempfile::TempDir;
+    use tower::ServiceExt;
+
+    struct FakeTarget {
+        kind: &'static str,
+        root: PathBuf,
+        ids: Vec<&'static str>,
+        fail_with: Option<SdkA2AError>,
+    }
+
+    impl AgentSink for FakeTarget {
+        fn ladder_config(&self) -> LadderConfig {
+            LadderConfig::default()
+        }
+        fn inbox_dir(&self, id: &str) -> PathBuf {
+            inbox_dir_for(&self.root, id)
+        }
+        fn undeliverable(&self, _id: &str) -> Option<String> {
+            None
+        }
+        fn is_idle(&self, _id: &str) -> bool {
+            false
+        }
+        fn apply_idle_turn(&self, _id: &str, _claimed: &[QueuedMessage]) -> ApplyOutcome {
+            ApplyOutcome::Held
+        }
+        fn apply_interrupt(&self, _id: &str, _claimed: &[QueuedMessage]) -> ApplyOutcome {
+            ApplyOutcome::Held
+        }
+    }
+
+    impl RunTarget for FakeTarget {
+        fn kind(&self) -> &'static str {
+            self.kind
+        }
+        fn inbox_root(&self) -> PathBuf {
+            self.root.clone()
+        }
+        fn contains(&self, id: &str) -> bool {
+            self.ids.contains(&id)
+        }
+        fn get_task(&self, id: &str) -> Result<A2aTask, A2AError> {
+            if !self.contains(id) {
+                return Err(A2AError::task_not_found(id));
+            }
+            Ok(overlay_task_state(
+                id,
+                &self.inbox_dir(id),
+                TaskState::Working,
+                Some(self.kind.into()),
+                None,
+                vec![],
+            ))
+        }
+        fn list_tasks(
+            &self,
+            ctx: Option<&str>,
+            _st: Option<&TaskState>,
+        ) -> Result<Vec<A2aTask>, A2AError> {
+            Ok(self
+                .ids
+                .iter()
+                .filter(|id| ctx.is_none_or(|c| **id == c))
+                .map(|id| self.get_task(id).unwrap())
+                .collect())
+        }
+        fn cancel_task(&self, id: &str) -> Result<A2aTask, A2AError> {
+            self.get_task(id)
+        }
+        fn check_delivery(
+            &self,
+            id: &str,
+            _sender: &str,
+            _msg_id: &str,
+            _interrupt: bool,
+        ) -> Result<DeliveryCheck, SdkA2AError> {
+            if let Some(err) = &self.fail_with {
+                return Err(err.clone());
+            }
+            if !self.contains(id) {
+                return Err(SdkA2AError::task_not_found(id));
+            }
+            Ok(DeliveryCheck::Accept)
+        }
+    }
+
+    #[test]
+    fn routing_and_unknown_target() {
+        let tmp = TempDir::new().unwrap();
+        let t1 = Arc::new(FakeTarget {
+            kind: "alpha",
+            root: tmp.path().into(),
+            ids: vec!["shared", "a1"],
+            fail_with: None,
+        });
+        let t2 = Arc::new(FakeTarget {
+            kind: "beta",
+            root: tmp.path().into(),
+            ids: vec!["shared", "b1"],
+            fail_with: None,
+        });
+        let a2a = RunA2A::new(vec![t1, t2], "test host");
+        // Earlier target wins on shared id, and list_tasks preserves target order.
+        assert_eq!(
+            a2a.get_task("shared").unwrap().status_message.as_deref(),
+            Some("alpha")
+        );
+        assert_eq!(
+            a2a.get_task("b1").unwrap().status_message.as_deref(),
+            Some("beta")
+        );
+        assert_eq!(
+            a2a.list_tasks(None, None)
+                .unwrap()
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["shared", "a1", "shared", "b1"]
+        );
+    }
+
+    #[test]
+    fn slot_map_bounds_and_held_eviction() {
+        let a2a = RunA2A::new(vec![], "test host");
+        let held = a2a.slot("held-run");
+        for i in 0..(MAX_SLOTS + 50) {
+            a2a.slot(&format!("r{i}"));
+        }
+        assert!(lock(&a2a.slots).len() <= MAX_SLOTS);
+        assert!(!lock(&a2a.slots).contains_key("r0"));
+        assert!(Arc::ptr_eq(&held, &a2a.slot("held-run")));
+    }
+
+    #[test]
+    fn enqueue_preserves_context_and_task_ids() {
+        let tmp = TempDir::new().unwrap();
+        let t = FakeTarget {
+            kind: "alpha",
+            root: tmp.path().into(),
+            ids: vec!["r1"],
+            fail_with: None,
+        };
+        let a2a = RunA2A::new(vec![], "test host");
+        let meta = DeliveryMeta {
+            hop: 1,
+            interrupt: false,
+            context_id: Some("ctx-42".into()),
+            task_id: Some("task-99".into()),
+        };
+        a2a.enqueue(&t, "r1", "peer-a", "hello", "m-ctx", meta)
+            .unwrap();
+        let p = Inbox::new(t.inbox_dir("r1")).pending();
+        assert_eq!(
+            (p.len(), p[0].context_id.as_deref(), p[0].task_id.as_deref()),
+            (1, Some("ctx-42"), Some("task-99"))
+        );
+    }
+
+    #[tokio::test]
+    async fn deliver_status_mapping() {
+        let tmp = TempDir::new().unwrap();
+        let ok_t = Arc::new(FakeTarget {
+            kind: "alpha",
+            root: tmp.path().into(),
+            ids: vec!["r1"],
+            fail_with: None,
+        });
+        let err_t = Arc::new(FakeTarget {
+            kind: "broken",
+            root: tmp.path().into(),
+            ids: vec!["r2"],
+            fail_with: Some(SdkA2AError::internal("boom")),
+        });
+        let a2a = Arc::new(RunA2A::new(vec![ok_t, err_t], "a test host"));
+        a2a.set_test_ladder_disabled(true);
+        let app = deliver_router(a2a);
+        for (kind, name, want_st, want_code) in [
+            ("alpha", "r1", StatusCode::OK, None),
+            (
+                "alpha",
+                "missing",
+                StatusCode::NOT_FOUND,
+                Some("unknown_target"),
+            ),
+            ("gamma", "r1", StatusCode::NOT_FOUND, Some("unknown_target")),
+            (
+                "broken",
+                "r2",
+                StatusCode::SERVICE_UNAVAILABLE,
+                Some("target_unreachable"),
+            ),
+        ] {
+            let body = format!(
+                r#"{{"messageId":"m-{kind}-{name}","from":{{"kind":"alpha","name":"s"}},"to":{{"kind":"{kind}","name":"{name}"}},"text":"hi","hop":0}}"#
+            );
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/v1/a2a/deliver")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), want_st, "{kind}/{name}");
+            if let Some(code) = want_code {
+                let bytes = res.into_body().collect().await.unwrap().to_bytes();
+                let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(v["code"].as_str(), Some(code));
+            }
+        }
+    }
+}
