@@ -3,12 +3,13 @@
 # (tokens nested under "token"). A stand-in replaces the program, so no
 # made-up token reaches the provider.
 
-_AGYS_REL=".gemini/antigravity-cli/antigravity-oauth-token"
+# The file counts only beside an empty marker.
+_AGYS_REL=".gemini/antigravity-cli/antigravity-oauth-token-unified"
 
 _agys_file() {
   local expiry
   expiry="$(date -u -d "+$2 minutes" +%Y-%m-%dT%H:%M:%S.000000000Z)"
-  printf '{"token":{"access_token":"%s","token_type":"Bearer","refresh_token":"%s","expiry":"%s","expires_in":3599},"auth_method":"consumer","id_token_email":"stress@example.org"}' \
+  printf '{"token":{"access_token":"%s","token_type":"Bearer","refresh_token":"%s","expiry":"%s","expires_in":3599},"auth_method":"consumer","unified":true,"id_token_email":"stress@example.org"}' \
     "${1:+stress-access-$1}" "${1:+stress-refresh}" "$expiry"
 }
 
@@ -17,14 +18,14 @@ _agys_exec() { kctl -n "$STRESS_NS" exec "deploy/${AGYS_AGENT}-server" -c kubead
 _agys_write() {
   local b64
   b64="$(printf '%s' "$2" | base64 -w0)"
-  _agys_exec "mkdir -p \$(dirname $1) && umask 077 && printf %s $b64 | base64 -d > $1.new && mv $1.new $1"
+  _agys_exec "mkdir -p \$(dirname $1) && umask 077 && printf %s $b64 | base64 -d > $1.new && : > $1-session && mv $1.new $1"
 }
 
 _agys_session_file() { printf '%s/session-data/%s/antigravity/%s' "$AGYS_STATE" "$1" "$_AGYS_REL"; }
 
-_agys_has() { [[ "$(_agys_exec "cat $1")" == "$2" ]]; }
+_agys_has() { [[ "$(_agys_exec "test -e $1-session && cat $1")" == "$2" ]]; }
 
-_agys_gone() { _agys_exec "test ! -e $1"; }
+_agys_gone() { _agys_exec "test ! -e $1 -a ! -e $1-session"; }
 
 # The stand-in never leaves its start screen, so the phase does not become Running.
 _agys_started() { [[ -n "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$1" -o jsonpath='{.status.pid}' 2>/dev/null)" ]]; }
@@ -68,6 +69,7 @@ data:
         echo "Error: Please sign in to view available models. Launch the CLI without arguments to sign in."
         exit 1 ;;
       *--version*) echo 1.0.0; exit 0 ;;
+      *--help*|plugin*) exit 0 ;;
       *--input-format*) sleep 120; exit 0 ;;
     esac
     if [ -s "\$HOME/${_AGYS_REL}" ]; then echo ready; else echo "You are currently not signed in."; fi

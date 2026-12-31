@@ -696,17 +696,27 @@ pub fn credentials_valid(home: &Path) -> bool {
     oauth_creds_valid(home) || token_blob_present(home)
 }
 
+/// The token file the program uses in `home`: the one of 1.6.7 and later beside
+/// its marker, else the older one.
+pub fn antigravity_token_path(home: &Path) -> std::path::PathBuf {
+    use crate::core::run_home::{
+        ANTIGRAVITY_TOKEN, ANTIGRAVITY_UNIFIED, ANTIGRAVITY_UNIFIED_MARKER,
+    };
+    home.join(if home.join(ANTIGRAVITY_UNIFIED_MARKER).exists() {
+        ANTIGRAVITY_UNIFIED
+    } else {
+        ANTIGRAVITY_TOKEN
+    })
+}
+
 /// The pod antigravity layout: the OAuth exchange writes the 0600 token blob to
 /// `$HOME/.gemini/antigravity-cli/antigravity-oauth-token` (and no
 /// oauth_creds.json at all). This is the LAST file antigravity writes, so its
 /// presence (non-empty) doubles as a barrier on the whole write burst:
 /// the wait loop in `submit_code` breaks on it before killing the child.
 fn token_blob_present(home: &Path) -> bool {
-    let token = home
-        .join(".gemini")
-        .join("antigravity-cli")
-        .join("antigravity-oauth-token");
-    std::fs::metadata(&token).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    std::fs::metadata(antigravity_token_path(home))
+        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
 }
 
 /// The `oauth_creds.json` layout: it exists, parses as JSON, and carries
@@ -2240,6 +2250,30 @@ mod tests {
             mgr.slot.lock().unwrap().is_none(),
             "slot cleared on the credentials-first success"
         );
+    }
+
+    /// The program since 1.6.7: another file beside an empty marker, exit 0,
+    /// and a last line without the words of the older versions.
+    #[test]
+    fn test_submit_code_accepts_the_sign_in_file_of_newer_programs() {
+        let tmp = tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let antigravity = tmp.path().join("fake-antigravity-unified");
+        fs::write(
+            &antigravity,
+            "#!/bin/sh\n[ \"$*\" = 'login --no-browser' ] || exit 1\necho 'Open https://antigravity.google/auth?session=unified'\nread code\nd=\"$HOME/.gemini/antigravity-cli\"\nmkdir -p \"$d\"\n: > \"$d/antigravity-oauth-token-unified-session\"\nprintf '{\"token\":{\"access_token\":\"a\"}}' > \"$d/antigravity-oauth-token-unified\"\necho 'Signed in as a@example.org (Google AI Pro).'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&antigravity, fs::Permissions::from_mode(0o755)).unwrap();
+        let config = test_config(tmp.path(), &antigravity);
+        let mgr = production_manager();
+        start_pending(&mgr, &config, &home);
+        mgr.submit_code("ABC").expect("the sign-in is complete");
+        assert!(credentials_valid(&home));
+        // Without the marker the program does not use the file.
+        fs::remove_file(home.join(crate::core::run_home::ANTIGRAVITY_UNIFIED_MARKER)).unwrap();
+        assert!(!credentials_valid(&home));
     }
 
     /// The pod-layout token file: every layout combination.

@@ -370,8 +370,6 @@ pub fn prepare_antigravity_run_home(
     })
 }
 
-/// Sign-in file below `.gemini/antigravity-cli`.
-const TOKEN_FILE: &str = "antigravity-oauth-token";
 /// The user's own settings of the program, relative to
 /// `.gemini/antigravity-cli`. A new session starts with those of the agent, so
 /// it does not ask again for what was already answered on this agent.
@@ -461,20 +459,32 @@ fn take_over_conversation(base_home: &Path, own: &Path, workdir: &Path) -> Resul
 /// so every copy renews itself. Without a sign-in on the agent, one made inside
 /// the session stays.
 fn hand_out_sign_in(base_home: &Path, state_home: &Path) -> Result<()> {
-    let from = cli_dir(base_home).join(TOKEN_FILE);
-    let token = match fs::read(&from) {
-        Ok(token) if !token.is_empty() => token,
-        Ok(_) => return Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e).with_context(|| format!("read '{}'", from.display())),
+    use crate::core::run_home::{
+        ANTIGRAVITY_TOKEN, ANTIGRAVITY_UNIFIED, ANTIGRAVITY_UNIFIED_MARKER,
     };
-    let dir = cli_dir(state_home);
-    let to = dir.join(TOKEN_FILE);
+    for rel in [ANTIGRAVITY_TOKEN, ANTIGRAVITY_UNIFIED] {
+        let from = base_home.join(rel);
+        let token = match fs::read(&from) {
+            Ok(token) if !token.is_empty() => token,
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("read '{}'", from.display())),
+        };
+        replace_file(&state_home.join(rel), &token)?;
+        if rel == ANTIGRAVITY_UNIFIED {
+            replace_file(&state_home.join(ANTIGRAVITY_UNIFIED_MARKER), b"")?;
+        }
+    }
+    Ok(())
+}
+
+fn replace_file(to: &Path, content: &[u8]) -> Result<()> {
+    let dir = to.parent().unwrap_or(Path::new("/"));
     // A temporary file is created with mode 0600.
-    let mut tmp = tempfile::NamedTempFile::new_in(&dir)
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)
         .with_context(|| format!("create a file in '{}'", dir.display()))?;
-    std::io::Write::write_all(&mut tmp, &token)?;
-    tmp.persist(&to)
+    std::io::Write::write_all(&mut tmp, content)?;
+    tmp.persist(to)
         .with_context(|| format!("write '{}'", to.display()))?;
     Ok(())
 }
@@ -576,6 +586,8 @@ pub fn sync_back_antigravity_home(base_home: &Path, run_home: &Path) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TOKEN_FILE: &str = "antigravity-oauth-token";
 
     const ID_A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
     const ID_B: &str = "bbbbbbbb-0000-4000-8000-000000000002";

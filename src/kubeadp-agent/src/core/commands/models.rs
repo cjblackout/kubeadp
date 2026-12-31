@@ -43,11 +43,7 @@ fn credential_stamp_for_home(home: &std::path::Path) -> CredentialStamp {
     let gemini = home.join(".gemini");
     CredentialStamp {
         oauth_creds: file_mtime(&gemini.join("oauth_creds.json")),
-        oauth_token: file_mtime(
-            &gemini
-                .join("antigravity-cli")
-                .join("antigravity-oauth-token"),
-        ),
+        oauth_token: file_mtime(&crate::core::auth::antigravity_token_path(home)),
         api_key: file_mtime(&crate::engine::antigravity::antigravity_api_key_path(home)),
     }
 }

@@ -1833,7 +1833,9 @@ of the run may be alive):
   existed.
 
 The engine sign-in files (`.claude/.credentials.json`,
-`.gemini/oauth_creds.json`, `.gemini/antigravity-cli/antigravity-oauth-token`)
+`.gemini/oauth_creds.json`, `.gemini/antigravity-cli/antigravity-oauth-token`, and since agy 1.6.7
+`antigravity-oauth-token-unified`, which counts only beside the empty marker
+`antigravity-oauth-token-unified-session` that is written and removed with it)
 belong exclusively to the agent; a session or job never holds a sign-in of its
 own. Each run home holds an atomic mode-`0600` copy (never a symlink, because
 engines replace the file on renewal). One implementation in `core::run_home`

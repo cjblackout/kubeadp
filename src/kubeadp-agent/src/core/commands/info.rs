@@ -647,7 +647,7 @@ fn sandbox_section(config: &Config) -> (Value, Vec<String>) {
 
 /// Presence + credential-file mtime, using exactly the paths `auth.rs`
 /// checks: `$HOME/.gemini/oauth_creds.json` or
-/// `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`. No antigravity spawn,
+/// `$HOME/.gemini/antigravity-cli/antigravity-oauth-token[-unified]`. No antigravity spawn,
 /// no network -- files only. Credential contents are never read or printed.
 fn cred_presence() -> (bool, Option<DateTime<Utc>>) {
     let present = crate::core::auth::server_credentials_valid();
@@ -656,11 +656,10 @@ fn cred_presence() -> (bool, Option<DateTime<Utc>>) {
 }
 
 fn credential_mtime(home: &Path) -> Option<DateTime<Utc>> {
-    for rel in [
-        ".gemini/oauth_creds.json",
-        ".gemini/antigravity-cli/antigravity-oauth-token",
+    for path in [
+        home.join(".gemini/oauth_creds.json"),
+        crate::core::auth::antigravity_token_path(home),
     ] {
-        let path = home.join(rel);
         let Ok(meta) = std::fs::metadata(&path) else {
             continue;
         };

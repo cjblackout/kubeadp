@@ -157,6 +157,24 @@ describe('AgentWorkerTabs', () => {
     });
   });
 
+  it('returns to the start of the sign-in when the code is refused', async () => {
+    vi.mocked(api.getAgentWorkerAuthStatus).mockResolvedValue({ authenticated: false, engine: 'antigravity' } as never);
+    vi.mocked(api.getAgentWorkerAuthMethods).mockResolvedValue({
+      engine: 'antigravity',
+      providers: [{ id: 'google', name: 'Google', configured: false, methods: [{ id: 'oauth', label: 'OAuth (Google)', type: 'oauth_code' }] }],
+    } as never);
+    vi.mocked(api.startAgentWorkerAuth).mockResolvedValueOnce({ authenticated: false, engine: 'antigravity', flow_type: 'code', url: 'https://example.org/auth' } as never);
+    vi.mocked(api.submitAgentWorkerAuthCode).mockRejectedValueOnce(new Error('the code was refused'));
+
+    renderWithProviders(<AgentWorkerTabs agent={{ ...mockAgent, engine: 'antigravity' }} tab="auth" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start OAuth Flow' }));
+    fireEvent.change(await screen.findByPlaceholderText('Authorization code'), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Code' }));
+    expect(await screen.findByText(/Sign-in failed: the code was refused/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Start OAuth Flow' })).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Authorization code')).toBeNull();
+  });
+
   it('offers cancel control when auth/start returns 409 auth_in_progress', async () => {
     vi.mocked(api.getAgentWorkerAuthStatus).mockResolvedValue({ authenticated: false, engine: 'claude-code', providers: [] });
     vi.mocked(api.getAgentWorkerAuthMethods).mockResolvedValue({
