@@ -117,7 +117,7 @@ webhook:
 agent:
   image:
     repository: ghcr.io/cjblackout/kubeadp-agent
-    digest: sha256:0a5ac3f57a5843b66d1de0a479f06aa292d934410668142ade3181883ac59319
+    digest: sha256:212ebbad1e31a4c3eecc72a10c30c654bc502e04826ff1c5ce01b1626d659c68
     tag: ""
     pullPolicy: IfNotPresent
 
