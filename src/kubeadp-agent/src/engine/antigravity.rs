@@ -1395,14 +1395,12 @@ impl Engine for AntigravityEngine {
         }
         let home = &config.home;
         let _ = delete_antigravity_api_key(home);
-        let _ =
-            crate::core::auth::remove_secret_file(&home.join(".gemini").join("oauth_creds.json"));
-        let _ = crate::core::auth::remove_secret_file(
-            &home
-                .join(".gemini")
-                .join("antigravity-cli")
-                .join("antigravity-oauth-token"),
-        );
+        for rel in crate::core::run_home::ANTIGRAVITY_SIGN_IN
+            .iter()
+            .chain([&crate::core::run_home::ANTIGRAVITY_UNIFIED_MARKER])
+        {
+            let _ = crate::core::auth::remove_secret_file(&home.join(rel));
+        }
         let removed =
             crate::core::antigravity_home::remove_sign_in_from_sessions(&config.state_root);
         crate::core::commands::models::invalidate_antigravity_models_cache();

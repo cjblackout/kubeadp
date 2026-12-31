@@ -46,6 +46,7 @@ This page translates common condition reasons, banners, and status messages into
 | What you see | What it means | What to do |
 | --- | --- | --- |
 | `EngineSetupRequired` | An Antigravity session has `acceptTerms: false` or engine setup is incomplete. | Set `acceptTerms: true` or ask an operator to finish engine setup. |
+| **Signed out** badge (`EngineSignedOut`) | The engine of the Session has no valid sign-in. | Sign in on the **Auth** tab of the Agent or ask an operator. The conversation is kept. |
 | `MemoryReady` = `False` (`SavesFailing`) | Hindsight memory saves have been failing for more than 10 minutes. | Check the Agent memory status and ask an operator to verify the Hindsight API URL and key. |
 | Forbidden (`403`) banner or missing **Logs** / **Create** | Your Kubernetes role does not permit that action. | Ask an operator to grant the required permission (see [Permissions](../operator-guide/permissions.md)). |
 | Terminal opens read-only | You have `get` but not `update` on `agentsessions/terminal` (or opened a read-only share link). | Ask an operator for `update` permission if you need to type. |

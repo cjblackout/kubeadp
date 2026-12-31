@@ -230,7 +230,7 @@ def main():
             except Exception:
                 pass
             sys.exit(0)
-    if argv == ["--print", "agent-run auth"]:
+    if argv == ["login", "--no-browser"]:
         common.invocation_log("antigravity", argv, "auth-login", None, 0)
         sys.stdout.write("https://oauth.example.com/antigravity/start?code=MOCK-ANTIGRAVITY-1\n")
         sys.stdout.flush()

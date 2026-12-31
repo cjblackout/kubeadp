@@ -102,18 +102,46 @@ const SHARED_OPENCODE: &[&str] = &[".local/share/opencode", ".local/state/openco
 /// agent, so that every running session, running job and the next run use it.
 pub const SIGN_IN: &[&str] = &[
     ".claude/.credentials.json",
+    ANTIGRAVITY_UNIFIED,
     ".gemini/oauth_creds.json",
-    ".gemini/antigravity-cli/antigravity-oauth-token",
+    ANTIGRAVITY_TOKEN,
 ];
+
+/// The sign-in of an Antigravity program before 1.6.7.
+pub const ANTIGRAVITY_TOKEN: &str = ".gemini/antigravity-cli/antigravity-oauth-token";
+
+/// The sign-in the program makes since 1.6.7. It counts only beside the empty
+/// [`ANTIGRAVITY_UNIFIED_MARKER`]; with the marker the older file is ignored.
+/// The two belong to different clients, so neither can be turned into the other.
+pub const ANTIGRAVITY_UNIFIED: &str = ".gemini/antigravity-cli/antigravity-oauth-token-unified";
+pub const ANTIGRAVITY_UNIFIED_MARKER: &str =
+    ".gemini/antigravity-cli/antigravity-oauth-token-unified-session";
 
 /// Sign-in files owned by Claude Code.
 pub const CLAUDE_SIGN_IN: &[&str] = &[".claude/.credentials.json"];
 
 /// Sign-in files owned by Antigravity.
 pub const ANTIGRAVITY_SIGN_IN: &[&str] = &[
+    ANTIGRAVITY_UNIFIED,
     ".gemini/oauth_creds.json",
-    ".gemini/antigravity-cli/antigravity-oauth-token",
+    ANTIGRAVITY_TOKEN,
 ];
+
+/// Lets the marker follow its file after `rel` was written to or removed from
+/// `home`: a marker alone would hide the older sign-in.
+fn settle_marker(home: &Path, rel: &str) -> Result<()> {
+    if rel != ANTIGRAVITY_UNIFIED {
+        return Ok(());
+    }
+    let marker = Path::new(ANTIGRAVITY_UNIFIED_MARKER);
+    let marked = read_file(home, marker, MAX_SIGN_IN_BYTES).is_some();
+    let signed_in = read_file(home, Path::new(rel), MAX_SIGN_IN_BYTES).is_some();
+    match (signed_in, marked) {
+        (true, false) => write_file_beneath_0600(home, marker, b"", SystemTime::now()),
+        (false, true) => remove_beneath(home, marker).context("remove the sign-in marker"),
+        _ => Ok(()),
+    }
+}
 
 /// Per-agent lock table serialising all sign-in reads/writes/propagations so an
 /// older copy can never replace a newer one.
@@ -193,7 +221,7 @@ pub fn parse_complete_sign_in(rel: &str, content: &[u8]) -> Option<SignInMeta> {
             };
             Some(SignInMeta { expires_at_ms })
         }
-        ".gemini/antigravity-cli/antigravity-oauth-token" => {
+        ANTIGRAVITY_TOKEN | ANTIGRAVITY_UNIFIED => {
             let text = std::str::from_utf8(content).ok()?.trim();
             if text.is_empty() || text.starts_with('<') {
                 return None;
@@ -203,6 +231,19 @@ pub fn parse_complete_sign_in(rel: &str, content: &[u8]) -> Option<SignInMeta> {
                 let obj = val.as_object()?;
                 if obj.is_empty() {
                     return None;
+                }
+                // The program keeps its credentials nested under `token`, with
+                // the expiry as an RFC 3339 time.
+                if let Some(token) = val.get("token").filter(|t| t.is_object()) {
+                    if non_empty_str(token, "access_token").is_none()
+                        && non_empty_str(token, "refresh_token").is_none()
+                    {
+                        return None;
+                    }
+                    let expires_at_ms = non_empty_str(token, "expiry")
+                        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                        .and_then(|t| u64::try_from(t.timestamp_millis()).ok());
+                    return Some(SignInMeta { expires_at_ms });
                 }
                 // A JSON token blob must hold a credential field, never an
                 // error payload or unrelated JSON object.
@@ -502,6 +543,7 @@ pub fn prepare(agent_home: &Path, home: &Path, opencode_data: bool) -> Result<Ru
             // Signed out on the agent: no copy stays behind.
             if !agent_home.join(name).exists() {
                 remove(&home.join(name))?;
+                settle_marker(home, name)?;
             }
         }
         let Ok(entries) = fs::read_dir(&from) else {
@@ -828,7 +870,7 @@ pub fn remove_sign_in_from_all_runs(state_root: &Path, files: &[&'static str]) -
     for run_home in all_run_homes(state_root) {
         for rel in files {
             match remove_beneath(&run_home, Path::new(rel)) {
-                Ok(()) => {}
+                Ok(()) => settle_marker(&run_home, rel)?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => {
                     return Err(e).with_context(|| {
@@ -926,7 +968,9 @@ fn hand_out_locked(
                     continue;
                 }
             }
-            match write_file_beneath_0600(&run_home, Path::new(rel), &agent_bytes, agent_mtime) {
+            match write_file_beneath_0600(&run_home, Path::new(rel), &agent_bytes, agent_mtime)
+                .and_then(|()| settle_marker(&run_home, rel))
+            {
                 Ok(()) => *counts.entry(rel).or_insert(0) += 1,
                 Err(e) => {
                     tracing::warn!(
@@ -964,12 +1008,22 @@ fn sync_one_run_locked(
         let (current_bytes, current_mtime) =
             match read_agent_file(agent_home, rel, MAX_SIGN_IN_BYTES) {
                 AgentFileState::Present { content, modified } => (content, modified),
+                // The program of the run moved the older sign-in of the agent
+                // to the newer form.
+                AgentFileState::Missing
+                    if rel == ANTIGRAVITY_UNIFIED
+                        && files.contains(&ANTIGRAVITY_TOKEN)
+                        && has_agent_sign_in(agent_home, ANTIGRAVITY_TOKEN) =>
+                {
+                    (Vec::new(), UNIX_EPOCH)
+                }
                 AgentFileState::Missing => {
                     // Agent is genuinely signed out (ENOENT): never accept a
                     // sign-in back from a run, and drop any stale copy left inside
                     // the run home.
                     if remove_beneath(home, Path::new(rel)).is_ok() {
                         outcome.removed.push(rel);
+                        settle_marker(home, rel)?;
                     }
                     continue;
                 }
@@ -995,6 +1049,7 @@ fn sync_one_run_locked(
                 let new_exp = parse_complete_sign_in(rel, cand_bytes).and_then(|m| m.expires_at_ms);
                 write_file(&target, cand_bytes)
                     .with_context(|| format!("take over the renewed sign-in '{rel}'"))?;
+                settle_marker(agent_home, rel)?;
                 // Preserve the newer modification time on the agent file.
                 if let Ok(f) = fs::File::options().write(true).open(&target) {
                     let _ = f.set_modified(cand_mtime);
@@ -1027,9 +1082,16 @@ fn sync_one_run_locked(
                             &current_bytes,
                             current_mtime,
                         )?;
+                        settle_marker(home, rel)?;
                         outcome.handed_out.push(rel);
                     }
                 }
+            } else if current_bytes.is_empty()
+                && !candidate.is_some_and(|(c, _)| parse_complete_sign_in(rel, &c).is_some())
+            {
+                // The run has no usable newer form either: the older one counts.
+                let _ = remove_beneath(home, Path::new(rel));
+                settle_marker(home, rel)?;
             }
         }
     }
@@ -1781,6 +1843,123 @@ mod tests {
         assert!(parse_complete_sign_in(rel, br#"{"error":"invalid_grant"}"#).is_none());
         assert!(parse_complete_sign_in(rel, br#"{"unrelated":true}"#).is_none());
         assert!(parse_complete_sign_in(rel, b"<html>502 Bad Gateway</html>").is_none());
+    }
+
+    #[test]
+    fn antigravity_sign_in_in_the_form_of_the_program_is_shared() {
+        for rel in [ANTIGRAVITY_TOKEN, ANTIGRAVITY_UNIFIED] {
+            sign_in_of_the_program_is_shared(rel);
+        }
+    }
+
+    fn sign_in_of_the_program_is_shared(rel: &str) {
+        let marked = |home: &Path| home.join(ANTIGRAVITY_UNIFIED_MARKER).exists();
+        let blob = |access: &str, refresh: &str, expiry: &str| {
+            serde_json::json!({
+                "token": {
+                    "access_token": access, "token_type": "Bearer",
+                    "refresh_token": refresh, "expiry": expiry, "expires_in": 3599,
+                },
+                "auth_method": "consumer", "id_token_email": "a@example.org",
+            })
+            .to_string()
+        };
+        let first = blob("at-1", "rt", "2099-01-01T10:00:00.533575271Z");
+        let renewed = blob("at-2", "rt", "2099-01-01T11:00:00.1Z");
+        assert_eq!(
+            parse_complete_sign_in(rel, first.as_bytes()).and_then(|m| m.expires_at_ms),
+            Some(4_070_944_800_533)
+        );
+        let blank = blob("", "", "2099-01-01T12:00:00Z");
+        assert!(parse_complete_sign_in(rel, blank.as_bytes()).is_none());
+
+        let tmp = tempfile::tempdir().unwrap();
+        let agent = agent_home(tmp.path());
+        let state_root = tmp.path().join("state");
+        let states: Vec<PathBuf> = ["s1", "s2"]
+            .iter()
+            .map(|s| crate::core::antigravity_home::session_state_home(&state_root, s))
+            .collect();
+        for state in &states {
+            fs::create_dir_all(state.join(rel).parent().unwrap()).unwrap();
+        }
+        let read = |home: &Path| fs::read_to_string(home.join(rel)).unwrap();
+        let mut watcher = SignInWatcher::new();
+        let mut sync = || {
+            watcher
+                .sync_if_changed(&agent, &state_root, SIGN_IN)
+                .unwrap()
+        };
+
+        // A sign-in on the agent reaches the running sessions.
+        write(agent.join(rel), &first);
+        sync();
+        assert!(states.iter().all(|s| read(s) == first));
+        assert!(states
+            .iter()
+            .all(|s| marked(s) == (rel == ANTIGRAVITY_UNIFIED)));
+        // A renewal in one session reaches the agent and the other session.
+        fs::write(states[0].join(rel), &renewed).unwrap();
+        sync();
+        assert_eq!(read(&agent), renewed);
+        assert_eq!(read(&states[1]), renewed);
+        // An empty copy is refilled and never taken over.
+        fs::write(states[1].join(rel), &blank).unwrap();
+        sync();
+        assert_eq!(read(&agent), renewed);
+        assert_eq!(read(&states[1]), renewed);
+        // A sign-out leaves neither the file nor the marker behind.
+        fs::remove_file(agent.join(rel)).unwrap();
+        sync();
+        assert!(states.iter().all(|s| !s.join(rel).exists() && !marked(s)));
+    }
+
+    #[test]
+    fn older_antigravity_sign_in_moved_by_a_run_reaches_the_agent() {
+        let blob = |expiry: &str| {
+            format!(
+                r#"{{"token":{{"access_token":"a","refresh_token":"r","expiry":"{expiry}"}},"auth_method":"consumer"}}"#
+            )
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let agent = agent_home(tmp.path());
+        let state_root = tmp.path().join("state");
+        let state = crate::core::antigravity_home::session_state_home(&state_root, "s1");
+        fs::create_dir_all(state.join(ANTIGRAVITY_TOKEN).parent().unwrap()).unwrap();
+        let (old, new) = (blob("2099-01-01T10:00:00Z"), blob("2099-01-01T11:00:00Z"));
+        write(agent.join(ANTIGRAVITY_TOKEN), &old);
+        fs::write(state.join(ANTIGRAVITY_UNIFIED), &new).unwrap();
+        fs::write(state.join(ANTIGRAVITY_UNIFIED_MARKER), "").unwrap();
+
+        sync_sign_in(&agent, &state_root, &state, SIGN_IN).unwrap();
+        for home in [&agent, &state] {
+            assert_eq!(
+                fs::read_to_string(home.join(ANTIGRAVITY_UNIFIED)).unwrap(),
+                new
+            );
+            assert!(home.join(ANTIGRAVITY_UNIFIED_MARKER).exists());
+        }
+
+        // A run whose newer sign-in is gone falls back to the older one.
+        fs::remove_file(agent.join(ANTIGRAVITY_UNIFIED)).unwrap();
+        fs::write(state.join(ANTIGRAVITY_UNIFIED), "").unwrap();
+        sync_sign_in(&agent, &state_root, &state, SIGN_IN).unwrap();
+        assert!(!state.join(ANTIGRAVITY_UNIFIED_MARKER).exists());
+        assert!(state.join(ANTIGRAVITY_TOKEN).exists());
+        write(agent.join(ANTIGRAVITY_UNIFIED), &new);
+
+        // An agent without any sign-in accepts none.
+        for rel in [
+            ANTIGRAVITY_TOKEN,
+            ANTIGRAVITY_UNIFIED,
+            ANTIGRAVITY_UNIFIED_MARKER,
+        ] {
+            fs::remove_file(agent.join(rel)).unwrap();
+        }
+        sync_sign_in(&agent, &state_root, &state, SIGN_IN).unwrap();
+        assert!(!agent.join(ANTIGRAVITY_UNIFIED).exists());
+        assert!(!state.join(ANTIGRAVITY_UNIFIED).exists());
+        assert!(!state.join(ANTIGRAVITY_UNIFIED_MARKER).exists());
     }
 
     #[test]

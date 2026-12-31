@@ -132,6 +132,13 @@ check pkg-config 'pkg-config --version'
 # antigravity at the core's default antigravity_path: executable plus --version where it is
 # supported (it is a Node-backed CLI; --version may fall back to --help).
 check_version agy /usr/local/libexec/agy
+# The sign-in of the console reads the link from this command, which changes
+# between versions of the program.
+agy_login=$( (sleep 15 | HOME=$(mktemp -d) timeout 40 /usr/local/libexec/agy login --no-browser) 2>&1 || true)
+case "$agy_login" in
+  *https://*) echo "ok agy-login: prints the sign-in link" ;;
+  *) fail "agy-login" "no sign-in link: $(printf '%s\n' "$agy_login" | sed -n '1p')" ;;
+esac
 
 # kubeadp-cli comes with the image (unified worker/cluster-plane CLI); its
 # --version must print the calendar version baked in from the

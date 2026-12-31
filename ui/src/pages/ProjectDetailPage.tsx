@@ -279,7 +279,6 @@ export const ProjectDetailPage: React.FC = () => {
         return (
           <span className="font-mono text-xs text-stone-600">
             <EngineLabel engine={agent.engine || 'opencode'} />
-            {agent.engineSource === 'default' && <span className="text-stone-400 ml-1">(default)</span>}
           </span>
         );
       },
@@ -493,7 +492,7 @@ export const ProjectDetailPage: React.FC = () => {
                         onChange={setSelectedAgentToAdd}
                         options={availableAgentsToAdd.map((a) => ({
                           value: a.name,
-                          label: `${a.name} — ${engineDisplayName(a.engine || 'opencode')}${a.engineSource === 'default' ? ' (default)' : ''}`,
+                          label: `${a.name} — ${engineDisplayName(a.engine || 'opencode')}`,
                           icon: <EngineLogo engine={a.engine || 'opencode'} />,
                         }))}
                         placeholder="Select agent"

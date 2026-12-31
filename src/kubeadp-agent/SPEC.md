@@ -1365,8 +1365,8 @@ on mesh identity.
 
 Per engine:
 - **antigravity** — the OAuth device flow manager (`core/auth.rs`): spawns
-  `<antigravity> --print "agent-run auth"` (the antigravity print-mode argument,
-  which makes it print its HTTPS URL to stdout), waits for that URL, accepts the
+  `<antigravity> login --no-browser` (prints its HTTPS URL to stdout and reads
+  the code from stdin), waits for that URL, accepts the
   pasted code on the child PTY, and records the provider credentials
   (`~/.gemini/oauth_creds.json` etc.). `auth_status` reports whether valid
   credentials already exist in the home; `auth_start` answers
@@ -1715,7 +1715,7 @@ JSON, snake_case keys, no renames; unknown keys are a hard parse error
 | `hide` | paths | `["/workspace/.agent-jobs"]` (or `<workspace_root>/<jobs_dir_name>`); the `jobs` and `sessions` folders of every project are always added | paths hidden from the agent |
 | `tmp` | string | `"auto"` | private tmp: `""` off; `"auto"` → `/tmp/agent-sandbox-<agent_id\|agent>` (a helper: `…-helper-<pid>`); else verbatim |
 | `secret` | object | absent | secret channel `{fd, dest}` |
-| `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID","GIT_AUTHOR_NAME","GIT_AUTHOR_EMAIL","GIT_COMMITTER_NAME","GIT_COMMITTER_EMAIL","KUBEADP_SERVER_CA_FILE","CLAUDE_CODE_AUTO_COMPACT_WINDOW","DISABLE_AUTO_COMPACT","AGY_CLI_AUTO_COMPACT_OVERRIDE"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE` - with the single exception of `KUBEADP_TOKEN_FILE` whose value is the `server-token` inside the run's own private directory named by the policy (`run_access_dir`), §6.6a - and `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |
+| `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID","GIT_AUTHOR_NAME","GIT_AUTHOR_EMAIL","GIT_COMMITTER_NAME","GIT_COMMITTER_EMAIL","KUBEADP_SERVER_CA_FILE","CLAUDE_CODE_AUTO_COMPACT_WINDOW","DISABLE_AUTO_COMPACT","AGY_CLI_AUTO_COMPACT_OVERRIDE","DISABLE_AUTOUPDATER","OPENCODE_DISABLE_AUTOUPDATE","AGY_CLI_DISABLE_AUTO_UPDATE"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE` - with the single exception of `KUBEADP_TOKEN_FILE` whose value is the `server-token` inside the run's own private directory named by the policy (`run_access_dir`), §6.6a - and `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |
 | `net` | `host`/`shared`/`relay` | `host` | `shared` = legacy alias of `host` |
 
 `grants` (`GrantsConfig`): `ro_paths`,
@@ -1833,7 +1833,9 @@ of the run may be alive):
   existed.
 
 The engine sign-in files (`.claude/.credentials.json`,
-`.gemini/oauth_creds.json`, `.gemini/antigravity-cli/antigravity-oauth-token`)
+`.gemini/oauth_creds.json`, `.gemini/antigravity-cli/antigravity-oauth-token`, and since agy 1.6.7
+`antigravity-oauth-token-unified`, which counts only beside the empty marker
+`antigravity-oauth-token-unified-session` that is written and removed with it)
 belong exclusively to the agent; a session or job never holds a sign-in of its
 own. Each run home holds an atomic mode-`0600` copy (never a symlink, because
 engines replace the file on renewal). One implementation in `core::run_home`
@@ -1880,6 +1882,10 @@ older copy can never overwrite a newer one:
   `authentication_error` / `invalid_api_key` or status `401`) is appended to
   the main conversation transcript after process start with no later non-error
   assistant answer. Terminal output is never matched.
+- An Antigravity session is marked signed out while it waits at the sign-in
+  screen of the program, or when the sign-in of the agent it started with is
+  gone; it restarts under the same rule. A key (`GEMINI_API_KEY`, or the one
+  stored on the agent) counts as a sign-in.
 - When a structured authentication error is active, or the Remote Control of
   the process has been off for 30 s after it was on (a quiet session writes no
   error when its sign-in is lost), a valid sign-in that

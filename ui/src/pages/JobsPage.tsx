@@ -261,25 +261,12 @@ function JobsPage() {
         label: 'Engine',
         hideBelow: 'md',
         mobileRole: 'hidden',
-        render: (job) => (
-          <div className="flex flex-col gap-0.5">
-            {job.worker?.engine && (
-              <EngineLabel engine={job.worker.engine} className="text-xs font-mono text-stone-600" />
-            )}
-            {job.worker?.model && (
-              <span className="text-[11px] text-stone-500 font-mono max-w-[140px] truncate" title={job.worker.model}>
-                {job.worker.model}
-              </span>
-            )}
-            {job.worker?.diff && ((job.worker.diff.files ?? 0) > 0 || (job.worker.diff.additions ?? 0) > 0 || (job.worker.diff.deletions ?? 0) > 0) ? (
-              <div className="flex items-center gap-1 text-[11px] font-mono">
-                <span className="text-stone-500">{job.worker.diff.files} files</span>
-                <span className="text-emerald-600 font-semibold">+{job.worker.diff.additions}</span>
-                <span className="text-rose-600 font-semibold">-{job.worker.diff.deletions}</span>
-              </div>
-            ) : null}
-          </div>
-        ),
+        render: (job) =>
+          job.worker?.engine ? (
+            <EngineLabel engine={job.worker.engine} className="text-xs font-mono text-stone-600" />
+          ) : (
+            <span className="text-xs text-stone-400 font-mono">—</span>
+          ),
       },
       {
         key: 'labels',

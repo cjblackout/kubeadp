@@ -23,6 +23,16 @@ describe('SessionsPage', () => {
     expect(within(table).queryByRole('columnheader', { name: /^State\b/ })).toBeNull();
   });
 
+  it('shows only the engine in the Engine column', async () => {
+    const list = await api.listAllAgentSessions();
+    const session = { ...list.sessions[0], engine: 'antigravity', spec: { ...list.sessions[0].spec!, model: 'some-model' } };
+    vi.spyOn(api, 'listAllAgentSessions').mockResolvedValue({ sessions: [session], total: 1 });
+    renderWithProviders(<SessionsPage />, { initialEntries: ['/sessions'] });
+    const table = await screen.findByRole('table', { name: 'Sessions' });
+    expect(await within(table).findByText('Antigravity')).toBeInTheDocument();
+    expect(within(table).queryByText('some-model')).toBeNull();
+  });
+
   it('shows a colored state dot to the left of each session name', async () => {
     renderWithProviders(<SessionsPage />, { initialEntries: ['/sessions'] });
     const table = await screen.findByRole('table', { name: 'Sessions' });

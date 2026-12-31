@@ -71,7 +71,14 @@ Never place API keys inline in `spec.config`. For your own OpenAI-compatible ser
 
 Every Agent has a single sign-in per engine; Sessions and Jobs hold only copies of it. A daemon-level sync loop keeps the Agent's sign-in and all running Sessions and Jobs aligned within a few seconds without reading unchanged files. A failed renewal, empty file, expired copy, or transient read error never overwrites or removes the Agent's sign-in.
 
-An expired access token accompanied by a valid refresh token is normal — an idle engine renews it on its next request and is not restarted. If a renewal race occurs when several Sessions expire at the same time, the newest valid renewal wins and every other Session receives it. When a Session records a structured authentication error (or the Agent has no sign-in at all), the Session reports `EngineSignedOut=True` (`NotSignedIn`) and shows a **Signed out** badge in the console. After you sign in again on the **Auth** tab of the Agent, only Sessions that recorded an authentication error restart automatically once they are idle, resuming their conversation; healthy Sessions and Sessions that renewed themselves are not restarted.
+An expired access token accompanied by a valid refresh token is normal — an idle engine renews it on its next request and is not restarted. If several Sessions renew at the same time, the newest valid renewal wins and every other Session receives it.
+
+When a Session records a structured authentication error (or the Agent has no sign-in at all), the Session reports `EngineSignedOut=True` (`NotSignedIn`) and shows a **Signed out** badge in the console. After you sign in again on the **Auth** tab of the Agent, a signed-out Claude Code Session restarts by itself once it is idle and resumes its conversation when one of these is true:
+
+- It recorded an authentication error.
+- Its Remote Control went off after it was on and stayed off for 30 seconds. A Session nobody writes to records no error when it loses its sign-in, so its state can stay healthy until then.
+
+A Session restarts at most once per new sign-in. Healthy Sessions and Sessions that renewed themselves are not restarted. An Antigravity Session waits at the sign-in screen of the program while the Agent is signed out. It is reported as signed out and restarts by itself once the Agent has a sign-in.
 
 Signing out on the **Auth** tab removes the sign-in from the Agent and from all of its Session and Job copies.
 

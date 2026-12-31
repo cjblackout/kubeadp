@@ -3196,8 +3196,8 @@ EOF
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
-    # Wait for at least 3 runs to finish
-    for _ in $(seq 1 80); do
+    # Wait for at least 3 runs to finish; a busy machine needs seconds per start.
+    for _ in $(seq 1 600); do
         local count
         count=$(grep -c "exit=1" "$log_file" 2>/dev/null || true)
         count=${count:-0}
@@ -3223,7 +3223,7 @@ EOF
     if [ "$growth_ok" -eq 1 ]; then
         rec "T49" "PASS" "sliding window backoff increased delay on subsequent crashes (d1=${d1}s, d2=${d2}s)"
     else
-        rec "T49" "FAIL" "sliding window backoff did not grow (delays: ${delays[*]:-none})"
+        rec "T49" "FAIL" "sliding window backoff did not grow, or a restart came early (delays: ${delays[*]:-none}; starts: ${starts[*]:-none}; exits: ${exits[*]:-none})"
     fi
 }
 

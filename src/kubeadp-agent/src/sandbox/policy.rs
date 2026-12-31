@@ -113,8 +113,16 @@ fn default_tmp() -> String {
     "auto".to_string()
 }
 
+/// The variables that switch off the automatic updates of the engines. The image
+/// sets them, and the sandbox lets them through to every run.
+pub const NO_AUTO_UPDATE_ENV: [&str; 3] = [
+    "DISABLE_AUTOUPDATER",
+    "OPENCODE_DISABLE_AUTOUPDATE",
+    "AGY_CLI_DISABLE_AUTO_UPDATE",
+];
+
 fn default_env_allow() -> Vec<String> {
-    vec![
+    let mut names = vec![
         "PATH".to_string(),
         "HOME".to_string(),
         "LANG".to_string(),
@@ -150,7 +158,9 @@ fn default_env_allow() -> Vec<String> {
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(),
         "DISABLE_AUTO_COMPACT".to_string(),
         "AGY_CLI_AUTO_COMPACT_OVERRIDE".to_string(),
-    ]
+    ];
+    names.extend(NO_AUTO_UPDATE_ENV.map(str::to_string));
+    names
 }
 
 /// The `net` values the policy accepts. `shared` is the legacy alias of the

@@ -20,7 +20,7 @@ spec:
   source:
     repoURL: ghcr.io/cjblackout/helm-charts
     chart: kubeadp
-    targetRevision: 2026.12.2
+    targetRevision: 2026.12.3
     helm:
       values: |
         server:

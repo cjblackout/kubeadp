@@ -462,9 +462,6 @@ function AgentDetailPage() {
                 <h2 className="font-display text-xl font-bold text-stone-900 break-words">{agent.name}</h2>
                 <span className="text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200">
                   <EngineLabel engine={agent.engine || 'opencode'} />
-                  {agent.engineSource === 'default' && (
-                    <span className="text-stone-500 ml-1">(default)</span>
-                  )}
                 </span>
                 <AgentStatusBadge
                   suspended={agent.serverStatus?.suspended}

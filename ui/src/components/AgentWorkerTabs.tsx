@@ -260,7 +260,14 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       refetchAuth();
       refetchAuthMethods();
     },
-    onError: (err: Error) => addToast(`Failed to submit code: ${err.message}`, 'error'),
+    // The agent ends the flow with the code, whatever the result: start again.
+    onError: (err: Error) => {
+      addToast(`Sign-in failed: ${err.message}. Start the sign-in again.`, 'error');
+      setAuthCode('');
+      setAuthStartResult(null);
+      refetchAuth();
+      refetchAuthMethods();
+    },
   });
 
   const cancelAuthMutation = useMutation({

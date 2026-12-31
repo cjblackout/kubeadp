@@ -445,12 +445,10 @@ case "$1" in
         ;;
     esac
     exit 0 ;;
-  --print)
-    # The antigravity OAuth login is spawned with the LONG print flag and the prompt as
-    # a single argument: `agy --print "agent-run auth"` (PTY stdin) -- prints
-    # the URL, reads the pasted code, confirms. The antigravity JOB uses the short `-p`
-    # form instead.
-    if [ "$2" = "agent-run auth" ]; then
+  login)
+    # The antigravity OAuth login: `agy login --no-browser` (PTY stdin) prints
+    # the URL, reads the pasted code, confirms.
+    if [ "$2" = "--no-browser" ]; then
       printf '%s\n' 'Visit https://example.com/oauth/start to sign in'
       read _code
       printf '%s\n' 'authentication completed'
