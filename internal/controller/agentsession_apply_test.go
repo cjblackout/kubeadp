@@ -88,7 +88,8 @@ func TestClassifySessionChange(t *testing.T) {
 
 func TestRenderOrchestratorConfigWithSessionsApply(t *testing.T) {
 	sessions := []kubeadpv1alpha1.AgentSession{
-		{ObjectMeta: metav1.ObjectMeta{Name: "alpha"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "alpha"}, Status: kubeadpv1alpha1.AgentSessionStatus{WorkDir: "/workspace/sessions/alpha"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "without-folder"}},
 	}
 	oldAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch"},
@@ -101,7 +102,7 @@ func TestRenderOrchestratorConfigWithSessionsApply(t *testing.T) {
 		t.Fatalf("unmarshal old config: %v", err)
 	}
 	if len(oldCfg.Sessions) != 1 {
-		t.Fatalf("expected 1 session without sessions.apply, got %d", len(oldCfg.Sessions))
+		t.Fatalf("expected only the session with a decided folder without sessions.apply, got %d", len(oldCfg.Sessions))
 	}
 
 	newAgent := oldAgent.DeepCopy()

@@ -497,6 +497,11 @@ func RenderOrchestratorConfigWithTerms(agent *kubeadpv1alpha1.Agent, sessions []
 	}
 	if !AgentHasFeature(agent, kubeadp.FeatureSessionsApply) {
 		for _, s := range sortedSessions(sessions) {
+			// The engine ties a conversation to the folder it starts in, so a
+			// session without a decided folder is left to its own controller.
+			if !sessionPlaced(&s) && s.Spec.Repo == nil {
+				continue
+			}
 			cfg.Sessions = append(cfg.Sessions, renderSupervisorSession(agent, &s, workspaceDir))
 		}
 	}
