@@ -122,7 +122,7 @@ pub async fn run() -> Result<()> {
         let a2a_deliver = crate::run::a2a::deliver_router(Arc::clone(&a2a));
         let a2a_routes = crate::core::a2a::a2a_router(
             a2a_model,
-            Arc::clone(&a2a),
+            Arc::clone(&a2a) as Arc<dyn crate::core::a2a::TaskBackend>,
             Some(a2a.message_sink()),
             crate::server::auth::auth_verifier_from_state(&auth_state),
         );

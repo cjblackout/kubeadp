@@ -507,7 +507,7 @@ mod tests {
         };
         let app = a2a_router(
             model.clone(),
-            Arc::clone(&a2a),
+            Arc::clone(&a2a) as Arc<dyn TaskBackend>,
             Some(a2a.message_sink()),
             None,
         );
@@ -560,7 +560,7 @@ mod tests {
         });
         let authed = a2a_router(
             model,
-            Arc::clone(&a2a),
+            Arc::clone(&a2a) as Arc<dyn TaskBackend>,
             Some(a2a.message_sink()),
             Some(auth),
         );
