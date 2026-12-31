@@ -18,24 +18,29 @@ import ResourceTable, {
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { useFilterState, useSortState } from '../hooks/useFilterState';
-import { RESOURCE_KINDS, type ResourceKindId, type ResourceKindSpec } from './resourceKinds';
+import type { ResourceKindSpec } from './kinds/types';
 
-/** Single generic list page driven by a kind entry in RESOURCE_KINDS. */
-export default function ResourceListPage({ kind }: { kind: ResourceKindId }) {
-  const spec = RESOURCE_KINDS[kind] as ResourceKindSpec<unknown>;
+/** Generic list page driven solely by a ResourceKindSpec. */
+export default function ResourceListPage<T>({ spec }: { spec: ResourceKindSpec<T> }) {
   const { namespace, isAllNamespaces } = useNamespace();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
   const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState(spec.defaultSort[0], spec.defaultSort[1]);
-  const [deleteTarget, setDeleteTarget] = useState<unknown | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<T | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [suspendPending, setSuspendPending] = useState<string | null>(null);
 
   const list = spec.useList({ namespace, isAllNamespaces, filters, sort });
   const extra = spec.useExtraRowActions?.();
-  const columns = useMemo(() => spec.columns(list.rows, isAllNamespaces), [spec, list.rows, isAllNamespaces]);
-  const invalidate = () => (spec.invalidateKeys ?? [spec.queryKey]).forEach((k) => void queryClient.invalidateQueries({ queryKey: [k] }));
+  const columns = useMemo(
+    () => spec.columns(list.rows, isAllNamespaces),
+    [spec, list.rows, isAllNamespaces],
+  );
+  const invalidate = () =>
+    (spec.invalidateKeys ?? [spec.queryKey]).forEach((k) =>
+      void queryClient.invalidateQueries({ queryKey: [k] }),
+    );
 
   const selection = useBatchSelection({
     noun: spec.noun,
@@ -44,11 +49,13 @@ export default function ResourceListPage({ kind }: { kind: ResourceKindId }) {
     nameOf: spec.getSelectionName ?? spec.getName,
     actions: spec.selection?.actions ?? [],
     view: JSON.stringify([isAllNamespaces, namespace, list.selectionView, filters]),
-    complete: spec.selection?.isComplete ? spec.selection.isComplete(list.pagination, list.rows) : true,
+    complete: spec.selection?.isComplete
+      ? spec.selection.isComplete(list.pagination, list.rows)
+      : true,
     onDone: invalidate,
   });
 
-  const toggleSuspend = async (row: unknown) => {
+  const toggleSuspend = async (row: T) => {
     const s = spec.toggleSuspend!;
     const key = spec.getRowKey(row);
     const suspended = s.isSuspended(row);
@@ -80,18 +87,30 @@ export default function ResourceListPage({ kind }: { kind: ResourceKindId }) {
     }
   };
 
-  const empty = list.forbidden && spec.empty.forbidden ? (
-    <EmptyState icon={spec.empty.icon} title={spec.empty.title} description={spec.empty.forbidden} />
-  ) : list.filtered && spec.empty.filteredDescription ? (
-    <EmptyState icon={spec.empty.icon} title={spec.empty.title} description={spec.empty.filteredDescription} />
-  ) : (
-    <EmptyState icon={spec.empty.icon} title={spec.empty.title} description={spec.empty.description} link={spec.empty.link}>
-      {spec.empty.children}
-    </EmptyState>
-  );
+  const empty =
+    list.forbidden && spec.empty.forbidden ? (
+      <EmptyState icon={spec.empty.icon} title={spec.empty.title} description={spec.empty.forbidden} />
+    ) : list.filtered && spec.empty.filteredDescription ? (
+      <EmptyState
+        icon={spec.empty.icon}
+        title={spec.empty.title}
+        description={spec.empty.filteredDescription}
+      />
+    ) : (
+      <EmptyState
+        icon={spec.empty.icon}
+        title={spec.empty.title}
+        description={spec.empty.description}
+        link={spec.empty.link}
+      >
+        {spec.empty.children}
+      </EmptyState>
+    );
 
-  const rowActions = (row: unknown) => {
-    if (spec.renderRowActions && extra) return spec.renderRowActions(row, extra, () => setDeleteTarget(row));
+  const rowActions = (row: T) => {
+    if (spec.renderRowActions && extra) {
+      return spec.renderRowActions(row, extra, () => setDeleteTarget(row));
+    }
     const name = spec.getName(row);
     const editPath = spec.editPath?.(row);
     const suspended = spec.toggleSuspend?.isSuspended(row) ?? false;
@@ -139,7 +158,11 @@ export default function ResourceListPage({ kind }: { kind: ResourceKindId }) {
       </div>
 
       <div className="mb-4">
-        <ResourceFilter placeholder={spec.filterPlaceholder} hideLabels={spec.hideFilterLabels} selects={list.selects} />
+        <ResourceFilter
+          placeholder={spec.filterPlaceholder}
+          hideLabels={spec.hideFilterLabels}
+          selects={list.selects}
+        />
       </div>
 
       <ResourceTable
@@ -152,7 +175,10 @@ export default function ResourceListPage({ kind }: { kind: ResourceKindId }) {
         onRetry={list.onRetry}
         sortKey={sort.key}
         sortOrder={sort.order}
-        onSort={(key) => { toggleSort(key); list.onSortChange?.(); }}
+        onSort={(key) => {
+          toggleSort(key);
+          list.onSortChange?.();
+        }}
         serverSort={spec.serverSort}
         ariaLabel={spec.ariaLabel ?? spec.title}
         paged={spec.serverSort ? undefined : true}
