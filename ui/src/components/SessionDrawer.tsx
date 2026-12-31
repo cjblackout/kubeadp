@@ -5,6 +5,7 @@ import api, { AgentSession, AgentSessionRemoteControlStatus, AgentSessionSpec, R
 import { EngineLabel } from './EngineLabel';
 import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
+import { usePendingRows } from '../hooks/usePendingRows';
 import SessionTerminal from './SessionTerminal';
 import SessionShareDialog from './SessionShareDialog';
 import ConfirmDialog from './ConfirmDialog';
@@ -295,16 +296,19 @@ export default function SessionDrawer({
   }, [createSignal]);
 
   const startMutation = useMutation({
+    mutationKey: ['agent-session-start', namespace],
     mutationFn: (name: string) => api.startAgentSession(namespace, name),
     onSuccess: () => { addToast('Session started', 'success'); },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),
   });
   const stopMutation = useMutation({
+    mutationKey: ['agent-session-stop', namespace],
     mutationFn: (name: string) => api.stopAgentSession(namespace, name),
     onSuccess: () => { addToast('Session stopped', 'info'); },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),
   });
   const restartMutation = useMutation({
+    mutationKey: ['agent-session-restart', namespace],
     mutationFn: (name: string) => api.restartAgentSession(namespace, name),
     onSuccess: (res) => {
       const restarting = res?.phase === 'Restarting';
@@ -313,6 +317,9 @@ export default function SessionDrawer({
     },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),
   });
+  const startPending = usePendingRows(['agent-session-start', namespace], (name: string) => name);
+  const stopPending = usePendingRows(['agent-session-stop', namespace], (name: string) => name);
+  const restartPending = usePendingRows(['agent-session-restart', namespace], (name: string) => name);
   const messageMutation = useMutation({
     mutationFn: (text: string) => api.messageAgentSession(namespace, openSession!, text),
     onSuccess: () => { addToast('Message delivered to session', 'success'); setMessageText(''); },
@@ -435,7 +442,7 @@ export default function SessionDrawer({
                       <ActionIconButton
                         label={`Stop session ${s.name}`}
                         onClick={() => setInterruptTarget({ session: s, action: 'stop' })}
-                        disabled={stopMutation.isPending}
+                        disabled={stopPending(s.name)}
                       >
                         <StopIcon />
                       </ActionIconButton>
@@ -443,7 +450,7 @@ export default function SessionDrawer({
                       <ActionIconButton
                         label={`Start session ${s.name}`}
                         onClick={() => startMutation.mutate(s.name)}
-                        disabled={startMutation.isPending}
+                        disabled={startPending(s.name)}
                       >
                         <PlayIcon />
                       </ActionIconButton>
@@ -455,7 +462,7 @@ export default function SessionDrawer({
                     <ActionIconButton
                       label={`Restart session ${s.name}`}
                       onClick={() => setInterruptTarget({ session: s, action: 'restart' })}
-                      disabled={restartMutation.isPending}
+                      disabled={restartPending(s.name)}
                     >
                       <RestartIcon />
                     </ActionIconButton>

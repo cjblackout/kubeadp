@@ -18,6 +18,7 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { useFilterState, useListParam, useSortState } from '../hooks/useFilterState';
 import { LIST_PAGE_SIZE, useListAll } from '../hooks/useListAll';
+import { usePendingRows } from '../hooks/usePendingRows';
 
 type SessionAction = 'start' | 'stop' | 'restart' | 'delete';
 
@@ -78,7 +79,12 @@ export default function SessionsPage() {
       (agentFilter.length === 0 || agentFilter.includes(s.agentName)),
   );
 
+  const actionPending = usePendingRows(
+    ['session-action'],
+    ({ session }: { session: AgentSession }) => `${session.namespace}/${session.name}`,
+  );
   const action = useMutation({
+    mutationKey: ['session-action'],
     mutationFn: ({ kind, session }: { kind: SessionAction; session: AgentSession }) =>
       ACTIONS[kind].run(session.namespace, session.name),
     onSuccess: (result, { kind, session }) => {
@@ -92,7 +98,8 @@ export default function SessionsPage() {
       queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
     },
     onError: (err: Error) => addToast(`Failed: ${err.message}`, 'error'),
-    onSettled: () => setQuestion(null),
+    // The question of another session stays open.
+    onSettled: (_result, _error, { session }) => setQuestion((open) => (open?.session.name === session.name && open.session.namespace === session.namespace ? null : open)),
   });
 
   const columns = useMemo<ResourceColumn<AgentSession>[]>(() => {
@@ -211,7 +218,7 @@ export default function SessionsPage() {
       <RowActionButton
         title={`${title} ${s.name}`}
         onClick={() => (kind === 'start' ? action.mutate({ kind, session: s }) : setQuestion({ kind, session: s }))}
-        disabled={action.isPending}
+        disabled={actionPending(`${s.namespace}/${s.name}`)}
       >
         {icon}
       </RowActionButton>

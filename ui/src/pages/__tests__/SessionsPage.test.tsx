@@ -53,6 +53,19 @@ describe('SessionsPage', () => {
     expect(restart).toHaveBeenCalledWith('default', 'sess-1');
   });
 
+  it('disables only the buttons of the session that is starting', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'startAgentSession').mockReturnValue(new Promise(() => {}) as never);
+    renderWithProviders(<SessionsPage />, { initialEntries: ['/sessions'] });
+    const start = (await screen.findAllByRole('button', { name: /^Start / }))[0];
+    const name = start.getAttribute('title')!.replace('Start ', '');
+    await user.click(start);
+    expect((await screen.findAllByRole('button', { name: `Restart ${name}` }))[0]).toBeDisabled();
+    const others = screen.getAllByRole('button', { name: /^Restart / }).filter((b) => b.getAttribute('title') !== `Restart ${name}`);
+    expect(others.length).toBeGreaterThan(0);
+    for (const button of others) expect(button).toBeEnabled();
+  });
+
   it('ends the selection with the same button', async () => {
     const user = userEvent.setup();
     renderWithProviders(<SessionsPage />, { initialEntries: ['/sessions'] });
