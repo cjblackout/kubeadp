@@ -270,7 +270,18 @@ def cmd_run(flags, positional):
 def cmd_serve(flags, positional):
     port = int(flags.get("--port", "0"))
     hostname = flags.get("--hostname", "127.0.0.1")
-    common.invocation_log("opencode", sys.argv[1:], "serve", None, 0, {"port": port})
+    # The worker hands the serve process its model in the OPENCODE_CONFIG_CONTENT
+    # env (src/kubeadp-agent/src/engine/opencode.rs config_with_model); logging
+    # it lets a case read which model the mock engine was started with.
+    serve_model = None
+    try:
+        serve_model = json.loads(os.environ.get("OPENCODE_CONFIG_CONTENT") or "{}").get("model")
+    except ValueError:
+        serve_model = None
+    extra = {"port": port}
+    if serve_model:
+        extra["model"] = serve_model
+    common.invocation_log("opencode", sys.argv[1:], "serve", None, 0, extra)
     _serve_loop(hostname, port)
     return 0
 
