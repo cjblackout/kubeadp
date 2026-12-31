@@ -68,7 +68,7 @@ kind (W12, `j16` generated cases).
 | `j528_session_runtime_context.py` | J528-01 | Runtime context injects its system prompt |
 | `j565_agentsession_defaults.py` | J565-01 | schema defaults on the stored object (acceptTerms, share.readOnly, context url.timeout, git depth/ref/sync policy) |
 | `j576_session_conditions.py` | J576-A | Applied=True/Applied on a live session; Agent WorkerSyncStale fresh |
-| `j601_session_life.py` | J601-01..07 | least-fields create (status.sessionId derivation, 400 model_required), pod-roll survival (files/log/message/sessionId), two sessions isolated (SAs, server tokens, /proc), live change matrix (displayName, grants, access, model restart, instructions pod-roll, repository refusal), conditions (Memory, Credentials absent/Delivered, remoteControl, CLI session get), access (granted ClusterRole, refused own rule), delete in every posture (artifacts gone, recreate empty) |
+| `j601_session_life.py` | J601-01..07 | least-fields create (status.sessionId derivation, 400 model_required, AgentReady HostsSessions, session finalizer), pod-roll survival (files/log/message/sessionId), two sessions isolated (SAs, server tokens, /proc), live change matrix (displayName, grants, access, model restart, instructions pod-roll + RequiresPodRoll + applied-session annotation, repository refusal), conditions (Memory, Credentials absent/Delivered, remoteControl NotSupported/Pending/Off, ShareReady Active/SessionPaused/SecretConflict/SessionNotReady, AgentReady DoesNotHostSessions, CLI session get), access (granted ClusterRole, refused own rule), delete in every posture (artifacts gone, recreate empty, AgentReady AgentNotFound) |
 
 ## REST routes (operator) — 19 routes
 
@@ -199,7 +199,7 @@ the probe still to write.
 | `spec.sessionId` | a resumable id | another id | non-UUID — pattern `^[0-9a-f]{8}-...-{12}$` (:859) | live (`SessionID` in the entry, :251) | J163-01, J601-03 (empty stays empty) |
 | `remoteName` | derived (`SessionRemoteName`, :111) | - | name pattern (CRD) | live (`:264`) | J601-05, J161-01 (asserted) |
 | `sandbox` | `true` | `false` | `grants` with `sandbox: false` — CEL "grants require sandbox=true" (:1013) | live (:256) | J36-01/03, J16 |
-| `suspended` | `false` | `true` → session paused (`agentsession_controller.go:69,255-262`), terminal gated, `ShareReady=False/SessionPaused` | - | rest-side | J7-09, J33-02; plan: `probe_share_paused` (OPEN-2) |
+| `suspended` | `false` | `true` → session paused (`agentsession_controller.go:69,255-262`), terminal gated, `ShareReady=False/SessionPaused` | - | rest-side | J7-09, J33-02, J601-05 (SessionPaused under share) |
 
 ### repository
 
@@ -215,7 +215,7 @@ the probe still to write.
 
 | field | valid | second | invalid | change takes effect | probe |
 |-------|-------|--------|---------|---------------------|-------|
-| `instructions.name`/`instructions.key` | an existing ConfigMap key | different text | missing key → apply fails, `ConfigValid=False/InvalidConfig` (`agentsession_apply.go:264-271`) | pod-roll (change), live (first apply) | J32-01, J601-04, J456-02 (roll), plan: OPEN-1 (RequiresPodRoll read), OPEN-8 (InvalidConfig) |
+| `instructions.name`/`instructions.key` | an existing ConfigMap key | different text | missing key → apply fails, `ConfigValid=False/InvalidConfig` (`agentsession_apply.go:264-271`) | pod-roll (change), live (first apply) | J32-01, J601-04, J456-02 (roll + `RequiresPodRoll` read) |
 | `claudeArgs[]` | `["--flag-a"]` | `["--flag-a", "--flag-b"]` | - | live (:285) | J59-01 |
 | `readinessPollSecs` | `2` | `5` | `0` — `minimum: 1` | live (:253) | J161-01, J73 (echo) |
 | `hangTimeoutSecs` | `0` (disabled) | `30` | negative — `minimum: 0` | live | J161-01 |
@@ -274,15 +274,15 @@ the probe still to write.
 |-------|-------|--------|---------|---------------------|-------|
 | `hindsight.enabled` | `true` | `false` → `Memory=True/NotEnabled` | - | live (`hindsight.env()` :310-312) | J162-01, J601-05 (NotEnabled) |
 | `hindsight.tag`/`autoRetain`/`turnSync` | a tag / `true` / `true` | other | - | live | J162-01 (asserted) |
-| `remoteControl` | `true` | `false` → status reports off, no pairing (plan: OPEN-16) | - | live (:258-284, feature-gated; older daemons get it in the args) | J161-01 (on), J601-05 (NotSupported on opencode), plan: `probe_session_rc_off` |
+| `remoteControl` | `true` | `false` → status reports `Off`, no pairing (`entry.rs:476-507`) | - | live (:258-284, feature-gated; older daemons get it in the args) | J161-01 (on), J601-05 (NotSupported on opencode, Pending→Off on the others) |
 
 ## Share-link rows (spec.share — rest-side, `agentsession_share_handler.go:116-134`)
 
 | field | valid | second | invalid | change takes effect | probe |
 |-------|-------|--------|---------|---------------------|-------|
-| `share.enabled` | `true` → Secret `<name>-share`, `/s/<token>`, `ShareReady=True/Active` | `false` / `DELETE .../share` → Secret removed, viewers lost at once | agent hosts only jobs — forbidden pair `hosts=jobs`+`session-share=on` (`dimensions.py` FORBIDDEN_PAIRS) | rest-side, at once | J73-10, J32-01 (withdraw), J365-04; plan: `probe_share_ready` (condition read, OPEN-2) |
+| `share.enabled` | `true` → Secret `<name>-share`, `/s/<token>`, `ShareReady=True/Active` | `false` / `DELETE .../share` → Secret removed, viewers lost at once | agent hosts only jobs — forbidden pair `hosts=jobs`+`session-share=on` (`dimensions.py` FORBIDDEN_PAIRS) | rest-side, at once | J73-10, J601-05 (Active, SessionPaused, SecretConflict, SessionNotReady), J32-01 (withdraw), J365-04 |
 | `share.readOnly` | unset → `true` (default) | `false` → viewers may write | - | rest-side at share time | J565-01 (default), J73-10, J502-03 (writable viewer) |
-| `share.expiresAt` | a future time | a past time → `ShareReady=False/Expired`, viewers lost | - | rest-side at once | J73-10 (future), J32-01 (expiry), plan: `probe_share_expired` (condition read, OPEN-2) |
+| `share.expiresAt` | a future time | a past time → `ShareReady=False/Expired`, viewers lost | - | rest-side at once | J73-10 (future), J32-01 (expiry + condition) |
 | `share.allowedIPs[]` | `["10.0.0.1"]` | a second IP | a request from an unlisted IP is refused | rest-side at once | J73-10 (allowlist enforced) |
 
 ## CRD defaults — 10
@@ -303,20 +303,20 @@ additionally proven by J73-03, body-shape refusals by J31-01/J601-04.
 | type | state | case | assertion |
 |------|-------|------|-----------|
 | Applied | True/Applied | J576-A | condition on the live session after apply |
-| Applied | False/RequiresPodRoll | **OPEN-1** | add to J601-04/J456-02: after the instructions PATCH, `Applied=False/RequiresPodRoll` before the pod roll |
+| Applied | False/RequiresPodRoll | J601-04, J456-02 | after the instructions PATCH (against the spec recorded at apply, `agentsession_apply.go:410-420`), before the pod roll |
 | Applied | False/AppliedPendingRestart, False/ApplyFailed | **OPEN-4** | needs an apply failure (fault posture) |
 | ConfigValid | True/Valid | J161-01, J162-01, J163-01, J164-01 | asserted with each config leg |
 | ConfigValid | False/InvalidGrants, False/InvalidConfig, False/InvalidProject, False/ProjectNotFound, False/JobStalled | **OPEN-8** | one drive each: bad grant path; bad hindsight url; project not attached; missing project; stalled worker job |
-| AgentReady | True/HostsSessions | **OPEN-3** | read the condition in J601-01 after start |
-| AgentReady | False/DoesNotHostSessions | **OPEN-3** | remove `sessions` from the live agent's hosts, session flips |
-| AgentReady | False/AgentSuspended | **OPEN-3** | suspend the agent under a running session (J33-02 posture + condition read) |
-| AgentReady | False/AgentNotFound | **OPEN-3** | delete the agent under a live session (J601-07 posture + condition read) |
+| AgentReady | True/HostsSessions | J601-01 | read after start (`agentsession_controller.go:160`) |
+| AgentReady | False/DoesNotHostSessions | J601-05 | a kubectl-applied session on a jobs-only agent (REST create would 422; `agent_hosts.go:95`) |
+| AgentReady | False/AgentSuspended | J33-02 | suspend the agent under a running session (`agentsession_controller.go:397-412`) |
+| AgentReady | False/AgentNotFound | J601-07 | delete the agent under a live session (`agentsession_controller.go:126`) |
 | Supervised | True/JobStalled | **OPEN-4** | stalled worker job row (needs stall posture) |
 | Supervised | False/* (AgentStarting, ClientBuildFailed, NotReported, SessionStartFailed, SessionStopFailed, WorkerUnreachable) | **OPEN-4** | fault-driven; bind to cov-faults rows, not to a session journey |
-| ShareReady | True/Active | **OPEN-2** | add prove_condition to J73-10 (currently the token Secret is asserted, the condition not read) |
-| ShareReady | False/Expired | **OPEN-2** | J32-01 expiry leg: read the condition after expiry |
-| ShareReady | False/SessionPaused | **OPEN-2** | suspend the session under an active share |
-| ShareReady | False/SecretConflict, False/SessionNotReady | **OPEN-2** | conflict needs a pre-created Secret; NotReady a share before start |
+| ShareReady | True/Active | J73-10, J601-05 | prove_condition on the live session (`share.go:43-44`) |
+| ShareReady | False/Expired | J32-01 | read after expiry (`share.go:180-183`) |
+| ShareReady | False/SessionPaused | J601-05 | suspend the session under an active share (`share.go:187-190`) |
+| ShareReady | False/SecretConflict, False/SessionNotReady | J601-05 | pre-created foreign Secret (`share.go:121-123`); share before start (`share.go:193-197`) |
 | Credentials | absent (no spec.credentials) | J601-05 | exact absence asserted |
 | Credentials | True/Delivered | J601-05, J162-01 | reason Delivered, env in status.credentials |
 | Credentials | True/Issued, False/* (AccessRefused, DeliveryFailed, ProviderQuotaOK, Revoked, ServerTokenPending, SettingsInvalid, TokenRequestFailed, Unsupported) | **OPEN-9** | worker-report driven; drivable rows need the fault posture (cov-faults) |
@@ -325,7 +325,7 @@ additionally proven by J73-03, body-shape refusals by J31-01/J601-04.
 | AccessToken | True/Delivered | **OPEN-9** | with a granted k8s access the message variant asserts Delivered |
 | AccessToken | False/* (DeliveryFailed, ProviderQuotaOK, Revoked, ServerTokenPending, SettingsInvalid, TokenRequestFailed, Unsupported) | **OPEN-9** | fault posture |
 | Memory | True/NotEnabled, Unknown/NothingSavedYet, True/Configured | J601-05 | plain -> NotEnabled; before first save -> NothingSavedYet; after save -> Configured (waits status.hindsightMemory.lastSuccessfulSave) |
-| Memory | False/SavesFailing, False/AddressMissing | **OPEN-13** | dead memory url -> SavesFailing; AddressMissing needs no address + failing built-in (fault posture) |
+| Memory | False/SavesFailing, False/AddressMissing | **OPEN-13** | not a cheap read: `SavesFailing` needs a memory error persisting past the 10-minute window (`setSessionMemoryCondition`, agentsession_controller.go:342-377, esp :355-357); `AddressMissing` additionally needs a resolved empty address with a recorded error (:353-354) — a fault/long-wait posture |
 | EngineSignedOut | True/NotSignedIn | **OPEN-5** | sign the agent out under a live session |
 | QuotaDenied | True/ProviderQuotaDenied | **OPEN-6** | session against a 429ing provider (quota posture) |
 | ReconcileError | True/ReconcilePanic | **OPEN-7** | panic injection (cov-faults) |
@@ -348,7 +348,7 @@ reasons are SessionStartFailed / SessionRestartFailed / SessionStopFailed).
 |-----|------|-----------|
 | `kubeadp.io/share-token` (Secret label) | J73-10, J32-01 | the share Secret carries it |
 | `kubeadp.io/session-name` / `kubeadp.io/session-namespace` | J601-06, J32-01 | on objects the session creates/asserted in share Secret labels |
-| `kubeadp.io/agent-session` / `kubeadp.io/applied-session` | **OPEN-14** | no session journey reads these (agent-side annotations); bind to j78/j451 rows or read them in J601-04 after apply |
+| `kubeadp.io/agent-session` / `kubeadp.io/applied-session` | J601-01, J601-04 | `agent-session` is the session's finalizer (`agentsession_types.go:255`), read in J601-01; `applied-session` is the annotation the controller records on the session after the daemon accepts the config (`agentsession_apply.go:345`), read in J601-04 after the roll |
 
 ## State transitions — 12, and pairs — 52
 
@@ -378,11 +378,11 @@ walker replays the journeys (cov-harness).
 `session` scenarios (x engine): terminal in the console (J502-01..03 for the
 REST/CLI side; console terminal = console suites), two viewers one terminal
 (J502-03), share read-only + writable (J73-10, J502-03), viewers lost at
-withdrawal/expiry (J32-01, OPEN-2 for the condition), changed
+withdrawal/expiry (J32-01, the Expired condition now read), changed
 model/name/instruction/grant (J601-04), restarts alone (J601-04, J456),
 suspended/resumed with conversation (J33-02, J7-09), second repository only
 with a grant (**OPEN-15**, J36 posture), remote control on/off/waiting/not
-supported (J161-01, J601-05; **OPEN-16** off leg), terms of the engine
+supported (J161-01, J601-05: NotSupported, Pending, Off), terms of the engine
 (J565-01, Q3), renewed sign-in without restart (**OPEN-17**), expired
 sign-in reported (**OPEN-5** posture), backoff after instant engine end
 (**OPEN-18**), subagents started and shown (**OPEN-19**).
@@ -445,11 +445,11 @@ else is open. Each probe asserts by effect, never by status code alone.
 | `is shared by a link read-only, and by a link that may write` | proven | J73-10 + J502-03: readOnly default true, writable viewer writes |
 | `loses its viewers at once when the link is withdrawn or runs out` | proven + open leg | J32-01 (withdrawal, expiry); `probe_share_expired` adds the `ShareReady=False/Expired` condition read (OPEN-2) |
 | `takes a changed model, name, instruction and grant as documented` | proven | J601-04 (change matrix) |
-| `restarts alone; the other sessions of the agent go on` | partially proven | J601-02/J456 (one session survives its roll); `probe_restart_isolation` (J601-04 extension): roll one of the two sessions, the other stays `Running` untouched |
+| `restarts alone; the other sessions of the agent go on` | proven | J601-04: the model change restarts s1 alone (restartCount bumps, pods unchanged) while the witness stays `Running` with an unchanged restartCount; the pod-roll legs (J601-02, J456) prove the pod-level counterpart |
 | `is suspended and resumed with its conversation` | proven | J33-02, J7-09 |
 | `starts subagents and shows them` | open (OPEN-19) | `probe_session_subagents` (J32-01 extension): engine stub starts a subagent; the session reports it |
 | `opens a second repository only with a grant` | open (OPEN-15) | `probe_session_second_repo` (J36-01 posture, session): second repo read refused, with `roPaths` grant read |
-| `reports remote control as on, off, waiting and not supported` | on + not supported proven | J161-01 (on), J601-05 (NotSupported, opencode); `probe_session_rc_off` (J601-05, OPEN-16): disabled → status off, no pairing; `waiting` = console pairing flow (console area) |
+| `reports remote control as on, off, waiting and not supported` | on + off + not supported proven | J161-01 (on), J601-05 (NotSupported on opencode; Pending then Off for the other engines); `waiting` = console pairing flow (console area) |
 | `accepts the terms of the engine as its spec says` | default proven | J565-01 (`acceptTerms` defaulted true, Q3 offline note); `probe_session_terms_refused` (J565 posture): `acceptTerms: false` → the session does not start, the reason names the terms |
 | `uses a renewed sign-in without a restart` | open (OPEN-17) | `probe_session_renewed_signin` (J33 posture): rotate the sign-in Secret, the session keeps running and uses the new sign-in |
 | `reports an expired sign-in and names the way to renew it` | open (OPEN-5) | `probe_session_expired_signin` (J33-03 posture): expire the sign-in, the session's condition/message names the renewal |
@@ -502,19 +502,19 @@ else is open. Each probe asserts by effect, never by status code alone.
 
 | id | item | plan | binding |
 |----|------|------|---------|
-| OPEN-1 | `Applied=False/RequiresPodRoll` never read | prove_condition in J601-04 + J456-02 right after the instructions PATCH | J601-04, J456-02 |
-| OPEN-2 | ShareReady condition (5 states) unread | prove_condition True/Active in J73-10; False/Expired in J32-01; False/SessionPaused in a suspend-under-share leg; SecretConflict + NotReady need pre-created Secret / share before start | J73-10, J32-01, new leg in J601 |
-| OPEN-3 | AgentReady condition (4 states) unread | read True/HostsSessions in J601-01; flip hosts for DoesNotHostSessions; suspend agent (J33-02 posture); delete agent (J601-07 posture) | J601-01, J33-02, J601-07 |
+| OPEN-1 | `Applied=False/RequiresPodRoll` never read | **done**: prove_condition in J601-04 + J456-02 right after the instructions PATCH; the condition surfaces only for a change against the spec recorded at apply (`agentsession_apply.go:412-420`), so both sessions carry their instructions from create | J601-04, J456-02 |
+| OPEN-2 | ShareReady condition (5 states) unread | **done**: True/Active in J73-10 + J601-05; False/Expired in J32-01; False/SessionPaused, False/SecretConflict and False/SessionNotReady in J601-05 legs | J73-10, J32-01, J601-05 |
+| OPEN-3 | AgentReady condition (4 states) unread | **done**: True/HostsSessions read in J601-01; False/DoesNotHostSessions via a kubectl-applied session on a jobs-only agent (J601-05; REST create would 422); False/AgentSuspended in J33-02; False/AgentNotFound in J601-07 | J601-01, J601-05, J33-02, J601-07 |
 | OPEN-4 | Supervised + Applied failure states (7) | fault posture: worker unreachable, apply failure, session start/stop failure | cov-faults rows; not a session journey |
 | OPEN-5 | EngineSignedOut=True/NotSignedIn + expired sign-in scenario | sign-out leg under a live session; assert condition + message names the renewal | J33-03 posture or J601 leg |
 | OPEN-6 | QuotaDenied=True/ProviderQuotaDenied for a session | 429ing provider posture with QuotaKindSession | quota area driver + J601 leg |
 | OPEN-7 | ReconcileError=True/ReconcilePanic | panic injection | cov-faults |
 | OPEN-8 | ConfigValid=False states (5) | one drive each: invalid grant path, invalid hindsight url, project not attached, missing project, stalled job | J601 or J161/J162 extension |
 | OPEN-9 | Credentials/AccessToken worker-report states | fault posture (revoked, delivery failed, quota, unsupported) | cov-faults; True/Delivered (AccessToken) assertable in J601-06 message |
-| OPEN-13 | Memory False/SavesFailing + False/AddressMissing | dead memory url leg in J601-05; AddressMissing needs the no-address fault posture | J601-05 + cov-faults |
-| OPEN-14 | `kubeadp.io/agent-session` / `applied-session` keys unread | read in J601-04 after apply or bind to j78/j451 | J601-04 |
+| OPEN-13 | Memory False/SavesFailing + False/AddressMissing | not cheap: `SavesFailing` needs a memory error persisting past the 10-minute window (`setSessionMemoryCondition`, agentsession_controller.go:342-377, esp :355-357); `AddressMissing` needs an empty resolved address with a recorded error (:353-354); the round-5 'dead memory url in J601-05' plan is deferred — bind to cov-faults or a dedicated long-wait case | cov-faults |
+| OPEN-14 | `kubeadp.io/agent-session` / `applied-session` keys unread | **done**: the finalizer read in J601-01, the applied-session annotation read in J601-04 after the roll | J601-01, J601-04 |
 | OPEN-15 | second repository only with a grant (session) | J36 posture with a session + git context grant | J36 extension |
-| OPEN-16 | remoteControl off leg | spec.remoteControl disabled -> status reports off, no pairing | J601-05 or J161-01 extension |
+| OPEN-16 | remoteControl off leg | **done**: spec.remoteControl disabled -> status reports Off (`entry.rs:476-507`), asserted in J601-05 for the non-opencode engines | J601-05 |
 | OPEN-17 | renewed sign-in without a restart | rotate the agent's sign-in Secret, session keeps running and uses the new sign-in | J33 or J601 leg |
 | OPEN-18 | backoff after instant engine end | engine stub that exits at once -> failedCooldownSecs backoff, then recovers | J456 posture |
 | OPEN-19 | subagents started and shown | engine stub starts a subagent; session lists it | J32 or J601 leg |

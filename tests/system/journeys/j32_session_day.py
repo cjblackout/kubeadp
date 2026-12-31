@@ -340,6 +340,23 @@ def run_working_day(ctx, engine) -> None:
         ctx.assert_eq("share.expire.code", e_code, 200)
         ctx.assert_true("share.expire.inactive", (e or {}).get("active") is False,
                         "share=%r" % e)
+        # The expired link is also reported by the ShareReady condition
+        # (False/Expired, share.go), not only by the REST answer.
+        exp_cond = poll_until(
+            lambda: next(
+                (c for c in ((ctx.env.cluster.get("agentsession", NAME,
+                                               ctx.env.namespace) or {})
+                             .get("status") or {}).get("conditions") or []
+                 if c.get("type") == "ShareReady"
+                 and c.get("reason") == "Expired"),
+                None),
+            timeout=30.0, interval=0.5)
+        ctx.assert_eq("share.expire.condition", (exp_cond or {}).get("reason"),
+                      "Expired",
+                      "the expired share is reported ShareReady False/Expired")
+        ctx.prove_condition("agentsession", "ShareReady",
+                            (exp_cond or {}).get("status"), "Expired",
+                            exp_cond, "session.share_expired")
     # Delete the link: the token Secret is removed and the route stops offering it.
     shd_status, _h, _b = ctx.env.rest.delete(_path(ctx, NAME, "share"))
     ctx.assert_eq("share.delete.code", shd_status, 200)

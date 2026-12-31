@@ -215,6 +215,34 @@ def _case_share(ctx, engine):
         })
         ctx.assert_eq("POST share session returns 201", code, 201)
 
+        # The ShareReady condition is only Active for a running session
+        # (share.go:193-199 reports SessionNotReady otherwise) — start the
+        # session before the share so the condition can go Active.
+        def _running():
+            c = ctx.env.cluster.get("agentsession", sess, ns) or {}
+            return c if ((c.get("status") or {}).get("phase") == "Running") \
+                else None
+
+        code_st, _ = ctx.env.rest.post_json(_sess_url(ctx, sess) + "/start", {})
+        ctx.assert_eq("share session start accepted",
+                      200 <= code_st < 300, True)
+        # Off the cluster the session never runs: the poll would raise and
+        # turn the case into an error, so catch it and let the assert below
+        # report the failure cleanly.
+        try:
+            poll_until(_running, timeout=180.0, interval=2.0,
+                       desc="share session %s Running" % sess)
+        except TimeoutError:
+            ctx.assert_eq("share session running",
+                          ((ctx.env.cluster.get("agentsession", sess, ns) or {})
+                           .get("status") or {}).get("phase"), "Running",
+                          detail="the session did not start before the share")
+            raise AssertionError("share session %s never ran" % sess)
+        ctx.assert_eq("share session running",
+                      ((ctx.env.cluster.get("agentsession", sess, ns) or {})
+                       .get("status") or {}).get("phase"), "Running",
+                      detail="the session did not start before the share")
+
         code_s, body_s = ctx.env.rest.post_json(_sess_url(ctx, sess) + "/share", {
             "enabled": True,
             "readOnly": False,
@@ -249,6 +277,24 @@ def _case_share(ctx, engine):
                   "true", "enabled=true labels the share token Secret")
         ctx.assert_regex("share token is 43-char base64url", r"^[A-Za-z0-9_-]{43}$", token)
 
+        # The share state is also carried by the ShareReady condition
+        # (True/Active, share.go) — not only by the token Secret.
+        def _share_cond():
+            c = ctx.env.cluster.get("agentsession", sess, ns) or {}
+            for cond in (c.get("status") or {}).get("conditions") or []:
+                if cond.get("type") == "ShareReady":
+                    return cond
+            return None
+
+        share_cond = poll_until(lambda: _share_cond() or None,
+                                timeout=30.0, interval=0.5) or {}
+        ctx.assert_eq("share ready condition active",
+                      (share_cond or {}).get("reason"), "Active",
+                      "an enabled share is reported ShareReady Active")
+        ctx.prove_condition("agentsession", "ShareReady",
+                            (share_cond or {}).get("status"), "Active",
+                            share_cond, "agentsession.share_active")
+
         code_bad_ip, _ = ctx.env.rest.post_json(_sess_url(ctx, sess) + "/share", {
             "enabled": True,
             "allowedIPs": ["not-a-cidr"],
@@ -282,7 +328,7 @@ CASES = [
         case_id="J73-10",
         title="AgentSession.spec.share token secret, options, and validation",
         journey="J73",
-        description="Proves share enabled, readOnly, allowedIPs, and expiresAt create the token secret and refuse bad inputs.",
+        description="Starts a session, proves share enabled, readOnly, allowedIPs, and expiresAt create the token secret, flips ShareReady to True/Active, and refuses bad inputs.",
         run=_case_share,
         engines=["antigravity"],
     ),
