@@ -210,7 +210,7 @@ Rules that must always hold:
 
 - A non-terminal Job whose worker is unreachable is re-checked with bounded backoff (max 30 s), never dropped.
 - A stalled job (no progress for the stall threshold — default 20 m — and no busy child) is retried with backoff (default 2 retries); after the last retry it fails with reason `JobStalled`. Policy precedence: Job > Agent/template > KubeadpConfig `workerDefaults` > built-in defaults.
-- A Job the worker no longer knows fails with worker status `lost` (condition `JobLost`).
+- A Job the worker no longer knows fails with worker status `lost` (condition `JobLost`). A job or retry that is still starting its engine counts as alive.
 - A Job that ended `self-terminated` (or was given up as `lost`) because its Agent restarted is compared with its worker job after the restart: when the worker runs the job again, the Job returns to `Running` with the `Ready` reason `JobResumed` — the `completionTime` is removed, the first `startTime` is kept, and the timeout and stall clocks go on. The comparison is triggered by a change of the Agent's server pod and by the periodic re-check inside the 24 h reopen window (immediately after a controller restart). A Job the user stopped or killed, or that ended `done` or `failed`, is never reopened, and a Job whose worker job stays ended keeps its state.
 - A retry request that waits (`ActionQueued`) for a job the worker runs again is answered as done by the resumed run; no second turn starts. A retry with a prompt delivers the prompt to the running job as a message, once; while that fails the request stays queued. The Job counts against the capacity of the Agent once.
 - Exceeding `spec.timeout` stops the worker job and completes the Job with condition `Stopped`, reason `Timeout`; the worker enforces the same timeout one minute later as a backstop.
@@ -221,7 +221,8 @@ Rules that must always hold:
 
 ### 3.3 Session lifecycle
 
-- Creating an AgentSession assigns `status.id` (12 random hexadecimal characters), resolves the repository of its Project once and records folder, repository, branch and base branch in the status; the agent creates the repository and starts the session. Without an unambiguous repository the session stays `Pending` (`ConfigValid=False`, reason `RepositoryRequired`).
+- Creating an AgentSession assigns `status.id` (12 random hexadecimal characters), resolves the repository of its Project once and records folder, repository, branch and base branch in the status; the agent creates the repository and starts the session. Without an unambiguous repository the session stays `Pending` (`ConfigValid=False`, reason `RepositoryRequired`). A session waits for its folder: it never starts in another one, and an Agent created together with a session starts once.
+- The log of a session is a list of events (start, exit with its reason, turns, compaction, sign-in, Remote Control), keeps the newest 2000 and survives a restart of the Agent. The output of the terminal is not part of it.
 - A `spec.instructions` change rolls the pod of the session, as does `spec.repo` of 2026.12.1. Deletion stops the session and removes its folder.
 - Terminal cockpit: `GET /api/v1/namespaces/{ns}/agentsessions/{name}/terminal` is a WebSocket bridge to the daemon (read-only with `get`, read-write with `update`).
 - Session and job state survive a pod restart only with Agent persistence enabled.
@@ -296,6 +297,9 @@ Agents exchange messages over the A2A mesh (full rules in [src/kubeadp-agent/SPE
 ### 8.3 Engine login
 
 - Antigravity, Claude Code and OpenCode all support native interactive login through the worker (`/api/v1/auth/*` routes and `kubeadp-cli job auth`); one flow per engine at a time.
+- The sign-in belongs to the Agent, one per engine; sessions and jobs hold copies. A sign-in or a renewal, wherever it happens, reaches the Agent and all its runs within seconds; the newest valid one wins, and an empty, expired or older copy never replaces it.
+- A signed-out session reports `EngineSignedOut`. A Claude Code session that lost its sign-in (an authentication error, or Remote Control off for 30 s after it was on) restarts once when it is idle and the Agent has a newer sign-in, and continues its conversation. An Antigravity session receives the sign-in without a restart.
+- Signing out on the Agent removes the sign-in from all its runs.
 
 ### 8.4 Sandbox
 
@@ -340,7 +344,7 @@ The console covers every object (§1.1). Pages:
 | Agent Templates | List/create/detail/edit, with who can use the template. |
 | Jobs (list/create/detail) | Job table with phase, worker job id, age and selection (stop, delete); create with project, engine-agnostic options, contexts; detail with log (data/control planes), diff, files, results, the Actions menu (message, retry, fork…), events. |
 | CronJobs | Table with schedule, suspend, last/next run; create/edit; trigger (a play icon button) triggers a new job, suspend/resume (directly left of delete), history. |
-| Sessions | Session table with a colored state dot next to the name (green running, yellow stopped, red failed, grey pending; the word is the dot's tooltip and screen-reader label), project, engine, agent, age, selection (start, stop, restart, delete), and start, stop, restart, delete per row; create; detail with terminal (read-only/read-write), log (shared terminal screen), files (the folder of the session; files belong to a session or a job, never to the agent), share link, settings, access. Share (a share icon, the terminal link for people without an account) and Open Remote Control (opens the session in the engine's app, only while remote control is on) are separate buttons. |
+| Sessions | Session table with a colored state dot next to the name (green running, yellow stopped, red failed, grey pending; the word is the dot's tooltip and screen-reader label), project, engine, agent, age, selection (start, stop, restart, delete), and start, stop, restart, delete per row; create; detail with terminal (read-only/read-write), log (events, without terminal output), files (the folder of the session; files belong to a session or a job, never to the agent), share link, settings, access. Share (a share icon, the terminal link for people without an account) and Open Remote Control (opens the session in the engine's app, only while remote control is on) are separate buttons. |
 | Projects | Project list with selection (delete)/create/detail/edit: display name, repos, contexts (rows show name and type only and open for the rest), skills, MCP servers, plugins, credentials, instructions, sandbox grants, external secrets. |
 | Teams | Team list with selection (delete)/create/detail/edit: members with readiness and A2A settings; member move. |
 | Messaging | Access policies for traffic between agents, sessions and jobs: the rule table (with the fixed default deny row), the principal directory, the audit log, Test Access and the rule form. |

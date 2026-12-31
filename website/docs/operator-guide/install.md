@@ -25,7 +25,7 @@ Install kubeadp from the published Helm chart `oci://ghcr.io/cjblackout/helm-cha
 2. Extract and apply the CRDs for the release version you want to install:
 
    ```bash
-   helm show crds oci://ghcr.io/cjblackout/helm-charts/kubeadp --version 2026.12.2 \
+   helm show crds oci://ghcr.io/cjblackout/helm-charts/kubeadp --version 2026.12.3 \
      | kubectl apply --server-side --force-conflicts -f -
    ```
 
@@ -35,7 +35,7 @@ Install kubeadp from the published Helm chart `oci://ghcr.io/cjblackout/helm-cha
 
    ```bash
    helm upgrade --install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
-     --version 2026.12.2 \
+     --version 2026.12.3 \
      --namespace kubeadp-system --create-namespace \
      --skip-crds -f values.yaml
    ```

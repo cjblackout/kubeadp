@@ -47,8 +47,10 @@ Every kubeadp upgrade applies the target release's CRDs with server-side apply *
 | --- | --- |
 | `0.2.0-fork.x` to `2026.12.1` | [Upgrade to 2026.12.1](./upgrade-2026.12.1.md) |
 | `2026.12.1` to `2026.12.2` | [Upgrade to 2026.12.2](./upgrade-2026.12.2.md) and [Changes in 2026.12.2](./upgrade-2026.12.2-changes.md) |
+| `2026.12.2` to `2026.12.3` | [Release notes of 2026.12.3](https://github.com/cjblackout/kubeadp/releases/tag/2026.12.3) |
+| `2026.12.1` to `2026.12.3` | [Upgrade to 2026.12.2](./upgrade-2026.12.2.md) with version `2026.12.3` |
 
-`2026.12.1` is the oldest supported starting version for `2026.12.2`. Upgrade older installations to `2026.12.1` first.
+`2026.12.1` is the oldest supported starting version for `2026.12.2` and `2026.12.3`. Upgrade older installations to `2026.12.1` first.
 
 ## Limits
 
