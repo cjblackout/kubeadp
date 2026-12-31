@@ -312,7 +312,7 @@ const (
 	// Agent.spec.kubeadpImage is set. It carries the kubeadp-agent and kubeadp-cli
 	// binaries, the claude-code and Antigravity harness engines, and the bundled
 	// opencode CLI engine. It runs workers and orchestrators.
-	FallbackKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent@sha256:9a22235061a5014381763dcf1be3e4eb0885c6bf5035f9405683bb1aff87cb18"
+	FallbackKubeadpImage = "ghcr.io/cjblackout/kubeadp-agent@sha256:0a5ac3f57a5843b66d1de0a479f06aa292d934410668142ade3181883ac59319"
 
 	// DefaultOperatorImage is the default kubeadp container image.
 	// This unified image provides: controller, server, context-init and plugin-init.

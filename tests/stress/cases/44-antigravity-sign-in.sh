@@ -69,7 +69,8 @@ data:
         echo "Error: Please sign in to view available models. Launch the CLI without arguments to sign in."
         exit 1 ;;
       *--version*) echo 1.0.0; exit 0 ;;
-      *--help*|plugin*) exit 0 ;;
+      *--help*) echo "  --prompt-interactive  --remote-control  --conversation"; exit 0 ;;
+      plugin*) exit 0 ;;
       *--input-format*) sleep 120; exit 0 ;;
     esac
     if [ -s "\$HOME/${_AGYS_REL}" ]; then echo ready; else printf '%s\\n' "Welcome to the Antigravity CLI. You are currently not signed in." "Select login method:" "> 1. Continue with Google" "  2. Use enterprise SSO" "navigate, enter select"; fi

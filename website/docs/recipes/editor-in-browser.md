@@ -8,7 +8,7 @@ To inspect and edit an Agent's workspace from a browser, install `code-server` i
 ## 1. Build a custom image with code-server
 
 ```dockerfile
-FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2
+FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.8
 
 USER root
 RUN curl -fsSL https://code-server.dev/install.sh | sh
@@ -50,7 +50,7 @@ spec:
     name: platform
   projects:
     - name: web-app
-  kubeadpImage: registry.example.org/kubeadp-agent-vscode:2026.12.2
+  kubeadpImage: registry.example.org/kubeadp-agent-vscode:2026.12.8
   workspaceDir: /workspace
   port: 4096
   extraPorts:

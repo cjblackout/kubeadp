@@ -80,7 +80,7 @@ Anyone who can reach `docker-dind:2375` can mount volumes, start privileged cont
 ## 2. Build an Agent image with the `docker` CLI
 
 ```dockerfile
-FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2
+FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.8
 
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -89,7 +89,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 USER 1000:0
 ```
 
-Push the image to your registry (for example `registry.example.org/kubeadp-agent-docker-cli:2026.12.2`).
+Push the image to your registry (for example `registry.example.org/kubeadp-agent-docker-cli:2026.12.8`).
 
 ## 3. Pass `DOCKER_HOST` to Jobs
 
@@ -117,7 +117,7 @@ spec:
     name: platform
   projects:
     - name: web-app
-  kubeadpImage: registry.example.org/kubeadp-agent-docker-cli:2026.12.2
+  kubeadpImage: registry.example.org/kubeadp-agent-docker-cli:2026.12.8
   workspaceDir: /workspace
   podSpec:
     extraEnv:
