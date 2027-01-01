@@ -126,22 +126,12 @@ class Walk {
     if (!this.entryFor(id, route)) {
       this._fail({ route, state, control: id, expected: 'an effect-table entry', seen: 'control operated without an entry' });
     }
-    // Refused (viewer) entries: the mutation must NOT be reachable/as the
-    // operator sees it. If the control is absent or hidden under the refused
-    // role, the refusal holds (the control was withheld) — record the point. If
-    // it is visible we click it and assert that NO mutation request fires.
+    // Refused (viewer) entries: prove the control is withheld/disabled and that
+    // the mutation itself is refused by the server. A step that fails is an
+    // error, not a pass: a page that did not load, a wrong locator or a missing
+    // row must FAIL, never count as 'refused'.
     if (entry.kind === 'refused') {
-      const el = await this._locate(entry).catch(() => null);
-      const vis = el ? await el.isVisible().catch(() => false) : false;
-      if (!vis) { this._record(entry, { route, state }); return true; }
-      const reqPromise = this._waitForRequest(entry, 1200);
-      await this._applySteps(entry).catch(() => {});
-      const req = await reqPromise;
-      if (req) {
-        this._fail({ route, state, control: id, expected: 'no mutation request under refused role', seen: `unexpected ${req.method()} ${req.url()}` });
-      }
-      this._record(entry, { route, state });
-      return true;
+      return this._operateRefused(entry, { route, state });
     }
     const before = await this._captureBefore(entry);
     // Arm the request listener BEFORE operating: the request may fire during
@@ -157,6 +147,57 @@ class Walk {
     const ok = await this._assertEffect(entry, { before, route, state, reqPromise });
     if (ok) this._record(entry, { route, state });
     return ok;
+  }
+
+  // Refused proof (supervisor round-14 point 1). For a viewer-refused mutating
+  // control, assert all four:
+  //   (a) the page is there and shows the object the button belongs to — the
+  //       object is read from REST (present) BEFORE the refusal,
+  //   (b) the same locator resolves to the button (a wrong locator or a missing
+  //       row is an ERROR, never a pass),
+  //   (c) the viewer does not see it or sees it disabled,
+  //   (d) the request itself, sent with the viewer token, is answered 403 and
+  //       the object is unchanged.
+  async _operateRefused(entry, { route, state }) {
+    const id = entry.id;
+    // (a) the object the button belongs to is present (read via REST).
+    const before = await this._apiGet(entry.api);
+    if (before === null || before === undefined || typeof before !== 'object') {
+      this._fail({ route, state, control: id, expected: `object present (${entry.api?.fn}) for a refused control`, seen: 'object not read' });
+    }
+    // (b) the button locator resolves to a real element.
+    const el = await this._locate(entry);
+    // (c) viewer does not see it or sees it disabled.
+    const vis = await el.isVisible();
+    if (vis) {
+      const disabled = await el.isDisabled().catch(() => false);
+      if (!disabled) {
+        this._fail({ route, state, control: id, expected: 'control withheld or disabled under viewer', seen: 'visible and enabled' });
+      }
+    }
+    // (d) the mutation itself, with the viewer token, is answered 403 and the
+    // object is unchanged.
+    const st = await this.api.status(entry.method, this._concretePath(entry), entry.body);
+    if (st.status !== 403) {
+      this._fail({ route, state, control: id, expected: '403 from viewer-token mutation', seen: `status ${st.status}` });
+    }
+    const after = await this._apiGet(entry.api);
+    if (JSON.stringify(after) !== JSON.stringify(before)) {
+      this._fail({ route, state, control: id, expected: 'object unchanged under viewer', seen: 'object changed' });
+    }
+    this._record(entry, { route, state });
+    return true;
+  }
+
+  // Resolve a refused entry's mutation path: a concrete /api/v1 path built from
+  // the entry's own path (a 'regex:' request matcher must NOT be used for the
+  // direct viewer-token call — a refused twin must carry a concrete path).
+  _concretePath(entry) {
+    if (!entry.path) throw new Error(`${entry.id}: refused entry needs a concrete path`);
+    if (String(entry.path).startsWith('regex:')) {
+      throw new Error(`${entry.id}: refused entry path must be concrete, not 'regex:${entry.path}'`);
+    }
+    return entry.path;
   }
 
   // Multi-step operations (open a dialog, type into a field, press confirm, …)
@@ -194,6 +235,13 @@ class Walk {
 
   async _apiGet(api) {
     const { fn, arg } = api;
+    // Generic kind read (round-14 point 2): { kind, arg:{ns,name} } -> rest.read.
+    if (api.kind) {
+      const kind = api.kind;
+      const ns = arg?.ns || this.ns;
+      if (kind === 'config') return this.api.read('config', null, null);
+      return this.api.read(kind, ns, arg?.name);
+    }
     const f = this.api[fn];
     if (typeof f !== 'function') throw new Error('effect table api.fn not on rest client: ' + fn);
     // args: { ns?, name?, ...opts }

@@ -123,14 +123,14 @@ const RULES = [
     },
   },
   {
-    // Search dialog: the trigger button opens the search dialog (a portal).
-    // Filled only on the routes where the walk observed the dialog (div#1).
+    // Search dialog: the trigger button opens the search dialog (a portal) and
+    // reveals its body control (div#1). The route list comes from control-map
+    // (ctrl.routes), never a hardcoded ROUTES set: a control exists on a page
+    // because control-map.json says so (round-14 point 6).
     file: 'src/components/SearchDialog.tsx',
     kinds: ['opens'],
     forEach(route, page, ctrl) {
       if (!/ button#1$/.test(ctrl.id)) return null;
-      const ROUTES = new Set(['/', '/agents/default/opencode-agent', '/cronjobs/default/daily-vuln-scan', '/cronjobs/default/daily-vuln-scan/edit', '/jobs', '/jobs/create', '/jobs/default/fix-auth-bug', '/messaging']);
-      if (!ROUTES.has(route)) return null;
       return {
         id: ctrl.id,
         routes: [route],
@@ -179,39 +179,9 @@ const REVEALS = [
   },
 ];
 
-// Forms that store a field, verified by reading the object from REST after
-// Save. One entry per edit form: fills the field, clicks Save Changes, and the
-// object kind asserts the field changed (a field that is not stored fails).
-// Only kinds with a REST read can prove this (rule 3); forms without a REST
-// read (templates/projects/teams/roles/a2apolicies/config) are left OPEN with a
-// reason in the report.
-const FORMS = [
-  {
-    route: '/agents/default/opencode-agent/edit',
-    id: 'src/components/FormShell.tsx button#1',
-    fieldLabel: 'Purpose',
-    value: 'Updated full-stack development agent for the UI effect suite',
-    api: { fn: 'agent', arg: { ns: 'default', name: 'opencode-agent' } },
-    changed: 'spec.profile',
-  },
-  {
-    route: '/cronjobs/default/daily-vuln-scan/edit',
-    id: 'src/components/FormShell.tsx button#1',
-    // In the always-open Task section (no section expansion needed).
-    fieldLabel: 'Job Display Name',
-    value: 'Daily Vulnerability Scan (edited)',
-    api: { fn: 'cronJob', arg: { ns: 'default', name: 'daily-vuln-scan' } },
-    changed: 'spec.jobTemplate.spec.displayName',
-  },
-  {
-    route: '/sessions/test/s1/edit',
-    id: 'src/components/FormShell.tsx button#1',
-    fieldLabel: 'Display Name',
-    value: 'User research (edited)',
-    api: { fn: 'agentSession', arg: { ns: 'test', name: 's1' } },
-    changed: 'spec.displayName',
-  },
-];
+// Forms are being rebuilt at the moment (fields drawn from the server schema);
+// per round-14 the three form entries are removed and NOT filled in this round.
+const FORMS = [];
 
 function loadByHand() {
   if (!fs.existsSync(BY_HAND)) return [];
@@ -259,24 +229,80 @@ function generate(map, pages) {
   }
   // BY_HAND are appended as-is (they do not recur across pages).
   for (const e of loadByHand()) entries.push(e);
-  // Viewer refusals (step 4): every mutation (action/object) control also gets a
-  // refused twin (roles:['viewer']) placed FIRST, so under the viewer role
-  // entryFor picks it and asserts that no mutation request fires (the control
-  // is withheld / 403). Under operator/admin the operable entry is still picked.
+  // Viewer refusals (round-14 point 1): every mutation (action/object) control
+  // also gets a refused twin (roles:['viewer']). Under the viewer role the twin
+  // is operated and proves: (a) the object the button belongs to is present,
+  // (b) the locator resolves, (c) the control is withheld or disabled, and
+  // (d) the mutation itself, fired with the viewer token, is answered 403 and
+  // the object is unchanged. The twin carries the mutation facts (method/path/
+  // body) and the object read (api) so the walk can fire the request directly.
   const refused = [];
   for (const e of dedupe(entries)) {
-    if (e.kind === 'action' || e.kind === 'object') {
-      refused.push({
-        id: e.id,
-        routes: e.routes,
-        roles: ['viewer'],
-        kind: 'refused',
-        locator: e.locator,
-        note: `viewer refused: no mutation request for ${e.id} on ${(e.routes || []).join(',')}`,
-      });
-    }
+    if (e.kind !== 'action' && e.kind !== 'object') continue;
+    const M = refusedMut(e, pages);
+    if (!M) continue; // no concrete mutation resolvable -> OPEN (reported)
+    refused.push({
+      id: e.id,
+      routes: e.routes,
+      roles: ['viewer'],
+      kind: 'refused',
+      locator: e.locator,
+      api: M.api,
+      method: M.method,
+      path: M.path,
+      body: M.body,
+      note: `viewer refused: object present, control withheld/disabled, ${M.method} ${M.path} -> 403, object unchanged.`,
+    });
   }
   return dedupe([...refused, ...dedupe(entries)]);
+}
+
+// Resolve the concrete mutation + object read a refused twin needs, from its
+// operable parent entry's page facts. Returns null when no concrete mutation
+// path and object read can be derived (that control's refusal stays OPEN).
+function refusedMut(e, pages) {
+  const route = (e.routes || [])[0];
+  const page = pages[route];
+  if (!page) return null;
+  // Object (rename) entries: PUT the object's own path.
+  if (e.kind === 'object' && e.api) {
+    const pl = page.resourcePlural || pluralOf(e.api?.kind || kindOfApi(e.api));
+    const ns = e.api?.arg?.ns;
+    const name = e.api?.arg?.name;
+    if (!ns || !name || !pl) return null;
+    return {
+      api: e.api,
+      method: 'PUT',
+      path: `/api/v1/namespaces/${ns}/${pl}/${name}`,
+      body: null, // refused: any body is 403; null lets the server reject before body
+    };
+  }
+  // Action entries (delete/stop/...): the page carries a destructive fact with a
+  // concrete path and an object read (added in pages.js) when one exists.
+  const dest = page.destructive;
+  if (!dest || !dest.pathConcrete || !dest.get) return null;
+  return {
+    api: dest.get,
+    method: dest.method,
+    path: dest.pathConcrete,
+    body: dest.body || {},
+  };
+}
+
+function pluralOf(kind) {
+  const K = {
+    job: 'jobs', agent: 'agents', cronjob: 'cronjobs', agentsession: 'agentsessions',
+    agenttemplate: 'agenttemplates', project: 'projects', team: 'teams',
+    role: 'roles', a2apolicy: 'a2apolicies', config: 'config',
+  };
+  return K[kind];
+}
+function kindOfApi(api) {
+  const fn = api && api.fn;
+  const map = {
+    job: 'job', agent: 'agent', cronJob: 'cronjob', agentSession: 'agentsession',
+  };
+  return map[fn];
 }
 
 function dedupe(entries) {

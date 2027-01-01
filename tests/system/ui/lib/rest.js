@@ -112,6 +112,9 @@ const rest = {
   // Raw delete for asserting a 404 after delete (object gone -> read gives 404).
   removeRaw: (kind, ns, name) =>
     request('DELETE', kindItemPath(kind, ns, name), { raw: true }),
+  // Fire any request and return {status, body} without throwing (used to prove
+  // a viewer-token mutation is answered 403 and left the object unchanged).
+  status: (method, path, body) => rawStatus(method, path, body),
 
   // -- read surfaces ---------------------------------------------------------
   info: () => request('GET', '/info'),

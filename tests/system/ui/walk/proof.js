@@ -183,6 +183,11 @@ class FakePage {
 function makeApi(page) {
   return {
     // Independent source of truth — mirrors the mock GET single job.
+    read: async (kind, ns, name) => {
+      if (kind === 'job') return page.s.jobs.find((j) => j.namespace === ns && j.name === name) || null;
+      return null;
+    },
+    status: async (method, path, body) => ({ status: 200, body: {} }),
     job: async (ns, name) => page.s.jobs.find((j) => j.namespace === ns && j.name === name) || null,
     // Independent source of truth — mirrors the mock /jobs?name= query.
     listJobsQ: async (q) => {

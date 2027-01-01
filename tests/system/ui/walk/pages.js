@@ -115,6 +115,7 @@ function buildPages() {
     if (k.list) {
       const listFacts = {
         noun: k.noun,
+        resourcePlural,
         filter: k.filter && k.rest && k.rest.list
           ? {
               ...k.filter,
@@ -123,11 +124,15 @@ function buildPages() {
           : null, // no independent queryable list API -> filter stays OPEN
       };
       if (k.rowDelete) {
+        // Concrete delete path + object read for the refused (viewer) proof and
+        // for a real 404-after-delete assertion: the row object is read by kind.
         listFacts.destructive = {
           titlePrefix: TITLE_DELETE,
           confirm: k.rowDelete.confirm,
           method: k.rowDelete.method,
           path: deletePath(resourcePlural),
+          pathConcrete: `/api/v1/namespaces/${k.detail?.ns || 'default'}/${resourcePlural}/${k.detail?.name || ''}`,
+          get: k.detail ? { kind: k.id, arg: { ns: k.detail.ns, name: k.detail.name } } : null,
           answer: k.rowDelete.answer,
           note: `Row delete on ${k.list}: confirm, assert a ${k.rowDelete.method} ${resourcePlural} request went out and the toast answer is shown.`,
         };
@@ -140,11 +145,12 @@ function buildPages() {
       const d = k.detail;
       const detail = {
         noun: k.noun,
+        resourcePlural,
         // object rename (Edit Display Name) only where an independent REST read
         // exists for the kind and the detail actually offers the inline editor.
         object: k.rest && k.rest.item
           ? {
-              get: { fn: k.rest.item.fn, arg: { ns: d.ns, name: d.name } },
+              get: { kind: k.id, arg: { ns: d.ns, name: d.name } },
               // displayName is the only field every detail's inline editor edits.
               changed: 'displayName',
               to: 'Renamed via walk',
