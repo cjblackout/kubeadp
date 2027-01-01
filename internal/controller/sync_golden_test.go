@@ -19,7 +19,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/events"
-	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -600,7 +599,7 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 				Client:   cl,
 				Scheme:   goldenScheme(),
 				Recorder: rec,
-				Clock:    clocktesting.NewFakePassiveClock(now),
+				Clock:    &fakePassiveClock{now: now},
 			}
 
 			_, err := r.syncWorkerJob(context.Background(), job)
@@ -637,7 +636,7 @@ func TestGoldenWorkerSync(t *testing.T) {
 
 	t.Run("empty URL returns 5s retry", func(t *testing.T) {
 		agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"}}
-		r := &AgentReconciler{Client: fake.NewClientBuilder().WithScheme(goldenScheme()).WithObjects(agent).Build(), Clock: clocktesting.NewFakePassiveClock(now)}
+		r := &AgentReconciler{Client: fake.NewClientBuilder().WithScheme(goldenScheme()).WithObjects(agent).Build(), Clock: &fakePassiveClock{now: now}}
 		d, err := r.syncAgentWorker(context.Background(), agent)
 		if err != nil || d != 5*time.Second {
 			t.Fatalf("got (%v, %v), want (5s, nil)", d, err)
@@ -654,7 +653,7 @@ func TestGoldenWorkerSync(t *testing.T) {
 			Status:     kubeadpv1alpha1.AgentStatus{URL: ts.URL},
 		}
 		cl := fake.NewClientBuilder().WithScheme(goldenScheme()).WithObjects(agent, goldenSecret("a", "bad")).Build()
-		r := &AgentReconciler{Client: cl, Clock: clocktesting.NewFakePassiveClock(now)}
+		r := &AgentReconciler{Client: cl, Clock: &fakePassiveClock{now: now}}
 		_, err := r.syncAgentWorker(context.Background(), agent)
 		if err != nil {
 			t.Fatalf("unexpected err: %v", err)
@@ -675,7 +674,7 @@ func TestGoldenWorkerSync(t *testing.T) {
 		}
 		cl := fake.NewClientBuilder().WithScheme(goldenScheme()).WithObjects(agent, goldenSecret("a", "tok")).Build()
 		rec := events.NewFakeRecorder(10)
-		r := &AgentReconciler{Client: cl, Recorder: rec, Clock: clocktesting.NewFakePassiveClock(now)}
+		r := &AgentReconciler{Client: cl, Recorder: rec, Clock: &fakePassiveClock{now: now}}
 		d, err := r.syncAgentWorker(context.Background(), agent)
 		if err != nil || d != 30*time.Second {
 			t.Fatalf("got (%v, %v), want (30s, nil)", d, err)
