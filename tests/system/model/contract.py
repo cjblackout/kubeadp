@@ -28,6 +28,7 @@ import functools
 import inspect
 import keyword
 import importlib.util
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
@@ -257,7 +258,12 @@ def load() -> None:
         return
     for f in sorted((Path(__file__).parent / "rows").glob("*.py")):
         spec = importlib.util.spec_from_file_location("model_rows_" + f.stem, f)
-        spec.loader.exec_module(importlib.util.module_from_spec(spec))
+        module = importlib.util.module_from_spec(spec)
+        # One instance per area file: import_module under this name returns
+        # the module the tables registered in, never a re-executed copy
+        # (a second execution re-registers the rows and invariants).
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
 
 
 def problems(points: List[str], lines: List[str]) -> List[str]:

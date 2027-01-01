@@ -310,14 +310,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     # -- run the offline suite twice -- makes the figure reproducible.
     from plan import draw_worlds as draw_plan_worlds
     from plan import plan_stats as plan_world_stats
+    from plan import targeted_worlds as targeted_plan_worlds
+    from plan import refused_triples as refused_plan_triples
     record_dir = os.path.join(ROOT, "tests", "system", "reports", "surfaces")
     plan_worlds: list = []
     seed = int(os.environ.get("KUBEADP_PLAN_SEED", "42"))
     if not args.no_plan:
         plan_worlds = draw_plan_worlds(seed, [record_dir], max_worlds=96)
+        plan_worlds = plan_worlds + targeted_plan_worlds(plan_worlds, [record_dir])
+        refused = refused_plan_triples(plan_worlds, [record_dir])
         total_open, carried = plan_world_stats(plan_worlds, [record_dir])
         with open(os.path.join(args.report_dir, "plan.json"), "w") as fh:
-            json.dump({"seed": seed, "worlds": plan_worlds}, fh, indent=1)
+            json.dump({"seed": seed, "worlds": plan_worlds,
+                       "refused_triples": refused}, fh, indent=1)
         print("world plan: %d world(s), seed %d, carrying %d of %d open "
               "pair+triple points" % (len(plan_worlds), seed, carried,
                                       total_open))
