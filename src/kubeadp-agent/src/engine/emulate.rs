@@ -384,8 +384,8 @@ impl EmulatingEngine {
                 else {
                     return Err(EngineError::NotFound { run: job_id });
                 };
-                let is_running = crate::core::job::compute_status(&meta, &config.state_root)
-                    == crate::core::job::JobStatus::Running;
+                let status = crate::core::job::compute_status(&meta, &config.state_root);
+                let is_running = status == crate::core::job::JobStatus::Running;
                 use std::io::Write;
                 let log_path =
                     crate::core::job::JobMetadata::log_path(&config.state_root, &meta.job_id);
@@ -418,11 +418,13 @@ impl EmulatingEngine {
                         meta.job_id, pid
                     ));
                 } else {
-                    append(format!(
-                        "job '{}' interrupt requested but the job is not running (status: {}).",
+                    let msg = format!(
+                        "job '{}' cannot be interrupted: job is not running (status: {}).",
                         meta.job_id,
-                        crate::core::job::compute_status(&meta, &config.state_root).as_str()
-                    ));
+                        status.as_str()
+                    );
+                    append(msg.clone());
+                    return Err(EngineError::Conflict(msg));
                 }
                 Ok(())
             }
@@ -1575,6 +1577,83 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn emulated_interrupt_refuses_finished_job_with_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        std::fs::create_dir_all(&state_root).unwrap();
+        let worktree = tmp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+
+        let config = crate::core::config::Config {
+            state_root: state_root.clone(),
+            ..Default::default()
+        };
+        crate::state::StateDb::open(&state_root).unwrap();
+        let meta = crate::core::job::JobMetadata {
+            job_id: "j-done".to_string(),
+            project: "proj".to_string(),
+            prompt: "prompt".to_string(),
+            resolved_prompt: "prompt".to_string(),
+            model: None,
+            effort: None,
+            sandbox: true,
+            mode: "code".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: worktree.clone(),
+            branch: "main".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            exit_code: Some(0),
+            status: Some(crate::core::job::JobStatus::Done),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            compact_before_retry: None,
+            sandbox_info: None,
+            engine: Some("mock".to_string()),
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+            reason: None,
+        };
+        meta.insert_new(&state_root, None).unwrap();
+        let inner = Arc::new(MockInner::new(
+            "mock",
+            &[],
+            &[],
+            Arc::new(Mutex::new(Vec::new())),
+        ));
+        let engine = EmulatingEngine::new_over(inner);
+        engine.set_config(Arc::new(config));
+
+        let run = Run::new("j-done", RunKind::Job, &worktree);
+        let err = engine.interrupt(&run).await.unwrap_err();
+        assert!(
+            matches!(err, EngineError::Conflict(_)),
+            "expected Conflict when interrupting a finished job, got {err:?}"
+        );
+        let msg = err.to_string();
+        assert!(
+            msg.contains("not running") && msg.contains("done"),
+            "expected error message to explain why interrupt was refused, got {msg:?}"
+        );
     }
 
     #[tokio::test]
