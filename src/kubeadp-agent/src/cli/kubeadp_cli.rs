@@ -599,13 +599,20 @@ impl KubeadpCli {
                     self.token.is_some() && args_include_token_flag(std::env::args_os());
                 run_config_command(command, global_json, token_flag_passed)
             }
-            TopCommand::Auth { command } => run_auth_command(
-                command,
-                self.token.as_deref(),
-                self.server.as_deref(),
-                self.namespace.as_deref(),
-                global_json,
-            ),
+            TopCommand::Auth { command } => {
+                let flag_token = if args_include_token_flag(std::env::args_os()) {
+                    self.token.as_deref()
+                } else {
+                    None
+                };
+                run_auth_command(
+                    command,
+                    flag_token,
+                    self.server.as_deref(),
+                    self.namespace.as_deref(),
+                    global_json,
+                )
+            }
             TopCommand::Get(args) => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
@@ -2082,13 +2089,10 @@ fn format_auth_status(
         Some(res) => format_json_or_text(
             &json!({
                 "authenticated": true,
-                "source": format!("{:?}", res.source),
+                "source": res.source.to_string(),
                 "token": "<redacted>",
             }),
-            format!(
-                "Authenticated (source: {:?}, token: <redacted>)",
-                res.source
-            ),
+            format!("Authenticated (source: {}, token: <redacted>)", res.source),
             json_mode,
         ),
         None => format_json_or_text(
@@ -4321,5 +4325,30 @@ mod tests {
             .expect_err("different args must fail with 409");
         h2.join().unwrap();
         assert!(err.to_string().contains("409"));
+    }
+
+    #[test]
+    fn auth_status_formats_env_and_env_file_sources() {
+        let env_tok = auth::ResolvedToken {
+            token: "secret".to_string(),
+            source: auth::TokenSource::Env,
+        };
+        let text = format_auth_status(Some(&env_tok), false).unwrap();
+        assert!(text.contains("KUBEADP_TOKEN"));
+        assert!(!text.contains("secret"));
+        let j: Value = serde_json::from_str(&format_auth_status(Some(&env_tok), true).unwrap())
+            .expect("valid json");
+        assert_eq!(j["source"], "KUBEADP_TOKEN");
+
+        let file_tok = auth::ResolvedToken {
+            token: "secret".to_string(),
+            source: auth::TokenSource::EnvFile(std::path::PathBuf::from("/run/tok")),
+        };
+        let text = format_auth_status(Some(&file_tok), false).unwrap();
+        assert!(text.contains("KUBEADP_TOKEN_FILE (/run/tok)"));
+        assert!(!text.contains("secret"));
+        let j: Value = serde_json::from_str(&format_auth_status(Some(&file_tok), true).unwrap())
+            .expect("valid json");
+        assert_eq!(j["source"], "KUBEADP_TOKEN_FILE (/run/tok)");
     }
 }
