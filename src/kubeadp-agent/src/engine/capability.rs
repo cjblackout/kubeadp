@@ -734,7 +734,10 @@ mod tests {
         // opencode: the antigravity job surface native + `workspace.*`
         // (engine-independent) + `a2a.inject` (idle_turn-only channel, still a
         // native channel), the E4 control and session surface emulated, exactly
-        // like the antigravity fixture (SPEC §3.5).
+        // like the antigravity fixture (SPEC §3.5) -- except
+        // `a2a.send_message` is native: a running job's private `opencode
+        // serve` child stores the message in the conversation (a not-running
+        // job queues via the E4 layer).
         let spec_3_4_opencode: &[(&str, Capability)] = &[
             ("job.start", Capability::Native),
             ("job.status", Capability::Native),
@@ -756,7 +759,7 @@ mod tests {
             ("todo", Capability::Emulated),
             ("permissions", Capability::Unsupported),
             ("workspace.*", Capability::Native),
-            ("a2a.send_message", Capability::Emulated),
+            ("a2a.send_message", Capability::Native),
             ("a2a.inject", Capability::Native),
         ];
 

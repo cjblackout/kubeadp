@@ -2563,14 +2563,12 @@ some non-json noise line
         // ones, so it is not part of the identity-parity loop below (its
         // per-engine declarations intentionally differ until then). The owner
         // rule still requires it never be unsupported.
-        let control_keys: &[CapEndpointKey] = &[
-            "interrupt",
-            "pause",
-            "a2a.send_message",
-            "fork",
-            "revert",
-            "todo",
-        ];
+        // `a2a.send_message` is engine-specific (asserted per engine below):
+        // opencode stores a job message in the engine's conversation through
+        // the job's private `opencode serve` child (native; a not-running job
+        // queues via the E4 layer), while claude-code and antigravity have no
+        // live job message channel and queue through the E4 layer (emulated).
+        let control_keys: &[CapEndpointKey] = &["interrupt", "pause", "fork", "revert", "todo"];
         for key in control_keys {
             let antigravity_cap = registry
                 .emulating("antigravity")
@@ -2620,6 +2618,29 @@ some non-json noise line
                 cap,
                 Capability::Unsupported,
                 "owner rule: job-control endpoint 'compact' must never be unsupported for {id}"
+            );
+        }
+
+        // `a2a.send_message`: opencode is native (the running job's private
+        // serve child stores the message in the conversation), the batch
+        // harnesses emulated (the E4 layer queues for the next turn boundary);
+        // none may be unsupported.
+        assert_eq!(
+            registry
+                .emulating("opencode")
+                .expect("opencode wrapper")
+                .capability("a2a.send_message"),
+            Capability::Native,
+            "opencode stores a job message in the engine conversation (private serve); a not-running job queues via the E4 layer"
+        );
+        for id in ["antigravity", "claude-code"] {
+            assert_eq!(
+                registry
+                    .emulating(id)
+                    .expect("batch wrapper")
+                    .capability("a2a.send_message"),
+                Capability::Emulated,
+                "{id} has no live job message channel; the E4 layer queues"
             );
         }
     }

@@ -2695,7 +2695,7 @@ mod tests {
     #[test]
     fn job_message_reports_stored_when_the_session_is_idle() {
         let server = canned_server(vec![
-            ok_json(r#"{"data":{"ses_idle1":{"type":"idle"}}"#),
+            ok_json(r#"{"data":{"ses_idle1":{"type":"idle"}}}"#),
             ok_json(
                 r#"{"data":{"id":"msg_m2","type":"synthetic","payload":{},"delivery":"steer"}}"#,
             ),
