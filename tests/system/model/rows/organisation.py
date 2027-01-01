@@ -1952,16 +1952,24 @@ def obj_name_length(world, kind=None, way=None, **_):
 
 
 def _role_token(world, role):
-    """A bearer token for the named identity: the chart example-role
-    ServiceAccount (minted by the cluster, re-call = a renewed token of the
-    same identity) or a fresh bare ServiceAccount for nobody."""
-    cluster, ns = world.ctx.env.cluster, world.ctx.env.namespace
-    if role == "nobody":
-        name = "org-nobody-%s" % _tag()
-        cluster.apply({"apiVersion": "v1", "kind": "ServiceAccount",
-                       "metadata": {"name": name, "namespace": ns}})
-        return cluster.sa_token(name, ns)
-    return cluster.role_token(role, ns)
+    """A bearer token for the named identity: a dedicated ServiceAccount
+    bound to the chart's example role (nobody: unbound). Re-calling mints a
+    renewed token of the same identity. The objects stay in place; the run
+    teardown removes them."""
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    name = "org-rt-%s" % role
+    _sa(ctx, name)
+    if role != "nobody":
+        cluster.role_token(role, ns)
+        cluster.apply({"apiVersion": "rbac.authorization.k8s.io/v1",
+                       "kind": "ClusterRoleBinding",
+                       "metadata": {"name": "org-rt-%s" % role},
+                       "roleRef": {"apiGroup": "rbac.authorization.k8s.io",
+                                   "kind": "ClusterRole", "name": "j10-%s" % role},
+                       "subjects": [{"kind": "ServiceAccount", "name": name,
+                                     "namespace": ns}]})
+    return cluster.sa_token(name, ns)
 
 
 def _as(world, token):
@@ -2592,10 +2600,8 @@ def repo_used(world, host=None, access=None, **_):
     if access == "ssh key":
         raise c.NotClaimed("no ssh key is seeded in the test world")
     ctx = world.ctx
-    base, creds = _gitea_live(world)
-    from gitea import push_readme
+    base = _gitea_base(world)
     follow = "org followed line"
-    push_readme(base, creds, "mock/repo-s", follow + "\n")
     letter = "d" if access == "token" else "a"
     repo = _repo_entry("cov-org-main", base + "/mock/repo-%s.git" % letter, "main",
                        "cov-org-git-cred" if access == "token" else None)
@@ -2603,7 +2609,13 @@ def repo_used(world, host=None, access=None, **_):
     main_line = "repo repo-%s @ HEAD" % letter
     p = _repo_world(world, [repo, follow_repo])
     try:
-        if not _within(world, lambda: p.cloned("cov-org-main") and p.cloned("cov-org-follow"),
+        _, creds = _gitea_live(world)
+        from gitea import push_readme
+        push_readme(base, creds, "mock/repo-s", follow + "\n")
+        if not _within(world,
+                       lambda: p.cloned("cov-org-main")
+                       and p.exec("head -1 %s 2>/dev/null"
+                                  % (p.link("cov-org-follow") + "/README.md")).strip() == follow,
                        timeout=300.0):
             ctx.assert_eq("org.repository.cloned", True, False)
         link_a, link_s = p.link("cov-org-main") + "/README.md", p.link("cov-org-follow") + "/README.md"
@@ -2665,18 +2677,19 @@ def repo_renamed_emptied(world, host=None, access=None, **_):
         raise c.NotClaimed("host %s is not seeded in the test world" % host)
     if access == "ssh key":
         raise c.NotClaimed("no ssh key is seeded in the test world")
-    base, creds = _gitea_live(world)
+    base = _gitea_base(world)
     from gitea import (create_branch, create_repo, delete_branch, delete_repo,
                        push_readme, rename_repo)
     name = "org-probe-%s" % _tag()
-    create_repo(base, creds, "mock", name, private=False)
+    url = base + "/mock/%s.git" % name
+    p = _repo_world(world, [_repo_entry("cov-org-rename", url, "main"),
+                            _repo_entry("cov-org-pin", url, "org-emptied")])
     try:
-        push_readme(base, creds, "mock/%s" % name, "org before\n")
-        create_branch(base, creds, "mock/%s" % name, "org-emptied")
-        url = base + "/mock/%s.git" % name
-        p = _repo_world(world, [_repo_entry("cov-org-rename", url, "main"),
-                                _repo_entry("cov-org-pin", url, "org-emptied")])
+        _, creds = _gitea_live(world)
+        create_repo(base, creds, "mock", name, private=False)
         try:
+            push_readme(base, creds, "mock/%s" % name, "org before\n")
+            create_branch(base, creds, "mock/%s" % name, "org-emptied")
             if not _within(world, lambda: p.cloned("cov-org-rename") and p.cloned("cov-org-pin"),
                            timeout=300.0):
                 world.ctx.assert_eq("org.repository.probe-cloned", True, False)
@@ -2694,12 +2707,12 @@ def repo_renamed_emptied(world, host=None, access=None, **_):
             world.ctx.assert_eq("repository the renamed repo keeps its last copy",
                                 _within(world, unchanged, timeout=90.0), True)
         finally:
-            p.cleanup()
+            try:
+                delete_repo(base, creds, "mock/%s-renamed" % name)
+            except Exception:
+                delete_repo(base, creds, "mock/%s" % name)
     finally:
-        try:
-            delete_repo(base, creds, "mock/%s-renamed" % name)
-        except Exception:
-            delete_repo(base, creds, "mock/%s" % name)
+        p.cleanup()
 
 
 @c.scenario("repository: gets a pushed branch only when the credential of the run allows it")
@@ -2710,23 +2723,24 @@ def repo_pushed_branch(world, host=None, access=None, **_):
         raise c.NotClaimed("no ssh key is seeded in the test world")
     ctx = world.ctx
     ns, cluster = ctx.env.namespace, ctx.env.cluster
-    base, creds = _gitea_live(world)
+    base = _gitea_base(world)
     from gitea import create_branch, create_repo, delete_repo, push_readme
     name = "org-branch-%s" % _tag()
-    create_repo(base, creds, "mock", name, private=True)
+    url = base + "/mock/%s.git" % name
+    wrong = "org-repo-wrong-%s" % _tag()
+    p = _repo_world(world, [_repo_entry("cov-org-branch", url, "org-probe",
+                                        "cov-org-git-cred"),
+                            _repo_entry("cov-org-bad", url, "org-probe", wrong)])
     try:
-        push_readme(base, creds, "mock/%s" % name, "org branch main\n")
-        create_branch(base, creds, "mock/%s" % name, "org-probe")
-        push_readme(base, creds, "mock/%s" % name, "org branch probe\n", "org-probe")
-        wrong = "org-repo-wrong-%s" % _tag()
+        _, creds = _gitea_live(world)
         cluster.apply({"apiVersion": "v1", "kind": "Secret",
                        "metadata": {"name": wrong, "namespace": ns},
                        "stringData": {"username": "org-wrong", "password": "org-wrong"}})
-        url = base + "/mock/%s.git" % name
-        p = _repo_world(world, [_repo_entry("cov-org-branch", url, "org-probe",
-                                            "cov-org-git-cred"),
-                                _repo_entry("cov-org-bad", url, "org-probe", wrong)])
+        create_repo(base, creds, "mock", name, private=True)
         try:
+            push_readme(base, creds, "mock/%s" % name, "org branch main\n")
+            create_branch(base, creds, "mock/%s" % name, "org-probe")
+            push_readme(base, creds, "mock/%s" % name, "org branch probe\n", "org-probe")
             if not _within(world, lambda: p.cloned("cov-org-branch"), timeout=300.0):
                 ctx.assert_eq("org.repository.branch-cloned", True, False)
             if _within(world, lambda: p.cloned("cov-org-bad"), timeout=120.0):
@@ -2737,10 +2751,10 @@ def repo_pushed_branch(world, host=None, access=None, **_):
                 ctx.assert_eq("repository the run sees the pushed branch",
                               fs.read(".rb") if fs else "", "org branch probe")
         finally:
-            p.cleanup()
-            cluster.delete_kind("secret", wrong, ns)
+            delete_repo(base, creds, "mock/%s" % name)
     finally:
-        delete_repo(base, creds, "mock/%s" % name)
+        p.cleanup()
+        cluster.delete_kind("secret", wrong, ns)
 
 
 @c.scenario("repository: over a proxy and with an own certificate authority works")
