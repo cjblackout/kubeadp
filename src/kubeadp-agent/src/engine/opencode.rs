@@ -572,6 +572,7 @@ impl OpenCodeEngine {
                 "a2a.send_message",
             ));
         };
+        let pid = pid as i32;
         let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
         let text = text.to_string();
         tokio::task::spawn_blocking(move || {

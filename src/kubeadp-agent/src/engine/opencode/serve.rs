@@ -952,7 +952,7 @@ pub fn discover_job_serve_at(proc_root: &Path, run_pid: i32) -> Result<(u16, Str
     let proc = std::fs::read_dir(proc_root).map_err(|e| format!("read {proc_root:?}: {e}"))?;
     for entry in proc.flatten() {
         let name = entry.file_name();
-        let Ok(name) = name.to_str() else {
+        let Some(name) = name.to_str() else {
             continue;
         };
         let Ok(child_pid) = name.parse::<i32>() else {
