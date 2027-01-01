@@ -68,7 +68,7 @@ spec:
   containers:
   - name: http
     image: ${img}
-    command: ["sh", "-c", "tar -xzf /srv/repos.tgz -C /srv && exec python3 -m http.server 8000 --bind 0.0.0.0 --directory /srv"]
+    command: ["sh", "-c", "mkdir -p /tmp/repos && tar -xzf /srv/repos.tgz -C /tmp/repos && exec python3 -m http.server 8000 --bind 0.0.0.0 --directory /tmp/repos"]
     readinessProbe: { tcpSocket: { port: 8000 }, periodSeconds: 2 }
     resources:
       requests: { cpu: 10m, memory: 32Mi }
@@ -105,6 +105,10 @@ EOF
   # and clones the new one.
   kctl -n "$STRESS_NS" patch agentsessions.kubeadp.io "$sess" --type=merge \
     -p "{\"spec\":{\"repo\":{\"url\":\"${base}/repo-b.git\"}}}" >/dev/null
+  _moved() {
+    [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" -o json | jq -r '.status.conditions[]? | select(.type=="RepositoryInSync") | .reason')" == "MovedAside" ]]
+  }
+  poll_until 300 2 "session ${sess} reports the changed repository" _moved || return 1
   poll_until 300 2 "session ${sess} runs again on repo-b" _sess_running || return 1
 
   local reason msg

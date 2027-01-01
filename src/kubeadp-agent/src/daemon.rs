@@ -288,6 +288,11 @@ pub fn spawn_shared_timers(config: &Config) {
 /// Starts the background work of an agent with jobs. Must be called inside a
 /// tokio runtime.
 pub fn spawn_job_timers(config: &Config) {
+    // Messages parked in the queue of a run (the engine was still starting, or
+    // the agent restarted) go into the conversation once it is reachable.
+    #[cfg(feature = "engine")]
+    crate::worker::queue_supervisor::start(config.state_root.clone());
+
     // Periodic access-credential sweep: the token of a finished or deleted
     // job is dropped at most a minute after the run ends.
     {
