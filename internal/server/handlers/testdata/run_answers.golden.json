@@ -1,0 +1,1027 @@
+        {
+          "job/access/conflict": {
+            "status": 409,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 409,
+              "error": "Conflict",
+              "message": "This job was modified by another user. Reload the page and repeat the change."
+            }
+          },
+          "job/access/missing_generation": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "Missing generation",
+              "message": "The current generation is required to update access."
+            }
+          },
+          "job/access/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentRef": {
+                "name": "ag-1"
+              },
+              "createdAt": "2026-01-02T03:04:05Z",
+              "displayName": "Job One",
+              "features": {
+                "job.diff": {
+                  "enabled": true
+                },
+                "job.files": {
+                  "enabled": true
+                },
+                "job.kill": {
+                  "enabled": false
+                },
+                "job.message": {
+                  "enabled": false
+                },
+                "job.retry": {
+                  "enabled": false
+                },
+                "job.todo": {
+                  "enabled": true
+                }
+              },
+              "generation": 2,
+              "jobId": "job-1",
+              "name": "job-1",
+              "namespace": "ns-a",
+              "phase": "",
+              "project": "proj-1",
+              "resourceVersion": "1000",
+              "worker": {}
+            }
+          },
+          "job/commit/no_worker": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "actionId": "commit-0",
+              "status": "committed"
+            }
+          },
+          "job/create/bad_body": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "Invalid request body",
+              "message": "invalid character 'b' looking for beginning of object key string"
+            }
+          },
+          "job/create/no_description": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "Description is required"
+            }
+          },
+          "job/create/ok": {
+            "status": 201,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentRef": {
+                "name": "ag-1"
+              },
+              "createdAt": "0001-01-01T00:00:00Z",
+              "description": "d",
+              "displayName": "Job Two",
+              "features": {
+                "job.diff": {
+                  "enabled": true
+                },
+                "job.files": {
+                  "enabled": true
+                },
+                "job.kill": {
+                  "enabled": false
+                },
+                "job.message": {
+                  "enabled": false
+                },
+                "job.retry": {
+                  "enabled": false
+                },
+                "job.todo": {
+                  "enabled": true
+                }
+              },
+              "model": "m1",
+              "name": "job-two-ag-1",
+              "namespace": "ns-a",
+              "phase": "",
+              "project": "proj-1",
+              "resourceVersion": "1"
+            }
+          },
+          "job/delete/missing": {
+            "status": 404,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 404,
+              "error": "Failed to get Job",
+              "message": "jobs.kubeadp.io \"nope\" not found"
+            }
+          },
+          "job/delete/ok": {
+            "status": 204
+          },
+          "job/diff/no_worker": {
+            "status": 502,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 502,
+              "error": "ResolveError",
+              "message": "agent \"ag-1\" has no server URL in status"
+            }
+          },
+          "job/discard/no_files": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "BadRequest",
+              "message": "files is required: the untracked files to delete"
+            }
+          },
+          "job/events/no_worker": {
+            "status": 502,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 502,
+              "error": "ResolveError",
+              "message": "agent \"ag-1\" has no server URL in status"
+            }
+          },
+          "job/export/bad_format": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "invalid_export_format",
+              "message": "unsupported export format \"zip\": supported formats are \"tar\" and \"patch\""
+            }
+          },
+          "job/get/forbidden": {
+            "status": 403,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 403,
+              "error": "Failed to get Job",
+              "message": "things.kubeadp.io \"x\" is forbidden: denied"
+            }
+          },
+          "job/get/missing": {
+            "status": 404,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 404,
+              "error": "Failed to get Job",
+              "message": "jobs.kubeadp.io \"nope\" not found"
+            }
+          },
+          "job/get/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentRef": {
+                "name": "ag-1"
+              },
+              "createdAt": "2026-01-02T03:04:05Z",
+              "displayName": "Job One",
+              "features": {
+                "job.diff": {
+                  "enabled": true
+                },
+                "job.files": {
+                  "enabled": true
+                },
+                "job.kill": {
+                  "enabled": false
+                },
+                "job.message": {
+                  "enabled": false
+                },
+                "job.retry": {
+                  "enabled": false
+                },
+                "job.todo": {
+                  "enabled": true
+                }
+              },
+              "generation": 2,
+              "jobId": "job-1",
+              "name": "job-1",
+              "namespace": "ns-a",
+              "phase": "",
+              "project": "proj-1",
+              "resourceVersion": "999",
+              "worker": {}
+            }
+          },
+          "job/kill/no_worker": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "actionId": "kill-0",
+              "status": "killed"
+            }
+          },
+          "job/list/bad_filter": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "Invalid filter parameters",
+              "message": "invalid limit \"abc\""
+            }
+          },
+          "job/list/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "jobs": [
+                {
+                  "agentRef": {
+                    "name": "ag-1"
+                  },
+                  "createdAt": "2026-01-02T03:04:05Z",
+                  "displayName": "Job One",
+                  "features": {
+                    "job.diff": {
+                      "enabled": true
+                    },
+                    "job.files": {
+                      "enabled": true
+                    },
+                    "job.kill": {
+                      "enabled": false
+                    },
+                    "job.message": {
+                      "enabled": false
+                    },
+                    "job.retry": {
+                      "enabled": false
+                    },
+                    "job.todo": {
+                      "enabled": true
+                    }
+                  },
+                  "generation": 2,
+                  "jobId": "job-1",
+                  "name": "job-1",
+                  "namespace": "ns-a",
+                  "phase": "",
+                  "project": "proj-1",
+                  "resourceVersion": "999",
+                  "worker": {}
+                }
+              ],
+              "pagination": {
+                "hasMore": false,
+                "limit": 20,
+                "offset": 0,
+                "totalCount": 1
+              },
+              "total": 1
+            }
+          },
+          "job/list_all/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "jobs": [
+                {
+                  "agentRef": {
+                    "name": "ag-1"
+                  },
+                  "createdAt": "2026-01-02T03:04:05Z",
+                  "displayName": "Job One",
+                  "features": {
+                    "job.diff": {
+                      "enabled": true
+                    },
+                    "job.files": {
+                      "enabled": true
+                    },
+                    "job.kill": {
+                      "enabled": false
+                    },
+                    "job.message": {
+                      "enabled": false
+                    },
+                    "job.retry": {
+                      "enabled": false
+                    },
+                    "job.todo": {
+                      "enabled": true
+                    }
+                  },
+                  "generation": 2,
+                  "jobId": "job-1",
+                  "name": "job-1",
+                  "namespace": "ns-a",
+                  "phase": "",
+                  "project": "proj-1",
+                  "resourceVersion": "999",
+                  "worker": {}
+                }
+              ],
+              "pagination": {
+                "hasMore": false,
+                "limit": 20,
+                "offset": 0,
+                "totalCount": 1
+              },
+              "total": 1
+            }
+          },
+          "job/list_all/server": {
+            "status": 500,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 500,
+              "error": "Failed to list jobs",
+              "message": "Internal error occurred: boom"
+            }
+          },
+          "job/log/no_worker": {
+            "status": 502,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 502,
+              "error": "ResolveError",
+              "message": "agent \"ag-1\" has no server URL in status"
+            }
+          },
+          "job/message/no_text": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "BadRequest",
+              "message": "text is required"
+            }
+          },
+          "job/patch/finished": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentRef": {
+                "name": "ag-1"
+              },
+              "createdAt": "2026-01-02T03:04:05Z",
+              "displayName": "Renamed",
+              "features": {
+                "job.diff": {
+                  "enabled": true
+                },
+                "job.files": {
+                  "enabled": true
+                },
+                "job.kill": {
+                  "enabled": false
+                },
+                "job.message": {
+                  "enabled": false
+                },
+                "job.retry": {
+                  "enabled": false
+                },
+                "job.todo": {
+                  "enabled": true
+                }
+              },
+              "generation": 2,
+              "jobId": "job-1",
+              "name": "job-1",
+              "namespace": "ns-a",
+              "phase": "succeeded",
+              "project": "proj-1",
+              "resourceVersion": "1000",
+              "worker": {}
+            }
+          },
+          "job/patch/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentRef": {
+                "name": "ag-1"
+              },
+              "createdAt": "2026-01-02T03:04:05Z",
+              "displayName": "Renamed",
+              "features": {
+                "job.diff": {
+                  "enabled": true
+                },
+                "job.files": {
+                  "enabled": true
+                },
+                "job.kill": {
+                  "enabled": false
+                },
+                "job.message": {
+                  "enabled": false
+                },
+                "job.retry": {
+                  "enabled": false
+                },
+                "job.todo": {
+                  "enabled": true
+                }
+              },
+              "generation": 2,
+              "jobId": "job-1",
+              "name": "job-1",
+              "namespace": "ns-a",
+              "phase": "",
+              "project": "proj-1",
+              "resourceVersion": "1000",
+              "worker": {}
+            }
+          },
+          "job/pause/resume": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "actionId": "resume-0",
+              "status": "resumed"
+            }
+          },
+          "job/quota/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "overridden": true
+            }
+          },
+          "job/quota_right/anonymous": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "allowed": true
+            }
+          },
+          "job/retry/bad_body": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "BadRequest",
+              "message": "invalid JSON body: invalid character 'b' looking for beginning of object key string"
+            }
+          },
+          "job/retry/no_worker": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "actionId": "retry-0",
+              "status": "retried"
+            }
+          },
+          "job/session/messages": {
+            "status": 502,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 502,
+              "error": "ResolveError",
+              "message": "agent \"ag-1\" has no server URL in status"
+            }
+          },
+          "job/session/no_worker": {
+            "status": 502,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 502,
+              "error": "ResolveError",
+              "message": "agent \"ag-1\" has no server URL in status"
+            }
+          },
+          "job/stop/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentRef": {
+                "name": "ag-1"
+              },
+              "createdAt": "2026-01-02T03:04:05Z",
+              "displayName": "Job One",
+              "features": {
+                "job.diff": {
+                  "enabled": true
+                },
+                "job.files": {
+                  "enabled": true
+                },
+                "job.kill": {
+                  "enabled": false
+                },
+                "job.message": {
+                  "enabled": false
+                },
+                "job.retry": {
+                  "enabled": false
+                },
+                "job.todo": {
+                  "enabled": true
+                }
+              },
+              "generation": 2,
+              "jobId": "job-1",
+              "name": "job-1",
+              "namespace": "ns-a",
+              "phase": "",
+              "project": "proj-1",
+              "resourceVersion": "1000",
+              "worker": {}
+            }
+          },
+          "job/todo/no_worker": {
+            "status": 502,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 502,
+              "error": "ResolveError",
+              "message": "agent \"ag-1\" has no server URL in status"
+            }
+          },
+          "sess/access/conflict": {
+            "status": 409,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 409,
+              "error": "Conflict",
+              "message": "This session was modified by another user. Reload the page and repeat the change."
+            }
+          },
+          "sess/access/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentName": "ag-1",
+              "controlled": false,
+              "createdAt": "2026-01-02T03:04:05Z",
+              "displayName": "sess-1",
+              "generation": 2,
+              "name": "sess-1",
+              "namespace": "ns-a",
+              "paused": false,
+              "phase": "",
+              "project": "proj-1",
+              "rawSpec": {
+                "agentRef": {
+                  "name": "ag-1"
+                },
+                "project": "proj-1"
+              },
+              "resourceVersion": "1000",
+              "spec": {
+                "agentRef": "ag-1",
+                "project": "proj-1",
+                "suspended": false
+              }
+            }
+          },
+          "sess/create/bad_body": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "Invalid request body",
+              "message": "invalid character 'b' looking for beginning of object key string"
+            }
+          },
+          "sess/create/no_agent": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "Missing agentName",
+              "message": "agentName is required"
+            }
+          },
+          "sess/create/no_name": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "Name or displayName is required"
+            }
+          },
+          "sess/create/ok": {
+            "status": 201,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentName": "ag-1",
+              "controlled": false,
+              "createdAt": "0001-01-01T00:00:00Z",
+              "displayName": "s2",
+              "name": "s2",
+              "namespace": "ns-a",
+              "paused": false,
+              "phase": "",
+              "project": "proj-1",
+              "rawSpec": {
+                "agentRef": {
+                  "name": "ag-1"
+                },
+                "model": "m1",
+                "project": "proj-1"
+              },
+              "resourceVersion": "1",
+              "spec": {
+                "agentRef": "ag-1",
+                "model": "m1",
+                "project": "proj-1",
+                "suspended": false
+              }
+            }
+          },
+          "sess/delete/ok": {
+            "status": 204
+          },
+          "sess/files/no_worker": {
+            "status": 502,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 502,
+              "error": "ResolveError",
+              "message": "agent \"ag-1\" has no server URL in status"
+            }
+          },
+          "sess/get/missing": {
+            "status": 404,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 404,
+              "error": "AgentSession not found"
+            }
+          },
+          "sess/get/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentName": "ag-1",
+              "controlled": false,
+              "createdAt": "2026-01-02T03:04:05Z",
+              "displayName": "sess-1",
+              "generation": 2,
+              "name": "sess-1",
+              "namespace": "ns-a",
+              "paused": false,
+              "phase": "",
+              "project": "proj-1",
+              "rawSpec": {
+                "agentRef": {
+                  "name": "ag-1"
+                },
+                "project": "proj-1"
+              },
+              "resourceVersion": "999",
+              "spec": {
+                "agentRef": "ag-1",
+                "project": "proj-1",
+                "suspended": false
+              }
+            }
+          },
+          "sess/list/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "pagination": {
+                "hasMore": false,
+                "limit": 20,
+                "offset": 0,
+                "totalCount": 1
+              },
+              "sessions": [
+                {
+                  "agentName": "ag-1",
+                  "controlled": false,
+                  "createdAt": "2026-01-02T03:04:05Z",
+                  "displayName": "sess-1",
+                  "generation": 2,
+                  "name": "sess-1",
+                  "namespace": "ns-a",
+                  "paused": false,
+                  "phase": "",
+                  "project": "proj-1",
+                  "rawSpec": {
+                    "agentRef": {
+                      "name": "ag-1"
+                    },
+                    "project": "proj-1"
+                  },
+                  "resourceVersion": "999",
+                  "spec": {
+                    "agentRef": "ag-1",
+                    "project": "proj-1",
+                    "suspended": false
+                  }
+                }
+              ],
+              "total": 1
+            }
+          },
+          "sess/list_all/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "pagination": {
+                "hasMore": false,
+                "limit": 20,
+                "offset": 0,
+                "totalCount": 1
+              },
+              "sessions": [
+                {
+                  "agentName": "ag-1",
+                  "controlled": false,
+                  "createdAt": "2026-01-02T03:04:05Z",
+                  "displayName": "sess-1",
+                  "generation": 2,
+                  "name": "sess-1",
+                  "namespace": "ns-a",
+                  "paused": false,
+                  "phase": "",
+                  "project": "proj-1",
+                  "rawSpec": {
+                    "agentRef": {
+                      "name": "ag-1"
+                    },
+                    "project": "proj-1"
+                  },
+                  "resourceVersion": "999",
+                  "spec": {
+                    "agentRef": "ag-1",
+                    "project": "proj-1",
+                    "suspended": false
+                  }
+                }
+              ],
+              "total": 1
+            }
+          },
+          "sess/log/no_worker": {
+            "status": 502,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 502,
+              "error": "ResolveError",
+              "message": "agent \"ag-1\" has no server URL in status"
+            }
+          },
+          "sess/message/no_text": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "Invalid request body",
+              "message": "text is required"
+            }
+          },
+          "sess/patch/ok": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentName": "ag-1",
+              "controlled": false,
+              "createdAt": "2026-01-02T03:04:05Z",
+              "displayName": "sess-1",
+              "generation": 2,
+              "name": "sess-1",
+              "namespace": "ns-a",
+              "paused": false,
+              "phase": "",
+              "project": "proj-1",
+              "rawSpec": {
+                "agentRef": {
+                  "name": "ag-1"
+                },
+                "model": "m2",
+                "project": "proj-1"
+              },
+              "resourceVersion": "1000",
+              "spec": {
+                "agentRef": "ag-1",
+                "model": "m2",
+                "project": "proj-1",
+                "suspended": false
+              }
+            }
+          },
+          "sess/share/delete": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentName": "ag-1",
+              "controlled": false,
+              "createdAt": "2026-01-02T03:04:05Z",
+              "displayName": "sess-1",
+              "generation": 2,
+              "name": "sess-1",
+              "namespace": "ns-a",
+              "paused": false,
+              "phase": "",
+              "project": "proj-1",
+              "rawSpec": {
+                "agentRef": {
+                  "name": "ag-1"
+                },
+                "project": "proj-1"
+              },
+              "resourceVersion": "1000",
+              "spec": {
+                "agentRef": "ag-1",
+                "project": "proj-1",
+                "suspended": false
+              }
+            }
+          },
+          "sess/share/get": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "active": false,
+              "enabled": false,
+              "readOnly": true
+            }
+          },
+          "sess/share/update": {
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "agentName": "ag-1",
+              "controlled": false,
+              "createdAt": "2026-01-02T03:04:05Z",
+              "displayName": "sess-1",
+              "generation": 2,
+              "name": "sess-1",
+              "namespace": "ns-a",
+              "paused": false,
+              "phase": "",
+              "project": "proj-1",
+              "rawSpec": {
+                "agentRef": {
+                  "name": "ag-1"
+                },
+                "project": "proj-1",
+                "share": {
+                  "enabled": true,
+                  "readOnly": true
+                }
+              },
+              "resourceVersion": "1000",
+              "share": {
+                "active": false,
+                "enabled": true,
+                "readOnly": true
+              },
+              "spec": {
+                "agentRef": "ag-1",
+                "project": "proj-1",
+                "suspended": false
+              }
+            }
+          },
+          "sess/share/update_bad_ip": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "Invalid allowedIPs entry",
+              "message": "\"not-an-ip\" is not a valid IP address or CIDR"
+            }
+          },
+          "sess/start/no_worker": {
+            "status": 502,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 502,
+              "error": "ResolveError",
+              "message": "agent \"ag-1\" has no server URL in status"
+            }
+          },
+          "sess/terminal/bad_mode": {
+            "status": 400,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "code": 400,
+              "error": "Invalid mode",
+              "message": "mode must be ro or rw"
+            }
+          }
+        }
