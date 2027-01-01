@@ -176,14 +176,22 @@ _CEL_TRANSITION = frozenset((
     "agentRef is immutable",
     "project is immutable",
 ))
-# The "is required" and "cannot be added or removed" CEL rules: the field is
-# also in the schema's required list, and its only violation is the absence of
-# the field, which is refused as "Required value", not with the CEL message -
-# they cannot be violated alone. (The model rule is the exception: an empty
-# model is present, so it violates the size half alone - see _CEL_VIOLATE.)
-_CEL_REQUIRED = frozenset((
+# The "is required" CEL rules (has(self.agentRef) / has(self.project)): the
+# spec carries NO required list, so these rules are the only thing that makes
+# the field mandatory - removing the field is refused with the CEL message, not
+# as "Required value". Proven by a dry run of the object without the field (the
+# rule fires alone: a create has no oldSelf, so the "cannot be added or
+# removed" and "immutable" rules stay silent).
+_CEL_IS_REQUIRED = frozenset((
     "agentRef is required: a job runs on an Agent",
     "project is required: a job runs in a Project",
+))
+# The "cannot be added or removed" CEL rules (has(oldSelf.agentRef) ==
+# has(self.agentRef)): a stored Job always has the field, so the only
+# violation - removing it - also fires the "is required" rule. Proven by the
+# transition case (create, remove, compare, delete), which reads the rule's
+# message out of the (aggregated) refusal.
+_CEL_NO_ADD_REMOVE = frozenset((
     "agentRef cannot be added or removed on an existing job",
     "project cannot be added or removed on an existing job",
 ))
@@ -197,11 +205,15 @@ _CEL_MIRROR_INCOMPLETE = frozenset((
 
 
 def _cel_value(rule):
-    """A value that breaks the rule's CEL, the string "transition" for the
-    immutable rules, or None when no value is known."""
+    """A value that breaks the rule's CEL; the marker "transition" (a change to
+    a stored object, the immutable and "cannot be added or removed" rules),
+    "remove-field" (a create without the field, the "is required" rules), or
+    None when no violation is known."""
     msg = rule.get("message") or ""
-    if msg in _CEL_TRANSITION:
+    if msg in _CEL_TRANSITION or msg in _CEL_NO_ADD_REMOVE:
         return "transition"
+    if msg in _CEL_IS_REQUIRED:
+        return "remove-field"
     value = _CEL_VIOLATE.get(msg)
     if value is None:
         return None
@@ -214,10 +226,6 @@ def _cel_value(rule):
 
 def _open_reason(rule, kw):
     if kw == "cel":
-        msg = rule.get("message") or ""
-        if msg in _CEL_REQUIRED:
-            return ("the field is also a required rule: its removal is refused "
-                    "as 'Required value', not with the CEL message")
         return "CEL rule: no hand-written violating value (%s)" % (
             rule["meta"].get("rule") or "")
     if kw == "pattern":
@@ -299,6 +307,8 @@ def violate(rule, valid):
         v = _cel_value(rule)
         if v == "transition":
             return ("transition", None)
+        if v == "remove-field":
+            return ("remove-field", None)
         if v is None:
             return (None, _open_reason(rule, kw))
         return _place_object(rule, v, valid)
@@ -457,6 +467,12 @@ def violated_object(kind, rule, ns, schema):
         # delete). A marker, so the rule sweep skips them and does not name
         # them open.
         return "transition", None
+    if how == "remove-field":
+        # the "is required" CEL rule: the object without the field is refused
+        # with the CEL message (the spec carries no required list)
+        cr = valid_object(kind, rule, ns, schema)
+        remove_field(cr, rule)
+        return cr, None
     cr = valid_object(kind, rule, ns, schema)
     if how == "remove":
         _remove_at(cr["spec"], parts)
@@ -485,6 +501,35 @@ def transition_remove(rule):
     """True when the rule forbids adding or removing the field (remove it to
     violate); false when it forbids changing it (change it)."""
     return "cannot be added or removed" in (rule.get("message") or "")
+
+
+def _spec_object_at(cr, parts):
+    """The spec object a rule is on (cr['spec'] walked by the rule's parts), or
+    None when any step is absent."""
+    node = cr.get("spec", {})
+    for p in parts:
+        name = p[:-2] if p.endswith("[]") else p
+        if p.endswith("[]"):
+            lst = node.get(name)
+            if not (isinstance(lst, list) and lst and isinstance(lst[0], dict)):
+                return None
+            node = lst[0]
+        else:
+            child = node.get(name)
+            if not isinstance(child, dict):
+                return None
+            node = child
+    return node
+
+
+def remove_field(cr, rule):
+    """Remove the field a presence rule guards (agentRef or project) from the
+    spec object the rule is on (cr is mutated and returned)."""
+    node = _spec_object_at(cr, parts_of(rule))
+    field = transition_field(rule)
+    if node is not None and field:
+        node.pop(field, None)
+    return cr
 
 
 def transition_rules_of(kind):
