@@ -2,7 +2,8 @@
 # all.sh — everything that runs on a deployed cluster, one command, one build.
 #
 #   tests/system/all.sh                run it (the current build)
-#   tests/system/all.sh --list         the plan, without running anything
+#   tests/system/all.sh --list         the plan and the time estimate,
+#                                      without running anything
 #   tests/system/all.sh --since <b>    what must run again for build <b>
 #   tests/system/all.sh --build <b>    run for build <b>
 #   tests/system/all.sh --skip stress,console
@@ -189,6 +190,259 @@ print("%d %d" % (ok, total))
 PY
 }
 
+# --- the time plan ----------------------------------------------------------
+# One complete run, in wall clock, estimated from the recorded durations:
+# every build under the report root records its own (per case, per engine,
+# per runtime; per stress case; per console spec), and the newest record
+# of each unit wins (a real-mode record beats a fake one). The model is
+# the runner's: three engine lanes in parallel (the quota of
+# requests.cpu 6 is three lanes of two CPU), the whole-cluster-changing
+# journeys alone at the end, the suites in order. A unit without a
+# recorded duration counts as the recorded average; with no recordings
+# at all, the plan says so instead of inventing a number.
+
+time_plan() {
+  python3 - "$REPORT_ROOT" "$B" "$REPO_ROOT" "${NIGHT_HOURS:-10}" <<'PY'
+import contextlib
+import glob
+import io
+import json
+import os
+import re
+import sys
+
+report_root, build_dir, repo_root, goal_hours = sys.argv[1:5]
+goal_sec = float(goal_hours) * 3600
+OVERHEAD = 300  # a suite that starts pays ~5 min (namespace, port-forward)
+
+
+def fmt(sec):
+    sec = int(round(sec))
+    return "%dh%02dm" % (sec // 3600, (sec % 3600) // 60)
+
+
+def walk_files(root, pred):
+    out = []
+    if not os.path.isdir(root):
+        return out
+    for dirpath, _d, filenames in os.walk(root):
+        for fn in filenames:
+            if pred(fn):
+                out.append(os.path.join(dirpath, fn))
+    return out
+
+
+def load(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+# --- system: the newest recorded duration per (case, engine, runtime) ------
+best = {}
+for path in walk_files(report_root,
+                       lambda fn: fn.startswith("system-")
+                       and fn.endswith(".json") and "self-proof" not in fn):
+    m = re.search(r"system-([a-z-]+)-(\d{8}-\d{6})\.json$",
+                  os.path.basename(path))
+    prio, stamp = (1, m.group(2)) if m and m.group(1) == "real" \
+        else (0, m.group(2) if m else "")
+    data = load(path)
+    if not data:
+        continue
+    for r in data.get("results", []):
+        if not isinstance(r, dict) or not r.get("case") \
+                or not r.get("engine"):
+            continue
+        case, runtime = r["case"], r.get("runtime") or "default"
+        if case.endswith("/gvisor"):
+            case, runtime = case[:-7], "gvisor"
+        try:
+            d = float(r.get("duration") or 0)
+        except (TypeError, ValueError):
+            continue
+        key = (case, r["engine"], runtime)
+        old = best.get(key)
+        if old is None or (prio, stamp) >= (old[0], old[1]):
+            best[key] = (prio, stamp, d)
+
+sys.path.insert(0, os.path.join(repo_root, "tests", "system", "runner"))
+import run as runner_mod
+with contextlib.redirect_stdout(io.StringIO()) as _buf, \
+        contextlib.redirect_stderr(_buf):
+    mods = runner_mod.load_journeys()
+units = []
+for m in mods:
+    jf = os.path.splitext(os.path.basename(m.__file__ or ""))[0]
+    for c in m.CASES:
+        for e in c.engines:
+            units.append((jf, c.case_id, e, bool(getattr(c, "shared", False))))
+
+passed = set()
+for path in walk_files(os.path.join(build_dir, "system"),
+                       lambda fn: fn.startswith("system-")
+                       and fn.endswith(".json") and "self-proof" not in fn):
+    data = load(path)
+    if not data:
+        continue
+    for r in data.get("results", []):
+        if isinstance(r, dict) and r.get("status") == "pass" \
+                and r.get("case") and r.get("engine"):
+            case, rt = r["case"], r.get("runtime") or "default"
+            if case.endswith("/gvisor"):
+                case, rt = case[:-7], "gvisor"
+            passed.add((case, r["engine"], rt))
+
+lane, alone, by_file, missing, counted, to_run = {}, 0.0, {}, 0, 0, 0
+for jf, case, e, shared in units:
+    for rt in ("default", "gvisor"):
+        if (case, e, rt) in passed:
+            continue
+        to_run += 1
+        d = best.get((case, e, rt), (None, None, None))[2]
+        if d is None:
+            missing += 1
+        else:
+            counted += 1
+        if d is None:
+            continue
+        if shared:
+            alone += d
+        else:
+            lane[e] = lane.get(e, 0.0) + d
+        by_file[jf] = by_file.get(jf, 0.0) + d
+if missing and counted:
+    avg = sum(v[2] for v in best.values()) / len(best)
+    for jf, case, e, shared in units:
+        for rt in ("default", "gvisor"):
+            if (case, e, rt) in passed:
+                continue
+            if best.get((case, e, rt), (None, None, None))[2] is None:
+                if shared:
+                    alone += avg
+                else:
+                    lane[e] = lane.get(e, 0.0) + avg
+                by_file[jf] = by_file.get(jf, 0.0) + avg
+wall_system = (max(lane.values()) if lane else 0.0) + alone
+
+# --- stress: the newest recorded ms per case --------------------------------
+def legacy(path):
+    return [path] if os.path.exists(path) else []
+
+
+str_best = {}
+str_reports = sorted(
+    walk_files(report_root,
+               lambda fn: fn == "report.json")
+    + legacy(os.path.join(repo_root, "tests", "stress", "reports",
+                          "report.json")),
+    key=os.path.getmtime)
+for path in str_reports:
+    data = load(path)
+    if not data:
+        continue
+    for c in data.get("cases", []):
+        if c.get("id") is not None and c.get("ms") is not None:
+            str_best[c["id"]] = (c.get("area", "?"), float(c["ms"]))
+str_ids = []
+cases_dir = os.path.join(repo_root, "tests", "stress", "cases")
+for path in sorted(glob.glob(os.path.join(cases_dir, "*.sh"))):
+    with open(path) as f:
+        for line in f:
+            m2 = re.match(r"^(case_[a-z0-9_]+)\(\)\s*\{", line)
+            if m2:
+                str_ids.append(m2.group(1))
+str_passed = set()
+data = load(os.path.join(build_dir, "stress", "report.json"))
+if data:
+    str_passed = {c["id"] for c in data.get("cases", [])
+                  if c.get("status") in ("pass", "xpass")}
+est_stress, str_by_area = 0.0, {}
+for i in str_ids:
+    if i in str_passed:
+        continue
+    d = str_best.get(i)
+    if d:
+        est_stress += d[1] / 1000
+        str_by_area[d[0]] = str_by_area.get(d[0], 0.0) + d[1] / 1000
+
+# --- console: the newest recorded ms per spec -------------------------------
+con_reports = sorted(
+    walk_files(report_root, lambda fn: fn == "results.json")
+    + ([os.path.join(repo_root, "tests", "system", "ui",
+                     "test-results-real", "test-results", "results.json")]
+       if os.path.exists(os.path.join(repo_root, "tests", "system", "ui",
+                                      "test-results-real", "test-results",
+                                      "results.json")) else []),
+    key=os.path.getmtime)
+con_best = {}
+for path in con_reports:
+    data = load(path)
+    if not data:
+        continue
+    def walk(suites):
+        for s in suites:
+            for spec in s.get("specs", []):
+                con_best[spec.get("title", "?")] = float(
+                    spec.get("duration") or 0) / 1000
+            walk(s.get("suites", []))
+    walk(data.get("suites", []))
+# No per-test resume: the whole suite runs, so the whole suite is estimated.
+est_console = sum(con_best.values())
+con_data = bool(con_best)
+
+# --- the figure ---------------------------------------------------------------
+total = 0.0
+parts = []
+# The system suite always estimates: even fully passed, the lane runner
+# starts and pays its overhead.
+total += wall_system + (OVERHEAD if units else 0)
+for jf in sorted(by_file, key=lambda k: -by_file[k])[:3]:
+    parts.append("system/%s %s" % (jf, fmt(by_file[jf])))
+if any(i not in str_passed for i in str_ids):
+    total += est_stress + OVERHEAD
+for area in sorted(str_by_area, key=lambda k: -str_by_area[k])[:3]:
+    parts.append("stress/%s %s" % (area, fmt(str_by_area[area])))
+if con_data:
+    total += est_console + OVERHEAD
+
+if to_run == 0:
+    sys_label = "0h00m (everything already passed in this build)"
+elif counted:
+    sys_label = fmt(wall_system)
+else:
+    sys_label = "no data yet (no recorded duration for what is to run)"
+print("  time plan (recorded durations of every build under reports/):")
+print("    system   %s (three engine lanes parallel, the whole-cluster"
+      % sys_label)
+print("             journeys alone at the end; both runtimes)")
+if any(i not in str_passed for i in str_ids):
+    print("    stress   %s (serial)" % (fmt(est_stress) if str_best
+                                         else "no data yet"))
+if con_data:
+    print("    console  %s (the whole suite)" % fmt(est_console))
+have = counted or str_best or con_data
+if have:
+    print("    total    %s  vs the %sh night: %s"
+          % (fmt(total), int(goal_hours),
+             "FITS with %s to spare" % fmt(goal_sec - total)
+             if total <= goal_sec else "OVERRUNS by %s" % fmt(total - goal_sec)))
+    if parts:
+        print("    longest  " + ";  ".join(parts))
+    if missing:
+        print("    note     %d unit(s) without a recorded duration count as"
+              % missing)
+        print("             the average of the %d recorded" % len(best))
+else:
+    print("    total    no recorded durations yet: a run under reports/")
+    print("             records one per case, engine and runtime, and this")
+    print("             plan fills in; the goal is %sh at the quota" % goal_hours)
+    print("             (requests.cpu 6 = three lanes of two CPU, 80 pods)")
+PY
+}
+
 # --- the plan ---------------------------------------------------------------
 
 plan_line() { # suite, total, passed, note, command
@@ -218,6 +472,8 @@ if (( LIST_ONLY )); then
     plan_line console "${t_con:-0}" "${p_con:-0}" "no per-test resume: the whole suite" "$CONSOLE_CMD"
   fi
   echo
+  time_plan
+  echo
   echo "  not on a deployed cluster (not here): e2e (Kind only), the visual"
   echo "  baselines of tests/ui (local server, release gate)"
   exit 0
@@ -227,6 +483,8 @@ fi
 
 mkdir -p "$B"
 echo "all: run for build ${BUILD} (skip: ${SKIP:-none})"
+time_plan
+echo
 failures=()
 
 if (( SYS_SKIP == 0 )); then
