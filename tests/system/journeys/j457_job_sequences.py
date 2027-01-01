@@ -33,7 +33,7 @@ def _poll_phase(ctx, name, want, timeout=240.0):
     try:
         def _hit():
             last[0] = _phase(ctx, name)
-            return name if last[0] == want else None
+            return last[0] if last[0] == want else None
         return poll_until(_hit, timeout=timeout, interval=3.0,
                           desc="job %s %s" % (name, want))
     except TimeoutError:
