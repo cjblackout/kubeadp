@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -874,5 +875,24 @@ func TestSessionCloneScriptOwnOriginIsNoChange(t *testing.T) {
 	}
 	if after := siblings(t, workdir); len(after) != len(before) {
 		t.Fatalf("the workdir was moved: %v, before %v", after, before)
+	}
+}
+
+// The init containers of sessions use the agent image, so they follow the pull
+// policy of the chart like every other container of the pod.
+func TestSessionInitContainersFollowThePullPolicy(t *testing.T) {
+	t.Cleanup(func() { SetDefaultKubeadpImage(""); SetDefaultKubeadpImagePullPolicy("") })
+	const image = "registry.example.org/kubeadp-agent:v1"
+	SetDefaultKubeadpImage(image)
+	SetDefaultKubeadpImagePullPolicy(corev1.PullAlways)
+
+	session := sessionCloneTestSession("s", "https://example.org/team/repo.git", "main")
+	for _, c := range []corev1.Container{
+		buildSessionCloneInit(session, image, "/workspace"),
+		buildClearStaleLocksInit(image, "/workspace", nil),
+	} {
+		if c.ImagePullPolicy != corev1.PullAlways {
+			t.Errorf("%s: pull policy = %q, want %q", c.Name, c.ImagePullPolicy, corev1.PullAlways)
+		}
 	}
 }
