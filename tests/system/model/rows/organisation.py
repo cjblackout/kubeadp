@@ -48,6 +48,7 @@ import contract as c
 from rows.shared import (mesh_token, probe_job as _run_job,
                          probe_timeout as _timeout, tag as _tag,
                          within as _within)
+from rest import RestClient
 from rows.support import _ensure_configmap, _ensure_secret, _in_cluster
 
 _PREFIX = "cov-org"
@@ -1872,6 +1873,247 @@ def obj_name_length(world, kind=None, way=None, **_):
         code, _h, _raw = rest.request(
             "DELETE", "/api/v1/namespaces/%s/%s/%s" % (ns, _BASE[kind], ok253))
         ctx.assert_eq("object %s long name deleted (%s)" % (kind, way), code, 204)
+
+
+def _second_spec(kind):
+    """A spec different from _change(kind)'s, for the second writer."""
+    if kind == "Project":
+        return {"description": "org-second"}
+    if kind == "Team":
+        return {"displayName": "org-second"}
+    if kind == "A2APolicy":
+        return {"rules": [{"name": "org-rule", "effect": "Allow", "ttl": "3h"}]}
+    return {"rules": [{"apiGroups": ["kubeadp.io"], "resources": ["projects"],
+                       "verbs": ["list"]}]}
+
+
+def _conflict_text(kind):
+    """The clear text the product answers with when the write is stale."""
+    if kind == "Role":
+        return "has been modified"  # the API server's conflict, passed through
+    return ("was modified by another user. "
+            "Reload the page and repeat the change")
+
+
+@c.scenario("object: changed by two at once refuses the second with a clear text")
+def obj_two_at_once(world, kind=None, way=None, **_):
+    if way == "console":
+        raise c.NotClaimed("the console way of the object lines is cov-console's")
+    if kind not in _K8S:
+        raise c.NotClaimed("the %s object line is another area's" % kind)
+    if kind == "Team" and way == "rest":
+        raise c.NotClaimed("the Team update route re-reads the object before "
+                           "it writes, so two REST writers never conflict; "
+                           "the kubectl way carries the line")
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    cluster, rest = ctx.env.cluster, ctx.env.rest
+    name = "org-two-%s" % _tag()
+    spec_a, want, pick = _change(kind)
+    spec_b = _second_spec(kind)
+    try:
+        ok, _code, _out = _obj_create(ctx, kind, name, ns, way, _least_spec(kind))
+        ctx.assert_eq("object %s created for the contest (%s)" % (kind, way),
+                      ok, True)
+        if not _in_cluster(world):
+            ctx.assert_eq("two writers offline", True, False)
+        path = "/api/v1/namespaces/%s/%s/%s" % (ns, _BASE[kind], name)
+        if way == "kubectl":
+            rv1 = ((cluster.get(_K8S[kind], name, ns) or {}).get("metadata")
+                   or {}).get("resourceVersion")
+            # The second writer is a real second kubectl client, another token.
+            b = _cr(kind, name, ns, spec_b)
+            rc, _out = cluster.apply_as(b, cluster.role_token("admin", ns))
+            ctx.assert_eq("the second writer wins (%s)" % way, rc, 0)
+            # The first writer still carries the state it read: kubectl
+            # replace sends its resourceVersion, so the stale write conflicts.
+            a = _cr(kind, name, ns, spec_a)
+            a["metadata"]["resourceVersion"] = rv1
+            refused, text = False, ""
+            try:
+                cluster._run("kubectl", "replace", "-f", "-",
+                             input_text=json.dumps(a))
+            except Exception as e:
+                refused, text = True, _text(e)
+            ctx.assert_eq("the stale first writer is refused (%s)" % way,
+                          refused, True)
+            ctx.assert_eq("the refusal says it has been modified (%s)" % way,
+                          "has been modified" in text, True)
+            cluster.apply(_cr(kind, name, ns, spec_a))
+        else:
+            if kind in ("Project", "A2APolicy"):
+                _code, b0 = rest.get_json(path)
+                stale = (b0 or {}).get("generation")
+                ctx.assert_eq("the first writer reads the state (%s)" % way,
+                              isinstance(stale, int), True)
+            else:
+                stale = ((cluster.get("role", name, ns) or {}).get("metadata")
+                         or {}).get("resourceVersion")
+                ctx.assert_eq("the first writer reads the state (%s)" % way,
+                              isinstance(stale, str), True)
+            # The second writer is a real second client of the same API.
+            other = RestClient(rest.base, rest.token)
+            if kind == "Project":
+                code, _raw = other.request("PATCH", path, body={"spec": spec_b})
+            elif kind == "A2APolicy":
+                code, _raw = other.request("PUT", path,
+                                           body={"name": name, "spec": spec_b})
+            else:
+                code, _raw = other.request("PUT", path, body={
+                    "name": name, "rules": spec_b["rules"],
+                    "resourceVersion": stale})
+            ctx.assert_eq("the second writer wins (%s)" % way, code, 200)
+            if kind == "Project":
+                code, raw = rest.request("PATCH", path, body={
+                    "spec": spec_a, "generation": stale})
+            elif kind == "A2APolicy":
+                code, raw = rest.request("PUT", path, body={
+                    "name": name, "spec": spec_a, "generation": stale})
+            else:
+                code, raw = rest.request("PUT", path, body={
+                    "name": name, "rules": spec_a["rules"],
+                    "resourceVersion": stale})
+            ctx.assert_eq("the stale first writer is refused (%s)" % way,
+                          code, 409)
+            ctx.assert_eq("the refusal is a clear text (%s)" % way,
+                          _conflict_text(kind) in _text(raw), True)
+            if kind in ("Project", "A2APolicy"):
+                _code, b0 = rest.get_json(path)
+                fresh = (b0 or {}).get("generation")
+                if kind == "Project":
+                    code, _raw = rest.request("PATCH", path, body={
+                        "spec": spec_a, "generation": fresh})
+                else:
+                    code, _raw = rest.request("PUT", path, body={
+                        "name": name, "spec": spec_a, "generation": fresh})
+            else:
+                fresh = ((cluster.get("role", name, ns) or {}).get("metadata")
+                         or {}).get("resourceVersion")
+                code, _raw = rest.request("PUT", path, body={
+                    "name": name, "rules": spec_a["rules"],
+                    "resourceVersion": fresh})
+            ctx.assert_eq("the first writer wins once it re-reads (%s)" % way,
+                          code, 200)
+        seen = _obj_read(ctx, kind, name, ns, way)
+        ctx.assert_eq("the object carries the first writer's value (%s)" % way,
+                      pick(seen), want)
+    finally:
+        _cleanup(ctx, [(_K8S[kind], name)])
+
+
+@c.scenario("object: is listed, sorted, filtered and paged with 500 objects")
+def obj_fifty(world, kind=None, way=None, **_):
+    if way == "console":
+        raise c.NotClaimed("the console way of the object lines is cov-console's")
+    if kind != "CronJob":
+        raise c.NotClaimed("the 500 objects of the line are suspended CronJobs; "
+                           "500 %s objects would start runs" % kind)
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    cluster, rest = ctx.env.cluster, ctx.env.rest
+    uid = _tag()
+    agent = "org-500-agent-%s" % uid
+    label = "org-500=%s" % uid
+    in_cluster = _in_cluster(world)
+
+    def _manifest(i):
+        return {"apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+                "metadata": {"name": "org-500-%s-%04d" % (uid, i),
+                             "namespace": ns, "labels": {"org-500": uid}},
+                "spec": {"schedule": "0 0 31 2 *", "concurrencyPolicy": "Forbid",
+                         "suspend": True,
+                         "jobTemplate": {"spec": {"agentRef": {"name": agent},
+                                                  "project": "mock-project",
+                                                  "model": "mock/mock-model",
+                                                  "description": "500"}}}}
+    try:
+        cluster.create_agent(agent, ns, {"engine": ctx.engine,
+                                         "workspaceDir": "/ws"})
+        # The 500 objects are created in one list; suspended, none starts.
+        cluster.apply({"apiVersion": "v1", "kind": "List",
+                       "items": [_manifest(i) for i in range(500)]})
+        if not in_cluster:
+            ctx.assert_eq("500 offline", True, False)
+        if way == "kubectl":
+            body = json.loads(cluster._run(
+                "kubectl", "get", "cronjobs.kubeadp.io", "-n", ns,
+                "-l", label, "-o", "json") or "{}")
+            items = body.get("items") or []
+            ctx.assert_eq("500 are listed", len(items), 500)
+            names = [i.get("metadata", {}).get("name") for i in items]
+            ctx.assert_eq("the list is sorted by name", names, sorted(names))
+            ctx.assert_eq("the label filter keeps only the 500",
+                          len([n for n in names
+                               if not n.startswith("org-500-%s-" % uid)]), 0)
+            seen, cont = set(), None
+            for page in range(1, 6):
+                args = ("kubectl", "get", "cronjobs.kubeadp.io", "-n", ns,
+                        "-l", label, "-o", "json", "--limit=100")
+                if cont:
+                    args = args + ("--continue=%s" % cont,)
+                body = json.loads(cluster._run(*args) or "{}")
+                paged = [i.get("metadata", {}).get("name")
+                         for i in body.get("items") or []]
+                ctx.assert_eq("500 page %d has 100" % page, len(paged), 100)
+                ctx.assert_eq("500 page %d is in name order" % page,
+                              paged, sorted(paged))
+                ctx.assert_eq("500 page %d adds new objects" % page,
+                              len(seen.intersection(paged)), 0)
+                seen.update(paged)
+                cont = (body.get("metadata") or {}).get("continue")
+            ctx.assert_eq("500 the five pages cover all 500", len(seen), 500)
+            ctx.assert_eq("500 the pages stop at the end", cont is None, True)
+        else:
+            base = "/api/v1/namespaces/%s/cronjobs/" % ns
+            sel = "labelSelector=" + label
+            code, b = rest.get_json(base + "?" + sel)
+            ctx.assert_eq("500 rest listed", code, 200)
+            ctx.assert_eq("500 rest total", (b or {}).get("total"), 500)
+            pag = (b or {}).get("pagination") or {}
+            ctx.assert_eq("500 rest pagination total", pag.get("totalCount"), 500)
+            first = (b or {}).get("cronJobs") or []
+            ctx.assert_eq("500 rest default page is 20", len(first), 20)
+            ctx.assert_eq("500 rest default page has more",
+                          pag.get("hasMore"), True)
+            times = [i.get("createdAt") for i in first]
+            ctx.assert_eq("500 rest default page is sorted",
+                          times, sorted(times, reverse=True))
+            seen = set()
+            for off in (0, 100, 200, 300, 400):
+                code, b = rest.get_json(base + "?%s&limit=100&offset=%d"
+                                        % (sel, off))
+                jobs = (b or {}).get("cronJobs") or []
+                ctx.assert_eq("500 rest page %d has 100" % off, len(jobs), 100)
+                page_names = {i.get("name") for i in jobs}
+                ctx.assert_eq("500 rest page %d names are unique" % off,
+                              len(page_names), 100)
+                ctx.assert_eq("500 rest page %d adds new objects" % off,
+                              len(seen.intersection(page_names)), 0)
+                seen.update(page_names)
+                times = [i.get("createdAt") for i in jobs]
+                ctx.assert_eq("500 rest page %d is sorted" % off,
+                              times, sorted(times, reverse=True))
+            ctx.assert_eq("500 rest the pages cover all 500", len(seen), 500)
+            code, b = rest.get_json(base + "?%s&limit=100&offset=500" % sel)
+            ctx.assert_eq("500 rest past the end is empty",
+                          len((b or {}).get("cronJobs") or []), 0)
+            ctx.assert_eq("500 rest past the end says no more",
+                          ((b or {}).get("pagination") or {}).get("hasMore"), False)
+            one = "org-500-%s-0499" % uid
+            code, b = rest.get_json(base + "?name=" + one)
+            ctx.assert_eq("500 rest the name filter matches one",
+                          (b or {}).get("total"), 1)
+            ctx.assert_eq("500 rest the name filter matches it",
+                          ((b or {}).get("cronJobs") or [{}])[0].get("name"), one)
+    finally:
+        if in_cluster:
+            try:
+                cluster._run("kubectl", "delete", "cronjobs.kubeadp.io",
+                             "-n", ns, "-l", label, "--wait=false",
+                             allow_fail=True)
+            except Exception:
+                pass
+        _cleanup(ctx, [("agent", agent)])
 
 
 # ---------------------------------------------------------------------------
