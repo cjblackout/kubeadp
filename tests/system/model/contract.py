@@ -20,6 +20,9 @@ it, changes every row whose object it has, disturbs it, ends and deletes it.
 """
 from __future__ import annotations
 
+import functools
+import inspect
+import keyword
 import importlib.util
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +45,13 @@ SHOWN_ONLY = frozenset(kind + ".spec." + name for kind, name in (
 STORED_LINES = frozenset((
     "object: is created with the least and with all fields, and reads back equal",
     "object: is changed, and the change is in the cluster"))
+
+
+# Areas that only a cluster can prove: without one their scenarios may say
+# NotClaimed for every world. In every other area that is a missing proof.
+CLUSTER_AREAS = frozenset((
+    "isolation", "upgrade", "installation", "fault of the cluster",
+    "real model"))
 
 
 class NotClaimed(Exception):
@@ -145,10 +155,23 @@ def invariant(f: Callable) -> Callable:
 
 def scenario(line: str) -> Callable:
     """line: "<area>: <line>" as in model/scenarios.py, without dimensions.
-    The function gets the world only; the dimensions of the line are in
-    world.settings. It returns when the line is proven for them, fails when
-    the product is wrong, and raises NotClaimed for what it does not cover."""
-    return lambda f: _add(SCENARIOS, line, f)
+
+    The function gets the world and, by name, the dimensions of the line that
+    it lists as parameters (engine, runtime, kind ...; "sign-in" is sign_in,
+    "from" is from_).
+    It returns when the line is proven for them, fails when the product is
+    wrong, and raises NotClaimed for what it does not cover."""
+    def bind(fn: Callable) -> Callable:
+        _add(SCENARIOS, line, functools.partial(_with_dimensions, fn))
+        return fn
+    return bind
+
+
+def _with_dimensions(fn: Callable, world: World) -> None:
+    dims = {name.replace("-", "_") + "_" * keyword.iskeyword(name): value
+            for name, value in world.settings.items()}
+    params = inspect.signature(fn).parameters
+    fn(world, **{name: dims[name] for name in params if name in dims})
 
 
 def fixture(*prefixes: str) -> Callable:

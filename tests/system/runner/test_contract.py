@@ -130,16 +130,22 @@ class NothingPassesOnAnIdleProduct(unittest.TestCase):
             if line in c.STORED_LINES:
                 continue
             names = dims[line]
+            claims = line.split(":")[0] in c.CLUSTER_AREAS
             for values in itertools.product(*names.values()):
                 w = self.world(dict(zip(names, values)))
                 try:
                     scenario(w)
                 except BROKEN as e:
                     passed.append("%s %s is broken: %s: %s" % (line, values, type(e).__name__, e))
-                except Exception:  # NotClaimed, a failed comparison or a wait that ran out
+                except c.NotClaimed:
+                    continue
+                except Exception:  # a failed comparison or a wait that ran out
+                    claims = True
                     continue
                 else:
                     passed.append("%s %s, %d checks" % (line, values, len(w.ctx.recorder.checks)))
+            if not claims:
+                passed.append("%s proves nothing for any of its dimensions" % line)
         self.assertEqual(passed, [], "%d scenarios are broken or pass on a product that does nothing" % len(passed))
 
 
