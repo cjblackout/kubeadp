@@ -2536,11 +2536,12 @@ mod tests {
             format!("2 (opencode serve) S {run_pid} 1 1 0 -1 42\n"),
         )
         .unwrap();
-        std::fs::write(
-            root.join(child_pid.to_string()).join("cmdline"),
-            "opencode\0serve\0--stdio\0--port\00\0",
-        )
-        .unwrap();
+        let mut cmdline = String::new();
+        for arg in ["opencode", "serve", "--stdio", "--port", "0"] {
+            cmdline.push_str(arg);
+            cmdline.push('\0');
+        }
+        std::fs::write(root.join(child_pid.to_string()).join("cmdline"), cmdline).unwrap();
         let environ = match password {
             Some(pw) => format!("PATH=/usr/bin\0OPENCODE_PASSWORD={pw}\0HOME=/home/u\0"),
             None => "PATH=/usr/bin\0HOME=/home/u\0".to_string(),
