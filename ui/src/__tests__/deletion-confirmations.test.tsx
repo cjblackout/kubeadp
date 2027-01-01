@@ -82,7 +82,7 @@ describe('deletion confirmations', () => {
     const spy = vi.spyOn(api, 'deleteTeam').mockResolvedValue(undefined as any);
     renderWithProviders(
       <Routes>
-        <Route path="/teams/:namespace/:group" element={<ResourceDetailPage spec={teamsKind} />} />
+        <Route path="/teams/:namespace/:name" element={<ResourceDetailPage spec={teamsKind} />} />
       </Routes>,
       { initialEntries: [`/teams/${NS}/platform`] },
     );

@@ -172,10 +172,8 @@ function TeamOverview({ row }: { row: NsRow<Team> }) {
 
       <div className="bg-white border border-stone-100 rounded-xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3 border-b border-stone-100">
-          <h3 className="font-display text-sm font-semibold text-stone-800">
-            Agents
-            <span className="ml-2 text-xs font-normal text-stone-400">{team.members.length} {team.members.length === 1 ? 'member' : 'members'}</span>
-          </h3>
+          <h3 className="font-display text-sm font-semibold text-stone-800">Agents</h3>
+          <span className="ml-2 text-xs font-normal text-stone-400">{team.members.length} {team.members.length === 1 ? 'member' : 'members'}</span>
         </div>
         {team.members.length === 0 ? (
           <p className="px-5 py-4 text-sm text-stone-500">No members in this team.</p>
