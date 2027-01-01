@@ -109,8 +109,10 @@ def run_failed_retry(ctx, engine):
             wait_terminal=True)["metadata"]["name"]
         cleanup.add(lambda n=failed_a: ctx.env.cluster.delete_job(n, ctx.env.namespace),
                     "delete job " + failed_a)
+        _st = (ctx.env.cluster.get("job", failed_a, ctx.env.namespace) or {}).get("status") or {}
         ctx.assert_eq("j459.failed-a.phase", _phase(ctx, failed_a), "Failed",
-                      detail="the fault run did not fail")
+                      detail="the fault run did not fail (phase=%r worker.status=%r; truth.py:1383-1391)"
+                             % (_st.get("phase"), (_st.get("worker") or {}).get("status")))
         _retry_queued(ctx, failed_a, "Failed", "fa")
         _restart_requeue(ctx, failed_a, "fa")
         _kill(ctx, failed_a, "fa")
