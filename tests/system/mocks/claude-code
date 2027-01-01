@@ -294,16 +294,18 @@ def cmd_job(flags):
     common.record_session_scenario(sid, scen_name, sc)
     # echo the session id early so the worker captures the resume key
     common.emit({"type": "system", "subtype": "init", "session_id": sid})
+    _extra = {"model": flags.get("--model"), "effort": flags.get("--effort"),
+              "session_id": sid, "resumed": bool(resume)}
     if (sc or {}).get("status") == "cut-recover" and not resume:
         # A transient loss: the FIRST attempt is cut (nonzero exit, no clean
         # finish); a resumed attempt of the same conversation answers normally.
         common.emit({"type": "assistant", "session_id": sid,
                      "message": {"role": "assistant",
                                  "content": [{"type": "text", "text": "cut before finishing"}]}})
-        common.invocation_log("claude-code", sys.argv[1:], "job", scen_name, 137, {"model": flags.get("--model"), "effort": flags.get("--effort")})
+        common.invocation_log("claude-code", sys.argv[1:], "job", scen_name, 137, _extra)
         os._exit(137)
     exit_code = _run(sc, workdir, sid, review=common.is_review_prompt(prompt))
-    common.invocation_log("claude-code", sys.argv[1:], "job", scen_name, exit_code, {"model": flags.get("--model"), "effort": flags.get("--effort")})
+    common.invocation_log("claude-code", sys.argv[1:], "job", scen_name, exit_code, _extra)
     return exit_code
 
 
