@@ -149,8 +149,9 @@ def run_message_interrupt_compact(ctx, engine):
     code, status, rec = _post_action(ctx, running, "/message", {"text": "go on"},
                                      "message")
     ctx.assert_in("message.running.code", code, (200, 202))
+    expected_status = "queued" if code == 202 else "sent"
     ctx.prove("rest", "POST " + _job_path(ctx, running) + "/message",
-              status, ("queued" if code == 202 else "sent"), "message.status")
+              status, expected_status, "message.status")
     ref = [r for r in T.refusals_for("job", "Completed") if r["action"] == "message"]
     finished = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
                                   agent=AGENT)["metadata"]["name"]
