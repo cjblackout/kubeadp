@@ -1864,32 +1864,51 @@ pub fn count_unmerged_unpushed_commits(repo_dir: &Path, branch: &str, base: &str
     Ok(count)
 }
 
-/// Resolves the `HEAD` commit of a git worktree directly from the ref files,
-/// without running git and without a sandbox: `<worktree>/.git` (a gitdir
-/// pointer file, or a `.git` directory for a main worktree), then
-/// `<gitdir>/HEAD` (a detached SHA, or a `ref:` symref resolved against
-/// `<gitdir>/refs/<name>` and `<gitdir>/packed-refs`).
+/// Resolves the `HEAD` commit of a git worktree directly from the ref
+/// files, without running git and without a sandbox.
 ///
-/// This reads exactly the files a sandboxed `git` in the worktree would read
-/// to resolve `HEAD` itself. A `None` result (missing or unreadable pointer,
-/// unresolvable symref, malformed SHA) means the caller cannot prove what
-/// `git log base..HEAD` would answer and must not use this fast path. The
-/// worker can already read the job's worktree on every status poll, so the
-/// direct reads add no new exposure; no git program is ever executed.
+/// The files live in a folder the job can write, and the daemon reads them
+/// on every status poll, so every read is bounded and refuses anything but
+/// a regular file: `.git` and `HEAD` at most 4 KiB, a loose ref at most 4
+/// KiB, `packed-refs` at most 1 MiB, and no link is followed below the
+/// worktree or the gitdir ([`read_beneath`](crate::core::run_home::read_beneath)
+/// opens every component `O_NOFOLLOW` and the file itself `O_NONBLOCK`, so
+/// a planted FIFO named `HEAD` answers at once instead of blocking the
+/// reader).
 ///
 /// `repo_dir` is the repository the job record says the worktree belongs
-/// to: the `.git` pointer in a worktree is job-writable and must not be
-/// trusted beyond that repository (a pointer that leaves it makes this
-/// return `None`).
-pub fn worktree_head_commit(worktree: &Path, _repo_dir: &Path) -> Option<String> {
+/// to: the `.git` pointer in a worktree is job-writable and is only trusted
+/// inside that repository (a pointer that leaves it makes this return
+/// `None`). A linked worktree's branch refs are not in its own gitdir; they
+/// live in the repository's shared ("common") ref store, named by the
+/// gitdir's `commondir` file — the same files a sandboxed `git` in the
+/// worktree reads to resolve `HEAD` itself.
+///
+/// A `None` result (missing or unreadable pointer, unresolvable symref,
+/// malformed SHA, anything hostile) means the caller cannot prove what
+/// `git log base..HEAD` would answer and must not use the fast path. No git
+/// program is ever executed here.
+pub fn worktree_head_commit(worktree: &Path, repo_dir: &Path) -> Option<String> {
     let dot_git = worktree.join(".git");
     let gitdir = if dot_git.is_dir() {
+        // A main worktree keeps its gitdir in place; a job's worktree is a
+        // linked one (the `.git` pointer file below).
         dot_git
     } else if dot_git.is_file() {
-        // Linked worktree: the `.git` file is `gitdir: <path>`.
-        let content = std::fs::read_to_string(&dot_git).ok()?;
-        let line = content.lines().next()?.trim();
-        let path = line.strip_prefix("gitdir:")?.trim();
+        // Linked worktree: the `.git` file is `gitdir: <path>`, relative to
+        // the worktree.
+        let pointer = String::from_utf8(crate::core::run_home::read_beneath(
+            worktree,
+            Path::new(".git"),
+            4096,
+        )?)
+        .ok()?;
+        let path = pointer
+            .lines()
+            .next()?
+            .trim()
+            .strip_prefix("gitdir:")?
+            .trim();
         let p = PathBuf::from(path);
         if p.is_absolute() {
             p
@@ -1900,21 +1919,38 @@ pub fn worktree_head_commit(worktree: &Path, _repo_dir: &Path) -> Option<String>
         return None;
     };
 
-    let content = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
-    let line = content.lines().next()?.trim();
-    let sha = if let Some(refname) = line.strip_prefix("ref:") {
-        resolve_ref_from_gitdir(&gitdir, refname.trim())?
+    // The pointer is job-writable: only trust it inside the job's
+    // repository.
+    let repo = std::fs::canonicalize(repo_dir).ok()?;
+    let gitdir = std::fs::canonicalize(&gitdir).ok()?;
+    if !gitdir.starts_with(&repo) {
+        return None;
+    }
+
+    let head = String::from_utf8(
+        crate::core::run_home::read_beneath(&gitdir, Path::new("HEAD"), 4096).ok()?,
+    )
+    .ok()?
+    .lines()
+    .next()?
+    .trim()
+    .to_string();
+    if let Some(refname) = head.strip_prefix("ref:") {
+        resolve_ref(&gitdir, &repo, refname.trim())
     } else {
-        valid_commit_sha(line)?
-    };
-    Some(sha)
+        valid_commit_sha(&head)
+    }
 }
 
-/// Resolves a symref name against a gitdir's loose refs and packed-refs.
-/// Syntactically unsafe names (absolute, parent-directory, NUL) are refused
-/// so a job-planted pointer can never make the worker read outside the
-/// gitdir's ref store.
-fn resolve_ref_from_gitdir(gitdir: &Path, refname: &str) -> Option<String> {
+/// Resolves a full ref name (as `HEAD`'s `ref:` line carries it, e.g.
+/// `refs/heads/job/x`) against a gitdir's own loose refs and packed-refs
+/// first, then — for a linked worktree, whose branch refs are not in its
+/// own gitdir — against the shared ("common") store the gitdir's
+/// `commondir` file names. Loose refs win over packed-refs in each store,
+/// exactly like git. Syntactically unsafe ref names (absolute,
+/// parent-directory, NUL) are refused, so a job-planted `HEAD` can never
+/// make the worker read outside the ref store.
+fn resolve_ref(gitdir: &Path, repo: &Path, refname: &str) -> Option<String> {
     if refname.is_empty()
         || refname.starts_with('/')
         || refname.contains("..")
@@ -1922,18 +1958,31 @@ fn resolve_ref_from_gitdir(gitdir: &Path, refname: &str) -> Option<String> {
     {
         return None;
     }
-    let loose = gitdir.join("refs").join(refname);
-    if let Ok(content) = std::fs::read_to_string(&loose) {
-        if let Some(line) = content.lines().next() {
-            if let Some(sha) = valid_commit_sha(line) {
-                return Some(sha);
+    if let Some(sha) = read_ref_from_gitdir(gitdir, refname) {
+        return Some(sha);
+    }
+    common_gitdir(gitdir, repo).and_then(|common| read_ref_from_gitdir(&common, refname))
+}
+
+/// Reads one full ref name from a gitdir's loose refs, then its
+/// packed-refs.
+fn read_ref_from_gitdir(gitdir: &Path, refname: &str) -> Option<String> {
+    // A full ref name is the loose ref's path straight below the gitdir.
+    if let Some(bytes) = crate::core::run_home::read_beneath(gitdir, Path::new(refname), 4096) {
+        if let Ok(text) = std::str::from_utf8(&bytes) {
+            if let Some(line) = text.lines().next() {
+                if let Some(sha) = valid_commit_sha(line) {
+                    return Some(sha);
+                }
             }
         }
     }
-    let packed = std::fs::read_to_string(gitdir.join("packed-refs")).ok()?;
-    for line in packed.lines() {
+    // packed-refs: "sha refname" lines, with `#` comments and `^` peeled
+    // continuation lines in between.
+    let bytes = crate::core::run_home::read_beneath(gitdir, Path::new("packed-refs"), 1024 * 1024)?;
+    let text = String::from_utf8(bytes).ok()?;
+    for line in text.lines() {
         let line = line.trim();
-        // Skip blanks, comments, and peeled (`^`) continuation lines.
         if line.is_empty() || line.starts_with('#') || line.starts_with('^') {
             continue;
         }
@@ -1943,6 +1992,28 @@ fn resolve_ref_from_gitdir(gitdir: &Path, refname: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The shared ("common") gitdir of a linked worktree, named by the
+/// gitdir's `commondir` file (a path relative to the gitdir), only if it
+/// stays inside the job's repository.
+fn common_gitdir(gitdir: &Path, repo: &Path) -> Option<PathBuf> {
+    let bytes = crate::core::run_home::read_beneath(gitdir, Path::new("commondir"), 4096)?;
+    let line = String::from_utf8(bytes)
+        .ok()?
+        .lines()
+        .next()?
+        .trim()
+        .to_string();
+    if line.is_empty() || line.starts_with('/') || line.contains("..") {
+        return None;
+    }
+    let common = std::fs::canonicalize(gitdir.join(&line)).ok()?;
+    if common.starts_with(repo) {
+        Some(common)
+    } else {
+        None
+    }
 }
 
 /// A full 40- or 64-hex commit object id (SHA-1 or SHA-256 repositories),
@@ -1956,20 +2027,38 @@ fn valid_commit_sha(s: &str) -> Option<String> {
     }
 }
 
-/// Best-effort commit info for a job worktree, read-only and non-fatal.
-///
-/// Returns the worktree's `HEAD` commit SHA (or `None` if it cannot be
-/// resolved) and the list of commit SHAs the job added on top of `base_ref`
-/// (newest first; empty when `base_ref` is empty or unresolvable). Every git
-/// failure is swallowed to `(None, [])` -- this feeds the status route, which
-/// must never fail because of a missing, detached or freshly created worktree.
 /// The commits a job added on top of its base, for the status routes.
+///
+/// Running a git in the job's worktree is the only status-route fact that
+/// needs a program at all: the worktree's gitdir is job-writable, which is
+/// exactly why the call runs in the job's sandbox. Everything else the
+/// status route touches is in-memory state or a bounded file read (the job
+/// record, the log tail, `/proc` for the live pid, the per-run queue files,
+/// the bounded worktree scan of the running activity) and cannot block.
+/// This function is therefore the one place that must not block either:
+///
+/// - a job that has not committed yet (a starting job, the whole window
+///   from worktree creation until its first commit) answers empty at once:
+///   its `HEAD` resolves to the base commit itself, read straight from the
+///   ref files ([`worktree_head_commit`]), so `git log base..HEAD` is empty
+///   by construction. This is the window where a few jobs starting at once
+///   on a loaded node (gVisor) made the operator's 10 s job poll time out;
+/// - the answer is cached per job together with the `HEAD` it belongs to; a
+///   poll whose `HEAD` has not moved gets the cached answer;
+/// - a settled (terminal) job runs the git call synchronously, so its
+///   answer is authoritative;
+/// - any other job returns the last known answer at once and refreshes it in
+///   the background; the new commits follow on a later poll.
 ///
 /// `repo_dir` is the repository the job record says the worktree belongs to
 /// (the worktree's `.git` pointer is job-writable and only trusted inside
-/// it); `job_id` identifies the per-job answer cache; `settled` marks a
-/// terminal job, whose answer must be authoritative and therefore runs the
-/// git call synchronously.
+/// it). Best-effort throughout: any git failure degrades to the last known
+/// (or empty) list — this feeds the status route, which must never fail or
+/// stall because of a missing, detached, hostile, or freshly created
+/// worktree. `policy` follows [`worktree_git_command`]: the call is
+/// read-only and executes no worktree program, but it still follows the
+/// worktree's (job-tamperable) gitdir, so a job worktree passes the job's
+/// policy when it is still available.
 pub fn worktree_job_commits(
     worktree_path: &Path,
     base_ref: &str,
@@ -1981,27 +2070,79 @@ pub fn worktree_job_commits(
     if !worktree_path.is_dir() || base_ref.is_empty() {
         return Vec::new();
     }
-    // Fast path for a job that has not committed yet (a starting job, the
-    // whole window from worktree creation until its first commit): its HEAD
-    // resolves to the base commit itself, so `git log base..HEAD` is empty by
-    // construction, read straight from the ref files. Spawning a fresh job
-    // sandbox per poll just to learn that is what made the operator's 10 s
-    // job poll time out while a few jobs started at once on a loaded node
-    // (gVisor). The proof reads the same HEAD a sandboxed git would read; a
-    // resolution failure falls through to the sandboxed call (conservative).
-    if let Some(head) = worktree_head_commit(worktree_path, repo_dir) {
+    let head = worktree_head_commit(worktree_path, repo_dir);
+
+    // A job that has not committed yet: HEAD is the base commit itself, so
+    // the range is empty by construction — answer without the sandboxed
+    // call. The proof reads the same HEAD a sandboxed git would read.
+    if let Some(head) = &head {
         if head.eq_ignore_ascii_case(base_ref) {
             return Vec::new();
         }
     }
-    // The commits the job added on top of its base (newest first), in a single
-    // read-only git call. The newest of these is the job's own tip; a job that
-    // never committed yields an empty list, so its base commit is never
-    // reported as its own. Best-effort: any git failure degrades to none.
-    // `policy` follows [`worktree_git_command`]: the call is read-only and
-    // executes no worktree program, but it still follows the worktree's
-    // (job-tamperable) gitdir, so a job worktree passes the job's policy when
-    // it is still available.
+
+    let mut cache = WORKTREE_COMMITS_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if !cache.contains_key(job_id) && cache.len() >= 1024 {
+        // Bounded memory: a daemon that outlives thousands of jobs clears
+        // the stale answers and re-answers them on demand.
+        cache.clear();
+    }
+    let entry = cache
+        .entry(job_id.to_string())
+        .or_insert(WorktreeCommitsEntry {
+            head: None,
+            commits: Vec::new(),
+            in_flight: false,
+        });
+
+    // The cached answer belongs to exactly the HEAD we just read.
+    if entry.head == head {
+        return entry.commits.clone();
+    }
+
+    if settled {
+        // A terminal job's answer must be authoritative: run the call now.
+        let commits = sandboxed_worktree_commits(policy, worktree_path, base_ref);
+        entry.head = head;
+        entry.commits = commits.clone();
+        return commits;
+    }
+
+    // A live job never waits on the sandboxed call: answer the last known
+    // commits and let the new ones follow, refreshed in the background.
+    if !entry.in_flight {
+        entry.in_flight = true;
+        let worktree = worktree_path.to_path_buf();
+        let base = base_ref.to_string();
+        let policy = policy.map(Path::to_path_buf);
+        let repo = repo_dir.to_path_buf();
+        let job = job_id.to_string();
+        std::thread::spawn(move || {
+            let head = worktree_head_commit(&worktree, &repo);
+            let commits = sandboxed_worktree_commits(policy.as_deref(), &worktree, &base);
+            let mut cache = WORKTREE_COMMITS_CACHE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = cache.get_mut(&job) {
+                entry.head = head;
+                entry.commits = commits;
+                entry.in_flight = false;
+            }
+        });
+    }
+    entry.commits.clone()
+}
+
+/// The sandboxed `git log base..HEAD` itself (newest first), best effort:
+/// any failure (missing git, sandbox spawn, non-zero exit) yields an empty
+/// list rather than an error.
+fn sandboxed_worktree_commits(
+    policy: Option<&Path>,
+    worktree_path: &Path,
+    base_ref: &str,
+) -> Vec<String> {
     let Ok(mut c) = worktree_git_command(policy, worktree_path) else {
         return Vec::new();
     };
@@ -2018,6 +2159,22 @@ pub fn worktree_job_commits(
         .filter(|l| !l.is_empty())
         .collect()
 }
+
+/// One job's last known answer to "which commits did it make on top of its
+/// base", together with the `HEAD` it was computed for; `in_flight` marks a
+/// background refresh that is still running.
+#[derive(Default)]
+struct WorktreeCommitsEntry {
+    head: Option<String>,
+    commits: Vec<String>,
+    in_flight: bool,
+}
+
+/// The per-job commit answers for the status routes (see
+/// [`worktree_job_commits`]): one entry per job id, bounded.
+static WORKTREE_COMMITS_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, WorktreeCommitsEntry>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 /// Checks whether a worktree contains uncommitted modifications or untracked files.
 ///

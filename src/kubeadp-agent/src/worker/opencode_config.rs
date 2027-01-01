@@ -352,7 +352,7 @@ fn merge_a2a_into_config(home: &Path, doc: &mut serde_json::Value) -> Option<Str
 }
 
 // ---------------------------------------------------------------------------
-// Prebaked @opencode/plugin dependency seeding (prewarm, KA-97).
+// Prebaked @opencode/plugin dependency seeding (prewarm).
 //
 // On a fresh worker pod the first opencode invocation installs
 // `@opencode/plugin` (at the bundled opencode version) and its dependencies
