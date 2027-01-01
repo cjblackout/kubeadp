@@ -11,9 +11,12 @@ expected message). A rule that cannot be violated alone is named with its
 reason and stays open. One case per kind, over every rule of the kind; the
 dry runs run in a bounded pool so the sweep stays under a few minutes.
 
-The dry run is the API server's own schema validation, which is the same for
-every engine, so one engine proves the rule. On the stub (the broken product)
-the API server accepts everything, so every refusal fails - the self-proof.
+The same way for the 65 CRD defaults (kind crd_default): the object WITHOUT
+the field is applied with a server dry run, and the object the API server
+would create carries the default. The dry run is the API server's own
+validation, the same for every engine, so one engine proves it. On the stub
+(the broken product) the server accepts everything and fills no default, so
+every check fails - the self-proof.
 """
 from __future__ import annotations
 
@@ -85,6 +88,42 @@ def _make(kind):
     return _run
 
 
+def _check_default(cl, ns, kind, d):
+    """The default dry run for one field: the object without the field is
+    accepted, and the object the API server would create carries the default."""
+    schema = lr._spec_schema(kind)
+    base = lr.default_base(kind, ns, schema, d["path"])
+    rc, obj = cl.check_create_object(base)
+    if rc != 0:
+        return (False, "the object without the field is not accepted (rc %s)" % rc)
+    if obj is None:
+        return (False, "the dry run returned no object")
+    got = lr._value_at(obj.get("spec", {}), lr.lv._parts(d["path"]))
+    return (got == d["value"],
+            "the server returned %r, the default is %r" % (got, d["value"]))
+
+
+def _make_default(kind):
+    def _run(ctx, engine):
+        ns = ctx.env.namespace
+        cl = ctx.env.cluster
+        ds = lr.defaults_of(kind)
+        results = {}
+        with ThreadPoolExecutor(max_workers=_POOL) as ex:
+            futs = {ex.submit(_check_default, cl, ns, kind, d):
+                    kind + "." + d["path"] for d in ds}
+            for fut in as_completed(futs):
+                results[futs[fut]] = fut.result()
+        for d in ds:
+            did = kind + "." + d["path"]
+            ok, detail = results[did]
+            ctx.assert_true("J615d %s: the server fills the default" % did,
+                            ok, detail)
+            ctx.prove("crd_default", did, ok, True, "J615d %s" % did)
+        ctx.summary = "%s: %d defaults filled by the server" % (kind, len(ds))
+    return _run
+
+
 def _cases():
     out = []
     for kind in lr.KINDS:
@@ -98,6 +137,16 @@ def _cases():
                          % kind),
             run=_make(kind),
             engines=("opencode",)))
+        if lr.defaults_of(kind):
+            out.append(CaseSpec(
+                case_id="J615D-%s" % kind,
+                title="%s CRD defaults (%d)" % (kind, len(lr.defaults_of(kind))),
+                journey="J615",
+                description=("Every %s default: the object without the field is "
+                             "accepted, and the object the API server would "
+                             "create carries the default." % kind),
+                run=_make_default(kind),
+                engines=("opencode",)))
     return out
 
 

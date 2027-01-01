@@ -325,3 +325,37 @@ def violated_object(kind, rule, ns, schema):
     else:
         lv._place(cr, parts, anchor, sub, copy.deepcopy(value))
     return cr, None
+
+
+def defaults_of(kind):
+    """The kind's server defaults: the {path, value} pairs the API server
+    fills in for a field the object leaves out."""
+    for d in surfaces.load_crds():
+        if d["kind"] == kind:
+            return list(d.get("defaults") or [])
+    return []
+
+
+def _value_at(spec, parts):
+    """The value at the path in an object (a list path reads its first
+    element), or None when any step is absent."""
+    node = spec
+    for p in parts:
+        if not isinstance(node, dict):
+            return None
+        if p.endswith("[]"):
+            lst = node.get(p[:-2])
+            if not isinstance(lst, list) or not lst:
+                return None
+            node = lst[0]
+        else:
+            node = node.get(p)
+    return node
+
+
+def default_base(kind, ns, schema, path):
+    """The golden object with the default's field removed, so the server is
+    asked to fill it: the object must still be valid without the field."""
+    cr = _base(kind, ns, schema)
+    _remove_at(cr["spec"], lv._parts(path))
+    return cr

@@ -78,6 +78,11 @@ class StubCluster:
         # fails here.
         return 0, ""
 
+    def check_create_object(self, obj: Dict[str, Any]) -> tuple:
+        # The broken product fills in no defaults: the object comes back
+        # with none of them, so a case expecting the server value fails.
+        return 0, None
+
     def events_for(self, kind: str, name: str, namespace: str) -> List:
         # The broken product records nothing: an outcome check fails here.
         return []
