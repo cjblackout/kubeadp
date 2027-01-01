@@ -65,6 +65,7 @@ func TestBuildSessionCloneInitRendering(t *testing.T) {
 		`git -c advice.detachedHead=false clone -q -- "$REPO_URL"`,
 		`"$SESSION_DIR"`,
 		`kubeadp.appliedRef`,
+		`kubeadp.appliedUrl`,
 	} {
 		if !strings.Contains(c.Command[2], want) {
 			t.Fatalf("script misses %q\n%s", want, c.Command[2])
@@ -558,6 +559,7 @@ func TestSessionCloneScriptLegacyCloneWithoutAppliedRef(t *testing.T) {
 	if err := runCloneScript(t, cloneEnv(workdir, remote, ""), dir, script); err != nil {
 		t.Fatal(err)
 	}
+	runGit(t, workdir, "config", "--unset", "kubeadp.appliedUrl")
 	runGit(t, workdir, "config", "--unset", "kubeadp.appliedRef") // a clone from before the marker existed
 	before := headOf(t, workdir)
 
@@ -589,6 +591,7 @@ func TestSessionCloneScriptLegacyCloneWithSetRef(t *testing.T) {
 	}
 	// A clone from before the marker existed, with the session on its own
 	// pushed work branch.
+	runGit(t, workdir, "config", "--unset", "kubeadp.appliedUrl")
 	runGit(t, workdir, "config", "--unset", "kubeadp.appliedRef")
 	runGit(t, workdir, "checkout", "-q", "feat")
 	before := headOf(t, workdir)
@@ -607,6 +610,7 @@ func TestSessionCloneScriptLegacyCloneWithSetRef(t *testing.T) {
 	}
 
 	// A legacy session with open changes is not reported blocked either.
+	runGit(t, workdir, "config", "--unset", "kubeadp.appliedUrl")
 	runGit(t, workdir, "config", "--unset", "kubeadp.appliedRef")
 	writeFile(t, filepath.Join(workdir, "a.txt"), "dirty")
 	if err := runCloneScript(t, cloneEnv(workdir, remote, "main"), dir, script); err != nil {
@@ -759,7 +763,7 @@ func TestSessionCloneScriptCredentialsStrippedFromNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The recorded address carries a user part.
-	runGit(t, workdir, "remote", "set-url", "origin", "file://user:token@"+remoteA)
+	runGit(t, workdir, "config", "kubeadp.appliedUrl", "file://user:token@"+remoteA)
 
 	if err := runCloneScript(t, cloneEnv(workdir, remoteB, ""), dir, script); err != nil {
 		t.Fatal(err)
@@ -845,5 +849,30 @@ func TestSessionCloneScriptCredentialsNeverLandInConfig(t *testing.T) {
 		if strings.Contains(string(config), secret) {
 			t.Fatalf(".git/config contains %q:\n%s", secret, config)
 		}
+	}
+}
+
+// A session may point origin at a fork: the setting did not change, so the
+// workdir stays where it is.
+func TestSessionCloneScriptOwnOriginIsNoChange(t *testing.T) {
+	dir := t.TempDir()
+	remote := makeRemoteBare(t, dir, "remote.git", "a.txt")
+	fork := makeRemoteBare(t, dir, "fork.git", "b.txt")
+	workdir := filepath.Join(dir, "ws", "sessions", "s1")
+	script := renderedCloneScript(t)
+
+	if err := runCloneScript(t, cloneEnv(workdir, remote, ""), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, workdir, "remote", "set-url", "origin", fork)
+	before := siblings(t, workdir)
+	if err := runCloneScript(t, cloneEnv(workdir, remote, ""), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, workdir, "config", "--get", "remote.origin.url"); got != fork {
+		t.Fatalf("origin = %q, want the fork %q", got, fork)
+	}
+	if after := siblings(t, workdir); len(after) != len(before) {
+		t.Fatalf("the workdir was moved: %v, before %v", after, before)
 	}
 }

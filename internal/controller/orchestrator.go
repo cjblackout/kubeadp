@@ -563,14 +563,11 @@ func instructionSources(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1
 // helper of a private repository is provided separately) and keeps the
 // repository of SESSION_DIR in step with them:
 //
-//   - a workdir that is still comparable to the setting is only compared,
-//     never repaired: the same address and the recorded ref are left
-//     untouched (a clone cut off in the middle cannot reach the workdir,
-//     the fresh clone is moved in); a workdir with no recorded address is
-//     not a clone of the repository and is moved aside as .broken after the
-//     new clone is made;
-//   - a clone from before the marker (2026.12.x) records the requested ref
-//     and touches nothing: nobody changed anything;
+//   - a folder that is a git repository is compared, never repaired: what the
+//     operator applied last is recorded in its configuration
+//     (kubeadp.appliedUrl, kubeadp.appliedRef), so the remote and the branch
+//     belong to the session;
+//   - a clone from before the record (2026.12.x) gets it and is not touched;
 //   - a changed ref is fetched and checked out only when nothing can be
 //     lost (no uncommitted changes, no untracked files, no commit that no
 //     remote branch has, also not on the local branch the switch would
@@ -645,6 +642,7 @@ clone_tmp() {
     git -c advice.detachedHead=false clone -q -- "$REPO_URL" "$SESSION_DIR.tmp" || return 1
   fi
   git -C "$SESSION_DIR.tmp" config kubeadp.appliedRef "$REPO_REF"
+  git -C "$SESSION_DIR.tmp" config kubeadp.appliedUrl "$REPO_URL"
 }
 
 # move_new_in puts the fresh clone in SESSION_DIR, keeping an existing
@@ -655,8 +653,15 @@ move_new_in() {
 }
 
 if [ -d "$SESSION_DIR/.git" ]; then
-  REC_URL="$(git -C "$SESSION_DIR" config --get remote.origin.url 2>/dev/null || true)"
-  if [ -n "$REC_URL" ] && [ "$REC_URL" != "$REPO_URL" ]; then
+  # Compared is what the operator applied, not the remote of the clone: the
+  # session may point origin elsewhere (a fork). A clone from before the
+  # markers (2026.12.x) gets them and stays untouched.
+  if ! REC_URL="$(git -C "$SESSION_DIR" config --get kubeadp.appliedUrl)"; then
+    git -C "$SESSION_DIR" config kubeadp.appliedUrl "$REPO_URL"
+    git -C "$SESSION_DIR" config kubeadp.appliedRef "$REPO_REF"
+    exit 0
+  fi
+  if [ "$REC_URL" != "$REPO_URL" ]; then
     # A changed address: clone the new repository first, so a failed clone
     # never leaves the session without its workdir.
     clone_tmp
@@ -667,70 +672,55 @@ if [ -d "$SESSION_DIR/.git" ]; then
     mv "$SESSION_DIR.tmp" "$SESSION_DIR"
     exit 0
   fi
-  if [ -n "$REC_URL" ]; then
-    # The same address: the workdir is only compared, never repaired.
-    if ! git -C "$SESSION_DIR" config --get kubeadp.appliedRef >/dev/null 2>&1; then
-      # A clone from before the marker (2026.12.x): record the requested
-      # ref and touch nothing; nobody changed anything.
-      git -C "$SESSION_DIR" config kubeadp.appliedRef "$REPO_REF"
-      exit 0
-    fi
-    REC_REF="$(git -C "$SESSION_DIR" config --get kubeadp.appliedRef)"
-    if [ "$REC_REF" = "$REPO_REF" ]; then
-      exit 0
-    fi
-    # A ref switch must not lose anything: the working tree, the commits
-    # only HEAD holds, and (checked after the fetch, below) the local
-    # branch the switch would reset.
-    blocked=""
-    if [ -n "$(git -C "$SESSION_DIR" status --porcelain)" ]; then
-      blocked="uncommitted changes or untracked files"
-    fi
-    if [ -n "$(git -C "$SESSION_DIR" rev-list HEAD --not --remotes 2>/dev/null || true)" ]; then
-      [ -n "$blocked" ] && blocked="$blocked, "
-      blocked="${blocked}commits that no remote branch has"
-    fi
-    if [ -n "$blocked" ]; then
-      write_note "ref-blocked $REPO_REF: $blocked | way out: commit or discard the changes, push or drop the commits, then reapply the repository (change spec.repo.ref to another value and back)"
-      exit 0
-    fi
-    if ! git -C "$SESSION_DIR" fetch -q origin; then
-      write_note "ref-blocked $REPO_REF: the repository could not be fetched | way out: fix the remote or the credentials, then reapply the repository"
-      exit 0
-    fi
-    TARGET="$REPO_REF"
+  REC_REF="$(git -C "$SESSION_DIR" config --get kubeadp.appliedRef || true)"
+  if [ "$REC_REF" = "$REPO_REF" ]; then
+    exit 0
+  fi
+  # A ref switch must not lose anything: the working tree, the commits
+  # only HEAD holds, and (checked after the fetch, below) the local
+  # branch the switch would reset.
+  blocked=""
+  if [ -n "$(git -C "$SESSION_DIR" status --porcelain)" ]; then
+    blocked="uncommitted changes or untracked files"
+  fi
+  if [ -n "$(git -C "$SESSION_DIR" rev-list HEAD --not --remotes 2>/dev/null || true)" ]; then
+    [ -n "$blocked" ] && blocked="$blocked, "
+    blocked="${blocked}commits that no remote branch has"
+  fi
+  if [ -n "$blocked" ]; then
+    write_note "ref-blocked $REPO_REF: $blocked | way out: commit or discard the changes, push or drop the commits, then reapply the repository (change spec.repo.ref to another value and back)"
+    exit 0
+  fi
+  if ! git -C "$SESSION_DIR" fetch -q origin; then
+    write_note "ref-blocked $REPO_REF: the repository could not be fetched | way out: fix the remote or the credentials, then reapply the repository"
+    exit 0
+  fi
+  TARGET="$REPO_REF"
+  if [ -z "$TARGET" ]; then
+    TARGET="$(default_branch "$SESSION_DIR")"
     if [ -z "$TARGET" ]; then
-      TARGET="$(default_branch "$SESSION_DIR")"
-      if [ -z "$TARGET" ]; then
-        write_note "ref-blocked : the default branch of the remote is unknown | way out: set spec.repo.ref to an existing branch or tag, then reapply the repository"
+      write_note "ref-blocked : the default branch of the remote is unknown | way out: set spec.repo.ref to an existing branch or tag, then reapply the repository"
+      exit 0
+    fi
+  fi
+  # The switch resets the local branch of the checked-out ref; block when
+  # that branch has commits no remote branch has.
+  if git -C "$SESSION_DIR" rev-parse -q --verify "refs/remotes/origin/$TARGET^{commit}" >/dev/null 2>&1; then
+    if git -C "$SESSION_DIR" rev-parse -q --verify "refs/heads/$TARGET^{commit}" >/dev/null 2>&1; then
+      if [ -n "$(git -C "$SESSION_DIR" rev-list "refs/heads/$TARGET" --not --remotes)" ]; then
+        write_note "ref-blocked $REPO_REF: the local branch $TARGET has commits that no remote branch has | way out: push or drop the commits, then reapply the repository (change spec.repo.ref to another value and back)"
         exit 0
       fi
     fi
-    # The switch resets the local branch of the checked-out ref; block when
-    # that branch has commits no remote branch has.
-    if git -C "$SESSION_DIR" rev-parse -q --verify "refs/remotes/origin/$TARGET^{commit}" >/dev/null 2>&1; then
-      if git -C "$SESSION_DIR" rev-parse -q --verify "refs/heads/$TARGET^{commit}" >/dev/null 2>&1; then
-        if [ -n "$(git -C "$SESSION_DIR" rev-list "refs/heads/$TARGET" --not --remotes)" ]; then
-          write_note "ref-blocked $REPO_REF: the local branch $TARGET has commits that no remote branch has | way out: push or drop the commits, then reapply the repository (change spec.repo.ref to another value and back)"
-          exit 0
-        fi
-      fi
-      git -C "$SESSION_DIR" checkout -q -B "$TARGET" "refs/remotes/origin/$TARGET"
-    elif git -C "$SESSION_DIR" rev-parse -q --verify "refs/tags/$TARGET^{commit}" >/dev/null 2>&1; then
-      git -c advice.detachedHead=false -C "$SESSION_DIR" checkout -q --detach "refs/tags/$TARGET"
-    else
-      write_note "ref-blocked $REPO_REF: the ref is not on the remote | way out: point spec.repo.ref at an existing branch or tag, then reapply the repository"
-      exit 0
-    fi
-    git -C "$SESSION_DIR" config kubeadp.appliedRef "$REPO_REF"
-    write_note "ref-applied $REPO_REF"
+    git -C "$SESSION_DIR" checkout -q -B "$TARGET" "refs/remotes/origin/$TARGET"
+  elif git -C "$SESSION_DIR" rev-parse -q --verify "refs/tags/$TARGET^{commit}" >/dev/null 2>&1; then
+    git -c advice.detachedHead=false -C "$SESSION_DIR" checkout -q --detach "refs/tags/$TARGET"
+  else
+    write_note "ref-blocked $REPO_REF: the ref is not on the remote | way out: point spec.repo.ref at an existing branch or tag, then reapply the repository"
     exit 0
   fi
-  # No recorded address: not a clone of the repository. The new clone is
-  # made first, then the workdir is moved aside (kept).
-  clone_tmp
-  mv "$SESSION_DIR" "$SESSION_DIR.broken.$NOW"
-  mv "$SESSION_DIR.tmp" "$SESSION_DIR"
+  git -C "$SESSION_DIR" config kubeadp.appliedRef "$REPO_REF"
+  write_note "ref-applied $REPO_REF"
   exit 0
 fi
 
