@@ -389,7 +389,7 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
     // (so the target under the private tmp exists) and before the fresh
     // --proc/--dev and the final `--ro-bind / /`. The private tmp dir is its
     // own mount point, so the file written here persists.
-    if let Some((fd, dest)) = opts.policy_file {
+    if let Some((fd, dest)) = opts.policy_file.as_ref() {
         a.push("--perms".into());
         a.push("0400".into());
         a.push("--file".into());
@@ -589,7 +589,9 @@ mod tests {
         assert_eq!(args[i - 1], "--ro-bind");
         assert_eq!(args[i + 1], "/etc/kubeadp-run/cred");
         // credentials tmpfs emitted
-        assert!(args.iter().any(|x| x == super::policy::RUN_CREDENTIALS_DIR));
+        assert!(args
+            .iter()
+            .any(|x| x == crate::sandbox::policy::RUN_CREDENTIALS_DIR));
     }
 
     #[test]

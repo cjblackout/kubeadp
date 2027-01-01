@@ -268,14 +268,14 @@ pub fn execute_gvisor(
         // never the launcher's raw env.
         clear_and_set_environ(&final_env);
         // Build: bwrap-argv + --info-fd N + -- + program + stage-argv.
-        let mut exec_argv: Vec<String> = vec![bwrap_path.to_string_lossy().into_owned()];
-        exec_argv.extend(bwrap_args);
-        exec_argv.push("--info-fd".to_string());
-        exec_argv.push(info_write.to_string());
-        exec_argv.push("--".to_string());
-        exec_argv.push(launcher_exe.to_string_lossy().into_owned());
-        exec_argv.extend(stage_argv);
-        exec_argv(&exec_argv);
+        let mut cmd_argv: Vec<String> = vec![bwrap_path.to_string_lossy().into_owned()];
+        cmd_argv.extend(bwrap_args);
+        cmd_argv.push("--info-fd".to_string());
+        cmd_argv.push(info_write.to_string());
+        cmd_argv.push("--".to_string());
+        cmd_argv.push(launcher_exe.to_string_lossy().into_owned());
+        cmd_argv.extend(stage_argv);
+        exec_argv(&cmd_argv);
     }
 
     // --- PARENT (the launcher) ---
@@ -1547,9 +1547,9 @@ mod tests {
     use super::super::init_shim::close_fds_above_2;
     use super::super::policy::SandboxPolicy;
     use super::{
-        apply_grants, apply_mount_plan, build_agent_env, execute_gvisor, hide_is_file, plan_mounts,
-        relay_mount_plan, ssh_staging_path, staging_root_path, MountOp, MountSpec, AGENT_TMP_OPTS,
-        SHM_PRIVATE_OPTS,
+        apply_grants, apply_mount_plan, build_agent_env, execute_gvisor, hide_is_file,
+        parse_child_pid, plan_mounts, relay_mount_plan, ssh_staging_path, staging_root_path,
+        MountOp, MountSpec, AGENT_TMP_OPTS, SHM_PRIVATE_OPTS,
     };
     use std::collections::BTreeMap;
     use std::env;
