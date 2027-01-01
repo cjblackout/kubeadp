@@ -400,7 +400,7 @@ def ensure_git_secret(run_namespace: str, secret_name: str, creds: Optional[Tupl
 _REPO_LEGACY = "repo-heavy"
 _REPO_LEGACY_TAG = "v1.0"
 # A repository that is large and long by the measure of the seeded ones: a
-# payload of a few MiB and hundreds of commits (the seeded repos have ~two).
+# payload of 64 MiB and hundreds of commits (the seeded repos have ~two).
 _REPO_LEGACY_PAYLOAD_MIB = 64  # size of the payload file
 _REPO_LEGACY_COMMITS = 300     # count.txt ticks this many times
 
@@ -467,8 +467,7 @@ def ensure_repo_legacy(base_url: str, creds) -> str:
                 f.write("%d\n" % i)
             _git(repo, config, "add", "count.txt")
             _git(repo, config, "commit", "-qm", "commit %d" % i)
-        # large file: a payload
-        # that does not compress, the same in every run
+        # large file: does not compress, the same in every run
         with open(os.path.join(repo, "payload.bin"), "wb") as f:
             f.write(random.Random(0).randbytes(_REPO_LEGACY_PAYLOAD_MIB << 20))
         _git(repo, config, "add", "payload.bin")
