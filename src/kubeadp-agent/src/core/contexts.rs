@@ -192,6 +192,11 @@ pub(crate) fn parse_gitmodules_entries(worktree: &Path) -> Result<Vec<(String, S
 pub(crate) fn validate_gitmodules(worktree: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut validated = Vec::new();
     for (name, raw_path, raw_url) in parse_gitmodules_entries(worktree)? {
+        // The name becomes part of a `-c submodule.<name>.url=` option, which
+        // git splits at the first '='.
+        if name.contains('=') || name.chars().any(char::is_control) {
+            return Err(invalid(format!("submodule '{name}' has an invalid name")));
+        }
         let rel_path = validate_submodule_path(worktree, &name, &raw_path)?;
         validate_submodule_url(&name, &raw_url)?;
         validated.push((name, rel_path));
@@ -253,7 +258,12 @@ pub fn populate_submodules_from_checkout(worktree: &Path, source_checkout: &Path
         cmd.arg("-c")
             .arg("protocol.file.allow=always")
             .arg("-c")
-            .arg(format!("submodule.{name}.url={}", src_gitdir.display()))
+            // file:// copies the objects; a plain path would hard-link the
+            // files of the shared store into a folder that the job can write.
+            .arg(format!(
+                "submodule.{name}.url=file://{}",
+                src_gitdir.display()
+            ))
             .args(["submodule", "-q", "update", "--init", "--"])
             .arg(&rel_path);
         let out = crate::core::reaper::output_tracked(&mut cmd).with_context(|| {

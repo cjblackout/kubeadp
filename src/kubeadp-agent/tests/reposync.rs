@@ -2117,18 +2117,24 @@ fn reposync_recurse_submodules_failure_keeps_previous_checkout() {
 #[test]
 fn reposync_recurse_submodules_rejects_unsafe_gitmodules() {
     let cases = [
-        ("file_url", "libs/bad", "file:///etc/passwd"),
-        ("ext_url", "libs/bad", "ext::sh -c id"),
-        ("escape_path", "../escape", "https://example.com/sub.git"),
+        ("file_url", "evil", "libs/bad", "file:///etc/passwd"),
+        ("ext_url", "evil", "libs/bad", "ext::sh -c id"),
+        (
+            "escape_path",
+            "evil",
+            "../escape",
+            "https://example.com/sub.git",
+        ),
+        ("option_name", "a=b", "libs/bad", "../other"),
     ];
-    for (name, path, url) in cases {
+    for (name, submodule, path, url) in cases {
         let dir = tempfile::tempdir().unwrap();
         let server = GitHttpServer::start(dir.path().to_path_buf());
         let main_repo = make_remote(dir.path(), "main", 1);
         let dummy_sha = git_in(&main_repo.work, &["rev-parse", "HEAD"]);
         std::fs::write(
             main_repo.work.join(".gitmodules"),
-            format!("[submodule \"evil\"]\n\tpath = {path}\n\turl = {url}\n"),
+            format!("[submodule \"{submodule}\"]\n\tpath = {path}\n\turl = {url}\n"),
         )
         .unwrap();
         git_ok(&main_repo.work, &["add", ".gitmodules"]);
@@ -2338,6 +2344,13 @@ fn reposync_recurse_submodules_populates_job_worktree_offline_and_removes() {
         sub_git.contains(".agent-repos") && !sub_git.contains(".roots"),
         "submodule gitdir must be inside the job store, got: {sub_git}"
     );
+    // The job owns copies: no file is shared with the store of repo-sync.
+    let linked = Command::new("find")
+        .args([&store, &job_wt])
+        .args(["-path", "*modules*", "-type", "f", "-links", "+1"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&linked.stdout), "");
     // Removal with submodules must succeed and leave no folder behind.
     git::remove_worktree(&store, &job_wt).unwrap();
     assert!(!job_wt.exists(), "job worktree folder must be removed");
