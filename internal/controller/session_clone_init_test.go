@@ -461,8 +461,9 @@ func TestSessionCloneScriptMovedAsideSurvivesRefNotes(t *testing.T) {
 	if err := runCloneScript(t, cloneEnv(workdir, remoteB, "feat"), dir, script); err != nil {
 		t.Fatal(err)
 	}
-	if got := headOf(t, workdir); got != headOf(t, workB) {
-		t.Fatalf("the ref was not switched: %q", got)
+	feat := runGit(t, workB, "rev-parse", "refs/heads/feat")
+	if got := headOf(t, workdir); got != feat {
+		t.Fatalf("the ref was not switched: %q, want %q", got, feat)
 	}
 	note = readNote(t, workdir)
 	if !strings.HasPrefix(note, "moved-aside ") || !strings.Contains(note, kept) ||
