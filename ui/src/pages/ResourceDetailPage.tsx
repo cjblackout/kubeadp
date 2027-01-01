@@ -15,7 +15,7 @@ import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
 import { EditIconButton } from '../components/EditIconButton';
 import { DeleteIconButton } from '../components/ActionIconButtons';
-import type { DetailContext, DetailSummaryEntry, ResourceKindSpec } from './kinds/types';
+import type { DetailContext, DetailSummaryEntry, ResourceDetailKindSpec } from './kinds/types';
 
 function SummaryGrid<T>({ entries, ctx }: { entries: DetailSummaryEntry<T>[]; ctx: DetailContext<T> }) {
   return (
@@ -30,7 +30,7 @@ function SummaryGrid<T>({ entries, ctx }: { entries: DetailSummaryEntry<T>[]; ct
   );
 }
 
-export default function ResourceDetailPage<T>({ spec }: { spec: ResourceKindSpec<T> }) {
+export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKindSpec<T> }) {
   const detail = spec.detail;
   const params = useParams();
   const navigate = useNavigate();
@@ -149,11 +149,13 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceKindSpec
                 {detail.status?.(itemCtx)}
                 {detail.badges?.(itemCtx)}
               </div>
-              {detail.namespaceChip && (() => {
-                const v = detail.namespaceChip!(itemCtx);
-                return v != null ? (
+              {(() => {
+                const chip = detail.namespaceChip;
+                if (!chip) return null;
+                const value = chip(itemCtx);
+                return value != null ? (
                   <div className="mt-1.5">
-                    <FactChip label="Namespace">{v}</FactChip>
+                    <FactChip label="Namespace">{value}</FactChip>
                   </div>
                 ) : null;
               })()}

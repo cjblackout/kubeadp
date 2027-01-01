@@ -73,7 +73,7 @@ export interface DetailContext<T, E = any> {
   activeTab: string;
   extras: E;
   navigate: NavigateFunction;
-  addToast: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
+  addToast: (message: string, type?: 'success' | 'error' | 'info') => void;
   refetch: () => void;
   invalidate: () => void;
   openDelete: () => void;
@@ -217,3 +217,6 @@ export interface ResourceKindSpec<T> {
   /** Description of the detail page: tabs, summary, actions, delete. */
   detail?: ResourceDetailSpec<T>;
 }
+
+/** A kind tied to a detail page: `detail` is present. */
+export type ResourceDetailKindSpec<T> = ResourceKindSpec<T> & { detail: ResourceDetailSpec<T> };
