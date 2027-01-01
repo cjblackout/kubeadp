@@ -26,9 +26,11 @@ makes no fault unless the fault was really seen.
 """
 from __future__ import annotations
 
+import re
 import time
 
 import contract as c
+from rows.shared import gone as _gone, tag as _case_tag
 
 # ---- helpers ----------------------------------------------------------------
 
@@ -45,6 +47,30 @@ def _cl(ctx):
     return ctx.env.cluster
 
 
+def _tag(ctx):
+    """A DNS-safe name token unique to this case: the planner's case id, so two
+    cases that start in the same second never collide (a fault name made from
+    time.time() would). Falls back to the shared per-millisecond tag."""
+    case = getattr(ctx, "case", None)
+    cid = getattr(case, "case_id", "") or ""
+    token = re.sub(r"[^A-Za-z0-9]+", "-", cid).strip("-").lower()
+    return (token or "fault")[:40] + "-" + _case_tag()
+
+
+def _matches(item, selector):
+    """True when the item's labels satisfy a 'k=v,k=v' selector (no list ops:
+    every clause is a label string equality)."""
+    labels = (item.get("metadata") or {}).get("labels") or {}
+    for clause in selector.split(","):
+        clause = clause.strip()
+        if not clause:
+            continue
+        key, _, want = clause.partition("=")
+        if (labels.get(key) or "") != (want or ""):
+            return False
+    return True
+
+
 def _wait():
     import sys
     from pathlib import Path
@@ -57,7 +83,7 @@ def _wait():
 
 def _agent(ctx, engine, runtime=""):
     """A fresh agent for this case (killed pods must come back on their own)."""
-    agent = "fault-%s" % int(time.time())
+    agent = "fault-%s" % _tag(ctx)
     _cl(ctx).create_agent(agent, _ns(ctx), {"engine": engine,
                                             "hosts": ["jobs", "sessions"]})
     return agent
@@ -65,7 +91,7 @@ def _agent(ctx, engine, runtime=""):
 
 def _run_witness(ctx, engine, agent, scenario):
     """Create a witness run and return (job, jobname)."""
-    job = ctx.env.create_job("fault-wit-%d" % int(time.time()), engine, scenario,
+    job = ctx.env.create_job("fault-wit-%s" % _tag(ctx), engine, scenario,
                              "scenario:%s" % scenario, agent=agent,
                              wait_terminal=False)
     return job, job["metadata"]["name"]
@@ -245,17 +271,13 @@ def _count_marker(ctx, job):
     return len([ln for ln in raw.splitlines() if ln.strip()])
 
 
-def _cleanup(cl, ns, agent, jobname):
-    """Delete the case's job and agent, keeping a failure in the cleanup from
-    hiding the case's own verdict (the verdict is already decided)."""
-    try:
-        cl.delete_job(jobname, ns)
-    except Exception:
-        pass
-    try:
-        cl.delete_agent(agent, ns)
-    except Exception:
-        pass
+def _cleanup(ctx, agent, jobname):
+    """Delete the case's job and agent with shared.gone (rule 4: a deletion in
+    a finally uses gone(), and 'not found' is gone). The verdict of the case is
+    already decided; gone() reports only non-NotFound errors."""
+    if jobname:
+        _gone(ctx, "job", jobname, _ns(ctx))
+    _gone(ctx, "agent", agent, _ns(ctx))
 
 
 @c.scenario("fault of a part: after a kill no run is lost, doubled or stuck")
@@ -285,8 +307,9 @@ def fault_part_none_lost(w, part, moment, engine="opencode"):
                 "fault.part.frozen", bool((j.get("metadata") or {}).get(
                     "deletionTimestamp")), "deleted moment was not deleting")
         else:
-            ctx.assert_eq("fault.part.frozen", st.get("status") or "running",
-                          "running", detail="worker=%r" % st)
+            frozen = st.get("status") or "running"
+            ctx.assert_eq("fault.part.frozen", frozen, "running",
+                          detail="worker=%r" % st)
         # the run still completes exactly once
         _wait_terminal(cl, ctx, jn, ns)
         lines = _count_marker(ctx, job)
@@ -295,7 +318,7 @@ def fault_part_none_lost(w, part, moment, engine="opencode"):
         ctx.assert_eq("fault.part.done", t.job_state(cl.get("job", jn, ns)),
                       "Completed", detail="after kill")
     finally:
-        _cleanup(cl, ns, agent, jn)
+        _cleanup(ctx, agent, jn)
 
 
 def _wait_or_fail(ctx, wait, poll, timeout, desc):
@@ -361,7 +384,7 @@ def fault_part_back_to_state(w, part, moment, engine="opencode"):
         ctx.assert_eq("fault.part.state", t.job_state(cl.get("job", jn, ns)),
                       "Completed", detail="after kill, agent back")
     finally:
-        _cleanup(cl, ns, agent, jn)
+        _cleanup(ctx, agent, jn)
 
 
 @c.scenario("fault of a part: after a kill for memory the cause is reported")
@@ -386,7 +409,7 @@ def fault_part_memory_cause(w, part, moment, engine="opencode"):
     })
     job, jn = _run_witness(
         ctx, engine, agent,
-        "run:dd if=/dev/zero of=/dev/shm/fill bs=1M count=4096 2>/dev/null")
+        "run:dd if=/dev/zero of=/dev/shm/fill bs=1M count=4096")
     wait = _wait()
     try:
         pod, _c = cl.agent_server_pod(agent, ns)
@@ -403,7 +426,7 @@ def fault_part_memory_cause(w, part, moment, engine="opencode"):
 
         def make():
             cl.exec_in_pod(pod, ns, ["sh", "-c",
-                                     "cat /dev/zero > /dev/shm/fill2 2>/dev/null"])
+                                     "cat /dev/zero > /dev/shm/fill2"])
 
         def undo():
             _wait_undo(ctx, wait, lambda: bool(_ready_pod(
@@ -425,7 +448,7 @@ def fault_part_memory_cause(w, part, moment, engine="opencode"):
                         "agent pod lastState never OOMKilled (%s)"
                         % "; ".join(reported))
     finally:
-        _cleanup(cl, ns, agent, jn)
+        _cleanup(ctx, agent, jn)
 
 
 @c.scenario("fault of a part: two copies during an update do not work against "
@@ -465,7 +488,7 @@ def fault_part_two_copies(w, part, moment, engine="opencode"):
         ctx.assert_eq("fault.part.two_copies.never.doubled", lines, 1,
                       "run ran %d times during the controller update" % lines)
     finally:
-        _cleanup(cl, ns, agent, jn)
+        _cleanup(ctx, agent, jn)
 
 
 # ---- fault of the cluster ---------------------------------------------------
@@ -479,12 +502,9 @@ def fault_part_two_copies(w, part, moment, engine="opencode"):
 # no fault), exactly as the gate requires (all stub runs must fail).
 
 def _server_pod(cl, ns, agent):
-    """The name of the Agent server pod ('' when it cannot be found)."""
-    try:
-        pod, _ = cl.agent_server_pod(agent, ns)
-        return pod or ""
-    except Exception:
-        return ""
+    """The name of the Agent server pod."""
+    pod, _ = cl.agent_server_pod(agent, ns)
+    return pod or ""
 
 
 def _df_pct(cl, ns, pod, path):
@@ -492,10 +512,7 @@ def _df_pct(cl, ns, pod, path):
     Agent pod answers, so the fault is never seen on the stub)."""
     if not pod:
         return 0.0
-    try:
-        out = cl.exec_in_pod(pod, ns, ["df", "-B1", path])
-    except Exception:
-        return 0.0
+    out = cl.exec_in_pod(pod, ns, ["df", "-B1", path])
     for line in (out or "").splitlines()[1:]:
         parts = line.split()
         if len(parts) >= 5 and parts[0].startswith("/"):
@@ -506,38 +523,18 @@ def _df_pct(cl, ns, pod, path):
 
 def _op_ns(cl):
     """The operator (release) namespace; '' when none is visible on the stub."""
-    try:
-        ns, _dep = cl.controller_ref() or ("", "")
-        return ns or ""
-    except Exception:
-        return ""
+    ns, _dep = cl.controller_ref() or ("", "")
+    return ns or ""
 
 
 def _fill_cmd(path):
     """A shell command that fills `path` with 2 GiB of zeros. The volume is
-    sized 1 GiB, so dd stops (the || true is only because the filesystem
-    reports failure the moment it is full, which is the very state we want);
-    we then measure the fill with df, not with dd's exit code."""
+    sized 1 GiB, so dd stops when the filesystem is full, which is the very
+    state we want; we then measure the fill with df, not with dd's exit code
+    (the non-zero exit on a full volume is the expected make(), so `|| :`
+    keeps it from failing the case while returning success)."""
     return ["sh", "-c",
-            "dd if=/dev/zero of=%s/.fault.fill bs=1M count=2048 "
-            "2>/dev/null || true" % path]
-
-
-def _safe_delete(cl, kind, name, ns):
-    """Delete a leftover kind/object without letting idempotent cleanup of the
-    case fail it (the fault itself is what the case asserts about)."""
-    try:
-        cl.delete_kind(kind, name, ns, wait=False)
-    except Exception:
-        pass
-
-
-def _safe_restore_controller(cl):
-    """Best-effort removal of the controller egress policy in cleanup."""
-    try:
-        cl.restore_controller_egress()
-    except Exception:
-        pass
+            "dd if=/dev/zero of=%s/.fault.fill bs=1M count=2048 || :" % path]
 
 
 @c.scenario("fault of the cluster: a node is drained while jobs and sessions run",
@@ -587,7 +584,7 @@ def cluster_volume_workspace_full(w, engine="opencode"):
                         "workspace used=%.1f%% after the fill was removed"
                         % pct())
     finally:
-        _cleanup(cl, ns, agent, None)
+        _cleanup(ctx, agent, None)
 
 
 @c.scenario("fault of the cluster: the volume of the database is full")
@@ -617,7 +614,7 @@ def cluster_volume_db_full(w, engine="opencode"):
         _wait_undo(ctx, wait, lambda: _agent_ready(cl, ns, agent), 120.0,
                    "agent ready after the database volume was full")
     finally:
-        _cleanup(cl, ns, agent, None)
+        _cleanup(ctx, agent, None)
 
 
 @c.scenario("fault of the cluster: the clock of a node is 10 minutes wrong",
@@ -638,8 +635,8 @@ def cluster_quota_refuses(w, engine="opencode"):
     ctx = w.ctx
     cl = _cl(ctx)
     ns = _ns(ctx)
-    qname = "fault-quota-%d" % int(time.time())
-    probe = "fault-quota-probe-%d" % int(time.time())
+    qname = "fault-quota-%s" % _tag(ctx)
+    probe = "fault-quota-probe-%s" % _tag(ctx)
     image = (_truth().agent_image() or {}).get("kubeadpImage") or "busybox:1.36"
     def pod_obj():
         return {"apiVersion": "v1", "kind": "Pod",
@@ -662,8 +659,8 @@ def cluster_quota_refuses(w, engine="opencode"):
                         "FailedCreate" in cl.events_for("pod", probe, ns),
                         "the quota did not refuse the agent pod")
     finally:
-        _safe_delete(cl, "pod", probe, ns)
-        _safe_delete(cl, "resourcequota", qname, ns)
+        _gone(ctx, "pod", probe, ns)
+        _gone(ctx, "resourcequota", qname, ns)
 
 
 @c.scenario("fault of the cluster: an image cannot be pulled and then can")
@@ -675,17 +672,14 @@ def cluster_image_pull_retry(w, engine="opencode"):
     cl = _cl(ctx)
     ns = _ns(ctx)
     real = (_truth().agent_image() or {}).get("kubeadpImage") or ""
-    bad = "ghcr.io/cjblackout/kubeadp:nonexistent-%d" % int(time.time())
-    agent = "fault-img-%d" % int(time.time())
+    bad = "ghcr.io/cjblackout/kubeadp:nonexistent-%s" % _tag(ctx)
+    agent = "fault-img-%s" % _tag(ctx)
     wait = _wait()
     def waiting_reason():
         pod = _server_pod(cl, ns, agent)
         if not pod:
             return ""
-        try:
-            obj = cl.get("pod", pod, ns) or {}
-        except Exception:
-            return ""
+        obj = cl.get("pod", pod, ns) or {}
         for cs in (obj.get("status") or {}).get("containerStatuses", []) or []:
             reason = ((cs.get("state") or {}).get("waiting") or {}).get("reason")
             if reason:
@@ -710,7 +704,7 @@ def cluster_image_pull_retry(w, engine="opencode"):
         ctx.assert_eq("cluster.image.pull.retries", waiting_reason(),
                       "", detail="the wrong image is still its last pull")
     finally:
-        _safe_delete(cl, "agent", agent, ns)
+        _gone(ctx, "agent", agent, ns)
 
 
 @c.scenario("fault of the cluster: a Secret, a ConfigMap and a ServiceAccount "
@@ -722,7 +716,7 @@ def cluster_objects_deleted_return(w, engine="opencode"):
     ctx = w.ctx
     cl = _cl(ctx)
     ns = _ns(ctx)
-    agent = "fault-obj-%d" % int(time.time())
+    agent = "fault-obj-%s" % _tag(ctx)
     wait = _wait()
     cl.create_agent(agent, ns, {"engine": engine}, wait_ready=True)
     owned = [
@@ -752,7 +746,7 @@ def cluster_objects_deleted_return(w, engine="opencode"):
                             present(kind, name),
                             "%s/%s did not come back" % (kind, name))
     finally:
-        _safe_delete(cl, "agent", agent, ns)
+        _gone(ctx, "agent", agent, ns)
 
 
 @c.scenario("fault of the cluster: a finalizer does not block the deletion of "
@@ -777,7 +771,7 @@ def cluster_network_policy(w, engine="opencode"):
     ns = _ns(ctx)
     agent = _agent(ctx, engine, "")
     wait = _wait()
-    pol = "fault-netpol-%d" % int(time.time())
+    pol = "fault-netpol-%s" % _tag(ctx)
     try:
         def make():
             cl.apply({"apiVersion": "networking.k8s.io/v1",
@@ -791,10 +785,7 @@ def cluster_network_policy(w, engine="opencode"):
                           "policyTypes": ["Egress"], "egress": []}})
             cl.deny_controller_egress()
         def in_effect():
-            try:
-                return cl.get("networkpolicy", pol, ns) is not None
-            except Exception:
-                return False
+            return cl.get("networkpolicy", pol, ns) is not None
         def undo():
             cl.restore_controller_egress()
             cl.delete_kind("networkpolicy", pol, ns, wait=False)
@@ -803,9 +794,9 @@ def cluster_network_policy(w, engine="opencode"):
         _wait_undo(ctx, wait, lambda: not in_effect(), 120.0,
                    "network policy removed")
     finally:
-        _safe_restore_controller(cl)
-        _safe_delete(cl, "networkpolicy", pol, ns)
-        _cleanup(cl, ns, agent, None)
+        cl.restore_controller_egress()
+        _gone(ctx, "networkpolicy", pol, ns)
+        _cleanup(ctx, agent, None)
 
 
 @c.scenario("fault of the cluster: the certificate of the webhook runs out and "
@@ -832,11 +823,8 @@ def cluster_leader_change(w, engine="opencode"):
         ns_op = _op_ns(cl)
         if not ns_op:
             return ""
-        try:
-            lease = cl.get("lease", "kubeadp.io", ns_op) or {}
-            return (lease.get("spec") or {}).get("holderIdentity") or ""
-        except Exception:
-            return ""
+        lease = cl.get("lease", "kubeadp.io", ns_op) or {}
+        return (lease.get("spec") or {}).get("holderIdentity") or ""
     before = holder()
     def make():
         cl.restart_controller()
@@ -881,7 +869,7 @@ def cluster_agent_db_damaged(w, engine="opencode"):
         _wait_undo(ctx, wait, lambda: _agent_ready(cl, ns, agent), 180.0,
                    "agent Ready after its damaged database was removed")
     finally:
-        _cleanup(cl, ns, agent, None)
+        _cleanup(ctx, agent, None)
 
 
 @c.scenario("fault of the cluster: the operator is uninstalled and installed "
@@ -937,7 +925,7 @@ def _svc_other(service):
 
 def _svc_witness(ctx, engine, agent, scenario, tag):
     """A witness run that needs the service; unique name per call."""
-    name = "svc-%s-%d-%d" % (tag, int(time.time()) % 100000, _svc_witness.n)
+    name = "svc-%s-%s-%d" % (tag, _tag(ctx), _svc_witness.n)
     _svc_witness.n += 1
     job = ctx.env.create_job(name, engine, scenario, "scenario:%s" % scenario,
                              agent=agent, wait_terminal=False)
@@ -981,8 +969,10 @@ def fault_service_runs_that_need_it(w, service, fault, engine="opencode"):
         return bool(st.get("jobId")) or st.get("status") == "failed"
 
     def undo():
-        _safe_delete(cl, "job", need.get("n"), ns)
-        _safe_delete(cl, "job", other.get("n"), ns)
+        if need.get("n"):
+            _gone(ctx, "job", need["n"], ns)
+        if other.get("n"):
+            _gone(ctx, "job", other["n"], ns)
 
     try:
         with w.fault("service.model.runs-need-it", make, undo, in_effect):
@@ -1008,7 +998,7 @@ def fault_service_runs_that_need_it(w, service, fault, engine="opencode"):
                 "the run that needs the model did not name %r (%r)"
                 % (cause, st.get("reason")))
     finally:
-        _cleanup(cl, ns, agent, None)
+        _cleanup(ctx, agent, None)
 
 
 @c.scenario("fault of a service: the state is right again without a hand "
@@ -1048,7 +1038,7 @@ def fault_service_state_right_again(w, service, fault, engine="opencode"):
         ctx.assert_eq("fault.service.state.right.again", done, "Completed",
                       "the run did not come back to its right state on its own")
     finally:
-        _cleanup(cl, ns, agent, None)
+        _cleanup(ctx, agent, None)
 
 
 @c.scenario("fault of a service: the log names the fault once and its end, "
@@ -1079,7 +1069,8 @@ def fault_service_log_names_fault_once(w, service, fault, engine="opencode"):
         return st.get("status") == "failed"
 
     def undo():
-        _safe_delete(cl, "job", need.get("n"), ns)
+        if need.get("n"):
+            _gone(ctx, "job", need["n"], ns)
 
     try:
         with w.fault("service.model.log-names-once", make, undo, in_effect):
@@ -1094,4 +1085,4 @@ def fault_service_log_names_fault_once(w, service, fault, engine="opencode"):
                       st.get("status"), "failed",
                       "the run has no end after the fault")
     finally:
-        _cleanup(cl, ns, agent, None)
+        _cleanup(ctx, agent, None)
