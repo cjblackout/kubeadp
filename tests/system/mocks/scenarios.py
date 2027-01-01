@@ -15,6 +15,15 @@ A prompt that names no scenario but ``RUN: <command>`` runs the command in the
 worktree and ends like ``noop``.
 """
 
+import os as _os
+import sys as _sys
+
+_lib = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "lib")
+if _lib not in _sys.path:
+    _sys.path.insert(0, _lib)
+
+from cli_matrix import MATRIX_SH as _CLI_MATRIX_SH  # noqa: E402
+
 SCENARIOS = {
     # J1: job that changes files. The engine really writes the files below,
     # then reports the result text. Usage is the fixed J1 block.
@@ -167,6 +176,17 @@ SCENARIOS = {
         "result_text": "kubeadp-shell-ok",
         "status": "success",
         "usage": {"input_tokens": 300, "output_tokens": 50, "total_tokens": 350},
+        "model": "mock-model-a",
+    },
+    # The CLI self-description walk: runs for real in the worktree (see
+    # tests/system/lib/cli_matrix.py) and leaves the result file.
+    "cmd_matrix": {
+        "description": "walk the kubeadp-cli command tree, write .cmd-matrix.txt",
+        "files": [],
+        "shell": _CLI_MATRIX_SH,
+        "result_text": "command matrix written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
         "model": "mock-model-a",
     },
     # J3: sub-task spawn - report that a sub task was started.

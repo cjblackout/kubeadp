@@ -2817,12 +2817,13 @@ def _inst_values_ctx(values):
         os.unlink(f.name)
 
 
-def _inst_render_docs(release, ns, values):
-    """helm template of the published chart - what the gitops Application
-    or the manifests install renders; raises when the render is refused."""
+def _inst_render_docs(release, ns, values, chart_dir=None):
+    """helm template of the published chart (or of ``chart_dir``) - what the
+    gitops Application or the manifests install renders; raises when the
+    render is refused."""
+    chart = chart_dir if chart_dir is not None else _inst_pub_chart()
     with _inst_values_ctx(values) as vf:
-        out = _inst("helm", "template", release, _inst_pub_chart(), "-n", ns,
-                    *vf)
+        out = _inst("helm", "template", release, str(chart), "-n", ns, *vf)
     return [d for d in yaml.safe_load_all(out) if d]
 
 
@@ -3446,6 +3447,349 @@ def inst_remove(w, way):
     _product_healthy(tag + ".after")
     _inst_prove(ctx, way, "is removed without a rest except what the documentation names",
                 "ns=empty crds=kept config=untouched product=healthy")
+
+
+# ---------------------------------------------------------------------------
+# The published chart and the architectures (installation, lines 7 and 8)
+# ---------------------------------------------------------------------------
+
+def _split_ref(ref):
+    rest = ref.split("ghcr.io/", 1)[1]
+    if "@" in rest:
+        repo, _, tagref = rest.partition("@")
+    else:
+        repo, _, tagref = rest.partition(":")
+    return repo, tagref
+
+
+def _pub_image_refs():
+    """The image references of the published chart: controller and server
+    (repository + tag or the appVersion) and the agent (repository + digest
+    or tag)."""
+    pub = _inst_pub_chart()
+    vals = yaml.safe_load((pub / "values.yaml").read_text())
+    appv = yaml.safe_load((pub / "Chart.yaml").read_text())["appVersion"]
+    refs = []
+    for part in ("controller", "server"):
+        im = vals[part]["image"]
+        refs.append(im["repository"] + ":" + (im.get("tag") or appv))
+    im = vals["agent"]["image"]
+    if im.get("digest"):
+        refs.append(im["repository"] + "@" + im["digest"])
+    else:
+        refs.append(im["repository"] + ":" + (im.get("tag") or appv))
+    return refs
+
+
+def _ghcr_token(repo):
+    import urllib.request
+    req = urllib.request.Request(
+        "https://ghcr.io/token?scope=repository:%s:pull" % repo)
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.load(resp)["token"]
+
+
+def _ghcr_manifest(repo, tagref):
+    """(code, body) for the manifest or index of tagref in the ghcr repo."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(
+        "https://ghcr.io/v2/%s/manifests/%s" % (repo, tagref),
+        headers={
+            "Authorization": "Bearer " + _ghcr_token(repo),
+            "Accept": "application/vnd.oci.image.index.v1+json, "
+                      "application/vnd.docker.distribution.manifest.list.v2+json, "
+                      "application/vnd.docker.distribution.manifest.v2+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.status, json.load(resp)
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+
+
+def _norm_ver_docs(docs):
+    """The docs with the app.kubernetes.io/version label normalized; that
+    label is the chart appVersion (dev in the repository, the release tag in
+    the published chart) and nothing else may differ between the renders."""
+    out = []
+    for d in docs:
+        d = json.loads(json.dumps(d))
+        labels = ((d.get("metadata") or {}).get("labels")) or {}
+        if "app.kubernetes.io/version" in labels:
+            labels["app.kubernetes.io/version"] = "X"
+        out.append(d)
+    return out
+
+
+def _canon_docs(docs):
+    out = {}
+    for d in _norm_ver_docs(docs):
+        out.setdefault((d["kind"], d["metadata"]["name"]), []).append(
+            json.dumps(d, sort_keys=True))
+    for v in out.values():
+        v.sort()
+    return out
+
+
+def _assert_render_equal(ctx, docs_a, docs_b, tag):
+    a, b = _canon_docs(docs_a), _canon_docs(docs_b)
+    ctx.assert_eq(tag + ".keys", sorted(a), sorted(b),
+                  detail="the two chart renders differ in their object sets")
+    for k in sorted(set(a) & set(b)):
+        ctx.assert_eq(tag + "." + k[1], a[k], b[k],
+                      detail="%s %s differs between the renders" % k)
+
+
+@c.scenario("installation: of the published chart and images equals the one of the repository")
+def inst_published(w, way):
+    ctx = w.ctx
+    tag = "inst.published." + way
+    if not _inst_gate(ctx, tag):
+        return
+    pub = _inst_pub_chart()
+    pub_yaml = yaml.safe_load((pub / "Chart.yaml").read_text())
+    repo_yaml = yaml.safe_load((CHART / "Chart.yaml").read_text())
+    # (a) file by file: the published chart and the repository ship the same
+    # files, and only Chart.yaml differs - in the publish metadata only.
+    pub_files = {str(p.relative_to(pub)) for p in pub.rglob("*") if p.is_file()}
+    repo_files = {str(p.relative_to(CHART)) for p in CHART.rglob("*") if p.is_file()}
+    ctx.assert_eq(tag + ".files", sorted(pub_files), sorted(repo_files),
+                  detail="different file sets: only %s, only in the repo %s"
+                         % (sorted(pub_files - repo_files)[:5],
+                            sorted(repo_files - pub_files)[:5]))
+    for rel in sorted(pub_files):
+        if (pub / rel).read_bytes() == (CHART / rel).read_bytes():
+            continue
+        ctx.assert_eq(tag + ".diff." + rel.replace("/", "-"), rel, "Chart.yaml",
+                      detail="the published %s differs from the repository" % rel)
+        diff_keys = sorted(k for k in set(pub_yaml) | set(repo_yaml)
+                           if pub_yaml.get(k) != repo_yaml.get(k))
+        ctx.assert_eq(tag + ".diff.keys", diff_keys, ["appVersion", "version"],
+                      detail="Chart.yaml differs beyond the publish metadata")
+    # (b) every image the published chart names exists in the registry.
+    for ref in _pub_image_refs():
+        repo, tagref = _split_ref(ref)
+        code, _body = _ghcr_manifest(repo, tagref)
+        ctx.assert_eq(tag + ".img." + repo.split("/")[-1] + "-" + tagref[:12],
+                      code, 200, detail="the registry has no %s" % ref)
+    # (c) what the argo cd Application and the manifests install render is
+    # the same set of objects: the published chart as shipped vs the
+    # repository chart rendered with the published image tag (the repository
+    # renders :dev by default). The helm way pulls exactly this chart, so
+    # (a) and (b) are its comparison.
+    if way in ("argo cd", "manifests"):
+        appv = pub_yaml["appVersion"]
+        pub_docs = _inst_render_docs("inst", "inst-ns", {}, chart_dir=pub)
+        repo_docs = _inst_render_docs(
+            "inst", "inst-ns",
+            {"controller": {"image": {"tag": appv}},
+             "server": {"image": {"tag": appv}}},
+            chart_dir=CHART)
+        _assert_render_equal(ctx, pub_docs, repo_docs, tag + ".render")
+    _inst_prove(ctx, way,
+                "of the published chart and images equals the one of the repository",
+                "files=equal chart.yaml=publish-metadata images=registered"
+                + ("" if way == "helm" else " render=equal"))
+
+
+@c.scenario("installation: works on arm64 and amd64")
+def inst_arch(w, way):
+    ctx = w.ctx
+    tag = "inst.arch." + way
+    if not _inst_gate(ctx, tag):
+        return
+    # The images the published chart ships must be built for both arches.
+    for ref in _pub_image_refs():
+        repo, tagref = _split_ref(ref)
+        code, body = _ghcr_manifest(repo, tagref)
+        ctx.assert_eq(tag + ".img." + repo.split("/")[-1], code, 200,
+                      detail="the registry has no %s" % ref)
+        archs = {(m.get("platform") or {}).get("architecture")
+                 for m in (body.get("manifests") or [])}
+        known = sorted(a for a in archs if a)
+        missing = [a for a in ("amd64", "arm64") if a not in archs]
+        ctx.assert_eq(tag + ".archs." + repo.split("/")[-1], missing, [],
+                      detail="image %s is built for %s only; %s is missing "
+                             "(build-kubeadp-agent.yml builds the agent image "
+                             "with a single-arch docker build; build.yaml is "
+                             "the multi-arch buildx build)" % (ref, known, missing))
+    # Both arches must be schedulable on the cluster.
+    arch_out = _inst("kubectl", "get", "nodes",
+                     "-o", "jsonpath={range .items[*]}{.status.nodeInfo.architecture} {end}")
+    node_archs = arch_out.stdout.split()
+    missing_nodes = [a for a in ("amd64", "arm64") if a not in node_archs]
+    ctx.assert_eq(tag + ".nodes", missing_nodes, [],
+                  detail="the cluster has no node of arch %s" % missing_nodes)
+    # One install per arch, pinned to that arch's nodes.
+    ns = ctx.env.namespace
+    for arch in ("amd64", "arm64"):
+        values = {
+            "kubeadpConfig": {"create": False},
+            "webhook": {"enabled": False},
+            "controller": {"nodeSelector": {"kubernetes.io/arch": arch}},
+            "server": {"nodeSelector": {"kubernetes.io/arch": arch}},
+        }
+        try:
+            _inst_sync("inst", ns, values, way, None, tag + "." + arch)
+            _inst_healthy(ctx, "inst", ns, ("controller", "server"),
+                          tag + "." + arch)
+        finally:
+            _inst_uninstall("inst", ns, way, tag + "." + arch)
+    _product_healthy(tag + ".after")
+    _inst_prove(ctx, way, "works on arm64 and amd64",
+                "images=amd64+arm64 rollouts=one-per-arch")
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+# The "where" dimension: the CLI on the workstation of the runner, in a pod
+# of the product, and inside a job (the run's own environment).  The
+# self-description matrix (tests/system/lib/cli_matrix.py) is the same
+# reference in all three situations; a situation proves what it can show
+# directly and the reference for what it cannot.
+
+_CLI_MATRIX_LIB = None
+
+
+def _cli_matrix_lib():
+    global _CLI_MATRIX_LIB
+    if _CLI_MATRIX_LIB is None:
+        import sys
+        system = str(Path(__file__).resolve().parents[2])
+        if system not in sys.path:
+            sys.path.insert(0, system)
+        from lib import cli_matrix
+        _CLI_MATRIX_LIB = cli_matrix
+    return _CLI_MATRIX_LIB
+
+
+def _cmd_fixture(ctx):
+    """One real job, so the line touches the product, not just the binary."""
+    ctx.env.create_job("cmd-fx", "opencode", "j1_edit", "fixture",
+                       wait_terminal=True)
+
+
+def _cmd_server(ctx, tag):
+    """The CLI's own context reaches a server that answers for jobs."""
+    if ctx.env.mode == "real":
+        out = ctx.prove_cli("get jobs",
+                            ["get", "jobs", "-n", ctx.env.namespace,
+                             "--server", ctx.env.rest.base,
+                             "--token", ctx.env.rest.token],
+                            expected="", code=0)
+        ctx.assert_true(tag + ".clean", "rror:" not in out,
+                        "the server answered %r" % out[-200:])
+        return
+    code, body = ctx.env.rest.get_json(
+        "/api/v1/namespaces/%s/jobs" % ctx.env.namespace)
+    ctx.assert_eq(tag + ".code", code, 200)
+    ctx.assert_true(tag + ".jobs",
+                    isinstance(body, dict) and isinstance(body.get("jobs"), list),
+                    "the server answer has no job list: %r" % (body,))
+
+
+def _cmd_docs(ctx, paths, tag):
+    """Every command the documentation names is a command the binary has."""
+    roots = {p for p in paths if " " not in p}
+    child = {}
+    for p in paths:
+        if " " in p:
+            parent, _, last = p.rpartition(" ")
+            child.setdefault(parent, set()).add(last)
+    problems = []
+    used = 0
+    word = r"[a-z][a-zA-Z0-9-]*"
+    fence = r"^\s*(?:\$\s*)?kubeadp-cli\s+([^\n|;&<>`\"]+)"
+    for md in sorted(REPO.glob("website/docs/**/*.md")):
+        text = md.read_text()
+        # A line that starts with kubeadp-cli is a command as written (its
+        # first word must exist); an inline span is a command only when its
+        # first word is one of the tree's roots, prose otherwise.
+        frags = [(f, True) for f in re.findall(fence, text, re.M)]
+        frags += [(f, False) for f in re.findall(r"`kubeadp-cli\s+([^`\n]+)`",
+                                                 text)]
+        seen = set()
+        for frag, strict in frags:
+            if frag in seen:
+                continue
+            seen.add(frag)
+            toks = frag.split()
+            words = [t for t in toks if re.match(word + r"$", t)]
+            if not words:
+                continue  # a usage line of placeholders, not a command
+            # Global flags may lead the line (--agent x -n ns job start);
+            # the first word token that is a root starts the command path.
+            cand = None
+            for t in words:
+                if t in roots:
+                    cand = t
+                    break
+            if cand is None:
+                if strict:
+                    problems.append("%s: unknown command word in %r"
+                                    % (md.name, frag))
+                continue
+            used += 1
+            cur = cand
+            started = False
+            for t in toks:
+                if not started:
+                    started = (t == cand)
+                    continue
+                if not re.match(word + r"$", t) or t not in child.get(cur, ()):
+                    break
+                cur += " " + t
+    ctx.assert_eq(tag + ".problems", problems, [],
+                  detail="; ".join(problems[:5]))
+    ctx.assert_true(tag + ".used", used >= 20,
+                    "only %d documented commands matched the tree" % used)
+    ctx.prove("scenario", "command line: the documentation's commands are commands",
+              used, used, "cli.docs")
+
+
+@c.scenario("command line: every command explains itself and refuses unknown arguments with code 2")
+def cmd_help_refusal(w, where):
+    ctx = w.ctx
+    m = _cli_matrix_lib()
+    tag = "cmd.help." + where
+    _cmd_fixture(ctx)
+    if where == "workstation":
+        text = m.run_matrix_local()
+        m.check_matrix(ctx, tag, text)
+        _cmd_docs(ctx, m.parse(text)["paths"], tag + ".docs")
+        _cmd_server(ctx, tag + ".server")
+        return
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            ns = ctx.env.namespace
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns,
+                    ["sh", "-c", m.MATRIX_SH + " && cat .cmd-matrix.txt"],
+                    container=container)
+                m.check_matrix(ctx, tag, out)
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+            _cmd_server(ctx, tag + ".server")
+            return
+        names = ctx.env.agent_binaries("mock-agent", ctx.env.namespace,
+                                       "opencode", ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    # inside a job: the run's own environment walks the tree for real and
+    # leaves the matrix file in its worktree.
+    job = ctx.env.create_job("cmd-matrix", "opencode", "cmd_matrix",
+                             "walk the command tree", wait_terminal=True)
+    raw = ctx.env.pod_fs(job).read(".cmd-matrix.txt")
+    m.check_matrix(ctx, tag, raw)
+    _cmd_server(ctx, tag + ".server")
 
 
 # ---------------------------------------------------------------------------
