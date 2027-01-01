@@ -848,7 +848,8 @@ def life_same_name_starts_empty(world, engine=None, run=None, **_):
             _wait_running(world, name)
             sid2 = _conv_id_of_session(world, name)
             wdir2 = _daemon_named(world, agent, name).get("workdir") or ""
-            ctx.assert_ne("lors.recreate.sess.new_sid", sid2, sid1)
+            ctx.assert_true("lors.recreate.sess.new_sid", bool(sid2) and sid2 != sid1,
+                            "recreated session received a fresh conversation id")
             stale = _exec_in(world, agent, ["sh", "-c", "cat '%s/%s' 2>&-" % (wdir2, stale_file)])
             ctx.assert_not_in("lors.recreate.sess.no_stale_file", first_marker, stale or "")
             ctx.assert_not_in("lors.recreate.sess.no_stale_log", first_marker, _session_log(world, name))
@@ -874,7 +875,8 @@ def life_same_name_starts_empty(world, engine=None, run=None, **_):
         _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
         conv2 = _conv_id_of_job(world, name)
         wdir2 = _job_worktree(world, name)
-        ctx.assert_ne("lors.recreate.job.new_conv", conv2, conv1)
+        ctx.assert_true("lors.recreate.job.new_conv", bool(conv2) and conv2 != conv1,
+                        "recreated job received a fresh conversation id")
         stale = _exec_in(world, agent, ["sh", "-c", "cat '%s/%s' 2>&-" % (wdir2, stale_file)])
         ctx.assert_not_in("lors.recreate.job.no_stale_file", first_marker, stale or "")
         prompts = _job_prompts(world, name)
