@@ -199,6 +199,80 @@ pub(crate) fn validate_gitmodules(worktree: &Path) -> Result<Vec<(String, PathBu
     Ok(validated)
 }
 
+/// Resolves the gitdir of a submodule checkout inside `source_sub`.
+fn resolve_submodule_gitdir(source_sub: &Path) -> Option<PathBuf> {
+    let dot_git = source_sub.join(".git");
+    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
+    if meta.is_dir() {
+        return dot_git.canonicalize().ok();
+    }
+    if meta.is_file() {
+        let content = std::fs::read_to_string(&dot_git).ok()?;
+        let raw = content.lines().next()?.strip_prefix("gitdir:")?.trim();
+        let target = Path::new(raw);
+        let resolved = if target.is_absolute() {
+            target.to_path_buf()
+        } else {
+            source_sub.join(target)
+        };
+        return resolved.canonicalize().ok();
+    }
+    None
+}
+
+/// Populates submodules of `worktree` recursively from the already-fetched
+/// `source_checkout` without credentials or network access, keeping every
+/// submodule gitdir inside `worktree`'s own repository/worktree store.
+///
+/// When either checkout has no `.gitmodules`, or `source_checkout` has no
+/// initialized submodules (`recurseSubmodules: false`), this does nothing.
+pub fn populate_submodules_from_checkout(worktree: &Path, source_checkout: &Path) -> Result<()> {
+    if !worktree.join(".gitmodules").is_file() || !source_checkout.join(".gitmodules").is_file() {
+        return Ok(());
+    }
+    let entries = validate_gitmodules(worktree)
+        .with_context(|| format!("invalid .gitmodules in {}", worktree.display()))?;
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let any_populated = entries
+        .iter()
+        .any(|(_, rel)| resolve_submodule_gitdir(&source_checkout.join(rel)).is_some());
+    if !any_populated {
+        return Ok(());
+    }
+    for (name, rel_path) in entries {
+        let src_sub = source_checkout.join(&rel_path);
+        let src_gitdir = resolve_submodule_gitdir(&src_sub).ok_or_else(|| {
+            anyhow::anyhow!(
+                "submodule '{name}' is not populated in source checkout {}",
+                source_checkout.display()
+            )
+        })?;
+        let mut cmd = hardened_git(worktree)?;
+        cmd.arg("-c")
+            .arg("protocol.file.allow=always")
+            .arg("-c")
+            .arg(format!("submodule.{name}.url={}", src_gitdir.display()))
+            .args(["submodule", "-q", "update", "--init", "--"])
+            .arg(&rel_path);
+        let out = crate::core::reaper::output_tracked(&mut cmd).with_context(|| {
+            format!(
+                "failed to populate submodule '{name}' from {}",
+                src_gitdir.display()
+            )
+        })?;
+        if !out.status.success() {
+            anyhow::bail!(
+                "failed to populate submodule '{name}': {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        populate_submodules_from_checkout(&worktree.join(&rel_path), &src_sub)?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct JobContexts {
     #[serde(default)]

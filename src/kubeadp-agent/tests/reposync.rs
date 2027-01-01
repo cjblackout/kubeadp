@@ -2275,3 +2275,64 @@ fn reposync_recurse_submodules_populates_session_offline() {
         "leaf-v1\n"
     );
 }
+
+#[test]
+fn reposync_recurse_submodules_populates_job_worktree_offline_and_removes() {
+    use kubeadp_agent::core::config::Config;
+    use kubeadp_agent::core::{contexts, git, repos};
+
+    let dir = tempfile::tempdir().unwrap();
+    let server = GitHttpServer::start(dir.path().to_path_buf());
+    make_nested_submodule_remotes(dir.path(), &server);
+
+    let ws = dir.path().join("workspace");
+    let link = ws.join("shop/contexts/app");
+    let cfg = dir.path().join("cfg.toml");
+    write_config(
+        &cfg,
+        &format!(
+            "[repo_sync]\nrepos = [\n  {{ name = \"shop.app\", url = \"{}\", root = \"{}\", link = \"{}\", depth = 1, recurse_submodules = true }},\n]\n",
+            server.url("main"),
+            ws.join(".roots/shop.app").display(),
+            link.display()
+        ),
+    );
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "repo-sync failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Stop the HTTP server: job worktree must populate submodules offline.
+    drop(server);
+
+    let config = Config {
+        workspace_root: ws.clone(),
+        repos_root: ws.join(".agent-repos"),
+        state_root: dir.path().join("state"),
+        ..Default::default()
+    };
+    let (store, base) = repos::ensure_repo_and_base(&config, "shop/app", &link, "HEAD").unwrap();
+    let job_wt = ws.join("shop/jobs/job123456789");
+    git::create_worktree(&store, &job_wt, "job/job123456789", &base).unwrap();
+    contexts::populate_submodules_from_checkout(&job_wt, &link).unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(job_wt.join("libs/sub/sub.txt")).unwrap(),
+        "sub-v1\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(job_wt.join("libs/sub/inner/leaf.txt")).unwrap(),
+        "leaf-v1\n"
+    );
+    // The submodule gitdir must live in the job store, never in .roots/.
+    let sub_git = std::fs::read_to_string(job_wt.join("libs/sub/.git")).unwrap();
+    assert!(
+        sub_git.contains(".agent-repos") && !sub_git.contains(".roots"),
+        "submodule gitdir must be inside the job store, got: {sub_git}"
+    );
+    // Removal with submodules must succeed and leave no folder behind.
+    git::remove_worktree(&store, &job_wt).unwrap();
+    assert!(!job_wt.exists(), "job worktree folder must be removed");
+}
