@@ -21,27 +21,51 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
-// AgentSessionHandler handles AgentSession-related HTTP requests
+// AgentSessionHandler handles AgentSession-related HTTP requests. It is a run
+// kind plugged into the generic ObjectHandler: Get is served by the shared
+// engine (with the session's own not-found text and YAML output), while the
+// list, create, update-access, delete, worker and share paths carry session
+// behaviour.
 type AgentSessionHandler struct {
-	defaultClient    client.Client
+	ObjectHandler[kubeadpv1alpha1.AgentSession, *kubeadpv1alpha1.AgentSession, types.AgentSessionResponse]
 	defaultClientset kubernetes.Interface
 	clusterDomain    string
 }
 
+// sessionKind is the session-specific contract for the generic ObjectHandler.
+type sessionKind struct{}
+
+func (sessionKind) KindName() string        { return "AgentSession" }
+func (sessionKind) UseResourceOutput() bool { return true }
+func (sessionKind) ErrorTexts() ErrorTexts {
+	return ErrorTexts{Get: "Failed to get session", Create: "Failed to create session", Delete: "Failed to delete session"}
+}
+func (sessionKind) WriteNotFound(w http.ResponseWriter, op string, _ string, err error) bool {
+	if op == "get" && apierrors.IsNotFound(err) {
+		writeError(w, http.StatusNotFound, "AgentSession not found", "")
+		return true
+	}
+	return false
+}
+func (sessionKind) PatchKind() string { return "AgentSession" }
+func (sessionKind) ValidateUpdate(w http.ResponseWriter, r *http.Request, c client.Client, s *kubeadpv1alpha1.AgentSession) bool {
+	return validateAgentSessionProject(w, r, c, s)
+}
+func (sessionKind) ToResp(s *kubeadpv1alpha1.AgentSession, _ bool) types.AgentSessionResponse {
+	return agentSessionToResponse(s)
+}
+
 // NewAgentSessionHandler creates a new AgentSessionHandler
 func NewAgentSessionHandler(c client.Client, clientset kubernetes.Interface, clusterDomain string) *AgentSessionHandler {
-	return &AgentSessionHandler{
-		defaultClient:    c,
-		defaultClientset: clientset,
-		clusterDomain:    clusterDomain,
-	}
+	h := &AgentSessionHandler{defaultClientset: clientset, clusterDomain: clusterDomain}
+	h.ObjectHandler = newObjectHandler(c, sessionKind{})
+	return h
 }
 
 func (h *AgentSessionHandler) getClient(r *http.Request) client.Client {
@@ -102,7 +126,7 @@ func (h *AgentSessionHandler) listSessions(w http.ResponseWriter, r *http.Reques
 
 	responses := make([]types.AgentSessionResponse, len(paginatedItems))
 	for i, s := range paginatedItems {
-		responses[i] = h.toResponse(&s)
+		responses[i] = agentSessionToResponse(&s)
 	}
 
 	writeJSON(w, http.StatusOK, types.AgentSessionListResponse{
@@ -115,39 +139,6 @@ func (h *AgentSessionHandler) listSessions(w http.ResponseWriter, r *http.Reques
 			HasMore:    end < totalCount,
 		},
 	})
-}
-
-// Get returns an AgentSession by name
-func (h *AgentSessionHandler) Get(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(r)
-
-	var session kubeadpv1alpha1.AgentSession
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &session); err != nil {
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "AgentSession not found", "")
-			return
-		}
-		writeK8sError(w, "Failed to get session", err)
-		return
-	}
-
-	if r.URL.Query().Get("output") == "yaml" {
-		session.SetManagedFields(nil)
-		yamlBytes, err := yaml.Marshal(session)
-		if err != nil {
-			writeK8sError(w, "Failed to marshal YAML", err)
-			return
-		}
-		w.Header().Set("Content-Type", "application/x-yaml")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(yamlBytes)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, h.toResponse(&session))
 }
 
 // Create creates a new AgentSession
@@ -273,7 +264,7 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, h.toResponse(session))
+	writeJSON(w, http.StatusCreated, agentSessionToResponse(session))
 }
 
 // buildSessionSpec merges the short create fields into the optional complete
@@ -367,6 +358,15 @@ func buildSessionSpec(req *types.CreateAgentSessionRequest) (*kubeadpv1alpha1.Ag
 	return spec, nil
 }
 
+// accessSpecsEqual reports whether two access specs are equal after
+// normalization (defaulted rules compare equal to their explicit form).
+func accessSpecsEqual(a, b *kubeadpv1alpha1.AccessSpec) bool {
+	an, bn := normalizeAccessSpec(a), normalizeAccessSpec(b)
+	aJSON, aErr := json.Marshal(an)
+	bJSON, bErr := json.Marshal(bn)
+	return aErr == nil && bErr == nil && string(aJSON) == string(bJSON)
+}
+
 // resolveSessionProject validates the Project and the repository of a session.
 // A session that has its folder, or clones an address of its own (spec.repo),
 // needs no repository of the Project.
@@ -375,15 +375,6 @@ func resolveSessionProject(ctx context.Context, c client.Client, w http.Response
 		return resolveAttachedProject(w, agent, spec.Project)
 	}
 	return resolveRequestedProject(ctx, c, w, agent, namespace, spec.Project, spec.Repository)
-}
-
-// accessSpecsEqual reports whether two access specs are equal after
-// normalization (defaulted rules compare equal to their explicit form).
-func accessSpecsEqual(a, b *kubeadpv1alpha1.AccessSpec) bool {
-	an, bn := normalizeAccessSpec(a), normalizeAccessSpec(b)
-	aJSON, aErr := json.Marshal(an)
-	bJSON, bErr := json.Marshal(bn)
-	return aErr == nil && bErr == nil && string(aJSON) == string(bJSON)
 }
 
 // UpdateAccess updates an AgentSession's access configuration with optimistic concurrency control.
@@ -427,7 +418,7 @@ func (h *AgentSessionHandler) UpdateAccess(w http.ResponseWriter, r *http.Reques
 		writeK8sError(w, "Failed to update session access", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.toResponse(&existing))
+	writeJSON(w, http.StatusOK, agentSessionToResponse(&existing))
 }
 
 // Delete deletes an AgentSession
@@ -619,7 +610,7 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 		writeK8sError(w, "Failed to refresh session", err)
 		return
 	}
-	resp := h.toResponse(&session)
+	resp := agentSessionToResponse(&session)
 	if action == "restart" && ws != nil && ws.Status == "restarting" {
 		resp.Phase = "Restarting"
 		writeJSON(w, http.StatusAccepted, resp)
@@ -633,19 +624,13 @@ func (h *AgentSessionHandler) getWorkerClientForSession(ctx context.Context, k8s
 	return c, err
 }
 
-func clientKey(namespace, name string) client.ObjectKey {
-	return client.ObjectKey{Namespace: namespace, Name: name}
+// toResponse converts an AgentSession CRD to an API response.
+func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.AgentSessionResponse {
+	return agentSessionToResponse(s)
 }
 
-// Patch changes the fields of the AgentSession spec that the request names. The
-// agentRef is immutable (enforced by the CRD), so a patch that changes it is
-// refused by the API server.
-func (h *AgentSessionHandler) Patch(w http.ResponseWriter, r *http.Request) {
-	session, ok := patchSpecValidated[kubeadpv1alpha1.AgentSession](w, r, h.getClient(r), "AgentSession", validateAgentSessionProject)
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, h.toResponse(session))
+func clientKey(namespace, name string) client.ObjectKey {
+	return client.ObjectKey{Namespace: namespace, Name: name}
 }
 
 // validateAgentSessionProject validates a session's project against its Agent,
@@ -666,7 +651,7 @@ func validateAgentSessionProject(w http.ResponseWriter, r *http.Request, c clien
 	return resolveSessionProject(r.Context(), c, w, &agent, session.Namespace, &session.Spec, session.Status.WorkDir != "")
 }
 
-func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.AgentSessionResponse {
+func agentSessionToResponse(s *kubeadpv1alpha1.AgentSession) types.AgentSessionResponse {
 	var st *time.Time
 	if s.Status.StartTime != nil {
 		st = &s.Status.StartTime.Time

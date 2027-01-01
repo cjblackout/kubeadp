@@ -139,7 +139,7 @@ func (h *AgentSessionHandler) UpdateShare(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	writeJSON(w, http.StatusOK, h.toResponse(&session))
+	writeJSON(w, http.StatusOK, agentSessionToResponse(&session))
 }
 
 // DeleteShare disables the share link for an AgentSession.
@@ -166,5 +166,5 @@ func (h *AgentSessionHandler) DeleteShare(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	writeJSON(w, http.StatusOK, h.toResponse(&session))
+	writeJSON(w, http.StatusOK, agentSessionToResponse(&session))
 }
