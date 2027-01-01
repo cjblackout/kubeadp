@@ -3619,18 +3619,21 @@ def _load_reason(job):
     return ""
 
 
-def _load_mem(cluster, agents):
-    """The cgroup memory in MB of the controller, the server and the
-    first agent (the memory of the operator), or None while unreadable."""
+def _load_mem(world, agents):
+    """The cgroup memory in MB of the controller and the server (the
+    memory of the operator); None for a plane whose pod is not found.
+    Offline the operator pods do not exist, so the planes are absent,
+    not failed; on the cluster a failed read is an error of the case."""
+    ctx = world.ctx
+    if getattr(ctx.env, "mode", "real") != "real":
+        return {}
+    cluster = ctx.env.cluster
     out = {}
-    try:
-        cns, dep = cluster.controller_ref()
-        for role, deployment in (("controller", dep),
-                                 ("server", "kubeadp-server")):
-            pod = cluster.deployment_pod(cns, deployment)
-            out[role] = cluster.pod_memory_mb(pod, cns) if pod else None
-    except Exception:
-        pass
+    cns, dep = cluster.controller_ref()
+    for role, deployment in (("controller", dep),
+                             ("server", "kubeadp-server")):
+        pod = cluster.deployment_pod(cns, deployment)
+        out[role] = cluster.pod_memory_mb(pod, cns) if pod else None
     return out
 
 
@@ -3787,7 +3790,7 @@ def _load_day(world, agents, tag, jobs, n_sessions, n_crons, minutes,
     warm_name = ((warm or {}).get("metadata") or {}).get("name") or ""
     if warm_name:
         cluster.delete_kind("job", warm_name, ns, wait=False)
-    mem_before = _load_mem(cluster, agents)
+    mem_before = _load_mem(world, agents)
     # The sessions of the day: created, bound and started.
     for i in range(n_sessions):
         sname = "%s-s%02d" % (day, i)
@@ -3978,7 +3981,7 @@ def load_burst(world):
     day = "org-load-%s" % tag
     items = _load_job_items(day, ns, tag,
                             lambda i: agents[i % len(agents)], 50)
-    mem_before = _load_mem(cluster, agents)
+    mem_before = _load_mem(world, agents)
     cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
     if not _in_cluster(world):
         ctx.assert_eq("load.burst.offline", True, False)
@@ -4032,7 +4035,7 @@ def load_agents20(world):
               "metadata": {"name": n, "namespace": ns,
                            "labels": {"org-load": tag}},
               "spec": spec} for n in names]
-    mem_before = _load_mem(cluster, [])
+    mem_before = _load_mem(world, [])
     cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
     if not _in_cluster(world):
         ctx.assert_eq("load.agents20.offline", True, False)
@@ -4051,7 +4054,7 @@ def load_agents20(world):
             pods = cluster.list_labeled("pod", ns, "kubeadp.io/agent",
                                         n) or []
             ctx.assert_eq("load.agents20.pod.%s" % n, len(pods) == 1, True)
-        mem_after = _load_mem(cluster, [])
+        mem_after = _load_mem(world, [])
         for role in sorted(set(mem_before) | set(mem_after)):
             before, after = mem_before.get(role), mem_after.get(role)
             if before is None or after is None:
@@ -4079,7 +4082,7 @@ def load_gb_log(world):
     ns, cluster, rest = ctx.env.namespace, ctx.env.cluster, ctx.env.rest
     base = rest.base + "/api/v1/namespaces/%s" % ns
     jn = ""
-    mem_before = dict(_load_mem(cluster, agents))
+    mem_before = dict(_load_mem(world, agents))
     mem_before["agent"] = _load_agent_mem(cluster, ns, agents[0])
     job = ctx.env.create_job("org-load-gblog-%s" % tag, ctx.engine,
                              "j17_gb_log", "load gb log", agent=agents[0],
@@ -4114,7 +4117,7 @@ def load_gb_log(world):
         ctx.assert_eq("load.gb_log.the.end.beyond.one.gib",
                       offset >= 1024 * 1024 * 1024, True)
         ctx.assert_eq("load.gb_log.many.pages", steps >= 50, True)
-        mem_after = dict(_load_mem(cluster, agents))
+        mem_after = dict(_load_mem(world, agents))
         mem_after["agent"] = _load_agent_mem(cluster, ns, agents[0])
         for role in sorted(set(mem_before) | set(mem_after)):
             before, after = mem_before.get(role), mem_after.get(role)
@@ -4145,7 +4148,7 @@ def load_big_diff(world):
     ns, cluster, rest = ctx.env.namespace, ctx.env.cluster, ctx.env.rest
     base = rest.base + "/api/v1/namespaces/%s" % ns
     jn = ""
-    mem_before = dict(_load_mem(cluster, agents))
+    mem_before = dict(_load_mem(world, agents))
     mem_before["agent"] = _load_agent_mem(cluster, ns, agents[0])
     job = ctx.env.create_job("org-load-diff10k-%s" % tag, ctx.engine,
                              "j17_diff_10k", "load diff 10k",
@@ -4166,7 +4169,7 @@ def load_big_diff(world):
             ctx.assert_eq("load.big_diff.refused.code", code, 413)
             ctx.assert_in("load.big_diff.refusal.text",
                           "larger than the 16 MiB limit", text)
-        mem_after = dict(_load_mem(cluster, agents))
+        mem_after = dict(_load_mem(world, agents))
         mem_after["agent"] = _load_agent_mem(cluster, ns, agents[0])
         for role in sorted(set(mem_before) | set(mem_after)):
             before, after = mem_before.get(role), mem_after.get(role)
@@ -4346,7 +4349,7 @@ def load_disk(world):
     try:
         items = _load_job_items(day, ns, tag,
                                 lambda i: agents[i % len(agents)], 200)
-        mem_before = _load_mem(cluster, agents)
+        mem_before = _load_mem(world, agents)
         cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
         ledger = Ledger()
         for i in range(200):
@@ -4405,7 +4408,7 @@ def load_busy(world):
         for i in range(24):
             ledger.submitted_job("%s-%04d" % (day, i), "Completed", busy,
                                  "noop")
-        mem_before = _load_mem(cluster, agents)
+        mem_before = _load_mem(world, agents)
         deadline = time.time() + 10 * 60
         deps = _load_deps(world, agents, tag, deadline)
         deps["cluster"], deps["ledger"] = cluster, ledger

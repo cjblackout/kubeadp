@@ -18,38 +18,53 @@ import scenarios as mock  # noqa: E402
 c.load()
 
 MAX_LINES = 120
-# Scenarios that were there before the rule. The sets only get smaller.
+# Scenarios flagged when the rule was added or when it learned to see the
+# whole rows (their hiding part sits in a helper). The sets only get
+# smaller.
 HIDES = frozenset((
-    "doc_commands", "doc_recipes", "iso_actions", "iso_grants", "iso_net",
-    "up_old_agent_image"))
+    "doc_commands", "doc_recipes", "iso_actions", "iso_creds", "iso_envlink",
+    "iso_grants", "iso_net", "iso_procs", "iso_sibling", "iso_token",
+    "iso_write", "obs_metrics", "up_old_agent_image"))
 LONG = frozenset(("agent_deletion_cascades_to_its_sessions", "cmd_concurrent"))
 # The number of lines on the day of the rule; a new one raises it.
 LINES = 223
 
 
-def _hides(fn) -> list:
-    source = inspect.getsource(fn)
+_HIDES_CACHE = {}
+
+
+def _hides_source(source: str) -> list:
+    """The hidden parts in one source: hasattr(, || true, and an except
+    handler whose whole body is pass. Cached per source text."""
+    if source in _HIDES_CACHE:
+        return _HIDES_CACHE[source]
     tree = ast.parse(source.lstrip())
     found = [n for n, pattern in (("hasattr", r"\bhasattr\("), ("|| true", r"\|\| *true\b"))
              if re.search(pattern, source)]
     found += ["empty except" for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)
               and all(isinstance(b, ast.Pass) for b in n.body)]
+    _HIDES_CACHE[source] = found
     return found
 
 
 def _reached(fn) -> list:
-    """The source of a function and of all functions of its module it calls."""
-    todo, seen = [fn], {}
+    """The source of a function and of every function of the rows it
+    reaches, in any module under model/rows."""
+    rows = str(SYSTEM / "model/rows")
+    todo, seen, out = [fn], set(), []
     while todo:
         f = todo.pop()
-        if f.__name__ in seen:
+        if f in seen:
             continue
-        seen[f.__name__] = inspect.getsource(f)
-        for name in re.findall(r"\b(\w+)\(", seen[f.__name__]):
+        seen.add(f)
+        src = inspect.getsource(f)
+        out.append(src)
+        for name in re.findall(r"\b(\w+)\(", src):
             g = f.__globals__.get(name)
-            if inspect.isfunction(g) and g.__module__ == f.__module__:
+            if inspect.isfunction(g) and (g.__module__ == f.__module__
+                                          or g.__code__.co_filename.startswith(rows)):
                 todo.append(g)
-    return list(seen.values())
+    return out
 
 
 def _scenarios():
@@ -131,7 +146,13 @@ class Rules(unittest.TestCase):
                 self.assertIn(symbol, file.read_text(), name)
 
     def test_a_scenario_hides_nothing(self):
-        bad = {fn.__name__: _hides(fn) for _, fn in _scenarios() if _hides(fn)}
+        bad = {}
+        for _, fn in _scenarios():
+            found = set()
+            for src in _reached(fn):
+                found.update(_hides_source(src))
+            if found:
+                bad[fn.__name__] = sorted(found)
         self.assertEqual({k: v for k, v in bad.items() if k not in HIDES}, {})
         self.assertEqual(HIDES - set(bad), frozenset(), "repaired: take it out of HIDES")
 
