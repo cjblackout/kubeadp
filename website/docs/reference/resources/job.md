@@ -601,7 +601,7 @@ Worker holds the state mirrored from the kubeadp-agent worker job.
 | `reason` | `string` | no | — | — | Reason is the worker-reported termination reason for a terminal job (for example why a job was interrupted or failed), surfaced from the worker's job record. |
 | `result` | `string` | no | — | — | Result is the job's final response summary text (size-capped). |
 | `startedAt` | `string` | no | — | — | StartedAt is when the job started on the worker. |
-| `status` | `string` | no | — | `running`, `paused`, `interrupted`, `done`, `failed`, `self-terminated`, `killed`, `incomplete`, `quota-exhausted`, `lost` | Status of the job on the worker daemon. It is unset until the controller has heard from the worker (a status written before that would be rejected by the enum below and block every later status update of the Job). |
+| `status` | `string` | no | — | `running`, `waiting`, `paused`, `interrupted`, `done`, `failed`, `self-terminated`, `killed`, `incomplete`, `quota-exhausted`, `lost` | Status of the job on the worker daemon. It is unset until the controller has heard from the worker (a status written before that would be rejected by the enum below and block every later status update of the Job). |
 | `todo` | array of [status.worker.todo](#statusworkertodo) | no | — | — | Todo items reported by the agent. |
 | `usage` | [status.worker.usage](#statusworkerusage) | no | — | — | Usage holds token usage for this job. |
 | `worktree` | `string` | no | — | — | Worktree directory path on the worker filesystem. |

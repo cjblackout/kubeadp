@@ -1888,6 +1888,7 @@ spec:
                       later status update of the Job).
                     enum:
                     - running
+                    - waiting
                     - paused
                     - interrupted
                     - done
