@@ -503,7 +503,7 @@ reasons are SessionStartFailed / SessionRestartFailed / SessionStopFailed).
 |------------|------|-----------|
 | new--submit-->Pending | J7-01, J601-01 | create leaves phase Pending |
 | Pending--start-->Running | J390-01, J7-05 | start moves Pending to Running |
-| Pending--stop-->Stopped | J391-01 | stop before the first start |
+| Pending--stop-->Stopped | J7-05 (racy: records `Pending` only when the stop lands before the first start - the phase read at create decides), `session_lifecycle` observer as the deterministic net | stop before the first start (the area table previously named J391-01 here; J391-01 always stops from Running) |
 | Pending--pod-roll-->Pending | J391-01, J469-01 | pod deleted while Pending stays Pending |
 | Running--restart-->Running | J390-01, J7-05 | restartCount bumps, same pods (model change) or new pods (instructions) per J601-04 |
 | Running--start-->Running | J390-01 | start on a Running session is a no-op success |
@@ -519,6 +519,37 @@ including the pod-roll chain; J456-01 (opencode only, engine child kill)
 records the crash-restart/fail pairs. The remaining combinations follow from
 the recorded transitions; the transition-pair figure counts them once the
 walker replays the journeys (cov-harness).
+
+### Watchers for the session transitions (`model/rows/sessions.py`)
+
+Where no case drives a transition, the model carries two watchers (not
+cases): the observer `session_lifecycle` records every unambiguous phase
+change of the world's sessions via `ctx.observe` (submit, start, stop,
+pod-roll, fail; `Running-->Running` and `Pending-->Pending` stay with the
+journeys that know the action), and the invariant
+`session_phase_is_known` reports a session phase the model does not know.
+Both run when worlds are walked; until then the journeys' inline
+`ctx.observe` calls are the recorders.
+
+### Allowed and refused session actions — who asserts them
+
+| entry (transitions.py) | owner |
+|------------------------|-------|
+| `message` allowed in Running | J7-04, J32; rows drivers `message session` (rest+cli); scenarios `session_backoff_recovery`, `session_suspend_resume` |
+| `share-enable` allowed in any phase | J73-10; share rows; scenarios `session_share_links`, `session_share_withdrawn` |
+| `share-disable` allowed in any phase | J10-08 (DELETE `/share`); scenario `session_share_withdrawn` (spec side) |
+| `delete` allowed in any phase | J7-08, J33, every journey's cleanup, scenario sweep |
+| `files` allowed in any phase | J7 (GET `/files` list + read) |
+| `message` refused in Pending/Stopped/Failed (409 `not_running`) | scenario `session_suspend_resume` (message to a paused session -> 409 `not_running`, sessions.rs:1664-1666 paused -> NotRunning, :1539 maps it). **Model gap:** the refusal codes `engine_setup_required` (409, terms not accepted, :1544), `rate_limited` (429), `not_ready` (503) and `interactive_tui_attached` (409) are missing from the REFUSED table |
+| `message` refused for empty text (400 `text is required`) | J7-04 |
+| `create` refused on a jobs-only agent (422) | J7-02, J33-01, J601-05 leg |
+
+**Model defects to report (transitions.py is cov-harness's file):** the
+session sources cite stale lines (sessions.rs moved: stop is now :988,
+start :1018, restart :1076, the 409 map :1539, the paused check :1664);
+`fake_30.py:214-217` lets a never-started Pending session accept a message
+while the real daemon refuses it (no live PTY -> `NotRunning`), so a
+Pending-state message refusal would pass offline and fail on the cluster.
 
 ## Scenarios of use — mapping
 
@@ -666,7 +697,7 @@ Two lines stay open with reasons:
 | `loses its viewers at once when the link is withdrawn or runs out` | `session_share_withdrawn` | withdraw closes the viewer within the 15s revalidate tick (`share_handler.go:40` - doc says "at once", the tick is the code truth, Q6); an expired link reports `ShareReady=False/Expired` and refuses a new viewer at once |
 | `takes a changed model, name, instruction and grant as documented` | `session_changed_fields` | model and remoteName move the daemon `config_hash`, an instruction rolls the agent pod (recorded-spec semantics), a grant lands `granted` in the bindings |
 | `restarts alone; the other sessions of the agent go on` | `session_restarts_alone` | the restarted session gets a fresh engine pid while the witness keeps its pid and stays Running |
-| `is suspended and resumed with its conversation` | `session_suspend_resume` | suspended = daemon `paused` true + no `/proc` process in the workdir; resumed = process back; log keeps the first `started`, `status.sessionId` unchanged |
+| `is suspended and resumed with its conversation` | `session_suspend_resume` | suspended = daemon `paused` true + no `/proc` process in the workdir, and a message to the paused session is refused with 409 `not_running`; resumed = process back; log keeps the first `started`, `status.sessionId` unchanged |
 | `starts subagents and shows them` | **open** | no product surface (no status field, no log event, no REST route; only `claude_code/transcript.rs` internal parsing) - needs a product decision first (OPEN-19) |
 | `opens a second repository only with a grant` | **open** | the effect is engine-side git execution; the mock engines never run git - needs a mock tool-call scenario or a one-command git surface (OPEN-15) |
 | `reports remote control as on, off, waiting and not supported` | `session_remote_control` | opencode: field empty (not supported); claude-code: `Pending` after the start, then `On`/`Off` driven by rewriting the mock's sessions file (`bridgeSessionId` present/gone); `Unavailable` (60s without connection) stays unproven - the wait is longer than a world tolerates |

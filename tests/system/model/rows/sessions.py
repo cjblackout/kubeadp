@@ -2247,6 +2247,14 @@ def session_suspend_resume(world, engine=None, **_):
         ctx.assert_eq("session-suspend.no-process",
                       _within(world, lambda: _procs_named(world, agent, name) == [],
                               60.0), True)
+        # A suspended (paused) session takes no message: the daemon refuses
+        # the delivery with 409 not_running (sessions.rs paused -> NotRunning,
+        # the refusal the model lists for a stopped session).
+        mcode, mbody = world.ctx.env.rest.post_json(
+            _session_url(world, name) + "/message", {"text": "while suspended"})
+        ctx.assert_eq("session-suspend.message-refused", mcode, 409)
+        ctx.assert_in("session-suspend.message-refusal",
+                      "not_running", json.dumps(mbody or {}))
         _patch_spec(world, name, {"suspended": False})
         ctx.assert_eq("session-suspend.process-back",
                       _within(world, lambda: bool(_procs_named(world, agent, name)),
@@ -2488,3 +2496,65 @@ def session_backoff_recovery(world, engine=None, **_):
                               60.0), True)
     finally:
         _scen_sweep(world, agent, name)
+
+
+# --- watching (model/transitions.py session entries without a live asserter) ----
+
+@c.observer
+class session_lifecycle:
+    """Records the phase transition every AgentSession of the world made
+    while it was watched (ctx.observe records only; the assertion stays
+    wherever the change was driven). Phase pairs whose action the phases
+    alone cannot name - Running --> Running (start, restart or crash
+    restart) and Pending --> Pending (pod roll) - are left to the journeys
+    that know which action they performed."""
+
+    _ACTIONS = {
+        ("", "Pending"): "submit",
+        ("Pending", "Running"): "start",
+        ("Stopped", "Running"): "start",
+        ("Pending", "Stopped"): "stop",
+        ("Running", "Stopped"): "stop",
+        ("Running", "Pending"): "pod-roll",
+        ("Running", "Failed"): "fail",
+    }
+
+    def __init__(self, world):
+        self.world = world
+        self.first = {}
+
+    def __enter__(self):
+        for kind, name in self.world.names.items():
+            if kind == "AgentSession":
+                self.first[name] = self._phase(name)
+        return self
+
+    def __exit__(self, *exc):
+        w = self.world
+        for name, before in self.first.items():
+            after = self._phase(name)
+            action = self._ACTIONS.get((before, after))
+            if action:
+                w.ctx.observe("session", action, before, after,
+                              key="session/%s" % name, observed=after)
+        return False
+
+    def _phase(self, name):
+        obj = self.world.ctx.env.cluster.get(
+            "agentsession", name, self.world.ctx.env.namespace) or {}
+        return ((obj.get("status") or {}).get("phase")) or ""
+
+
+@c.invariant
+def session_phase_is_known(world):
+    """Every AgentSession of the world sits in a phase the model knows
+    (transitions.py); a new phase is a model gap, reported, never passed."""
+    known = {"Pending", "Running", "Stopped", "Failed"}
+    out = []
+    for kind, name in world.names.items():
+        if kind != "AgentSession":
+            continue
+        phase = ((world.get(kind).get("status") or {}).get("phase")) or ""
+        if phase and phase not in known:
+            out.append("%s: phase %r is not in the model" % (name, phase))
+    return out
