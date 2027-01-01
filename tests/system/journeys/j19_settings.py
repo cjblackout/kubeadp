@@ -127,11 +127,14 @@ def _rows_for(c, created, settings):
 
 def _stored(w, r):
     """The value the product stored at the row's path: the truth the
-    change is compared against."""
+    change is compared against. A `x[]` path part names the list the
+    row's value holds, so the read stops at the list key."""
     node = w.get(r.kind)  # the path of a row starts at the object: spec.suspend
     for part in r.path.split("."):
         if not isinstance(node, dict):
             return None
+        if part.endswith("[]"):
+            return node.get(part[:-2])
         node = node.get(part)
     return node
 
@@ -219,20 +222,82 @@ def _run_world(ctx, w, tag, kind, model, settings, fake, created,
     # A value the walk changed on the job kind carries to the next run: the
     # new job is built from the world's settings plus those live changes.
     _deep_merge(jspec, job_overrides or {})
-    ctx.env.cluster.create_job(job, ns, jspec, "noop",
-                               settings.get("engine", "opencode"),
-                               "world %s %s" % (tag, kind),
-                               wait_terminal=False)
+    # The world's expected outcome for this run, read before the create
+    # (model/outcomes.py: the documented refusals and holds, from the
+    # webhook and controller code). A documented form is a proof of the
+    # world; any other refusal is a failure.
+    _model()
+    import outcomes
+    # The stored agent is the truth (the rows walked so far drive it):
+    # the expected outcome is read from it, not from the drawn settings.
+    aspec = w.get("Agent").get("spec") or {}
+    hosts0 = aspec.get("hosts") or []
+    sessions_only = bool(hosts0) and "jobs" not in hosts0
+    strict_quota = (((aspec.get("quota") or {}).get("provider") or {})
+                    .get("enforcement") == "Strict")
+    suspended = aspec.get("suspend") is True
+    wakes = suspended and bool(aspec.get("standby"))
+    try:
+        ctx.env.cluster.create_job(job, ns, jspec, "noop",
+                                   settings.get("engine", "opencode"),
+                                   "world %s %s" % (tag, kind),
+                                   wait_terminal=False)
+    except Exception as e:
+        # The quota webhook refuses at create (before the controller
+        # admits): only a Strict world expects a refusal there. The
+        # documented refusal text is the proof of the world; any other
+        # refusal is a failure.
+        if strict_quota:
+            documented = outcomes.create_refusal_documented(agent, str(e))
+            if documented:
+                ctx.assert_true("world.%s.job.%s.quota" % (tag, kind),
+                                documented,
+                                "create refused by the documented quota text")
+                return False, None
+        raise
     created.add("Job")  # the job's rows are due with the live object
-    # A suspended agent cannot run: the job stays Queued (the effect of
-    # the setting, read from the stored agent, not the drawn settings).
-    if (w.get("Agent").get("spec") or {}).get("suspend") is True:
+    if sessions_only:
+        # The agent does not host jobs: the controller fails the job in
+        # its documented form before anything else (the cluster path of
+        # the refusal; the REST route answers 422 with the same text).
         deadline = time.time() + (15.0 if fake else 180.0)
-        while time.time() < deadline and _phase(ctx, job, ns) != "Queued":
+        while time.time() < deadline and _phase(ctx, job, ns) != "Failed":
             time.sleep(0.5)
-        ctx.assert_eq("world.%s.job.%s.queued" % (tag, kind),
-                      _phase(ctx, job, ns), "Queued")
+        jobj = ctx.env.cluster.get("job", job, ns) or {}
+        ctx.assert_true("world.%s.job.%s.hosts" % (tag, kind),
+                        outcomes.hosts_failed(agent, jobj),
+                        "phase=%r" % _phase(ctx, job, ns))
         return False, None
+    if suspended:
+        # A suspended agent cannot run: the job holds, in the documented
+        # form (the effect of the setting, read from the stored agent; a
+        # reason or message outside the table is a failure). A standby
+        # agent wakes for its queued jobs (reconcileStandby) and the
+        # world's run then goes on.
+        def resumed():
+            return (ctx.env.cluster.get("agent", agent, ns) or {}) \
+                .get("spec", {}).get("suspend") is not True
+        if not (wakes and resumed()):
+            deadline = time.time() + (15.0 if fake else 180.0)
+            while time.time() < deadline and _phase(ctx, job, ns) \
+                    != "Queued":
+                time.sleep(0.5)
+            ctx.assert_eq("world.%s.job.%s.queued" % (tag, kind),
+                          _phase(ctx, job, ns), "Queued")
+            reason, message = outcomes.queued_condition(
+                ctx.env.cluster.get("job", job, ns) or {})
+            ctx.assert_true("world.%s.job.%s.queued.reason" % (tag, kind),
+                            outcomes.queued_documented(
+                                "real" if not fake else "fake",
+                                agent, reason, message),
+                            "reason=%r message=%r" % (reason, message))
+            if not wakes:
+                return False, None
+            deadline = time.time() + (15.0 if fake else 180.0)
+            while time.time() < deadline and not resumed():
+                time.sleep(0.5)
+        ctx.assert_true("world.%s.agent.%s.wake" % (tag, kind), resumed(),
+                        "the standby agent stayed suspended")
     # The life's live actions, while the run is live (or its terminal state
     # already is the only moment it gets). The life belongs to the world,
     # not to this run: whoever runs it first carries it (the flag).
@@ -840,6 +905,9 @@ def _walk(ctx, engine, world, tag, seed, index):
         if life["session"] and not sess_done[0]:
             skipped.extend("%s (the world's session never ran)" % a
                            for a in life["session"])
+        if not life_done[0]:
+            skipped.extend("%s (the world's run never started)" % a
+                           for a in life["live"] + life["end"])
         _integrity(ctx, w, tag, "end")
         ctx.summary += "; invariants held after every step"
         if performed or skipped:

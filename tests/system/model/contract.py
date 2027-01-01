@@ -82,9 +82,18 @@ class Row:
         return self.point.split(".", 1)[1]
 
     def patch(self, value: Any) -> Dict[str, Any]:
-        """The merge patch that sets the value."""
+        """The merge patch that sets the value. A `x[]` path part names
+        the list the value holds: the patch sets the list at its key and
+        stops (a merge patch cannot address list items, and a row whose
+        path runs into a list carries the full list as its value)."""
+        parts = []
+        for part in self.path.split("."):
+            if part.endswith("[]"):
+                parts.append(part[:-2])
+                break
+            parts.append(part)
         out: Any = value
-        for part in reversed(self.path.split(".")):
+        for part in reversed(parts):
             out = {part: out}
         return out
 
