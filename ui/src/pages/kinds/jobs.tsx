@@ -441,14 +441,14 @@ export const jobsKind: ResourceDetailKindSpec<Job> = {
         key="job-action-bar"
         namespace={ctx.namespace!}
         name={ctx.name}
-        agentName={ctx.item.agent?.name ?? ''}
+        agentName={ctx.item.agentRef?.name}
         jobId={ctx.item.jobId}
-        engine={ctx.item.engine}
+        engine={ctx.item.worker?.engine}
         workerStatus={ctx.item.worker?.status}
         isCompleted={['Completed', 'Failed'].includes(ctx.item.phase)}
-        hasUncommitted={!!ctx.item.worker?.uncommitted}
-        compactBeforeRetry={ctx.item.worker?.compactBeforeRetry}
-        model={ctx.item.model}
+        hasUncommitted={(ctx.item.worker?.diff?.files ?? 0) > 0}
+        compactBeforeRetry={ctx.item.spec?.compaction?.beforeRetry ?? true}
+        model={ctx.item.worker?.model || ctx.item.model}
       />,
       <JobActions key="job-actions" ctx={ctx} />,
     ],
