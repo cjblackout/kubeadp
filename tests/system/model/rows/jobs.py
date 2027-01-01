@@ -1156,7 +1156,7 @@ def _recorded(world, name: str, atype: str, timeout: float = 120.0) -> bool:
     def seen():
         return any((a.get("type") or "") == atype and (a.get("result") or a.get("error"))
                    for a in _actions(world, name))
-    return _within(world, seen, timeout)
+    return _wait(world, seen, timeout)
 
 
 # (action, recorded-type, rest-payload, job-action-request payload)
@@ -1305,7 +1305,7 @@ def job_repo_leg(world, engine=None, **_):
                         "the repository holds the large file")
         commits = git("rev-list", "--count", "HEAD")
         ctx.assert_true("job-repo-leg.history",
-                        _within(world, lambda: (commits or "").isdigit()
+                        _wait(world, lambda: (commits or "").isdigit()
                                 and int(commits) >= gitea._REPO_LEGACY_COMMITS, 60.0),
                         "the repository has a long history (%s commits)" % commits)
         ctx.assert_eq("job-repo-leg.tag",

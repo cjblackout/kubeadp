@@ -3905,10 +3905,10 @@ def _load_evaluate(world, label, ledger, agents, maxc, mem_before,
                         continue
                     order_bad.append("%s: %s before %s" % (a, early, late))
     ctx.assert_eq(label + ".queue.order", sorted(order_bad), [])
-    waits = [min(rs) - min(qs) for n, qs in q_seen.items() if n in r_seen]
+    waits = [min(r_seen[n]) - min(qs) for n, qs in q_seen.items() if n in r_seen]
     longest = max(waits) if waits else 0.0
     ctx.assert_eq(label + ".longest.wait.ok", longest <= wait_limit, True)
-    mem_after = _load_mem(ctx.env.cluster, agents)
+    mem_after = _load_mem(world, agents)
     for role in sorted(set(mem_before) | set(mem_after)):
         before, after = mem_before.get(role), mem_after.get(role)
         if before is None and after is None:
