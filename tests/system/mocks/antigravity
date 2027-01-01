@@ -349,7 +349,9 @@ def main():
     os.environ["MOCK_ENGINE_PROMPT"] = prompt
     exit_code = cmd_job(flags, positional)
     common.invocation_log("antigravity", argv_orig, mode, scen_name, exit_code,
-                          {"model": flags.get("--model"), "effort": flags.get("--effort")})
+                          {"model": flags.get("--model"), "effort": flags.get("--effort"),
+                           "conversation_id": flags.get("--conversation"),
+                           "resumed": bool(flags.get("--conversation") or "--continue" in flags)})
     sys.exit(exit_code)
 
 

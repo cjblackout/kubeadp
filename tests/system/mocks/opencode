@@ -300,7 +300,8 @@ def cmd_run(flags, positional):
     scen_name, sc = common.resolve_scenario(scen_name, resume, scenarios)
     sid = resume or common.new_session_id(SESSION_PREFIX)
     common.record_session_scenario(sid, scen_name, sc)
-    _extra = {"model": flags.get("--model"), "effort": flags.get("--effort")}
+    _extra = {"model": flags.get("--model"), "effort": flags.get("--effort"),
+              "session_id": sid, "resumed": bool(resume)}
     if (sc or {}).get("status") == "cut-recover" and not resume:
         # A transient loss: the FIRST attempt is cut (no clean finish); a
         # resumed attempt of the same conversation answers normally. The cut
