@@ -179,6 +179,7 @@ pub fn map_job_status(status: JobStatus) -> TaskState {
         JobStatus::SelfTerminated => TaskState::Canceled,
         JobStatus::Killed => TaskState::Canceled,
         JobStatus::Interrupted => TaskState::InputRequired,
+        JobStatus::Waiting => TaskState::InputRequired,
     }
 }
 

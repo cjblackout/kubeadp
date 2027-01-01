@@ -702,10 +702,36 @@ pub fn install_job_creds(
     install_into_dir(&dir, payload)
 }
 
+/// How long a job may wait for its per-run credentials to be (re-)delivered
+/// after a restart before the wait is given up and the job is ended with a
+/// reason. The operator re-delivers on every reconcile once the worker is back,
+/// so this is a safety net for a credential Secret that is gone and never comes.
+pub const CREDS_AWAITING_TIMEOUT: i64 = 10 * 60;
+
+/// The state of a job's wait for its per-run credentials after a restart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobCredsAwaiting {
+    /// No awaiting mark; the job is not waiting for credentials.
+    None,
+    /// Waiting for credentials and still within the bound.
+    Waiting,
+    /// Waiting longer than [`CREDS_AWAITING_TIMEOUT`].
+    Expired,
+}
+
+fn now_epoch_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 pub fn set_job_creds_awaiting(state_root: &Path, job_id: &str) {
     let awaiting = job_creds_awaiting_dir(state_root);
     if fs::create_dir_all(&awaiting).is_ok() {
-        let _ = fs::write(awaiting.join(job_id), b"");
+        // The marker holds the epoch seconds the wait started so the bound can
+        // be enforced; a pre-existing empty marker falls back to its mtime.
+        let _ = fs::write(awaiting.join(job_id), now_epoch_secs().to_string());
     }
 }
 
@@ -715,6 +741,37 @@ pub fn clear_job_creds_awaiting(state_root: &Path, job_id: &str) {
 
 pub fn is_job_creds_awaiting(state_root: &Path, job_id: &str) -> bool {
     job_creds_awaiting_dir(state_root).join(job_id).exists()
+}
+
+/// When a job started waiting for its credentials, from the marker's timestamp
+/// or, for a pre-existing empty marker, the marker's mtime.
+fn job_creds_awaiting_since(marker: &Path) -> Option<i64> {
+    let mtime = fs::metadata(marker)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    if let Ok(text) = fs::read_to_string(marker) {
+        if let Ok(secs) = text.trim().parse::<i64>() {
+            return Some(secs);
+        }
+    }
+    Some(mtime.as_secs() as i64)
+}
+
+/// Whether the job is waiting for its per-run credentials and, if so, whether
+/// that wait has run past [`CREDS_AWAITING_TIMEOUT`].
+pub fn job_creds_awaiting(state_root: &Path, job_id: &str) -> JobCredsAwaiting {
+    let marker = job_creds_awaiting_dir(state_root).join(job_id);
+    let Some(since) = job_creds_awaiting_since(&marker) else {
+        return JobCredsAwaiting::None;
+    };
+    if now_epoch_secs().saturating_sub(since) > CREDS_AWAITING_TIMEOUT {
+        JobCredsAwaiting::Expired
+    } else {
+        JobCredsAwaiting::Waiting
+    }
 }
 
 pub fn has_job_creds_expected(state_root: &Path, job_id: &str) -> bool {

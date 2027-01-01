@@ -69,6 +69,15 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
         if computed == JobStatus::Paused {
             continue;
         }
+        // A job that is already waiting for its per-run credentials to be
+        // (re-)delivered after a restart stays waiting: the operator re-delivers
+        // them once the worker is back, and the bound is enforced by the status
+        // endpoint. Counting it again here would eat a restart-continuation
+        // budget and risk persisting a terminal status for a job that is still
+        // alive in the operator's view.
+        if computed == JobStatus::Waiting {
+            continue;
+        }
         // Without a process a row counts as running for a while, because its
         // program may be about to start. After a restart nothing is about to:
         // the start, or the compaction before it, ended with the old worker.
