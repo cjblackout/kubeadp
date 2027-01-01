@@ -153,17 +153,6 @@ func (r *JobReconciler) failJobForRefusedAccess(ctx context.Context, job *kubead
 		}
 		job.Status = *status
 	}
-	now := metav1.Now()
-	job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
-	job.Status.CompletionTime = &now
-	job.Status.ObservedGeneration = job.Generation
-	setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
-		Type:               kubeadpv1alpha1.ConditionTypeSucceeded,
-		Status:             metav1.ConditionFalse,
-		Reason:             "AccessRefused",
-		Message:            reason,
-		ObservedGeneration: job.Generation,
-	})
 	setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
 		Type:               kubeadpv1alpha1.AccessGranted,
 		Status:             metav1.ConditionFalse,
@@ -171,13 +160,13 @@ func (r *JobReconciler) failJobForRefusedAccess(ctx context.Context, job *kubead
 		Message:            reason,
 		ObservedGeneration: job.Generation,
 	})
-	if err := r.Status().Update(ctx, job); err != nil {
-		if apierrors.IsConflict(err) {
-			return ctrl.Result{Requeue: true}, nil
-		}
-		return ctrl.Result{}, err
-	}
-	return ctrl.Result{}, nil
+	return r.finish(ctx, job, kubeadpv1alpha1.JobPhaseFailed, metav1.Condition{
+		Type:               kubeadpv1alpha1.ConditionTypeSucceeded,
+		Status:             metav1.ConditionFalse,
+		Reason:             "AccessRefused",
+		Message:            reason,
+		ObservedGeneration: job.Generation,
+	})
 }
 
 // cleanupFinishedJobAccess revokes access bindings and owned roles once a Job
@@ -213,9 +202,8 @@ func (r *JobReconciler) cleanupFinishedJobAccess(ctx context.Context, job *kubea
 				ObservedGeneration: job.Generation,
 			})
 		}
-		if err := r.Status().Update(ctx, job); err != nil && !apierrors.IsConflict(err) {
-			return err
-		}
+		_, err := r.writeStatus(ctx, job, "revoke access bindings after finish")
+		return err
 	}
 	return nil
 }
