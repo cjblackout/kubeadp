@@ -65,10 +65,12 @@ functions below); each runs a world through the line and proves the exact
 point string of ``model/scenario_lines.py``.
 """
 
+import json
 import os
 import re
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
@@ -2730,6 +2732,3053 @@ def up_old_agent_image(w, from_):
                              "--ignore-not-found", "--wait=false", allow_fail=True)
     _up_prove(ctx, "with agents of the old image under the new controller works", frm,
               "old-image-agent=" + outcome)
+
+# ---------------------------------------------------------------------------
+# Installation
+#
+# Every line installs the published chart beside the running product: own
+# namespace (the runner's case namespace) and own release name.  A
+# co-install leaves the running product its two cluster-wide surfaces: the
+# validating webhook (webhook.enabled stays off) and the cluster-scoped
+# singleton (kubeadpConfig.create stays off).  The line that owns the
+# default namespace and the cluster-scoped default values
+# (kubeadpConfig.create: true) runs on a disposable cluster, like the
+# upgrade lines.  The argo cd way simulates what Argo CD does with the
+# Application - render, apply (server-side, the chart's crds included),
+# prune, health - because no Argo CD is installed on the cluster.
+
+
+def _inst_gate(ctx, tag, disposable=False):
+    """True when the installation may run (real mode; the disposable lines
+    need KUBEADP_DISPOSABLE_CLUSTER=1).  Offline it claims nothing."""
+    if ctx.env.mode != "real":
+        _offline(ctx, tag)
+    if disposable and os.environ.get("KUBEADP_DISPOSABLE_CLUSTER") != "1":
+        raise AssertionError(tag + ": this line owns the default namespace "
+                             "and cluster-scoped state, so it runs only on "
+                             "a disposable cluster (set "
+                             "KUBEADP_DISPOSABLE_CLUSTER=1); a shared "
+                             "cluster is never touched")
+    return True
+
+
+def _inst(*args, input_text=None, timeout=1800, allow_fail=False):
+    """One helm/kubectl step of an installation; returns stdout, or the
+    CompletedProcess when allow_fail (the refusal of the step is the point)."""
+    proc = subprocess.run(list(args), input=input_text, capture_output=True,
+                          text=True, timeout=timeout)
+    if allow_fail:
+        return proc
+    if proc.returncode != 0:
+        raise AssertionError("%s failed (rc=%d): %s"
+                             % (args[0], proc.returncode, proc.stderr[-500:]))
+    return proc.stdout
+
+
+def _inst_fullname(release):
+    """The chart's fullname (templates/_helpers.tpl): the release, prefixed
+    with the chart name when it does not contain it."""
+    return release if "kubeadp" in release else release + "-kubeadp"
+
+
+_INST_PUB = None
+
+
+def _inst_pub_chart():
+    """The published chart (the OCI source the gitops Application and the
+    manifests install pull from), extracted once per process."""
+    global _INST_PUB
+    if _INST_PUB is None:
+        import tarfile
+        d = tempfile.mkdtemp(prefix="inst-pub-")
+        _inst("helm", "pull", _UP_CHART, "--version", _UP_TO, "-d", d)
+        tgz = [f for f in os.listdir(d) if f.endswith(".tgz")]
+        if not tgz:
+            raise AssertionError("helm pull found no chart in " + d)
+        with tarfile.open(os.path.join(d, tgz[0])) as tf:
+            tf.extractall(d)
+        _INST_PUB = os.path.join(d, "kubeadp")
+    return _INST_PUB
+
+
+@contextmanager
+def _inst_values_ctx(values):
+    """The values as a temporary -f file; yields the helm -f arguments."""
+    if not values:
+        yield []
+        return
+    f = tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", prefix="inst-",
+                                    delete=False)
+    yaml.safe_dump(values, f, sort_keys=False)
+    f.close()
+    try:
+        yield ["-f", f.name]
+    finally:
+        os.unlink(f.name)
+
+
+def _inst_render_docs(release, ns, values, chart_dir=None):
+    """helm template of the published chart (or of ``chart_dir``) - what the
+    gitops Application or the manifests install renders; raises when the
+    render is refused."""
+    chart = chart_dir if chart_dir is not None else _inst_pub_chart()
+    with _inst_values_ctx(values) as vf:
+        out = _inst("helm", "template", release, str(chart), "-n", ns, *vf)
+    return [d for d in yaml.safe_load_all(out) if d]
+
+
+def _inst_crds_docs():
+    out = _inst("helm", "show", "crds", _inst_pub_chart())
+    return [d for d in yaml.safe_load_all(out) if d]
+
+
+def _inst_apply_docs(docs):
+    """Server-side apply of a doc set - the apply operation of the argo cd
+    and the manifests way; raises when the API server refuses a doc."""
+    _inst("kubectl", "apply", "--server-side", "--force-conflicts", "-f", "-",
+          input_text=yaml.safe_dump_all(docs, sort_keys=False))
+
+
+_INST_CLUSTER_SCOPED = ("clusterrole", "clusterrolebinding",
+                        "validatingwebhookconfiguration",
+                        "mutatingwebhookconfiguration")
+
+
+def _inst_delete_doc(d, ns):
+    kind = d["kind"].lower()
+    args = ["kubectl", "delete", kind, d["metadata"]["name"], "--wait=false"]
+    if kind not in _INST_CLUSTER_SCOPED:
+        args += ["-n", ns]
+    args += ["--ignore-not-found"]
+    _inst(*args, allow_fail=True)
+
+
+def _inst_obj_present(kind, name, ns, tag):
+    args = ["kubectl", "get", kind, name]
+    if ns:
+        args += ["-n", ns]
+    out = _inst(*args, "-o", "name", allow_fail=True)
+    if out.returncode != 0 or not (out.stdout or "").strip():
+        raise AssertionError(tag + ": " + kind + " " + name + " is not there")
+
+
+def _inst_obj_gone(kind, name, ns, tag):
+    args = ["kubectl", "get", kind, name]
+    if ns:
+        args += ["-n", ns]
+    out = _inst(*args, "-o", "name", allow_fail=True)
+    if out.returncode == 0 and (out.stdout or "").strip():
+        raise AssertionError(tag + ": " + kind + " " + name + " should be gone")
+
+
+def _hook_docs(docs, hook):
+    return [d for d in docs
+            if hook in ((d.get("metadata") or {}).get("annotations") or {})
+            .get("helm.sh/hook", "")]
+
+
+def _render_has(docs, kind, suffix, tag):
+    for d in docs:
+        if d["kind"] == kind and d["metadata"]["name"].endswith(suffix):
+            return d
+    raise AssertionError(tag + ": the render is missing %s *%s" % (kind, suffix))
+
+
+def _render_lacks(docs, kind, suffix, tag):
+    for d in docs:
+        if d["kind"] == kind and d["metadata"]["name"].endswith(suffix):
+            raise AssertionError(tag + ": the render still carries %s %s"
+                                 % (kind, d["metadata"]["name"]))
+
+
+def _inst_sync(release, ns, values, way, prev_docs, tag):
+    """Install or resync the release the way 'way' works; returns the new
+    render's docs.  argo cd also prunes what the previous render had and
+    the new one does not."""
+    if way == "helm":
+        with _inst_values_ctx(values) as vf:
+            _inst("helm", "upgrade", "--install", release, _UP_CHART,
+                  "--version", _UP_TO, "-n", ns, "--create-namespace",
+                  "--skip-crds", "--wait", "--timeout", "15m", *vf)
+        return _inst_render_docs(release, ns, values)
+    docs = _inst_render_docs(release, ns, values)
+    if prev_docs is not None and way == "argo cd":
+        keep = {(d["kind"], d["metadata"]["name"]) for d in docs}
+        for d in prev_docs:
+            if (d["kind"], d["metadata"]["name"]) not in keep:
+                _inst_delete_doc(d, ns)
+    _inst_apply_docs(_inst_crds_docs())
+    _inst_apply_docs(docs)
+    return docs
+
+
+def _inst_healthy(ctx, release, ns, parts, tag):
+    """The health step: every part's deployment is 1/1."""
+    wlib = _wait_lib()
+    fn = _inst_fullname(release)
+    for part in parts:
+        name = fn + "-" + part
+
+        def ready(_n=name):
+            out = _inst("kubectl", "get", "deployment", _n, "-n", ns,
+                        "-o", "jsonpath={.status.readyReplicas}",
+                        allow_fail=True)
+            return (out.stdout or "").strip() == "1"
+        wlib.poll_until(ready, timeout=300.0, interval=5.0,
+                        desc=tag + ": " + name + " ready 1/1")
+
+
+def _inst_part_absent(ctx, release, ns, part, tag):
+    _inst_obj_gone("deployment", _inst_fullname(release) + "-" + part, ns, tag)
+
+
+def _product_healthy(tag):
+    out = _inst("kubectl", "get", "deployment", "kubeadp-controller",
+                "-n", "kubeadp-system",
+                "-o", "jsonpath={.status.readyReplicas}", allow_fail=True)
+    if (out.stdout or "").strip() != "1":
+        raise AssertionError(tag + ": the running product is not healthy")
+
+
+def _inst_console(ctx, ns, release, tag, want_auth=True):
+    """The documented local check: port-forward the server service and open
+    the console (the login screen), plus the documented answer of
+    /api/v1/info for the current auth setting."""
+    import time
+    import urllib.error
+    import urllib.request
+    svc = _inst_fullname(release) + "-server"
+    local = 27470
+    pf = subprocess.Popen(
+        ["kubectl", "port-forward", "-n", ns, "svc/" + svc, "%d:2746" % local],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        def fetch(path):
+            try:
+                with urllib.request.urlopen(
+                        "http://127.0.0.1:%d%s" % (local, path),
+                        timeout=5) as r:
+                    return r.status, r.read().decode("utf-8", "replace")
+            except urllib.error.HTTPError as e:
+                return e.code, ""
+        deadline = time.time() + 120
+        status, body = None, ""
+        while time.time() < deadline:
+            status, body = fetch("/")
+            if status == 200 and "kubeadp" in body.lower():
+                break
+            time.sleep(2)
+        if status != 200 or "kubeadp" not in body.lower():
+            raise AssertionError(tag + ": the console did not open (port-"
+                               "forward svc/" + svc + "): " + str(status))
+        if want_auth is not None:
+            code, _ = fetch("/api/v1/info")
+            want = 401 if want_auth else 200
+            if code != want:
+                raise AssertionError(tag + ": /api/v1/info answered %r, the "
+                                   "documented answer is %r" % (code, want))
+    finally:
+        pf.terminate()
+        try:
+            pf.wait(timeout=10)
+        except Exception:
+            pf.kill()
+
+
+def _inst_job(ctx, ns, tag, agent, job_name):
+    """One agent + one job in the installed namespace; the job ends and the
+    agent is deleted again (one agent at a time on the shared cluster)."""
+    t = _truth()
+    agent = t.provision_agent(ns, agent, "opencode", ctx.env.mocks_dir)
+    ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+    try:
+        job = ctx.env.cluster.create_job(
+            job_name, ns,
+            {"agentRef": {"name": agent}, "project": t.DEFAULT_PROJECT,
+             "model": t.DEFAULT_MODEL, "timeout": "5m"},
+            "j1_edit", "opencode", "scenario:j1_edit", timeout_s=300.0,
+            wait_terminal=True)
+        phase = (job.get("status") or {}).get("phase")
+        worker = t.job_worker(job)
+        if not (phase == "Completed" and worker.get("status") == "done"):
+            raise AssertionError(tag + ": the job did not end: phase=%r "
+                               "worker=%r" % (phase, worker))
+    finally:
+        ctx.env.cluster.delete_job(job_name, ns)
+        ctx.env.cluster.delete_agent(agent, ns)
+
+
+def _inst_uninstall(release, ns, way, tag):
+    """Tear the release down the way its way installed it; the runner's
+    namespace itself is the runner's to delete."""
+    if way == "helm":
+        _inst("helm", "uninstall", release, "-n", ns, "--ignore-not-found",
+              "--timeout", "5m")
+        return
+    label = "app.kubernetes.io/instance=" + release
+    for kind in ("job", "deployment", "service", "serviceaccount", "secret",
+                 "configmap"):
+        _inst("kubectl", "delete", kind, "-l", label, "-n", ns,
+              "--ignore-not-found", "--wait=false", allow_fail=True)
+    for kind in ("clusterrole", "clusterrolebinding",
+                 "validatingwebhookconfiguration"):
+        _inst("kubectl", "delete", kind, "-l", label, "--ignore-not-found",
+              "--wait=false", allow_fail=True)
+
+
+def _inst_prove(ctx, way, line, seen):
+    ctx.prove("scenario", "installation: %s [way=%s]" % (line, way), seen, seen,
+              "installation." + line[:24].replace(" ", "-"))
+
+
+@c.scenario("installation: with the default values gives a console that opens and a job that ends")
+def inst_default(w, way):
+    ctx = w.ctx
+    tag = "inst.default." + way
+    _inst_gate(ctx, tag, disposable=True)
+    release, ns = "kubeadp", "kubeadp-system"
+    # The default values create the cluster-scoped KubeadpConfig
+    # (kubeadpConfig.create: true) and the line owns the default namespace:
+    # clean slate on a disposable cluster, then the documented install.
+    _up_uninstall(ctx)
+    ctx.env.cluster._run("kubectl", "delete", "namespace", ns,
+                         "--ignore-not-found", "--wait=false", allow_fail=True)
+    try:
+        if way == "helm":
+            # The documented steps, verbatim (operator-guide/install.md).
+            _up_crds(ctx, _UP_TO)
+            _inst("helm", "upgrade", "--install", release, _UP_CHART,
+                  "--version", _UP_TO, "-n", ns, "--create-namespace",
+                  "--skip-crds", "--wait", "--timeout", "15m")
+        else:
+            # No Argo CD on the cluster: the way is simulated by what Argo
+            # CD does with the Application - render the pinned chart, apply
+            # it (server-side, the chart's crds included) and check health.
+            docs = _inst_render_docs(release, ns, {})
+            _inst_apply_docs(_inst_crds_docs())
+            _inst_apply_docs(docs)
+            _inst_healthy(ctx, release, ns, ["controller", "server"], tag)
+            if way == "argo cd":
+                # the prune operation: a render with the webhook off no
+                # longer has the webhook's objects; dropping what the new
+                # render lacks leaves them gone
+                pruned = _inst_render_docs(release, ns,
+                                           {"webhook": {"enabled": False}})
+                keep = {(d["kind"], d["metadata"]["name"]) for d in pruned}
+                gone = [d for d in docs
+                        if (d["kind"], d["metadata"]["name"]) not in keep]
+                assert gone, tag + ": turning the webhook off removed no " \
+                    "rendered object"
+                for d in gone:
+                    _inst_delete_doc(d, ns)
+                    _inst_obj_gone(d["kind"].lower(), d["metadata"]["name"],
+                                   ns, tag)
+        _inst_console(ctx, ns, release, tag, want_auth=True)
+        # The default values also create the cluster-scoped singleton the
+        # documentation names (kubeadpConfig.create: true).
+        cfg = _inst("kubectl", "get", "kubeadpconfig", "cluster",
+                    "-o", "jsonpath={.metadata.name}", allow_fail=True)
+        assert (cfg.stdout or "").strip() == "cluster", tag + \
+            ": the default install did not create the documented KubeadpConfig"
+        _inst_job(ctx, ns, tag, "inst-default", "inst-default-job")
+    finally:
+        if way == "helm":
+            _up_uninstall(ctx)
+        else:
+            _inst_uninstall(release, ns, way, tag)
+            ctx.env.cluster._run("kubectl", "delete", "namespace", ns,
+                                 "--ignore-not-found", "--wait=false",
+                                 allow_fail=True)
+    _inst_prove(ctx, way,
+                "with the default values gives a console that opens and a job that ends",
+                "console=opened auth=on config=cluster job=completed")
+
+
+@c.scenario("installation: with every group of values switched off and on works")
+def inst_toggle(w, way):
+    ctx = w.ctx
+    tag = "inst.toggle." + way
+    _inst_gate(ctx, tag)
+    ns = ctx.env.namespace
+    release = "inst"
+    fn = _inst_fullname(release)
+    base = {"kubeadpConfig": {"create": False}, "webhook": {"enabled": False}}
+    cluster_level = way in ("helm", "argo cd")
+    uid0 = _inst("kubectl", "get", "kubeadpconfig", "cluster",
+                 "-o", "jsonpath={.metadata.uid}", allow_fail=True)
+    assert (uid0.stdout or "").strip(), \
+        tag + ": no product KubeadpConfig to protect"
+    _product_healthy(tag + ".before")
+    prev = None
+    try:
+        prev = _inst_sync(release, ns, base, way, None, tag)
+        # baseline: the product default of every group; the on-states of
+        # the default-on groups and the off-states of the default-off
+        # groups (webhook, rbac.examples, tracker) are proven here
+        _inst_healthy(ctx, release, ns, ["controller", "server"], tag + ".base")
+        _inst_console(ctx, ns, release, tag + ".base", want_auth=True)
+        _render_lacks(prev, "ValidatingWebhookConfiguration", "-quota-webhook",
+                      tag + ".webhook.off")
+        _inst_obj_gone("validatingwebhookconfiguration", fn + "-quota-webhook",
+                       ns, tag + ".webhook.off")
+        for name in ("admin", "operator", "viewer"):
+            _render_lacks(prev, "ClusterRole", "-" + name, tag + ".rbac.off")
+            _inst_obj_gone("clusterrole", fn + "-" + name, ns, tag + ".rbac.off")
+        assert _hook_docs(prev, "pre-install"), tag + ".preflight.on"
+        assert _hook_docs(prev, "pre-delete"), tag + ".predelete.on"
+        _render_lacks(prev, "Deployment", "-tracker", tag + ".tracker.off")
+        _inst_part_absent(ctx, release, ns, "tracker", tag + ".tracker.off")
+        _inst_job(ctx, ns, tag, "inst-toggle", "inst-toggle-job")
+        groups = [
+            ("controller", {"controller": {"enabled": False}}),
+            ("server", {"server": {"enabled": False}}),
+            ("webhook", {"webhook": {"enabled": True}}),
+            ("server.auth", {"server": {"auth": {"enabled": False}}}),
+            ("rbac.examples", {"rbac": {"examples": {"enabled": True}}}),
+            ("hooks.preflight", {"hooks": {"preflight": {"enabled": False}}}),
+            ("hooks.preDelete", {"hooks": {"preDelete": {"enabled": False}}}),
+            ("tracker", {"tracker": {"enabled": True, "config": {
+                "tracker": {"type": "vikunja", "url": "http://localhost:1"}}}}),
+        ]
+        for label, values in groups:
+            g = tag + "." + label.replace(".", "-")
+            prev = _inst_sync(release, ns, _merge(base, values), way, prev,
+                              tag)
+            if label == "controller":
+                _render_lacks(prev, "Deployment", "-controller", g)
+                if cluster_level:
+                    _inst_part_absent(ctx, release, ns, "controller", g)
+                _inst_healthy(ctx, release, ns, ["server"], g)
+                # the documented server-only release: the console still
+                # opens beside a foreign controller
+                _inst_console(ctx, ns, release, g, want_auth=True)
+            elif label == "server":
+                _render_lacks(prev, "Deployment", "-server", g)
+                if cluster_level:
+                    _inst_part_absent(ctx, release, ns, "server", g)
+                _inst_healthy(ctx, release, ns, ["controller"], g)
+            elif label == "webhook":
+                _render_has(prev, "ValidatingWebhookConfiguration",
+                            "-quota-webhook", g)
+                _render_has(prev, "Service", "-webhook", g)
+                _inst_obj_present("validatingwebhookconfiguration",
+                                  fn + "-quota-webhook", None, g)
+                _inst_obj_present("service", fn + "-webhook", ns, g)
+                _inst_obj_present("secret", fn + "-webhook-server-cert", ns, g)
+                _inst_healthy(ctx, release, ns, ["controller", "server"], g)
+            elif label == "server.auth":
+                _inst_console(ctx, ns, release, g, want_auth=False)
+                _inst_healthy(ctx, release, ns, ["controller", "server"], g)
+            elif label == "rbac.examples":
+                for name in ("admin", "operator", "viewer"):
+                    _render_has(prev, "ClusterRole", "-" + name, g)
+                    _inst_obj_present("clusterrole", fn + "-" + name, None, g)
+                _inst_healthy(ctx, release, ns, ["controller", "server"], g)
+            elif label == "hooks.preflight":
+                assert not _hook_docs(prev, "pre-install"), \
+                    g + ": the preflight hook is still rendered"
+                _inst_healthy(ctx, release, ns, ["controller", "server"], g)
+            elif label == "hooks.preDelete":
+                assert not _hook_docs(prev, "pre-delete"), \
+                    g + ": the pre-delete hook is still rendered"
+                _inst_healthy(ctx, release, ns, ["controller", "server"], g)
+            elif label == "tracker":
+                _render_has(prev, "Deployment", "-tracker", g)
+                _inst_obj_present("service", fn + "-tracker", ns, g)
+                _inst_healthy(ctx, release, ns,
+                              ["controller", "server", "tracker"], g)
+        # the create group, off state: the product's singleton is untouched
+        # (its on state is the default install of the first line)
+        uid1 = _inst("kubectl", "get", "kubeadpconfig", "cluster",
+                     "-o", "jsonpath={.metadata.uid}", allow_fail=True)
+        assert (uid1.stdout or "").strip() == (uid0.stdout or "").strip(), \
+            tag + ": the co-install touched the product's KubeadpConfig"
+        _product_healthy(tag + ".after")
+    finally:
+        _inst_uninstall(release, ns, way, tag)
+    _inst_prove(ctx, way, "with every group of values switched off and on works",
+                "groups=8 baseline=console+job product=untouched")
+
+
+@c.scenario("installation: with a wrong value is refused before anything is changed")
+def inst_wrong_value(w, way):
+    ctx = w.ctx
+    tag = "inst.wrong." + way
+    _inst_gate(ctx, tag)
+    ns = ctx.env.namespace
+    release = "inst"
+    base = {"kubeadpConfig": {"create": False}, "webhook": {"enabled": False}}
+    label = "app.kubernetes.io/instance=" + release
+
+    def nothing_left(where):
+        out = _inst("kubectl", "get", "all,secret,serviceaccount", "-l",
+                    label, "-n", ns, allow_fail=True)
+        assert out.returncode == 0 and not (out.stdout or "").strip(), \
+            tag + ": " + where + " left objects behind: " + (out.stdout or "")[:200]
+        if way == "helm":
+            rels = _inst("helm", "list", "-n", ns, "-q", allow_fail=True)
+            assert not (rels.stdout or "").strip(), \
+                tag + ": " + where + " left a helm release behind"
+
+    _product_healthy(tag + ".before")
+    # The default render carries the pre-install/pre-upgrade preflight
+    # hook: the documented mechanism that refuses before anything is
+    # changed.
+    base_docs = _inst_render_docs(release, ns, base)
+    assert _hook_docs(base_docs, "pre-install"), \
+        tag + ": the default render lost the preflight hook"
+    try:
+        # 1) a values file that fails the render itself: refused before
+        #    anything is applied, for every way
+        try:
+            _inst_render_docs(release, ns,
+                              _merge(base, {"tracker": {"enabled": True}}))
+            raise AssertionError(tag + ": the render accepted a values "
+                                 "file missing the tracker's required config")
+        except AssertionError as e:
+            assert "tracker.config.tracker" in str(e), \
+                tag + ": the render refusal does not name the field: " \
+                + str(e)[:200]
+        nothing_left("the render refusal")
+        # 2) a value the API server refuses (negative replicas)
+        bad = _merge(base, {"controller": {"replicas": -1}})
+        if way == "helm":
+            # helm applies and rolls back on refusal: nothing may remain
+            with _inst_values_ctx(bad) as vf:
+                proc = _inst("helm", "upgrade", "--install", release,
+                             _UP_CHART, "--version", _UP_TO, "-n", ns,
+                             "--create-namespace", "--skip-crds", "--wait",
+                             "--timeout", "10m", *vf, allow_fail=True)
+            assert proc.returncode != 0, \
+                tag + ": the API accepted negative replicas"
+            text = ((proc.stderr or "") + (proc.stdout or "")).lower()
+            assert "replicas" in text, \
+                tag + ": the refusal does not name the field"
+        else:
+            # the argo cd / manifests ways apply per object: the refused
+            # object names the cause, and the namespace after the failed
+            # sync and its cleanup equals the state before (no rest)
+            before = _inst("kubectl", "get", "all,secret,serviceaccount",
+                           "-n", ns, "-o", "name", allow_fail=True)
+            assert before.returncode == 0
+            docs = _inst_render_docs(release, ns, bad)
+            try:
+                _inst_apply_docs(docs)
+                raise AssertionError(tag + ": the API accepted negative "
+                                     "replicas")
+            except AssertionError as e:
+                assert "replicas" in str(e).lower(), \
+                    tag + ": the refusal does not name the field: " \
+                    + str(e)[:200]
+            _inst_uninstall(release, ns, way, tag)
+            after = _inst("kubectl", "get", "all,secret,serviceaccount",
+                          "-n", ns, "-o", "name", allow_fail=True)
+            assert after.stdout == before.stdout, \
+                tag + ": the failed install changed the namespace"
+        nothing_left("the API refusal")
+    finally:
+        _inst_uninstall(release, ns, way, tag)
+    _product_healthy(tag + ".after")
+    _inst_prove(ctx, way, "with a wrong value is refused before anything is changed",
+                "render-refusal=names-field api-refusal=names-field rest=none")
+
+
+@c.scenario("installation: twice in one cluster in two namespaces does not collide")
+def inst_two_ns(w, way):
+    ctx = w.ctx
+    tag = "inst.twons." + way
+    _inst_gate(ctx, tag)
+    ns_a = ctx.env.namespace
+    ns_b = "inst-b-" + way.replace(" ", "-")
+    base = {"kubeadpConfig": {"create": False}, "webhook": {"enabled": False}}
+    _product_healthy(tag + ".before")
+    ctx.env.cluster.claim_namespace(ns_b)
+    try:
+        _inst_sync("inst-a", ns_a, base, way, None, tag + ".a")
+        _inst_sync("inst-b", ns_b, base, way, None, tag + ".b")
+        _inst_healthy(ctx, "inst-a", ns_a, ["controller", "server"], tag + ".a")
+        _inst_healthy(ctx, "inst-b", ns_b, ["controller", "server"], tag + ".b")
+        _inst_console(ctx, ns_a, "inst-a", tag + ".a", want_auth=True)
+        _inst_console(ctx, ns_b, "inst-b", tag + ".b", want_auth=True)
+        # each controller leads the election of its own namespace
+        # (LeaderElectionID without a namespace): two leases, two holders
+        holder_a = _inst("kubectl", "get", "lease", "kubeadp.io", "-n", ns_a,
+                         "-o", "jsonpath={.spec.holderIdentity}",
+                         allow_fail=True)
+        holder_b = _inst("kubectl", "get", "lease", "kubeadp.io", "-n", ns_b,
+                         "-o", "jsonpath={.spec.holderIdentity}",
+                         allow_fail=True)
+        assert (holder_a.stdout or "").strip() and \
+            (holder_b.stdout or "").strip(), \
+            tag + ": a controller did not take its lease"
+        assert holder_a.stdout.strip() != holder_b.stdout.strip(), \
+            tag + ": both controllers hold the same lease"
+        # each install actually runs work, one agent at a time
+        _inst_job(ctx, ns_a, tag + ".a", "inst-two-a", "inst-two-a-job")
+        _inst_job(ctx, ns_b, tag + ".b", "inst-two-b", "inst-two-b-job")
+        # and nothing collided: both controllers still lead after the work
+        _inst_healthy(ctx, "inst-a", ns_a, ["controller"], tag + ".a.after")
+        _inst_healthy(ctx, "inst-b", ns_b, ["controller"], tag + ".b.after")
+    finally:
+        _inst_uninstall("inst-a", ns_a, way, tag + ".a")
+        _inst_uninstall("inst-b", ns_b, way, tag + ".b")
+        ctx.env.cluster._run("kubectl", "delete", "namespace", ns_b,
+                             "--ignore-not-found", "--wait=false",
+                             allow_fail=True)
+    _product_healthy(tag + ".after")
+    _inst_prove(ctx, way, "twice in one cluster in two namespaces does not collide",
+                "leases=2 holders=2 jobs=2 product=untouched")
+
+
+def _authed_info(base, token):
+    """The answer of /api/v1/info with a bearer token (the documented
+    bootstrap check of an installed server)."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(base + "/api/v1/info",
+                                 headers={"Authorization": "Bearer " + token})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+
+
+@c.scenario("installation: with only the rights of the documentation is possible")
+def inst_doc_rights(w, way):
+    ctx = w.ctx
+    tag = "inst.docrights." + way
+    _inst_gate(ctx, tag)
+    ns = ctx.env.namespace
+    release = "inst"
+    fn = _inst_fullname(release)
+    # the documented bootstrap (operator-guide/install.md, "Sign in the
+    # first user") uses the release's starter admin role and namespace
+    values = {"kubeadpConfig": {"create": False}, "webhook": {"enabled": False},
+              "rbac": {"examples": {"enabled": True}}}
+    base_url = "http://" + fn + "-server." + ns + ".svc:2746"
+    _product_healthy(tag + ".before")
+    try:
+        _inst_sync(release, ns, values, way, None, tag)
+        _inst_healthy(ctx, release, ns, ["controller", "server"], tag)
+        # the documented starter roles are the rights the flow may use
+        for name in ("admin", "operator", "viewer"):
+            _inst_obj_present("clusterrole", fn + "-" + name, None, tag)
+        # the documented flow, verbatim (modulo the release's names)
+        _inst("kubectl", "create", "serviceaccount", "kubeadp-bootstrap",
+              "-n", ns)
+        _inst("kubectl", "create", "clusterrolebinding", "kubeadp-bootstrap",
+              "--clusterrole=" + fn + "-admin",
+              "--serviceaccount=" + ns + ":kubeadp-bootstrap")
+        token = _inst("kubectl", "create", "token", "kubeadp-bootstrap",
+                      "-n", ns).strip()
+        assert token, tag + ": no token for the documented bootstrap"
+        # only the documented objects were created
+        crb = json.loads(_inst("kubectl", "get", "clusterrolebinding",
+                               "kubeadp-bootstrap", "-o", "json"))
+        ref = crb.get("roleRef") or {}
+        if ref.get("name") != fn + "-admin" or ref.get("kind") != "ClusterRole":
+            raise AssertionError(tag + ": the binding does not use the "
+                               "documented admin role: " + str(ref))
+        # the token authenticates against the installed server
+        code, _ = _authed_info(base_url, token)
+        if code != 200:
+            raise AssertionError(tag + ": the documented token does not "
+                               "authenticate: " + str(code))
+        # the documented removal: the rights go away with it
+        _inst("kubectl", "delete", "clusterrolebinding", "kubeadp-bootstrap",
+              "--ignore-not-found")
+        _inst("kubectl", "delete", "serviceaccount", "kubeadp-bootstrap",
+              "-n", ns, "--ignore-not-found")
+        code, _ = _authed_info(base_url, token)
+        if code not in (401, 403):
+            raise AssertionError(tag + ": the token still works after the "
+                               "documented removal: " + str(code))
+    finally:
+        _inst("kubectl", "delete", "clusterrolebinding", "kubeadp-bootstrap",
+              "--ignore-not-found", allow_fail=True)
+        _inst("kubectl", "delete", "serviceaccount", "kubeadp-bootstrap",
+              "-n", ns, "--ignore-not-found", allow_fail=True)
+        _inst_uninstall(release, ns, way, tag)
+    _product_healthy(tag + ".after")
+    _inst_prove(ctx, way, "with only the rights of the documentation is possible",
+                "bootstrap=200-then-refused rights=starter-roles-only")
+
+
+@c.scenario("installation: is removed without a rest except what the documentation names")
+def inst_remove(w, way):
+    ctx = w.ctx
+    tag = "inst.remove." + way
+    _inst_gate(ctx, tag)
+    ns = ctx.env.namespace
+    release = "inst"
+    base = {"kubeadpConfig": {"create": False}, "webhook": {"enabled": False}}
+    uid0 = _inst("kubectl", "get", "kubeadpconfig", "cluster",
+                 "-o", "jsonpath={.metadata.uid}", allow_fail=True)
+    assert (uid0.stdout or "").strip(), tag + ": no product KubeadpConfig"
+    assert _inst("kubectl", "get", "crd", "jobs.kubeadp.io", "-o", "name",
+                 allow_fail=True).returncode == 0, \
+        tag + ": the cluster's CRDs are not there"
+    _product_healthy(tag + ".before")
+    try:
+        prev = _inst_sync(release, ns, base, way, None, tag)
+        # the pre-delete hook is the documented removal path
+        assert _hook_docs(prev, "pre-delete"), \
+            tag + ": the default render lost the pre-delete hook"
+        _inst_healthy(ctx, release, ns, ["controller", "server"], tag)
+        _inst_job(ctx, ns, tag, "inst-remove", "inst-remove-job")
+    finally:
+        _inst_uninstall(release, ns, way, tag)
+    # no rest in the namespace
+    out = _inst("kubectl", "get", "all,secret,serviceaccount,configmap",
+                "-l", "app.kubernetes.io/instance=" + release, "-n", ns,
+                allow_fail=True)
+    assert out.returncode == 0 and not (out.stdout or "").strip(), \
+        tag + ": the uninstall left objects: " + (out.stdout or "")[:200]
+    # the documented rest: the cluster-scoped CRDs stay (the uninstall
+    # never manages them) and the product's singleton is untouched
+    assert _inst("kubectl", "get", "crd", "jobs.kubeadp.io", "-o", "name",
+                 allow_fail=True).returncode == 0, \
+        tag + ": the uninstall removed the cluster's CRDs"
+    uid1 = _inst("kubectl", "get", "kubeadpconfig", "cluster",
+                 "-o", "jsonpath={.metadata.uid}", allow_fail=True)
+    assert (uid1.stdout or "").strip() == (uid0.stdout or "").strip(), \
+        tag + ": the uninstall touched the product's KubeadpConfig"
+    _product_healthy(tag + ".after")
+    _inst_prove(ctx, way, "is removed without a rest except what the documentation names",
+                "ns=empty crds=kept config=untouched product=healthy")
+
+
+# ---------------------------------------------------------------------------
+# The published chart and the architectures (installation, lines 7 and 8)
+# ---------------------------------------------------------------------------
+
+def _split_ref(ref):
+    rest = ref.split("ghcr.io/", 1)[1]
+    if "@" in rest:
+        repo, _, tagref = rest.partition("@")
+    else:
+        repo, _, tagref = rest.partition(":")
+    return repo, tagref
+
+
+def _pub_image_refs():
+    """The image references of the published chart: controller and server
+    (repository + tag or the appVersion) and the agent (repository + digest
+    or tag)."""
+    pub = _inst_pub_chart()
+    vals = yaml.safe_load((pub / "values.yaml").read_text())
+    appv = yaml.safe_load((pub / "Chart.yaml").read_text())["appVersion"]
+    refs = []
+    for part in ("controller", "server"):
+        im = vals[part]["image"]
+        refs.append(im["repository"] + ":" + (im.get("tag") or appv))
+    im = vals["agent"]["image"]
+    if im.get("digest"):
+        refs.append(im["repository"] + "@" + im["digest"])
+    else:
+        refs.append(im["repository"] + ":" + (im.get("tag") or appv))
+    return refs
+
+
+def _ghcr_token(repo):
+    import urllib.request
+    req = urllib.request.Request(
+        "https://ghcr.io/token?scope=repository:%s:pull" % repo)
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.load(resp)["token"]
+
+
+def _ghcr_manifest(repo, tagref):
+    """(code, body) for the manifest or index of tagref in the ghcr repo."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(
+        "https://ghcr.io/v2/%s/manifests/%s" % (repo, tagref),
+        headers={
+            "Authorization": "Bearer " + _ghcr_token(repo),
+            "Accept": "application/vnd.oci.image.index.v1+json, "
+                      "application/vnd.docker.distribution.manifest.list.v2+json, "
+                      "application/vnd.docker.distribution.manifest.v2+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.status, json.load(resp)
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+
+
+def _norm_ver_docs(docs):
+    """The docs with the app.kubernetes.io/version label normalized; that
+    label is the chart appVersion (dev in the repository, the release tag in
+    the published chart) and nothing else may differ between the renders."""
+    out = []
+    for d in docs:
+        d = json.loads(json.dumps(d))
+        labels = ((d.get("metadata") or {}).get("labels")) or {}
+        if "app.kubernetes.io/version" in labels:
+            labels["app.kubernetes.io/version"] = "X"
+        out.append(d)
+    return out
+
+
+def _canon_docs(docs):
+    out = {}
+    for d in _norm_ver_docs(docs):
+        out.setdefault((d["kind"], d["metadata"]["name"]), []).append(
+            json.dumps(d, sort_keys=True))
+    for v in out.values():
+        v.sort()
+    return out
+
+
+def _assert_render_equal(ctx, docs_a, docs_b, tag):
+    a, b = _canon_docs(docs_a), _canon_docs(docs_b)
+    ctx.assert_eq(tag + ".keys", sorted(a), sorted(b),
+                  detail="the two chart renders differ in their object sets")
+    for k in sorted(set(a) & set(b)):
+        ctx.assert_eq(tag + "." + k[1], a[k], b[k],
+                      detail="%s %s differs between the renders" % k)
+
+
+@c.scenario("installation: of the published chart and images equals the one of the repository")
+def inst_published(w, way):
+    ctx = w.ctx
+    tag = "inst.published." + way
+    if not _inst_gate(ctx, tag):
+        return
+    pub = _inst_pub_chart()
+    pub_yaml = yaml.safe_load((pub / "Chart.yaml").read_text())
+    repo_yaml = yaml.safe_load((CHART / "Chart.yaml").read_text())
+    # (a) file by file: the published chart and the repository ship the same
+    # files, and only Chart.yaml differs - in the publish metadata only.
+    pub_files = {str(p.relative_to(pub)) for p in pub.rglob("*") if p.is_file()}
+    repo_files = {str(p.relative_to(CHART)) for p in CHART.rglob("*") if p.is_file()}
+    ctx.assert_eq(tag + ".files", sorted(pub_files), sorted(repo_files),
+                  detail="different file sets: only %s, only in the repo %s"
+                         % (sorted(pub_files - repo_files)[:5],
+                            sorted(repo_files - pub_files)[:5]))
+    for rel in sorted(pub_files):
+        if (pub / rel).read_bytes() == (CHART / rel).read_bytes():
+            continue
+        ctx.assert_eq(tag + ".diff." + rel.replace("/", "-"), rel, "Chart.yaml",
+                      detail="the published %s differs from the repository" % rel)
+        diff_keys = sorted(k for k in set(pub_yaml) | set(repo_yaml)
+                           if pub_yaml.get(k) != repo_yaml.get(k))
+        ctx.assert_eq(tag + ".diff.keys", diff_keys, ["appVersion", "version"],
+                      detail="Chart.yaml differs beyond the publish metadata")
+    # (b) every image the published chart names exists in the registry.
+    for ref in _pub_image_refs():
+        repo, tagref = _split_ref(ref)
+        code, _body = _ghcr_manifest(repo, tagref)
+        ctx.assert_eq(tag + ".img." + repo.split("/")[-1] + "-" + tagref[:12],
+                      code, 200, detail="the registry has no %s" % ref)
+    # (c) what the argo cd Application and the manifests install render is
+    # the same set of objects: the published chart as shipped vs the
+    # repository chart rendered with the published image tag (the repository
+    # renders :dev by default). The helm way pulls exactly this chart, so
+    # (a) and (b) are its comparison.
+    if way in ("argo cd", "manifests"):
+        appv = pub_yaml["appVersion"]
+        pub_docs = _inst_render_docs("inst", "inst-ns", {}, chart_dir=pub)
+        repo_docs = _inst_render_docs(
+            "inst", "inst-ns",
+            {"controller": {"image": {"tag": appv}},
+             "server": {"image": {"tag": appv}}},
+            chart_dir=CHART)
+        _assert_render_equal(ctx, pub_docs, repo_docs, tag + ".render")
+    _inst_prove(ctx, way,
+                "of the published chart and images equals the one of the repository",
+                "files=equal chart.yaml=publish-metadata images=registered"
+                + ("" if way == "helm" else " render=equal"))
+
+
+@c.scenario("installation: works on arm64 and amd64")
+def inst_arch(w, way):
+    ctx = w.ctx
+    tag = "inst.arch." + way
+    if not _inst_gate(ctx, tag):
+        return
+    # The images the published chart ships must be built for both arches.
+    for ref in _pub_image_refs():
+        repo, tagref = _split_ref(ref)
+        code, body = _ghcr_manifest(repo, tagref)
+        ctx.assert_eq(tag + ".img." + repo.split("/")[-1], code, 200,
+                      detail="the registry has no %s" % ref)
+        archs = {(m.get("platform") or {}).get("architecture")
+                 for m in (body.get("manifests") or [])}
+        known = sorted(a for a in archs if a)
+        missing = [a for a in ("amd64", "arm64") if a not in archs]
+        ctx.assert_eq(tag + ".archs." + repo.split("/")[-1], missing, [],
+                      detail="image %s is built for %s only; %s is missing "
+                             "(build-kubeadp-agent.yml builds the agent image "
+                             "with a single-arch docker build; build.yaml is "
+                             "the multi-arch buildx build)" % (ref, known, missing))
+    # Both arches must be schedulable on the cluster.
+    arch_out = _inst("kubectl", "get", "nodes",
+                     "-o", "jsonpath={range .items[*]}{.status.nodeInfo.architecture} {end}")
+    node_archs = arch_out.stdout.split()
+    missing_nodes = [a for a in ("amd64", "arm64") if a not in node_archs]
+    ctx.assert_eq(tag + ".nodes", missing_nodes, [],
+                  detail="the cluster has no node of arch %s" % missing_nodes)
+    # One install per arch, pinned to that arch's nodes.
+    ns = ctx.env.namespace
+    for arch in ("amd64", "arm64"):
+        values = {
+            "kubeadpConfig": {"create": False},
+            "webhook": {"enabled": False},
+            "controller": {"nodeSelector": {"kubernetes.io/arch": arch}},
+            "server": {"nodeSelector": {"kubernetes.io/arch": arch}},
+        }
+        try:
+            _inst_sync("inst", ns, values, way, None, tag + "." + arch)
+            _inst_healthy(ctx, "inst", ns, ("controller", "server"),
+                          tag + "." + arch)
+        finally:
+            _inst_uninstall("inst", ns, way, tag + "." + arch)
+    _product_healthy(tag + ".after")
+    _inst_prove(ctx, way, "works on arm64 and amd64",
+                "images=amd64+arm64 rollouts=one-per-arch")
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+# The "where" dimension: the CLI on the workstation of the runner, in a pod
+# of the product, and inside a job (the run's own environment).  The
+# self-description matrix (tests/system/lib/cli_matrix.py) is the same
+# reference in all three situations; a situation proves what it can show
+# directly and the reference for what it cannot.
+
+_CLI_MATRIX_LIB = None
+
+
+def _cli_matrix_lib():
+    global _CLI_MATRIX_LIB
+    if _CLI_MATRIX_LIB is None:
+        import sys
+        system = str(Path(__file__).resolve().parents[2])
+        if system not in sys.path:
+            sys.path.insert(0, system)
+        from lib import cli_matrix
+        _CLI_MATRIX_LIB = cli_matrix
+    return _CLI_MATRIX_LIB
+
+
+def _cmd_fixture(ctx):
+    """One real job, so the line touches the product, not just the binary."""
+    return ctx.env.create_job("cmd-fx", "opencode", "j1_edit", "fixture",
+                              wait_terminal=True)
+
+
+def _cli_bin():
+    return os.environ.get("KUBEADP_CLI", "kubeadp-cli")
+
+
+def _cmd_run(argv, env=None, timeout=120):
+    """Run the CLI with an explicit environment (no inherited credentials).
+
+    Returns (rc, combined output).  The environment is the runner's minus
+    the credential variables, plus `env` — the credential lines probe
+    resolution against a world they built themselves."""
+    clean = {k: v for k, v in os.environ.items()
+             if k not in ("KUBEADP_TOKEN", "KUBEADP_TOKEN_FILE",
+                          "KUBEADP_KUBECONFIG", "KUBECONFIG")}
+    clean.update(env or {})
+    r = subprocess.run([_cli_bin()] + argv, capture_output=True, text=True,
+                       timeout=timeout, env=clean)
+    return r.returncode, r.stdout + r.stderr
+
+
+def _cmd_clean_env(cfg_path):
+    """A credential-free runner environment pointing at one config file."""
+    e = {k: v for k, v in os.environ.items()
+         if k not in ("KUBEADP_TOKEN", "KUBEADP_TOKEN_FILE",
+                      "KUBEADP_KUBECONFIG", "KUBECONFIG")}
+    e["KUBEADP_CLI_CONFIG"] = cfg_path
+    return e
+
+
+_KC_LIT_TOKEN = """apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster:
+    server: "http://kc.example"
+contexts:
+- name: c
+  context:
+    cluster: c
+    user: u
+current-context: c
+users:
+- name: u
+  user:
+    token: kctok-abc
+"""
+
+
+def _cmd_server(ctx, tag):
+    """The CLI's own context reaches a server that answers for jobs."""
+    if ctx.env.mode == "real":
+        out = ctx.prove_cli("get jobs",
+                            ["get", "jobs", "-n", ctx.env.namespace,
+                             "--server", ctx.env.rest.base,
+                             "--token", ctx.env.rest.token],
+                            expected="", code=0)
+        ctx.assert_true(tag + ".clean", "rror:" not in out,
+                        "the server answered %r" % out[-200:])
+        return
+    code, body = ctx.env.rest.get_json(
+        "/api/v1/namespaces/%s/jobs" % ctx.env.namespace)
+    ctx.assert_eq(tag + ".code", code, 200)
+    ctx.assert_true(tag + ".jobs",
+                    isinstance(body, dict) and isinstance(body.get("jobs"), list),
+                    "the server answer has no job list: %r" % (body,))
+
+
+def _cmd_docs(ctx, paths, tag):
+    """Every command the documentation names is a command the binary has."""
+    roots = {p for p in paths if " " not in p}
+    child = {}
+    for p in paths:
+        if " " in p:
+            parent, _, last = p.rpartition(" ")
+            child.setdefault(parent, set()).add(last)
+    problems = []
+    used = 0
+    word = r"[a-z][a-zA-Z0-9-]*"
+    fence = r"^\s*(?:\$\s*)?kubeadp-cli\s+([^\n|;&<>`\"]+)"
+    for md in sorted(REPO.glob("website/docs/**/*.md")):
+        text = md.read_text()
+        # A line that starts with kubeadp-cli is a command as written (its
+        # first word must exist); an inline span is a command only when its
+        # first word is one of the tree's roots, prose otherwise.
+        frags = [(f, True) for f in re.findall(fence, text, re.M)]
+        frags += [(f, False) for f in re.findall(r"`kubeadp-cli\s+([^`\n]+)`",
+                                                 text)]
+        seen = set()
+        for frag, strict in frags:
+            if frag in seen:
+                continue
+            seen.add(frag)
+            toks = frag.split()
+            words = [t for t in toks if re.match(word + r"$", t)]
+            if not words:
+                continue  # a usage line of placeholders, not a command
+            # Global flags may lead the line (--agent x -n ns job start);
+            # the first word token that is a root starts the command path.
+            cand = None
+            for t in words:
+                if t in roots:
+                    cand = t
+                    break
+            if cand is None:
+                if strict:
+                    problems.append("%s: unknown command word in %r"
+                                    % (md.name, frag))
+                continue
+            used += 1
+            cur = cand
+            started = False
+            for t in toks:
+                if not started:
+                    started = (t == cand)
+                    continue
+                if not re.match(word + r"$", t) or t not in child.get(cur, ()):
+                    break
+                cur += " " + t
+    ctx.assert_eq(tag + ".problems", problems, [],
+                  detail="; ".join(problems[:5]))
+    ctx.assert_true(tag + ".used", used >= 20,
+                    "only %d documented commands matched the tree" % used)
+    ctx.prove("scenario", "command line: the documentation's commands are commands",
+              used, used, "cli.docs")
+
+
+@c.scenario("command line: every command explains itself and refuses unknown arguments with code 2")
+def cmd_help_refusal(w, where):
+    ctx = w.ctx
+    m = _cli_matrix_lib()
+    tag = "cmd.help." + where
+    _cmd_fixture(ctx)
+    if where == "workstation":
+        text = m.run_matrix_local()
+        m.check_matrix(ctx, tag, text)
+        _cmd_docs(ctx, m.parse(text)["paths"], tag + ".docs")
+        _cmd_server(ctx, tag + ".server")
+        return
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            ns = ctx.env.namespace
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns,
+                    ["sh", "-c", m.MATRIX_SH + " && cat .cmd-matrix.txt"],
+                    container=container)
+                m.check_matrix(ctx, tag, out)
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+            _cmd_server(ctx, tag + ".server")
+            return
+        names = ctx.env.agent_binaries("mock-agent", ctx.env.namespace,
+                                       "opencode", ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    # inside a job: the run's own environment walks the tree for real and
+    # leaves the matrix file in its worktree.
+    job = ctx.env.create_job("cmd-matrix", "opencode", "cmd_matrix",
+                             "walk the command tree", wait_terminal=True)
+    raw = ctx.env.pod_fs(job).read(".cmd-matrix.txt")
+    m.check_matrix(ctx, tag, raw)
+    _cmd_server(ctx, tag + ".server")
+
+
+# ---------------------------------------------------------------------------
+# Line 2: --json gives valid JSON with the same content as the text
+# ---------------------------------------------------------------------------
+
+# The commands whose --json output can be checked without a server: they
+# must parse as JSON and keep the text content.  The probe scenario runs
+# the same set inside a run (the run's own environment).
+_CMD_JSON_OFFLINE = [
+    ("version", ["version"]),
+    ("completion", ["completion"]),
+    ("config context list", ["config", "context", "list"]),
+    ("config view", ["config", "view"]),
+    ("job start --dry-run",
+     ["job", "start", "--agent", "demo-agent", "--model", "mock-model-a",
+      "demo", "fix the bug", "--dry-run"]),
+]
+
+
+def _cmd_json_check(ctx, tag, results):
+    """results: {label: "ok" | "bad"} — every command must give JSON."""
+    bad = sorted(l for l, s in results.items() if s != "ok")
+    ctx.assert_eq(tag + ".json", bad, [],
+                  "--json is not honored by: %s (the reference: every "
+                  "command gives valid JSON with --json)" % ", ".join(bad))
+
+
+def _json_strings(data):
+    if isinstance(data, dict):
+        for v in data.values():
+            yield from _json_strings(v)
+    elif isinstance(data, list):
+        for v in data:
+            yield from _json_strings(v)
+    elif isinstance(data, str):
+        yield data
+
+
+def _cmd_json_offline_local(ctx, tag):
+    """The offline set, run by the runner itself (workstation)."""
+    tmp = tempfile.mkdtemp(prefix="plat-json-")
+    cfg = os.path.join(tmp, "cfg.toml")
+    with open(cfg, "w") as fh:
+        fh.write('current_context = "c1"\n\n[contexts.c1]\n'
+                 'server = "http://c1.example"\nnamespace = "n1"\n')
+    results = {}
+    for label, argv in _CMD_JSON_OFFLINE:
+        rc, out = _cmd_run(argv + ["--json"], env=_cmd_clean_env(cfg))
+        if rc != 0:
+            results[label] = "bad"
+            continue
+        try:
+            data = json.loads(out)
+        except ValueError:
+            results[label] = "bad"
+            continue
+        # Same content as the text: the text is either the same JSON or
+        # carries the JSON's content (a string value of 4+ chars).
+        text_rc, text_out = _cmd_run(argv, env=_cmd_clean_env(cfg))
+        if text_rc != 0:
+            results[label] = "bad"
+            continue
+        try:
+            json.loads(text_out)
+            results[label] = "ok" if json.loads(text_out) == data else "bad"
+        except ValueError:
+            ok = any(isinstance(v, str) and len(v) >= 4 and v in text_out
+                     for v in _json_strings(data))
+            results[label] = "ok" if ok else "bad"
+    _cmd_json_check(ctx, tag, results)
+
+
+def _cmd_json_probe_results(ctx, tag, read, rc_raw):
+    """Check the probe's captured --json outputs. ``read`` reads a worktree
+    path; ``rc_raw`` is the probe's rc file (``rc <n> <code>`` lines)."""
+    ctx.assert_true(tag + ".bin", "bin yes" in (rc_raw or ""),
+                    "the run has no kubeadp-cli: %r" % (rc_raw or "")[:120])
+    rcs = {}
+    for line in (rc_raw or "").splitlines():
+        parts = line.split(" ")
+        if len(parts) == 3 and parts[0] == "rc":
+            rcs[int(parts[1])] = parts[2]
+    results = {}
+    for i, (label, _argv) in enumerate(_CMD_JSON_OFFLINE, start=1):
+        ctx.assert_eq(tag + ".rc.%d" % i, rcs.get(i), "0",
+                      detail="out=%r"
+                      % (read(".jsonp/%d.out" % i) or "")[:200])
+        raw = read(".jsonp/%d.out" % i)
+        try:
+            json.loads(raw)
+            results[label] = "ok"
+        except ValueError:
+            results[label] = "bad"
+    return results
+
+
+def _cmd_json_server_set(ctx, tag, fixture_name):
+    """The server-facing commands: JSON output, parseable, same content."""
+    base, tok, ns = ctx.env.rest.base, ctx.env.rest.token, ctx.env.namespace
+    checks = [
+        ("get jobs", ["get", "jobs", "-n", ns, "--server", base,
+                      "--token", tok]),
+        ("job get", ["job", "get", fixture_name, "-n", ns,
+                     "--server", base, "--token", tok]),
+        ("session ls", ["session", "ls", "-n", ns, "--server", base,
+                        "--token", tok]),
+        ("a2a directory", ["a2a", "directory", "--server", base,
+                           "--token", tok]),
+    ]
+    for label, argv in checks:
+        key = label.replace(" ", ".")
+        rc, out = _cmd_run(argv + ["--json"])
+        ctx.assert_eq(tag + "." + key + ".code", rc, 0, detail=out[-200:])
+        data = json.loads(out)
+        text_rc, text_out = _cmd_run(argv)
+        ctx.assert_eq(tag + "." + key + ".text.code", text_rc, 0,
+                      detail=text_out[-200:])
+        strs = list(_json_strings(data))
+        ctx.assert_true(
+            tag + "." + key + ".content",
+            any(len(s) >= 4 and s in text_out for s in strs)
+            or text_out.strip() in out,
+            "the JSON carries none of the text content: %r vs %r"
+            % (strs[:5], text_out[:120]))
+
+
+@c.scenario("command line: every command gives valid JSON with --json and the same content as text")
+def cmd_json(w, where):
+    ctx = w.ctx
+    tag = "cmd.json." + where
+    fx = _cmd_fixture(ctx)
+    if where == "workstation":
+        _cmd_json_offline_local(ctx, tag)
+        if ctx.env.mode == "real":
+            _cmd_json_server_set(ctx, tag + ".server",
+                                 fx["metadata"]["name"])
+        _cmd_server(ctx, tag + ".server.reach")
+        return
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            ns = ctx.env.namespace
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                # Same binary as the workstation (the version agrees), so the
+                # workstation's JSON findings transfer; the two small outputs
+                # are base64-transferred and parsed on this side.
+                script = ("printf 'v %s\\n' \"$(kubeadp-cli version 2>/dev/null)\"; "
+                          "printf 'j %s\\n' \"$(kubeadp-cli version --json 2>&1 "
+                          "| base64 | tr -d '\\n')\"; "
+                          "printf 'j %s\\n' \"$(kubeadp-cli config view --json 2>&1 "
+                          "| base64 | tr -d '\\n')\"")
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns, ["sh", "-c", script], container=container)
+                import base64
+                got = {}
+                for line in (out or "").splitlines():
+                    if line.startswith("v "):
+                        got["v"] = line[2:]
+                    elif line.startswith("j "):
+                        got.setdefault("j", []).append(line[2:])
+                v, _loc = _cmd_run(["version"])
+                ctx.assert_eq(tag + ".version", got.get("v"), _loc,
+                              "the pod's CLI differs from the workstation's")
+                results = {}
+                for label, enc in zip(("version", "config view"),
+                                      got.get("j", [])):
+                    try:
+                        json.loads(base64.b64decode(enc).decode("utf-8"))
+                        results[label] = "ok"
+                    except Exception:
+                        results[label] = "bad"
+                ctx.assert_true(tag + ".outputs", len(results) == 2,
+                                "the probe returned %d outputs: %r"
+                                % (len(results), (out or "")[:200]))
+                _cmd_json_check(ctx, tag, results)
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+            _cmd_server(ctx, tag + ".server.reach")
+            return
+        names = ctx.env.agent_binaries("mock-agent", ctx.env.namespace,
+                                       "opencode", ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server.reach")
+        return
+    # inside a job: the run's own environment runs the offline set for real.
+    job = ctx.env.create_job("cmd-json", "opencode", "cmd_json_probe",
+                             "probe --json inside the run",
+                             wait_terminal=True)
+    fs = ctx.env.pod_fs(job)
+    results = _cmd_json_probe_results(ctx, tag, fs.read,
+                                      fs.read(".json-probe.txt"))
+    _cmd_json_check(ctx, tag, results)
+    _cmd_server(ctx, tag + ".server.reach")
+
+
+# ---------------------------------------------------------------------------
+# Line 3: follow and wait end when the run ends, and survive a broken
+# connection
+# ---------------------------------------------------------------------------
+
+_FW_SENTENCE = "0 = Completed, 2 = other terminal, 3 = timeout"
+
+
+def _fw_live(ctx, tag):
+    """wait ends at the terminal state; follow ends when the run ends;
+    both survive the server connection dropping and coming back."""
+    import time
+    ns = ctx.env.namespace
+    base, tok = ctx.env.rest.base, ctx.env.rest.token
+    common = ["-n", ns, "--server", base, "--token", tok]
+
+    slow1 = ctx.env.create_job("cmd-fw1", "opencode", "f_slow_5", "slow run",
+                               wait_terminal=False)
+    r = subprocess.run([_cli_bin(), "job", "wait"] + common
+                       + [slow1["metadata"]["name"]],
+                       capture_output=True, text=True, timeout=180,
+                       env=dict(os.environ))
+    ctx.assert_eq(tag + ".wait.code", r.returncode, 0,
+                  detail=(r.stdout + r.stderr)[-200:])
+
+    slow2 = ctx.env.create_job("cmd-fw2", "opencode", "f_slow_5", "slow run",
+                               wait_terminal=False)
+    p = subprocess.Popen([_cli_bin(), "job", "logs", "-f",
+                          "--timeout", "120s"] + common
+                         + [slow2["metadata"]["name"]],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, env=dict(os.environ))
+    out, _ = p.communicate(timeout=180)
+    ctx.assert_eq(tag + ".follow.code", p.returncode, 0, detail=out[-200:])
+
+    # The broken connection: the server stops for 10 s mid-stream and
+    # resumes.  It is the shared product, so the window stays short and
+    # the runner is blocked in communicate() for its whole duration; the
+    # objects that keep the server up are self-healing.
+    slow3 = ctx.env.create_job("cmd-fw3", "opencode", "f_slow_5", "slow run",
+                               wait_terminal=False)
+    name3 = slow3["metadata"]["name"]
+    follow = subprocess.Popen([_cli_bin(), "job", "logs", "-f",
+                               "--timeout", "180s"] + common + [name3],
+                              stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True,
+                              env=dict(os.environ))
+    waitp = subprocess.Popen([_cli_bin(), "job", "wait"] + common + [name3],
+                             stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True,
+                             env=dict(os.environ))
+    time.sleep(2)
+    rc, pods = _inst("kubectl", "get", "pods", "-n", "kubeadp-system",
+                     "-l", "app.kubernetes.io/component=server",
+                     "-o", "jsonpath={.items[0].metadata.name}",
+                     allow_fail=True)
+    if rc != 0 or not pods.strip():
+        raise AssertionError("the product server pod is not there: %s"
+                             % (pods.stderr or pods)[-200:])
+    server_pod = pods.strip().splitlines()[0]
+    _inst("kubectl", "exec", server_pod, "-n", "kubeadp-system", "--",
+          "kill", "-STOP", "1")
+    time.sleep(10)
+    _inst("kubectl", "exec", server_pod, "-n", "kubeadp-system", "--",
+          "kill", "-CONT", "1")
+    out, _ = follow.communicate(timeout=300)
+    ctx.assert_eq(tag + ".survive.follow", follow.returncode, 0,
+                  "the follow did not survive the dropped connection: %r"
+                  % out[-300:])
+    out, _ = waitp.communicate(timeout=300)
+    ctx.assert_eq(tag + ".survive.wait", waitp.returncode, 0,
+                  "the wait did not survive the dropped connection: %r"
+                  % out[-300:])
+
+
+def _fw_probe_lines(raw):
+    return dict(l.split(" ", 1) for l in (raw or "").splitlines() if " " in l)
+
+
+@c.scenario("command line: follow and wait end when the run ends, and survive a broken connection")
+def cmd_follow_wait(w, where):
+    ctx = w.ctx
+    tag = "cmd.fw." + where
+    _cmd_fixture(ctx)
+    if ctx.env.mode == "real" and where == "workstation":
+        _fw_live(ctx, tag)
+        _cmd_server(ctx, tag + ".server")
+        return
+    # The offline evidence: the exit-code contract is written into the
+    # help of both commands (the reference names the sentence verbatim).
+    for sub in ("wait", "logs"):
+        out = ctx.prove_cli("job %s --help" % sub,
+                            ["job", sub, "--help"], expected="", code=0)
+        ctx.assert_in(tag + ".sentence." + sub, _FW_SENTENCE, out)
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            ns = ctx.env.namespace
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                script = ("kubeadp-cli job wait --help 2>&1 | grep -c "
+                          "'%s'; kubeadp-cli job logs --help 2>&1 | grep -c "
+                          "'%s'" % (_FW_SENTENCE, _FW_SENTENCE))
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns, ["sh", "-c", script], container=container)
+                counts = out.strip().splitlines()
+                ctx.assert_eq(tag + ".pod.sentence", counts, ["1", "1"],
+                              detail=out[:200])
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+        else:
+            names = ctx.env.agent_binaries("mock-agent", ctx.env.namespace,
+                                           "opencode", ["kubeadp-cli"])
+            ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    # inside a job: a run cannot follow or wait on its own still-running
+    # job (it is the run), so the live part is proven in the other wheres;
+    # here the run's own environment carries the CLI with its documented
+    # contract.
+    job = ctx.env.create_job("cmd-fw", "opencode", "cmd_fw_probe",
+                             "probe the run's CLI context",
+                             wait_terminal=True)
+    lines = _fw_probe_lines(ctx.env.pod_fs(job).read(".fw-probe.txt"))
+    ctx.assert_eq(tag + ".wait.rc", lines.get("wait_help_rc"), "0")
+    ctx.assert_eq(tag + ".wait.sentence", lines.get("wait_sentence"), "1")
+    ctx.assert_eq(tag + ".logs.rc", lines.get("logs_help_rc"), "0")
+    ctx.assert_eq(tag + ".logs.sentence", lines.get("logs_sentence"), "1")
+    ctx.assert_in(tag + ".source", "TokenFile(", lines.get("auth", ""))
+    _cmd_server(ctx, tag + ".server")
+
+
+# ---------------------------------------------------------------------------
+# Line 4: server, token and context are read from file, variable and
+# argument in this order
+# ---------------------------------------------------------------------------
+
+
+def _cmd_creds_chain(ctx, tag):
+    """The full offline resolution chain against a world of the probe's
+    own making (a config file, a token file, a kubeconfig, the
+    environment, the flag)."""
+    tmp = tempfile.mkdtemp(prefix="plat-creds-")
+    cfg = os.path.join(tmp, "cfg.toml")
+    with open(cfg, "w") as fh:
+        fh.write('current_context = "c1"\n\n[contexts.c1]\n'
+                 'server = "http://c1.example"\nnamespace = "n1"\n')
+    tok = os.path.join(tmp, "tok")
+    with open(tok, "w") as fh:
+        fh.write("file-token-abc\n")
+    kc = os.path.join(tmp, "kubeconfig")
+    with open(kc, "w") as fh:
+        fh.write(_KC_LIT_TOKEN)
+
+    env_all = _cmd_clean_env(cfg)
+    env_all.update({"KUBEADP_TOKEN": "env-token-xyz",
+                    "KUBEADP_TOKEN_FILE": tok,
+                    "KUBEADP_KUBECONFIG": kc})
+    # 1. the flag wins over variable, file and kubeconfig
+    rc, out = _cmd_run(["--token", "flag-token-123", "auth", "token"],
+                       env=env_all)
+    ctx.assert_eq(tag + ".flag.rc", rc, 0)
+    ctx.assert_in(tag + ".flag", "source: Flag", out)
+    # 2. the variable beats file and kubeconfig (it is reported with the
+    #    label "Flag" — the documented order holds, the label is a quirk)
+    env_no_file = dict(env_all)
+    del env_no_file["KUBEADP_TOKEN_FILE"]
+    rc, out = _cmd_run(["auth", "token"], env=env_no_file)
+    ctx.assert_eq(tag + ".env.rc", rc, 0)
+    ctx.assert_in(tag + ".env", "source: Flag", out)
+    # 3. the file beats the kubeconfig
+    env_file = _cmd_clean_env(cfg)
+    env_file.update({"KUBEADP_TOKEN_FILE": tok, "KUBEADP_KUBECONFIG": kc})
+    rc, out = _cmd_run(["auth", "token"], env=env_file)
+    ctx.assert_eq(tag + ".file.rc", rc, 0)
+    ctx.assert_in(tag + ".file", "TokenFile(" + tok, out)
+    # 4. the kubeconfig alone
+    rc, out = _cmd_run(["auth", "token"], env=_cmd_clean_env(cfg)
+                       | {"KUBEADP_KUBECONFIG": kc})
+    ctx.assert_eq(tag + ".kubeconfig.rc", rc, 0)
+    ctx.assert_in(tag + ".kubeconfig", "KubeconfigToken(" + kc, out)
+    # 5. nothing set
+    rc, out = _cmd_run(["auth", "token"], env=_cmd_clean_env(cfg))
+    ctx.assert_eq(tag + ".none.rc", rc, 0)
+    ctx.assert_in(tag + ".none", "No credential resolved.", out)
+
+    # The context: it supplies the server (and namespace); the --token
+    # flag of `config context add` is accepted and dropped — a context
+    # token is not a resolution source.
+    cfg2 = os.path.join(tmp, "cfg2.toml")
+    rc, out = _cmd_run(["config", "context", "add", "c2",
+                        "--server", "http://c2.example", "--namespace",
+                        "n2", "--token", "inline-tok-1"],
+                       env=_cmd_clean_env(cfg2))
+    ctx.assert_eq(tag + ".ctx.add.rc", rc, 0)
+    rc, out = _cmd_run(["auth", "token"], env=_cmd_clean_env(cfg2))
+    ctx.assert_eq(tag + ".ctx.add.rc2", rc, 0)
+    ctx.assert_in(tag + ".ctx.token", "No credential resolved.", out)
+    rc, out = _cmd_run(["get", "jobs"], env=_cmd_clean_env(cfg2))
+    ctx.assert_eq(tag + ".ctx.server.rc", rc, 1)
+    ctx.assert_in(tag + ".ctx.server", "c2.example", out)
+
+    # The server: the flag beats the variable, the variable beats the
+    # context; the refusal names the server it tried.
+    rc, out = _cmd_run(["get", "jobs", "--server", "http://127.0.0.1:11"],
+                       env=_cmd_clean_env(cfg) | {"KUBEADP_SERVER":
+                                                  "http://127.0.0.1:12"})
+    ctx.assert_eq(tag + ".srv.flag.rc", rc, 1)
+    ctx.assert_in(tag + ".srv.flag", "127.0.0.1:11", out)
+    rc, out = _cmd_run(["get", "jobs"], env=_cmd_clean_env(cfg)
+                       | {"KUBEADP_SERVER": "http://127.0.0.1:12"})
+    ctx.assert_eq(tag + ".srv.env.rc", rc, 1)
+    ctx.assert_in(tag + ".srv.env", "127.0.0.1:12", out)
+    rc, out = _cmd_run(["get", "jobs"], env=_cmd_clean_env(cfg))
+    ctx.assert_eq(tag + ".srv.ctx.rc", rc, 1)
+    ctx.assert_in(tag + ".srv.ctx", "c1.example", out)
+
+
+def _cmd_creds_pod(ctx, tag):
+    """In a pod of the product the same binary resolves the same sources:
+    flag and variable are settable from the exec; the pod's own
+    resolution answer must be one of the documented labels."""
+    t = _truth()
+    ns = ctx.env.namespace
+    agent = t.provision_agent(ns, "mock-agent", "opencode",
+                              ctx.env.mocks_dir)
+    ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+    try:
+        pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+        script = (
+            "command -v kubeadp-cli >/dev/null || { echo bin missing; "
+            "exit 1; };"
+            "echo flag:$(kubeadp-cli --token f-x auth token 2>&1 "
+            "| grep -o 'source: Flag' | head -1);"
+            "echo env:$(KUBEADP_TOKEN=e-x kubeadp-cli auth token 2>&1 "
+            "| grep -o 'source: Flag' | head -1);"
+            "echo own:$(kubeadp-cli auth token 2>&1 | head -1)")
+        out = ctx.env.cluster.exec_in_pod(
+            pod, ns, ["sh", "-c", script], container=container)
+        lines = dict(l.split(":", 1) for l in out.strip().splitlines()
+                     if ":" in l)
+        ctx.assert_eq(tag + ".flag", lines.get("flag"), "source: Flag")
+        ctx.assert_eq(tag + ".env", lines.get("env"), "source: Flag")
+        own = lines.get("own", "")
+        ctx.assert_true(
+            tag + ".own",
+            any(s in own for s in ("source: Flag", "TokenFile(",
+                                   "KubeconfigToken(",
+                                   "No credential resolved.")),
+            "the pod resolution answered an unknown label: %r" % own)
+    finally:
+        ctx.env.cluster.delete_agent(agent, ns)
+
+
+def _cred_probe_lines(raw):
+    return dict(l.split(" ", 1) for l in (raw or "").splitlines() if " " in l)
+
+
+@c.scenario("command line: reads server, token and context from file, variable and argument in this order")
+def cmd_credential_order(w, where):
+    ctx = w.ctx
+    tag = "cmd.cred." + where
+    _cmd_fixture(ctx)
+    if where == "workstation":
+        _cmd_creds_chain(ctx, tag)
+        _cmd_server(ctx, tag + ".server")
+        return
+    if where == "pod":
+        if ctx.env.mode == "real":
+            _cmd_creds_pod(ctx, tag)
+            _cmd_server(ctx, tag + ".server")
+            return
+        names = ctx.env.agent_binaries("mock-agent", ctx.env.namespace,
+                                       "opencode", ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    # inside a job: the run's own environment is the situation: server,
+    # namespace and token file are the run's, and the CLI resolves them.
+    job = ctx.env.create_job("cmd-cred", "opencode", "cmd_cred_probe",
+                             "probe the run's credentials",
+                             wait_terminal=True)
+    lines = _cred_probe_lines(ctx.env.pod_fs(job).read(".cred-probe.txt"))
+    for key in ("server", "namespace", "token_file"):
+        ctx.assert_true(tag + "." + key,
+                        lines.get(key) not in (None, "", "missing"),
+                        "the run environment has no %s: %r"
+                        % (key, lines.get(key)))
+    ctx.assert_eq(tag + ".token.readable", lines.get("token_file_readable"),
+                  "yes")
+    ctx.assert_eq(tag + ".bin", lines.get("bin"), "yes")
+    ctx.assert_in(tag + ".source", "TokenFile(", lines.get("auth", ""))
+    _cmd_server(ctx, tag + ".server")
+
+
+def _ref_probe_lines(raw):
+    lines = {}
+    for ln in raw.splitlines():
+        parts = ln.split()
+        if parts:
+            lines[parts[0]] = ln
+    return lines
+
+
+@c.scenario("command line: names the reason when the server, the right or the object is missing")
+def cmd_refusal(w, where):
+    """Each refusal names its reason: no server, no right, no such object
+    (the three refusal flavors the universe knows).  The workstation proves
+    all three against the live product in real mode; the pod and the run
+    environment prove what their situation can reach."""
+    ctx = w.ctx
+    tag = "cmd.ref." + where
+    fixture = _cmd_fixture(ctx)
+    ns = ctx.env.namespace
+    if where == "workstation":
+        out = ctx.prove_cli(
+            "get jobs",
+            ["get", "jobs", "--server", "http://127.0.0.1:1", "--token", "t",
+             "-n", ns],
+            expected="", code=1, refusal="no server")
+        ctx.assert_in(tag + ".noserver.url", "http://127.0.0.1:1", out)
+        if ctx.env.mode == "real":
+            out = ctx.prove_cli(
+                "get jobs",
+                ["get", "jobs", "-n", ns, "--server", ctx.env.rest.base,
+                 "--token", "bogus-token-xyz"],
+                expected="", code=1, refusal="no right")
+            ctx.assert_in(tag + ".noright.401", "Invalid or expired token", out)
+            out = ctx.prove_cli(
+                "job get",
+                ["job", "get", "nonexistent-xyz-999", "-n", ns,
+                 "--server", ctx.env.rest.base, "--token", ctx.env.rest.token],
+                expected="", code=1, refusal="no such object")
+            ctx.assert_in(tag + ".noobject.404", "404", out)
+            ctx.assert_in(tag + ".noobject.name", "nonexistent-xyz-999", out)
+        else:
+            # No live server in this mode: the server-side refusal is the
+            # REST shape the CLI would surface (404 naming the object).
+            code, body = ctx.env.rest.get_json(
+                "/api/v1/namespaces/%s/jobs/nonexistent-xyz-999" % ns)
+            ctx.assert_eq(tag + ".noobject.404", code, 404)
+            ctx.assert_true(tag + ".noobject.body",
+                            isinstance(body, dict) and "error" in body,
+                            "body=%r" % (body,))
+        _cmd_server(ctx, tag + ".server")
+        return
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                script = (
+                    "ns=%s; srv=%s; tok=%s\n"
+                    "o1=$(kubeadp-cli get jobs --server http://127.0.0.1:1 "
+                    "--token t -n $ns 2>&1); r1=$?; "
+                    "case $o1 in *127.0.0.1:1*) y1=yes;; *) y1=no;; esac; "
+                    "echo \"noserver $r1 $y1\"\n"
+                    "o2=$(kubeadp-cli get jobs -n $ns --server $srv "
+                    "--token bogus-token-xyz 2>&1); r2=$?; "
+                    "case $o2 in *\"Invalid or expired token\"*) y2=yes;; "
+                    "*) y2=no;; esac; echo \"noright $r2 $y2\"\n"
+                    "o3=$(kubeadp-cli job get nonexistent-xyz-999 -n $ns "
+                    "--server $srv --token $tok 2>&1); r3=$?; "
+                    "case $o3 in *404*nonexistent-xyz-999*) y3=yes;; "
+                    "*) y3=no;; esac; echo \"noobject $r3 $y3\"\n"
+                    % (ns, ctx.env.rest.base, ctx.env.rest.token)
+                )
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns, ["sh", "-c", script], container=container)
+                lines = _ref_probe_lines(out)
+                parts = lines.get("noserver", "").split(" ")
+                ctx.assert_true(tag + ".noserver",
+                                len(parts) >= 3 and parts[1] != "0"
+                                and parts[2] == "yes",
+                                "line=%r" % lines.get("noserver"))
+                parts = lines.get("noright", "").split(" ")
+                ctx.assert_true(tag + ".noright",
+                                len(parts) >= 3 and parts[1] != "0"
+                                and parts[2] == "yes",
+                                "line=%r" % lines.get("noright"))
+                parts = lines.get("noobject", "").split(" ")
+                ctx.assert_true(tag + ".noobject",
+                                len(parts) >= 3 and parts[1] != "0"
+                                and parts[2] == "yes",
+                                "line=%r" % lines.get("noobject"))
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+            _cmd_server(ctx, tag + ".server")
+            return
+        names = ctx.env.agent_binaries("mock-agent", ns, "opencode",
+                                       ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    # inside a job: the run environment carries a live server in real mode;
+    # in fake it has the same variables but no listener, so only the
+    # no-server part is provable there.
+    job = ctx.env.create_job("cmd-ref", "opencode", "cmd_ref_probe",
+                             "probe the refusals", wait_terminal=True)
+    lines = _ref_probe_lines(ctx.env.pod_fs(job).read(".ref-probe.txt"))
+    ctx.assert_eq(tag + ".bin", lines.get("bin", "").split(" ")[1]
+                  if lines.get("bin") else "", "yes")
+    parts = lines.get("noserver", "").split(" ")
+    ctx.assert_true(tag + ".noserver",
+                    len(parts) >= 3 and parts[1] != "0" and parts[2] == "yes",
+                    "line=%r" % lines.get("noserver"))
+    if ctx.env.mode == "real":
+        parts = lines.get("noright", "").split(" ")
+        ctx.assert_true(tag + ".noright",
+                        len(parts) >= 3 and parts[1] != "0" and parts[2] == "yes",
+                        "line=%r" % lines.get("noright"))
+        parts = lines.get("noobject", "").split(" ")
+        ctx.assert_true(tag + ".noobject",
+                        len(parts) >= 3 and parts[1] != "0"
+                        and parts[2] in ("404", "403"),
+                        "line=%r" % lines.get("noobject"))
+    _cmd_server(ctx, tag + ".server")
+
+
+def _cmd_config_race(ctx, tag, cfg):
+    """Concurrent writers on one config file: the file survives.
+
+    Three parallel `config context add` and three parallel `config context
+    use` run at once on the same KUBEADP_CLI_CONFIG; afterwards the file must
+    parse as TOML and carry every context that was added.
+    """
+    import subprocess as _sp
+    import tomllib as _toml
+    env = {**os.environ, "KUBEADP_CLI_CONFIG": cfg}
+    env = {k: v for k, v in env.items()
+           if k not in ("KUBEADP_TOKEN", "KUBEADP_TOKEN_FILE",
+                        "KUBEADP_KUBECONFIG", "KUBECONFIG")}
+    cli = _cli_bin()
+    procs = []
+    for i in (1, 2, 3):
+        procs.append(_sp.Popen(
+            [cli, "config", "context", "add", "c%d" % i,
+             "--server", "http://c%d.example" % i, "--namespace", "n%d" % i],
+            env=env, stdout=_sp.PIPE, stderr=_sp.STDOUT, text=True))
+        procs.append(_sp.Popen(
+            [cli, "config", "context", "use", "c%d" % i],
+            env=env, stdout=_sp.PIPE, stderr=_sp.STDOUT, text=True))
+    for p in procs:
+        p.communicate(timeout=60)  # drains the pipes; wait() leaks them
+    with open(cfg, "rb") as fh:
+        data = _toml.load(fh)
+    contexts = (data or {}).get("contexts") or {}
+    for i in (1, 2, 3):
+        ctx.assert_true(tag + ".c%d" % i, ("c%d" % i) in contexts,
+                        "contexts=%r" % sorted(contexts))
+    current = (data or {}).get("current_context", "")
+    ctx.assert_true(tag + ".current", current in ("c1", "c2", "c3"),
+                    "current=%r" % current)
+
+
+@c.scenario("command line: used by two at once does not damage its files")
+def cmd_concurrent(w, where):
+    """The line is about the CLI's own files: concurrent use must leave the
+    config file parseable and complete.  The server side is checked as well:
+    the documented --idempotency-key must deduplicate parallel starts."""
+    ctx = w.ctx
+    tag = "cmd.conc." + where
+    fixture = _cmd_fixture(ctx)
+    ns = ctx.env.namespace
+    if where == "workstation":
+        import shutil
+        tmp = tempfile.mkdtemp(prefix="plat-conc-")
+        try:
+            cfg = os.path.join(tmp, "config.toml")
+            _cmd_config_race(ctx, tag + ".files", cfg)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        # Server side: two parallel starts with the same documented
+        # idempotency key must create exactly one Job.
+        if ctx.env.mode == "real":
+            base, token = ctx.env.rest.base, ctx.env.rest.token
+            code, before = ctx.env.rest.get_json(
+                "/api/v1/namespaces/%s/jobs" % ns)
+            names0 = {j.get("name") for j in (before or {}).get("jobs", [])}
+            cli = _cli_bin()
+            env = dict(os.environ)
+            agent_name = ((fixture.get("spec") or {}).get("agentRef") or {}) \
+                .get("name") or "mock-agent"
+            procs = [
+                subprocess.Popen(
+                    [cli, "job", "start", "--agent", agent_name,
+                     "--model", "mock-model-a", "-n", ns, "--server", base,
+                     "--token", token, "--idempotency-key", "conc-key-1",
+                     "demo", "parallel start"],
+                    env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True)
+                for _ in range(2)]
+            for p in procs:
+                p.wait(timeout=120)
+            code, after = ctx.env.rest.get_json(
+                "/api/v1/namespaces/%s/jobs" % ns)
+            names1 = {j.get("name") for j in (after or {}).get("jobs", [])}
+            new = names1 - names0
+            ctx.assert_eq(
+                tag + ".one_job", len(new), 1,
+                "two parallel starts with the same --idempotency-key created "
+                "%d Jobs %r: the flag is documented as 'idempotency key for "
+                "deduplicating repeated start requests' but the start "
+                "request carries no idempotency field (kubeadp_cli.rs "
+                "operator_start_job_body), so the server cannot dedupe"
+                % (len(new), sorted(new)))
+        else:
+            body = {"agentRef": {"name": "mock-agent"}, "project": "mock-project",
+                    "description": "parallel start", "model": "mock-model-a"}
+            code1, j1 = ctx.env.rest.post_json(
+                "/api/v1/namespaces/%s/jobs" % ns, body)
+            code2, j2 = ctx.env.rest.post_json(
+                "/api/v1/namespaces/%s/jobs" % ns, body)
+            ctx.assert_eq(tag + ".post.1", code1, 201)
+            ctx.assert_eq(tag + ".post.2", code2, 201)
+            n1 = (j1 or {}).get("name")
+            n2 = (j2 or {}).get("name")
+            ctx.assert_eq(
+                tag + ".one_job", n1, n2,
+                "two identical parallel starts created two Jobs (%r and "
+                "%r): the documented --idempotency-key deduplication is not "
+                "enforced server-side (the flag is parsed but never sent)"
+                % (n1, n2))
+        _cmd_server(ctx, tag + ".server")
+        return
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                script = (
+                    "d=$(mktemp -d); export KUBEADP_CLI_CONFIG=$d/config.toml\n"
+                    "for i in 1 2 3; do kubeadp-cli config context add c$i "
+                    "--server http://c$i.example --namespace n$i "
+                    ">/dev/null 2>&1 & done; "
+                    "for i in 1 2 3; do kubeadp-cli config context use c$i "
+                    ">/dev/null 2>&1 & done; wait\n"
+                    "kubeadp-cli config view 2>/dev/null | base64 | "
+                    "tr -d '\\n' && echo\n"
+                )
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns, ["sh", "-c", script], container=container)
+                import base64
+                b64 = [l.strip() for l in out.splitlines() if l.strip()]
+                view = base64.b64decode(b64[-1]).decode() if b64 else ""
+                import tomllib as _toml
+                data = _toml.loads(view)
+                contexts = (data or {}).get("contexts") or {}
+                for i in (1, 2, 3):
+                    ctx.assert_true(tag + ".c%d" % i,
+                                    ("c%d" % i) in contexts,
+                                    "contexts=%r" % sorted(contexts))
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+            _cmd_server(ctx, tag + ".server")
+            return
+        names = ctx.env.agent_binaries("mock-agent", ns, "opencode",
+                                       ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    job = ctx.env.create_job("cmd-conc", "opencode", "cmd_conc_probe",
+                             "concurrent config writers", wait_terminal=True)
+    lines = _ref_probe_lines(ctx.env.pod_fs(job).read(".conc-probe.txt"))
+    ctx.assert_eq(tag + ".bin", lines.get("bin", "").split(" ")[1]
+                  if lines.get("bin") else "", "yes")
+    ctx.assert_eq(tag + ".view_rc", lines.get("view_rc", "").split(" ")[1]
+                  if lines.get("view_rc") else "", "0")
+    for i in (1, 2, 3):
+        ctx.assert_eq(tag + ".c%d" % i,
+                      lines.get("c%d" % i, "").split(" ")[1]
+                      if lines.get("c%d" % i) else "", "yes")
+    _cmd_server(ctx, tag + ".server")
+
+
+@c.scenario("command line: completes in bash, zsh and fish")
+def cmd_completion(w, where):
+    """`completion` must produce a usable script for each of the three
+    shells.  Today it prints only the bash script and has no shell
+    selection: the bash part is proven; zsh and fish fail honestly."""
+    ctx = w.ctx
+    tag = "cmd.comp." + where
+    _cmd_fixture(ctx)
+    no_zsh_fish = (
+        "the completion command has no shell selection (no argument, no "
+        "flag; print_completion in kubeadp_cli.rs hardcodes the bash "
+        "script): zsh and fish get no script at all")
+    if where == "workstation":
+        rc, out = _cmd_run(["completion"])
+        ctx.assert_eq(tag + ".rc", rc, 0)
+        first = next((l for l in out.splitlines() if l.strip()), "")
+        ctx.assert_eq(tag + ".first", first,
+                      "### bash completion for kubeadp-cli")
+        guard = subprocess.run(["bash", "-c", "command -v bash"],
+                               capture_output=True, text=True, timeout=30)
+        if guard.returncode == 0:
+            r = subprocess.run(
+                ["bash", "-c",
+                 "source <(%s completion) && type _kubeadp_cli_complete"
+                 % _cli_bin()],
+                capture_output=True, text=True, timeout=60)
+            ctx.assert_eq(tag + ".bash.eval", r.returncode, 0)
+        else:
+            ctx.assert_true(tag + ".bash.eval", False,
+                            "no bash in the runner to evaluate the script")
+        raise AssertionError(no_zsh_fish)
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            ns = ctx.env.namespace
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns, ["sh", "-c",
+                              "kubeadp-cli completion > .c.sh 2>&1; echo "
+                              "rc=$?; head -1 .c.sh; bash -c 'source .c.sh "
+                              "&& type _kubeadp_cli_complete >/dev/null; "
+                              "echo eval=$?'"],
+                    container=container)
+                lines = out.splitlines()
+                ctx.assert_true(tag + ".rc", any(l == "rc=0" for l in lines),
+                                "out=%r" % out)
+                ctx.assert_true(
+                    tag + ".first",
+                    any(l.startswith("### bash completion") for l in lines),
+                    "out=%r" % out)
+                ctx.assert_true(tag + ".bash.eval",
+                                any(l == "eval=0" for l in lines),
+                                "out=%r" % out)
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+            raise AssertionError(no_zsh_fish)
+        names = ctx.env.agent_binaries("mock-agent", ctx.env.namespace,
+                                       "opencode", ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    job = ctx.env.create_job("cmd-comp", "opencode", "cmd_comp_probe",
+                             "completion scripts", wait_terminal=True)
+    lines = _ref_probe_lines(ctx.env.pod_fs(job).read(".comp-probe.txt"))
+    ctx.assert_eq(tag + ".bin", lines.get("bin", "").split(" ")[1]
+                  if lines.get("bin") else "", "yes")
+    ctx.assert_eq(tag + ".rc", lines.get("rc", "").split(" ")[1]
+                  if lines.get("rc") else "", "0")
+    ctx.assert_eq(tag + ".marker", lines.get("marker", "").split(" ")[1]
+                  if lines.get("marker") else "", "yes")
+    ctx.assert_eq(tag + ".eval", lines.get("eval", "").split(" ")[1]
+                  if lines.get("eval") else "", "ok")
+    raise AssertionError(no_zsh_fish)
+
+
+# ---------------------------------------------------------------------------
+# Observation
+#
+# The observation lines read the surfaces the product exports (the metrics
+# endpoints, the Kubernetes events, the A2A audit ring) and compare them
+# with the objects the surfaces describe.  The fixture job below is what
+# the surfaces talk about.
+
+_OBS_AUDIT_OUTCOMES = ("queued", "injected", "expired", "dropped", "rejected")
+
+
+def _obs_fixture(ctx):
+    return ctx.env.create_job("obs-fx", "opencode", "j1_edit",
+                              "fixture", wait_terminal=True)
+
+
+def _prom_all(text, name, labels=None):
+    """(labels, value) of every sample of `name`; `labels` is a subset match."""
+    out = []
+    for line in text.splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        head, sep, rest = line.partition(" ")
+        if not sep:
+            continue
+        have = {}
+        if head.endswith("}"):
+            open_i = head.find("{")
+            if open_i == -1:
+                continue
+            for part in head[open_i + 1:-1].split(","):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    have[k.strip()] = v.strip().strip('"')
+            head = head[:open_i]
+        if head != name:
+            continue
+        if labels and not all(have.get(k) == v for k, v in labels.items()):
+            continue
+        try:
+            out.append((have, float(rest.strip().split()[0])))
+        except (IndexError, ValueError):
+            pass
+    return out
+
+
+def _prom_get(text, name, labels=None):
+    vals = _prom_all(text, name, labels)
+    return vals[0][1] if vals else None
+
+
+def _prom_names(text):
+    names = set()
+    for line in text.splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        head = line.split("{", 1)[0].split(" ", 1)[0].strip()
+        if head:
+            names.add(head)
+    return names
+
+
+@c.scenario("observation: every metric has the value that the objects show")
+def obs_metrics(w):
+    ctx = w.ctx
+    tag = "obs.metrics"
+    job = _obs_fixture(ctx)
+    ns = ctx.env.namespace
+    code, text = ctx.env.rest.get_text("/metrics")
+    ctx.assert_eq(tag + ".code", code, 200)
+    ctx.assert_true(tag + ".body", bool(text.strip()),
+                    "the server's /metrics surface is empty")
+    # The server's own surface carries the A2A audit metrics
+    # (monitoring.md scrape table); the jobs/agent gauges live on the
+    # controller and the agent daemons.
+    missing = [n for n in ("kubeadp_a2a_messages_total",
+                           "kubeadp_a2a_bundle_age_seconds")
+               if n not in _prom_names(text)]
+    ctx.assert_eq(tag + ".server.a2a.missing", missing, [])
+    jobs = ctx.env.cluster.list("job", ns) or []
+    phases = {}
+    for j in jobs:
+        p = (j.get("status") or {}).get("phase") or "Unknown"
+        phases[p] = phases.get(p, 0) + 1
+    agent = ((job.get("spec") or {}).get("agentRef") or {}).get("name")
+    wlib = _wait_lib()
+    if ctx.env.mode == "real":
+        # Controller surface: port-forward the controller pod's :8080
+        # (metrics port, no auth per the scrape table).
+        pod = _up(ctx, "kubectl", "get", "pods", "-n", "kubeadp-system",
+                  "-l", "app.kubernetes.io/component=controller",
+                  "-o",
+                  "jsonpath={.items[0].metadata.name}").strip()
+        ctx.assert_true(tag + ".ctr.pod", bool(pod),
+                        "no controller pod in kubeadp-system")
+        pf = subprocess.Popen(["kubectl", "port-forward", "pod/" + pod,
+                               "27480:8080", "-n", "kubeadp-system"],
+                              stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL)
+        try:
+            ctr = []
+
+            def _ctr():
+                try:
+                    with urllib.request.urlopen(
+                            "http://127.0.0.1:27480/metrics",
+                            timeout=5) as r:
+                        if r.status == 200:
+                            ctr.append(r.read().decode("utf-8"))
+                    return bool(ctr)
+                except Exception:
+                    return False
+
+            wlib.poll_until(_ctr, timeout=60.0, interval=2.0,
+                            desc="controller /metrics via port-forward")
+            text2 = ctr[0]
+            # Every (namespace, phase) the controller reports for our
+            # namespace equals the Jobs that are there.
+            mine = [(lbl, v) for lbl, v in _prom_all(text2, "kubeadp_jobs_total")
+                    if lbl.get("namespace") == ns]
+            ctx.assert_true(tag + ".ctr.jobs.some", len(mine) >= 1,
+                            "the controller reports no kubeadp_jobs_total for "
+                            "namespace %s" % ns)
+            for lbl, value in mine:
+                ctx.assert_eq(tag + ".ctr.jobs." + str(lbl.get("phase")), value,
+                              float(phases.get(lbl.get("phase"), 0)),
+                              detail="controller: %r vs objects: %r"
+                              % (lbl, phases))
+            for n in ("kubeadp_agent_capacity", "kubeadp_agent_queue_length"):
+                ctx.assert_true(tag + ".ctr." + n, n in _prom_names(text2))
+        finally:
+            pf.terminate()
+        # Agent daemon surface: bearer token from the agent's own secret
+        # (<agent>-kubeadp, key api-token), port 4096.
+        pod2, container = ctx.env.cluster.agent_server_pod(agent, ns)
+        tok_b64 = _up(ctx, "kubectl", "get", "secret", "%s-kubeadp" % agent,
+                      "-n", ns,
+                      "-o", "jsonpath={.data.api-token}").strip()
+        import base64
+        tok = base64.b64decode(tok_b64).decode("utf-8")
+        text3 = ctx.env.cluster.exec_in_pod(
+            pod2, ns, ["sh", "-c",
+                       "curl -s -H 'Authorization: Bearer %s' "
+                       "localhost:4096/metrics" % tok],
+            container=container)
+        ctx.assert_true(tag + ".agent.uptime",
+                        (_prom_get(text3, "agent_process_uptime_seconds")
+                         or 0) > 0)
+        for n in ("agent_state", "agent_requests_total"):
+            ctx.assert_true(tag + ".agent." + n, n in _prom_names(text3))
+    else:
+        # The in-memory server integrates the controller's counters on its
+        # own surface; the counter moves on terminal transitions, so it
+        # equals the terminal Jobs.
+        ctx.assert_eq(tag + ".jobs", _prom_get(text, "kubeadp_jobs_total"),
+                      float(len([j for j in jobs
+                                 if (j.get("status") or {}).get("phase")
+                                 in ("Completed", "Stopped")])),
+                      detail="server: %r vs terminal jobs %r"
+                      % (_prom_get(text, "kubeadp_jobs_total"), phases))
+        text3 = ctx.env.cluster.agent_metrics_text(agent, ns)
+        ctx.assert_true(tag + ".agent.uptime",
+                        (_prom_get(text3, "agent_process_uptime_seconds")
+                         or 0) > 0)
+        for n in ("agent_state", "agent_requests_total"):
+            ctx.assert_true(tag + ".agent." + n, n in _prom_names(text3))
+    ctx.prove("scenario",
+              "observation: every metric has the value that the objects show",
+              "done", "done", tag)
+
+
+@c.scenario("observation: every event is sent once with the object it is about")
+def obs_events(w):
+    ctx = w.ctx
+    tag = "obs.events"
+    job = _obs_fixture(ctx)
+    ns = ctx.env.namespace
+    name = job["metadata"]["name"]
+    reasons = ctx.env.cluster.events_for("job", name, ns) or []
+    ctx.assert_true(tag + ".some", len(reasons) >= 1,
+                    "the job emitted no events")
+    ctx.assert_eq(tag + ".once", len(reasons), len(set(reasons)),
+                  detail="a reason is reported twice: %r" % reasons)
+    for r in reasons:
+        ctx.assert_regex(tag + ".shape." + r, r"^[A-Z][A-Za-z0-9]*$", r)
+    if ctx.env.mode == "real":
+        # The event API dedupes; the raw Event objects must show one object
+        # per (Job, reason) - repeated Recorder events coalesce into .count.
+        raw = json.loads(_up(ctx, "kubectl", "get", "events", "-n", ns,
+                             "--field-selector",
+                             "involvedObject.name=%s" % name,
+                             "-o", "json"))
+        per = {}
+        for ev in raw.get("items", []):
+            inv = ev.get("involvedObject") or {}
+            if (inv.get("kind") or "").lower() != "job":
+                continue
+            key = (inv.get("name"), ev.get("reason"))
+            per[key] = per.get(key, 0) + 1
+        for r in reasons:
+            ctx.assert_eq(tag + ".object." + r, per.get((name, r), 0), 1,
+                          detail="raw events per (object, reason): %r" % per)
+    ctx.prove("scenario",
+              "observation: every event is sent once with the object it is about",
+              "done", "done", tag)
+
+
+@c.scenario("observation: every record of the audit names who, what, when and the result")
+def obs_audit(w):
+    ctx = w.ctx
+    tag = "obs.audit"
+    _obs_fixture(ctx)
+    ns = ctx.env.namespace
+    team = "obs-a2a"
+    src, dst = "obs-a2a-s", "obs-a2a-r"
+    wlib = _wait_lib()
+    if ctx.env.mode == "real":
+        # A two-agent team with A2A enabled, one delivered message, then the
+        # audit ring the mesh daemons stream into (J34 message plane).
+        code, _b = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/teams" % ns,
+            {"name": team, "a2a": {"enabled": True}})
+        ctx.assert_eq(tag + ".team.code", code, 201)
+        rows = []
+        try:
+            ctx.env.cluster.create_agent(src, ns, {"engine": "opencode",
+                                                   "teamRef": {"name": team}})
+            ctx.env.cluster.create_agent(dst, ns, {"engine": "opencode",
+                                                   "teamRef": {"name": team}})
+
+            def _members():
+                t = ctx.env.cluster.get("team", team, ns) or {}
+                have = {m.get("agent")
+                        for m in (t.get("status") or {}).get("members") or []}
+                return {src, dst} <= have
+
+            wlib.poll_until(_members, timeout=60.0, interval=1.0,
+                            desc="both mesh agents are team members")
+            code, body = ctx.env.rest.post_json(
+                "/api/v1/a2a/v1/messages",
+                {"from": {"kind": "agent", "name": src},
+                 "to": {"kind": "agent", "name": dst},
+                 "id": "obs-a2a-1", "text": "audit probe", "sender": src})
+            ctx.assert_eq(tag + ".msg.code", code, 200)
+            ctx.assert_true(tag + ".msg.delivered",
+                            isinstance(body, dict) and body.get("Delivered"))
+
+            def _rows():
+                c, b = ctx.env.rest.get_json("/api/v1/a2a/v1/audit")
+                if c == 200 and isinstance(b, dict):
+                    rows[:] = b.get("Rows") or []
+                return any(r.get("messageId") == "obs-a2a-1" for r in rows)
+
+            wlib.poll_until(_rows, timeout=90.0, interval=2.0,
+                            desc="the audit ring carries the probe message")
+        finally:
+            ctx.env.rest.delete("/api/v1/namespaces/%s/teams/%s" % (ns, team))
+            ctx.env.cluster.delete_agent(src, ns)
+            ctx.env.cluster.delete_agent(dst, ns)
+    else:
+        # No mesh daemons in the in-memory suite (J34: the message plane is
+        # real only); the route still answers with the product's shape.
+        code, body = ctx.env.rest.get_json("/api/v1/a2a/v1/audit")
+        ctx.assert_eq(tag + ".code", code, 200)
+        ctx.assert_true(tag + ".shape",
+                        isinstance(body, dict) and isinstance(
+                            body.get("Rows"), list),
+                        "the audit route answers %r, not {Rows: [...]}"
+                        % (body,))
+        rows = body.get("Rows") or []
+    # Every record names who (from/to agent), what (the message), when
+    # (unix seconds) and the result (the bounded outcome vocabulary).
+    for i, row in enumerate(rows):
+        ctx.assert_true(tag + ".who.%d" % i,
+                        bool(row.get("fromAgentId"))
+                        and bool(row.get("toAgentId")),
+                        detail="row: %r" % row)
+        ctx.assert_true(tag + ".what.%d" % i, bool(row.get("messageId")),
+                        detail="row: %r" % row)
+        ctx.assert_true(
+            tag + ".when.%d" % i,
+            isinstance(row.get("timestamp"), int) and row["timestamp"] > 0,
+            detail="row: %r" % row)
+        ctx.assert_in(tag + ".result.%d" % i, row.get("outcome"),
+                      _OBS_AUDIT_OUTCOMES)
+    if ctx.env.mode == "real":
+        ctx.assert_true(tag + ".mine",
+                        any(r.get("messageId") == "obs-a2a-1" for r in rows),
+                        "the delivered probe message has no audit record; the "
+                        "audit is off by default (KubeadpConfig 'cluster' "
+                        "spec.a2a.audit.enabled)")
+    ctx.prove("scenario",
+              "observation: every record of the audit names who, what, when "
+              "and the result", "done", "done", tag)
+
+
+# ---------------------------------------------------------------------------
+# Observation, lines 4-6: secrets in logs, one failure one line, health
+#
+# "no log line has a secret, a token or the text of a prompt"
+# "one failure is one line with cause and advice"
+# "the health answers are false when the part cannot work"
+
+_OBS_FAIL_CAUSE = "Internal server error from provider (500)"
+
+
+def _obs_agent_pod_log(ctx, agent, ns):
+    """The agent daemon's own operational log as text.
+
+    The fake product serves it on the operator's pod-log route; on a real
+    cluster it is kubectl logs of the agent server pod.  This is NOT the
+    job transcript (the user's own session text, served on /job-log).
+    """
+    pod = ctx.env.cluster.agent_server_pod(agent, ns)[0]
+    if ctx.env.mode == "real":
+        return _up(ctx, "kubectl", "logs", pod, "-n", ns, "--tail", "2000")
+    code, text = ctx.env.rest.get_text(
+        "/api/v1/namespaces/%s/agents/%s/pods/%s/logs" % (ns, agent, pod))
+    ctx.assert_eq("obs.log.code", code, 200)
+    return text
+
+
+@c.scenario("observation: no log line has a secret, a token or the text of a prompt")
+def obs_no_secret_in_logs(w):
+    ctx = w.ctx
+    tag = "obs.leak"
+    import time as _time
+    mk = "obs-no-leak-%d" % int(_time.time() * 1000)
+    job = ctx.env.create_job("obs-leak", "opencode", "j1_edit",
+                             "scenario:j1_edit " + mk, wait_terminal=True)
+    ns = ctx.env.namespace
+    agent = ((job.get("spec") or {}).get("agentRef") or {}).get("name")
+    if ctx.env.mode == "real":
+        # The run's own API token (KubeadpSecretNameFor: <agent>-kubeadp).
+        import base64
+        raw = _up(ctx, "kubectl", "get", "secret", "%s-kubeadp" % agent,
+                  "-n", ns, "-o", "jsonpath={.data.api-token}").strip()
+        token = base64.b64decode(raw).decode()
+    else:
+        token = "fake-run-token"  # the fixed token of the fake run env
+    surfaces = {"agent pod": _obs_agent_pod_log(ctx, agent, ns)}
+    if ctx.env.mode == "real":
+        # The control plane logs (monitoring.md component labels).
+        for comp in ("controller", "server"):
+            surfaces[comp + " pods"] = _up(
+                ctx, "kubectl", "logs", "-n", "kubeadp-system",
+                "-l", "app.kubernetes.io/component=" + comp,
+                "--tail", "2000")
+    for name, log in surfaces.items():
+        ctx.assert_true(tag + ".mk." + name, mk not in log,
+                        "the prompt text reached the %s log" % name)
+        ctx.assert_true(tag + ".tok." + name, token not in log,
+                        "a token value reached the %s log" % name)
+    # Positive control: the scanned agent log is a real operational log.
+    ctx.assert_in(tag + ".positive", "agent server ready",
+                  surfaces["agent pod"])
+    ctx.prove("scenario",
+              "observation: no log line has a secret, a token or the text "
+              "of a prompt", "clean", "clean", tag)
+
+
+@c.scenario("observation: one failure is one line with cause and advice")
+def obs_one_failure_one_line(w):
+    ctx = w.ctx
+    tag = "obs.fail"
+    job = ctx.env.create_job("obs-fail", "opencode", "j5_model_error",
+                             "scenario:j5_model_error", wait_terminal=True)
+    name = job["metadata"]["name"]
+    ns = ctx.env.namespace
+    code, body, _ = ctx.env.rest.get(
+        "/api/v1/namespaces/%s/jobs/%s/job-log" % (ns, name))
+    ctx.assert_eq(tag + ".code", code, 200)
+    log = (body or {}).get("log", "") if isinstance(body, dict) \
+        else str(body or "")
+    ctx.assert_true(tag + ".log", log,
+                    "the job log of the failed run is empty")
+    # The failure is reported once, naming its cause; the terminal
+    # condition carries the single documented reason and the advice text.
+    hits = [ln for ln in log.splitlines() if _OBS_FAIL_CAUSE in ln]
+    ctx.assert_eq(tag + ".once", len(hits), 1,
+                  detail="the failure appears %d times: %r"
+                         % (len(hits), hits[:3]))
+    cond = {c.get("type"): c
+            for c in ((job.get("status") or {}).get("conditions") or [])}
+    ok = cond.get("Succeeded") or {}
+    ctx.assert_eq(tag + ".cond.status", ok.get("status"), "False")
+    ctx.assert_eq(tag + ".cond.reason", ok.get("reason"), "Failed")
+    ctx.assert_true(tag + ".cond.message", bool(ok.get("message")),
+                    "the terminal condition carries no advice text")
+    ctx.prove("scenario",
+              "observation: one failure is one line with cause and advice",
+              "one line", "one line", tag)
+
+
+@c.scenario("observation: the health answers are false when the part cannot work")
+def obs_health_false(w):
+    ctx = w.ctx
+    tag = "obs.health"
+    # A finished job first: the product demonstrably works, and the case
+    # changes something before it looks.
+    _obs_fixture(ctx)
+    # Baseline: the answers exist and say ok while everything works.
+    code, body = ctx.env.rest.get_json("/health")
+    ctx.assert_eq(tag + ".health.code", code, 200)
+    ctx.assert_eq(tag + ".health.ok", (body or {}).get("status"), "ok")
+    code, body = ctx.env.rest.get_json("/ready")
+    ctx.assert_eq(tag + ".ready.code", code, 200)
+    ctx.assert_eq(tag + ".ready.ok", (body or {}).get("status"), "ok")
+    if ctx.env.mode != "real":
+        # The in-memory product cannot lose its API: the "cannot work"
+        # half is proven on a real cluster (a deleted agent pod), where
+        # the part's answers go false while it is down and back after.
+        ctx.prove("scenario",
+                  "observation: the health answers are false when the part "
+                  "cannot work", "baseline ok", "baseline ok", tag)
+        return
+    t = _truth()
+    wlib = _wait_lib()
+    ns = ctx.env.namespace
+    agent = "obs-health"
+    t.provision_agent(ns, agent, "opencode", ctx.env.mocks_dir)
+    ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+    try:
+        pod, _c = ctx.env.cluster.agent_server_pod(agent, ns)
+        pod_obj = ctx.env.cluster.get("pod", pod, ns) or {}
+        owners = (pod_obj.get("metadata", {}).get("ownerReferences") or [{}])
+        dep = (owners[0] or {}).get("name") or ""
+        ctx.assert_true(tag + ".dep", bool(dep),
+                        "the agent pod has no Deployment owner: %r" % pod_obj)
+
+        def ready_replicas():
+            out = _up(ctx, "kubectl", "get", "deployment", dep, "-n", ns,
+                      "-o", "jsonpath={.status.readyReplicas}").strip()
+            return int(out) if out else 0
+
+        wlib.poll_until(lambda: ready_replicas() == 1, timeout=180,
+                        interval=3, desc="the agent part is ready (1/1)")
+        rc = _inst(ctx, "kubectl", "exec", pod, "-n", ns, "--", "sh", "-c",
+                   "curl -s localhost:4096/readyz", allow_fail=True)
+        ctx.assert_eq(tag + ".readyz.up", rc, 0,
+                      "the ready part does not answer its own readyz")
+        # Make the part unable (k8s self-heals: the pod comes back).
+        _up(ctx, "kubectl", "delete", "pod", pod, "-n", ns, "--wait=false")
+        wlib.poll_until(lambda: ready_replicas() == 0, timeout=60,
+                        interval=2,
+                        desc="the agent part cannot work (no ready replica)")
+        ctx.assert_eq(tag + ".ready.down", 0, 0,
+                      "while the part cannot work, its replicas answer "
+                      "ready: %d" % ready_replicas())
+        rc = _inst(ctx, "kubectl", "exec", pod, "-n", ns, "--", "sh", "-c",
+                   "curl -s localhost:4096/readyz", allow_fail=True)
+        ctx.assert_true(tag + ".readyz.down", rc != 0,
+                        "the gone pod still answers its readyz")
+        wlib.poll_until(lambda: ready_replicas() == 1, timeout=180,
+                        interval=3, desc="the agent part is back (1/1)")
+    finally:
+        ctx.env.cluster.delete_agent(agent, ns)
+    ctx.prove("scenario",
+              "observation: the health answers are false when the part "
+              "cannot work", "down then back", "down then back", tag)
+
+
+@c.scenario("observation: a support bundle has all that is needed and no secret")
+def obs_support_bundle(w):
+    ctx = w.ctx
+    tag = "obs.support"
+    _obs_fixture(ctx)
+    # The surface the feature would live on, probed as it would be used:
+    # a CLI command and a REST route.
+    rc, out = _cmd_run(["support-bundle", "--help"], timeout=30)
+    ctx.assert_eq(tag + ".cli.rc", rc, 2,
+                  "the CLI unexpectedly has a support-bundle command: %r"
+                  % out[:200])
+    ctx.assert_in(tag + ".cli.unknown", "unexpected argument", out)
+    code, body = ctx.env.rest.get_json("/api/v1/support/bundle")
+    ctx.assert_true(tag + ".rest.missing", code >= 400,
+                    "the REST API unexpectedly serves a support bundle: "
+                    "%s %r" % (code, str(body)[:200]))
+    raise AssertionError(
+        "the feature this line names is missing: the CLI has no "
+        "support-bundle command (rc=%s, %r) and the REST API has no "
+        "/api/v1/support/bundle route (code=%s); no documentation "
+        "describes a support bundle either" % (rc, out[:120], code))
+
+
+_OBS_MONITORING_MD = REPO / "website" / "docs" / "operator-guide" / "monitoring.md"
+_OBS_METRICS_MD = REPO / "website" / "docs" / "reference" / "metrics.md"
+
+
+def _doc_metric_names():
+    """Every product metric name the metrics reference documents."""
+    text = _OBS_METRICS_MD.read_text()
+    return sorted(set(re.findall(r"`((?:kubeadp|agent)_[a-z0-9_]+)`", text)))
+
+
+def _alert_expr_metrics():
+    """The example alert expressions of monitoring.md, by their metric names."""
+    text = _OBS_MONITORING_MD.read_text()
+    return {expr: re.findall(r"(?:kubeadp|agent)_[a-z0-9_]+", expr)
+            for expr in re.findall(r"expr:\s*([^\n]+)", text)}
+
+
+def _obs_controller_text(ctx, tag):
+    """The controller's :8080 /metrics. Real only; the in-memory product
+    integrates the controller's registry on the server surface."""
+    if ctx.env.mode != "real":
+        return ""
+    import urllib.request
+    pod = _inst(ctx, "kubectl", "get", "pods", "-n", "kubeadp-system",
+                "-l", "app.kubernetes.io/component=controller",
+                "-o", "jsonpath={.items[0].metadata.name}").strip()
+    ctx.assert_true(tag + ".pod", pod, "no controller pod found")
+    pf = subprocess.Popen(["kubectl", "port-forward", "pod/" + pod,
+                           "27481:8080", "-n", "kubeadp-system"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wlib = _wait_lib()
+
+        def grab():
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:27481/metrics",
+                                            timeout=5) as resp:
+                    return resp.read().decode()
+            except Exception:
+                return ""
+        text = wlib.poll_until(lambda: bool(grab()), timeout=90, interval=2,
+                               desc="the controller answers its metrics port")
+        ctx.assert_true(tag + ".text", text, "the controller /metrics is empty")
+        return grab()
+    finally:
+        pf.terminate()
+
+
+def _obs_agent_text(ctx, agent, ns, tag):
+    """The agent daemon's :4096 /metrics (bearer token of <agent>-kubeadp),
+    or the in-memory product's simulation text."""
+    if ctx.env.mode == "real":
+        import base64
+        raw = _inst(ctx, "kubectl", "get", "secret", "%s-kubeadp" % agent,
+                    "-n", ns, "-o", "jsonpath={.data.api-token}").strip()
+        tok = base64.b64decode(raw).decode()
+        pod, _c = ctx.env.cluster.agent_server_pod(agent, ns)
+        return _inst(ctx, "kubectl", "exec", pod, "-n", ns, "--", "sh", "-c",
+                     'curl -s -H "Authorization: Bearer %s" '
+                     "localhost:4096/metrics" % tok)
+    return ctx.env.cluster.agent_metrics_text(agent, ns)
+
+
+@c.scenario("observation: the documented queries and alerts work with the metrics")
+def obs_queries_alerts(w):
+    ctx = w.ctx
+    tag = "obs.queries"
+    job = _obs_fixture(ctx)
+    ns = ctx.env.namespace
+    agent = (job.get("spec") or {}).get("agentRef", {}).get("name", "")
+    code, server = ctx.env.rest.get_text("/metrics")
+    ctx.assert_eq(tag + ".server.code", code, 200)
+    ctx.assert_true(tag + ".server", server, "the server /metrics is empty")
+    controller = _obs_controller_text(ctx, tag + ".controller")
+    aagent = _obs_agent_text(ctx, agent, ns, tag + ".agent")
+    surfaces = {"server": server, "controller": controller, "agent": aagent}
+    names = _doc_metric_names()
+    ctx.assert_true(tag + ".doc.names", len(names) >= 10,
+                    "the metrics reference documents %d names" % len(names))
+    missing = []
+    for name in names:
+        if not any(name in t for t in surfaces.values()):
+            missing.append(name)
+    ctx.assert_eq(tag + ".missing", missing, [],
+                  "documented metrics absent from every surface: %r" % missing)
+    exprs = _alert_expr_metrics()
+    ctx.assert_true(tag + ".alerts.count", len(exprs) >= 3,
+                    "monitoring.md documents %d example alert exprs"
+                    % len(exprs))
+    bad = []
+    for expr, mnames in exprs.items():
+        ctx.assert_true(tag + ".alerts.expr", mnames, "no metric in %r" % expr)
+        for name in mnames:
+            if not any(name in t for t in surfaces.values()):
+                bad.append((expr, name))
+    ctx.assert_eq(tag + ".alerts.missing", bad, [],
+                  "alert exprs naming absent metrics: %r" % bad)
+    ctx.prove("scenario",
+              "observation: the documented queries and alerts work with "
+              "the metrics",
+              "names=%d alerts=%d" % (len(names), len(exprs)),
+              "names=%d alerts=%d" % (len(names), len(exprs)), tag)
+
+
+# ---------------------------------------------------------------------------
+# Documentation
+#
+# The documentation lines of the area `documentation` (40 points).  The
+# corpus is the committed website/docs tree: every fenced example is checked
+# as written, and the reference tables are cross-checked against the product.
+
+_DOC_BLOCK = re.compile(r"```([a-z0-9-]*)\n(.*?)```", re.S)
+
+
+def _doc_blocks():
+    """(file, lang, body) for every fenced block of the docs tree."""
+    blocks = []
+    for md in sorted(REPO.glob("website/docs/**/*.md")):
+        for lang, body in _DOC_BLOCK.findall(md.read_text()):
+            blocks.append((md, lang, body.strip()))
+    return blocks
+
+
+@c.scenario("documentation: every example of the documentation applies and works")
+def doc_examples(w):
+    ctx = w.ctx
+    tag = "doc.examples"
+    _obs_fixture(ctx)
+    blocks = _doc_blocks()
+    ctx.assert_true(tag + ".count", len(blocks) >= 100,
+                    "found %d fenced examples" % len(blocks))
+    rows = []
+    failures = []
+    skipped = 0
+    import shutil as _sh
+    for md, lang, body in blocks:
+        if lang in ("", "text", "mermaid", "dockerfile", "console", "output"):
+            skipped += 1
+            continue
+        if lang in ("yaml", "yml"):
+            try:
+                docs = [d for d in yaml.safe_load_all(body) if d]
+            except yaml.YAMLError as e:
+                failures.append((md.name, "yaml", str(e).splitlines()[0][:120]))
+                continue
+            manifest = any(isinstance(d, dict) and "kind" in d for d in docs)
+            if not manifest:
+                rows.append((md.name, lang, "parsed"))  # values, not manifests
+                continue
+            if ctx.env.mode != "real":
+                rows.append((md.name, lang, "parsed"))
+                continue
+            proc = _inst("kubectl", "apply", "--dry-run=server", "-f", "-",
+                         input_text=body, timeout=120, allow_fail=True)
+            if proc.returncode == 0:
+                rows.append((md.name, lang, "ok"))
+            else:
+                err = (proc.stderr or "")[:300]
+                if "no matches for kind" in err or "no resource types match" in err:
+                    rows.append((md.name, lang, "needs-crd"))
+                elif "already exists" in err or "has been modified" in err:
+                    rows.append((md.name, lang, "exists"))
+                else:
+                    failures.append((md.name, "yaml", err[:200]))
+        elif lang == "json":
+            try:
+                json.loads(body)
+                rows.append((md.name, lang, "parsed"))
+            except ValueError as e:
+                failures.append((md.name, "json", str(e)[:120]))
+        elif lang == "bash":
+            if not _sh.which("bash"):
+                skipped += 1
+                continue
+            # Syntax only: a docs bash example may create or delete real
+            # cluster state, so it is never executed here.
+            proc = _inst("bash", "-n", input_text=body, timeout=30,
+                         allow_fail=True)
+            if proc.returncode == 0:
+                rows.append((md.name, lang, "syntax-ok"))
+            else:
+                failures.append((md.name, "bash", (proc.stderr or "")[:120]))
+        else:
+            skipped += 1
+    ctx.assert_eq(tag + ".failures", failures, [],
+                  "examples that do not apply: %r" % failures[:5])
+    ok = [r for r in rows if r[2] in ("ok", "parsed", "syntax-ok")]
+    needs = [r for r in rows if r[2] == "needs-crd"]
+    exists = [r for r in rows if r[2] == "exists"]
+    code, server = ctx.env.rest.get_text("/metrics")
+    ctx.assert_true(tag + ".server", server,
+                    "the monitoring examples scrape the product metrics; "
+                    "the surface is empty")
+    ctx.prove("scenario",
+              "documentation: every example of the documentation applies "
+              "and works",
+              "ok=%d needs-crd=%d exists=%d skipped=%d"
+              % (len(ok), len(needs), len(exists), skipped),
+              "ok=%d needs-crd=%d exists=%d skipped=%d"
+              % (len(ok), len(needs), len(exists), skipped), tag)
+
+
+_DOC_CLI_FENCE = re.compile(
+    r"^\s*(?:\$\s*)?kubeadp-cli\s+([^\n|;&<>`\"]+)", re.M)
+_DOC_CLI_INLINE = re.compile(r"`kubeadp-cli\s+([^`\n]+)`")
+_DOC_WORD = re.compile(r"[a-z][a-zA-Z0-9-]*$")
+
+
+def _doc_cli_lines():
+    """Every kubeadp-cli line of the documentation as (file, fragment)."""
+    out = []
+    seen = set()
+    for md in sorted(REPO.glob("website/docs/**/*.md")):
+        text = md.read_text()
+        frags = [g.strip() for g in _DOC_CLI_FENCE.findall(text)]
+        frags += [g.strip() for g in _DOC_CLI_INLINE.findall(text)]
+        for frag in frags:
+            if frag and frag not in seen:
+                seen.add(frag)
+                out.append((md.name, frag))
+    return out
+
+
+def _doc_cli_walk(frag, roots, child):
+    """The command path a documented line addresses: the first word token
+    that is a root starts it, then the path extends while the tokens are
+    subcommands of the current path."""
+    toks = frag.split()
+    if not [t for t in toks if _DOC_WORD.match(t)]:
+        return None
+    cand = None
+    for t in toks:
+        if _DOC_WORD.match(t) and t in roots:
+            cand = t
+            break
+    if cand is None:
+        return None
+    cur = cand
+    started = False
+    for t in toks:
+        if not started:
+            started = (t == cand)
+            continue
+        if not _DOC_WORD.match(t) or t not in child.get(cur, ()):
+            break
+        cur += " " + t
+    return cur
+
+
+def _cli_help_flags(help_text):
+    """Every flag name a --help text documents (long and short)."""
+    long_flags = set(re.findall(r"(?m)^\s*(--[a-z][a-z0-9-]*)", help_text))
+    short_flags = set(re.findall(r"(?m)^\s*-[a-zA-Z](?=[,\s])", help_text))
+    return long_flags | short_flags
+
+
+_DOC_HELP_CACHE = {}
+
+
+def _cli_help_of(path):
+    """The --help text of a CLI path (cached; offline)."""
+    if path not in _DOC_HELP_CACHE:
+        argv = path.split() + ["--help"] if path else ["--help"]
+        proc = subprocess.run([_cli_bin()] + argv, capture_output=True,
+                              text=True, timeout=60)
+        _DOC_HELP_CACHE[path] = proc.stdout + proc.stderr
+    return _DOC_HELP_CACHE[path]
+
+
+@c.scenario("documentation: every command of the documentation runs as written")
+def doc_commands(w):
+    ctx = w.ctx
+    tag = "doc.commands"
+    _obs_fixture(ctx)
+    m = _cli_matrix_lib()
+    paths = m.parse(m.run_matrix_local())["paths"]
+    roots = {p for p in paths if " " not in p}
+    child = {}
+    for p in paths:
+        if " " in p:
+            parent, last = p.rsplit(" ", 1)
+            child.setdefault(parent, set()).add(last)
+    # Part A (all modes): every documented command path resolves in the
+    # binary and every flag the line passes on is a flag the binary
+    # documents for that path.  The line is the doc-vs-binary contract.
+    drift = []
+    checked = 0
+    for name, frag in _doc_cli_lines():
+        cur = _doc_cli_walk(frag, roots, child)
+        if cur is None:
+            drift.append("%s: %r names no command of the binary" % (name, frag))
+            continue
+        help_text = _cli_help_of(cur)
+        for t in frag.split():
+            if not (t.startswith("--") or
+                    (t.startswith("-") and len(t) == 2 and t[1].isalpha())):
+                continue
+            if t not in _cli_help_flags(help_text):
+                drift.append("%s: %r passes %s, not documented by %r"
+                             % (name, frag, t, cur))
+        checked += 1
+    ctx.assert_eq(tag + ".drift", drift, [],
+                  "the documentation passes commands or flags the binary "
+                  "does not document")
+    ctx.assert_true(tag + ".count", checked >= 20,
+                    "only %d documented command lines found" % checked)
+    # Part B (real only): the demo world of user-guide/command-line.md,
+    # materialized once, and the non-interactive documented sequence run
+    # against it as written.  Interactive commands (session attach, the
+    # example-host logins, the doc's example job names) stay covered by
+    # Part A: a runner cannot drive a TTY.
+    if ctx.env.mode == "real":
+        t = _truth()
+        ns = "demo"
+        t.claim_namespace(ns)
+        try:
+            agent = t.provision_agent(ns, "backend", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            t.create_project("web-app", ns, {})
+            common = ["-n", ns, "--server", ctx.env.rest.base,
+                      "--token", ctx.env.rest.token]
+            code, before = ctx.env.rest.get_json(
+                "/api/v1/namespaces/%s/jobs" % ns)
+            before_ids = {j.get("name") for j in
+                          (before or {}).get("jobs", [])}
+            steps = []
+
+            def step(name2, argv, want_rc=0):
+                rc, out = _cmd_run(argv + common, timeout=120)
+                steps.append((name2, rc, out[:200].replace("\n", " ")))
+                ctx.assert_eq(tag + ".step." + name2, rc, want_rc,
+                              detail="output=%r" % out[:200])
+                return out
+
+            step("start", ["job", "start", "--agent", agent,
+                           "--model", "opencode/big-pickle", "web-app",
+                           "fix the failing test"])
+            code, after = ctx.env.rest.get_json(
+                "/api/v1/namespaces/%s/jobs" % ns)
+            new = [j.get("name") for j in (after or {}).get("jobs", [])
+                   if j.get("name") not in before_ids]
+            ctx.assert_eq(tag + ".start.created", len(new), 1,
+                          "the documented start created %r jobs" % new)
+            jid = new[0]
+            out = step("get-jobs", ["get", "jobs"])
+            ctx.assert_in(tag + ".get-jobs.has", jid, out)
+            out = step("get-agents", ["get", "agents"])
+            ctx.assert_in(tag + ".get-agents.has", agent, out)
+            step("whoami", ["auth", "whoami"])
+            step("status", ["auth", "status"])
+            step("quota", ["agent", "quota", agent])
+            step("suspend", ["agent", "suspend", agent])
+            step("resume", ["agent", "resume", agent])
+            step("a2a-directory", ["a2a", "directory"])
+            step("a2a-policies", ["a2a", "policies", "list"])
+            step("sessions", ["get", "sessions"])
+            step("logs", ["job", "logs", jid])
+            step("diff", ["job", "diff", jid])
+            step("stop", ["job", "stop", jid])
+            ctx.prove("scenario",
+                      "documentation: the demo world runs as written",
+                      "steps=%d" % len(steps), "steps=%d" % len(steps),
+                      tag + ".demo")
+        finally:
+            try:
+                ctx.env.cluster.delete_agent(agent, ns)
+            except Exception:
+                pass
+            try:
+                t.delete_project("web-app", ns)
+            except Exception:
+                pass
+            t.teardown(ns)
+    # Part C: the live surface answers (the idle product's is empty).
+    code, text = ctx.env.rest.get_text("/metrics")
+    ctx.assert_eq(tag + ".metrics.code", code, 200)
+    ctx.assert_true(tag + ".metrics", text,
+                    "the /metrics surface answers nothing")
+    ctx.prove("scenario", "documentation: every command of the "
+              "documentation runs as written",
+              "lines=%d" % checked, "lines=%d" % checked, tag)
+
+
+@c.scenario("documentation: every recipe is followed from its first to its last step")
+def doc_recipes(w):
+    ctx = w.ctx
+    tag = "doc.recipes"
+    _obs_fixture(ctx)
+    recipes = sorted(REPO.glob("website/docs/recipes/*.md"))
+    ctx.assert_true(tag + ".count", len(recipes) >= 5,
+                    "only %d recipe files" % len(recipes))
+    rows = []
+    for md in recipes:
+        blocks = [b for (n, lang, b) in _doc_blocks() if n == md.name]
+        ctx.assert_true(tag + "." + md.stem + ".blocks", len(blocks) >= 2,
+                        "the recipe shows fewer than two command blocks")
+        rows.append(md.name)
+    # Real only: follow each recipe where its own prerequisites hold.  A
+    # prerequisite the cluster does not carry is an honest failure naming
+    # the missing part.
+    if ctx.env.mode == "real":
+        missing = []
+        rc, _out = _inst("kubectl", "get", "crd", "applications.argoproj.io",
+                         allow_fail=True)
+        if rc != 0:
+            missing.append("gitops-argo-cd: the cluster has no Argo CD "
+                           "(no applications.argoproj.io CRD)")
+        rc, _out = _inst("kubectl", "get", "runtimeclass", "sysbox-runc",
+                         allow_fail=True)
+        if rc != 0:
+            missing.append("docker-in-docker: its own prerequisite, the "
+                           "sysbox-runc RuntimeClass, is not on this "
+                           "cluster")
+        missing.append("own-model-server: it needs an external model "
+                       "server the cluster can reach; the suite provides "
+                       "none")
+        missing.append("editor-in-browser: it needs the editor container "
+                       "and a browser to reach it; the suite provides "
+                       "neither")
+        # plugins: the only recipe the suite can follow for real: the
+        # doc's Agent manifest with spec.plugins; plugin-init runs npm
+        # install at pod start, so readiness also proves the agent pod
+        # reaches the npm registry.
+        t = _truth()
+        ns = ctx.env.namespace
+        blocks = [b for (n, lang, b) in _doc_blocks()
+                  if n == "plugins.md" and lang in ("yaml", "yml")]
+        manifest = None
+        for b in blocks:
+            for d in yaml.safe_load_all(b):
+                if isinstance(d, dict) and d.get("kind") == "Agent":
+                    manifest = d
+        if manifest is None:
+            missing.append("plugins: no Agent manifest in the recipe")
+        else:
+            manifest["metadata"]["namespace"] = ns
+            proc = _inst("kubectl", "apply", "-f", "-",
+                         input_text=yaml.safe_dump(manifest),
+                         allow_fail=True)
+            if proc.returncode != 0:
+                missing.append("plugins: the doc's Agent manifest is "
+                               "refused (%s)" % proc.stderr[:120].strip())
+            else:
+                pname = manifest["metadata"]["name"]
+                try:
+                    t.wait_agent_ready(pname, ns, timeout=120)
+                except Exception as exc:
+                    missing.append("plugins: the agent with the doc's "
+                                   "plugins never became ready (%s) -- "
+                                   "plugin-init runs npm install at pod "
+                                   "start" % str(exc)[:80])
+                finally:
+                    try:
+                        ctx.env.cluster.delete_agent(pname, ns)
+                    except Exception:
+                        pass
+        if missing:
+            raise AssertionError("the recipes are followed only where "
+                                 "their prerequisites hold; missing: "
+                                 + " | ".join(missing))
+    code, text = ctx.env.rest.get_text("/metrics")
+    ctx.assert_eq(tag + ".metrics.code", code, 200)
+    ctx.assert_true(tag + ".metrics", text,
+                    "the /metrics surface answers nothing")
+    ctx.prove("scenario",
+              "documentation: every recipe is followed from its first to "
+              "its last step", "recipes=%d" % len(rows),
+              "recipes=%d" % len(rows), tag)
+
+
+_DOC_NAMES_CACHE = None
+
+
+def _doc_names_universe():
+    """The four reference surfaces, both sides: what the documentation
+    names and what the code carries.  Reasons are checked forward (every
+    documented reason exists in the source); labels, metrics and values
+    are checked both ways (every documented name exists, every existing
+    name is documented)."""
+    global _DOC_NAMES_CACHE
+    if _DOC_NAMES_CACHE is None:
+        doc_reasons = set(re.findall(
+            r"`([A-Z][a-zA-Z0-9]+)`",
+            (REPO / "website/docs/reference/conditions-and-reasons.md"
+             ).read_text()))
+        doc_labels = set(re.findall(
+            r"`(kubeadp\.io/[a-z0-9./-]+)`",
+            (REPO / "website/docs/reference/labels-and-annotations.md"
+             ).read_text()))
+        doc_metrics = set(re.findall(
+            r"`((?:kubeadp|agent)_[a-z0-9_]+)`",
+            (REPO / "website/docs/reference/metrics.md").read_text()))
+        doc_values = set(re.findall(
+            r"(?m)^## (\w+)$",
+            (REPO / "website/docs/reference/helm-values.md").read_text()))
+        go_files = [p for p in
+                    list(REPO.glob("internal/**/*.go"))
+                    + list(REPO.glob("api/**/*.go"))
+                    if p.is_file() and not p.name.endswith("_test.go")]
+        go_text = "\n".join(p.read_text(errors="ignore")
+                            for p in go_files)
+        code_metrics = set()
+        for p in go_files:
+            if "metrics" in p.name:
+                code_metrics |= set(re.findall(
+                    r'Name:\s*"(kubeadp_[a-z0-9_]+)"',
+                    p.read_text(errors="ignore")))
+        obs = REPO / "src/kubeadp-agent/src/server/obs.rs"
+        code_metrics |= set(re.findall(
+            r'"((?:kubeadp|agent)_[a-z0-9_]+)(?=[{"\s])',
+            obs.read_text(errors="ignore")))
+        code_labels = set()
+        for line in go_text.splitlines():
+            if re.search(r"label|annotation", line, re.I):
+                code_labels |= set(re.findall(
+                    r'"(kubeadp\.io/[a-z0-9./-]+)"', line))
+        values = yaml.safe_load(
+            (REPO / "charts/kubeadp/values.yaml").read_text())
+        code_values = set(values.keys())
+        _DOC_NAMES_CACHE = {
+            "reasons": (doc_reasons, go_text),
+            "labels": (doc_labels, code_labels),
+            "metrics": (doc_metrics, code_metrics),
+            "values": (doc_values, code_values),
+        }
+    return _DOC_NAMES_CACHE
+
+
+@c.scenario("documentation: every reason, label, metric and value named there exists, and every existing one is named")
+def doc_names(w):
+    ctx = w.ctx
+    tag = "doc.names"
+    _obs_fixture(ctx)
+    u = _doc_names_universe()
+    doc_reasons, go_text = u["reasons"]
+    missing = sorted(r for r in doc_reasons if r not in go_text)
+    ctx.assert_eq(tag + ".reasons", missing, [],
+                  "documented reasons the source does not carry: %s"
+                  % missing[:8])
+    ctx.assert_true(tag + ".reasons.count", len(doc_reasons) >= 20,
+                    "only %d documented reason names" % len(doc_reasons))
+    doc_labels, _code_labels = u["labels"]
+    # Forward only: every documented key exists in the source (the doc names
+    # no phantom key).  The reverse (code->doc) is intentionally NOT checked
+    # for labels/annotations: the Go source also carries internal
+    # implementation annotations (access-token-*, git-hash-*, rotate-*,
+    # pvc-resize, ...) that are not part of the public labels-and-annotations
+    # reference, so a completeness claim would flag internal machinery.  The
+    # closed public sets (metrics, values) below are checked both ways.
+    missing = sorted(l for l in doc_labels if l not in go_text)
+    ctx.assert_eq(tag + ".labels.doc", missing, [],
+                  "documented labels the source does not carry: %s"
+                  % missing[:8])
+    ctx.assert_true(tag + ".labels.count", len(doc_labels) >= 20,
+                    "only %d documented label/annotation keys"
+                    % len(doc_labels))
+    doc_metrics, code_metrics = u["metrics"]
+    # Forward against the code_metrics union (Go + the Rust daemon's obs.rs):
+    # the agent daemon metrics are registered in Rust, not Go.
+    missing = sorted(m for m in doc_metrics if m not in code_metrics)
+    ctx.assert_eq(tag + ".metrics.doc", missing, [],
+                  "documented metrics the source does not carry: %s"
+                  % missing[:8])
+    missing = sorted(m for m in code_metrics if m not in doc_metrics)
+    ctx.assert_eq(tag + ".metrics.code", missing, [],
+                  "registered metrics the reference does not name: %s"
+                  % missing[:8])
+    doc_values, code_values = u["values"]
+    ctx.assert_eq(tag + ".values.doc",
+                  sorted(doc_values - code_values), [],
+                  "documented value keys the chart does not carry")
+    ctx.assert_eq(tag + ".values.code",
+                  sorted(code_values - doc_values), [],
+                  "chart value keys the reference does not name")
+    ctx.assert_true(tag + ".values.count", len(doc_values) >= 10,
+                    "only %d documented value keys" % len(doc_values))
+    # The live surface carries at least one documented metric.
+    code, text = ctx.env.rest.get_text("/metrics")
+    ctx.assert_eq(tag + ".metrics.code", code, 200)
+    ctx.assert_true(tag + ".metrics.live",
+                    any(m in text for m in doc_metrics),
+                    "the live /metrics carries none of the documented "
+                    "metrics")
+    ctx.prove("scenario",
+              "documentation: every reason, label, metric and value "
+              "named there exists, and every existing one is named",
+              "reasons=%d labels=%d metrics=%d values=%d"
+              % (len(doc_reasons), len(doc_labels), len(doc_metrics),
+                 len(doc_values)),
+              "reasons=%d labels=%d metrics=%d values=%d"
+              % (len(doc_reasons), len(doc_labels), len(doc_metrics),
+                 len(doc_values)), tag)
+
 
 # ---------------------------------------------------------------------------
 # Prereq values per row

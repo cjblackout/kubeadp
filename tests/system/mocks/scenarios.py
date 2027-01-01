@@ -15,6 +15,15 @@ A prompt that names no scenario but ``RUN: <command>`` runs the command in the
 worktree and ends like ``noop``.
 """
 
+import os as _os
+import sys as _sys
+
+_lib = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "lib")
+if _lib not in _sys.path:
+    _sys.path.insert(0, _lib)
+
+from cli_matrix import MATRIX_SH as _CLI_MATRIX_SH  # noqa: E402
+
 SCENARIOS = {
     # J1: job that changes files. The engine really writes the files below,
     # then reports the result text. Usage is the fixed J1 block.
@@ -179,6 +188,217 @@ SCENARIOS = {
         "result_text": "kubeadp-shell-ok",
         "status": "success",
         "usage": {"input_tokens": 300, "output_tokens": 50, "total_tokens": 350},
+        "model": "mock-model-a",
+    },
+    # The CLI self-description walk: runs for real in the worktree (see
+    # tests/system/lib/cli_matrix.py) and leaves the result file.
+    "cmd_matrix": {
+        "description": "walk the kubeadp-cli command tree, write .cmd-matrix.txt",
+        "files": [],
+        "shell": _CLI_MATRIX_SH,
+        "result_text": "command matrix written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
+    # The run's own environment, as the command line sees it: the daemon
+    # gives each run its server, namespace and token file (KUBEADP_*); the
+    # probe leaves them for a case to read.
+    "cmd_cred_probe": {
+        "description": "report the run's KUBEADP_* env and the CLI's source",
+        "files": [],
+        "shell": r"""
+{
+  printf 'server %s\n' "${KUBEADP_SERVER:-missing}"
+  printf 'namespace %s\n' "${KUBEADP_NAMESPACE:-missing}"
+  printf 'token_file %s\n' "${KUBEADP_TOKEN_FILE:-missing}"
+  if [ -r "${KUBEADP_TOKEN_FILE:-/nonexistent}" ] \
+     && [ -s "${KUBEADP_TOKEN_FILE:-/nonexistent}" ]; then
+    printf 'token_file_readable yes\n'
+  else
+    printf 'token_file_readable no\n'
+  fi
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    kubeadp-cli auth token 2>&1 | head -1 | sed 's/^/auth /'
+  else
+    printf 'bin no\n'
+  fi
+} > .cred-probe.txt 2>&1
+""",
+        "result_text": "credential probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
+    # What the command line promises for follow and wait: its help texts and
+    # the documented exit codes, checked from inside a run.
+    "cmd_fw_probe": {
+        "description": "report job wait/logs help and the documented exit codes",
+        "files": [],
+        "shell": r"""
+{
+  printf 'server %s\n' "${KUBEADP_SERVER:-missing}"
+  printf 'namespace %s\n' "${KUBEADP_NAMESPACE:-missing}"
+  printf 'token_file %s\n' "${KUBEADP_TOKEN_FILE:-missing}"
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    kubeadp-cli auth token 2>&1 | head -1 | sed 's/^/auth /'
+    kubeadp-cli job wait --help >/dev/null 2>&1
+    printf 'wait_help_rc %d\n' "$?"
+    printf 'wait_sentence %d\n' \
+      "$(kubeadp-cli job wait --help 2>&1 | grep -c '0 = Completed, 2 = other terminal, 3 = timeout')"
+    kubeadp-cli job logs --help >/dev/null 2>&1
+    printf 'logs_help_rc %d\n' "$?"
+    printf 'logs_sentence %d\n' \
+      "$(kubeadp-cli job logs --help 2>&1 | grep -c '0 = Completed, 2 = other terminal, 3 = timeout')"
+  else
+    printf 'bin no\n'
+  fi
+} > .fw-probe.txt 2>&1
+""",
+        "result_text": "follow/wait probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
+    # The --json set, run from inside a run: each command's --json output
+    # must parse as JSON (ok/bad lines for a case to read).
+    "cmd_json_probe": {
+        "description": "check --json of the server-less commands in the run",
+        "files": [],
+        # The outputs stay in the worktree (.jsonp/N.out); the case reads
+        # them and parses the JSON on its own side (the run image carries no
+        # JSON parser the case may rely on).
+        "shell": r"""
+cfg="$PWD/.probe-cfg.toml"
+printf 'current_context = "c1"\n\n[contexts.c1]\nserver = "http://c1.example"\nnamespace = "n1"\n' > "$cfg"
+export KUBEADP_CLI_CONFIG="$cfg"
+{
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    mkdir -p .jsonp
+    kubeadp-cli version --json > .jsonp/1.out 2>&1; printf 'rc 1 %s\n' "$?"
+    kubeadp-cli completion --json > .jsonp/2.out 2>&1; printf 'rc 2 %s\n' "$?"
+    kubeadp-cli config context list --json > .jsonp/3.out 2>&1; printf 'rc 3 %s\n' "$?"
+    kubeadp-cli config view --json > .jsonp/4.out 2>&1; printf 'rc 4 %s\n' "$?"
+    kubeadp-cli job start --agent demo-agent --model mock-model-a \
+      demo "fix the bug" --dry-run --json > .jsonp/5.out 2>&1; printf 'rc 5 %s\n' "$?"
+  else
+    printf 'bin no\n'
+  fi
+} > .json-probe.txt 2>&1
+""",
+        "result_text": "json probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
+    # The CLI refusal probes: the three refusal flavors of the run's own
+    # credentials (server, right, object); the case reads .ref-probe.txt.
+    "cmd_ref_probe": {
+        "description": "probe the CLI refusal texts in the run",
+        "files": [],
+        "shell": r"""
+{
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    out=$(kubeadp-cli get jobs --server http://127.0.0.1:1 --token t \
+      -n "${KUBEADP_NAMESPACE:-default}" 2>&1); rc=$?
+    case "$out" in
+      *"127.0.0.1:1"*) printf 'noserver %s yes\n' "$rc" ;;
+      *) printf 'noserver %s no\n' "$rc" ;;
+    esac
+    out=$(kubeadp-cli get jobs -n "${KUBEADP_NAMESPACE:-default}" \
+      --token bogus-token-xyz 2>&1); rc=$?
+    case "$out" in
+      *"401"*|*"Invalid or expired token"*) printf 'noright %s yes\n' "$rc" ;;
+      *) printf 'noright %s no\n' "$rc" ;;
+    esac
+    out=$(kubeadp-cli job get nonexistent-xyz-999 \
+      -n "${KUBEADP_NAMESPACE:-default}" 2>&1); rc=$?
+    cls=other
+    [ $rc -ne 0 ] && printf '%s' "$out" | grep -q 404 && cls=404
+    [ $rc -ne 0 ] && printf '%s' "$out" | grep -q Forbidden && cls=403
+    printf 'noobject %s %s\n' "$rc" "$cls"
+  else
+    printf 'bin no\n'
+  fi
+} > .ref-probe.txt 2>&1
+""",
+        "result_text": "refusal probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
+    # The CLI file-concurrency probe: three parallel context adds on one
+    # config file, then the view; the case reads .conc-probe.txt.
+    "cmd_conc_probe": {
+        "description": "concurrent context adds on one config file in the run",
+        "files": [],
+        "shell": r"""
+{
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    cfg="$PWD/conc-cfg.toml"
+    export KUBEADP_CLI_CONFIG="$cfg"
+    kubeadp-cli config context add c1 --server http://c1.example --namespace n1 &
+    kubeadp-cli config context add c2 --server http://c2.example --namespace n2 &
+    kubeadp-cli config context add c3 --server http://c3.example --namespace n3 &
+    wait
+    kubeadp-cli config view > .conc-view.txt 2>&1; printf 'view_rc %s\n' "$?"
+    for c in c1 c2 c3; do
+      if grep -q "contexts.$c" .conc-view.txt 2>/dev/null; then
+        printf '%s yes\n' "$c"
+      else
+        printf '%s no\n' "$c"
+      fi
+    done
+    grep '^current_context' .conc-view.txt 2>/dev/null | head -1 | sed 's/^/current /'
+  else
+    printf 'bin no\n'
+  fi
+} > .conc-probe.txt 2>&1
+""",
+        "result_text": "concurrency probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
+    # The CLI completion probe: script, marker, bash eval; the case reads
+    # .comp-probe.txt.
+    "cmd_comp_probe": {
+        "description": "completion script and bash eval in the run",
+        "files": [],
+        "shell": r"""
+{
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    kubeadp-cli completion > .comp-script.txt 2>&1; printf 'rc %s\n' "$?"
+    head -1 .comp-script.txt | sed 's/^/first /'
+    if grep -q 'bash completion for kubeadp-cli' .comp-script.txt; then
+      printf 'marker yes\n'
+    else
+      printf 'marker no\n'
+    fi
+    if command -v bash >/dev/null 2>&1; then
+      if bash -c 'source <(kubeadp-cli completion) 2>/dev/null \
+           && type _kubeadp_cli_complete >/dev/null'; then
+        printf 'eval ok\n'
+      else
+        printf 'eval fail\n'
+      fi
+    else
+      printf 'eval noshell\n'
+    fi
+  else
+    printf 'bin no\n'
+  fi
+} > .comp-probe.txt 2>&1
+""",
+        "result_text": "completion probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
         "model": "mock-model-a",
     },
     # J3: sub-task spawn - report that a sub task was started.

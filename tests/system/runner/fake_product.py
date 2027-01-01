@@ -688,6 +688,20 @@ class FakeCluster:
                      "kubeadp_quota_decisions_total", "kubeadp_a2a_messages_total",
                      "kubeadp_a2a_denied_total"):
             lines += ["# TYPE %s counter" % name, "%s %g" % (name, c.get(name, 0.0))]
+        jobs = c.get("kubeadp_jobs_total", 0.0)
+        if jobs:
+            # The controller's duration histogram (metrics.md: exponential
+            # buckets from 10s, factor 2, count 10); the fake's runs finish
+            # inside the first bucket.
+            lines.append("# TYPE kubeadp_job_duration_seconds histogram")
+            le = 10.0
+            for _ in range(10):
+                lines.append('kubeadp_job_duration_seconds_bucket{le="%g"} %g'
+                             % (le, jobs))
+                le *= 2
+            lines.append('kubeadp_job_duration_seconds_bucket{le="+Inf"} %g' % jobs)
+            lines.append("kubeadp_job_duration_seconds_sum %g" % (jobs * 0.05))
+            lines.append("kubeadp_job_duration_seconds_count %g" % jobs)
         for name, val in (("kubeadp_agent_capacity", 2.0),
                           ("kubeadp_agent_queue_length", 0.0),
                           ("kubeadp_quota_remaining_percent", 100.0),
@@ -1774,6 +1788,16 @@ class FakeCluster:
         env["MOCK_ENGINE_HOLD_S"] = "0"
         env["HOME"] = os.path.join(self.root, "home", name)
         os.makedirs(env["HOME"], exist_ok=True)
+        # Run-environment fidelity: the real agent daemon gives each run its
+        # own server, namespace and a short-lived token file; the fake run
+        # carries the same three (the token is a fixed fake value).
+        ns = job["metadata"]["namespace"]
+        tok_file = os.path.join(env["HOME"], ".kubeadp-token")
+        with open(tok_file, "w") as fh:
+            fh.write("fake-run-token\n")
+        env["KUBEADP_SERVER"] = "http://kubeadp-server.%s.svc:2746" % ns
+        env["KUBEADP_NAMESPACE"] = ns
+        env["KUBEADP_TOKEN_FILE"] = tok_file
         try:
             proc = subprocess.run(argv, input=(stdin_line + "\n") if stdin_line else "",
                                   capture_output=True, text=True, cwd=wt.root, env=env, timeout=60)
@@ -2287,6 +2311,12 @@ class FakeREST(RESTMixin):
             return fake_44.r_a2apolicies(self.cluster, self.namespace, method, path, body, params)
         if path.startswith("/api/v1/a2a/v1/directory"):
             return self._r_a2a_directory(params)
+        if path.startswith("/api/v1/a2a/v1/audit"):
+            # The audit sink (a2a_audit_handler.go): daemons POST batches with
+            # mesh tokens, users GET the ring. The in-memory suite has no mesh
+            # daemons (J34: the message plane is real only), so the ring
+            # stays empty; the route answers with the product's shape.
+            return self._ok({"Rows": []})
         if "/a2a/can-message" in path:
             head, _, qs = path.partition("?")
             ns = head.split("/api/v1/namespaces/", 1)[1].split("/", 1)[0]
