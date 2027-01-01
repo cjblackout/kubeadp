@@ -78,6 +78,7 @@ def cmd_job(flags, positional):
             sys.stdout.write(usage_text)
         sys.stdout.flush()
         sys.exit(0)
+    common.record_prompt(workdir, prompt)
     scen_name = common.scenario_from(prompt) or os.environ.get(
         "MOCK_ENGINE_SCENARIO"
     ) or None
@@ -347,7 +348,8 @@ def main():
     os.environ["MOCK_ENGINE_SCENARIO"] = scen_name or ""
     os.environ["MOCK_ENGINE_PROMPT"] = prompt
     exit_code = cmd_job(flags, positional)
-    common.invocation_log("antigravity", argv_orig, mode, scen_name, exit_code)
+    common.invocation_log("antigravity", argv_orig, mode, scen_name, exit_code,
+                          {"model": flags.get("--model"), "effort": flags.get("--effort")})
     sys.exit(exit_code)
 
 

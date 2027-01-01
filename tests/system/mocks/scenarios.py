@@ -247,6 +247,24 @@ SCENARIOS = {
         "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
         "model": "mock-model-a",
     },
+    # A run that proves a value injected from a Secret (env LOR_SECRET)
+    # reached the environment: it writes the value to a file in the mock's own
+    # home, OUTSIDE the exportable worktree, so a case can confirm arrival
+    # without the value leaking into the product's log, event, export or the
+    # job object. Writing to $HOME (not the worktree) is what keeps it out of
+    # the product surfaces for the 'no secret' line.
+    "lor_env_echo": {
+        "description": "echo the injected LOR_SECRET credential to the mock home, not the worktree",
+        "files": [],
+        "shell": r"""
+mkdir -p "$HOME/.kubeadp-mock"
+printf '%s\n' "${LOR_SECRET:-missing}" > "$HOME/.kubeadp-mock/lor-env.txt" 2>&1
+""",
+        "result_text": "credential echoed to the mock home",
+        "status": "success",
+        "usage": {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110},
+        "model": "mock-model-a",
+    },
     # What the command line promises for follow and wait: its help texts and
     # the documented exit codes, checked from inside a run.
     "cmd_fw_probe": {

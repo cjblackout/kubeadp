@@ -86,6 +86,24 @@ def invocation_log(binary, argv, mode, scenario, exit_code, extra=None):
         pass
 
 
+def record_prompt(workdir, prompt):
+    """The mock learns the full prompt the product delivered to this run: append
+    it, one JSON line per launch, to <workdir>/.engine.messages.jsonl. A test
+    reads this file back (pod fs) and compares order, number and content byte
+    by byte -- full content, never its length. Messages reach the job engine
+    folded into the (resume) prompt on stdin/argv, so that prompt is the
+    faithful record of what arrived."""
+    if not workdir:
+        return
+    try:
+        os.makedirs(workdir, exist_ok=True)
+        with open(os.path.join(workdir, ".engine.messages.jsonl"),
+                  "a", encoding="utf-8") as f:
+            f.write(json.dumps({"prompt": prompt}, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
 def emit(obj):
     sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
     sys.stdout.flush()

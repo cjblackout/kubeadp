@@ -294,11 +294,13 @@ def cmd_run(flags, positional):
     piped = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
     prompt = "\n".join(t for t in [positional[0] if positional else "", piped.strip()] if t)
     prompt = prompt or os.environ.get("MOCK_ENGINE_SCENARIO") or ""
+    common.record_prompt(workdir, prompt)
     scen_name = common.scenario_from(prompt) or os.environ.get("MOCK_ENGINE_SCENARIO")
     resume = flags.get("--session")
     scen_name, sc = common.resolve_scenario(scen_name, resume, scenarios)
     sid = resume or common.new_session_id(SESSION_PREFIX)
     common.record_session_scenario(sid, scen_name, sc)
+    _extra = {"model": flags.get("--model"), "effort": flags.get("--effort")}
     if (sc or {}).get("status") == "cut-recover" and not resume:
         # A transient loss: the FIRST attempt is cut (no clean finish); a
         # resumed attempt of the same conversation answers normally. The cut
@@ -307,10 +309,10 @@ def cmd_run(flags, positional):
         common.emit({"type": "text", "timestamp": _ts(), "sessionID": sid,
                      "part": {"id": "prt_cut", "messageID": "msg_cut", "sessionID": sid,
                               "type": "text", "text": "cut before finishing"}})
-        common.invocation_log("opencode", sys.argv[1:], "job", scen_name, 137, {"model": flags.get("--model")})
+        common.invocation_log("opencode", sys.argv[1:], "job", scen_name, 137, _extra)
         os._exit(137)
     exit_code = _run_scenario(sc, workdir, sid, review=common.is_review_prompt(prompt))
-    common.invocation_log("opencode", sys.argv[1:], "job", scen_name, exit_code, {"model": flags.get("--model")})
+    common.invocation_log("opencode", sys.argv[1:], "job", scen_name, exit_code, _extra)
     return exit_code
 
 
