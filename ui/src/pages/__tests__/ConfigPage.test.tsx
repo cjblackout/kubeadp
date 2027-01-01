@@ -3,7 +3,8 @@ import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
-import ConfigPage from '../ConfigPage';
+import ResourceDetailPage from '../ResourceDetailPage';
+import { configKind } from '../kinds/config';
 
 // Mock RawYamlPanel to avoid CodeMirror rendering in jsdom
 vi.mock('../../components/RawYamlPanel', () => ({
@@ -19,7 +20,7 @@ describe('ConfigPage', () => {
   });
 
   it('renders page title', async () => {
-    renderWithProviders(<ConfigPage />, { initialEntries: ['/config'] });
+    renderWithProviders(<ResourceDetailPage spec={configKind} />, { initialEntries: ['/config'] });
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Cluster Configuration' })).toBeInTheDocument();
@@ -43,7 +44,7 @@ describe('ConfigPage', () => {
         }),
       ),
     );
-    renderWithProviders(<ConfigPage />, { initialEntries: ['/config'] });
+    renderWithProviders(<ResourceDetailPage spec={configKind} />, { initialEntries: ['/config'] });
 
     const row = async (label: string) => (await screen.findByText(label)).closest('div')!;
     expect(await row('Finished Job Retention')).toHaveTextContent('1 hour');
@@ -68,10 +69,26 @@ describe('ConfigPage', () => {
       })
     );
 
-    renderWithProviders(<ConfigPage />, { initialEntries: ['/config'] });
+    renderWithProviders(<ResourceDetailPage spec={configKind} />, { initialEntries: ['/config'] });
 
     await waitFor(() => {
       expect(screen.getByText('No Configuration Found')).toBeInTheDocument();
+    });
+  });
+
+  it('shows the amber error panel for a non-404 config load failure', async () => {
+    server.use(
+      http.get('/api/v1/config', () => {
+        return HttpResponse.json({ error: 'boom' }, { status: 500 });
+      })
+    );
+
+    renderWithProviders(<ResourceDetailPage spec={configKind} />, { initialEntries: ['/config'] });
+
+    // A non-404 load failure renders the amber "Error Loading Configuration"
+    // panel rather than the generic ErrorState.
+    await waitFor(() => {
+      expect(screen.getByText('Error Loading Configuration')).toBeInTheDocument();
     });
   });
 });

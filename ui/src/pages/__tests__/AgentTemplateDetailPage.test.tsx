@@ -3,7 +3,8 @@ import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
-import AgentTemplateDetailPage from '../AgentTemplateDetailPage';
+import ResourceDetailPage from '../ResourceDetailPage';
+import { templatesKind } from '../kinds/templates';
 import { Route, Routes } from 'react-router-dom';
 
 // Mock TimeAgo to avoid timing issues
@@ -19,7 +20,7 @@ vi.mock('../../components/RawYamlPanel', () => ({
 function renderAgentTemplateDetailPage(namespace: string, name: string) {
   return renderWithProviders(
     <Routes>
-      <Route path="/templates/:namespace/:name" element={<AgentTemplateDetailPage />} />
+      <Route path="/templates/:namespace/:name" element={<ResourceDetailPage spec={templatesKind} />} />
     </Routes>,
     { initialEntries: [`/templates/${namespace}/${name}`] }
   );

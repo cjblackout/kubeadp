@@ -1,12 +1,25 @@
 // Copyright Contributors to the kubeadp project
 
-import api, { type Team } from '../../api/client';
+import React, { useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import api, { type Job, type Team, formatHosts } from '../../api/client';
 import { DisplayName } from '../../components/DisplayName';
 import StatusBadge from '../../components/StatusBadge';
 import TeamForm from '../../components/TeamForm';
 import { teamHealth } from '../../utils/teamHealth';
+import AgentStatusBadge from '../../components/AgentStatusBadge';
+import { EngineLabel } from '../../components/EngineLabel';
+import { jobStateLabel } from '../../utils/jobStatus';
+import { useListAll, LIST_PAGE_SIZE } from '../../hooks/useListAll';
+import MessagingCard from '../../components/messaging/MessagingCard';
+import SessionDrawer from '../../components/SessionDrawer';
+import AgentJobsTable from '../../components/AgentJobsTable';
+import { resourceToYaml } from '../../lib/yaml';
+import { ActionIconButton, RestartIcon } from '../../components/ActionIconButtons';
+import { Section, Facts } from '../../components/detail';
+import { ResourceTable, type ResourceColumn } from '../../components/ResourceTable';
 import { ageCol, countCol, nameLink, nsCol, useNamespacedList } from './columns';
-import type { NsRow, ResourceKindSpec } from './types';
+import type { NsRow, ResourceDetailKindSpec } from './types';
 
 const UsersIcon = () => (
   <svg
@@ -30,7 +43,183 @@ function teamPolicyLabel(team: Team): string {
   return a2a.enabled === false ? 'Disabled' : 'Enabled';
 }
 
-export const teamsKind: ResourceKindSpec<NsRow<Team>> = {
+function memberColumns(ns: string): ResourceColumn<Team['members'][number]>[] {
+  return [
+    {
+      key: 'name',
+      label: 'Name',
+      mobileRole: 'name',
+      render: (m) => (
+        <Link to={`/agents/${ns}/${m.name}`} className="font-medium text-primary-600 hover:text-primary-700 hover:underline">
+          {m.name}
+        </Link>
+      ),
+    },
+    {
+      key: 'hosts',
+      label: 'Hosts',
+      mobileLabel: 'Hosts',
+      render: (m) => <span className="text-stone-600">{formatHosts(m.hosts)}</span>,
+    },
+    {
+      key: 'engine',
+      label: 'Engine',
+      render: (m) => {
+        const engine = m.engine || m.sessions?.[0]?.engine;
+        return engine ? <EngineLabel engine={engine} /> : '—';
+      },
+    },
+    {
+      key: 'activeJobs',
+      label: 'Active Jobs',
+      mobileLabel: 'Jobs',
+      align: 'right',
+      render: (m) => <span className="text-stone-600">{m.activeJobs}</span>,
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      mobileRole: 'state',
+      render: (m) => <AgentStatusBadge suspended={m.suspended} ready={m.ready} />,
+    },
+  ];
+}
+
+// The Agents member table uses a white box, unlike the shared grey Section.
+function TeamAgentsCard({ team, ns }: { team: Team; ns: string }) {
+  return (
+    <div className="bg-white border border-stone-100 rounded-xl overflow-hidden">
+      <div className="flex items-center justify-between px-5 py-3 border-b border-stone-100">
+        <h3 className="font-display text-sm font-semibold text-stone-800">Agents</h3>
+        <span className="ml-2 text-xs font-normal text-stone-400">{team.members.length} {team.members.length === 1 ? 'member' : 'members'}</span>
+      </div>
+      {team.members.length === 0 ? (
+        <p className="px-5 py-4 text-sm text-stone-500">No members in this team.</p>
+      ) : (
+        <ResourceTable<Team['members'][number]>
+          rows={team.members}
+          columns={memberColumns(ns)}
+          getRowKey={(m) => m.name}
+          emptyState={null}
+          ariaLabel="Agents"
+        />
+      )}
+    </div>
+  );
+}
+
+function TeamOverview({ row }: { row: NsRow<Team> }) {
+  const team = row.item;
+  const ns = row.namespace;
+  const members = team.members ?? [];
+  const sessionHostNames = members.filter((m) => m.hosts?.includes('sessions')).map((m) => m.name);
+  const jobHostNames = members.filter((m) => m.hosts?.includes('jobs')).map((m) => m.name);
+
+  const jobs = useListAll<Job>(
+    ['jobs', ns, 'team', team.group],
+    (offset) => api.listJobs(ns, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({ items: res.jobs, total: res.total })),
+    { enabled: Boolean(ns) && jobHostNames.length > 0, refetchInterval: 5000 },
+  );
+
+  const teamJobRows = useMemo(() => {
+    if (!jobs.data) return [];
+    const byJob = new Map<string, { agent: string; name: string }>();
+    for (const m of team.members) {
+      for (const s of m.sessions || []) {
+        for (const jn of s.jobs || []) byJob.set(jn.name, { agent: m.name, name: s.name });
+      }
+    }
+    return jobs.data
+      .filter((j) => (j as { agentRef?: { name?: string } }).agentRef?.name && jobHostNames.includes((j as { agentRef?: { name?: string } }).agentRef!.name!))
+      .sort((a, b) => (b.startTime || b.createdAt || '').localeCompare(a.startTime || a.createdAt || '') || a.name.localeCompare(b.name))
+      .map((j) => ({
+        key: j.name,
+        crName: j.name,
+        displayName: j.displayName,
+        agentName: (j as { agentRef?: { name?: string } }).agentRef?.name,
+        startedBy: byJob.get(j.name),
+        localJobId: j.jobId,
+        status: jobStateLabel(j),
+        engine: (j as { worker?: { engine?: string } }).worker?.engine,
+        startedAt: j.startTime,
+        completedAt: j.completionTime,
+        duration: j.duration,
+      }));
+  }, [jobs.data, team.members, jobHostNames]);
+
+  const health = teamHealth(team);
+  const effectiveSpec = team.spec ?? {};
+
+  return (
+    <React.Fragment>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        {[
+          {
+            label: 'Health',
+            value: health.status,
+            className: health.textClass,
+            extra:
+              health.status !== 'Healthy'
+                ? health.reason + (health.notReadyMembers.length ? ` (not ready: ${health.notReadyMembers.join(', ')})` : '')
+                : undefined,
+          },
+          { label: 'Running Jobs', value: team.jobs.running },
+          { label: 'Queued Jobs', value: team.jobs.queued },
+        ].map((c) => (
+          <div key={c.label} className="bg-stone-50 rounded-xl p-4 border border-stone-100">
+            <p className="text-[11px] font-display font-medium text-stone-500">{c.label}</p>
+            <p className={`font-display text-lg font-semibold mt-1 ${c.className ?? 'text-stone-900'}`}>{c.value}</p>
+            {c.extra && <p className="text-xs text-stone-500 mt-1">{c.extra}</p>}
+          </div>
+        ))}
+      </div>
+
+      <MessagingCard namespace={ns} team={team.group} />
+
+      {effectiveSpec.a2a && (
+        <Section title="Messaging">
+          <Facts rows={[{ label: 'Enabled', value: effectiveSpec.a2a.enabled !== false ? 'Yes' : 'No' }]} />
+        </Section>
+      )}
+
+      <TeamAgentsCard team={team} ns={ns} />
+
+      {sessionHostNames.length > 0 && (
+        <Section
+          title="Sessions"
+          actions={<Link to="/sessions" className="text-xs font-medium text-primary-600 hover:underline">View All</Link>}
+        >
+          <SessionDrawer namespace={ns} agentNames={sessionHostNames} showAgentColumn showHeader={false} emptyMessage="No sessions in this team." />
+        </Section>
+      )}
+
+      {jobHostNames.length > 0 && (
+        <Section
+          title="Jobs"
+          actions={
+            <>
+              <span className="text-xs font-normal text-stone-400">{teamJobRows.length}</span>
+              <ActionIconButton label="Refresh" onClick={() => jobs.refetch()}>
+                <RestartIcon />
+              </ActionIconButton>
+              <Link to="/jobs" className="text-xs font-medium text-primary-600 hover:underline">View All</Link>
+            </>
+          }
+        >
+          {jobs.isLoading ? (
+            <p className="text-sm text-stone-500">Loading jobs...</p>
+          ) : jobs.error ? (
+            <p className="text-sm text-red-600">Could not load jobs: {(jobs.error as Error).message}</p>
+          ) : (
+            <AgentJobsTable namespace={ns} rows={teamJobRows} showAgentColumn emptyMessage="No jobs in this team." />
+          )}
+        </Section>
+      )}
+    </React.Fragment>
+  );
+}
+
+export const teamsKind: ResourceDetailKindSpec<NsRow<Team>> = {
   id: 'teams',
   label: 'Team',
   noun: 'team',
@@ -137,5 +326,52 @@ export const teamsKind: ResourceKindSpec<NsRow<Team>> = {
       paramName: 'group',
       fetchOne: async (ns, group) => ({ item: await api.getTeam(ns!, group), namespace: ns! }),
     },
+  },
+  detail: {
+    queryKey: (ns, group) => ['team', ns, group],
+    load: async (ns, group) => ({ item: await api.getTeam(ns!, group), namespace: ns! }),
+    enabled: (ns, group) => Boolean(ns) && Boolean(group),
+    refetchInterval: 5000,
+    getName: (r) => r.item.group,
+    getDisplayName: (r) => r.item.displayName,
+    namespaceChip: (ctx) => ctx.namespace,
+    breadcrumbs: (label) => [{ label: 'Teams', to: '/teams' }, { label }],
+    backTo: '/teams',
+    backLabel: 'Teams',
+    notFoundResource: 'Team',
+    notFoundDetail: (group, ns) => `Team "${group}" not found in namespace "${ns}".`,
+    deleteOne: (ns, group) => api.deleteTeam(ns!, group),
+    deleteTitle: 'Delete Team',
+    deleteMessage: (ctx) =>
+      `This removes the team "${ctx.name}" in "${ctx.namespace}" and its shared group secret. Agents that are still members block the deletion and stay in the team until they leave it.`,
+    deleteToastMessage: (r) => `Team "${r.item.group}" deleted`,
+    deleteErrorPrefix: 'Failed to delete team: ',
+    deleteNavigate: '/teams',
+    deleteInvalidate: ['teams'],
+    actionButtons: (ctx) => [
+      <ActionIconButton key="refresh" label="Refresh" onClick={() => ctx.refetch()}>
+        <RestartIcon />
+      </ActionIconButton>,
+    ],
+    raw: {
+      queryKey: (ns, group) => ['team', ns, group],
+      loadYaml: (_ns, _g, row) =>
+        Promise.resolve(
+          resourceToYaml({
+            apiVersion: 'kubeadp.io/v1alpha1',
+            kind: 'Team',
+            metadata: { name: row.item.group, namespace: row.namespace },
+            spec: row.item.spec ?? {},
+            status: {
+              ...(row.item.members ? { members: row.item.members.length } : {}),
+              ...(row.item.conditions ? { conditions: row.item.conditions } : {}),
+            },
+          }),
+        ),
+      resource: 'Team',
+      subtitle: (ns, group) => `${ns}/${group}`,
+    },
+    editPath: (ctx) => `/teams/${ctx.namespace}/${ctx.name}/edit`,
+    renderOverview: ({ item: row }) => <TeamOverview row={row} />,
   },
 };

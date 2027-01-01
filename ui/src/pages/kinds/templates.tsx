@@ -1,15 +1,118 @@
 // Copyright Contributors to the kubeadp project
 
-import api, { engineDisplayName, type AgentTemplate } from '../../api/client';
+import React from 'react';
+import { Link } from 'react-router-dom';
+import api, { engineDisplayName, formatHosts, type Agent, type AgentTemplate } from '../../api/client';
 import AgentTemplateForm from '../../components/AgentTemplateForm';
 import { TemplateIcon } from '../../components/EmptyState';
 import { EngineLabel } from '../../components/EngineLabel';
+import Labels from '../../components/Labels';
+import AgentStatusBadge from '../../components/AgentStatusBadge';
+import CreateButton from '../../components/CreateButton';
 import { LIST_PAGE_SIZE, useListAll } from '../../hooks/useListAll';
+import { formatConditionMessage, formatConditionType, formatReason, formatStatus } from '../../lib/conditions';
 import { templateScope } from '../../utils/templates';
 import { ageCol, countCol, nameLink, nsCol } from './columns';
-import type { ResourceKindSpec } from './types';
+import { iconGrid, iconRobot } from './icons';
+import { Section, Facts, ItemList, CodeBlock, type DetailFacts } from '../../components/detail';
+import type { DetailContext, DetailTab, ResourceDetailKindSpec } from './types';
 
-export const templatesKind: ResourceKindSpec<AgentTemplate> = {
+function TemplateOverview({ item }: { item: AgentTemplate }) {
+  const cfg = item.worker;
+  const facts: DetailFacts = [
+    { label: 'Engine', value: item.engine ? <EngineLabel engine={item.engine} /> : 'Default' },
+    { label: 'Hosted Workloads', value: formatHosts(item.hosts) },
+    { label: 'Available To', value: templateScope(item) },
+  ];
+  if (item.workspaceDir) {
+    facts.push({ label: 'Workspace Directory', span: 2, value: <span className="font-mono break-all">{item.workspaceDir}</span> });
+  }
+  if (cfg && Object.keys(cfg).length > 0) {
+    facts.push({ label: 'Agent Settings', span: 2, value: <CodeBlock code={JSON.stringify(cfg, null, 2)} /> });
+  }
+  const credentials = (item.credentials ?? []).map((c) => ({
+    name: <span className="font-mono">{c.name}</span>,
+    text: `${c.secretRef} ${c.env ? `· env ${c.env}` : c.mountPath ? `· mount ${c.mountPath}` : '· all keys as variables'}`,
+  }));
+  const plugins = (item.plugins ?? []).map((p) => ({
+    name: <span className="font-mono">{p.name}</span>,
+    tags: p.target ? [<span key="t" className={`rounded px-2 py-0.5 text-xs font-medium ${p.target === 'tui' ? 'bg-amber-100 text-amber-700' : 'bg-teal-100 text-teal-700'}`}>{p.target}</span>] : undefined,
+    text: p.options && Object.keys(p.options).length > 0 ? JSON.stringify(p.options, null, 2) : undefined,
+  }));
+  return (
+    <React.Fragment>
+      {item.labels && <Labels labels={item.labels} />}
+      <Section title="Configuration">
+        <Facts rows={facts} />
+      </Section>
+      {item.conditions && item.conditions.length > 0 && (
+        <Section title="Conditions">
+          {item.conditions.map((c) => (
+            <div key={c.type} className="mb-2 bg-white rounded-lg p-3 border border-stone-100">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium text-stone-800">{formatConditionType(c.type)}</span>
+                <span className={`rounded px-2 py-0.5 text-xs font-medium ${c.status === 'True' ? 'bg-emerald-100 text-emerald-700' : 'bg-stone-200 text-stone-600'}`}>{formatStatus(c.status)}</span>
+              </div>
+              {c.reason && <p className="text-xs text-stone-500 mt-1">Reason: {formatReason(c.reason)}</p>}
+              {c.message && <p className="text-xs text-stone-500 mt-0.5">{formatConditionMessage(c.message)}</p>}
+            </div>
+          ))}
+        </Section>
+      )}
+      {item.credentials && item.credentials.length > 0 && (
+        <Section title={`Credentials (${item.credentials.length})`}>
+          <ItemList items={credentials} />
+        </Section>
+      )}
+      {item.plugins && item.plugins.length > 0 && (
+        <Section title={`Plugins (${item.plugins.length})`}>
+          <ItemList items={plugins} />
+        </Section>
+      )}
+      {item.config && Object.keys(item.config).length > 0 && (
+        <Section title="OpenCode Config">
+          <CodeBlock code={JSON.stringify(item.config, null, 2)} />
+        </Section>
+      )}
+    </React.Fragment>
+  );
+}
+
+function TemplateAgents({ ctx }: { ctx: DetailContext<AgentTemplate> }) {
+  const agents = (ctx.extras as { referencingAgents: Agent[] } | undefined)?.referencingAgents ?? [];
+  if (agents.length === 0) {
+    return (
+      <div className="px-6 py-12 flex flex-col items-center text-center space-y-3">
+        <TemplateIcon />
+        <p className="text-sm text-stone-500">No agents use this template.</p>
+        <Link to={`/agents/create?template=${ctx.namespace}/${ctx.name}`} className="text-sm font-medium text-primary-600 hover:underline">New Agent from this Template</Link>
+      </div>
+    );
+  }
+  return (
+    <div className="px-6 py-5 space-y-2">
+      {agents.map((a) => (
+        <Link key={a.name} to={`/agents/${ctx.namespace}/${a.name}`} className="flex items-center justify-between gap-3 p-4 rounded-xl border border-stone-100 bg-stone-50 hover:border-primary-200 hover:bg-stone-100 transition-colors">
+          <div className="min-w-0">
+            <p className="font-medium text-stone-800">{a.name}</p>
+            <p className="text-xs text-stone-500">{a.namespace}</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-stone-500">{a.profile}</span>
+            <AgentStatusBadge suspended={a.serverStatus?.suspended} ready={a.serverStatus?.ready} deleting={a.serverStatus?.deleting} />
+          </div>
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+const templateTabs: DetailTab<AgentTemplate>[] = [
+  { id: 'overview', label: 'Overview', icon: iconGrid(), render: ({ item }) => <TemplateOverview item={item} /> },
+  { id: 'agents', label: 'Agents', icon: iconRobot(), count: (ctx) => ((ctx.extras as { referencingAgents?: Agent[] } | undefined)?.referencingAgents?.length ?? 0) || undefined, render: (ctx) => <TemplateAgents ctx={ctx} /> },
+];
+
+export const templatesKind: ResourceDetailKindSpec<AgentTemplate> = {
   id: 'templates',
   label: 'Template',
   noun: 'template',
@@ -89,5 +192,60 @@ export const templatesKind: ResourceKindSpec<AgentTemplate> = {
       />
     ),
     edit: { notFoundNoun: 'agent template', fetchOne: (ns, name) => api.getAgentTemplate(ns!, name) },
+  },
+  detail: {
+    queryKey: (ns, name) => ['agent-template', ns, name],
+    load: (ns, name) => api.getAgentTemplate(ns!, name),
+    useExtras: (ns, name) => {
+      const { data } = useListAll<Agent>(
+        ['template-agents', ns, name],
+        (offset) =>
+          api
+            .listAgents(ns!, {
+              labelSelector: `kubeadp.io/agent-template=${name}`,
+              limit: LIST_PAGE_SIZE,
+              offset,
+            })
+            .then((res) => ({ items: res.agents, total: res.total })),
+        {
+          enabled: Boolean(ns) && Boolean(name),
+          refetchInterval: (query: { state: { data?: unknown[] } }) =>
+            ((query.state.data ?? []) as Agent[]).some((a) => !a.serverStatus?.suspended && !a.serverStatus?.ready)
+              ? 5000
+              : 15000,
+        },
+      );
+      return { referencingAgents: data ?? [] };
+    },
+    enabled: (ns, name) => Boolean(ns) && Boolean(name),
+    getName: (t) => t.name,
+    namespaceChip: (ctx) => ctx.namespace,
+    breadcrumbs: (label) => [{ label: 'Templates', to: '/templates' }, { label }],
+    backTo: '/templates',
+    backLabel: 'Templates',
+    notFoundResource: 'Template',
+    notFoundDetail: (name, ns) => `The agent template "${name}" in namespace "${ns}" does not exist.`,
+    deleteOne: (ns, name) => api.deleteAgentTemplate(ns!, name),
+    deleteTitle: 'Delete Template',
+    deleteMessage: (ctx) => `Are you sure you want to delete template "${ctx.name}"? This action cannot be undone.`,
+    deleteToastMessage: (t) => `Template "${t.name}" deleted`,
+    deleteErrorPrefix: 'Failed to delete template: ',
+    deleteNavigate: '/templates',
+    deleteInvalidate: ['agent-templates'],
+    actionButtons: (ctx) => [
+      <CreateButton
+        key="create"
+        items={[{ label: 'Agent', to: `/agents/create?template=${ctx.namespace}/${ctx.name}` }]}
+      />,
+    ],
+    raw: {
+      queryKey: (ns, name) => ['agent-template', ns, name],
+      loadYaml: (ns, name) => api.getAgentTemplateYaml(ns!, name),
+      resource: 'AgentTemplate',
+      subtitle: (ns, name) => `${ns}/${name}`,
+    },
+    editPath: (ctx) => `/templates/${ctx.namespace}/${ctx.name}/edit`,
+    tabs: templateTabs,
+    renderOverview: ({ item }) => <TemplateOverview item={item} />,
   },
 };

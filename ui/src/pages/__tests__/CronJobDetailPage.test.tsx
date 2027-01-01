@@ -1,9 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
+import api from '../../api/client';
 import { renderWithProviders } from '../../test/utils';
-import CronJobDetailPage from '../CronJobDetailPage';
+import ResourceDetailPage from '../ResourceDetailPage';
+import { cronjobsKind } from '../kinds/cronjobs';
 import { Route, Routes } from 'react-router-dom';
 import { mockCronJobs, mockCronJobHistory } from '../../mocks/data';
 
@@ -20,7 +23,7 @@ vi.mock('../../components/RawYamlPanel', () => ({
 function renderCronJobDetailPage(namespace: string, name: string) {
   return renderWithProviders(
     <Routes>
-      <Route path="/cronjobs/:namespace/:name" element={<CronJobDetailPage />} />
+      <Route path="/cronjobs/:namespace/:name" element={<ResourceDetailPage spec={cronjobsKind} />} />
     </Routes>,
     { initialEntries: [`/cronjobs/${namespace}/${name}`] }
   );
@@ -84,6 +87,24 @@ describe('CronJobDetailPage', () => {
     await waitFor(() => {
       const runNowButton = screen.getByRole('button', { name: 'Run Now: the limit of 1 retained jobs is reached' });
       expect(runNowButton).toBeDisabled();
+    });
+  });
+
+  it('refreshes the history after Run Now', async () => {
+    const historySpy = vi.spyOn(api, 'getCronJobHistory');
+    vi.spyOn(api, 'triggerCronJob').mockResolvedValue({} as never);
+    renderCronJobDetailPage('default', 'daily-vuln-scan');
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Run Now' })).toBeInTheDocument();
+    });
+    const callsBefore = historySpy.mock.calls.length;
+    expect(callsBefore).toBeGreaterThanOrEqual(1);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Run Now' }));
+
+    await waitFor(() => {
+      expect(historySpy.mock.calls.length).toBeGreaterThan(callsBefore);
     });
   });
 });
