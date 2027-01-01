@@ -3,7 +3,7 @@
 
 Consumed by tests/coverage/inventory.py (report & --gate) and available to
 stress/system/UI tooling so all suites share one definition of:
-  - REST routes (internal/server/authz.go RouteAuthzTable)
+  - REST routes (internal/server/routes.go single route table, RBAC rows)
   - CRDs & schema validation rules (charts/kubeadp/crds/*.yaml)
   - UI routes (ui/src/App.tsx) and sidebar entries (ui/src/components/Layout.tsx)
 """
@@ -27,9 +27,9 @@ HTTP_METHODS = {
 }
 
 ROUTE_RE = re.compile(
-    r'\{\s*Method:\s*http\.(Method\w+),\s*Pattern:\s*"([^"]+)",\s*'
-    r'Resource:\s*"([^"]+)",\s*Verb:\s*"([^"]+)"'
-    r'(?:,\s*Subresource:\s*"([^"]+)")?\s*\}'
+    r'\{\s*http\.(Method\w+),\s*"([^"]+)",\s*'
+    r'(?:rbac\("([^"]+)",\s*"([^"]+)",\s*"([^"]*)"\)'
+    r'|right\s*\{\s*kind:\s*\w+\s*\})'
 )
 
 UI_ROUTE_RE = re.compile(
@@ -48,10 +48,22 @@ def read_text(path: pathlib.Path) -> str:
 
 
 def load_rest_routes() -> list[dict[str, str]]:
-    """Return every route entry from internal/server/authz.go RouteAuthzTable."""
-    text = read_text(REPO_ROOT / "internal" / "server" / "authz.go")
+    """Return every RBAC row of the single route table in routes.go.
+
+    The route table is the one source of truth for the REST surface; a row
+    carrying an explicit RBAC permission (rbac(resource, verb, subresource))
+    is exactly what the old RouteAuthzTable projected. Rows with a
+    right{kind: ...} rule (public / signed-in / own-token) have no RBAC
+    permission and are not part of the authorization surface.
+    """
+    text = read_text(REPO_ROOT / "internal" / "server" / "routes.go")
+    start = text.find("var routes = []route{")
+    block = text[start:] if start != -1 else ""
     routes: list[dict[str, str]] = []
-    for m in ROUTE_RE.finditer(text):
+    for m in ROUTE_RE.finditer(block):
+        if m.group(3) is None:
+            # A right{kind: ...} row: no RBAC permission to report.
+            continue
         method = HTTP_METHODS.get(m.group(1), m.group(1))
         routes.append(
             {
