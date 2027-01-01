@@ -587,7 +587,10 @@ impl JobMetadata {
 
     pub fn delete(state_root: &Path, job_id: &str) -> Result<()> {
         let db = crate::state::StateDb::open(state_root)?;
-        db.jobs().delete(job_id)
+        db.jobs().delete(job_id)?;
+        // The job's entry leaves the per-job commit cache with the job.
+        crate::core::git::evict_worktree_commits(job_id);
+        Ok(())
     }
 }
 
@@ -4400,7 +4403,8 @@ plain line from attempt two
         });
 
         // Newest first; the newest (== the job's tip) is what becomes `commit`.
-        let commits = crate::core::git::worktree_job_commits(&wt, "main", None);
+        let commits =
+            crate::core::git::worktree_job_commits(&wt, "main", None, "job-commits-two", true);
         assert_eq!(commits.len(), 2, "two job commits: {commits:?}");
         assert_eq!(commits[0], tip, "newest commit is the tip: {commits:?}");
         // The base commit is never reported as one of the job's commits.
@@ -4420,15 +4424,23 @@ plain line from attempt two
             git_in(&empty, &["commit", "-q", "-m", "base"]).ok_or(())?;
             Ok(())
         });
-        let none = crate::core::git::worktree_job_commits(&empty, "main", None);
+        let none =
+            crate::core::git::worktree_job_commits(&empty, "main", None, "job-commits-none", true);
         assert!(none.is_empty(), "no job commits -> empty: {none:?}");
 
         // A missing worktree and an empty base ref both yield none.
+        assert!(crate::core::git::worktree_job_commits(
+            &temp.path().join("nope"),
+            "main",
+            None,
+            "job-commits-missing",
+            true
+        )
+        .is_empty());
         assert!(
-            crate::core::git::worktree_job_commits(&temp.path().join("nope"), "main", None)
+            crate::core::git::worktree_job_commits(&wt, "", None, "job-commits-nobase", true)
                 .is_empty()
         );
-        assert!(crate::core::git::worktree_job_commits(&wt, "", None).is_empty());
     }
 
     #[test]

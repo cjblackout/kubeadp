@@ -56,6 +56,61 @@ curl -s $API/jobs/$JID/result > /work/result.json; head -c 800 /work/result.json
 grep -q 'MOCK-OK' /work/result.json && ok job-result-text || bad job-result-text
 echo "--- job log (head) ---"; curl -s $API/jobs/$JID/log | head -c 1200; echo
 echo "--- events (SSE, 5s) ---"; timeout 5 curl -sN $API/jobs/$JID/events | head -c 600; echo
+echo "== step 3b: the seeded deps tree links into the image =="
+CFG="$HOME/.config/opencode"
+[ -d "$CFG/node_modules" ] && [ ! -L "$CFG/node_modules" ] && ok nm-real-dir || bad nm-real-dir
+[ -d "$CFG/node_modules/@opencode" ] && [ ! -L "$CFG/node_modules/@opencode" ] && ok scope-real-dir || bad scope-real-dir
+LINK=$(readlink "$CFG/node_modules/@opencode/plugin" 2>/dev/null)
+[ "$LINK" = "/opt/opencode-deps/node_modules/@opencode/plugin" ] && ok plugin-linked || bad plugin-linked-"${LINK:-none}"
+[ -f "$CFG/package-lock.json" ] && ok lock-present || bad lock-present
+# tree snapshot: file types, paths and link targets of node_modules + lock mtime
+snap() { (cd "$CFG" && find node_modules -mindepth 1 -maxdepth 2 -printf '%y %p %l\n' 2>/dev/null | sort; stat -c '%Y' package-lock.json 2>/dev/null); }
+# A plugin that imports @opencode/plugin (and, later, a user package): opencode
+# must load it from the linked tree WITHOUT an install (no egress in this pod).
+mkdir -p "$CFG/plugin/smoke-deps/plugin"
+cat > "$CFG/plugin/smoke-deps/plugin/index.js" <<'M'
+import * as P from "@opencode/plugin";
+import { writeFileSync } from "node:fs";
+export default { id: "smoke-deps", setup: async () => { writeFileSync(process.cwd() + "/smoke-deps-loaded", String(P)); } };
+M
+node -e 'const fs=require("fs");const p=process.env.HOME+"/.config/opencode/opencode.json";const j=JSON.parse(fs.readFileSync(p,"utf8"));j.plugin=j.plugin||[];const d=process.env.HOME+"/.config/opencode/plugin/smoke-deps/plugin";if(!j.plugin.includes(d))j.plugin.push(d);fs.writeFileSync(p,JSON.stringify(j));'
+snap > /work/tree-before
+find /workspace -name smoke-deps-loaded -delete 2>/dev/null || true
+curl -s -X POST $API/jobs -H 'content-type: application/json' -d '{"project":"proj","prompt":"deps proof","engine":"opencode","model":"mock/mock-1","sandbox":false}' > /work/start2.json
+JID2=$(grep -o "Job '[0-9a-f]*'" /work/start2.json | head -1 | sed -E "s/Job '([0-9a-f]+)'/\1/")
+echo "deps-proof job id: $JID2"; [ -n "$JID2" ] && ok job2-started || { bad job2-started; cat /work/start2.json; }
+for i in $(seq 1 90); do S2=$(st $JID2); case "$S2" in done|failed|self-terminated|incomplete|quota-exhausted) break;; esac; sleep 2; done
+echo "deps-proof job status=$S2"; [ "$S2" = done ] && ok job2-done || bad job2-done-$S2
+MARK=$(find /workspace -name smoke-deps-loaded 2>/dev/null | head -1)
+[ -n "$MARK" ] && ok plugin-loaded || bad plugin-loaded
+snap > /work/tree-after
+if diff -q /work/tree-before /work/tree-after >/dev/null 2>&1; then ok tree-unchanged; else bad tree-unchanged; diff /work/tree-before /work/tree-after | head -20; fi
+echo "== step 3c: a user package.json with one more dependency still works =="
+mkdir -p "$CFG/node_modules/smoke-user-dep"
+echo '{"name":"smoke-user-dep","version":"1.0.0","main":"index.js"}' > "$CFG/node_modules/smoke-user-dep/package.json"
+echo 'module.exports = 42;' > "$CFG/node_modules/smoke-user-dep/index.js"
+# the user adds a dependency (a real install: package dir, package.json and lock entry)
+node -e 'const fs=require("fs");const c=process.env.HOME+"/.config/opencode";const p=JSON.parse(fs.readFileSync(c+"/package.json","utf8"));p.dependencies=p.dependencies||{};p.dependencies["smoke-user-dep"]="1.0.0";fs.writeFileSync(c+"/package.json",JSON.stringify(p));const l=JSON.parse(fs.readFileSync(c+"/package-lock.json","utf8"));l.packages[""].dependencies["smoke-user-dep"]="1.0.0";l.packages["node_modules/smoke-user-dep"]={version:"1.0.0"};fs.writeFileSync(c+"/package-lock.json",JSON.stringify(l));'
+cp "$CFG/package.json" /work/user-pkg-before
+cp "$CFG/package-lock.json" /work/user-lock-before
+cat > "$CFG/plugin/smoke-deps/plugin/index.js" <<'M'
+import * as P from "@opencode/plugin";
+import * as U from "smoke-user-dep";
+import { writeFileSync } from "node:fs";
+export default { id: "smoke-deps", setup: async () => { writeFileSync(process.cwd() + "/smoke-deps-loaded", P && U ? "loaded" : "missing"); } };
+M
+find /workspace -name smoke-deps-loaded -delete 2>/dev/null || true
+curl -s -X POST $API/jobs -H 'content-type: application/json' -d '{"project":"proj","prompt":"user dep proof","engine":"opencode","model":"mock/mock-1","sandbox":false}' > /work/start3.json
+JID3=$(grep -o "Job '[0-9a-f]*'" /work/start3.json | head -1 | sed -E "s/Job '([0-9a-f]+)'/\1/")
+echo "user-dep job id: $JID3"; [ -n "$JID3" ] && ok job3-started || { bad job3-started; cat /work/start3.json; }
+for i in $(seq 1 90); do S3=$(st $JID3); case "$S3" in done|failed|self-terminated|incomplete|quota-exhausted) break;; esac; sleep 2; done
+echo "user-dep job status=$S3"; [ "$S3" = done ] && ok job3-done || bad job3-done-$S3
+MARK2=$(find /workspace -name smoke-deps-loaded 2>/dev/null | head -1)
+[ -n "$MARK2" ] && grep -q loaded "$MARK2" && ok user-dep-resolved || bad user-dep-resolved
+cmp -s /work/user-pkg-before "$CFG/package.json" && ok user-pkg-untouched || bad user-pkg-untouched
+cmp -s /work/user-lock-before "$CFG/package-lock.json" && ok user-lock-untouched || bad user-lock-untouched
+[ -d "$CFG/node_modules/smoke-user-dep" ] && [ ! -L "$CFG/node_modules/smoke-user-dep" ] && ok user-pkg-dir-real || bad user-pkg-dir-real
+[ "$(readlink "$CFG/node_modules/@opencode/plugin" 2>/dev/null)" = "/opt/opencode-deps/node_modules/@opencode/plugin" ] && ok plugin-still-linked || bad plugin-still-linked
 echo "== step 4: retry resumes the same conversation =="
 curl -s -X POST $API/jobs/$JID/retry -H 'content-type: application/json' -d '{"prompt":"and again"}' | head -c 300; echo
 sleep 3
