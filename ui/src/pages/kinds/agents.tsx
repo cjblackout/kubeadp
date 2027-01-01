@@ -402,7 +402,7 @@ function GitSyncSection({ agent }: { agent: Agent }) {
             <p className="text-sm text-amber-700 font-medium">Rollout pending</p>
           </div>
           <p className="text-xs text-amber-600 mt-1">
-            {agent.conditions.find((c) => c.type === 'GitSyncPending')?.message}
+            {agent.conditions?.find((c) => c.type === 'GitSyncPending')?.message}
           </p>
         </div>
       )}

@@ -12,6 +12,7 @@ import CreateButton from '../../components/CreateButton';
 import { LIST_PAGE_SIZE, useListAll } from '../../hooks/useListAll';
 import { formatConditionMessage, formatConditionType, formatReason, formatStatus } from '../../lib/conditions';
 import { templateScope } from '../../utils/templates';
+import { ageCol, countCol, nameLink, nsCol } from './columns';
 import { iconGrid, iconRobot } from './icons';
 import { Section, Facts, ItemList, CodeBlock, type DetailFacts } from '../../components/detail';
 import type { DetailContext, DetailTab, ResourceDetailKindSpec } from './types';
