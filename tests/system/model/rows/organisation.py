@@ -1416,23 +1416,10 @@ c.rows(
 # scenarios of use
 # ---------------------------------------------------------------------------
 # The "object" lines for the kinds of this area (Project, Team, A2APolicy,
-# Role) and the loop limit of the "messages between agents" lines. All are
-# real-only: the fake product does not emulate the behaviors they prove (a
-# deletion refused because the object is still referenced, the Team
-# finalizer, the 253-character name limit, the A2A message hop and rate
-# limits), so a fake run is recorded with the offline marker, exactly like
-# the journeys. The console way of the object lines belongs to cov-console
-# and the other kinds to other areas; model/areas/organisation.md records
-# the split.
-
-def _real_only(world, label) -> bool:
-    """Offline marker: the scenario proves real-cluster behavior the fake
-    product does not emulate (see the section header)."""
-    if world.ctx.env.mode != "real":
-        world.ctx.assert_eq(label + ".real-only", world.ctx.env.mode, "fake")
-        return True
-    return False
-
+# Role) and the loop limit of the "messages between agents" lines. The
+# console way of the object lines belongs to cov-console and the other kinds
+# to other areas: for those dimensions the scenarios say NotClaimed, and
+# model/areas/organisation.md records the split.
 
 def _tag() -> str:
     return "x%d" % (int(time.time() * 1000) % 100000000)
@@ -1659,8 +1646,6 @@ def _cleanup(ctx, extra):
 
 @c.scenario("messages between agents: the limit of messages and hops stops a loop")
 def loop_limits(world, **_):
-    if _real_only(world, "org.loop-limit"):
-        return
     ctx = world.ctx
     ns = ctx.env.namespace
     cluster, rest = ctx.env.cluster, ctx.env.rest
@@ -1724,16 +1709,19 @@ def loop_limits(world, **_):
         _cleanup(ctx, [("agent", agent), ("project", proj)])
 
 
-def _object_gate(kind, way):
-    return kind in _K8S and way != "console"
+def _object_way(kind, way):
+    """The object lines claim only the kubectl and rest ways of the kinds of
+    this area; every other dimension is claimed elsewhere (cov-console for
+    the console way, the other areas for their kinds)."""
+    if way == "console":
+        raise c.NotClaimed("the console way of the object lines is cov-console's")
+    if kind not in _K8S:
+        raise c.NotClaimed("the %s object line is another area's" % kind)
 
 
 @c.scenario("object: is created with the least and with all fields, and reads back equal")
 def obj_created_readback(world, kind=None, way=None, **_):
-    if not _object_gate(kind, way):
-        return
-    if _real_only(world, "org.object-created-%s-%s" % (kind, way)):
-        return
+    _object_way(kind, way)
     ctx = world.ctx
     ns = ctx.env.namespace
     cluster = ctx.env.cluster
@@ -1756,10 +1744,7 @@ def obj_created_readback(world, kind=None, way=None, **_):
 
 @c.scenario("object: is changed, and the change is in the cluster")
 def obj_changed(world, kind=None, way=None, **_):
-    if not _object_gate(kind, way):
-        return
-    if _real_only(world, "org.object-changed-%s-%s" % (kind, way)):
-        return
+    _object_way(kind, way)
     ctx = world.ctx
     ns = ctx.env.namespace
     cluster = ctx.env.cluster
@@ -1794,10 +1779,9 @@ _WRONG = {
 
 @c.scenario("object: with a wrong value names the field")
 def obj_wrong_value(world, kind=None, way=None, **_):
-    if kind not in _WRONG or way == "console":
-        return
-    if _real_only(world, "org.object-wrong-%s-%s" % (kind, way)):
-        return
+    _object_way(kind, way)
+    if kind not in _WRONG:
+        raise c.NotClaimed("the %s object line is another area's" % kind)
     ctx = world.ctx
     ns = ctx.env.namespace
     cluster, rest = ctx.env.cluster, ctx.env.rest
@@ -1822,10 +1806,7 @@ def obj_wrong_value(world, kind=None, way=None, **_):
 
 @c.scenario("object: is deleted, asks before in the console, and names what depends on it")
 def obj_deleted(world, kind=None, way=None, **_):
-    if not _object_gate(kind, way):
-        return
-    if _real_only(world, "org.object-deleted-%s-%s" % (kind, way)):
-        return
+    _object_way(kind, way)
     ctx = world.ctx
     ns = ctx.env.namespace
     cluster, rest = ctx.env.cluster, ctx.env.rest
@@ -1837,6 +1818,17 @@ def obj_deleted(world, kind=None, way=None, **_):
     try:
         ok, _c, _t = _obj_create(ctx, kind, name, ns, way, _least_spec(kind))
         ctx.assert_eq("object %s created for delete (%s)" % (kind, way), ok, True)
+        # Read the object back through the way that created it: a product
+        # that stores nothing cannot carry the deletion proof.
+        if way == "kubectl":
+            obj = cluster.get(_K8S[kind], name, ns) or {}
+            ctx.assert_eq("object %s is there before delete (%s)" % (kind, way),
+                          (obj.get("metadata") or {}).get("name"), name)
+        else:
+            code, _b = rest.get_json("/api/v1/namespaces/%s/%s/%s" %
+                                     (ns, _BASE[kind], name))
+            ctx.assert_eq("object %s is there before delete (%s)" % (kind, way),
+                          code, 200)
         if kind in ("Project", "Team") and way == "rest":
             cluster.create_project(proj, ns, {})
             extra.append(("project", proj))
@@ -1906,10 +1898,7 @@ def obj_deleted(world, kind=None, way=None, **_):
 
 @c.scenario("object: with a name at the longest length, and one longer, behaves as documented")
 def obj_name_length(world, kind=None, way=None, **_):
-    if not _object_gate(kind, way):
-        return
-    if _real_only(world, "org.object-name-%s-%s" % (kind, way)):
-        return
+    _object_way(kind, way)
     ctx = world.ctx
     ns = ctx.env.namespace
     cluster, rest = ctx.env.cluster, ctx.env.rest
