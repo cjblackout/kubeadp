@@ -277,6 +277,10 @@ impl Default for SandboxPolicy {
                 PathBuf::from("/sbin"),
                 PathBuf::from("/etc"),
                 PathBuf::from("/opt/tools"),
+                // The prebaked @opencode/plugin tree the seeded opencode
+                // config dir links into (agent images only; missing paths
+                // are skipped with a note, so other images are unaffected).
+                PathBuf::from("/opt/opencode-deps"),
             ],
             ro_binds: Vec::new(),
             shared_rw: default_shared_rw(),
