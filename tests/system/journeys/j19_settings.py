@@ -106,7 +106,7 @@ def _rows_for(c, created, settings):
 def _stored(w, r):
     """The value the product stored at the row's path: the truth the
     change is compared against."""
-    node = (w.get(r.kind).get("spec") or {})
+    node = w.get(r.kind)  # the path of a row starts at the object: spec.suspend
     for part in r.path.split("."):
         if not isinstance(node, dict):
             return None
