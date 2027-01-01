@@ -55,6 +55,7 @@ from rows.shared import (mesh_token, probe_job as _run_job,
 from rest import RestClient
 from rows.support import (_ensure_configmap, _ensure_secret, _in_cluster,
                           _open_ws, _term_ws, _ws_read)
+from truth import resource
 
 _PREFIX = "cov-org"
 _MESH_TEAM = _PREFIX + "-mesh"
@@ -1584,12 +1585,25 @@ def _agent_spec(ctx, proj, team):
             "projects": [{"name": proj}], "teamRef": {"name": team}}
 
 
+def _gone(ctx, kind, name, ns):
+    """The deletion of a 'finally' (RULES.md rule 4): 'not found' is
+    gone; every other failure is reported. Offline, the world's store
+    keeps it."""
+    cluster = ctx.env.cluster
+    if getattr(ctx.env, "mode", "real") != "real":
+        cluster.delete_kind(kind, name, ns)
+        return
+    try:
+        cluster._run("kubectl", "delete", resource(kind), name, "-n", ns,
+                     "--wait=false")
+    except Exception as e:
+        if "NotFound" not in str(e):
+            raise
+
+
 def _cleanup(ctx, extra):
     for k, n in extra:
-        try:
-            ctx.env.cluster.delete_kind(k, n, ctx.env.namespace, wait=False)
-        except Exception:
-            pass
+        _gone(ctx, k, n, ctx.env.namespace)
 
 
 @c.scenario("messages between agents: the limit of messages and hops stops a loop")
@@ -2113,12 +2127,8 @@ def obj_fifty(world, kind=None, way=None, **_):
                           ((b or {}).get("cronJobs") or [{}])[0].get("name"), one)
     finally:
         if in_cluster:
-            try:
-                cluster._run("kubectl", "delete", "cronjobs.kubeadp.io",
-                             "-n", ns, "-l", label, "--wait=false",
-                             allow_fail=True)
-            except Exception:
-                pass
+            cluster._run("kubectl", "delete", "cronjobs.kubeadp.io",
+                         "-n", ns, "-l", label, "--wait=false")
         _cleanup(ctx, [("agent", agent)])
 
 
@@ -3136,10 +3146,7 @@ def clean_ttl(world, run=None, **_):
         ctx.assert_in("clean.ttl the report names the job", a, logs)
     finally:
         for j in (a, b):
-            try:
-                cluster.delete_kind("job", j, ns)
-            except Exception:
-                pass
+            _gone(ctx, "job", j, ns)
         if saved is not None:
             _config_set(world, saved, "clean.ttl.restore")
         _cleanup(ctx, [("agent", agent), ("project", proj)])
@@ -3195,10 +3202,8 @@ def clean_untouched(world, run=None, **_):
                       (cluster.get("job", c_, ns) or {}).get("status", {})
                       .get("phase") in ("Running", "Queued"), True)
     finally:
-        try:
+        if not _job_gone(cluster, ns, c_):
             cluster.free_job(c_, ns)
-        except Exception:
-            pass
         if saved is not None:
             _config_set(world, saved, "clean.untouched.restore")
         p.cleanup()
@@ -3365,10 +3370,7 @@ def clean_backlog(world, run=None, **_):
             ctx.assert_in("clean.backlog the report names %s" % n, n, logs)
     finally:
         for n in names:
-            try:
-                cluster.delete_kind("job", n, ns)
-            except Exception:
-                pass
+            _gone(ctx, "job", n, ns)
         if saved is not None:
             _config_set(world, saved, "clean.backlog.restore")
         _cleanup(ctx, [("agent", agent), ("project", proj)])
@@ -3416,12 +3418,8 @@ def _load_open(world, label, reason, n_agents=1):
     try:
         raise c.NotClaimed(reason)
     finally:
-        ns = world.ctx.env.namespace
         for a in agents:
-            try:
-                world.ctx.env.cluster.delete_agent(a, ns)
-            except Exception:
-                pass
+            _gone(world.ctx, "agent", a, world.ctx.env.namespace)
 
 
 def _load_reason(job):
@@ -3731,25 +3729,18 @@ def _load_finish(world, agents, tag, sessions, crons):
     ctx = world.ctx
     ns, cluster, rest = ctx.env.namespace, ctx.env.cluster, ctx.env.rest
     base = rest.base + "/api/v1/namespaces/%s" % ns
-    try:
-        cluster._run("kubectl", "delete", "jobs.kubeadp.io", "-n", ns,
-                     "-l", "org-load=%s" % tag, "--wait=false",
-                     allow_fail=True)
-        for cname in crons:
-            for j in cluster.list_labeled("job", ns, "kubeadp.io/cronjob",
-                                          cname) or []:
-                cluster.delete_kind("job", j["metadata"]["name"], ns)
-            rest.delete(base + "/cronjobs/%s" % cname)
-        for sname in sessions:
-            rest.post_json(base + "/agentsessions/%s/stop" % sname, {})
-            rest.delete(base + "/agentsessions/%s" % sname)
-    except Exception:
-        pass
+    cluster._run("kubectl", "delete", "jobs.kubeadp.io", "-n", ns,
+                 "-l", "org-load=%s" % tag, "--wait=false")
+    for cname in crons:
+        for j in cluster.list_labeled("job", ns, "kubeadp.io/cronjob",
+                                      cname) or []:
+            cluster.delete_kind("job", j["metadata"]["name"], ns)
+        rest.delete(base + "/cronjobs/%s" % cname)
+    for sname in sessions:
+        rest.post_json(base + "/agentsessions/%s/stop" % sname, {})
+        _gone(ctx, "agentsession", sname, ns)
     for a in agents:
-        try:
-            cluster.delete_agent(a, ns)
-        except Exception:
-            pass
+        _gone(ctx, "agent", a, ns)
 
 
 def _load_job_items(day, ns, tag, agent_of, count):
@@ -3918,7 +3909,7 @@ def load_viewers(world):
     if not _in_cluster(world):
         ctx.assert_eq("load.viewers.offline", True, False)
     try:
-        got, lock = [], threading.Lock()
+        got, errors, lock = [], [], threading.Lock()
 
         def _viewer():
             frames = 0
@@ -3930,13 +3921,15 @@ def load_viewers(world):
                         for _op, _payload in _ws_read(ws, timeout_s=10.0):
                             frames = 1
                             break
-                except Exception:
-                    frames = 0
+                except Exception as e:
+                    with lock:
+                        errors.append("viewer read: %s" % e)
                 finally:
                     try:
                         ws.close()
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        with lock:
+                            errors.append("viewer close: %s" % e)
             with lock:
                 got.append(frames)
 
@@ -3955,17 +3948,12 @@ def load_viewers(world):
             t.join(150.0)
         ctx.assert_eq("load.viewers.seen", len(got), 30)
         ctx.assert_eq("load.viewers.frames", sum(got), 30)
+        ctx.assert_eq("load.viewers.errors", sorted(errors), [])
     finally:
-        try:
-            rest.post_json(base + "/agentsessions/%s/stop" % sname, {})
-            rest.delete(base + "/agentsessions/%s" % sname)
-        except Exception:
-            pass
+        rest.post_json(base + "/agentsessions/%s/stop" % sname, {})
+        _gone(ctx, "agentsession", sname, ns)
         for a in agents:
-            try:
-                cluster.delete_agent(a, ns)
-            except Exception:
-                pass
+            _gone(ctx, "agent", a, ns)
 
 
 @c.scenario("load: the memory of controller, server and agent is flat "
@@ -4107,11 +4095,8 @@ def load_busy(world):
         ctx.assert_eq("load.busy.quiet.b.wait.ok", b_wait <= 180.0, True)
         ctx.assert_eq("load.busy.quiet.c.wait.ok", c_wait <= 180.0, True)
     finally:
-        for n in [warm_name] + [n for n in quiet_names if n]:
-            try:
-                cluster.delete_kind("job", n, ns)
-            except Exception:
-                pass
+        for n in [x for x in [warm_name] + quiet_names if x]:
+            _gone(ctx, "job", n, ns)
         _load_finish(world, agents, tag, [], [])
 
 
@@ -4165,15 +4150,10 @@ def load_rate(world):
         code, _b = _send(99)
         ctx.assert_eq("load.rate.next.minute", code, 200)
     finally:
-        try:
-            cluster.delete_kind("job", job, ns)
-        except Exception:
-            pass
+        if job:
+            _gone(ctx, "job", job, ns)
         for a in agents:
-            try:
-                cluster.delete_agent(a, ns)
-            except Exception:
-                pass
+            _gone(ctx, "agent", a, ns)
 
 
 @c.scenario("load: all of it again while faults of the parts happen in "
