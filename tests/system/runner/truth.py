@@ -952,6 +952,16 @@ class Cluster:
         self._run("kubectl", "delete", "pod", name, "-n", namespace,
                   "--ignore-not-found", "--wait=false")
 
+    def server_ref(self) -> str:
+        """The name of the operator server Deployment beside the controller, by its label."""
+        out = self._run("kubectl", "get", "deployment", "-n", self.controller_ref()[0],
+                        "-l", "app.kubernetes.io/component=server", "-o",
+                        "jsonpath={.items[*].metadata.name}")
+        names = (out or "").split()
+        if len(names) != 1:
+            raise ClusterError("expected one server Deployment, found %r" % names)
+        return names[0]
+
     def controller_ref(self) -> tuple:
         """(namespace, name) of the operator controller Deployment, found by
         label; KUBEADP_CONTROLLER_DEPLOYMENT=<ns>/<name> overrides."""

@@ -20,6 +20,7 @@ proves nothing is worse than an open point. Each rule names what enforces it;
 | 12 | A scenario of the mock engine that a test names exists; an unknown one is an error, not an empty answer. | `test_rules.py::test_the_named_mock_scenarios_exist` |
 | 13 | A measurement is read from the product. What cannot be read raises `NotClaimed`, it never returns a constant. | `test_rules.py::test_no_value_is_made_up` |
 | 14 | Nothing is merged before all checks have passed. | `accept.sh` |
+| 15 | A sweep puts each independent step into `ctx.part(...)`: a failed step fails the case, the steps that passed keep their points. No part passes on the empty product. | `framework.py`, `run.py --self-proof` |
 
 ## Questions a program cannot answer
 

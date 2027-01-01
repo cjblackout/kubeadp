@@ -1,6 +1,7 @@
 # Copyright Contributors to the kubeadp project
 """The rules of RULES.md that a program can check on the scenarios themselves."""
 import ast
+import builtins
 import inspect
 import re
 import sys
@@ -29,7 +30,7 @@ _DEFAULT = (None, "", 0, False, {}, [])
 _SHELL_NOOP = re.compile(r";\s*true\b|\|\|\s*true\b|2>\s*/dev/null"
                          r"|&>\s*/dev/null|(?<![0-9&])>\s*/dev/null")
 # The number of lines on the day of the rule; a new one raises it.
-LINES = 223
+LINES = 228
 
 
 def _is_default(node) -> bool:
@@ -232,6 +233,31 @@ class Rules(unittest.TestCase):
                 for n in ast.walk(ast.parse(file.read_text())):
                     if isinstance(n, ast.IfExp) and ast.dump(n.body) == ast.dump(n.orelse):
                         found.append("%s:%d" % (file.name, n.lineno))
+        self.assertEqual(found, [])
+
+    def test_every_name_is_defined(self):
+        """A name that nothing defines fails on the cluster only."""
+        found = []
+        for folder in ("model", "runner", "journeys", "lib"):
+            for file in sorted((SYSTEM / folder).rglob("*.py")):
+                known, used, star = set(dir(builtins)) | {"__file__"}, [], False
+                for n in ast.walk(ast.parse(file.read_text())):
+                    if isinstance(n, (ast.FunctionDef, ast.ClassDef)):
+                        known.add(n.name)
+                    elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                        star = star or any(a.name == "*" for a in n.names)
+                        known.update((a.asname or a.name).split(".")[0] for a in n.names)
+                    elif isinstance(n, ast.arg):
+                        known.add(n.arg)
+                    elif isinstance(n, ast.ExceptHandler) and n.name:
+                        known.add(n.name)
+                    elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+                        used.append(n)
+                    elif isinstance(n, ast.Name):
+                        known.add(n.id)
+                if not star:
+                    found += ["%s:%d %s" % (file.name, n.lineno, n.id)
+                              for n in used if n.id not in known]
         self.assertEqual(found, [])
 
     def test_no_line_is_lost(self):
