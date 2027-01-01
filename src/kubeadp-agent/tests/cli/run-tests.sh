@@ -311,7 +311,7 @@ dump_job_diagnostics() {
 # wait_state <id> <want|terminal> [timeout_secs] -> 0 when reached (prints last status otherwise)
 wait_state() {
   local id="$1" want="${2:-terminal}" secs="${3:-60}" i s t
-  local -A terminal_map=([done]=1 [failed]=1 [killed]=1 [self-terminated]=1 [incomplete]=1 [quota-exhausted]=1)
+  local -A terminal_map=([done]=1 [failed]=1 [killed]=1 [self-terminated]=1 [incomplete]=1 [quota-exhausted]=1 [interrupted]=1)
   s=""
   for i in $(seq 1 "$((secs * 2))"); do
     s=$(get_status "$id")
