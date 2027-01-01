@@ -1346,6 +1346,15 @@ def job_worker(job: Dict[str, Any]) -> Dict[str, Any]:
     return status.get("worker") or {}
 
 
+def job_state(job: Optional[Dict[str, Any]]) -> str:
+    """The state of a Job as a user reads it: its phase, or Paused. A paused
+    Job keeps the phase Running; the worker status says that it is paused."""
+    phase = ((job or {}).get("status") or {}).get("phase") or ""
+    if phase == "Running" and job_worker(job or {}).get("status") == "paused":
+        return "Paused"
+    return phase
+
+
 def wait_worker_worktree(cluster: Any, name: str, namespace: str,
                          timeout_s: float = 120.0) -> Dict[str, Any]:
     """Re-read a Job CR until the worker has mirrored its worktree.
