@@ -123,6 +123,8 @@ def job_to_response(job: Dict[str, Any]) -> Dict[str, Any]:
         "namespace": meta.get("namespace", ""),
         "phase": status.get("phase", ""),
     }
+    if spec.get("displayName"):
+        resp["displayName"] = spec["displayName"]
     if spec.get("description"):
         resp["description"] = spec["description"]
     if spec.get("timeout"):
@@ -998,6 +1000,7 @@ class FakeCluster:
         self.objects[("pod", namespace, "%s-server-0" % name)] = {
             "apiVersion": "v1", "kind": "Pod",
             "metadata": {"name": "%s-server-0" % name, "namespace": namespace,
+                         "uid": str(uuid.uuid4()),
                          "labels": {"kubeadp.io/agent": name}},
             "spec": {"containers": [{"name": "kubeadp-agent"}]},
             "status": {"phase": "Running",
@@ -1007,6 +1010,26 @@ class FakeCluster:
         elif self.get("kubeadpconfig", "cluster", "default") is not None:
             import fake_73; fake_73.reconcile_agent_with_cluster_defaults(self, name, namespace)
         return obj
+
+    def _roll_agent_pod(self, agent: str, namespace: str) -> None:
+        """The operator rolls the agent server pod on a pod-classified
+        change (ClassifySessionChange, orchestrator.go:366-369): the pod is
+        replaced by the controller itself - a new pod, a new uid, same
+        labels and container."""
+        pname = "%s-server-0" % agent
+        key = ("pod", namespace, pname)
+        old = self.objects.get(key)
+        if old is None:
+            return
+        meta = old.get("metadata") or {}
+        self.objects[key] = {
+            "apiVersion": "v1", "kind": "Pod",
+            "metadata": {"name": pname, "namespace": namespace,
+                         "uid": str(uuid.uuid4()),
+                         "labels": dict(meta.get("labels") or {})},
+            "spec": dict(old.get("spec") or {"containers": [{"name": "kubeadp-agent"}]}),
+            "status": {"phase": "Running",
+                       "containerStatuses": [{"ready": True, "restartCount": 0}]}}
 
     def delete_project(self, name: str, namespace: str) -> None:
         self.objects.pop(("project", namespace, name), None)
@@ -1935,8 +1958,42 @@ class FakeREST(RESTMixin):
         spec_before = json.dumps(obj.get("spec"), sort_keys=True)
         anns_before = json.dumps((obj.get("metadata") or {}).get("annotations"),
                                  sort_keys=True)
+        # The product's PATCH rules, answered like the real server (a
+        # refusal stores nothing).
+        if kind == "job":
+            # Job PatchDisplayName: only spec.displayName may change
+            # (job_handler.go:402-413).
+            bad = [k for k in ((body or {}).get("spec") or {})
+                   if k != "displayName"]
+            if bad:
+                return self._err(
+                    "only spec.displayName can be changed on a job", 400,
+                    error="BadRequest")
+        if kind == "agentsession":
+            # The CRD rules refuse the immutable fields (agentsession_types
+            # .go:91/:98); the write lands nowhere.
+            im = [k for k in ((body or {}).get("spec") or {})
+                  if k in ("agentRef", "project")]
+            if im:
+                return self._err(
+                    'AgentSession.kubeadp.io "%s" is invalid: spec.%s: '
+                    "Forbidden: %s is immutable" % (name, im[0], im[0]),
+                    422)
         merge(obj, body or {})
         self.cluster.put(obj)
+        if kind == "agentsession":
+            # A repo/instructions change rolls the agent pod by itself
+            # (ClassifySessionChange, orchestrator.go:366-369); a model
+            # change restarts the engine child in place (no roll).
+            spec = obj.get("spec") or {}
+            before = json.loads(spec_before) or {}
+            if (json.dumps(spec.get("repo"), sort_keys=True)
+                    != json.dumps(before.get("repo"), sort_keys=True)
+                    or json.dumps(spec.get("instructions"), sort_keys=True)
+                    != json.dumps(before.get("instructions"), sort_keys=True)):
+                ref = ((spec.get("agentRef") or {}).get("name"))
+                if ref:
+                    self.cluster._roll_agent_pod(ref, self.namespace)
         if kind == "agent":
             life = self.cluster._agent_life.setdefault(
                 name, {"seens": 2, "state": "ready", "activity": time.time(),

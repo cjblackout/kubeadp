@@ -346,9 +346,11 @@ class SurfaceRecorder:
         without a run context (Agent, Project, CronJob) record their own
         dimensions.
 
-        They go to 'covered', not 'applied': the case configured the run
-        and asserted its result, and record files are written for passing
-        cases only, so a pair counts only when the run it rode passed."""
+        They go to 'applied', not 'covered': accepting the object shows the
+        product STORED the values, it does not show a run carrying them. A
+        pair/triple counts 'covered' only when the run that carried the
+        settings shows the effect, which ctx.prove_run records once the
+        case read the settings back from the product."""
         kind = obj.get("kind")
         name = str(((obj.get("metadata") or {}).get("name")) or "")
         self._objects[(kind, name)] = obj
@@ -407,9 +409,9 @@ class SurfaceRecorder:
                 if da == db:
                     continue
                 a, b = sorted(("%s=%s" % (da, va), "%s=%s" % (db, vb)))
-                self._covered.setdefault("pair", set()).add("%s+%s" % (a, b))
+                self._applied.setdefault("pair", set()).add("%s+%s" % (a, b))
         for t in _dimensions_triples_of(dims):
-            self._covered.setdefault("triple", set()).add(t)
+            self._applied.setdefault("triple", set()).add(t)
 
     def observe(self, resource: str, action: str, from_state: str,
                 to_state: str, key: str = "", observed: str = "") -> None:

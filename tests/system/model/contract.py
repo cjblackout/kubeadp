@@ -14,6 +14,8 @@ registers them here:
   @invariant  (world) -> list of violations, asked after every step
   @scenario   one line of model/scenarios.py that rows, faults and
               invariants do not prove: (world, **dimensions)
+  @fixture    (world, row) ensures the row's object can hold the row's
+              values; the walker calls it on its first visit to the row
 
 A world is one set of settings with its objects. The walker creates it, runs
 it, changes every row whose object it has, disturbs it, ends and deletes it.
@@ -92,6 +94,11 @@ DRIVERS: Dict[str, Dict[str, Callable]] = {}
 OBSERVERS: Dict[str, Callable] = {}
 INVARIANTS: Dict[str, Callable] = {}
 SCENARIOS: Dict[str, Callable] = {}
+# Fixtures a row needs before the walker changes it: the row's point as the
+# key, a callable (world, row) that ensures the object the row points at can
+# hold the row's values (a git secret, a context config map, ...). The walker
+# calls the fixture on its first visit to the row.
+FIXTURES: Dict[str, Callable] = {}
 
 
 def _add(table: Dict[str, Any], key: str, value: Any) -> Any:
@@ -127,10 +134,22 @@ def scenario(line: str) -> Callable:
     return lambda f: _add(SCENARIOS, line, f)
 
 
-def prove_row(world: World, row: Row, value: Any) -> None:
-    """The effect of a value; the only place that marks a field as proven."""
+def fixture(point: str) -> Callable:
+    """point: the row's point; (world, row) ensures the row's object can
+    hold the row's values before the walker changes it."""
+    return lambda f: _add(FIXTURES, point, f)
+
+
+def prove_row(world: World, row: Row, value: Any, live: bool = False) -> None:
+    """The effect of a value; the only place that marks a field as proven.
+    A live change (live=True) proves the live_field point as well: the
+    stored value is not its proof (the API server stores every valid value),
+    the proof is the row's probe seeing the effect with the new value."""
     seen, wanted = PROBES[row.probe](world, row, value)
     world.ctx.prove("crd_field", row.point, seen, wanted, label="%s=%r" % (row.point, value))
+    if live:
+        world.ctx.prove("live_field", row.point, seen, wanted,
+                        label="%s=%r" % (row.point, value))
 
 
 def broken(world: World) -> List[str]:

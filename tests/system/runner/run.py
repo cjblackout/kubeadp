@@ -297,8 +297,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     from plan import plan_stats as plan_world_stats
     record_dir = os.path.join(ROOT, "tests", "system", "reports", "surfaces")
     plan_worlds: list = []
+    seed = int(os.environ.get("KUBEADP_PLAN_SEED", "42"))
     if not args.no_plan:
-        seed = int(os.environ.get("KUBEADP_PLAN_SEED", "42"))
         plan_worlds = draw_plan_worlds(seed, [record_dir], max_worlds=96)
         total_open, carried = plan_world_stats(plan_worlds, [record_dir])
         with open(os.path.join(args.report_dir, "plan.json"), "w") as fh:
@@ -311,6 +311,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     # every Agent it applies), so it is stripped from the worlds.
     plan_worlds = [{k: v for k, v in world.items() if k != "runtime"}
                    for world in plan_worlds]
+    # The sweep journeys build one case per drawn world at import; the plan
+    # is published to them here, so they read it instead of redrawing it.
+    # With --no-plan the plan is empty and they run their baseline world.
+    os.environ["KUBEADP_PLAN_JSON"] = json.dumps(plan_worlds)
+    os.environ["KUBEADP_PLAN_SEED"] = str(seed)
 
     journey_modules = load_journeys()
     all_cases = discover_cases(journey_modules)

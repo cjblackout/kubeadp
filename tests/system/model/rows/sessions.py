@@ -141,13 +141,10 @@ def _session_procs(world):
 # under one) carries whole-list payloads in good, and the walker applies the
 # parent field. Scalar leaves under a struct (repo.url) carry the leaf value.
 
-FIXTURES = {}
-
-
 def _fixture(*prefixes):
     def bind(fn):
         for prefix in prefixes:
-            FIXTURES[prefix] = fn
+            c.FIXTURES[prefix] = fn
         return fn
     return bind
 

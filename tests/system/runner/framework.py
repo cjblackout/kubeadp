@@ -92,6 +92,10 @@ class Context:
         self.surfaces = SurfaceRecorder()
         self.plan = list(getattr(env, "plan", None) or [])
         self._failed = False
+        # One sentence the case fills while it walks: what was set, what was
+        # done, what was expected, what was seen. The report carries it for
+        # every case, so a world case says in one line what its walk did.
+        self.summary = ""
 
     def prove(self, kind: str, surface: str, actual: Any, expected: Any,
               label: str = "") -> None:
@@ -305,6 +309,8 @@ class CaseResult:
     # started_a_pod); a case that starts no pod is not re-run on the
     # second runtime, there is nothing to observe there.
     pods_started: bool = False
+    # One sentence from the case: what was set, done, expected, seen.
+    summary: str = ""
 
     @property
     def case_name(self) -> str:
@@ -329,6 +335,7 @@ class CaseResult:
             # expected) in the same order the case compared them.
             "first_failure": self.failures[0] if self.failures else "",
             "error": self.error,
+            "summary": self.summary,
             # The surfaces this run recorded, pass or fail: the gate reads
             # the failing ones for the 'not passed' state and --by-case
             # reads the passing ones as the case's evidence.
@@ -474,6 +481,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
                 surfaces=ctx.surfaces.dump(),
                 runtime=runtime,
                 pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
             )
         failures = ctx.recorder.failures
         return CaseResult(
@@ -487,6 +495,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
     except CaseError as e:
         return CaseResult(
@@ -500,6 +509,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
     except Exception as e:  # noqa: BLE001 - a crash is a failed case, not a skip
         return CaseResult(
@@ -514,6 +524,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
 
 
