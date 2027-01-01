@@ -651,6 +651,37 @@ else is open. Each probe asserts by effect, never by status code alone.
 |------|-------|-------|
 | `agent: is deleted while runs are active, and leaves nothing or what the policy keeps` | implemented (session side) | `agent_deletion_cascades_to_its_sessions` in `model/rows/sessions.py`: a dedicated agent (persistence `deletionPolicy: Retain`) with two sessions, one running and one stopped, each with share Secret, ServiceAccount (`kubeadp-session-<name>`) and an access binding (label `kubeadp.io/access-owner-uid`); the agent is deleted and every dependent is polled gone - an object a finalizer still holds would stay visible. The agent is created again under the same name, the retained volume (and the daemon's `applied_sessions` store on it, `orchestrate/entry.rs`) comes back with it, and the new rule says it starts none of them: the daemon list, read over the in-pod session API, holds neither session and no object reappears. **The last legs fail until the product follows the new rule** (today the daemon reloads the sessions without an object in the cluster) |
 
+### Session lines as scenario functions (`model/rows/sessions.py`)
+
+Twelve of the fourteen `session` lines run as scenario functions (one per
+line, engine as dimension, own agent + sessions, sweep in `finally`); the
+websocket client is `tests/system/runner/ws.py` (`connect`/`WsClient`).
+Two lines stay open with reasons:
+
+| line | scenario function | notes |
+|------|-------------------|-------|
+| `is opened in the terminal of the console, takes keys, sizes and paste` | `session_terminal_keys` | state frame at once, keys answered (`m<n>:`), resize taken, stream alive after it. **Mock gap:** the opencode mock has no `attach` subcommand, so on opencode the open leg fails until cov-harness adds it (the daemon spawns `opencode attach`, `opencode.rs`) |
+| `shows two viewers the same terminal` | `session_two_viewers` | keys pasted in the rw viewer are echoed into the rw and the ro stream |
+| `is shared by a link read-only, and by a link that may write` | `session_share_links` | `/s/<token>/info` names the link read-only; the read-only bridge drops keys (`share_handler.go:243-257`); with `readOnly: false` the same link writes |
+| `loses its viewers at once when the link is withdrawn or runs out` | `session_share_withdrawn` | withdraw closes the viewer within the 15s revalidate tick (`share_handler.go:40` - doc says "at once", the tick is the code truth, Q6); an expired link reports `ShareReady=False/Expired` and refuses a new viewer at once |
+| `takes a changed model, name, instruction and grant as documented` | `session_changed_fields` | model and remoteName move the daemon `config_hash`, an instruction rolls the agent pod (recorded-spec semantics), a grant lands `granted` in the bindings |
+| `restarts alone; the other sessions of the agent go on` | `session_restarts_alone` | the restarted session gets a fresh engine pid while the witness keeps its pid and stays Running |
+| `is suspended and resumed with its conversation` | `session_suspend_resume` | suspended = daemon `paused` true + no `/proc` process in the workdir; resumed = process back; log keeps the first `started`, `status.sessionId` unchanged |
+| `starts subagents and shows them` | **open** | no product surface (no status field, no log event, no REST route; only `claude_code/transcript.rs` internal parsing) - needs a product decision first (OPEN-19) |
+| `opens a second repository only with a grant` | **open** | the effect is engine-side git execution; the mock engines never run git - needs a mock tool-call scenario or a one-command git surface (OPEN-15) |
+| `reports remote control as on, off, waiting and not supported` | `session_remote_control` | opencode: field empty (not supported); claude-code: `Pending` after the start, then `On`/`Off` driven by rewriting the mock's sessions file (`bridgeSessionId` present/gone); `Unavailable` (60s without connection) stays unproven - the wait is longer than a world tolerates |
+| `accepts the terms of the engine as its spec says` | `session_accept_terms` | antigravity: `acceptTerms: false` is refused (log event `refused`, `EngineSetupRequired`), then starts with the terms accepted; other engines: starts without a gate |
+| `uses a renewed sign-in without a restart` | `session_signin_renewed` | credentials file present→present (claude-code): no restart for the whole window (pid stays), no `signed_out` event |
+| `reports an expired sign-in and names the way to renew it` | `session_signin_expired` | claude-code with `MOCK_ENGINE_AUTH_STATUS=signed-out` on the agent (mock additive flag): file gone → `EngineSignedOut`/`NotSignedIn` with the Auth-tab message, sign-in back → restarts by itself; other engines: no report while healthy |
+| `falls back to backoff when the engine ends at once, and recovers` | `session_backoff_recovery` | mock scenario `f_stream_cut` ends the engine: failure logged, fresh engine pid after the backoff, Running again, follow-up message taken |
+
+Shared scenario helpers live beside them (`_daemon_named`, `_session_log`,
+`_share_token`, `_term_ws`, `_share_ws`, `_ws_read`/`_ws_answer`/`_ws_closed`,
+`_open_ws`, `_within`, `_stays`, `_scen_agent`/`_scen_sweep`); the scenario
+leg on the mock claude-code `auth status --json` needs the additive
+`MOCK_ENGINE_AUTH_STATUS` env (default answer unchanged - flag for
+cov-harness).
+
 ## Open items (cases to write or extend)
 
 | id | item | plan | binding |
@@ -714,3 +745,11 @@ else is open. Each probe asserts by effect, never by status code alone.
   accepts a repository change silently. J601-04 keeps the documented
   expectation (PATCH refused, 4xx) and will fail on the cluster until one
   side changes; contradiction filed for the supervisor.
+- **Q6 doc vs code (share withdrawal)**: the scenario line says viewers are
+  lost "at once" when the link is withdrawn or runs out, but the server
+  revalidates an attached share on a 15s ticker
+  (`shareValidationInterval`, `agentsession_share_handler.go:40`), so an
+  attached viewer is closed within ~15-20s, not at once; new viewers are
+  refused at once (expiry is checked first, `share.go:180-183`). The
+  scenario asserts the tick window; if the product wants "at once", the
+  ticker needs a push on share change.

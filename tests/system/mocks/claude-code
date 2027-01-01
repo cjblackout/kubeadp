@@ -366,6 +366,13 @@ def main():
         if sub == "status":
             if "--json" in argv:
                 common.invocation_log("claude-code", argv, "auth-status", None, 0)
+                # A session can ask the suite for a signed-out engine (the
+                # expired-sign-in scenario sets MOCK_ENGINE_AUTH_STATUS on
+                # its agent; the default answer stays signed-in).
+                if (os.environ.get("MOCK_ENGINE_AUTH_STATUS") or "") == "signed-out":
+                    sys.stdout.write('{"loggedIn": false}\n')
+                    sys.stdout.flush()
+                    sys.exit(1)
                 sys.stdout.write('{"loggedIn": true}\n')
                 sys.stdout.flush()
                 sys.exit(0)

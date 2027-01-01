@@ -20,10 +20,11 @@ model/areas/sessions.md.
 """
 from __future__ import annotations
 
+import base64
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import contract as c
 from lib.wait import poll_until
@@ -1656,6 +1657,26 @@ def _within(world, fn, timeout, interval=2.0):
         return False
 
 
+def _stays(fn, timeout, interval=2.0) -> bool:
+    """True while fn() holds for the WHOLE window (a quiet leg: the first
+    poll that violates it ends the proof as False)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not fn():
+            return False
+        time.sleep(min(interval, max(0.0, deadline - time.monotonic())))
+    return True
+
+
+def _open_ws(connect_fn):
+    """The websocket, or None when the upgrade is refused - the caller
+    asserts, so a missing transport is a failed proof, not an error."""
+    try:
+        return connect_fn()
+    except Exception:
+        return None
+
+
 @c.scenario("agent: is deleted while runs are active, and leaves nothing or what the policy keeps")
 def agent_deletion_cascades_to_its_sessions(world, **_):
     """A session belongs to its agent: deleting the agent deletes its sessions.
@@ -1789,3 +1810,681 @@ def agent_deletion_cascades_to_its_sessions(world, **_):
                        cluster.get("agentsession", s2, ns)), ({}, {}))
     finally:
         sweep()
+
+
+# --- session scenario helpers --------------------------------------------------
+#
+# The scenario functions below prove the session lines of model/scenarios.py
+# that the journeys do not carry. Each is self-contained like the cascade
+# above: it provisions its own agent (the engine is a dimension), runs its
+# sessions over REST and sweeps everything it created.
+
+def _log_events(text) -> list:
+    out = []
+    for line in (text or "").splitlines():
+        if not line.strip():
+            continue
+        try:
+            out.append(json.loads(line).get("event"))
+        except (ValueError, AttributeError):
+            out.append(None)
+    return out
+
+
+def _pod_of(world, agent) -> tuple:
+    return world.ctx.env.cluster.agent_server_pod(agent, world.ctx.env.namespace)
+
+
+def _exec_in(world, agent, cmd) -> str:
+    pod, container = _pod_of(world, agent)
+    return world.ctx.env.cluster.exec_in_pod(
+        pod, world.ctx.env.namespace, cmd, container) or ""
+
+
+def _daemon_named(world, agent, name) -> dict:
+    """The daemon entry of any session of the given agent (the bearer token
+    never leaves the pod)."""
+    out = _exec_in(world, agent,
+                   ["python3", "-c", _SESSION_GET_SRC.replace("@NAME@", name)])
+    try:
+        return json.loads(out or "{}") or {}
+    except ValueError:
+        return {}
+
+
+def _obj_named(world, name) -> dict:
+    return world.ctx.env.cluster.get(
+        "agentsession", name, world.ctx.env.namespace) or {}
+
+
+def _cond_named(world, name, ctype) -> dict:
+    for cond in ((_obj_named(world, name).get("status") or {}).get("conditions")
+                 or []):
+        if cond.get("type") == ctype:
+            return cond
+    return {}
+
+
+def _session_url(world, name) -> str:
+    return ("/api/v1/namespaces/%s/agentsessions/%s"
+            % (world.ctx.env.namespace, name))
+
+
+def _make_session(world, name, agent=None, spec=None) -> None:
+    code, body = world.ctx.env.rest.post_json(
+        "/api/v1/namespaces/%s/agentsessions" % world.ctx.env.namespace,
+        {"name": name, "agentName": agent or world.names["Agent"],
+         "project": "mock-project", "model": "mock-model-a",
+         "spec": dict({"acceptTerms": True}, **(spec or {}))})
+    world.ctx.assert_eq("scenario.create.%s" % name, 200 <= code < 300, True,
+                        detail=json.dumps(body or {})[:200])
+
+
+def _start_session(world, name) -> None:
+    world.ctx.env.rest.post_json(_session_url(world, name) + "/start", {})
+
+
+def _phase_of(world, name) -> str:
+    return (_obj_named(world, name).get("status") or {}).get("phase") or ""
+
+
+def _wait_running(world, name, timeout=240.0) -> None:
+    world.ctx.assert_eq(
+        "scenario.running.%s" % name,
+        _within(world, lambda: _phase_of(world, name) == "Running", timeout), True)
+
+
+def _patch_spec(world, name, patch) -> None:
+    status, _h, data = world.ctx.env.rest.request(
+        "PATCH", _session_url(world, name), body={"spec": patch})
+    world.ctx.assert_eq("scenario.patch.%s" % name, 200 <= status < 300, True,
+                        detail=(data or b"").decode("utf-8", "replace")[:200])
+
+
+def _session_log(world, name) -> str:
+    code, text = world.ctx.env.rest.get_text(_session_url(world, name) + "/log")
+    world.ctx.assert_eq("scenario.log.%s" % name, code, 200)
+    return text
+
+
+def _share_token(world, name) -> str:
+    sec = world.ctx.env.cluster.get(
+        "secret", "%s-share" % name, world.ctx.env.namespace) or {}
+    return base64.b64decode((sec.get("data") or {}).get("token") or "").decode()
+
+
+def _term_ws(world, name, mode="rw"):
+    from ws import connect as ws_connect
+    return ws_connect(_session_url(world, name) + "/terminal?mode=%s" % mode,
+                      base=world.ctx.env.rest.base, token=world.ctx.env.rest.token)
+
+
+def _share_ws(world, token, mode="ro"):
+    from ws import connect as ws_connect
+    return ws_connect("/s/%s/terminal?mode=%s" % (token, mode),
+                      base=world.ctx.env.rest.base)
+
+
+def _ws_read(ws, timeout_s=5.0) -> list:
+    """Every frame inside the window as (opcode, payload); a link that is
+    closed or stays silent just ends the read."""
+    frames, deadline = [], time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            op, payload = ws.recv(min(2.0, deadline - time.monotonic()))
+        except Exception:
+            break
+        frames.append((op, payload))
+    return frames
+
+
+def _ws_answer(ws, keys, timeout_s=8.0) -> bytes:
+    """Paste keys and collect the binary the engine sends back."""
+    ws.send_binary(keys)
+    return b"".join(p for op, p in _ws_read(ws, timeout_s) if op == 0x2)
+
+
+def _ws_closed(ws, timeout_s=25.0) -> bool:
+    """True once the peer closes the link inside the window."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            ws.recv(min(2.0, deadline - time.monotonic()))
+        except Exception:
+            return True
+    return False
+
+
+def _procs_named(world, agent, name) -> list:
+    out = _exec_in(world, agent,
+                   ["sh", "-c",
+                    'for p in /proc/[0-9]*/cwd; do readlink "$p" 2>/dev/null;'
+                    " done; true"])
+    return [l for l in out.splitlines()
+            if ("/workspace/sessions/%s" % name) in l]
+
+
+def _scen_agent(world, engine, tag, spec=None) -> str:
+    stem = re.sub(r"[^a-z0-9-]", "-", world.names["Agent"].lower()).strip("-")
+    agent = ("%s-sc%s-%s" % (stem, tag, (engine or "opencode")[:2]))[:50].rstrip("-")
+    world.ctx.env.cluster.create_agent(
+        agent, world.ctx.env.namespace,
+        dict({"engine": engine}, **(spec or {})))
+    return agent
+
+
+def _scen_sweep(world, agent, *names) -> None:
+    ns = world.ctx.env.namespace
+    for n in names:
+        world.ctx.env.cluster.delete_kind("agentsession", n, ns, wait=False)
+    world.ctx.env.cluster.delete_kind("agent", agent, ns, wait=False)
+
+
+def _pod_uids(world, agent) -> list:
+    return sorted((p.get("metadata") or {}).get("uid") or ""
+                  for p in world.ctx.env.cluster.list_labeled(
+                      "pod", world.ctx.env.namespace, "kubeadp.io/agent", agent))
+
+
+# --- the session lines ---------------------------------------------------------
+
+@c.scenario("session: is opened in the terminal of the console, takes keys, sizes and paste")
+def session_terminal_keys(world, engine=None, **_):
+    """The console terminal of a running session: the stream opens with a
+    state or output frame, pasted keys reach the engine (the mock answers
+    'm<n>: ...'), a resize is taken and the stream stays alive after it."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "term")
+    name = "%s-term" % agent
+    try:
+        _make_session(world, name, agent)
+        _start_session(world, name)
+        _wait_running(world, name)
+        ws = _open_ws(lambda: _term_ws(world, name, "rw"))
+        ctx.assert_eq("session-terminal.open", ws is not None, True,
+                      "the console terminal opens as a websocket")
+        try:
+            if ws is None:
+                return
+            ctx.assert_eq(
+                "session-terminal.frames",
+                any(op in (0x1, 0x2) and p for op, p in _ws_read(ws, 15.0)), True,
+                "a state or terminal frame arrives at once")
+            ctx.assert_eq("session-terminal.keys",
+                          bool(re.search(rb"m\d+:", _ws_answer(ws, b"hello\n"))),
+                          True, "the pasted keys are answered by the engine")
+            ws.send_text(json.dumps({"type": "resize", "cols": 120, "rows": 40}))
+            ctx.assert_eq("session-terminal.after-resize",
+                          bool(re.search(rb"m\d+:", _ws_answer(ws, b"again\n"))),
+                          True, "the stream answers after a resize")
+        finally:
+            if ws is not None:
+                ws.close()
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+@c.scenario("session: shows two viewers the same terminal")
+def session_two_viewers(world, engine=None, **_):
+    """Two attachments (one writable, one read-only) sit on the same
+    terminal: keys pasted in the writable one are echoed into both."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "two")
+    name = "%s-two" % agent
+    try:
+        _make_session(world, name, agent)
+        _start_session(world, name)
+        _wait_running(world, name)
+        rw = _open_ws(lambda: _term_ws(world, name, "rw"))
+        ro = _open_ws(lambda: _term_ws(world, name, "ro"))
+        ctx.assert_eq("session-viewers.open", (rw is not None, ro is not None),
+                      (True, True), "both viewers attach")
+        try:
+            if rw is None or ro is None:
+                return
+            rw.send_binary(b"shared keys\n")
+            for label, sock in ("rw", rw), ("ro", ro):
+                blob = b"".join(p for op, p in _ws_read(sock, 8.0) if op == 0x2)
+                ctx.assert_eq("session-viewers.%s.keys" % label,
+                              bool(re.search(rb"m\d+:", blob)), True,
+                              "the same terminal output reaches both viewers")
+        finally:
+            for sock in (rw, ro):
+                if sock is not None:
+                    sock.close()
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+@c.scenario("session: is shared by a link read-only, and by a link that may write")
+def session_share_links(world, engine=None, **_):
+    """The share link bridges the same terminal: with readOnly on, pasted
+    keys reach no engine; the info route names the link read-only; with
+    readOnly off the same link writes and the engine answers."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "shr")
+    name = "%s-shr" % agent
+    try:
+        _make_session(world, name, agent)
+        _start_session(world, name)
+        _wait_running(world, name)
+        ctx.env.rest.post_json(_session_url(world, name) + "/share",
+                               {"enabled": True, "readOnly": True})
+        token = _share_token(world, name)
+        code, info = ctx.env.rest.get_json("/s/%s/info" % token)
+        ctx.assert_eq("session-share.info.read-only",
+                      (code, (info or {}).get("readOnly")), (200, True))
+        link = _open_ws(lambda: _share_ws(world, token, "ro"))
+        ctx.assert_eq("session-share.link.open", link is not None, True,
+                      "the share link opens as a websocket")
+        try:
+            if link is None:
+                return
+            ctx.assert_eq("session-share.read-only.keys",
+                          _ws_answer(link, b"nope\n"), b"",
+                          "the read-only link drops the keys")
+        finally:
+            if link is not None:
+                link.close()
+        _patch_spec(world, name, {"share": {"enabled": True, "readOnly": False}})
+        link = _open_ws(lambda: _share_ws(world, token, "rw"))
+        ctx.assert_eq("session-share.link.reopen", link is not None, True)
+        try:
+            if link is None:
+                return
+            ctx.assert_eq("session-share.writable.keys",
+                          bool(re.search(rb"m\d+:", _ws_answer(link, b"yes\n"))),
+                          True, "the writable link carries the keys to the engine")
+        finally:
+            if link is not None:
+                link.close()
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+@c.scenario("session: loses its viewers at once when the link is withdrawn or runs out")
+def session_share_withdrawn(world, engine=None, **_):
+    """A viewer of a withdrawn link is dropped (the server closes the
+    websocket within the revalidate tick) and an expired link refuses a
+    new viewer at once."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "wth")
+    name = "%s-wth" % agent
+    try:
+        _make_session(world, name, agent)
+        _start_session(world, name)
+        _wait_running(world, name)
+        ctx.env.rest.post_json(_session_url(world, name) + "/share",
+                               {"enabled": True, "readOnly": True})
+        token = _share_token(world, name)
+        link = _open_ws(lambda: _share_ws(world, token, "ro"))
+        ctx.assert_eq("session-share.viewer.open", link is not None, True,
+                      "the viewer attaches before the withdraw")
+        try:
+            if link is None:
+                return
+            _ws_read(link, 5.0)
+            _patch_spec(world, name, {"share": {"enabled": False}})
+            ctx.assert_eq("session-share.withdrawn", _ws_closed(link, 25.0), True,
+                          "the withdrawn link drops its viewer")
+        finally:
+            if link is not None:
+                link.close()
+        past = (datetime.now(timezone.utc) - timedelta(seconds=30)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+        ctx.env.rest.post_json(_session_url(world, name) + "/share",
+                               {"enabled": True, "expiresAt": past})
+        token = _share_token(world, name)
+        ctx.assert_eq("session-share.expired",
+                      _within(world, lambda: _cond_named(
+                          world, name, "ShareReady").get("reason") == "Expired",
+                          60.0), True)
+        refused = False
+        try:
+            _share_ws(world, token, "ro")
+        except Exception:
+            refused = True
+        ctx.assert_eq("session-share.expired.refused", refused, True,
+                      "the expired link refuses a new viewer at once")
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+@c.scenario("session: takes a changed model, name, instruction and grant as documented")
+def session_changed_fields(world, engine=None, **_):
+    """Every change channel of a running session at work: the model and the
+    remote name reach the daemon configuration (the applied hash moves), an
+    instruction rolls the agent pod, and a grant lands in the bindings."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "chg")
+    name = "%s-chg" % agent
+    try:
+        _make_session(world, name, agent, spec={"instructions": "first words"})
+        _start_session(world, name)
+        _wait_running(world, name)
+        hash0 = _daemon_named(world, agent, name).get("config_hash")
+        pods0 = _pod_uids(world, agent)
+
+        def hash_moved():
+            return _daemon_named(world, agent, name).get("config_hash") not in (
+                "", None, hash0)
+
+        _patch_spec(world, name, {"model": "mock-model-b"})
+        ctx.assert_eq("session-changed.model",
+                      _within(world, hash_moved, 60.0), True)
+        _patch_spec(world, name, {"remoteName": "renamed-session"})
+        ctx.assert_eq("session-changed.name",
+                      _within(world, hash_moved, 60.0), True)
+        _patch_spec(world, name, {"instructions": "second words"})
+        ctx.assert_eq("session-changed.instruction",
+                      _within(world, lambda: _pod_uids(world, agent) != pods0,
+                              180.0), True)
+        _patch_spec(world, name, {"access": {"roles": [
+            {"kind": "ClusterRole", "name": "view"}]}})
+
+        def granted():
+            return ("granted" in [
+                (b.get("state") or "") for b in
+                (((_obj_named(world, name).get("status") or {}).get("access")
+                  or {}).get("bindings") or [])])
+
+        ctx.assert_eq("session-changed.grant",
+                      _within(world, granted, 120.0), True)
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+@c.scenario("session: restarts alone; the other sessions of the agent go on")
+def session_restarts_alone(world, engine=None, **_):
+    """A restart touches one session: its engine process is replaced while
+    the other session of the same agent keeps its process and stays
+    Running."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "rst")
+    s1, s2 = "%s-a" % agent, "%s-b" % agent
+    try:
+        for n in (s1, s2):
+            _make_session(world, n, agent)
+            _start_session(world, n)
+        _wait_running(world, s1)
+        _wait_running(world, s2)
+        pid1 = _daemon_named(world, agent, s1).get("pid")
+        pid2 = _daemon_named(world, agent, s2).get("pid")
+        ctx.env.rest.post_json(_session_url(world, s1) + "/restart", {})
+        ctx.assert_eq("session-restart.alone",
+                      _within(world, lambda: _daemon_named(
+                          world, agent, s1).get("pid") not in (None, "", pid1),
+                          120.0), True)
+        ctx.assert_eq("session-restart.other-kept",
+                      _daemon_named(world, agent, s2).get("pid"), pid2,
+                      "the other session keeps its engine process")
+        ctx.assert_eq("session-restart.other-running",
+                      _within(world, lambda: _phase_of(world, s2) == "Running",
+                              30.0), True)
+    finally:
+        _scen_sweep(world, agent, s1, s2)
+
+
+@c.scenario("session: is suspended and resumed with its conversation")
+def session_suspend_resume(world, engine=None, **_):
+    """Suspension is a REST-side change (the pod stays), the engine process
+    goes away and comes back, and the session keeps its identity and its
+    history (the log still carries the first 'started')."""
+    ctx, ns = world.ctx, world.ctx.env.namespace
+    agent = _scen_agent(world, engine, "sus")
+    name = "%s-sus" % agent
+    try:
+        _make_session(world, name, agent)
+        _start_session(world, name)
+        _wait_running(world, name)
+        sid0 = (_obj_named(world, name).get("status") or {}).get("sessionId")
+        ctx.assert_eq("session-suspend.started-history",
+                      "started" in _log_events(_session_log(world, name)), True)
+        _patch_spec(world, name, {"suspended": True})
+        ctx.assert_eq("session-suspend.paused",
+                      _within(world, lambda: _daemon_named(
+                          world, agent, name).get("paused") is True, 60.0), True)
+        ctx.assert_eq("session-suspend.no-process",
+                      _within(world, lambda: _procs_named(world, agent, name) == [],
+                              60.0), True)
+        _patch_spec(world, name, {"suspended": False})
+        ctx.assert_eq("session-suspend.process-back",
+                      _within(world, lambda: bool(_procs_named(world, agent, name)),
+                              120.0), True)
+        ctx.assert_eq("session-suspend.log-kept",
+                      "started" in _log_events(_session_log(world, name)), True)
+        ctx.assert_eq("session-suspend.identity",
+                      (_obj_named(world, name).get("status") or {}).get("sessionId"),
+                      sid0)
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+_BRIDGE_SRC = (
+    "import json, os, sys\n"
+    "hits = []\n"
+    "for root in ['/home', '/tmp', '/root', '/workspace']:\n"
+    "    if not os.path.isdir(root):\n"
+    "        continue\n"
+    "    for base, dirs, _ in os.walk(root):\n"
+    "        if base.endswith('/.claude/sessions'):\n"
+    "            dirs[:] = []\n"
+    "            hits += [os.path.join(base, f) for f in os.listdir(base)"
+    " if f.endswith('.json')]\n"
+    "for f in hits:\n"
+    "    d = json.load(open(f))\n"
+    "    if d.get('sessionId'):\n"
+    "        (d.pop('bridgeSessionId', None) if sys.argv[1] == 'off'"
+    " else d.update(bridgeSessionId=sys.argv[1]))\n"
+    "        json.dump(d, open(f, 'w'))\n"
+    "print('ok' if hits else 'none')\n")
+
+
+def _touch_bridge(world, agent, bridge) -> str:
+    return _exec_in(world, agent,
+                    ["python3", "-c", _BRIDGE_SRC, bridge or "off"])
+
+
+@c.scenario("session: reports remote control as on, off, waiting and not supported")
+def session_remote_control(world, engine=None, **_):
+    """The daemon reads the engine's remote-control state: opencode has
+    none (the field stays empty), claude-code waits after the start and
+    follows the sessions file the mock writes (a bridgeSessionId means on,
+    gone again means off)."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "rmt")
+    name = "%s-rmt" % agent
+
+    def state():
+        return (_daemon_named(world, agent, name).get("remote_control") or {}).get("state")
+
+    try:
+        _make_session(world, name, agent)
+        _start_session(world, name)
+        _wait_running(world, name)
+        if (engine or "") == "opencode":
+            ctx.assert_eq("session-remote.unsupported",
+                          _daemon_named(world, agent, name).get("remote_control")
+                          in (None, {}), True,
+                          "an engine without remote control reports none")
+            return
+        ctx.assert_eq("session-remote.waiting",
+                      _within(world, lambda: state() == "Pending", 60.0), True,
+                      "the start waits for the engine to connect")
+        ctx.assert_eq("session-remote.file", _touch_bridge(world, agent, "bridge-1"),
+                      "ok", "the mock's sessions file carries the bridge")
+        ctx.assert_eq("session-remote.on",
+                      _within(world, lambda: state() == "On", 60.0), True)
+        ctx.assert_eq("session-remote.file-off", _touch_bridge(world, agent, ""),
+                      "ok")
+        ctx.assert_eq("session-remote.off",
+                      _within(world, lambda: state() == "Off", 60.0), True)
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+_CREDS_SRC = (
+    "import json, os, sys\n"
+    "os.makedirs(os.path.join(sys.argv[1], '.claude'), exist_ok=True)\n"
+    "json.dump({'claudeAiOauth': {'accessToken': 'cov-at',"
+    " 'refreshToken': 'cov-rt', 'expiresAt': 4102444800000}},\n"
+    "          open(os.path.join(sys.argv[1], '.claude',"
+    " '.credentials.json'), 'w'))\n"
+    "print('written')\n")
+
+
+def _engine_home(world, agent, name) -> str:
+    pid = _daemon_named(world, agent, name).get("pid")
+    if not pid:
+        return ""
+    out = _exec_in(world, agent,
+                   ["sh", "-c",
+                    "tr '\\0' '\\n' < /proc/%s/environ 2>/dev/null |"
+                    " grep '^HOME=' | cut -d= -f2-" % pid])
+    return (out or "").strip()
+
+
+def _write_creds(world, agent, name) -> bool:
+    home = _engine_home(world, agent, name)
+    if not home:
+        return False
+    return "written" in _exec_in(
+        world, agent, ["python3", "-c", _CREDS_SRC, home])
+
+
+@c.scenario("session: accepts the terms of the engine as its spec says")
+def session_accept_terms(world, engine=None, **_):
+    """An engine that demands accepted terms refuses to start a session
+    without them and starts once the spec accepts them (the mock
+    antigravity carries the gate); an engine without a gate starts the
+    session as it is."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "trm")
+    name = "%s-trm" % agent
+    try:
+        _make_session(world, name, agent, spec={"acceptTerms": False})
+        _start_session(world, name)
+        if (engine or "") == "antigravity":
+            ctx.assert_eq("session-terms.refused",
+                          _within(world, lambda: "refused" in _log_events(
+                              _session_log(world, name)), 90.0), True,
+                          "the engine refuses the session without the terms")
+            _patch_spec(world, name, {"acceptTerms": True})
+        _wait_running(world, name)
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+@c.scenario("session: uses a renewed sign-in without a restart")
+def session_signin_renewed(world, engine=None, **_):
+    """Renewing the engine credentials in place (file present, file
+    present) is invisible to a running session: the process is not
+    replaced and the session is not reported signed out."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "ren")
+    name = "%s-ren" % agent
+    try:
+        _make_session(world, name, agent)
+        _start_session(world, name)
+        _wait_running(world, name)
+        pid0 = _daemon_named(world, agent, name).get("pid")
+        renewed = True
+        if (engine or "") == "claude-code":
+            renewed = _write_creds(world, agent, name)
+        ctx.assert_eq("session-renew.creds", renewed, True,
+                      "the renewed sign-in was written in place")
+        ctx.assert_eq("session-renew.quiet",
+                      _stays(lambda: _daemon_named(
+                          world, agent, name).get("pid") == pid0, 45.0), True,
+                      "the session is not restarted by the renewal")
+        ctx.assert_eq("session-renew.signed-out-free",
+                      "signed_out" not in _log_events(_session_log(world, name)),
+                      True)
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+@c.scenario("session: reports an expired sign-in and names the way to renew it")
+def session_signin_expired(world, engine=None, **_):
+    """When the credentials file vanishes, the daemon probes the engine
+    (the mock answers signed-out through MOCK_ENGINE_AUTH_STATUS on the
+    agent) and the operator reports EngineSignedOut/NotSignedIn with the
+    message naming the Auth tab; with the sign-in back the session
+    restarts by itself."""
+    ctx = world.ctx
+    env = [dict(e) for e in (((world.get("Agent").get("spec") or {}).get("podSpec")
+                              or {}).get("extraEnv") or [])]
+    env.append({"name": "MOCK_ENGINE_AUTH_STATUS", "value": "signed-out"})
+    agent = _scen_agent(world, engine, "exp", {"podSpec": {"extraEnv": env}})
+    name = "%s-exp" % agent
+    try:
+        _make_session(world, name, agent)
+        _start_session(world, name)
+        _wait_running(world, name)
+        if (engine or "") != "claude-code":
+            ctx.assert_eq("session-expiry.other-engine-ok",
+                          _cond_named(world, name, "EngineSignedOut"), {},
+                          "no sign-in report while the session is healthy")
+            return
+        pid0 = _daemon_named(world, agent, name).get("pid")
+        ctx.assert_eq("session-expiry.creds", _write_creds(world, agent, name),
+                      True, "the sign-in was present before it expired")
+        _exec_in(world, agent,
+                 ["sh", "-c",
+                  "rm -f '%s/.claude/.credentials.json'"
+                  % _engine_home(world, agent, name)])
+        ctx.assert_eq("session-expiry.signed-out",
+                      _within(world, lambda: _cond_named(
+                          world, name, "EngineSignedOut").get("reason")
+                          == "NotSignedIn", 120.0), True)
+        ctx.assert_eq("session-expiry.names-renewal",
+                      "Auth tab" in (_cond_named(
+                          world, name, "EngineSignedOut").get("message") or ""),
+                      True)
+        ctx.assert_eq("session-expiry.creds-back",
+                      _write_creds(world, agent, name), True)
+        ctx.assert_eq("session-expiry.self-restart",
+                      _within(world, lambda: _phase_of(world, name) == "Running"
+                              and _daemon_named(world, agent, name).get("pid")
+                              not in (None, "", pid0), 180.0), True,
+                      "the session restarts by itself with the sign-in back")
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+@c.scenario("session: falls back to backoff when the engine ends at once, and recovers")
+def session_backoff_recovery(world, engine=None, **_):
+    """The mock scenario 'f_stream_cut' makes the engine exit at once: the
+    daemon logs the failure, waits out the backoff and starts the engine
+    again; a follow-up message is taken and the session stays Running."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "bak")
+    name = "%s-bak" % agent
+    try:
+        _make_session(world, name, agent)
+        _start_session(world, name)
+        _wait_running(world, name)
+        pid0 = _daemon_named(world, agent, name).get("pid")
+        ctx.env.rest.post_json(_session_url(world, name) + "/message",
+                               {"text": "f_stream_cut"})
+        ctx.assert_eq("session-backoff.failed",
+                      _within(world, lambda: any(
+                          e in ("error", "failed")
+                          for e in _log_events(_session_log(world, name))),
+                          60.0), True,
+                      "the engine end is reported")
+        ctx.assert_eq("session-backoff.recovered",
+                      _within(world, lambda: _daemon_named(
+                          world, agent, name).get("pid")
+                          not in (None, "", pid0), 120.0), True,
+                      "the engine comes back after the backoff")
+        ctx.assert_eq("session-backoff.running",
+                      _within(world, lambda: _phase_of(world, name) == "Running",
+                              120.0), True)
+        ctx.env.rest.post_json(_session_url(world, name) + "/message",
+                               {"text": "again"})
+        ctx.assert_eq("session-backoff.keeps-running",
+                      _within(world, lambda: _phase_of(world, name) == "Running",
+                              60.0), True)
+    finally:
+        _scen_sweep(world, agent, name)
