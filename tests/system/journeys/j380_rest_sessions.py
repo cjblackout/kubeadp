@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import uuid
 
 _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
@@ -78,10 +79,11 @@ def run_sessions(ctx, engine) -> None:
         # The session is applied live on the orchestrator daemon (worker PUT
         # /api/v1/sessions/{name}): its config gets a conversation id written
         # into status.
+        sid = str(uuid.uuid5(uuid.NAMESPACE_DNS, "j380-" + engine))
         body = {"name": sess, "agentName": AGENT, "project": "mock-project",
                 "model": "mock-model-a",
                 "spec": {"acceptTerms": True, "sandbox": True,
-                         "sessionId": "j380-conv-%s" % engine}}
+                         "sessionId": sid}}
         code, resp = ctx.env.rest.post_json(_sess_path(ctx, "").rstrip("/"), body)
         ctx.assert_eq("j380.create.status", code, 201, detail=resp)
         got_sid = ""
@@ -95,7 +97,7 @@ def run_sessions(ctx, engine) -> None:
         except TimeoutError:
             got_sid = ""
         ctx.prove("worker", "PUT /api/v1/sessions/{name}",
-                  (got_sid or "").lower(), "j380-conv-%s" % engine,
+                  (got_sid or "").lower(), sid,
                   "the session config is applied live on the daemon")
 
         # start: the session reaches Running.
