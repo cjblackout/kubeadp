@@ -227,7 +227,7 @@ c.rows(
 @c.probe("rest_flat_view")
 def rest_flat_view(world, row, value):
     """What the console shows: the flat REST answer carries the name."""
-    answer = world.ctx.env.rest.get_json(world.url("AgentSession"))
+    answer = world.shown("AgentSession")
     return answer.get(row.path.split(".")[-1]), value
 
 
@@ -461,7 +461,7 @@ def share_answer(world, row, value):
     the share route carries readOnly and allowedIPs (GetShare,
     agentsession_share_handler.go)."""
     leaf = row.path.split(".")[-1]
-    answer = world.ctx.env.rest.get_json(world.url("AgentSession") + "/share") or {}
+    answer = world.shown("AgentSession", "/share")
     if leaf == "allowedIPs":
         return (sorted(answer.get("allowedIPs") or []), sorted(value))
     return (answer.get("readOnly"), value)

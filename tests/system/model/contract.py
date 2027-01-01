@@ -67,6 +67,11 @@ class World:
     def get(self, kind: str) -> Dict[str, Any]:
         return self.ctx.env.cluster.get(kind.lower(), self.names[kind], self.ctx.env.namespace) or {}
 
+    def shown(self, kind: str, rest: str = "") -> Dict[str, Any]:
+        """What the REST API answers for the object; an error is no answer."""
+        code, body = self.ctx.env.rest.get_json(self.url(kind) + rest)
+        return body if code == 200 and isinstance(body, dict) else {}
+
     def url(self, kind: str) -> str:
         return "/api/v1/namespaces/%s/%ss/%s" % (self.ctx.env.namespace, kind.lower(), self.names[kind])
 

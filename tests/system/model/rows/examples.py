@@ -40,7 +40,7 @@ def server_replicas(world, row, value):
 @c.probe("same_in_rest")
 def same_in_rest(world, row, value):
     """What the console and the command line show: the answer of the REST API."""
-    answer = world.ctx.env.rest.get_json(world.url(row.kind))
+    answer = world.shown(row.kind)
     return answer.get(row.path.split(".")[-1]), value
 
 
@@ -94,7 +94,7 @@ def rest_shows_the_state_of_the_cluster(world):
 
         def same():
             phases[0] = (world.get(kind).get("status") or {}).get("phase")
-            phases[1] = world.ctx.env.rest.get_json(world.url(kind)).get("phase")
+            phases[1] = world.shown(kind).get("phase")
             return phases[0] == phases[1]
         try:
             # The walker sets invariant_timeout for its offline self-proof.
