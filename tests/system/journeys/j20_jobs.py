@@ -410,8 +410,18 @@ def run_crowded_agent(ctx, engine):
                                      agent=cap_agent, wait_terminal=False)
         dname = dropped["metadata"]["name"]
         ctx.env.rest.delete("/api/v1/namespaces/%s/jobs/%s" % (ctx.env.namespace, dname))
-        code, worker_jobs = ctx.env.rest.get_json(
-            "/api/v1/namespaces/%s/agents/%s/worker/jobs" % (ctx.env.namespace, cap_agent))
+        worker_url = "/api/v1/namespaces/%s/agents/%s/worker/jobs" % (ctx.env.namespace, cap_agent)
+        code, worker_jobs = ctx.env.rest.get_json(worker_url)
+        if ctx.env.mode == "real":
+            def _slot_freed():
+                c, wj = ctx.env.rest.get_json(worker_url)
+                still = [w for w in (wj or []) if (w or {}).get("status") == "running"]
+                return (c, wj) if c == 200 and not still else None
+            try:
+                code, worker_jobs = poll_until(_slot_freed, timeout=60.0, interval=2.0,
+                                               desc="deleted job %s frees worker slot" % dname)
+            except TimeoutError:
+                code, worker_jobs = ctx.env.rest.get_json(worker_url)
         ctx.assert_eq("agent.worker.jobs.code", code, 200)
         gone = [w for w in (worker_jobs or []) if (w or {}).get("status") == "running"]
         ctx.assert_true("deleted.job.frees.slot", len(gone) == 0,
