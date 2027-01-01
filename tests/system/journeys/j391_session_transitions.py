@@ -20,6 +20,7 @@ when the observed state matches. Each case cleans up after itself.
 """
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 import uuid
@@ -104,13 +105,39 @@ def _session(ctx, engine):
     return agent, sess
 
 
+def _log_events(log):
+    """The event names of a session log; a line that is no event reads as
+    None (the log lines are JSON objects, one event per line)."""
+    out = []
+    for line in (log or "").splitlines():
+        if not line.strip():
+            continue
+        try:
+            out.append(json.loads(line).get("event"))
+        except (ValueError, AttributeError):
+            out.append(None)
+    return out
+
+
 def _submit_phase(ctx, sess):
-    obj = _wait_phase(ctx, sess, "Pending", "session %s Pending" % sess)
+    # The controller starts the session as it applies it, so the Pending
+    # phase can be gone in under a second: the submit transition is proven
+    # from the session's own log (the daemon records "started" with the
+    # engine and model when it takes the session), not from a live phase
+    # that may already read Running. The controller emits no event for the
+    # submit, so the log is the independent record here.
+    _c, log_text = ctx.env.rest.get_text(_sess_base(ctx, sess) + "/log")
+    events = _log_events(log_text)
+    ctx.assert_eq("j391.submit.started", "started" in events, True,
+                  "the daemon started the session after the submit "
+                  "(events=%r)" % (events,))
+    ctx.observe("session", "submit", "new", "Pending", key=sess)
+    obj = _wait_phase(ctx, sess, "Running",
+                      "session %s Running after submit" % sess)
     phase = _phase_of(obj)
-    # The fault-injecting stub answers a phase-less {}; this asserts fail
-    # cleanly there (self-proof) while the real cluster reports real phases.
-    ctx.assert_eq("j391.submit.phase", phase, "Pending")
-    ctx.observe("session", "submit", "new", "Pending", key=sess, observed=phase)
+    ctx.assert_eq("j391.submit.landed", phase, "Running",
+                  "after the submit the session runs (the Pending phase "
+                  "lasts under a second)")
 
 
 def _start_to_running(ctx, sess, from_state):

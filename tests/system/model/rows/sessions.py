@@ -11,10 +11,19 @@ Change channels behind the effects (code truth):
            the run payload re-delivers (run_creds.go runPayloadHash), or the
            change is REST/controller-side only (share, displayName).
   RESTART  spec.repo and spec.instructions roll the agent pod
-           (ClassifySessionChange, orchestrator.go:366-369).
+           (ClassifySessionChange, orchestrator.go:366-369); spec.model
+           restarts the engine child in place.
   REFUSED  the CRD rule refuses the change (agentRef, project).
+
+Fields deliberately without a row, with their reasons, are listed in
+model/areas/sessions.md.
 """
 from __future__ import annotations
+
+import json
+import re
+import time
+from datetime import datetime, timezone
 
 import contract as c
 from lib.wait import poll_until
@@ -28,6 +37,20 @@ _TUNING = (
     ("failedCooldownSecs", (60, 120)),
 )
 
+# Read one daemon session (its applied configuration among the fields) from
+# inside the agent's server container: the bearer token never leaves the pod.
+# The session name is filled with a token replace (the source carries % signs).
+_SESSION_GET_SRC = (
+    "import json, os, urllib.request\n"
+    "port = (os.environ.get('AGENT_RUN_API_LISTEN') or '')"
+    ".rsplit(':', 1)[-1]\n"
+    "url = 'http://127.0.0.1:' + port + '/api/v1/sessions/@NAME@'\n"
+    "req = urllib.request.Request(\n"
+    "    url,\n"
+    "    headers={'Authorization': 'Bearer '\n"
+    "             + open('/etc/kubeadp/api-token').read().strip()})\n"
+    "print(urllib.request.urlopen(req, timeout=10).read().decode())\n")
+
 
 def _status(world) -> dict:
     return world.get("AgentSession").get("status") or {}
@@ -40,7 +63,72 @@ def _cond(world, ctype: str) -> dict:
     return {}
 
 
+def _agent_pod(world) -> tuple:
+    return world.ctx.env.cluster.agent_server_pod(world.names["Agent"],
+                                                  world.ctx.env.namespace)
+
+
+def _daemon_config_hash(world) -> str:
+    """The config_hash the daemon reports for the session over its own API:
+    the hash of the configuration it actually runs the session with."""
+    pod, container = _agent_pod(world)
+    out = world.ctx.env.cluster.exec_in_pod(
+        pod, world.ctx.env.namespace,
+        ["python3", "-c",
+         _SESSION_GET_SRC.replace("@NAME@", world.names["AgentSession"])],
+        container)
+    try:
+        return (json.loads(out or "{}") or {}).get("config_hash") or ""
+    except ValueError:
+        return ""
+
+
+def _engine_model_seen(world, want) -> bool:
+    """The mock engine's invocation log carries a session/serve launch with
+    the wanted model ($HOME/.kubeadp-mock/invocations.jsonl in the agent's
+    server container; the mock logs argv per launch, and the opencode serve
+    logs the model it read from OPENCODE_CONFIG_CONTENT)."""
+    pod, container = _agent_pod(world)
+    out = world.ctx.env.cluster.exec_in_pod(
+        pod, world.ctx.env.namespace,
+        ["sh", "-c",
+         'tail -n 40 "$HOME/.kubeadp-mock/invocations.jsonl" 2>/dev/null;'
+         " true"], container)
+    for line in reversed([l for l in (out or "").splitlines() if l.strip()]):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("mode") not in ("session", "serve"):
+            continue
+        if (world.settings or {}).get("engine") == "opencode":
+            return (rec.get("extra") or {}).get("model") == want
+        return want in (rec.get("argv") or [])
+    return False
+
+
+def _session_procs(world) -> list:
+    """The /proc entries in the agent's server container whose cwd sits in
+    the session workdir (an engine process of this session)."""
+    workdir = world.notes.get("workdir")
+    if not workdir:
+        return []
+    pod, container = _agent_pod(world)
+    out = world.ctx.env.cluster.exec_in_pod(
+        pod, world.ctx.env.namespace,
+        ["sh", "-c",
+         'for p in /proc/[0-9]*/cwd; do readlink "$p" 2>/dev/null; done;'
+         " true"], container)
+    return [l for l in (out or "").splitlines() if workdir in l]
+
+
 # --- rows ---------------------------------------------------------------------
+#
+# Order matters: the walker walks one world top down. The share sub-rows need
+# their share on (so share.enabled is flipped and first among them), sandbox
+# sits before the grants rows and ends on true (grants with sandbox=false are
+# refused, orchestrator.go ValidateSessionGrants), and the suspended row is
+# last because it leaves the world with a paused session.
 
 c.rows(
     c.Row("AgentSession.spec.displayName", good=("a first name", "a second name"),
@@ -49,8 +137,6 @@ c.rows(
           probe="engine_child_restarted", effect=c.RESTART),
     c.Row("AgentSession.spec.remoteControl", good=(True, False),
           probe="remote_control_state", effect=c.NOW),
-    c.Row("AgentSession.spec.suspended", good=(False, True),
-          probe="session_pause_state", effect=c.NOW),
     c.Row("AgentSession.spec.baseBranch", good=("main", "release-one"),
           probe="status_base_branch", effect=c.NOW),
     c.Row("AgentSession.spec.hindsight.enabled", good=(False, True),
@@ -63,19 +149,76 @@ c.rows(
           good=([{"name": "ctx-one", "text": "ctx one note"}],
                 [{"name": "ctx-two", "text": "ctx two note"}]),
           probe="settings_effective", effect=c.NOW),
-    c.Row("AgentSession.spec.share.enabled", good=(True, False),
+)
+
+# The share: enabled first (it stays on for its sub-fields); readOnly and
+# allowedIPs are answered by the server on the share route (GetShare,
+# agentsession_share_handler.go); the expiry is the controller's ShareReady
+# condition (Expired is checked first, share.go:180-183).
+c.rows(
+    c.Row("AgentSession.spec.share.enabled", good=(False, True),
           probe="share_secret_lifecycle", effect=c.NOW),
-    # The tuning fields sit in the supervisor entry: a change re-applies live.
+    c.Row("AgentSession.spec.share.readOnly", good=(False, True),
+          probe="share_answer", effect=c.NOW),
+    c.Row("AgentSession.spec.share.allowedIPs",
+          good=(["10.0.0.0/8"], ["192.168.0.0/16"]),
+          probe="share_answer", effect=c.NOW),
+    c.Row("AgentSession.spec.share.expiresAt",
+          good=("2030-01-01T00:00:00Z", "2020-01-01T00:00:00Z"),
+          probe="share_expiry", effect=c.NOW),
+)
+
+# The supervisor-entry fields: every change re-applies live and the daemon's
+# config_hash moves. claudeArgs reaches only the claude-code launch (the
+# mock logs it in its argv); the other engines prove the configuration
+# change over the daemon API.
+c.rows(
     *[c.Row("AgentSession.spec.%s" % name, good=values,
             probe="config_reapplied", effect=c.NOW)
       for name, values in _TUNING],
-    # The CRD refuses every change (deploy/crds/kubeadp.io_agentsessions.yaml
-    # "agentRef is immutable", "project is immutable").
+    c.Row("AgentSession.spec.sessionId",
+          good=("11111111-2222-3333-4444-555555555555",
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+          probe="config_reapplied", effect=c.NOW),
+    c.Row("AgentSession.spec.remoteName", good=("rows-rc-one", "rows-rc-two"),
+          probe="config_reapplied", effect=c.NOW),
+    c.Row("AgentSession.spec.claudeArgs", good=(["--rows-flag-one"], ["--rows-flag-two"]),
+          probe="engine_args_seen", effect=c.NOW),
+    c.Row("AgentSession.spec.sandbox", good=(False, True),
+          probe="config_reapplied", effect=c.NOW),
+    c.Row("AgentSession.spec.grants.env", good=(["ROWS_GRANT_A"], ["ROWS_GRANT_B"]),
+          probe="grants_effective", effect=c.NOW),
+    c.Row("AgentSession.spec.grants.roPaths",
+          good=(["/tmp/rows-ro-a"], ["/tmp/rows-ro-b"]),
+          probe="grants_effective", effect=c.NOW),
+    c.Row("AgentSession.spec.grants.rwPaths",
+          good=(["/tmp/rows-rw-a"], ["/tmp/rows-rw-b"]),
+          probe="grants_effective", effect=c.NOW),
+    # instructions rolls the agent pod (ClassifySessionChange); it references
+    # optional ConfigMaps the walker does not create, so the mount itself is
+    # a scenario's proof, not this row's.
+    c.Row("AgentSession.spec.instructions",
+          good=({"name": "rows-instr-a", "key": "a.md", "optional": True},
+                {"name": "rows-instr-b", "key": "b.md", "optional": True}),
+          probe="pod_rolled", effect=c.RESTART),
+)
+
+# The CRD refuses every change (deploy/crds/kubeadp.io_agentsessions.yaml
+# "agentRef is immutable", "project is immutable").
+c.rows(
     c.Row("AgentSession.spec.agentRef",
           good=({"name": "first-agent"}, {"name": "second-agent"}),
           probe="refused_stays", effect=c.REFUSED),
+    c.Row("AgentSession.spec.agentRef.name", good=("first-agent", "second-agent"),
+          probe="refused_stays", effect=c.REFUSED),
     c.Row("AgentSession.spec.project", good=("first-project", "second-project"),
           probe="refused_stays", effect=c.REFUSED),
+)
+
+# Last: the pause leaves the world with a paused session.
+c.rows(
+    c.Row("AgentSession.spec.suspended", good=(False, True),
+          probe="session_pause_state", effect=c.NOW),
 )
 
 
@@ -90,17 +233,28 @@ def rest_flat_view(world, row, value):
 
 @c.probe("engine_child_restarted")
 def engine_child_restarted(world, row, value):
-    """A model change restarts the engine child in place (restartCount)."""
-    rc = _status(world).get("restartCount") or 0
-    base = world.notes.setdefault("restartCount0", rc)
+    """A model change restarts the engine child in place: another pid in
+    the status, the restartCount quiet (it counts crashes, a planned
+    restart resets it), and the new model in the launch the mock engine
+    recorded."""
     if value == row.good[0]:
-        return (_status(world).get("phase"), "Running")
+        status = _status(world)
+        world.notes.setdefault("engine.pid0", status.get("pid"))
+        world.notes.setdefault("engine.rc0", status.get("restartCount") or 0)
+        return (status.get("phase"), "Running")
+    pid0 = world.notes.get("engine.pid0")
+    rc0 = world.notes.get("engine.rc0")
     try:
-        poll_until(lambda: ((_status(world).get("restartCount") or 0) > base),
+        poll_until(lambda: (_status(world).get("pid")
+                            and _status(world).get("pid") != pid0),
                    timeout=240, interval=2, desc="the engine child to restart")
     except TimeoutError:
         pass
-    return ((_status(world).get("restartCount") or 0) > base, True)
+    status = _status(world)
+    pid_moved = bool(status.get("pid")) and status.get("pid") != pid0
+    rc_quiet = (status.get("restartCount") or 0) == rc0
+    model_there = _engine_model_seen(world, row.good[1])
+    return ((pid_moved, rc_quiet, model_there), (True, True, True))
 
 
 @c.probe("remote_control_state")
@@ -125,16 +279,22 @@ def remote_control_state(world, row, value):
 
 @c.probe("session_pause_state")
 def session_pause_state(world, row, value):
-    """A suspended session is paused (or stopped); resuming runs it again."""
+    """A suspended session is paused (or stopped) with no engine process
+    left in the agent pod; resuming runs it again."""
     if value:
+        workdir = _status(world).get("workDir") or ""
+        if workdir:
+            world.notes["workdir"] = workdir
         try:
             poll_until(lambda: (bool(_status(world).get("paused"))
                                 or _status(world).get("phase") == "Stopped"),
                        timeout=120, interval=2, desc="the session to pause")
         except TimeoutError:
             pass
-        return ((bool(_status(world).get("paused"))
-                 or _status(world).get("phase") == "Stopped"), True)
+        status = _status(world)
+        paused = (bool(status.get("paused"))
+                  or status.get("phase") == "Stopped")
+        return ((paused, _session_procs(world) == []), (True, True))
     try:
         poll_until(lambda: (_status(world).get("phase") == "Running"
                             and not _status(world).get("paused")),
@@ -193,55 +353,177 @@ def settings_effective(world, row, value):
 def share_secret_lifecycle(world, row, value):
     """The controller owns the token Secret for an enabled share only."""
     cluster = world.ctx.env.cluster
-    secret = "<missing>"
-    try:
-        poll_until(lambda: bool(cluster.get("secret", "%s-share" % world.names["AgentSession"],
-                                            world.ctx.env.namespace)),
-                   timeout=120, interval=2, desc="the share token Secret")
-    except TimeoutError:
-        pass
+
+    def _secret():
+        return cluster.get("secret", "%s-share" % world.names["AgentSession"],
+                           world.ctx.env.namespace)
+
     if value:
-        secret = cluster.get("secret", "%s-share" % world.names["AgentSession"],
-                             world.ctx.env.namespace) or {}
-        owned = any((ref.get("kind") == "AgentSession" and ref.get("name") == world.names["AgentSession"])
-                    for ref in ((secret.get("metadata") or {}).get("ownerReferences") or []))
+        try:
+            poll_until(lambda: bool(_secret()), timeout=120, interval=2,
+                       desc="the share token Secret")
+        except TimeoutError:
+            pass
+        secret = _secret() or {}
+        owned = any((ref.get("kind") == "AgentSession"
+                     and ref.get("name") == world.names["AgentSession"])
+                    for ref in ((secret.get("metadata") or {})
+                                .get("ownerReferences") or []))
         return (owned, True)
+    # Share off: absence is the normal state -- check it first and wait
+    # only when the Secret of the enabled share is still around.
+    if not _secret():
+        return (True, True)
     try:
-        poll_until(lambda: not cluster.get("secret", "%s-share" % world.names["AgentSession"],
-                                           world.ctx.env.namespace),
-                   timeout=120, interval=2, desc="the share Secret to go")
+        poll_until(lambda: not _secret(), timeout=120, interval=2,
+                   desc="the share Secret to go")
     except TimeoutError:
         pass
-    return (not cluster.get("secret", "%s-share" % world.names["AgentSession"],
-                            world.ctx.env.namespace), True)
+    return (not _secret(), True)
 
 
 @c.probe("config_reapplied")
 def config_reapplied(world, row, value):
-    """A live field change re-applies: the applied-session annotation moves."""
-    ann = ((world.get("AgentSession").get("metadata") or {}).get("annotations") or {}).get("kubeadp.io/applied-session", "")
-    key = "applied0:" + row.point
-    base = world.notes.setdefault(key, ann)
+    """A live field change reaches the daemon: the config_hash of the
+    session it runs moves (read over the daemon's session API), and the
+    Applied condition reads True/Applied."""
     if value == row.good[0]:
+        try:
+            poll_until(lambda: (_cond(world, "Applied").get("status"),
+                                _cond(world, "Applied").get("reason")) == ("True", "Applied"),
+                       timeout=90, interval=2, desc="the configuration to apply")
+        except TimeoutError:
+            pass
         cond = _cond(world, "Applied")
         return ((cond.get("status"), cond.get("reason")), ("True", "Applied"))
+    base = world.notes.setdefault("hash0:" + row.point,
+                                  _daemon_config_hash(world))
     try:
-        poll_until(lambda: (((world.get("AgentSession").get("metadata") or {}).get("annotations") or {})
-                            .get("kubeadp.io/applied-session", "") not in ("", base)),
-                   timeout=180, interval=2, desc="the configuration to re-apply")
+        poll_until(lambda: _daemon_config_hash(world) not in ("", base),
+                   timeout=180, interval=2, desc="the daemon configuration")
     except TimeoutError:
         pass
-    ann = ((world.get("AgentSession").get("metadata") or {}).get("annotations") or {}).get("kubeadp.io/applied-session", "")
-    return (ann not in ("", base), True)
+    hash_now = _daemon_config_hash(world)
+    return ((hash_now not in ("", base),
+             (cond.get("status"), cond.get("reason")) == ("True", "Applied")),
+            (True, True))
 
 
 @c.probe("refused_stays")
 def refused_stays(world, row, value):
-    """An immutable field never changes: the object generation stays put."""
-    gen = (world.get("AgentSession").get("metadata") or {}).get("generation")
-    key = "generation0:" + row.point
-    base = world.notes.setdefault(key, gen)
-    return (gen == base, True)
+    """An immutable field is refused: the REST answer carries the refusal
+    (the CRD rule names it immutable) and the object generation stays put
+    -- the probe performs the write itself so it sees the refusal."""
+    leaf = row.path.split(".")[-1]
+    gen0 = (world.get("AgentSession").get("metadata") or {}).get("generation")
+    status, _h, data = world.ctx.env.rest.request(
+        "PATCH", world.url("AgentSession"), body={"spec": {leaf: value}})
+    text = (data or b"").decode("utf-8", "replace")
+    refused = 400 <= status < 500
+    named = "immutable" in text or "forbidden" in text.lower()
+    gen1 = (world.get("AgentSession").get("metadata") or {}).get("generation")
+    return ((refused, named, gen1 == gen0), (True, True, True))
+
+
+def _agent_pod_uids(world) -> list:
+    pods = world.ctx.env.cluster.list_labeled(
+        "pod", world.ctx.env.namespace, "kubeadp.io/agent", world.names["Agent"])
+    return sorted(((p.get("metadata") or {}).get("uid") or "") for p in pods)
+
+
+@c.probe("pod_rolled")
+def pod_rolled(world, row, value):
+    """A pod-roll field brings a new agent pod: the uid set changes while
+    the world stays the same (ClassifySessionChange sends repo and
+    instructions to a roll, orchestrator.go:366-369). The first visit
+    waits for the pod to settle so the base uid is a quiet one."""
+    if value == row.good[0]:
+        try:
+            poll_until(lambda: len(_agent_pod_uids(world)) <= 1,
+                       timeout=120, interval=2, desc="the pod roll to settle")
+        except TimeoutError:
+            pass
+        uids = _agent_pod_uids(world)
+        world.notes["pod0:" + row.point] = set(uids)
+        return (bool(uids), True)
+    base = world.notes.get("pod0:" + row.point) or set()
+    try:
+        poll_until(lambda: bool(set(_agent_pod_uids(world)) - base),
+                   timeout=300, interval=3, desc="the agent pod to roll")
+    except TimeoutError:
+        pass
+    return (bool(set(_agent_pod_uids(world)) - base), True)
+
+
+@c.probe("share_answer")
+def share_answer(world, row, value):
+    """The share posture the server reports for the session: its answer on
+    the share route carries readOnly and allowedIPs (GetShare,
+    agentsession_share_handler.go)."""
+    leaf = row.path.split(".")[-1]
+    answer = world.ctx.env.rest.get_json(world.url("AgentSession") + "/share") or {}
+    if leaf == "allowedIPs":
+        return (sorted(answer.get("allowedIPs") or []), sorted(value))
+    return (answer.get("readOnly"), value)
+
+
+@c.probe("share_expiry")
+def share_expiry(world, row, value):
+    """An expiry in the past reports ShareReady False/Expired (checked
+    first, share.go:180-183); a future one reads True/Active while the
+    session runs."""
+    at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    want = (False, "Expired") if at <= datetime.now(timezone.utc) else (True, "Active")
+    try:
+        poll_until(lambda: (_cond(world, "ShareReady").get("status"),
+                            _cond(world, "ShareReady").get("reason")) == want,
+                   timeout=120, interval=2, desc="the ShareReady condition")
+    except TimeoutError:
+        pass
+    cond = _cond(world, "ShareReady")
+    return ((cond.get("status"), cond.get("reason")), want)
+
+
+@c.probe("grants_effective")
+def grants_effective(world, row, value):
+    """The sandbox grants of the session land in status.effective with the
+    session as their origin (run_settings_types.go RunEffectiveSettings)."""
+    leaf = row.path.split(".")[-1]
+    want = sorted(value)
+
+    def _seen():
+        eff = _status(world).get("effective") or {}
+        return sorted((eff.get("grants") or {}).get(leaf) or [])
+
+    try:
+        poll_until(lambda: _seen() == want, timeout=180, interval=2,
+                   desc="the effective grants")
+    except TimeoutError:
+        pass
+    origin = (_status(world).get("effective") or {}).get("grantsOrigin")
+    return ((_seen(), origin), (want, "session"))
+
+
+@c.probe("engine_args_seen")
+def engine_args_seen(world, row, value):
+    """The engine args reach the engine launch: the claude-code mock logs
+    them in its argv (claude_code.rs parses session.claude_args into the
+    launch); the other engines do not take them, there the daemon's
+    config_hash moves."""
+    if (world.settings or {}).get("engine") == "claude-code":
+        try:
+            poll_until(lambda: all(_engine_model_seen(world, flag) for flag in value),
+                       timeout=240, interval=3, desc="the engine args in the launch")
+        except TimeoutError:
+            pass
+        return (all(_engine_model_seen(world, flag) for flag in value), True)
+    base = world.notes.setdefault("hash0:" + row.point, _daemon_config_hash(world))
+    try:
+        poll_until(lambda: _daemon_config_hash(world) not in ("", base),
+                   timeout=180, interval=2, desc="the daemon configuration")
+    except TimeoutError:
+        pass
+    return (_daemon_config_hash(world) not in ("", base), True)
 
 
 # --- actions in several ways ---------------------------------------------------
@@ -286,3 +568,166 @@ def stop_session_cli(world):
                         ["session", "stop", world.names["AgentSession"],
                          "--server", rest.base, "--token", rest.token, "-n", ns],
                         world.names["AgentSession"])
+
+
+# --- scenarios -----------------------------------------------------------------
+
+# The session list of a daemon, read from inside its server container (the
+# bearer token never leaves the pod).
+_SESSION_LIST_SRC = (
+    "import json, os, urllib.request\n"
+    "port = (os.environ.get('AGENT_RUN_API_LISTEN') or '')"
+    ".rsplit(':', 1)[-1]\n"
+    "url = 'http://127.0.0.1:' + port + '/api/v1/sessions'\n"
+    "req = urllib.request.Request(\n"
+    "    url,\n"
+    "    headers={'Authorization': 'Bearer '\n"
+    "             + open('/etc/kubeadp/api-token').read().strip()})\n"
+    "data = json.loads(urllib.request.urlopen(req, timeout=10).read().decode())\n"
+    "items = data if isinstance(data, list) else (data.get('sessions') or [])\n"
+    "print(json.dumps([e.get('name') for e in items if isinstance(e, dict)]))\n")
+
+
+def _within(world, fn, timeout, interval=2.0):
+    """True once fn() is truthy inside the timeout, else False (the caller
+    asserts, so a timeout is a plain False and never an error)."""
+    try:
+        poll_until(fn, timeout=timeout, interval=interval, desc="the scenario")
+        return True
+    except TimeoutError:
+        return False
+
+
+@c.scenario("agent: is deleted while runs are active, and leaves nothing or what the policy keeps")
+def agent_deletion_cascades_to_its_sessions(world, **_):
+    """A session belongs to its agent: deleting the agent deletes its sessions.
+
+    Two sessions of a dedicated agent, one running and one stopped, each with
+    its share Secret, its ServiceAccount and an access binding. The agent is
+    deleted; both session objects, their Secrets, ServiceAccounts, bindings
+    and share links are gone and nothing hangs on a finalizer (an object a
+    finalizer still holds would stay visible here). An agent created again
+    under the same name - with a retained volume, so the daemon's
+    applied_sessions store (orchestrate/entry.rs) survives - starts none of
+    them.
+
+    The last legs carry a new rule: today the daemon loads such sessions
+    again at its next start without an object in the cluster, so they fail
+    until the product follows it.
+    """
+    ctx = world.ctx
+    cluster, rest, ns = ctx.env.cluster, ctx.env.rest, ctx.env.namespace
+    base = ctx.env.rest.base
+    stem = re.sub(r"[^a-z0-9-]", "-", world.names["Agent"].lower()).strip("-")
+    agent = ("%s-cascade" % stem)[:50].rstrip("-")
+    s1, s2 = "%s-run" % agent, "%s-halt" % agent
+    roles = [{"kind": "ClusterRole", "name": "view"}]
+    retain = {"sessions": {"size": "1Gi", "deletionPolicy": "Retain"},
+              "workspace": {"size": "1Gi", "deletionPolicy": "Retain"}}
+
+    def session_url(name):
+        return "/api/v1/namespaces/%s/agentsessions/%s" % (ns, name)
+
+    def make_session(name):
+        code, body = rest.post_json("/api/v1/namespaces/%s/agentsessions" % ns, {
+            "name": name, "agentName": agent, "project": "mock-project",
+            "model": "mock-model-a",
+            "spec": {"acceptTerms": True, "access": {"roles": roles}},
+        })
+        ctx.assert_eq("agent-cascade.create.%s" % name, 200 <= code < 300, True,
+                      detail=json.dumps(body or {})[:200])
+        return code
+
+    def phase_of(name):
+        return (cluster.get("agentsession", name, ns).get("status") or {}).get("phase")
+
+    def sweep():
+        """Best effort: the scenario never leaves its objects behind."""
+        for name in (s1, s2):
+            cluster.delete_kind("agentsession", name, ns, wait=False)
+        cluster.delete_kind("agent", agent, ns, wait=False)
+        for vol in ("-server-sessions", "-server-workspace"):
+            cluster.delete_kind("persistentvolumeclaim", agent + vol, ns)
+
+    cluster.create_agent(agent, ns, {"persistence": retain})
+    try:
+        # The running one and the stopped one, each with access (ServiceAccount
+        # and binding) and a share (Secret).
+        make_session(s1)
+        rest.post_json(session_url(s1) + "/start", {})
+        ctx.assert_eq("agent-cascade.first.running",
+                      _within(world, lambda: phase_of(s1) == "Running", 180.0), True)
+        make_session(s2)
+        rest.post_json(session_url(s2) + "/start", {})
+        ctx.assert_eq("agent-cascade.second.started",
+                      _within(world, lambda: phase_of(s2) == "Running", 180.0), True)
+        rest.post_json(session_url(s2) + "/stop", {})
+        ctx.assert_eq("agent-cascade.second.stopped",
+                      _within(world, lambda: phase_of(s2) == "Stopped", 120.0), True)
+
+        uids, sas = {}, {}
+        for name in (s1, s2):
+            obj = cluster.get("agentsession", name, ns) or {}
+            uids[name] = (obj.get("metadata") or {}).get("uid") or ""
+            sas[name] = (((obj.get("status") or {}).get("access") or {})
+                         .get("serviceAccountName")) or ("kubeadp-session-%s" % name)
+            rest.post_json(session_url(name) + "/share", {"enabled": True})
+            ctx.assert_eq(
+                "agent-cascade.share.%s" % name,
+                _within(world, lambda n=name: bool(cluster.get(
+                    "secret", "%s-share" % n, ns)), 120.0), True)
+
+        def everything_gone():
+            checks = [not cluster.get("agent", agent, ns)]
+            for name in (s1, s2):
+                checks += [not cluster.get("agentsession", name, ns),
+                           not cluster.get("secret", "%s-share" % name, ns),
+                           not cluster.get("serviceaccount", sas[name], ns)]
+                if uids[name]:
+                    checks.append(not cluster.list_labeled(
+                        "rolebinding", ns, "kubeadp.io/access-owner-uid", uids[name]))
+            return all(checks)
+
+        cluster.delete_kind("agent", agent, ns, wait=False)
+        ctx.assert_eq("agent-cascade.agent.gone",
+                      _within(world, lambda: not cluster.get("agent", agent, ns), 300.0), True)
+        # Objects a finalizer still holds would stay visible here: the assert
+        # below covers both the GC of every dependent and an unblocked delete.
+        ctx.assert_eq("agent-cascade.dependents.gone",
+                      _within(world, everything_gone, 240.0), True)
+
+        # The same name again, the retained volume (and the daemon's
+        # applied_sessions store on it) comes back with it.
+        cluster.create_agent(agent, ns, {"persistence": retain})
+        ctx.assert_eq("agent-cascade.recreated",
+                      _within(world, lambda: bool(cluster.get("agent", agent, ns)), 240.0), True)
+
+        def daemon_names():
+            """The session names the daemon holds, None while it does not answer."""
+            try:
+                pod, container = cluster.agent_server_pod(agent, ns)
+                out = cluster.exec_in_pod(
+                    pod, ns, ["python3", "-c", _SESSION_LIST_SRC], container)
+                return json.loads(out or "[]")
+            except Exception:
+                return None
+
+        seen, reads = [], 0
+        for _ in range(30):
+            names = daemon_names()
+            if names is not None:
+                reads += 1
+                seen = names
+                if not (set(names) & {s1, s2}):
+                    break
+            time.sleep(2.0)
+        ctx.assert_eq("agent-cascade.daemon.list.reads", reads > 0, True,
+                      "the daemon session list answered")
+        # New rule: none of the deleted sessions comes back - not as an
+        # object, not in the daemon list, on the retained volume either.
+        ctx.assert_eq("agent-cascade.restarted.none", sorted(set(seen) & {s1, s2}), [])
+        ctx.assert_eq("agent-cascade.objects.back",
+                      (cluster.get("agentsession", s1, ns),
+                       cluster.get("agentsession", s2, ns)), ({}, {}))
+    finally:
+        sweep()
