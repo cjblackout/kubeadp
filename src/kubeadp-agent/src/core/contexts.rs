@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::core::error::AgentRunError;
-use crate::core::git::hardened_git;
+use crate::core::git::{fresh_worktree_git, hardened_git};
 
 /// Arguments for `git submodule update --init --recursive` with an optional
 /// clone depth (`None` or `Some(0)` fetches full history).
@@ -149,7 +149,9 @@ pub(crate) fn parse_gitmodules_entries(worktree: &Path) -> Result<Vec<(String, S
         }
         Ok(_) => {}
     }
-    let mut cmd = hardened_git(worktree)?;
+    // No run has started in the folder: it is a checkout of repo-sync or a
+    // worktree that is being created.
+    let mut cmd = fresh_worktree_git(worktree)?;
     cmd.arg("config")
         .arg("-f")
         .arg(&gm_path)
@@ -231,6 +233,7 @@ fn resolve_submodule_gitdir(source_sub: &Path) -> Option<PathBuf> {
 ///
 /// When either checkout has no `.gitmodules`, or `source_checkout` has no
 /// initialized submodules (`recurseSubmodules: false`), this does nothing.
+/// Only for a worktree in which no run has started yet (`fresh_worktree_git`).
 pub fn populate_submodules_from_checkout(worktree: &Path, source_checkout: &Path) -> Result<()> {
     if !worktree.join(".gitmodules").is_file() || !source_checkout.join(".gitmodules").is_file() {
         return Ok(());
@@ -254,7 +257,7 @@ pub fn populate_submodules_from_checkout(worktree: &Path, source_checkout: &Path
                 source_checkout.display()
             )
         })?;
-        let mut cmd = hardened_git(worktree)?;
+        let mut cmd = fresh_worktree_git(worktree)?;
         cmd.arg("-c")
             .arg("protocol.file.allow=always")
             .arg("-c")
