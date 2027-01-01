@@ -196,7 +196,7 @@ def run_a2a_canmessage(ctx, engine) -> None:
             # The first matching Allow rule wins; the team's own mesh rule
             # may decide before the extra policy.
             ctx.assert_in("can.allow.%s.rule" % action,
-                          (body or {}).get("rule"),
+                          ((body or {}).get("rule") or "").rsplit("/", 1)[-1],
                           ("can-allow", "team-mesh",
                            "team-sessions-jobs-start"))
 

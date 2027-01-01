@@ -169,8 +169,8 @@ def run_several_slots(ctx, engine):
     ctx.env.cluster.free_job(names[0], ns)
     ctx.env.cluster.free_job(names[1], ns)
     ctx.env.cluster.dequeue(ns, agent)
-    ctx.assert_eq("w3.s2.third.fifo", _fresh(ctx, names[2]).get("status", {}).get("phase"), "Running")
-    ctx.assert_eq("w3.s2.fourth.fifo", _fresh(ctx, names[3]).get("status", {}).get("phase"), "Running")
+    ctx.assert_eq("w3.s2.third.fifo", _poll_phase(ctx, names[2], "Running").get("status", {}).get("phase"), "Running")
+    ctx.assert_eq("w3.s2.fourth.fifo", _poll_phase(ctx, names[3], "Running").get("status", {}).get("phase"), "Running")
     ctx.assert_eq("w3.s2.totals.running.after", _agent_running(ctx, agent), 2)
     ctx.assert_eq("w3.s2.totals.queued.after", _total(ctx, agent, "Queued"), 0)
     ctx.env.cluster.delete_agent(agent, ns)
@@ -227,7 +227,7 @@ def run_suspend_resume(ctx, engine):
         ctx.env.cluster.delete_agent(agent, ctx.env.namespace)
         return
     ns = ctx.env.namespace
-    agent = "%s-%s" % (ONE, engine)
+    agent = "%s-susp-%s" % (ONE, engine)
     ctx.env.cluster.create_agent(agent, ns, {"maxConcurrentJobs": 1})
     # Suspend while the agent is IDLE.  The product refuses a suspend while a
     # job Runs or Pends (agent_handler.go 'Cannot suspend agent: Agent has
@@ -280,7 +280,7 @@ def run_standby(ctx, engine):
     # An idle Agent suspends (standby sleeps); a new job wakes it and runs.
     sleep = ctx.env.cluster.get("agent", agent, ns) or {}
     stby = (sleep.get("spec") or {}).get("standby") or {}
-    ctx.assert_eq("w3.stby.spec.idle", stby.get("idleTimeout"), "1m")
+    ctx.assert_eq("w3.stby.spec.idle", stby.get("idleTimeout"), "1m0s")
     job = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY,
                              agent=agent, wait_terminal=False)
     ctx.env.cluster.dequeue(ns, agent)

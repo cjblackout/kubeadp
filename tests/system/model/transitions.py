@@ -105,7 +105,7 @@ REFUSED = [
     {"resource": "job", "action": "message", "states": ["Completed", "Failed"], "message": "cannot deliver to a finished job", "source": "src/kubeadp-agent/src/server/mod.rs:1665-1667 (cannot deliver credentials/message to a finished job)"},
     {"resource": "job", "action": "pause", "states": ["Pending", "Queued"], "message": "not running", "source": "src/kubeadp-agent/src/server worker refuses pause for a non-started run"},
     {"resource": "job", "action": "resume", "states": ["Pending", "Queued", "Running"], "message": "not paused", "source": "src/kubeadp-agent/src/server (resume = paused:false; refused when not paused)"},
-    {"resource": "job", "action": "retry", "states": ["Pending", "Queued", "Running", "Paused"], "message": "job is still active", "source": "internal/controller/job_actions.go (retry resets terminal jobs only)"},
+    {"resource": "job", "action": "retry", "states": ["Pending", "Queued", "Running", "Paused"], "message": "job is currently running", "source": "src/kubeadp-agent/src/core/commands/retry.rs:262-264 (job_running)"},
     {"resource": "job", "action": "quota-hold", "states": ["Pending", "Queued"], "message": "agent holds new jobs (SandboxReady False)", "source": "internal/controller/worker_sync.go agentHold (keeps new Jobs Queued)"},
     {"resource": "job", "action": "start", "states": ["(any)"], "message": "agent is suspended", "source": "internal/controller/job_state.go:235-241 (Queued ReasonAgentServerNotReady while suspended)"},
     {"resource": "session", "action": "message", "states": ["Pending", "Stopped", "Failed"], "message": "409 not_running", "source": "src/kubeadp-agent/src/server/sessions.rs:1396"},
