@@ -12,7 +12,7 @@ import { mockA2AAuditRows, mockA2ADirectory, mockA2APolicies } from '../../mocks
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..');
 const SERVER_TYPES = path.join(REPO_ROOT, 'internal/server/types/types.go');
-const A2A_POLICIES_HANDLER = path.join(REPO_ROOT, 'internal/server/handlers/a2apolicies.go');
+const A2A_POLICIES_HANDLER = path.join(REPO_ROOT, 'internal/server/handlers/a2apolicies_object.go');
 const A2A_POLICY_CRD = path.join(REPO_ROOT, 'api/v1alpha1/a2apolicy_types.go');
 const CLIENT = path.join(REPO_ROOT, 'ui/src/api/client.ts');
 
