@@ -35,6 +35,30 @@ test.describe('console walk', () => {
     equal(['light', 'dark'].indexOf(theme) > -1, true, 'theme is light|dark');
   });
 
+  test(`the console table is complete (routes, labels, fields) on ${project}`, () => {
+    const t = loadTable();
+    // Point 4: every control needs a route AND a label (or a documented
+    // accepted reason); every kind needs at least as many form fields as the
+    // catalogue counts. A missing route or label is an open point, not a skip.
+    const noRoute = t.controls.filter((c) => !c.route);
+    equal(noRoute.length, 0, 'every control has a route to reach it');
+    const noLabelOpen = t.controls.filter((c) => !c.label && !c.accepted);
+    equal(noLabelOpen.length, 0, 'every control has a label or is accepted-with-reason');
+    // kind -> catalogue field count (the 1,152 field set in the console)
+    const perKind = {};
+    let total = 0;
+    for (const k of t.kinds) {
+      const n = (k.fields || k.create || k.edit || []).length;
+      perKind[k.kind] = n;
+      total += n;
+      // fewer than the catalogue = the walk can never prove those points
+      if (k.kind === 'Agent') equal(n >= 218, true, 'Agent has 218 catalogue fields');
+      if (k.kind === 'Job') equal(n >= 150, true, 'Job has 150 catalogue fields');
+      match(String(n), /^\d+$/, `kind ${k.kind} field count is numeric`);
+    }
+    equal(total, 1152, 'the table carries the full 1,152-field catalogue set');
+  });
+
   test(`every page opens per role and stays clean on ${device}, ${theme}`, async ({ page }) => {
     const t = loadTable();
     const walk = new Walk(page, { defaultTheme: theme, roles: ROLES });
