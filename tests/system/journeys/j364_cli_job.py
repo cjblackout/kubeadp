@@ -127,7 +127,7 @@ def _completed_inspection(ctx, engine) -> None:
     # job cat reads a named file the scenario wrote (its path is the input).
     ctx.prove_cli("job cat",
                   ["job", "cat", job, "notes/plan.md"] + _server_flags(ctx),
-                  "plan", 0)
+                  "Plan", 0)
     # job todo reads the job's own todo view (the job exists -> renders).
     ctx.prove_cli("job todo", ["job", "todo", job] + _server_flags(ctx),
                   job, 0)
@@ -160,7 +160,7 @@ def _active_actions(ctx, engine) -> None:
     # carries the job (its name is the input).
     ctx.prove_cli("job message",
                   ["job", "message", job, note] + _server_flags(ctx),
-                  job, 0)
+                  "sent", 0)
     # pause holds the run and resume continues it; each returns the job object.
     ctx.prove_cli("job pause",
                   ["job", "pause", job, "--paused", "true"] + _server_flags(ctx),

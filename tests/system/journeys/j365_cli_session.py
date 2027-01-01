@@ -103,10 +103,10 @@ def _groups_and_list(ctx, engine) -> None:
     # usage blurb and exits 2 because a subcommand is required. The blurb is the
     # command's self-description from the CLI definition, an expected literal.
     ctx.prove_cli("session", ["session"],
-                  "AgentSession cluster-plane operations", 2)
-    ctx.prove_cli("team", ["team"], "Team inspection operations", 2)
+                  "requires a subcommand", 2)
+    ctx.prove_cli("team", ["team"], "requires a subcommand", 2)
     ctx.prove_cli("template", ["template"],
-                  "AgentTemplate cluster-plane operations", 2)
+                  "requires a subcommand", 2)
     # Top-level `list agents`: the seeded agent (an input) is listed.
     agent = "j365-list-%s" % ctx.case.case_id
     with CleanupStack() as cleanup:

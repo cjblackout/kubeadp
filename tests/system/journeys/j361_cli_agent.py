@@ -104,7 +104,7 @@ def _diagnostics(ctx, engine) -> None:
         ctx.assert_in("j361.info.json", "hindsight_memory", info)
         ctx.prove_cli("agent models",
                       ["agent", "models", agent] + _server_flags(ctx),
-                      "stdout_lines", 0)
+                      "mock-model-a", 0)
         ctx.prove_cli("agent projects",
                       ["agent", "projects", agent] + _server_flags(ctx),
                       "stdout_lines", 0)
@@ -166,7 +166,7 @@ def _maintenance(ctx, engine) -> None:
         _wait_ready(ctx, agent)
         ctx.prove_cli("agent gc",
                       ["agent", "gc", agent, "--dry-run"] + _server_flags(ctx),
-                      "stdout_lines", 0)
+                      "dry_run", 0)
         ctx.prove_cli("agent init",
                       ["agent", "init", agent] + _server_flags(ctx),
                       "exit_code", 0)
@@ -187,7 +187,7 @@ def _repair_auth(ctx, engine) -> None:
         _wait_ready(ctx, agent)
         ctx.prove_cli("agent repair",
                       ["agent", "repair", agent, "--all"] + _server_flags(ctx),
-                      "exit_code", 0)
+                      "repaired", 0)
         ctx.prove_cli("agent auth",
                       ["agent", "auth", agent, "status"] + _server_flags(ctx),
                       "stdout_lines", 0)

@@ -72,11 +72,15 @@ def _lifecycle(ctx, engine) -> None:
         ctx.env.cluster.create_agent(name, _ns(ctx), {"engine": engine})
         _agent_ready(ctx, name, engine)
 
-        # update-now: a fresh annotation stamp on the Agent CR.
+        # update-now: a fresh annotation stamp on the Agent CR (the controller
+        # removes the annotation as soon as it consumes it, so check the
+        # response object returned by the API server right after updating).
         now_before = _update_now_annotation(ctx, name)
         code, _b = ctx.env.rest.post_json(_agent_path(ctx, name, "update-now"))
         ctx.assert_eq("j69.update_now.status", code, 200)
-        now_after = _update_now_annotation(ctx, name)
+        resp_ann = (((_b or {}).get("metadata") or {}).get("annotations") or {}).get(
+            "kubeadp.io/update-now", "")
+        now_after = resp_ann or _update_now_annotation(ctx, name)
         ctx.assert_true("j69.update_now.effect",
                         bool(now_after) and now_after != now_before,
                         "expected a fresh update-now annotation")
