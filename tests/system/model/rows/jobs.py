@@ -14,6 +14,8 @@ Only the 'job' (20 lines) and 'schedule' (7 lines) groups live here:
 """
 from __future__ import annotations
 
+import re
+
 import contract as c
 from rows.support import _within
 
@@ -598,3 +600,89 @@ def job_repo_hard_history(world, engine=None, **_):
         _clu(world).delete_kind("job", name, ns)
     raise c.NotClaimed("a repository with submodules, large files and a long "
                        "history is not provided by the mock test environment")
+
+
+@c.scenario("job: does not see the worktree of another job")
+def job_isolated_worktrees(world, engine=None, **_):
+    """Two jobs on the same agent get separate worktrees: the second job's pod
+    filesystem holds its own files and none of the first job's."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    engine = _engine(world, engine)
+    j1 = ctx.env.create_job(ctx.case.case_id, engine, "j1_edit", "write step one")
+    n1 = j1["metadata"]["name"]
+    j2 = None
+    try:
+        ctx.assert_true("job-iso.first.done",
+                        _wait(world, lambda: _worker(world, n1).get("status") == "done", 240.0),
+                        "the first job wrote its file")
+        j2 = ctx.env.create_job(ctx.case.case_id, engine, "j1_discard", "write its own plan", )
+        n2 = j2["metadata"]["name"]
+        ctx.assert_true("job-iso.second.done",
+                        _wait(world, lambda: _worker(world, n2).get("status") == "done", 240.0),
+                        "the second job finished done")
+        own = ctx.env.pod_fs(j2).read("notes/plan.md") or ""
+        ctx.prove_in("job", "files", "keep this", own,
+                     "the second job has its own file")
+        ctx.assert_not_in("job-iso.second.no-first", "step one", own,
+                          "the second job does not see the first job's file")
+    finally:
+        _clu(world).delete_kind("job", n1, ns)
+        if j2:
+            _clu(world).delete_kind("job", j2["metadata"]["name"], ns)
+
+
+@c.scenario("job: without a repository works in an empty folder")
+def job_empty_folder(world, engine=None, **_):
+    """A job that names no repository still starts in an empty folder, runs,
+    and carries only the files it makes itself."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
+                             "work in an empty folder")
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-empty.done",
+                        _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
+                        "the job without a repository finished done")
+        ctx.prove_in("job", "result", "Created and edited",
+                     _worker(world, name).get("result") or "",
+                     "the job ran and answered in an empty folder")
+        ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(job).read("notes/plan.md") or "",
+                     "the empty-folder job made its own file")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
+
+
+@c.scenario("schedule: creates its job on time in the time zone of the spec")
+def schedule_on_time_timezone(world, engine=None, **_):
+    """A CronJob with spec.timeZone set is honoured by the controller: a child
+    Job appears once the scheduled minute arrives."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    engine = _engine(world, engine)
+    cname = "sync-%s" % re.sub(r"[^a-z0-9-]", "", engine).strip("-")
+    agent = "cron-agent-%s" % cname
+    cr = {
+        "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+        "metadata": {"name": cname, "namespace": ns},
+        "spec": {
+            "schedule": "* * * * *", "timeZone": "UTC", "concurrencyPolicy": "Allow",
+            "jobTemplate": {"spec": {
+                "agentRef": {"name": agent}, "project": "mock-project",
+                "model": "mock/mock-model", "description": "on time in UTC"}},
+        },
+    }
+    try:
+        _clu(world).create_agent(agent, ns, {"engine": engine, "workspaceDir": "/ws"})
+        _clu(world).apply(cr)
+        obj = _clu(world).get("cronjob", cname, ns) or {}
+        ctx.assert_eq("schedule-timezone.spec", (obj.get("spec") or {}).get("timeZone"), "UTC",
+                      "the CronJob carries the spec time zone")
+        label = "kubeadp.io/cronjob"
+        ctx.assert_true("schedule-timezone.child",
+                        _wait(world, lambda: len(_clu(world).list_labeled("job", ns, label, cname) or []) >= 1,
+                              150.0), "a child Job was scheduled on time in the spec time zone")
+    finally:
+        _clu(world).delete_kind("cronjob", cname, ns)
+        _clu(world).delete_agent(agent, ns)
