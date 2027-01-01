@@ -49,6 +49,26 @@ pub fn queue_path(run: &Run) -> PathBuf {
     run.workdir.join(QUEUE_FILE_NAME)
 }
 
+/// Callback invoked with the run id once a message has been stored in the
+/// queue's state database (the sqlite path only). The queue supervisor
+/// registers this to immediately try to store the message in a live engine
+/// conversation or resume an interrupted job, instead of waiting for the
+/// next scheduled tick.
+static ENQUEUE_HOOK: std::sync::Mutex<Option<Box<dyn Fn(&str) + Send + Sync>>> =
+    std::sync::Mutex::new(None);
+
+/// Registers the enqueue callback (see [`ENQUEUE_HOOK`]).
+pub fn set_enqueue_hook(f: Box<dyn Fn(&str) + Send + Sync>) {
+    *ENQUEUE_HOOK.lock().unwrap() = Some(f);
+}
+
+fn call_enqueue_hook(run_id: &str) {
+    let guard = ENQUEUE_HOOK.lock().unwrap();
+    if let Some(f) = guard.as_ref() {
+        f(run_id);
+    }
+}
+
 /// Appends `message` to the run's queue (in `a2a_message` table in state.sqlite if available,
 /// falling back to file if no state database is present). Returns the number of messages now queued.
 pub fn enqueue(run: &Run, message: &str) -> Result<usize, std::io::Error> {
@@ -64,6 +84,7 @@ pub fn enqueue(run: &Run, message: &str) -> Result<usize, std::io::Error> {
                     params![run.id, msg_id, message, now],
                 )
                 .map_err(std::io::Error::other)?;
+                call_enqueue_hook(&run.id);
                 return len(run);
             }
         }
@@ -182,6 +203,123 @@ fn mark_injected(conn: &rusqlite::Connection, run_id: &str) -> rusqlite::Result<
     Ok(rows.into_iter().map(|(_, _, text)| text).collect())
 }
 
+/// A message that is still waiting to be consumed from a run's queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingMessage {
+    pub message_id: String,
+    pub message: String,
+    pub queued_at: i64,
+}
+
+/// The messages still queued for `run`, in queue order (message id, text,
+/// queue time). The queue supervisor stores exactly these before consuming
+/// them, and the job status report surfaces them to the operator.
+pub fn pending(run: &Run) -> Result<Vec<PendingMessage>, std::io::Error> {
+    let mut out = Vec::new();
+    if let Some(state_root) = find_state_root(run) {
+        if let Ok(db) = crate::state::StateDb::open(&state_root) {
+            if let Ok(conn) = db.connection() {
+                if let Ok(mut stmt) = conn.prepare(
+                    "SELECT message_id, framed, queued_at FROM a2a_message \
+                     WHERE run_id = ?1 AND sender = 'api' AND injected_at IS NULL \
+                     ORDER BY queued_at ASC, rowid ASC",
+                ) {
+                    if let Ok(rows) = stmt.query_map(params![run.id], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    }) {
+                        for r in rows.flatten() {
+                            out.push(PendingMessage {
+                                message_id: r.0,
+                                message: r.1,
+                                queued_at: r.2,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Marks the given queued message ids of `run_id` in `state_root` as
+/// injected via `channel` (for example `'resume'` when the next turn consumed
+/// them, or `'store'` when the queue supervisor stored them in a live engine
+/// conversation). Returns the number of rows actually marked, so a message
+/// that was consumed elsewhere in the meantime is not double-counted.
+pub fn mark_injected_ids(
+    state_root: &Path,
+    run_id: &str,
+    message_ids: &[String],
+    channel: &str,
+) -> Result<usize, std::io::Error> {
+    let db = crate::state::StateDb::open(state_root).map_err(std::io::Error::other)?;
+    let conn = db.connection().map_err(std::io::Error::other)?;
+    let now = chrono::Utc::now().timestamp();
+    let mut marked = 0;
+    for id in message_ids {
+        let n = conn
+            .execute(
+                "UPDATE a2a_message SET injected_at = ?1, channel = ?2 \
+                 WHERE run_id = ?3 AND message_id = ?4 AND sender = 'api' AND injected_at IS NULL",
+                params![now, channel, run_id, id],
+            )
+            .map_err(std::io::Error::other)?;
+        marked += n;
+    }
+    Ok(marked)
+}
+
+/// The most recent consumed messages of `run`: (channel, injected_at), newest
+/// first, up to `cap` entries.
+pub fn injected_deliveries(run: &Run, cap: usize) -> Result<Vec<(String, i64)>, std::io::Error> {
+    let mut out = Vec::new();
+    if let Some(state_root) = find_state_root(run) {
+        if let Ok(db) = crate::state::StateDb::open(&state_root) {
+            if let Ok(conn) = db.connection() {
+                if let Ok(mut stmt) = conn.prepare(
+                    "SELECT channel, injected_at FROM a2a_message \
+                     WHERE run_id = ?1 AND sender = 'api' AND injected_at IS NOT NULL \
+                     ORDER BY injected_at DESC, rowid DESC LIMIT ?2",
+                ) {
+                    if let Ok(rows) = stmt.query_map(params![run.id, cap], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                    }) {
+                        out = rows.flatten().collect();
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The run ids that still have queued (api) messages not yet consumed, from
+/// `state_root`. The queue supervisor works through this list, and startup
+/// recovery re-enters it for every id.
+pub fn pending_run_ids(state_root: &Path) -> Vec<String> {
+    let Ok(db) = crate::state::StateDb::open(state_root) else {
+        return Vec::new();
+    };
+    let Ok(conn) = db.connection() else {
+        return Vec::new();
+    };
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT DISTINCT run_id FROM a2a_message \
+         WHERE sender = 'api' AND injected_at IS NULL ORDER BY run_id",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    rows.flatten().collect()
+}
+
 fn read_legacy(path: &Path) -> Vec<String> {
     let Ok(file) = File::open(path) else {
         return Vec::new();
@@ -280,5 +418,65 @@ mod tests {
         assert!(workdir.path().join(QUEUE_FILE_NAME).exists());
         let peeked = peek(&run).unwrap();
         assert_eq!(peeked, vec!["legacy".to_string()]);
+    }
+
+    /// The queue bookkeeping the operator sees: pending messages carry their
+    /// stored ids, consuming them through a named channel records the channel
+    /// (and only once), and the deliveries list reports what happened.
+    #[test]
+    fn pending_mark_injected_deliveries_round_trip() {
+        let state_root = tempfile::tempdir().unwrap();
+        let workdir = tempfile::tempdir().unwrap();
+        crate::state::StateDb::open(state_root.path()).unwrap();
+
+        let state_root_str = state_root.path().to_string_lossy().into_owned();
+        let mut run = Run::new("job-qbook", RunKind::Job, workdir.path());
+        run.meta = serde_json::json!({ "state_root": state_root_str });
+
+        enqueue(&run, "first").unwrap();
+        enqueue(&run, "second").unwrap();
+
+        let pending = pending(&run).unwrap();
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].message, "first");
+        assert_eq!(pending[1].message, "second");
+        assert_ne!(pending[0].message_id, pending[1].message_id);
+        assert_eq!(
+            pending_run_ids(state_root.path()),
+            vec!["job-qbook".to_string()]
+        );
+
+        // Consume the first message through the 'resume' channel.
+        let marked = mark_injected_ids(
+            state_root.path(),
+            &run.id,
+            &[pending[0].message_id.clone()],
+            "resume",
+        )
+        .unwrap();
+        assert_eq!(marked, 1);
+
+        // It is no longer pending, and the delivery is recorded.
+        let pending = pending(&run).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].message, "second");
+        let deliveries = injected_deliveries(&run, 10).unwrap();
+        assert_eq!(deliveries.len(), 1);
+        assert_eq!(deliveries[0].0, "resume");
+
+        // Marking the same id again marks nothing (no double-count).
+        let marked = mark_injected_ids(
+            state_root.path(),
+            &run.id,
+            &[pending[0].message_id.clone()],
+            "resume",
+        )
+        .unwrap();
+        assert_eq!(marked, 1);
+        assert_eq!(pending(&run).unwrap().len(), 0);
+        assert_eq!(pending_run_ids(state_root.path()), Vec::<String>::new());
+        let deliveries = injected_deliveries(&run, 10).unwrap();
+        assert_eq!(deliveries.len(), 2);
+        assert!(deliveries.iter().all(|(channel, _)| channel == "resume"));
     }
 }

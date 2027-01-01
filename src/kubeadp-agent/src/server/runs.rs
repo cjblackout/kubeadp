@@ -110,13 +110,10 @@ fn resolve_run_control(
 /// engine selection existed). No in-memory registry is consulted, so the
 /// routes keep working across process restarts and agree with `status`/
 /// `retry`/`kill`, which all resolve the row the same way.
-fn resolve_job_run_control(
-    config: &Config,
-    registry: &EngineRegistry,
-    job_id: &str,
-    key: CapEndpointKey,
-) -> Result<(Run, Arc<EmulatingEngine>), EngineError> {
-    let meta = JobMetadata::resolve(&config.state_root, job_id).map_err(|e| {
+/// Resolves a job row, mapping the command error to the worker's error
+/// types (404 for an unknown job, 500 otherwise).
+fn resolve_job_meta(config: &Config, job_id: &str) -> Result<JobMetadata, EngineError> {
+    JobMetadata::resolve(&config.state_root, job_id).map_err(|e| {
         if let Some(err) = e.downcast_ref::<crate::core::error::AgentRunError>() {
             if matches!(err.kind, crate::core::error::ErrorKind::NotFound) {
                 return EngineError::NotFound {
@@ -130,7 +127,16 @@ fn resolve_job_run_control(
             None => msg.as_str(),
         };
         EngineError::Internal(format!("failed to resolve job '{job_id}': {clean}"))
-    })?;
+    })
+}
+
+fn resolve_job_run_control(
+    config: &Config,
+    registry: &EngineRegistry,
+    job_id: &str,
+    key: CapEndpointKey,
+) -> Result<(Run, Arc<EmulatingEngine>), EngineError> {
+    let meta = resolve_job_meta(config, job_id)?;
     let engine = match meta.engine.as_deref() {
         Some(e) => e.to_string(),
         None => registry.default_for(RunKind::Job).clone(),
@@ -469,11 +475,12 @@ pub async fn message_job(
         let config = config.clone();
         let registry = Arc::clone(&registry);
         let job_id = job_id.clone();
-        move || resolve_job_run_control(&config, &registry, &job_id, "a2a.send_message")
+        let message = message.clone();
+        move || message_job_work(&config, &registry, &job_id, &message)
     })
     .await;
-    let (run, engine) = match resolved {
-        Ok(Ok((run, engine))) => (run, engine),
+    let outcome = match resolved {
+        Ok(Ok(outcome)) => outcome,
         Ok(Err(err)) => return crate::engine::errors::to_response(&err),
         Err(e) => {
             return crate::engine::errors::to_response(&EngineError::Internal(format!(
@@ -481,33 +488,99 @@ pub async fn message_job(
             )))
         }
     };
-    let result = engine.send_message(&run, &message).await;
-    match result {
-        Ok(delivery) => {
+    match outcome {
+        MessageOutcome::Resumed => {
             let mut payload = serde_json::Map::new();
             payload.insert("job_id".to_string(), json!(job_id));
-            payload.insert("delivered".to_string(), json!(delivery.is_delivered()));
+            payload.insert("delivered".to_string(), json!(true));
+            payload.insert("queued".to_string(), json!(false));
             payload.insert(
-                "queued".to_string(),
-                json!(delivery == MessageDelivery::Queued),
+                "delivery".to_string(),
+                json!(MessageDelivery::Turn.as_str()),
             );
-            payload.insert("delivery".to_string(), json!(delivery.as_str()));
             let mut output = CommandOutput::new(serde_json::Value::Object(payload));
-            match delivery {
-                MessageDelivery::Live => output.push_out(format!(
-                    "Message delivered to job '{job_id}'; the running turn sees it at its next step."
-                )),
-                MessageDelivery::Stored => output.push_out(format!(
-                    "Message stored in the job '{job_id}' conversation; the model sees it as the newest message at the next turn."
-                )),
-                MessageDelivery::Queued => output.push_out(format!(
-                    "Message queued for job '{job_id}'; it will be delivered at the next turn."
-                )),
-            }
+            output.push_out(format!(
+                "Message delivered to job '{job_id}'; the interrupted job resumed and the new turn starts with it as the newest user message."
+            ));
             Json(output).into_response()
         }
-        Err(err) => crate::engine::errors::to_response(&err),
+        MessageOutcome::Send(run, engine) => {
+            let result = engine.send_message(&run, &message).await;
+            match result {
+                Ok(delivery) => {
+                    let mut payload = serde_json::Map::new();
+                    payload.insert("job_id".to_string(), json!(job_id));
+                    payload.insert("delivered".to_string(), json!(delivery.is_delivered()));
+                    payload.insert(
+                        "queued".to_string(),
+                        json!(delivery == MessageDelivery::Queued),
+                    );
+                    payload.insert("delivery".to_string(), json!(delivery.as_str()));
+                    let mut output = CommandOutput::new(serde_json::Value::Object(payload));
+                    match delivery {
+                        MessageDelivery::Live => output.push_out(format!(
+                            "Message delivered to job '{job_id}'; the running turn sees it at its next step."
+                        )),
+                        MessageDelivery::Stored => output.push_out(format!(
+                            "Message stored in the job '{job_id}' conversation; the model sees it as the newest message at the next turn."
+                        )),
+                        MessageDelivery::Turn => output.push_out(format!(
+                            "Message delivered to job '{job_id}'; the interrupted job resumed with it as the newest user message."
+                        )),
+                        MessageDelivery::Queued => output.push_out(format!(
+                            "Message queued for job '{job_id}'; it will be delivered at the next turn."
+                        )),
+                    }
+                    Json(output).into_response()
+                }
+                Err(err) => crate::engine::errors::to_response(&err),
+            }
+        }
     }
+}
+
+/// The blocking work of [`message_job`]: resolve the job, and either hand the
+/// run and engine back for the live send, or (for a job whose turn was
+/// interrupted) resume the job with the message already.
+enum MessageOutcome {
+    /// The normal path: the engine's `send_message` still has to run.
+    Send(Run, Arc<EmulatingEngine>),
+    /// An interrupted job was resumed by its message; the response is fixed.
+    Resumed,
+}
+
+fn message_job_work(
+    config: &Config,
+    registry: &EngineRegistry,
+    job_id: &str,
+    message: &str,
+) -> Result<MessageOutcome, EngineError> {
+    let (run, engine) = resolve_job_run_control(config, registry, job_id, "a2a.send_message")?;
+
+    // A job whose turn was interrupted has a dead engine process, so its
+    // `send_message` can only fail or queue. Instead the message resumes the
+    // job: it is enqueued like any other queued message, and the retry below
+    // drains the queue into the new turn's prompt, so the model sees it as
+    // the newest user message. Compaction is forced off: an interrupted
+    // job's context must be preserved as-is, never compacted on the resume.
+    let meta = resolve_job_meta(config, job_id)?;
+    if crate::core::job::compute_status(&meta, &config.state_root)
+        == crate::core::job::JobStatus::Interrupted
+    {
+        crate::engine::emulate::queue::enqueue(&run, message)
+            .map_err(|e| EngineError::Internal(format!("cannot queue the message: {e}")))?;
+        let args = crate::core::args::RetryArgs {
+            job_id: job_id.to_string(),
+            prompt: None,
+            compact_before_retry: Some(crate::core::args::CompactFlag::Off),
+            ..Default::default()
+        };
+        crate::core::commands::retry::run(config, &args).map_err(|e| {
+            EngineError::Internal(format!("cannot resume the interrupted job: {e}"))
+        })?;
+        return Ok(MessageOutcome::Resumed);
+    }
+    Ok(MessageOutcome::Send(run, engine))
 }
 
 /// `POST /api/v1/jobs/{id}/compact` -- compact a job's context (engine-native

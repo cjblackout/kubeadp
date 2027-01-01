@@ -72,6 +72,31 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
         job["commit"] = json!(commits[0].clone());
         job["commits"] = json!(commits);
     }
+    // The operator's message bookkeeping (the per-run queue): what is still
+    // waiting for the next turn, and what was already delivered, through
+    // which channel (`drain` = consumed into the next turn's prompt,
+    // `store` = stored in the engine's conversation by the queue supervisor).
+    // The text is not repeated: the operator sent it and the id is enough to
+    // correlate.
+    let engine_id = meta
+        .engine
+        .clone()
+        .unwrap_or_else(|| "antigravity".to_string());
+    let run = crate::engine::run::Run::from_job(&meta, &engine_id, &config.state_root);
+    if let Ok(pending) = crate::engine::emulate::queue::pending(&run) {
+        if !pending.is_empty() {
+            job["queued_messages"] = json!(pending
+                .iter()
+                .map(|p| { json!({ "message_id": p.message_id, "queued_at": p.queued_at }) }));
+        }
+    }
+    if let Ok(delivered) = crate::engine::emulate::queue::injected_deliveries(&run, 100) {
+        if !delivered.is_empty() {
+            job["delivered_messages"] = json!(delivered
+                .iter()
+                .map(|(channel, at)| { json!({ "channel": channel, "at": at }) }));
+        }
+    }
 
     let mut output = CommandOutput::new(json!({
         "job": job,

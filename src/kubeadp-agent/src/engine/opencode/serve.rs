@@ -1086,6 +1086,32 @@ pub fn job_message(
     })
 }
 
+/// Stores every `(message_id, text, description, metadata)` message in a
+/// RUNNING job's conversation through its private serve child, oldest first,
+/// all-or-nothing: the first failure returns `Err` and the caller holds the
+/// whole batch (the next pass retries; a 409 for the same message id counts
+/// as already stored, so the retry does not add it twice). The message ids
+/// must be stable per source message.
+pub fn store_messages(
+    run_pid: i32,
+    conversation_id: Option<&str>,
+    messages: &[(String, String, String, serde_json::Value)],
+) -> Result<(), String> {
+    let (port, password, session_id) = job_conversation(run_pid, conversation_id)?;
+    for (message_id, text, description, metadata) in messages {
+        job_message(
+            port,
+            Some(password.as_str()),
+            &session_id,
+            message_id,
+            text,
+            description,
+            metadata,
+        )?;
+    }
+    Ok(())
+}
+
 /// Queues a real compaction of `session_id` and waits for its outcome.
 ///
 /// `POST /api/session/{session_id}/compact` (delivery `steer`) queues the
