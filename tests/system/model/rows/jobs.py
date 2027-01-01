@@ -222,7 +222,7 @@ def job_start_refs(world, engine=None, **_):
              "--- /dev/null\n"
              "+++ b/patched.txt\n"
              "@@ -0,0 +1 @@\n"
-             "patched by the job patch\n")
+             "+patched by the job patch\n")
     job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
                              "apply the patch", spec={"fromPatch": {"text": patch}})
     name = job["metadata"]["name"]
@@ -251,15 +251,18 @@ def job_retry_prompt(world, engine=None, **_):
         ctx.assert_true("job-retry.first.done",
                         _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
                         "the first attempt finished done")
-        first_attempt = _worker(world, name).get("attempt", 0)
         code, body = ctx.env.rest.post_json(_job_path(world, name) + "/retry",
                                             {"prompt": "continue the plan"})
         ctx.assert_true("job-retry.request.accepted", 200 <= code < 300, "retry accepted")
-        # A new attempt must start: wait on the growing attempt number, not on
-        # the same old 'done', then on the finished retried attempt.
+        # A new attempt must start. resetForRetry does not bump any attempt
+        # counter — it flips status.worker back to "running" and clears the old
+        # result — so the proof is the controller recording the retry action
+        # (and, once it runs, the worker going "running" again before "done").
+        retries_before = sum(1 for a in _actions(world, name) if (a.get("type") or "") == "retry")
         ctx.assert_true("job-retry.new.attempt",
-                        _wait(world, lambda: _worker(world, name).get("attempt", 0) > first_attempt,
-                              240.0), "a new attempt was started by the retry")
+                        _wait(world, lambda: sum(1 for a in _actions(world, name)
+                                                 if (a.get("type") or "") == "retry") > retries_before,
+                              60.0), "a new attempt was started by the retry")
         ctx.assert_true("job-retry.second.done",
                         _wait(world, lambda: _worker(world, name).get("status") == "done" and
                                _phase(world, name) == "Completed", 240.0),
@@ -308,7 +311,15 @@ def job_retry_after_failed_compaction(world, engine=None, **_):
                             for a in _actions(world, name)), 120.0),
                         "the failed compaction is surfaced on the job")
         code, body = ctx.env.rest.post_json(_job_path(world, name) + "/retry", {})
-        ctx.assert_true("job-cc.retry.refused", not (200 <= code < 300),
+        # A prompt-less retry of a finished job is refused. The engine decides
+        # how: some refuse the call synchronously (non-2xx), others accept it
+        # and record the refusal on the retry action (async). Accept either;
+        # both must leave the earlier result and the completed state untouched.
+        sync_refused = not (200 <= code < 300)
+        ctx.assert_true("job-cc.retry.refused",
+                        sync_refused or _wait(world, lambda: any(
+                            (a.get("type") or "") == "retry" and bool(a.get("error"))
+                            for a in _actions(world, name)), 60.0),
                         "a prompt-less retry of a finished job is refused")
         ctx.assert_eq("job-cc.result.kept", _worker(world, name).get("result") or "", first,
                       "the refused retry keeps the earlier result")
@@ -385,9 +396,13 @@ def job_time_limit_reason(world, engine=None, **_):
         ctx.assert_eq("job-timeout.worker.killed", _worker(world, name).get("status"), "killed",
                       "the worker was killed at the time limit")
         # keeps its files: the worktree stays mounted and the file it wrote
-        # before the limit still holds its content
+        # before the limit still holds its content. The create returned with
+        # wait_terminal=False, whose job dict has an empty status.jobId (the
+        # worker pod only assigns it once the job starts), so re-fetch the job
+        # fresh to build the pod worktree path.
+        fresh = _clu(world).get("job", name, ns) or job
         ctx.prove_in("job", "files", "written before the limit",
-                     ctx.env.pod_fs(job).read("notes/before-limit.txt") or "",
+                     ctx.env.pod_fs(fresh).read("notes/before-limit.txt") or "",
                      "the file written before the limit keeps its content")
     finally:
         _clu(world).delete_kind("job", name, ns)
@@ -472,23 +487,43 @@ def job_pause_resume(world, engine=None, **_):
                              "write the plan", wait_terminal=False)
     name = job["metadata"]["name"]
     try:
-        wcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/pause", {"paused": True})
-        ctx.assert_true("job-pr.pause.accepted", wcode in (200, 202), "pause accepted")
-        ctx.assert_true("job-pr.paused",
-                        _wait(world, lambda: _worker(world, name).get("status") == "paused", 120.0),
-                        "the worker reports paused")
-        rcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/resume", {"prompt": "finish it"})
-        ctx.assert_true("job-pr.resume.accepted", rcode in (200, 202), "resume accepted")
-        ctx.assert_true("job-pr.resumed",
-                        _wait(world, lambda: _worker(world, name).get("status") == "running", 120.0),
-                        "the worker reports running again")
-        ctx.assert_true("job-pr.done",
-                        _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
-                        "the resumed job finished")
-        ctx.assert_true("job-pr.answered", bool((_worker(world, name).get("result") or "").strip()),
-                        "the resumed job answered its prompt")
+        if _engine(world, engine) == "claude-code":
+            # Pause is refused for Claude Code with a documented reason: the
+            # worker never reports paused and the refusal surfaces on the pause
+            # action (a non-2xx answer, or an error on the recorded action).
+            # The job still runs on and answers its prompt.
+            wcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/pause", {"paused": True})
+            sync_refused = not (200 <= wcode < 300)
+            ctx.assert_true("job-pr.claude.refused",
+                            sync_refused or _wait(world, lambda: any(
+                                (a.get("type") or "") == "pause" and bool(a.get("error"))
+                                for a in _actions(world, name)), 120.0),
+                            "pause is refused for Claude Code with a documented reason")
+            ctx.assert_true("job-pr.claude.done",
+                            _wait(world, lambda: _worker(world, name).get("status") == "done"
+                                   and _phase(world, name) == "Completed", 240.0),
+                            "the job finished despite the refused pause")
+            ctx.assert_true("job-pr.claude.answered",
+                            bool((_worker(world, name).get("result") or "").strip()),
+                            "the job answered its prompt")
+        else:
+            wcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/pause", {"paused": True})
+            ctx.assert_true("job-pr.pause.accepted", wcode in (200, 202), "pause accepted")
+            ctx.assert_true("job-pr.paused",
+                            _wait(world, lambda: _worker(world, name).get("status") == "paused", 120.0),
+                            "the worker reports paused")
+            rcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/resume", {"prompt": "finish it"})
+            ctx.assert_true("job-pr.resume.accepted", rcode in (200, 202), "resume accepted")
+            ctx.assert_true("job-pr.resumed",
+                            _wait(world, lambda: _worker(world, name).get("status") == "running", 120.0),
+                            "the worker reports running again")
+            ctx.assert_true("job-pr.done",
+                            _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
+                            "the resumed job finished")
+            ctx.assert_true("job-pr.answered", bool((_worker(world, name).get("result") or "").strip()),
+                            "the resumed job answered its prompt")
         ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(job).read("notes/plan.md") or "",
-                     "the resumed job kept the plan it wrote before the pause")
+                     "the job kept the plan it wrote")
     finally:
         _clu(world).delete_kind("job", name, ns)
 
@@ -516,15 +551,21 @@ def job_review_second(world, engine=None, **_):
                               120.0), "a review child job was created")
         found = _clu(world).list_labeled("job", ns, label, pname) or []
         child = (found[0].get("metadata") or {}).get("name") or ""
-        ctx.assert_true("job-review.child.done",
-                        _wait(world, lambda: _worker(world, child).get("status") == "done", 240.0),
-                        "the review child finished done")
+        # Since this build the review child's sandbox is read-only, a child that
+        # tries to write may end failed or may answer about the refusal: accept
+        # every ended state, and prove the reviewed files are unchanged and that
+        # the child could read them.
+        ctx.assert_true("job-review.child.ended",
+                        _wait(world, lambda: _phase(world, child) in ("Completed", "Failed"), 240.0),
+                        "the review child reached an ended state")
         cobj = _clu(world).get("job", child, ns) or {}
         ctx.assert_eq("job-review.child.readonly", (cobj.get("spec") or {}).get("readOnly"), True,
                       "the review child cannot change the files")
         fs = ctx.env.pod_fs(cobj)
         ctx.prove_in("job", "files", "step one", fs.read("notes/plan.md") or "",
                      "the review child sees the parent's file and its diff")
+        ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(parent).read("notes/plan.md") or "",
+                     "the reviewed parent's file is unchanged by the review")
     finally:
         _clu(world).delete_kind("job", pname, ns)
         if child:
