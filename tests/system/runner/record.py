@@ -462,6 +462,8 @@ class SurfaceRecorder:
         the mapped path (WORKER_MAP), so the answer the assertion checked
         came from the daemon's route.
         """
+        if " " in kind:
+            raise ValueError("%r is the label of a kind, not the kind: coverage.py KINDS would count nothing" % kind)
         if kind in ("rest", "worker"):
             method, _, path = surface.partition(" ")
             path = path.split("?", 1)[0]
