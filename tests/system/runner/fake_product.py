@@ -686,6 +686,20 @@ class FakeCluster:
                      "kubeadp_quota_decisions_total", "kubeadp_a2a_messages_total",
                      "kubeadp_a2a_denied_total"):
             lines += ["# TYPE %s counter" % name, "%s %g" % (name, c.get(name, 0.0))]
+        jobs = c.get("kubeadp_jobs_total", 0.0)
+        if jobs:
+            # The controller's duration histogram (metrics.md: exponential
+            # buckets from 10s, factor 2, count 10); the fake's runs finish
+            # inside the first bucket.
+            lines.append("# TYPE kubeadp_job_duration_seconds histogram")
+            le = 10.0
+            for _ in range(10):
+                lines.append('kubeadp_job_duration_seconds_bucket{le="%g"} %g'
+                             % (le, jobs))
+                le *= 2
+            lines.append('kubeadp_job_duration_seconds_bucket{le="+Inf"} %g' % jobs)
+            lines.append("kubeadp_job_duration_seconds_sum %g" % (jobs * 0.05))
+            lines.append("kubeadp_job_duration_seconds_count %g" % jobs)
         for name, val in (("kubeadp_agent_capacity", 2.0),
                           ("kubeadp_agent_queue_length", 0.0),
                           ("kubeadp_quota_remaining_percent", 100.0),

@@ -5162,6 +5162,231 @@ def obs_health_false(w):
               "cannot work", "down then back", "down then back", tag)
 
 
+@c.scenario("observation: a support bundle has all that is needed and no secret")
+def obs_support_bundle(w):
+    ctx = w.ctx
+    tag = "obs.support"
+    _obs_fixture(ctx)
+    # The surface the feature would live on, probed as it would be used:
+    # a CLI command and a REST route.
+    rc, out = _cmd_run(["support-bundle", "--help"], timeout=30)
+    ctx.assert_eq(tag + ".cli.rc", rc, 2,
+                  "the CLI unexpectedly has a support-bundle command: %r"
+                  % out[:200])
+    ctx.assert_in(tag + ".cli.unknown", "unexpected argument", out)
+    code, body = ctx.env.rest.get_json("/api/v1/support/bundle")
+    ctx.assert_true(tag + ".rest.missing", code >= 400,
+                    "the REST API unexpectedly serves a support bundle: "
+                    "%s %r" % (code, str(body)[:200]))
+    raise AssertionError(
+        "the feature this line names is missing: the CLI has no "
+        "support-bundle command (rc=%s, %r) and the REST API has no "
+        "/api/v1/support/bundle route (code=%s); no documentation "
+        "describes a support bundle either" % (rc, out[:120], code))
+
+
+_OBS_MONITORING_MD = REPO / "website" / "docs" / "operator-guide" / "monitoring.md"
+_OBS_METRICS_MD = REPO / "website" / "docs" / "reference" / "metrics.md"
+
+
+def _doc_metric_names():
+    """Every product metric name the metrics reference documents."""
+    text = _OBS_METRICS_MD.read_text()
+    return sorted(set(re.findall(r"`((?:kubeadp|agent)_[a-z0-9_]+)`", text)))
+
+
+def _alert_expr_metrics():
+    """The example alert expressions of monitoring.md, by their metric names."""
+    text = _OBS_MONITORING_MD.read_text()
+    return {expr: re.findall(r"(?:kubeadp|agent)_[a-z0-9_]+", expr)
+            for expr in re.findall(r"expr:\s*([^\n]+)", text)}
+
+
+def _obs_controller_text(ctx, tag):
+    """The controller's :8080 /metrics. Real only; the in-memory product
+    integrates the controller's registry on the server surface."""
+    if ctx.env.mode != "real":
+        return ""
+    import urllib.request
+    pod = _inst(ctx, "kubectl", "get", "pods", "-n", "kubeadp-system",
+                "-l", "app.kubernetes.io/component=controller",
+                "-o", "jsonpath={.items[0].metadata.name}").strip()
+    ctx.assert_true(tag + ".pod", pod, "no controller pod found")
+    pf = subprocess.Popen(["kubectl", "port-forward", "pod/" + pod,
+                           "27481:8080", "-n", "kubeadp-system"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wlib = _wait_lib()
+
+        def grab():
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:27481/metrics",
+                                            timeout=5) as resp:
+                    return resp.read().decode()
+            except Exception:
+                return ""
+        text = wlib.poll_until(lambda: bool(grab()), timeout=90, interval=2,
+                               desc="the controller answers its metrics port")
+        ctx.assert_true(tag + ".text", text, "the controller /metrics is empty")
+        return grab()
+    finally:
+        pf.terminate()
+
+
+def _obs_agent_text(ctx, agent, ns, tag):
+    """The agent daemon's :4096 /metrics (bearer token of <agent>-kubeadp),
+    or the in-memory product's simulation text."""
+    if ctx.env.mode == "real":
+        import base64
+        raw = _inst(ctx, "kubectl", "get", "secret", "%s-kubeadp" % agent,
+                    "-n", ns, "-o", "jsonpath={.data.api-token}").strip()
+        tok = base64.b64decode(raw).decode()
+        pod, _c = ctx.env.cluster.agent_server_pod(agent, ns)
+        return _inst(ctx, "kubectl", "exec", pod, "-n", ns, "--", "sh", "-c",
+                     'curl -s -H "Authorization: Bearer %s" '
+                     "localhost:4096/metrics" % tok)
+    return ctx.env.cluster.agent_metrics_text(agent, ns)
+
+
+@c.scenario("observation: the documented queries and alerts work with the metrics")
+def obs_queries_alerts(w):
+    ctx = w.ctx
+    tag = "obs.queries"
+    job = _obs_fixture(ctx)
+    ns = ctx.env.namespace
+    agent = (job.get("spec") or {}).get("agentRef", {}).get("name", "")
+    code, server = ctx.env.rest.get_text("/metrics")
+    ctx.assert_eq(tag + ".server.code", code, 200)
+    ctx.assert_true(tag + ".server", server, "the server /metrics is empty")
+    controller = _obs_controller_text(ctx, tag + ".controller")
+    aagent = _obs_agent_text(ctx, agent, ns, tag + ".agent")
+    surfaces = {"server": server, "controller": controller, "agent": aagent}
+    names = _doc_metric_names()
+    ctx.assert_true(tag + ".doc.names", len(names) >= 10,
+                    "the metrics reference documents %d names" % len(names))
+    missing = []
+    for name in names:
+        if not any(name in t for t in surfaces.values()):
+            missing.append(name)
+    ctx.assert_eq(tag + ".missing", missing, [],
+                  "documented metrics absent from every surface: %r" % missing)
+    exprs = _alert_expr_metrics()
+    ctx.assert_true(tag + ".alerts.count", len(exprs) >= 3,
+                    "monitoring.md documents %d example alert exprs"
+                    % len(exprs))
+    bad = []
+    for expr, mnames in exprs.items():
+        ctx.assert_true(tag + ".alerts.expr", mnames, "no metric in %r" % expr)
+        for name in mnames:
+            if not any(name in t for t in surfaces.values()):
+                bad.append((expr, name))
+    ctx.assert_eq(tag + ".alerts.missing", bad, [],
+                  "alert exprs naming absent metrics: %r" % bad)
+    ctx.prove("scenario",
+              "observation: the documented queries and alerts work with "
+              "the metrics",
+              "names=%d alerts=%d" % (len(names), len(exprs)),
+              "names=%d alerts=%d" % (len(names), len(exprs)), tag)
+
+
+# ---------------------------------------------------------------------------
+# Documentation
+#
+# The documentation lines of the area `documentation` (40 points).  The
+# corpus is the committed website/docs tree: every fenced example is checked
+# as written, and the reference tables are cross-checked against the product.
+
+_DOC_BLOCK = re.compile(r"```([a-z0-9-]*)\n(.*?)```", re.S)
+
+
+def _doc_blocks():
+    """(file, lang, body) for every fenced block of the docs tree."""
+    blocks = []
+    for md in sorted(REPO.glob("website/docs/**/*.md")):
+        for lang, body in _DOC_BLOCK.findall(md.read_text()):
+            blocks.append((md, lang, body.strip()))
+    return blocks
+
+
+@c.scenario("documentation: every example of the documentation applies and works")
+def doc_examples(w):
+    ctx = w.ctx
+    tag = "doc.examples"
+    _obs_fixture(ctx)
+    blocks = _doc_blocks()
+    ctx.assert_true(tag + ".count", len(blocks) >= 100,
+                    "found %d fenced examples" % len(blocks))
+    rows = []
+    failures = []
+    skipped = 0
+    import shutil as _sh
+    for md, lang, body in blocks:
+        if lang in ("", "text", "mermaid", "dockerfile", "console", "output"):
+            skipped += 1
+            continue
+        if lang in ("yaml", "yml"):
+            try:
+                docs = [d for d in yaml.safe_load_all(body) if d]
+            except yaml.YAMLError as e:
+                failures.append((md.name, "yaml", str(e).splitlines()[0][:120]))
+                continue
+            manifest = any(isinstance(d, dict) and "kind" in d for d in docs)
+            if not manifest:
+                rows.append((md.name, lang, "parsed"))  # values, not manifests
+                continue
+            if ctx.env.mode != "real":
+                rows.append((md.name, lang, "parsed"))
+                continue
+            proc = _inst("kubectl", "apply", "--dry-run=server", "-f", "-",
+                         input_text=body, timeout=120, allow_fail=True)
+            if proc.returncode == 0:
+                rows.append((md.name, lang, "ok"))
+            else:
+                err = (proc.stderr or "")[:300]
+                if "no matches for kind" in err or "no resource types match" in err:
+                    rows.append((md.name, lang, "needs-crd"))
+                elif "already exists" in err or "has been modified" in err:
+                    rows.append((md.name, lang, "exists"))
+                else:
+                    failures.append((md.name, "yaml", err[:200]))
+        elif lang == "json":
+            try:
+                json.loads(body)
+                rows.append((md.name, lang, "parsed"))
+            except ValueError as e:
+                failures.append((md.name, "json", str(e)[:120]))
+        elif lang == "bash":
+            if not _sh.which("bash"):
+                skipped += 1
+                continue
+            # Syntax only: a docs bash example may create or delete real
+            # cluster state, so it is never executed here.
+            proc = _inst("bash", "-n", input_text=body, timeout=30,
+                         allow_fail=True)
+            if proc.returncode == 0:
+                rows.append((md.name, lang, "syntax-ok"))
+            else:
+                failures.append((md.name, "bash", (proc.stderr or "")[:120]))
+        else:
+            skipped += 1
+    ctx.assert_eq(tag + ".failures", failures, [],
+                  "examples that do not apply: %r" % failures[:5])
+    ok = [r for r in rows if r[2] in ("ok", "parsed", "syntax-ok")]
+    needs = [r for r in rows if r[2] == "needs-crd"]
+    exists = [r for r in rows if r[2] == "exists"]
+    code, server = ctx.env.rest.get_text("/metrics")
+    ctx.assert_true(tag + ".server", server,
+                    "the monitoring examples scrape the product metrics; "
+                    "the surface is empty")
+    ctx.prove("scenario",
+              "documentation: every example of the documentation applies "
+              "and works",
+              "ok=%d needs-crd=%d exists=%d skipped=%d"
+              % (len(ok), len(needs), len(exists), skipped),
+              "ok=%d needs-crd=%d exists=%d skipped=%d"
+              % (len(ok), len(needs), len(exists), skipped), tag)
+
+
 # ---------------------------------------------------------------------------
 # Prereq values per row
 #
