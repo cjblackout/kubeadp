@@ -49,13 +49,12 @@ import time
 import contract as c
 from load import (CronTrigger, Disturber, Ledger, Reader, Sampler,
                   SessionUser, Submitter, Watcher, is_terminal)
-from rows.shared import (mesh_token, probe_job as _run_job,
+from rows.shared import (gone as _gone, mesh_token, probe_job as _run_job,
                          probe_timeout as _timeout, tag as _tag,
                          within as _within)
 from rest import RestClient
 from rows.support import (_ensure_configmap, _ensure_secret, _in_cluster,
                           _open_ws, _term_ws, _ws_read)
-from truth import resource
 
 _PREFIX = "cov-org"
 _MESH_TEAM = _PREFIX + "-mesh"
@@ -1497,7 +1496,9 @@ def _obj_create(ctx, kind, name, ns, way, spec):
         return True, 0, (out or {}).get("stdout", "")
     code, b = rest.post_json("/api/v1/namespaces/%s/%s/" % (ns, _BASE[kind]),
                              _rest_create_body(kind, name, spec))
-    return code in (200, 201), code, _text(b)
+    # Every create route answers exactly 201; an existing object is a
+    # documented 409 and there is no 200 path.
+    return code == 201, code, _text(b)
 
 
 def _obj_read(ctx, kind, name, ns, way):
@@ -1583,22 +1584,6 @@ def _change(kind):
 def _agent_spec(ctx, proj, team):
     return {"engine": ctx.engine, "workspaceDir": "/workspace",
             "projects": [{"name": proj}], "teamRef": {"name": team}}
-
-
-def _gone(ctx, kind, name, ns):
-    """The deletion of a 'finally' (RULES.md rule 4): 'not found' is
-    gone; every other failure is reported. Offline, the world's store
-    keeps it."""
-    cluster = ctx.env.cluster
-    if getattr(ctx.env, "mode", "real") != "real":
-        cluster.delete_kind(kind, name, ns)
-        return
-    try:
-        cluster._run("kubectl", "delete", resource(kind), name, "-n", ns,
-                     "--wait=false")
-    except Exception as e:
-        if "NotFound" not in str(e):
-            raise
 
 
 def _cleanup(ctx, extra):
@@ -1785,7 +1770,6 @@ def obj_created_readback(world, kind=None, way=None, **_):
     _object_way(kind, way)
     ctx = world.ctx
     ns = ctx.env.namespace
-    cluster = ctx.env.cluster
     uid = _tag()
     for leg, spec in (("least", _least_spec(kind)), ("full", _full_spec(kind))):
         name = "org-%s-%s-%s" % (kind.lower(), leg, uid)
@@ -1797,10 +1781,7 @@ def obj_created_readback(world, kind=None, way=None, **_):
             ctx.assert_eq("object %s %s reads back equal (%s)" % (kind, leg, way),
                           bad, None)
         finally:
-            try:
-                cluster.delete_kind(_K8S[kind], name, ns)
-            except Exception:
-                pass
+            _gone(ctx, _K8S[kind], name, ns)
 
 
 @c.scenario("object: is changed, and the change is in the cluster")
@@ -1808,7 +1789,6 @@ def obj_changed(world, kind=None, way=None, **_):
     _object_way(kind, way)
     ctx = world.ctx
     ns = ctx.env.namespace
-    cluster = ctx.env.cluster
     uid = _tag()
     name = "org-%s-chg-%s" % (kind.lower(), uid)
     try:
@@ -1821,10 +1801,7 @@ def obj_changed(world, kind=None, way=None, **_):
         ctx.assert_eq("object %s change is in the cluster (%s)" % (kind, way),
                       pick(got), want)
     finally:
-        try:
-            cluster.delete_kind(_K8S[kind], name, ns)
-        except Exception:
-            pass
+        _gone(ctx, _K8S[kind], name, ns)
 
 
 _WRONG = {
@@ -2515,8 +2492,11 @@ def rights_no_secret(world, role=None, sign_in=None, **_):
         for what, path in (("object", "/api/v1/namespaces/%s/secrets/%s" % (ns, secret)),
                            ("list", "/api/v1/namespaces/%s/secrets/" % ns)):
             code, b = rest.get_json(path)
+            # no such route is mounted: the /api/v1 middleware
+            # authenticates only (RBAC 403 exists on mounted routes), so
+            # every valid token passes it and the router answers 404
             ctx.assert_eq("rights %s gets no Secret (%s)" % (role, what),
-                          code in (403, 404), True)
+                          code, 404)
             ctx.assert_eq("rights %s no marker (%s)" % (role, what),
                           marker in _text(b), False)
     finally:
@@ -2600,7 +2580,7 @@ def _mesh_pair(world, engine):
     for job, agent in ((ja, a), (jb, b)):
         cluster.create_job(job, ns, {"agentRef": {"name": agent}, "project": proj,
                                      "model": "mock-model-a"},
-                           "noop", engine, "org msg", wait_terminal=False)
+                           "j5_stall", engine, "org msg", wait_terminal=False)
 
     try:
         if not _within(world, lambda: mesh_token(world, a) and mesh_token(world, b),
@@ -2642,13 +2622,13 @@ def msg_arrives_once(world, engine=None, from_=None, to_=None, **_):
         # the same id is not a second message: the duplicate is refused
         code, b = rest.post_json(url, _msg(p, mid, p.a, p.ja, p.b, p.jb), headers=head)
         ctx.assert_eq("messages the duplicate is refused", code, 409)
-        ctx.assert_eq("messages the duplicate code", (b or {}).get("code"), "duplicate")
+        ctx.assert_eq("messages the duplicate code", (b or {}).get("error"), "duplicate")
         # the sender is the token, never the body: b's token cannot claim a's run
         code, b = rest.post_json(
             url, _msg(p, mid + "-forge", p.a, p.ja, p.b, p.jb),
             headers={"Authorization": "Bearer " + p.token(p.b)})
         ctx.assert_eq("messages the forged sender is refused", code, 404)
-        ctx.assert_eq("messages the forged-sender code", (b or {}).get("code"),
+        ctx.assert_eq("messages the forged-sender code", (b or {}).get("error"),
                       "unknown_target")
     finally:
         p.cleanup()
@@ -2677,7 +2657,7 @@ def msg_answer(world, engine=None, from_=None, to_=None, **_):
             url, _msg(p, "org-forge-%s" % _tag(), p.a, p.ja, p.a, p.ja),
             headers={"Authorization": "Bearer " + p.token(p.b)})
         ctx.assert_eq("messages the forged answer is refused", code, 404)
-        ctx.assert_eq("messages the forged-answer code", (b or {}).get("code"),
+        ctx.assert_eq("messages the forged-answer code", (b or {}).get("error"),
                       "unknown_target")
     finally:
         p.cleanup()
@@ -2703,19 +2683,22 @@ def msg_gone_run(world, engine=None, from_=None, to_=None, **_):
                                          headers=head)
         ctx.assert_eq("messages the ended run ends with an answer", code, 404)
         ctx.assert_eq("messages the ended-run answer names the cause",
-                      (b or {}).get("code"), "unknown_target")
-        # not yet started: a fresh job, posted straight away, also ends with
-        # a documented answer instead of hanging
+                      (b or {}).get("error"), "unknown_target")
+        # not yet started: the job's agent does not exist, so the job never
+        # starts (it stays Queued with no pod); the state at the send is
+        # pinned, and the documented answer is the same unknown_target 404
+        # as an ended run
         fresh = "org-msg-jf-%s" % _tag()
-        ctx.env.cluster.create_job(
-            fresh, p.ns, {"agentRef": {"name": p.b}, "project": p.proj,
-                          "model": "mock-model-a"}, "noop", engine, "org msg",
-            wait_terminal=False)
+        ctx.env.cluster.apply(_cr("Job", fresh, p.ns,
+                                  {"agentRef": {"name": "org-msg-absent-%s" % _tag()},
+                                   "project": p.proj, "model": "mock-model-a"}))
         p.extra.append(("job", fresh))
         code, b = ctx.env.rest.post_json(url, _msg(p, "org-fresh-%s" % _tag(), p.a, p.ja, p.b, fresh),
                                          headers=head)
         ctx.assert_eq("messages the fresh run ends with a documented answer",
-                      code in (200, 404, 503), True)
+                      code, 404)
+        ctx.assert_eq("messages the fresh-run answer names the cause",
+                      (b or {}).get("error"), "unknown_target")
     finally:
         p.cleanup()
 
@@ -2737,7 +2720,7 @@ def msg_policy_refused(world, engine=None, from_=None, to_=None, **_):
         code, b = ctx.env.rest.post_json(url, _msg(p, "org-deny-%s" % _tag(), p.a, p.ja, p.b, p.jb),
                                          headers=head)
         ctx.assert_eq("messages the policy refuses", code, 403)
-        ctx.assert_eq("messages the refusal code", (b or {}).get("code"), "policy_denied")
+        ctx.assert_eq("messages the refusal code", (b or {}).get("error"), "policy_denied")
         ctx.prove_in("rest", "the policy refusal", "org-forbid", _text(b),
                      "messages names-the-rule")
         # the same send passes when the policy allows it
@@ -2765,22 +2748,39 @@ def msg_waits_restart(world, engine=None, from_=None, to_=None, **_):
         ctx.env.cluster.delete_pod(b_pod(), p.ns)
         if not _within(world, lambda: b_pod() is None, timeout=120.0):
             ctx.assert_eq("org.messages.receiver-down", True, False)
+        head = {"Authorization": "Bearer " + p.token(p.a)}
         mid = "org-wait-%s" % _tag()
+        # the pod is gone: the endpoint is dark, the connection error is not
+        # a NotFound, so the documented answer is the unreachable refusal
         code, b = ctx.env.rest.post_json(
-            url, _msg(p, mid, p.a, p.ja, p.b, p.jb),
-            headers={"Authorization": "Bearer " + p.token(p.a)})
-        # the down receiver answers the documented refusal (unreachable, or
-        # not found once the pod is gone) and the failed delivery frees the id
-        ctx.assert_eq("messages the down receiver answers a documented refusal",
-                      code in (404, 503), True)
-        if not _within(world, lambda: b_pod() is not None and p.token(p.b), timeout=300.0):
+            url, _msg(p, mid, p.a, p.ja, p.b, p.jb), headers=head)
+        ctx.assert_eq("messages the receiver with the pod gone is refused",
+                      code, 503)
+        ctx.assert_eq("messages the pod-gone refusal names the cause",
+                      (b or {}).get("error"), "target_unreachable")
+        # the pod is back but not ready: a just-created pod cannot serve
+        # within the poll, so the endpoint is still dark
+        if not _within(world, lambda: b_pod() is not None,
+                       timeout=120.0, interval=0.5):
+            ctx.assert_eq("org.messages.receiver-pod-back", True, False)
+        mid2 = "org-wait2-%s" % _tag()
+        code, b = ctx.env.rest.post_json(
+            url, _msg(p, mid2, p.a, p.ja, p.b, p.jb), headers=head)
+        ctx.assert_eq("messages the receiver with the pod not ready is refused",
+                      code, 503)
+        ctx.assert_eq("messages the pod-not-ready refusal names the cause",
+                      (b or {}).get("error"), "target_unreachable")
+        if not _within(world, lambda: p.token(p.b), timeout=300.0):
             ctx.assert_eq("org.messages.receiver-back", True, False)
-        code, b = ctx.env.rest.post_json(
-            url, _msg(p, mid, p.a, p.ja, p.b, p.jb),
-            headers={"Authorization": "Bearer " + p.token(p.a)})
-        # the restarted receiver takes the same id: the message waited over
-        # the restart instead of being lost (the inbox TTL is its expiry time)
-        ctx.assert_eq("messages the restarted receiver takes the waited id", code, 200)
+        # the restarted receiver re-adopts the held run and takes the waited
+        # id once it does: the failed deliveries above freed their ids, so
+        # re-sending is legal; the message waited over the restart instead
+        # of being lost (the inbox TTL is its expiry time)
+        if not _within(world, lambda: ctx.env.rest.post_json(
+                url, _msg(p, mid, p.a, p.ja, p.b, p.jb), headers=head)[0] == 200,
+                timeout=120.0):
+            ctx.assert_eq("messages the restarted receiver takes the waited id",
+                          True, False)
     finally:
         p.cleanup()
 
@@ -3619,18 +3619,21 @@ def _load_reason(job):
     return ""
 
 
-def _load_mem(cluster, agents):
-    """The cgroup memory in MB of the controller, the server and the
-    first agent (the memory of the operator), or None while unreadable."""
+def _load_mem(world, agents):
+    """The cgroup memory in MB of the controller and the server (the
+    memory of the operator); None for a plane whose pod is not found.
+    Offline the operator pods do not exist, so the planes are absent,
+    not failed; on the cluster a failed read is an error of the case."""
+    ctx = world.ctx
+    if getattr(ctx.env, "mode", "real") != "real":
+        return {}
+    cluster = ctx.env.cluster
     out = {}
-    try:
-        cns, dep = cluster.controller_ref()
-        for role, deployment in (("controller", dep),
-                                 ("server", "kubeadp-server")):
-            pod = cluster.deployment_pod(cns, deployment)
-            out[role] = cluster.pod_memory_mb(pod, cns) if pod else None
-    except Exception:
-        pass
+    cns, dep = cluster.controller_ref()
+    for role, deployment in (("controller", dep),
+                             ("server", cluster.server_ref())):
+        pod = cluster.deployment_pod(cns, deployment)
+        out[role] = cluster.pod_memory_mb(pod, cns) if pod else None
     return out
 
 
@@ -3702,7 +3705,13 @@ class _OnceCronTrigger(CronTrigger):
             code, _b = env.rest.post_json(
                 base + "/cronjobs/%s/trigger" % cname, {})
             self.fired.add(cname)
-            if code not in (200, 202):
+            # Trigger answers exactly 200, or the documented 409 'trigger
+            # skipped' while a child is still active; nothing else.
+            if code == 409:
+                self.ledger.note(
+                    "cronjob %s trigger skipped (child active)" % cname)
+                continue
+            if code != 200:
                 if not self.ledger.in_grace():
                     self.ledger.violation(
                         self.name, "trigger-refused",
@@ -3781,7 +3790,7 @@ def _load_day(world, agents, tag, jobs, n_sessions, n_crons, minutes,
     warm_name = ((warm or {}).get("metadata") or {}).get("name") or ""
     if warm_name:
         cluster.delete_kind("job", warm_name, ns, wait=False)
-    mem_before = _load_mem(cluster, agents)
+    mem_before = _load_mem(world, agents)
     # The sessions of the day: created, bound and started.
     for i in range(n_sessions):
         sname = "%s-s%02d" % (day, i)
@@ -3972,7 +3981,7 @@ def load_burst(world):
     day = "org-load-%s" % tag
     items = _load_job_items(day, ns, tag,
                             lambda i: agents[i % len(agents)], 50)
-    mem_before = _load_mem(cluster, agents)
+    mem_before = _load_mem(world, agents)
     cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
     if not _in_cluster(world):
         ctx.assert_eq("load.burst.offline", True, False)
@@ -4026,7 +4035,7 @@ def load_agents20(world):
               "metadata": {"name": n, "namespace": ns,
                            "labels": {"org-load": tag}},
               "spec": spec} for n in names]
-    mem_before = _load_mem(cluster, [])
+    mem_before = _load_mem(world, [])
     cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
     if not _in_cluster(world):
         ctx.assert_eq("load.agents20.offline", True, False)
@@ -4045,7 +4054,7 @@ def load_agents20(world):
             pods = cluster.list_labeled("pod", ns, "kubeadp.io/agent",
                                         n) or []
             ctx.assert_eq("load.agents20.pod.%s" % n, len(pods) == 1, True)
-        mem_after = _load_mem(cluster, [])
+        mem_after = _load_mem(world, [])
         for role in sorted(set(mem_before) | set(mem_after)):
             before, after = mem_before.get(role), mem_after.get(role)
             if before is None or after is None:
@@ -4073,7 +4082,7 @@ def load_gb_log(world):
     ns, cluster, rest = ctx.env.namespace, ctx.env.cluster, ctx.env.rest
     base = rest.base + "/api/v1/namespaces/%s" % ns
     jn = ""
-    mem_before = dict(_load_mem(cluster, agents))
+    mem_before = dict(_load_mem(world, agents))
     mem_before["agent"] = _load_agent_mem(cluster, ns, agents[0])
     job = ctx.env.create_job("org-load-gblog-%s" % tag, ctx.engine,
                              "j17_gb_log", "load gb log", agent=agents[0],
@@ -4108,7 +4117,7 @@ def load_gb_log(world):
         ctx.assert_eq("load.gb_log.the.end.beyond.one.gib",
                       offset >= 1024 * 1024 * 1024, True)
         ctx.assert_eq("load.gb_log.many.pages", steps >= 50, True)
-        mem_after = dict(_load_mem(cluster, agents))
+        mem_after = dict(_load_mem(world, agents))
         mem_after["agent"] = _load_agent_mem(cluster, ns, agents[0])
         for role in sorted(set(mem_before) | set(mem_after)):
             before, after = mem_before.get(role), mem_after.get(role)
@@ -4139,7 +4148,7 @@ def load_big_diff(world):
     ns, cluster, rest = ctx.env.namespace, ctx.env.cluster, ctx.env.rest
     base = rest.base + "/api/v1/namespaces/%s" % ns
     jn = ""
-    mem_before = dict(_load_mem(cluster, agents))
+    mem_before = dict(_load_mem(world, agents))
     mem_before["agent"] = _load_agent_mem(cluster, ns, agents[0])
     job = ctx.env.create_job("org-load-diff10k-%s" % tag, ctx.engine,
                              "j17_diff_10k", "load diff 10k",
@@ -4160,7 +4169,7 @@ def load_big_diff(world):
             ctx.assert_eq("load.big_diff.refused.code", code, 413)
             ctx.assert_in("load.big_diff.refusal.text",
                           "larger than the 16 MiB limit", text)
-        mem_after = dict(_load_mem(cluster, agents))
+        mem_after = dict(_load_mem(world, agents))
         mem_after["agent"] = _load_agent_mem(cluster, ns, agents[0])
         for role in sorted(set(mem_before) | set(mem_after)):
             before, after = mem_before.get(role), mem_after.get(role)
@@ -4340,7 +4349,7 @@ def load_disk(world):
     try:
         items = _load_job_items(day, ns, tag,
                                 lambda i: agents[i % len(agents)], 200)
-        mem_before = _load_mem(cluster, agents)
+        mem_before = _load_mem(world, agents)
         cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
         ledger = Ledger()
         for i in range(200):
@@ -4399,7 +4408,7 @@ def load_busy(world):
         for i in range(24):
             ledger.submitted_job("%s-%04d" % (day, i), "Completed", busy,
                                  "noop")
-        mem_before = _load_mem(cluster, agents)
+        mem_before = _load_mem(world, agents)
         deadline = time.time() + 10 * 60
         deps = _load_deps(world, agents, tag, deadline)
         deps["cluster"], deps["ledger"] = cluster, ledger
@@ -4482,7 +4491,7 @@ def load_rate(world):
         if refused is None:
             ctx.assert_eq("load.rate.refused.body", True, False)
         ctx.assert_eq("load.rate.refused.code",
-                      (refused or {}).get("code"), "rate_limited")
+                      (refused or {}).get("error"), "rate_limited")
         time.sleep(65.0)  # the documented one-minute window
         code, _b = _send(99)
         ctx.assert_eq("load.rate.next.minute", code, 200)

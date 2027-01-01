@@ -9,6 +9,23 @@ import time
 from contextlib import contextmanager
 
 from lib.wait import poll_until
+from truth import resource
+
+
+def gone(ctx, kind, name, ns):
+    """The deletion of a 'finally' (RULES.md rule 4): 'not found' is
+    gone; every other failure is reported. Offline, the world's store
+    keeps it. One copy for all areas."""
+    cluster = ctx.env.cluster
+    if getattr(ctx.env, "mode", "real") != "real":
+        cluster.delete_kind(kind, name, ns)
+        return
+    try:
+        cluster._run("kubectl", "delete", resource(kind), name, "-n", ns,
+                     "--wait=false")
+    except Exception as e:
+        if "NotFound" not in str(e):
+            raise
 
 
 def probe_timeout(world) -> float:
@@ -126,7 +143,4 @@ def probe_job(world, prompt, agent=None, project=None):
         yield job_obj, (ctx.env.pod_fs(job_obj) if job_obj is not None else None)
     finally:
         if job_obj is not None:
-            try:
-                ctx.env.cluster.delete_kind("job", job, ns)
-            except Exception:
-                pass
+            gone(ctx, "job", job, ns)

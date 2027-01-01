@@ -1733,6 +1733,9 @@ class FakeCluster:
         self.objects[("job", namespace, name)] = job
         return job
 
+    def server_ref(self):
+        return "kubeadp-server"
+
     def controller_ref(self) -> tuple:
         """(controller namespace, controller deployment) — the fake has no
         deployments; j17's memory phase is real-only and never calls this."""

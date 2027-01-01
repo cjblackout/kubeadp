@@ -260,7 +260,7 @@ def run_busy_day(ctx, engine) -> None:
     def _plane_memory() -> dict:
         cns, dep = ctx.env.cluster.controller_ref()
         planes = {}
-        for role, deployment in (("controller", dep), ("server", "kubeadp-server")):
+        for role, deployment in (("controller", dep), ("server", ctx.env.cluster.server_ref())):
             pod = ctx.env.cluster.deployment_pod(cns, deployment)
             planes[role] = (pod, ctx.env.cluster.pod_memory_mb(pod, cns) if pod else None)
         apods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", agents[0])
