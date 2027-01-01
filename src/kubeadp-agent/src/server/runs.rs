@@ -505,7 +505,7 @@ pub async fn message_job(
             Json(output).into_response()
         }
         MessageOutcome::Send(run, engine) => {
-            let result = engine.send_message(&*run, &message).await;
+            let result = engine.send_message(&run, &message).await;
             match result {
                 Ok(delivery) => {
                     let mut payload = serde_json::Map::new();
