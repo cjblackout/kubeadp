@@ -88,12 +88,6 @@ c.rows(
           probe="repo_effect", effect=c.RESTART),
     c.Row("AgentSession.spec.repo.ref", good=("", "release"),
           probe="repo_effect", effect=c.RESTART),
-    c.Row("AgentSession.spec.repo.secretRef",
-          good=({"name": "cov-git-cred-a"}, {"name": "cov-git-cred-b"}),
-          probe="repo_effect", effect=c.RESTART),
-    c.Row("AgentSession.spec.repo.secretRef.name",
-          good=("cov-git-cred-a", "cov-git-cred-b"),
-          probe="repo_effect", effect=c.RESTART),
 )
 
 

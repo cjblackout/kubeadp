@@ -29,6 +29,15 @@ NOW, NEXT_RUN, RESTART, REFUSED = "now", "next run", "restart", "refused"
 WAYS = ("console", "rest", "cli", "kubectl")
 
 
+# Fields that the product only shows: reading the shown value is their proof.
+# Every other probe has to fail on runner/idle_product.py. A new entry needs
+# the consent of the reviewer.
+SHOWN_ONLY = frozenset(kind + ".spec." + name for kind, name in (
+    ("Agent", "displayName"), ("AgentSession", "displayName"), ("CronJob", "displayName"),
+    ("Job", "displayName"), ("Project", "displayName"), ("Project", "description"),
+    ("Team", "displayName"), ("Team", "description")))
+
+
 @dataclass(frozen=True)
 class Row:
     point: str                      # the entry of the catalogue: Agent.spec.suspend

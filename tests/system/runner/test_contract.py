@@ -1,18 +1,24 @@
 # Copyright Contributors to the kubeadp project
 """The tables of model/rows/ fit the catalogue, and their probes can fail."""
 import sys
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / p) for p in ("tests/system/model", "tests/system", "tests/coverage", "tests/system/runner")]
 
 import contract as c  # noqa: E402
 import coverage  # noqa: E402
+import idle_product as idle  # noqa: E402
 import scenarios  # noqa: E402
 
 c.load()
+
+
+unittest.TestCase.maxDiff = None
 
 
 class Tables(unittest.TestCase):
@@ -72,6 +78,65 @@ class Fixtures(unittest.TestCase):
         for prefix in c.FIXTURES:
             self.assertTrue(any(p.startswith(prefix) for p in c.ROWS),
                             "fixture %r covers no row" % prefix)
+
+
+# Errors of the code of a case, never an answer of the product.
+BROKEN = (TypeError, AttributeError, NameError, ImportError, UnboundLocalError)
+
+
+class NothingPassesOnAnIdleProduct(unittest.TestCase):
+    """A product that stores and shows every value but does nothing with it:
+    whatever passes there proves nothing (runner/idle_product.py)."""
+
+    def setUp(self):
+        clock = idle.Clock()
+        for name, fake in (("monotonic", clock.read), ("time", clock.read), ("sleep", clock.sleep)):
+            patcher = mock.patch.object(time, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def world(self, settings):
+        ctx = idle.IdleContext(settings.get("engine", "opencode"))
+        kinds = {r.kind for r in c.ROWS.values()} | {"Agent", "Project", "Job", "AgentSession"}
+        w = c.World(ctx, dict(settings), {k: "idle-" + k.lower() for k in kinds})
+        w.notes.update(probe_timeout=5.0, invariant_timeout=5.0)
+        for kind, name in w.names.items():
+            ctx.env.store(kind, name, {"status": {"phase": "Running"}})
+        return w
+
+    def test_every_probe_fails(self):
+        passed = []
+        for point, row in sorted(c.ROWS.items()):
+            if point in c.SHOWN_ONLY:
+                continue
+            w = self.world(row.needs)
+            try:
+                for value in row.good[:2]:
+                    w.ctx.env.store(row.kind, w.names[row.kind], idle.nested(row.path, value))
+                    seen, wanted = c.PROBES[row.probe](w, row, value)
+                if seen == wanted:
+                    passed.append("%s (%s)" % (point, row.probe))
+            except BROKEN as e:
+                passed.append("%s (%s) is broken: %s: %s" % (point, row.probe, type(e).__name__, e))
+            except Exception:  # a probe that gives up has not passed
+                continue
+        self.assertEqual(passed, [], "%d rows are broken or pass on a product that does nothing" % len(passed))
+
+    def test_every_scenario_fails(self):
+        passed = []
+        for line, scenario in sorted(c.SCENARIOS.items()):
+            for engine in ("opencode", "claude-code", "antigravity"):
+                for run in ("job", "session"):
+                    w = self.world({"engine": engine, "run": run})
+                    try:
+                        scenario(w)
+                    except BROKEN as e:
+                        passed.append("%s [%s, %s] is broken: %s: %s" % (line, engine, run, type(e).__name__, e))
+                        continue
+                    except Exception:
+                        continue
+                    passed.append("%s [%s, %s, %d checks]" % (line, engine, run, len(w.ctx.recorder.checks)))
+        self.assertEqual(passed, [], "%d scenarios pass on a product that does nothing" % len(passed))
 
 
 if __name__ == "__main__":
