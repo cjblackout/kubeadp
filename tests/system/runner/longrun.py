@@ -42,7 +42,7 @@ ROUTES = ("agentsessions", "agentsessions/{name}", "agentsessions/{name}/message
 
 
 def samples_dir(ns):
-    d = Path(os.environ.get("KUBEADP_LONGRUN_DIR", "/tmp/kubeadp-longrun")) / ns
+    d = Path(os.environ.get("KUBEADP_LONGRUN_DIR") or Path(tempfile.gettempdir()) / "kubeadp-longrun") / ns
     d.mkdir(parents=True, exist_ok=True)
     return d
 
