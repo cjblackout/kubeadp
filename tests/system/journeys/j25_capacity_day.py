@@ -229,13 +229,11 @@ def run_suspend_resume(ctx, engine):
     ns = ctx.env.namespace
     agent = "%s-%s" % (ONE, engine)
     ctx.env.cluster.create_agent(agent, ns, {"maxConcurrentJobs": 1})
-    # A job runs, a second waits; suspend the Agent, the waiting job stays held.
-    ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY,
-                       agent=agent, wait_terminal=False)
-    held = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY,
-                              agent=agent, wait_terminal=False)
-    hn = held["metadata"]["name"]
-    # Suspend the agent (agent suspend endpoint).
+    # Suspend while the agent is IDLE.  The product refuses a suspend while a
+    # job Runs or Pends (agent_handler.go 'Cannot suspend agent: Agent has
+    # active jobs', 409); queued jobs are no reason -- they stay queued and
+    # start when the agent resumes.  So suspend first (idle -> 200), then the
+    # waiting job stays held.
     ac, ab = ctx.env.rest.post_json(_agent_path(ctx, agent) + "/suspend", {})
     ctx.assert_eq("w3.susp.code", ac, 200)
     susp = ctx.env.cluster.get("agent", agent, ns) or {}
@@ -243,6 +241,10 @@ def run_suspend_resume(ctx, engine):
                     or (susp.get("spec") or {}).get("suspend") is True,
                     "agent status=%r spec=%r" % ((susp.get("status") or {}),
                                                  (susp.get("spec") or {})))
+    # A job submitted to the suspended agent stays queued, not running.
+    held = ctx.env.create_job(ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY,
+                              agent=agent, wait_terminal=False)
+    hn = held["metadata"]["name"]
     # The waiting job has not started (still queued, admission blocked).
     ctx.assert_eq("w3.susp.held", _fresh(ctx, hn).get("status", {}).get("phase"), "Queued")
     # Resume; the waiting job is admitted.
