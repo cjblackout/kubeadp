@@ -1068,6 +1068,29 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 // admitJobProviderQuota runs the provider-backed quota gate for a first-time
 // Job start. Returned non-empty (res, err) means the reconcile should stop:
 // the Job was held (Warn), denied (Strict) or the admission failed.
+// writeHeldJob persists the metadata and status of a Job whose provider-quota
+// hold (or release) changed both. Re-fetching between the writes avoids a
+// stale resourceVersion conflict from the status subresource.
+func (r *JobReconciler) writeHeldJob(ctx context.Context, job *kubeadpv1alpha1.Job, verb string, result ctrl.Result) (ctrl.Result, error) {
+	log := log.FromContext(ctx)
+	metaJob := job.DeepCopy()
+	if err := r.Update(ctx, metaJob); err != nil {
+		logReconcileFailure(log, err, "unable to update "+verb+" job", job)
+		return ctrl.Result{}, err
+	}
+	statusJob := &kubeadpv1alpha1.Job{}
+	if err := r.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, statusJob); err != nil {
+		logReconcileFailure(log, err, "unable to refresh "+verb+" job for status update", job)
+		return ctrl.Result{}, err
+	}
+	statusJob.Status = *job.Status.DeepCopy()
+	if err := r.Status().Update(ctx, statusJob); err != nil {
+		logReconcileFailure(log, err, "unable to update "+verb+" job status", job)
+		return ctrl.Result{}, err
+	}
+	return result, nil
+}
+
 func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv1alpha1.Job, refName string, agent *kubeadpv1alpha1.Agent, provider *kubeadpv1alpha1.QuotaProvider) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 
@@ -1151,27 +1174,7 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 			Message: holdMsg,
 		})
 		meta.RemoveStatusCondition(&job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQueued)
-		// The Job has a status subresource: metadata (label) and status
-		// (phase/condition) persist through separate write channels. Write
-		// each from its own copy, re-fetching between to avoid a stale
-		// resourceVersion conflict, and leave the caller-visible object fully
-		// populated.
-		metaJob := job.DeepCopy()
-		if err := r.Update(ctx, metaJob); err != nil {
-			logReconcileFailure(log, err, "unable to update held job", job)
-			return ctrl.Result{}, err
-		}
-		statusJob := &kubeadpv1alpha1.Job{}
-		if err := r.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, statusJob); err != nil {
-			logReconcileFailure(log, err, "unable to refresh held job for status update", job)
-			return ctrl.Result{}, err
-		}
-		statusJob.Status = *job.Status.DeepCopy()
-		if err := r.Status().Update(ctx, statusJob); err != nil {
-			logReconcileFailure(log, err, "unable to update held job status", job)
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{RequeueAfter: heldQuotaRefreshInterval}, nil
+		return r.writeHeldJob(ctx, job, "held", ctrl.Result{RequeueAfter: heldQuotaRefreshInterval})
 	case !dec.Allowed:
 		log.V(1).Info("provider quota denied, failing job", "agent", refName, "reasons", dec.Reasons)
 		detail := fmt.Sprintf("Provider quota denied: can use %d%%, window %q resets, reasons: %s", dec.CanUsePercent, firstDeniedWindow(dec), strings.Join(dec.Reasons, "; "))
@@ -1342,25 +1345,7 @@ func (r *JobReconciler) reconcileHeldJob(ctx context.Context, job *kubeadpv1alph
 				"Job released from provider quota hold, admission re-evaluated")
 		}
 	}
-	// The Job has a status subresource: metadata (label removal) and status
-	// (condition removal, phase reset) persist through separate channels.
-	// Re-fetch between the writes to avoid a stale resourceVersion conflict.
-	metaJob := job.DeepCopy()
-	if err := r.Update(ctx, metaJob); err != nil {
-		logReconcileFailure(log, err, "unable to update released job", job)
-		return ctrl.Result{}, err
-	}
-	statusJob := &kubeadpv1alpha1.Job{}
-	if err := r.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, statusJob); err != nil {
-		logReconcileFailure(log, err, "unable to refresh released job for status update", job)
-		return ctrl.Result{}, err
-	}
-	statusJob.Status = *job.Status.DeepCopy()
-	if err := r.Status().Update(ctx, statusJob); err != nil {
-		logReconcileFailure(log, err, "unable to update released job status", job)
-		return ctrl.Result{}, err
-	}
-	return ctrl.Result{Requeue: true}, nil
+	return r.writeHeldJob(ctx, job, "released", ctrl.Result{Requeue: true})
 }
 
 // heldJobProvider returns the effective provider quota of an Agent (its own,
