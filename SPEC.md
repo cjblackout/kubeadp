@@ -224,7 +224,7 @@ Rules that must always hold:
 
 - Creating an AgentSession assigns `status.id` (12 random hexadecimal characters), resolves the repository of its Project once and records folder, repository, branch and base branch in the status; the agent creates the repository and starts the session. Without an unambiguous repository the session stays `Pending` (`ConfigValid=False`, reason `RepositoryRequired`). A session waits for its folder: it never starts in another one, and an Agent created together with a session starts once.
 - The log of a session is a list of events (start, exit with its reason, turns, compaction, sign-in, Remote Control), keeps the newest 2000 and survives a restart of the Agent. The output of the terminal is not part of it.
-- A `spec.instructions` change rolls the pod of the session, as does `spec.repo` of 2026.12.1. Deletion stops the session and removes its folder.
+- A `spec.instructions` change rolls the pod of the session, as does `spec.repo` of 2026.12.1. Deletion removes the session from the daemon and deletes its folder. While the agent is suspended or its worker unreachable the daemon cannot confirm the removal, so the session stays in phase `Pending` (`Supervised=False`, reason `DeleteWaitingForAgent`) until the agent is back and has confirmed it; when the agent is deleted or gone, its sessions are released at once without waiting.
 - Terminal cockpit: `GET /api/v1/namespaces/{ns}/agentsessions/{name}/terminal` is a WebSocket bridge to the daemon (read-only with `get`, read-write with `update`).
 - Session and job state survive a pod restart only with Agent persistence enabled.
 

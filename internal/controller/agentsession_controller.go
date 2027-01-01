@@ -417,6 +417,40 @@ func (r *AgentSessionReconciler) reportSessionOfSuspendedAgent(ctx context.Conte
 	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 }
 
+// reportSessionDeleteWaiting keeps a session being deleted in phase Pending with
+// a condition that says its removal waits for the agent. One event is emitted
+// when the wait starts. The session object is removed once the agent has
+// confirmed the deletion, or at once when the agent is deleted.
+func (r *AgentSessionReconciler) reportSessionDeleteWaiting(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (ctrl.Result, error) {
+	storedPhase := string(session.Status.Phase)
+	session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
+	changed := meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+		Type:               SessionConditionSupervised,
+		Status:             metav1.ConditionFalse,
+		Reason:             SessionReasonDeleteWaitingForAgent,
+		Message:            "Deletion waits for the agent; the session is removed once the agent confirms the removal",
+		ObservedGeneration: session.Generation,
+	})
+	if changed && r.Recorder != nil {
+		r.Recorder.Eventf(session, nil, corev1.EventTypeNormal, "SessionDeleteWaiting", "DeleteSession",
+			"Deletion of session %s waits for agent %s to confirm the removal", session.Name, session.Spec.AgentRef.Name)
+	}
+	if err := r.writeStatus(ctx, session, &storedPhase); err != nil {
+		if isHarmlessWriteError(err) {
+			return ctrl.Result{Requeue: true}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: sessionDeleteWaitRequeue}, nil
+}
+
+// agentWorkerReachable reports whether the WorkerReachable condition of the
+// agent says the worker is reachable; an absent condition counts as not reachable.
+func agentWorkerReachable(agent *kubeadpv1alpha1.Agent) bool {
+	cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable)
+	return cond != nil && cond.Status == metav1.ConditionTrue
+}
+
 // sessionHealthNotSignedIn is the health result of a session that waits for the
 // sign-in of its engine.
 const sessionHealthNotSignedIn = "not-logged-in"
@@ -543,6 +577,7 @@ func (r *AgentSessionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&corev1.Secret{}).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.enqueueSessionsForAgentPod), builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
+		Watches(&kubeadpv1alpha1.Agent{}, handler.EnqueueRequestsFromMapFunc(r.enqueueSessionsForAgent), builder.WithPredicates(agentSessionRelevantPredicate())).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: 4,
 			RateLimiter:             workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](time.Second, 30*time.Second),
@@ -576,4 +611,56 @@ func (r *AgentSessionReconciler) enqueueSessionsForAgentPod(ctx context.Context,
 		}
 	}
 	return reqs
+}
+
+// enqueueSessionsForAgent returns the reconcile requests of all sessions of an
+// agent; their deletion waits on the suspend state, the reachability and the
+// deletion of the agent.
+func (r *AgentSessionReconciler) enqueueSessionsForAgent(ctx context.Context, obj client.Object) []reconcile.Request {
+	agent, ok := obj.(*kubeadpv1alpha1.Agent)
+	if !ok {
+		return nil
+	}
+	var sessions kubeadpv1alpha1.AgentSessionList
+	if err := r.List(ctx, &sessions, client.InNamespace(agent.Namespace), client.MatchingFields{sessionAgentRefIndexField: agent.Name}); err != nil {
+		if err := r.List(ctx, &sessions, client.InNamespace(agent.Namespace)); err != nil {
+			return nil
+		}
+	}
+	var reqs []reconcile.Request
+	for i := range sessions.Items {
+		s := &sessions.Items[i]
+		if s.Spec.AgentRef.Name == agent.Name {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: s.Namespace, Name: s.Name}})
+		}
+	}
+	return reqs
+}
+
+// agentSessionRelevantPredicate reports the agent updates that warrant a
+// reconcile of its sessions: the suspend state changed, the worker reachability
+// changed, or the agent is deleted.
+func agentSessionRelevantPredicate() predicate.Funcs {
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldAgent, ok := e.ObjectOld.(*kubeadpv1alpha1.Agent)
+			if !ok {
+				return false
+			}
+			newAgent, ok := e.ObjectNew.(*kubeadpv1alpha1.Agent)
+			if !ok {
+				return false
+			}
+			if oldAgent.Spec.Suspend != newAgent.Spec.Suspend {
+				return true
+			}
+			if oldAgent.DeletionTimestamp.IsZero() != newAgent.DeletionTimestamp.IsZero() {
+				return true
+			}
+			return agentWorkerReachable(oldAgent) != agentWorkerReachable(newAgent)
+		},
+		DeleteFunc: func(e event.DeleteEvent) bool {
+			return true
+		},
+	}
 }

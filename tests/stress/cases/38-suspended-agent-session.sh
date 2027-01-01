@@ -65,4 +65,20 @@ EOF
   local final_phase
   final_phase="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
   assert_ne "Running" "$final_phase" "session on suspended agent must not show Running" || return 1
+
+  # Deleted now, the session waits for the agent: the agent still has it and
+  # would start it again. It stays past the two minutes of older releases.
+  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess" --wait=false >/dev/null || return 1
+  sleep 150
+  assert_eq "Pending DeleteWaitingForAgent" "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" \
+    -o jsonpath='{.status.phase} {.status.conditions[?(@.type=="Supervised")].reason}' 2>/dev/null || true)" \
+    "a session deleted while its agent is suspended waits" || return 1
+
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io "$orch" --type=merge -p '{"spec":{"suspend":false}}' >/dev/null
+  _susp_sess_gone() { ! kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" >/dev/null 2>&1; }
+  poll_until 240 3 "session ${sess} is removed after the resume" _susp_sess_gone || return 1
+  # The agent does not run it without an object.
+  local known
+  known="$(kctl -n "$STRESS_NS" exec "deploy/${orch}-server" -c kubeadp-agent -- kubeadp-agent orchestrator status 2>&1 || true)"
+  assert_not_contains "$known" "$sess" "sessions of the agent after the resume" || return 1
 }
