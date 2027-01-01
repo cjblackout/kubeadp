@@ -1264,4 +1264,19 @@ func TestReadyConditionTracksWorkerTurnState(t *testing.T) {
 	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != "WorkerJobStarted" {
 		t.Fatalf("ready condition = %+v, want True/WorkerJobStarted", c)
 	}
+
+	// Stopping an interrupted job must replace False/JobInterrupted on Ready
+	// with the terminal outcome instead of leaving JobInterrupted stuck.
+	interruptedStopped := interrupted.DeepCopy()
+	mapWorkerStatusToJobOutcome(interruptedStopped, "killed")
+	c = meta.FindStatusCondition(interruptedStopped.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != kubeadpv1alpha1.ReasonJobKilled {
+		t.Fatalf("ready condition after stopping interrupted job = %+v, want False/%s", c, kubeadpv1alpha1.ReasonJobKilled)
+	}
+	interruptedDone := interrupted.DeepCopy()
+	mapWorkerStatusToJobOutcome(interruptedDone, "done")
+	c = meta.FindStatusCondition(interruptedDone.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != "Completed" {
+		t.Fatalf("ready condition after completing interrupted job = %+v, want True/Completed", c)
+	}
 }

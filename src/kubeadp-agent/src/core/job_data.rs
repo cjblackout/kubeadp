@@ -207,6 +207,101 @@ pub fn remove_job_data_dir(state_root: &Path, job_id: &str) -> std::io::Result<(
     Ok(())
 }
 
+/// Ensures an opencode conversation's stored `directory` in `opencode.db`
+/// exists before resuming it on retry. When the folder where the conversation
+/// last ran is gone (for example a clone inside a previous run's private
+/// `/tmp`), rewrites the row to `meta.worktree_path` so `opencode run
+/// --session <id>` does not fail with `Location not found`.
+pub fn repair_opencode_session_directory(
+    state_root: &Path,
+    sandbox_home: &Path,
+    meta: &crate::core::job::JobMetadata,
+    conversation_id: &str,
+) -> Result<bool> {
+    let db_path = if should_use_per_job_data_dir(state_root, meta) {
+        PerJobXdgDirs::for_job(state_root, &meta.job_id)
+            .data
+            .join("opencode")
+            .join("opencode.db")
+    } else {
+        sandbox_home
+            .join(".local")
+            .join("share")
+            .join("opencode")
+            .join("opencode.db")
+    };
+    repair_opencode_session_directory_at(&db_path, conversation_id, &meta.worktree_path)
+}
+
+/// Rewrites `directory` for `conversation_id` in `db_path` to `worktree_path`
+/// when the recorded directory no longer exists on disk. Checks `session_v2`
+/// (OpenCode v2) and falls back to `session` (older OpenCode schemas).
+pub fn repair_opencode_session_directory_at(
+    db_path: &Path,
+    conversation_id: &str,
+    worktree_path: &Path,
+) -> Result<bool> {
+    if !db_path.is_file() {
+        return Ok(false);
+    }
+    let conn = rusqlite::Connection::open(db_path)
+        .with_context(|| format!("failed to open opencode database '{}'", db_path.display()))?;
+    for table in ["session_v2", "session"] {
+        let has_table: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                [table],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if !has_table {
+            continue;
+        }
+        let select_sql = format!("SELECT directory FROM {table} WHERE id = ?1");
+        let existing: Option<String> =
+            match conn.query_row(&select_sql, [conversation_id], |row| row.get(0)) {
+                Ok(dir) => Some(dir),
+                Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                Err(e) => {
+                    return Err(e).with_context(|| {
+                        format!(
+                        "failed to query {table}.directory for session '{conversation_id}' in '{}'",
+                        db_path.display()
+                    )
+                    });
+                }
+            };
+        let Some(dir) = existing else {
+            continue;
+        };
+        if Path::new(&dir).is_dir() {
+            return Ok(false);
+        }
+        let target = worktree_path.to_string_lossy();
+        let update_sql = format!("UPDATE {table} SET directory = ?1 WHERE id = ?2");
+        conn.execute(
+            &update_sql,
+            rusqlite::params![target.as_ref(), conversation_id],
+        )
+        .with_context(|| {
+            format!(
+                "failed to update {table}.directory for session '{conversation_id}' in '{}'",
+                db_path.display()
+            )
+        })?;
+        tracing::info!(
+            component = "worker",
+            session_id = conversation_id,
+            table,
+            old_directory = %dir,
+            new_directory = %target,
+            "rewrote missing opencode session directory to job worktree"
+        );
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 /// Logs a startup notice when the legacy shared opencode SQLite database
 /// under `sandbox_home` exceeds 1 GiB.
 pub fn check_shared_opencode_db(sandbox_home: &Path) {
@@ -361,5 +456,101 @@ mod tests {
             .unwrap();
         assert_eq!(row, "in-wal");
         drop(parent);
+    }
+
+    #[test]
+    fn test_repair_opencode_session_directory_rewrites_missing_dir_in_session_v2() {
+        let tmp = tempdir().unwrap();
+        let db = tmp.path().join("opencode.db");
+        let worktree = tmp.path().join("worktree");
+        fs::create_dir_all(&worktree).unwrap();
+        let gone = tmp.path().join("gone-private-tmp");
+
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT NOT NULL);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_v2 (id, directory) VALUES (?1, ?2)",
+            rusqlite::params!["ses_1", gone.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        drop(conn);
+
+        let updated = repair_opencode_session_directory_at(&db, "ses_1", &worktree).unwrap();
+        assert!(
+            updated,
+            "expected missing session directory to be rewritten"
+        );
+
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let got: String = conn
+            .query_row(
+                "SELECT directory FROM session_v2 WHERE id = 'ses_1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(got, worktree.to_string_lossy());
+
+        // Second call sees the existing directory and leaves it alone.
+        let second = repair_opencode_session_directory_at(&db, "ses_1", &worktree).unwrap();
+        assert!(
+            !second,
+            "expected existing session directory to be unchanged"
+        );
+    }
+
+    #[test]
+    fn test_repair_opencode_session_directory_keeps_existing_dir_and_handles_missing_db() {
+        let tmp = tempdir().unwrap();
+        let worktree = tmp.path().join("worktree");
+        let existing = tmp.path().join("existing-subdir");
+        fs::create_dir_all(&worktree).unwrap();
+        fs::create_dir_all(&existing).unwrap();
+
+        let missing_db = tmp.path().join("does-not-exist.db");
+        assert!(!repair_opencode_session_directory_at(&missing_db, "ses_1", &worktree).unwrap());
+
+        let db = tmp.path().join("legacy.db");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT NOT NULL);")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO session (id, directory) VALUES (?1, ?2)",
+            rusqlite::params!["ses_ok", existing.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session (id, directory) VALUES (?1, ?2)",
+            rusqlite::params![
+                "ses_gone",
+                tmp.path().join("gone").to_string_lossy().as_ref()
+            ],
+        )
+        .unwrap();
+        drop(conn);
+
+        assert!(!repair_opencode_session_directory_at(&db, "ses_ok", &worktree).unwrap());
+        assert!(repair_opencode_session_directory_at(&db, "ses_gone", &worktree).unwrap());
+
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let got_ok: String = conn
+            .query_row(
+                "SELECT directory FROM session WHERE id = 'ses_ok'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let got_gone: String = conn
+            .query_row(
+                "SELECT directory FROM session WHERE id = 'ses_gone'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(got_ok, existing.to_string_lossy());
+        assert_eq!(got_gone, worktree.to_string_lossy());
     }
 }

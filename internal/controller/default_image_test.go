@@ -5,6 +5,7 @@ package controller
 import (
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -81,5 +82,43 @@ func TestBuildServerDeploymentUsesConfiguredDefaultImages(t *testing.T) {
 	}
 	if serverImage != explicitAgent {
 		t.Fatalf("Deployment server container image with explicit spec.kubeadpImage = %q, want %q", serverImage, explicitAgent)
+	}
+}
+
+func TestDefaultKubeadpImagePullPolicy(t *testing.T) {
+	t.Cleanup(func() { SetDefaultKubeadpImagePullPolicy("") })
+
+	SetDefaultKubeadpImagePullPolicy("")
+	if got := DefaultKubeadpImagePullPolicy(); got != corev1.PullIfNotPresent {
+		t.Fatalf("unset DefaultKubeadpImagePullPolicy() = %q, want %q", got, corev1.PullIfNotPresent)
+	}
+
+	SetDefaultKubeadpImagePullPolicy(corev1.PullAlways)
+	if got := DefaultKubeadpImagePullPolicy(); got != corev1.PullAlways {
+		t.Fatalf("configured DefaultKubeadpImagePullPolicy() = %q, want %q", got, corev1.PullAlways)
+	}
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSpec{WorkspaceDir: "/workspace"},
+	}
+	cfg := ResolveAgentConfig(agent)
+	dep := BuildServerDeployment(agent, cfg, systemConfig{}, nil, nil, nil, nil, nil)
+	var serverPullPolicy corev1.PullPolicy
+	for _, c := range dep.Spec.Template.Spec.Containers {
+		if c.Name == ServerContainerName {
+			serverPullPolicy = c.ImagePullPolicy
+			break
+		}
+	}
+	if serverPullPolicy != corev1.PullAlways {
+		t.Fatalf("server container ImagePullPolicy = %q, want %q", serverPullPolicy, corev1.PullAlways)
+	}
+
+	for _, mode := range []string{"--once", "--loop"} {
+		c := buildRepoSyncContainer(mode, "/usr/local/bin/kubeadp-agent", "registry.example.org/kubeadp-agent@sha256:1111111111111111111111111111111111111111111111111111111111111111", &repoSyncPlan{}, "/workspace", nil, cfg)
+		if c.ImagePullPolicy != corev1.PullAlways {
+			t.Fatalf("repo-sync (%s) ImagePullPolicy = %q, want %q", mode, c.ImagePullPolicy, corev1.PullAlways)
+		}
 	}
 }

@@ -760,10 +760,15 @@ func syncInstructionsCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent,
 	default: // "missing" or "unreadable"
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = kubeadpv1alpha1.ReasonInstructionsMissing
+		source := ""
+		if agent.Spec.Instructions != nil && agent.Spec.Instructions.Global != nil {
+			g := agent.Spec.Instructions.Global
+			source = fmt.Sprintf(" (ConfigMap %q key %q)", g.Name, g.Key)
+		}
 		if reason != "" {
-			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s (%s)", state, path, reason)
+			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s%s (%s)", state, path, source, reason)
 		} else {
-			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s", state, path)
+			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s%s", state, path, source)
 		}
 	}
 
