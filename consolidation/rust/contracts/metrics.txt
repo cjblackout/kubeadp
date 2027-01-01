@@ -1,3 +1,0 @@
-agent_process_uptime_seconds
-agent_requests_total
-agent_state
