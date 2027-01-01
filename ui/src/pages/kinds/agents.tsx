@@ -448,7 +448,7 @@ function AgentOverview({ agent }: { agent: Agent }) {
   const hasConfig = agent.config && Object.keys(agent.config).length > 0;
   const oomKills = agent.workerStatus?.oomKillCount;
   const hasSessionHosting = agentHostsSessions(agent);
-  const hasGitSync = agent.serverStatus?.gitSyncStatuses?.length > 0;
+  const hasGitSync = (agent.serverStatus?.gitSyncStatuses ?? []).length > 0;
 
   const runtimeRows: DetailFacts = [];
   if (agent.serverStatus) {
