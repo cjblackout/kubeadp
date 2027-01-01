@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from datetime import datetime, timezone
 
 import contract as c
 from rows.support import _stays, _within
@@ -924,9 +926,8 @@ def schedule_concurrency_policy(world, engine=None, **_):
 @c.scenario("schedule: handles a missed start inside and outside the starting deadline")
 def schedule_missed_start(world, engine=None, **_):
     """A run the controller could not start on time is started if it still
-    falls inside the starting deadline: a suspended CronJob fires no child, and
-    once unsuspended (still inside the deadline) it schedules a child instead
-    of dropping the missed run."""
+    falls inside the starting deadline, and skipped (MissedDeadline) once it is
+    past the deadline - then the next future tick fires a child as usual."""
     ctx = world.ctx
     ns = ctx.env.namespace
     engine = _engine(world, engine)
@@ -959,51 +960,104 @@ def schedule_missed_start(world, engine=None, **_):
         ctx.assert_true("schedule-miss.within-deadline",
                         _wait(world, lambda: len(_cron_children(world, cname)) >= 1, 120.0),
                         "the missed run still started inside the deadline")
-        # The outside-the-deadline leg needs the controller to observe a start
-        # far past a short startingDeadlineSeconds, which needs wall-clock
-        # control of the firing time; it stays open in this harness.
-    finally:
         _cron_sweep(world, cname, agent)
+
+        # Outside the starting deadline: a SHORT deadline (2s) plus a suspend
+        # held across a whole minute means the missed tick is past the deadline
+        # when we resume, so the controller reports MissedDeadline and starts no
+        # child for it; the next future tick still schedules a child.
+        cname, agent = _cron_seed(world, engine, "missout", policy="Allow")
+        _clu(world).apply({
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+            "metadata": {"name": cname, "namespace": ns},
+            "spec": {"schedule": "* * * * *", "concurrencyPolicy": "Allow",
+                     "suspend": True, "startingDeadlineSeconds": 2,
+                     "jobTemplate": {"spec": {"agentRef": {"name": agent},
+                                              "project": "mock-project",
+                                              "model": "mock/mock-model",
+                                              "description": "missed start"}}},
+        })
+        try:
+            # Hold suspended across the next minute boundary so the resumption
+            # finds a tick that is already past the 2s deadline.
+            now = datetime.now(timezone.utc)
+            to_boundary = 60 - now.second
+            time.sleep(to_boundary + 5.0)
+            ctx.assert_true("schedule-miss.held.none",
+                            _stays(lambda: len(_cron_children(world, cname)) == 0, 10.0),
+                            "the suspended cron made no child across the held minute")
+            _clu(world).apply({
+                "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+                "metadata": {"name": cname, "namespace": ns},
+                "spec": {"schedule": "* * * * *", "concurrencyPolicy": "Allow",
+                         "suspend": False, "startingDeadlineSeconds": 2,
+                         "jobTemplate": {"spec": {"agentRef": {"name": agent},
+                                                  "project": "mock-project",
+                                                  "model": "mock/mock-model",
+                                                  "description": "missed start"}}},
+            })
+            fds = lambda: ((_clu(world).get("cronjob", cname, ns).get("status") or {})
+                           .get("conditions") or [])
+            ctx.assert_true("schedule-miss.outside-deadline",
+                            _wait(world, lambda: any((x.get("reason") or "") == "MissedDeadline"
+                                                     for x in fds()), 60.0),
+                            "the missed run past its deadline is reported MissedDeadline")
+            ctx.assert_true("schedule-miss.outside.no-child",
+                            _stays(lambda: len(_cron_children(world, cname)) == 0, 20.0),
+                            "no child is started for the missed run past the deadline")
+            ctx.assert_true("schedule-miss.outside.next",
+                            _wait(world, lambda: len(_cron_children(world, cname)) >= 1, 150.0),
+                            "the next future tick schedules a child as usual")
+        finally:
+            _cron_sweep(world, cname, agent)
+    finally:
+        _clu(world).delete_agent(agent, ns)
 
 
 @c.scenario("schedule: crosses the change to and from summer time without a lost or double job")
 def schedule_summer_time(world, engine=None, **_):
-    """The next-run calculation honours the zone and its DST change: for a
-    schedule in a zone that springs forward, the controller's nextScheduleTime
-    is computed in that zone (no run is lost or doubled by the jump)."""
+    """The next-run calculation honours the zone and both of its DST changes: a
+    schedule on the spring-forward day and one on the fall-back day both yield a
+    single next run at exactly the scheduled local wall-clock time - the change
+    neither loses nor doubles a run."""
     ctx = world.ctx
     ns = ctx.env.namespace
     engine = _engine(world, engine)
-    cname, agent = _cron_seed(world, engine, "dst")
-    _clu(world).delete_kind("cronjob", cname, ns)
-    _clu(world).apply({
-        "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
-        "metadata": {"name": cname, "namespace": ns},
-        "spec": {"schedule": "0 2 14 3 *",  # 2am on 14 March, a zone that springs forward
-                 "timeZone": "Europe/Berlin", "concurrencyPolicy": "Allow",
-                 "jobTemplate": {"spec": {"agentRef": {"name": agent},
-                                          "project": "mock-project",
-                                          "model": "mock/mock-model",
-                                          "description": "summer time"}}},
-    })
-    try:
-        nxt = ((_clu(world).get("cronjob", cname, ns).get("status") or {})
-               .get("nextScheduleTime"))
-        ctx.assert_true("schedule-dst.next", bool(nxt),
-                        "the controller computed a nextScheduleTime in the zone")
-        if nxt:
-            from datetime import datetime, timezone
-            from zoneinfo import ZoneInfo
-            try:
-                t = datetime.fromisoformat(str(nxt).replace("Z", "+00:00"))
-                lt = t.astimezone(ZoneInfo("Europe/Berlin"))
-            except Exception:  # noqa: BLE001 - a bad value fails the assert below
-                lt = None
-            ctx.assert_true("schedule-dst.in-zone",
-                            lt is not None and (lt.month, lt.day, lt.hour) == (3, 14, 2),
-                            "the next run is 02:00 Berlin on 14 March, not shifted by DST")
-    finally:
-        _cron_sweep(world, cname, agent)
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    for tag, schedule, when in (
+            ("spring", "0 2 29 3 *", (3, 29, 2)),   # 2am Europe/Berlin, spring forward
+            ("fall", "0 2 25 10 *", (10, 25, 2)),   # 2am Europe/Berlin, fall back
+    ):
+        cname, agent = _cron_seed(world, engine, "dst%s" % tag)
+        _clu(world).delete_kind("cronjob", cname, ns)
+        _clu(world).apply({
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+            "metadata": {"name": cname, "namespace": ns},
+            "spec": {"schedule": schedule,
+                     "timeZone": "Europe/Berlin", "concurrencyPolicy": "Allow",
+                     "jobTemplate": {"spec": {"agentRef": {"name": agent},
+                                              "project": "mock-project",
+                                              "model": "mock/mock-model",
+                                              "description": "summer time"}}},
+        })
+        try:
+            nxt = ((_clu(world).get("cronjob", cname, ns).get("status") or {})
+                   .get("nextScheduleTime"))
+            ctx.assert_true("schedule-dst.%s.next" % tag, bool(nxt),
+                            "the controller computed a nextScheduleTime in the zone")
+            if nxt:
+                try:
+                    t = datetime.fromisoformat(str(nxt).replace("Z", "+00:00"))
+                    lt = t.astimezone(ZoneInfo("Europe/Berlin"))
+                except Exception:  # noqa: BLE001 - a bad value fails the assert below
+                    lt = None
+                ctx.assert_true("schedule-dst.%s.wallclock" % tag,
+                                lt is not None and (lt.month, lt.day, lt.hour) == when,
+                                "the next run is at the scheduled local wall-clock time, "
+                                "not shifted by the %s DST change" % tag)
+        finally:
+            _cron_sweep(world, cname, agent)
 
 
 # --- drivers: every run-control action in the ways it has --------------------
