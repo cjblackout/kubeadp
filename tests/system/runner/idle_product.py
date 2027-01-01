@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from framework import Context
 
 # Calls of the cluster helper that change something, by the start of their name.
-_ACTS = ("apply", "create", "delete", "patch", "provision", "exec", "scale", "restart", "drain", "kill", "annotate")
+_ACTS = ("apply", "check", "create", "delete", "patch", "provision", "exec", "scale", "restart", "drain", "kill", "annotate")
 _OBJECT = re.compile(r"/api/v1/namespaces/[^/]+/(\w+?)s/([^/?]+)$")
 
 
