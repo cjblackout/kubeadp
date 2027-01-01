@@ -311,16 +311,16 @@ def job_retry_after_failed_compaction(world, engine=None, **_):
                             for a in _actions(world, name)), 120.0),
                         "the failed compaction is surfaced on the job")
         code, body = ctx.env.rest.post_json(_job_path(world, name) + "/retry", {})
-        # A prompt-less retry of a finished job is refused. The engine decides
-        # how: some refuse the call synchronously (non-2xx), others accept it
-        # and record the refusal on the retry action (async). Accept either;
-        # both must leave the earlier result and the completed state untouched.
-        sync_refused = not (200 <= code < 300)
+        # A prompt-less retry of a finished job is refused. Every engine refuses
+        # the same way: the server always answers 2xx and queues the retry
+        # action, and the engine-agnostic worker refuses the run, which the
+        # controller records as an error on the retry action. So refusal is
+        # asynchronous for all three engines — never a non-2xx call.
         ctx.assert_true("job-cc.retry.refused",
-                        sync_refused or _wait(world, lambda: any(
+                        _wait(world, lambda: any(
                             (a.get("type") or "") == "retry" and bool(a.get("error"))
                             for a in _actions(world, name)), 60.0),
-                        "a prompt-less retry of a finished job is refused")
+                        "a prompt-less retry of a finished job is refused and its error is recorded")
         ctx.assert_eq("job-cc.result.kept", _worker(world, name).get("result") or "", first,
                       "the refused retry keeps the earlier result")
         ctx.assert_eq("job-cc.still.completed", _phase(world, name), "Completed",
@@ -488,14 +488,14 @@ def job_pause_resume(world, engine=None, **_):
     name = job["metadata"]["name"]
     try:
         if _engine(world, engine) == "claude-code":
-            # Pause is refused for Claude Code with a documented reason: the
-            # worker never reports paused and the refusal surfaces on the pause
-            # action (a non-2xx answer, or an error on the recorded action).
-            # The job still runs on and answers its prompt.
-            wcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/pause", {"paused": True})
-            sync_refused = not (200 <= wcode < 300)
+            # Pause is refused for Claude Code with a documented reason. The
+            # server always answers 2xx and queues the pause action, and the
+            # worker refuses it, so the refusal surfaces asynchronously as an
+            # error on the pause action — never as a non-2xx call. The job
+            # still runs on and answers its prompt.
+            ctx.env.rest.post_json(_job_path(world, name) + "/pause", {"paused": True})
             ctx.assert_true("job-pr.claude.refused",
-                            sync_refused or _wait(world, lambda: any(
+                            _wait(world, lambda: any(
                                 (a.get("type") or "") == "pause" and bool(a.get("error"))
                                 for a in _actions(world, name)), 120.0),
                             "pause is refused for Claude Code with a documented reason")
