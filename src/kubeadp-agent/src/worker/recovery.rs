@@ -370,9 +370,9 @@ mod tests {
             crate::core::run_creds::is_job_creds_awaiting(&config.state_root, "jcred"),
             "a restarted job with expected-but-missing credentials must wait for them"
         );
-        let mut after = JobMetadata::load(&config.state_root, "jcred").unwrap();
+        let after = JobMetadata::load(&config.state_root, "jcred").unwrap();
         assert_eq!(
-            compute_status(&mut after, &config.state_root),
+            compute_status(&after, &config.state_root),
             JobStatus::Waiting,
             "the job must report waiting, not self-terminated"
         );
@@ -393,7 +393,7 @@ mod tests {
             !crate::core::run_creds::is_job_creds_awaiting(&config.state_root, "jcred"),
             "delivering the credentials clears the wait"
         );
-        commands::retry::resume_waiting_job(&config, "jcred");
+        commands::retry::resume_waiting_job(&config, "jcred").unwrap();
         let resumed = JobMetadata::load(&config.state_root, "jcred").unwrap();
         assert!(
             matches!(resumed.status, Some(JobStatus::Done | JobStatus::Running)),
