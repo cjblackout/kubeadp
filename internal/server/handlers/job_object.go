@@ -30,9 +30,11 @@ import (
 	"github.com/cjblackout/kubeadp/internal/teams"
 )
 
-// JobHandler handles job-related HTTP requests
+// JobHandler handles job-related HTTP requests. It is a run kind plugged into
+// the generic ObjectHandler: Get is served by the shared engine, while the
+// list, create, access, stop and log paths carry job-specific behaviour.
 type JobHandler struct {
-	defaultClient client.Client
+	ObjectHandler[kubeadpv1alpha1.Job, *kubeadpv1alpha1.Job, types.JobResponse]
 	clusterDomain string
 	// clientset and the A2A policy dependencies are set by WithMesh; they let
 	// a run (a session or a job) start a job through the operator by
@@ -42,22 +44,27 @@ type JobHandler struct {
 	a2aReader client.Reader
 }
 
+// jobKind is the job-specific contract for the generic ObjectHandler.
+type jobKind struct{}
+
+func (jobKind) KindName() string        { return "Job" }
+func (jobKind) UseResourceOutput() bool { return true }
+func (jobKind) ErrorTexts() ErrorTexts {
+	return ErrorTexts{Get: "Failed to get Job", Create: "Failed to create job", Delete: "Failed to delete job"}
+}
+func (jobKind) ToResp(j *kubeadpv1alpha1.Job, _ bool) types.JobResponse { return jobToResponse(j) }
+
 // NewJobHandler creates a new JobHandler
 func NewJobHandler(c client.Client) *JobHandler {
-	return &JobHandler{
-		defaultClient: c,
-		clusterDomain: "cluster.local",
-	}
+	return NewJobHandlerWithClusterDomain(c, "cluster.local")
 }
 
 // NewJobHandlerWithClusterDomain creates a new JobHandler with the given cluster domain,
 // used to validate Agent worker URLs when a podless (agentRef) Job falls back to the
 // worker's job log.
 func NewJobHandlerWithClusterDomain(c client.Client, clusterDomain string) *JobHandler {
-	h := NewJobHandler(c)
-	if clusterDomain != "" {
-		h.clusterDomain = clusterDomain
-	}
+	h := &JobHandler{clusterDomain: clusterDomain}
+	h.ObjectHandler = newObjectHandler(c, jobKind{})
 	return h
 }
 
@@ -84,10 +91,6 @@ func (h *JobHandler) ResolveMeshRun(ctx context.Context, token string) (*a2a.Pri
 		bundle, _, _, err := h.a2aStore.Snapshot(ctx, h.a2aReader, time.Now())
 		return bundle, err
 	}, token)
-}
-
-func (h *JobHandler) getClient(ctx context.Context) client.Client {
-	return clientFromContext(ctx, h.defaultClient)
 }
 
 // ListAll returns all jobs across all namespaces with filtering and pagination
@@ -166,22 +169,6 @@ func (h *JobHandler) listJobs(w http.ResponseWriter, r *http.Request, namespace 
 	}
 
 	writeJSON(w, http.StatusOK, response)
-}
-
-// Get returns a specific job
-func (h *JobHandler) Get(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	var job kubeadpv1alpha1.Job
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
-		writeK8sError(w, "Failed to get Job", err)
-		return
-	}
-
-	writeResourceOutput(w, r, http.StatusOK, &job, jobToResponse(&job))
 }
 
 // Create creates a new job
@@ -444,27 +431,6 @@ func (h *JobHandler) PatchDisplayName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, jobToResponse(&job))
-}
-
-// Delete deletes a job
-func (h *JobHandler) Delete(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	var job kubeadpv1alpha1.Job
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &job); err != nil {
-		writeK8sError(w, "Failed to get Job", err)
-		return
-	}
-
-	if err := k8sClient.Delete(ctx, &job); err != nil {
-		writeK8sError(w, "Failed to delete job", err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // Stop stops a job that has not ended, also one that still waits, by adding the stop annotation
