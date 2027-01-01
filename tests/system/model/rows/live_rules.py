@@ -137,7 +137,8 @@ _CEL_VIOLATE = {
     "keepTokens must be smaller than thresholdTokens":
         {"keepTokens": 100, "thresholdTokens": 50},
     "env can only be set when secretRef.key is specified":
-        {"env": [{"name": "X", "value": "1"}]},
+        {"name": "cov-cred", "secretRef": {"name": "cov-sec"},
+         "env": [{"name": "X", "value": "1"}]},
     "portEnd must be >= portStart": {"portStart": 8000, "portEnd": 7000},
     "at most 100 preview ports": {"portStart": 1000, "portEnd": 9999},
     "size must be a valid resource quantity (e.g. '1Gi', '512Mi') when set":
@@ -148,7 +149,7 @@ _CEL_VIOLATE = {
         {},
     "exactly one of value or secretKeyRef must be specified":
         {"value": "x", "secretKeyRef": {"name": "x", "key": "k"}},
-    "grants require sandbox=true": {"grants": [{"roPaths": ["/a"]}], "sandbox": False},
+    "grants require sandbox=true": {"grants": {"roPaths": ["/a"]}, "sandbox": False},
     "text is required when type is Text": {"type": "Text"},
     "configMap is required when type is ConfigMap": {"type": "ConfigMap"},
     "git is required when type is Git": {"type": "Git"},
@@ -281,8 +282,12 @@ def _place_object(rule, value, valid):
     for a list path."""
     parts = parts_of(rule)
     anchor, sub = lv._anchor_and_sub(parts)
-    if anchor is None or not sub:
+    if anchor is None:
         return ("set", copy.deepcopy(value))
+    if not sub:
+        # the rule is on the list element itself: the value is one element, so
+        # it is placed as a one-element list (the field is an array)
+        return ("set", [copy.deepcopy(value)])
     if not (isinstance(valid, list) and valid and all(isinstance(e, dict) for e in valid)):
         return (None, "cannot build the violated list from the base value")
     newlist = copy.deepcopy(valid)
@@ -390,6 +395,12 @@ def _remove_at(spec, parts):
             if not (isinstance(lst, list) and lst and isinstance(lst[0], dict)):
                 return
             node = lst[0]
+        elif p == "*":
+            # a map: node is the map, descend into its first dict value
+            vals = [v for v in node.values() if isinstance(v, dict)]
+            if not vals:
+                return
+            node = vals[0]
         else:
             node = node.get(name)
             if not isinstance(node, dict):
@@ -407,26 +418,106 @@ def _base(kind, ns, schema):
 
 
 def _map_value(rule, good):
-    """A valid one-key map for a `.*` rule (values_for has no value for a map)."""
-    if good is None or not isinstance(good, dict):
-        return {"cpu": "1"}
-    return good
+    """A valid one-key map for a `.*` rule (values_for has no value for a map).
+    The single value is filled from the map's value schema, so a map of objects
+    (otel headers) gets an object value, a map of scalars a scalar."""
+    if good is not None and isinstance(good, dict):
+        return good
+    node = _spec_schema(rule["id"].split(".", 1)[0])
+    for p in parts_of(rule)[:-1]:
+        name = p[:-2] if p.endswith("[]") else p
+        node = node.get("properties", {}).get(name, {})
+    ap = node.get("additionalProperties", {})
+    # a map of objects (otel headers) gets a filled object value; a map of
+    # scalars (resource quantities) keeps the plain default that matches its pattern
+    if isinstance(ap, dict) and (ap.get("properties") or ap.get("type") == "object"):
+        return {"k1": lv._fill(ap, 0)}
+    return {"cpu": "1"}
+
+
+def _has_at(cr, parts):
+    """True when the object already carries the field at the path (walking dicts
+    and, for `[]` parts, into the first element)."""
+    node = cr.get("spec", {})
+    for i, p in enumerate(parts):
+        name = p[:-2] if p.endswith("[]") else p
+        if i < len(parts) - 1:
+            if p.endswith("[]"):
+                lst = node.get(name)
+                if not (isinstance(lst, list) and lst and isinstance(lst[0], dict)):
+                    return False
+                node = lst[0]
+            elif not isinstance(node.get(name), dict):
+                return False
+            else:
+                node = node[name]
+    last = parts[-1][:-2] if parts[-1].endswith("[]") else parts[-1]
+    return last in node
+
+
+def _build_under_map(spec, schema, parts):
+    """Populate a `.*` map so a field deep under it is present: the element is
+    filled from the map's value schema, and the node that holds the target field
+    is filled (so a deep required field and its siblings exist for the rule to
+    remove or break)."""
+    idx = parts.index("*")
+    node = schema
+    for p in parts[:idx]:
+        name = p[:-2] if p.endswith("[]") else p
+        node = node.get("properties", {}).get(name, {})
+    ap = node.get("additionalProperties", {})
+    elem = lv._fill(ap, 0) if isinstance(ap, dict) else {}
+    sub = parts[idx + 1:]
+    if sub:
+        en, es = elem, ap
+        for p in sub[:-1]:
+            name = p[:-2] if p.endswith("[]") else p
+            if not isinstance(en.get(name), dict):
+                en[name] = {}
+            en, es = en[name], es.get("properties", {}).get(name, {})
+        filled = lv._fill(es, 0)
+        if isinstance(filled, dict):
+            for k, v in filled.items():
+                en.setdefault(k, v)
+    parent = spec
+    for p in parts[:idx - 1]:
+        name = p[:-2] if p.endswith("[]") else p
+        if not isinstance(parent.get(name), dict):
+            parent[name] = {}
+        parent = parent[name]
+    map_field = parts[idx - 1][:-2] if parts[idx - 1].endswith("[]") else parts[idx - 1]
+    parent[map_field] = {"k1": elem}
 
 
 def valid_object(kind, rule, ns, schema):
     """The kind's golden object with a valid value placed at the rule's path."""
     cr = _base(kind, ns, schema)
     parts = parts_of(rule)
-    if not parts or parts[-1] == "spec":
-        # a rule on a spec object itself: the golden spec already satisfies
-        # it, so there is nothing to place (placing would replace the spec)
+    if not parts or parts == ["spec"]:
+        # a rule on the root spec object itself: the golden spec already
+        # satisfies it, so there is nothing to place (placing would replace it)
+        return cr
+    if parts[-1] == "spec" and _has_at(cr, parts):
+        # a nested spec object the golden already carries (jobTemplate.spec):
+        # keep its complete value, placing would replace it with a partial one
+        return cr
+    # a required rule: when the golden already carries the field, keep it -
+    # placing the single value would replace a complete parent with a partial
+    # one (and a parent that is absent in the golden is filled in, below)
+    if keyword_of(rule) == "required" and _has_at(cr, parts):
         return cr
     anchor, sub = lv._anchor_and_sub(parts)
     good, _g2, _bad, _exc = lv.values_for(kind, path_of(rule))
     if parts[-1] == "*":
         _map_set(cr["spec"], parts, _map_value(rule, good))
+    elif "*" in parts:
+        # a rule deep under a map (.*): the schema-derived value cannot reach
+        # through the map, so build the map element from the schema
+        _build_under_map(cr["spec"], schema, parts)
     elif good is not None:
         lv._place(cr, parts, anchor, sub, copy.deepcopy(good))
+    lv._repair(cr["spec"], schema)
+    lv._apply_pairs(kind, cr)
     return cr
 
 
@@ -570,9 +661,50 @@ def _value_at(spec, parts):
     return node
 
 
+def _typed_element(step_name, next_step, item_schema):
+    """A list element that carries the parent a nested default needs: a
+    Git-type context or Git-source skill when the next step is the git object
+    (whose depth is the nested default), else a filled element."""
+    if next_step == "git":
+        if step_name == "skills":
+            return {"name": "one", "git": {"repository": "https://g/x", "ref": "main"}}
+        return {"type": "Git", "mountPath": "/g",
+                "git": {"repository": "https://g/x", "ref": "main"}}
+    return lv._fill(item_schema, 0)
+
+
+def _ensure_parent_present(spec, parts, schema):
+    """Create the parent chain of a default's path when the golden lacks it,
+    so the server has a parent object to fill the nested default into (a
+    nested default is only filled when the parent object is present)."""
+    if len(parts) < 2:
+        return
+    node, node_schema = spec, schema
+    for i, p in enumerate(parts[:-1]):
+        name = p[:-2] if p.endswith("[]") else p
+        nxt = parts[i + 1] if i + 1 < len(parts) else None
+        if p.endswith("[]"):
+            items = node_schema.get("items", {})
+            lst = node.get(name)
+            if not (isinstance(lst, list) and lst and isinstance(lst[0], dict)):
+                node[name] = [_typed_element(name, nxt, items)]
+            node = node[name][0]
+            node_schema = items
+        else:
+            child = node_schema.get("properties", {}).get(name, {})
+            if not isinstance(node.get(name), dict):
+                node[name] = lv._fill(child, 0) if child else {}
+            node = node[name]
+            node_schema = child
+
+
 def default_base(kind, ns, schema, path):
     """The golden object with the default's field removed, so the server is
-    asked to fill it: the object must still be valid without the field."""
+    asked to fill it: the object must still be valid without the field (a
+    nested default needs its parent object present, so the parent chain is
+    created when the golden lacks it)."""
     cr = _base(kind, ns, schema)
-    _remove_at(cr["spec"], lv._parts(path))
+    parts = lv._parts(path)
+    _ensure_parent_present(cr["spec"], parts, schema)
+    _remove_at(cr["spec"], parts)
     return cr
