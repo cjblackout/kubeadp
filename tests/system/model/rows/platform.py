@@ -1647,6 +1647,10 @@ def _iso_agent(ctx, engine, runtime, extra_env=()):
         }
     elif runtime == "kata":
         pod["runtimeClassName"] = "kata"
+        # Half a CPU starts the virtual machine too slowly: the runtime gives
+        # up after 10 seconds.
+        pod["resources"] = {"requests": {"cpu": "50m", "memory": "128Mi"},
+                            "limits": {"cpu": "1", "memory": "1Gi"}}
     spec = {"hosts": ["jobs", "sessions"], "engine": engine,
             "maxConcurrentJobs": 2}
     if pod:
