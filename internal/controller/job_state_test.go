@@ -977,6 +977,91 @@ func TestDecideJobStatePaused(t *testing.T) {
 	}
 }
 
+// An interrupted job keeps its non-terminal Running phase and its slot: the
+// worker reports the attempt as terminal "interrupted" (the process is gone),
+// but the Job is not finished -- it waits for a message or a retry. The dead
+// process must NOT be marked lost or stalled, and the decision must not be
+// terminal.
+func TestDecideJobStateInterrupted(t *testing.T) {
+	now := time.Now().UTC()
+	dead := false
+	policy := resolveStallPolicy(nil, nil, nil)
+
+	dec := decideJobState(JobStateInput{
+		Now:                    now,
+		CurrentPhase:           kubeadpv1alpha1.JobPhaseRunning,
+		JobID:                  "job-interrupted-1",
+		WorkerSupportsLiveness: true,
+		WorkerReachable:        true,
+		WorkerStatus:           "interrupted",
+		ObservedBootID:         "boot-old",
+		AgentBootID:            "boot-new",
+		StallPolicy:            &policy,
+		Liveness: &WorkerLiveness{
+			// The interrupt killed the run's process: it is no longer alive.
+			PIDAlive: &dead,
+		},
+	})
+
+	if dec.Kind != JobDecisionInterrupted {
+		t.Fatalf("Kind = %s, want %s", dec.Kind, JobDecisionInterrupted)
+	}
+	if dec.IsTerminal() {
+		t.Fatalf("interrupted decision must not be terminal, got phase %s", dec.Phase)
+	}
+	if dec.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("Phase = %s, want %s", dec.Phase, kubeadpv1alpha1.JobPhaseRunning)
+	}
+	if dec.WorkerStatus != "interrupted" {
+		t.Fatalf("WorkerStatus = %q, want %q", dec.WorkerStatus, "interrupted")
+	}
+	if dec.Stalled || dec.StallAct || dec.Unverified || dec.SyncStale {
+		t.Fatalf("interrupted decision must not flag stalled/unverified/stale: %+v", dec)
+	}
+	if dec.RequeueAfter <= 0 {
+		t.Fatalf("RequeueAfter = %s, want > 0", dec.RequeueAfter)
+	}
+}
+
+// An interrupted job holds its slot exactly like a running one: the scheduler
+// must keep counting it against the Agent's capacity while it waits for a
+// message or a retry, whereas a paused job releases its slot.
+func TestHoldsRunningSlot(t *testing.T) {
+	interruptedJob := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "interrupted",
+			},
+		},
+	}
+	runningJob := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "running",
+			},
+		},
+	}
+	pausedJob := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "paused",
+			},
+		},
+	}
+	if !holdsRunningSlot(runningJob) {
+		t.Fatal("a running job must hold its slot")
+	}
+	if !holdsRunningSlot(interruptedJob) {
+		t.Fatal("an interrupted job must hold its slot")
+	}
+	if holdsRunningSlot(pausedJob) {
+		t.Fatal("a paused job must not hold its slot")
+	}
+}
+
 func TestConsumesSlotForResumeOnPausedJob(t *testing.T) {
 	pausedJob := &kubeadpv1alpha1.Job{
 		Status: kubeadpv1alpha1.JobExecutionStatus{

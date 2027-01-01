@@ -56,8 +56,8 @@ use crate::engine::run::{
     Compaction, ContextId, EngineEvent, ExitInfo, Run, RunId, RunKind, RunStatus,
 };
 use crate::engine::{
-    Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, ServerDelivery, SessionDef,
-    SessionSpec, StdinMode, TurnInput,
+    Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, MessageDelivery, ResumeMode,
+    ServerDelivery, SessionDef, SessionSpec, StdinMode, TurnInput,
 };
 
 /// The stable opencode engine id.
@@ -543,6 +543,68 @@ impl OpenCodeEngine {
         .map_err(|e| EngineError::Internal(format!("opencode compaction failed: {e}")))
     }
 
+    /// Delivers a message to a RUNNING opencode job through the job's private
+    /// `opencode serve` child, which stores it in the job's conversation:
+    /// the message survives a restart and a compaction, and the model sees it
+    /// as the newest message of the conversation -- steered into the running
+    /// turn at its next step (`Live` when the session was busy) or at the
+    /// start of the next turn (`Stored`). Only the 2xx store response of the
+    /// engine counts as delivered, never a harness-side record. For a job
+    /// whose process is not running the message cannot be stored yet, so the
+    /// call answers unsupported and the emulation layer queues it for the
+    /// next resume or retry (`Queued`).
+    async fn send_job_message(
+        &self,
+        run: &Run,
+        text: &str,
+    ) -> Result<MessageDelivery, EngineError> {
+        let meta = JobMetadata::load(&self.config.state_root, &run.id).map_err(|_| {
+            EngineError::NotFound {
+                run: run.id.clone(),
+            }
+        })?;
+        let running = compute_status(&meta, &self.config.state_root) == JobStatus::Running;
+        let Some(pid) = running.then_some(meta.pid).flatten() else {
+            // Not running: nothing to steer into; the message waits in the
+            // run queue until the next resume or retry.
+            return Err(EngineError::unsupported(
+                OPENCODE_ENGINE_ID,
+                "a2a.send_message",
+            ));
+        };
+        let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
+        let text = text.to_string();
+        let job_id = run.id.clone();
+        tokio::task::spawn_blocking(move || {
+            // Nothing was stored yet when the conversation cannot be reached (the
+            // run is starting or ending): the message goes to the run queue.
+            let (port, password, session_id) =
+                serve::job_conversation(pid as i32, meta.conversation_id.as_deref()).map_err(
+                    |e| {
+                        tracing::info!(
+                            component = "opencode",
+                            job = %job_id,
+                            reason = %e,
+                            "the message is queued: the conversation of the run is not reachable"
+                        );
+                        EngineError::unsupported(OPENCODE_ENGINE_ID, "a2a.send_message")
+                    },
+                )?;
+            serve::job_message(
+                port,
+                Some(password.as_str()),
+                &session_id,
+                &message_id,
+                &text,
+                "job message",
+                &serde_json::json!({}),
+            )
+            .map_err(|e| EngineError::Internal(format!("store the job message: {e}")))
+        })
+        .await
+        .map_err(|e| EngineError::Internal(format!("opencode job message task failed: {e}")))?
+    }
+
     /// The process-wide config this engine runs jobs under.
     pub fn config(&self) -> &Config {
         &self.config
@@ -698,9 +760,15 @@ impl Engine for OpenCodeEngine {
         Ok(name)
     }
 
-    async fn send_message(&self, run: &Run, text: &str) -> Result<(), EngineError> {
-        let adapter = self.adapter("session.message")?;
-        adapter.send_message(&run.id, text)
+    async fn send_message(&self, run: &Run, text: &str) -> Result<MessageDelivery, EngineError> {
+        match run.kind {
+            RunKind::Session => {
+                let adapter = self.adapter("session.message")?;
+                adapter.send_message(&run.id, text)?;
+                Ok(MessageDelivery::Live)
+            }
+            RunKind::Job => self.send_job_message(run, text).await,
+        }
     }
 
     async fn stop_session(&self, run: &Run, restart: bool) -> Result<(), EngineError> {
@@ -820,10 +888,28 @@ impl Engine for OpenCodeEngine {
             }
         };
 
+        // An `opencode run --standalone` job spawns a private `opencode serve`
+        // child: A2A messages are stored in the job's conversation through that
+        // serve by the escalation ladder, not through the plugin's `a2a-hook
+        // transform` channel -- mark the run so the hook does not drain the
+        // job's inbox and race the synthetic store. Only meaningful when the
+        // A2A hook exists.
+        #[cfg(feature = "a2a")]
+        let env: Vec<(String, String)> = vec![
+            ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
+            (
+                crate::core::a2a::inject::A2A_SYNTHETIC_ENV.to_string(),
+                "1".to_string(),
+            ),
+        ];
+        #[cfg(not(feature = "a2a"))]
+        let env: Vec<(String, String)> =
+            vec![("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string())];
+
         Ok(LaunchPlan {
             program: self.config.opencode_path.clone(),
             args,
-            env: vec![("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string())],
+            env,
             stdin,
             pty: false,
         })
@@ -897,9 +983,10 @@ impl Engine for OpenCodeEngine {
         // A serve-backed session delivers A2A messages as synthetic messages
         // over the `serve` API (the ladder), not through the plugin's
         // `a2a-hook transform` channel: mark it so the harness hook does not
-        // drain the session's inbox and race the synthetic delivery. `opencode
-        // run` jobs (single process, no serve endpoint) keep the hook channel
-        // for mid-run delivery. Only meaningful when the A2A hook exists.
+        // drain the session's inbox and race the synthetic delivery. (Opencode
+        // JOBS set the same marker: their `run --standalone` process spawns a
+        // private serve child that the ladder stores into, see `job_command`.)
+        // Only meaningful when the A2A hook exists.
         #[cfg(feature = "a2a")]
         env.push((
             crate::core::a2a::inject::A2A_SYNTHETIC_ENV.to_string(),
@@ -1623,9 +1710,14 @@ impl Engine for OpenCodeEngine {
         // the antigravity live-stream PTY. `compact` is native: it is the
         // server-backed session's own `/compact` (POST + `session.compaction`
         // events). `interrupt`/`pause`/`fork`/`revert`/`todo` are emulated by
-        // the E4 layer, never 501. The A2A
-        // inject channels are `hook`, `tool_result` and `idle_turn`,
-        // carried by the harness plugin + `mcp-a2a` config (SPEC §7.14).
+        // the E4 layer, never 501. `a2a.send_message` stays declared
+        // `emulated` like the batch harnesses (parity, SPEC §3.5), but a
+        // running job's delivery is the engine's own: its private `opencode
+        // serve` child stores the message in the conversation (steered into
+        // the running turn or starting the next one), and a not-running job
+        // queues via the E4 layer. The A2A inject channels are `hook`,
+        // `tool_result` and `idle_turn`, carried by the harness plugin +
+        // `mcp-a2a` config (SPEC §7.14).
         let native: &[crate::engine::capability::CapEndpointKey] = &[
             "job.start",
             "job.status",
@@ -1641,6 +1733,7 @@ impl Engine for OpenCodeEngine {
         let emulated: &[crate::engine::capability::CapEndpointKey] = &[
             "interrupt",
             "pause",
+            "a2a.send_message",
             "fork",
             "revert",
             "todo",
@@ -1649,7 +1742,6 @@ impl Engine for OpenCodeEngine {
             "session.restart",
             "session.log",
             "session.message",
-            "a2a.send_message",
         ];
         // `Emulated` wins over `Native` in the builder (see capability.rs), so
         // the declared sets mirror the antigravity fixture exactly.
@@ -2344,6 +2436,98 @@ mod tests {
         let run = Run::new("sess-1", RunKind::Session, dir.path().join("w"));
         let outcome = engine.compact(&run, None).await.unwrap();
         assert_eq!(outcome, Compaction::NothingToCompact);
+    }
+
+    /// A finished (or never-started) opencode job has no running serve child to
+    /// steer into: the engine answers unsupported, which the E4 layer turns
+    /// into a queue entry delivered at the next resume or retry.
+    #[tokio::test]
+    async fn send_message_to_a_finished_job_is_unsupported_so_it_queues() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_root = dir.path().to_path_buf();
+        let work = state_root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        crate::state::StateDb::open(&state_root).unwrap();
+
+        let job = crate::core::job::JobMetadata {
+            job_id: "msg-done-job".to_string(),
+            project: "proj".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "normal".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: work.clone(),
+            branch: "job/msg-done-job".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: Some("conv-msg".to_string()),
+            retry_count: 0,
+            pid: None,
+            exit_code: Some(0),
+            status: Some(JobStatus::Done),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            compact_before_retry: None,
+            sandbox_info: None,
+            engine: Some("opencode".to_string()),
+            finished_at: Some(chrono::Utc::now()),
+            forked_from: None,
+            continuation_count: 0,
+            reason: None,
+        };
+        job.insert_new(&state_root, None).unwrap();
+
+        let config = Config {
+            state_root: state_root.clone(),
+            ..Config::default()
+        };
+        let engine = OpenCodeEngine::new(Arc::new(config));
+        let run = Run::from_job(&job, "opencode", &state_root);
+        let err = engine
+            .send_message(&run, "fix the thing")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                EngineError::Unsupported { endpoint, .. } if endpoint == "a2a.send_message"
+            ),
+            "a finished job has no live channel; the message must queue via the E4 layer, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn send_message_to_an_absent_job_row_is_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            state_root: dir.path().to_path_buf(),
+            ..Config::default()
+        };
+        let engine = OpenCodeEngine::new(Arc::new(config));
+        let run = Run::new("ghost-job", RunKind::Job, dir.path().join("w"));
+        let err = engine
+            .send_message(&run, "fix the thing")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, EngineError::NotFound { .. }),
+            "expected NotFound for an absent job row, got {err:?}"
+        );
     }
 
     #[tokio::test]

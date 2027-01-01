@@ -38,8 +38,8 @@ use crate::engine::run::{
     Compaction, ContextId, EngineEvent, ExitInfo, Role, Run, RunId, RunKind, RunStatus,
 };
 use crate::engine::{
-    Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, SessionDef, SessionSpec,
-    StdinMode, TurnInput,
+    Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, MessageDelivery, ResumeMode, SessionDef,
+    SessionSpec, StdinMode, TurnInput,
 };
 use std::path::{Path, PathBuf};
 
@@ -304,6 +304,7 @@ impl From<JobStatus> for RunStatus {
             JobStatus::Killed => RunStatus::Killed,
             JobStatus::Incomplete => RunStatus::Failed,
             JobStatus::QuotaExhausted => RunStatus::Failed,
+            JobStatus::Interrupted => RunStatus::Interrupted,
         }
     }
 }
@@ -1082,7 +1083,9 @@ impl Engine for AntigravityEngine {
         Err(EngineError::unsupported(self.id(), "session.start"))
     }
 
-    async fn send_message(&self, run: &Run, text: &str) -> Result<(), EngineError> {
+    async fn send_message(&self, run: &Run, text: &str) -> Result<MessageDelivery, EngineError> {
+        // antigravity has no live message channel (sessions run on the claude
+        // engine); the E4 layer queues for the next turn boundary.
         let _ = (run, text);
         Err(EngineError::unsupported(self.id(), "session.message"))
     }

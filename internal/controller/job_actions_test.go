@@ -988,6 +988,70 @@ func TestRetryWithPromptDeliveredAsMessageOnWorkerResume(t *testing.T) {
 	}
 }
 
+// A message action records the worker's truthful answer in status.actions
+// (the delivery label the worker reports), not a guess: a running job's
+// message is delivered to its turn, a finished job's is queued for its next
+// turn.
+func TestMessageActionRecordsTruthfulDelivery(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	newCase := func(fw *fakekubeadp.Worker, workerStatus, jobName string, phase kubeadpv1alpha1.JobPhase) *kubeadpv1alpha1.Job {
+		jobID := "job-" + jobName
+		fw.AddJob(&kubeadp.Job{JobID: jobID, Status: workerStatus})
+		agent := &kubeadpv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+			Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+		}
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+			Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+		}
+		job := &kubeadpv1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: jobName, Namespace: "default"},
+			Spec: kubeadpv1alpha1.JobSpec{
+				AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+				ActionRequests: []kubeadpv1alpha1.JobActionRequest{
+					{ID: "msg-1", Type: "message", Prompt: "still there?", By: "alice"},
+				},
+			},
+			Status: kubeadpv1alpha1.JobExecutionStatus{
+				Phase:  phase,
+				JobID:  jobID,
+				Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: workerStatus},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).
+			WithStatusSubresource(job).Build()
+		r := &JobReconciler{Client: cl, Scheme: scheme}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions (%s) failed: %v", workerStatus, err)
+		}
+		return job
+	}
+
+	runFW := fakekubeadp.New("tok")
+	defer runFW.Close()
+	runJob := newCase(runFW, "running", "msg-running", kubeadpv1alpha1.JobPhaseRunning)
+	if len(runJob.Status.Actions) != 1 || runJob.Status.Actions[0].Error != "" {
+		t.Fatalf("the message must be answered: %+v", runJob.Status.Actions)
+	}
+	if runJob.Status.Actions[0].Result != "delivered" {
+		t.Errorf("a running job's message must be recorded as delivered, got %q", runJob.Status.Actions[0].Result)
+	}
+
+	doneFW := fakekubeadp.New("tok")
+	defer doneFW.Close()
+	doneJob := newCase(doneFW, "done", "msg-done", kubeadpv1alpha1.JobPhaseCompleted)
+	if len(doneJob.Status.Actions) != 1 || doneJob.Status.Actions[0].Error != "" {
+		t.Fatalf("the message must be answered: %+v", doneJob.Status.Actions)
+	}
+	if doneJob.Status.Actions[0].Result != "queued" {
+		t.Errorf("a finished job's message must be recorded as queued, got %q", doneJob.Status.Actions[0].Result)
+	}
+}
+
 // While the prompt cannot be delivered to the resumed job, the retry request
 // stays queued (it is neither lost nor executed a second time).
 func TestRetryPromptNotDeliveredStaysQueued(t *testing.T) {

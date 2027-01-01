@@ -240,7 +240,8 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
         | JobStatus::Failed
         | JobStatus::Killed
         | JobStatus::Incomplete
-        | JobStatus::QuotaExhausted => {}
+        | JobStatus::QuotaExhausted
+        | JobStatus::Interrupted => {}
         JobStatus::Paused if allow_paused => {}
         JobStatus::Paused => {
             return Err(crate::core::error::AgentRunError::invalid(

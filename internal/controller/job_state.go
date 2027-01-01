@@ -103,6 +103,7 @@ const (
 	JobDecisionQueued          JobDecisionKind = "Queued"
 	JobDecisionPending         JobDecisionKind = "Pending"
 	JobDecisionSubmitFailed    JobDecisionKind = "SubmitFailed"
+	JobDecisionInterrupted     JobDecisionKind = "Interrupted"
 )
 
 // JobStateDecision is the pure output of decideJobState.
@@ -212,6 +213,24 @@ func decideJobState(in JobStateInput) JobStateDecision {
 			WorkerStatus:    workerStatusPaused,
 			Reason:          "Paused",
 			Message:         "Job is paused",
+			WorkerReachable: boolPtr(true),
+			RequeueAfter:    JobDefaultPollInterval,
+		}
+	}
+
+	// Rule 6c: Worker reports interrupted -> keep the non-terminal Running phase
+	// and the slot. An interrupt cuts the running turn without ending the job:
+	// the worktree and conversation are preserved and the job waits for a message
+	// or a retry (the worker reports the attempt as terminal "interrupted", which
+	// Rule 4 must NOT treat as a finished job, so it is matched here, before the
+	// reachable-running fallback would mark the dead process lost).
+	if in.WorkerStatus == workerStatusInterrupted {
+		return JobStateDecision{
+			Kind:            JobDecisionInterrupted,
+			Phase:           kubeadpv1alpha1.JobPhaseRunning,
+			WorkerStatus:    workerStatusInterrupted,
+			Reason:          "Interrupted",
+			Message:         "The job's running turn was interrupted; it waits for a message or a retry",
 			WorkerReachable: boolPtr(true),
 			RequeueAfter:    JobDefaultPollInterval,
 		}

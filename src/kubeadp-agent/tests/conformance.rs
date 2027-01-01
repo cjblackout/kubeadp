@@ -194,8 +194,8 @@ impl Engine for SyntheticEngine {
         &self,
         _run: &Run,
         _text: &str,
-    ) -> Result<(), kubeadp_agent::engine::EngineError> {
-        Ok(())
+    ) -> Result<kubeadp_agent::engine::MessageDelivery, kubeadp_agent::engine::EngineError> {
+        Ok(kubeadp_agent::engine::MessageDelivery::Queued)
     }
     async fn stop_session(
         &self,

@@ -24,8 +24,8 @@ use crate::engine::run::{
     Compaction, ContextId, EngineEvent, EngineId, ExitInfo, Role, Run, RunId, RunKind, RunStatus,
 };
 use crate::engine::{
-    Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, SessionDef, SessionSpec,
-    StdinMode, Transport, TurnInput,
+    Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, MessageDelivery, ResumeMode, SessionDef,
+    SessionSpec, StdinMode, Transport, TurnInput,
 };
 use async_trait::async_trait;
 use std::collections::{HashMap, VecDeque};
@@ -748,9 +748,13 @@ impl Engine for ClaudeCodeEngine {
         Ok(name)
     }
 
-    async fn send_message(&self, run: &Run, text: &str) -> Result<(), EngineError> {
+    async fn send_message(&self, run: &Run, text: &str) -> Result<MessageDelivery, EngineError> {
+        // A claude job has no live channel for mid-turn messages (its stdin is
+        // consumed by the driver); only the interactive PTY session can carry
+        // a message live. Jobs answer unsupported and the E4 layer queues.
         let adapter = self.adapter("session.message")?;
-        adapter.send_message(&run.id, text)
+        adapter.send_message(&run.id, text)?;
+        Ok(MessageDelivery::Live)
     }
 
     async fn stop_session(&self, run: &Run, restart: bool) -> Result<(), EngineError> {

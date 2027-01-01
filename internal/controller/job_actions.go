@@ -536,6 +536,22 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 		if err != nil {
 			return "", err
 		}
+		// Record what the worker actually did with the message, not a guess:
+		// "live" (stored in the engine's conversation and visible in the turn
+		// running now) reads as delivered; "stored" (saved, seen at the next
+		// step or turn) and "queued" (delivered at the next resume or retry)
+		// read as themselves. Older workers answer without the label; fall
+		// back to the delivered/queued flags they do send.
+		if res != nil && res.Delivery != "" {
+			switch res.Delivery {
+			case "live":
+				return "delivered", nil
+			case "stored":
+				return "stored", nil
+			default:
+				return "queued", nil
+			}
+		}
 		if res != nil && res.Queued && !res.Delivered {
 			return "queued", nil
 		}

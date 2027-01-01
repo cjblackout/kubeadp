@@ -165,6 +165,9 @@ pub trait TaskBackend: Send + Sync {
 ///   (explicitly killed) -> [`TaskState::Canceled`] (the run stopped before
 ///   reaching an outcome; A2A reserves `failed` for a genuine error outcome,
 ///   so a halted run maps to `canceled`)
+/// - `Interrupted` (the running turn was cut short by an interrupt; the
+///   worktree and conversation are preserved) -> [`TaskState::InputRequired`]
+///   (the run awaits the user's message or retry, like `Paused`)
 pub fn map_job_status(status: JobStatus) -> TaskState {
     match status {
         JobStatus::Running => TaskState::Working,
@@ -175,6 +178,7 @@ pub fn map_job_status(status: JobStatus) -> TaskState {
         JobStatus::QuotaExhausted => TaskState::Failed,
         JobStatus::SelfTerminated => TaskState::Canceled,
         JobStatus::Killed => TaskState::Canceled,
+        JobStatus::Interrupted => TaskState::InputRequired,
     }
 }
 
@@ -193,6 +197,7 @@ mod tests {
             (JobStatus::QuotaExhausted, TaskState::Failed),
             (JobStatus::SelfTerminated, TaskState::Canceled),
             (JobStatus::Killed, TaskState::Canceled),
+            (JobStatus::Interrupted, TaskState::InputRequired),
         ];
         for (job, expected) in cases {
             assert_eq!(map_job_status(job), expected, "mapping {job:?}");

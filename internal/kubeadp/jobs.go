@@ -1077,12 +1077,18 @@ type MessageResult struct {
 	Delivered bool `json:"delivered,omitempty"`
 	// Queued is true when the message was queued for the job's next turn.
 	Queued bool `json:"queued,omitempty"`
+	// Delivery is the worker's own label for what happened with the message:
+	// "live" (stored in the engine's conversation and seen in the turn that is
+	// running right now), "stored" (saved in the conversation, seen at the next
+	// step or turn) or "queued" (held by the worker, delivered at the next
+	// resume or retry). Empty for older workers that answer only the flags.
+	Delivery string `json:"delivery,omitempty"`
 }
 
 // Message delivers a message to a job's queue (POST /api/v1/jobs/{id}/message).
-// The worker reports whether the message was delivered to the running turn or
-// queued for the next one; older workers answer without flags, which the caller
-// treats as delivered.
+// The worker reports how it handled the message: the delivered/queued flags
+// plus a delivery label ("live", "stored" or "queued"); older workers answer
+// without the label, which the caller falls back to the flags.
 func (c *Client) Message(ctx context.Context, jobID, text string) (*MessageResult, error) {
 	path := fmt.Sprintf("/api/v1/jobs/%s/message", url.PathEscape(jobID))
 	body := map[string]string{

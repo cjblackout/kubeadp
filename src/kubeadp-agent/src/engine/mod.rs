@@ -262,6 +262,43 @@ pub trait RemoteControlObserver: Send {
     }
 }
 
+/// Where a delivered message landed, reported by [`Engine::send_message`].
+///
+/// "Delivered" or "injected" may only be claimed for `Live` and `Stored`:
+/// in both cases the engine itself has stored the message, so the inbox is
+/// right that it reached the agent. `Queued` means the harness held it in
+/// the run's message queue and it will be delivered at the next resume or
+/// retry; the caller must not claim delivery for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageDelivery {
+    /// The engine carried the message into the run's live turn or session
+    /// (stored by the engine and visible to the model in the turn that is
+    /// running right now).
+    Live,
+    /// The engine stored the message in the run's conversation; the model
+    /// sees it as the newest message at the next step or turn.
+    Stored,
+    /// The harness queued the message for the run; it is delivered at the
+    /// next resume or retry. Not delivered yet.
+    Queued,
+}
+
+impl MessageDelivery {
+    /// The wire label used in worker responses and CLI output.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MessageDelivery::Live => "live",
+            MessageDelivery::Stored => "stored",
+            MessageDelivery::Queued => "queued",
+        }
+    }
+
+    /// Whether the engine stored the message (the truthful "delivered" claim).
+    pub fn is_delivered(self) -> bool {
+        !matches!(self, MessageDelivery::Queued)
+    }
+}
+
 /// The engine trait (design 2.2). Object-safe, async where needed,
 /// `Send + Sync`. Methods without an explicit default return an
 /// `Unsupported` error via [`agnostic`] so a partial engine implementation
@@ -292,8 +329,12 @@ pub trait Engine: Send + Sync {
         ctx: &mut dyn EngineCtx,
     ) -> Result<RunId, EngineError>;
 
-    /// Delivers a message into a running session.
-    async fn send_message(&self, run: &Run, text: &str) -> Result<(), EngineError>;
+    /// Delivers a message into a running session (or a running job, for
+    /// engines that can carry it live). Returns where the message landed:
+    /// `Live` (carried into the live turn/session), `Stored` (kept in the
+    /// engine's conversation, seen at the next step or turn) or `Queued`
+    /// (harness queue, delivered at the next resume or retry).
+    async fn send_message(&self, run: &Run, text: &str) -> Result<MessageDelivery, EngineError>;
 
     /// Stops (or stops-and-arms-for-restart) a session.
     async fn stop_session(&self, run: &Run, restart: bool) -> Result<(), EngineError>;
@@ -1052,8 +1093,12 @@ mod tests {
             Ok("noop-session".to_string())
         }
 
-        async fn send_message(&self, _run: &Run, _text: &str) -> Result<(), EngineError> {
-            Ok(())
+        async fn send_message(
+            &self,
+            _run: &Run,
+            _text: &str,
+        ) -> Result<MessageDelivery, EngineError> {
+            Ok(MessageDelivery::Queued)
         }
 
         async fn stop_session(&self, _run: &Run, _restart: bool) -> Result<(), EngineError> {
@@ -1308,8 +1353,12 @@ mod tests {
             Ok("custom-session".to_string())
         }
 
-        async fn send_message(&self, _run: &Run, _text: &str) -> Result<(), EngineError> {
-            Ok(())
+        async fn send_message(
+            &self,
+            _run: &Run,
+            _text: &str,
+        ) -> Result<MessageDelivery, EngineError> {
+            Ok(MessageDelivery::Queued)
         }
 
         async fn stop_session(&self, _run: &Run, _restart: bool) -> Result<(), EngineError> {
