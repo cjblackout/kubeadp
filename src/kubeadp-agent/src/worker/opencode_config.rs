@@ -364,13 +364,25 @@ fn merge_a2a_into_config(home: &Path, doc: &mut serde_json::Value) -> Option<Str
 // The kubeadp-agent image ships the dependency tree prebaked at
 // `/opt/opencode-deps` (see docker/kubeadp-agent/Dockerfile). This module seeds
 // the opencode config dir from that shipped tree BEFORE any opencode process is
-// started, so opencode finds the plugin already installed and skips it. opencode's own npm gate
-// (`checkNodeModules`/`checkDirty` in its packages/core npm.ts) reifies only
-// when `node_modules` is missing OR a dependency declared in `package.json` is
-// absent from `package-lock.json`'s root `dependencies`; seeding produces a
-// tree where the plugin is both present in `node_modules` and recorded in the
-// lock, so the gate passes (see the module note in `engine::opencode/serve.rs`
-// on the minutes-long first-start install this prewarms away).
+// started, so opencode finds the plugin already installed and skips it.
+//
+// Seeding does NOT copy the tree (a whole-tree copy of thousands of files took
+// ~60 s on gVisor and went stale when the image shipped a newer one). The
+// config dir's `node_modules` becomes a REAL directory whose package entries
+// are symlinks into the shipped tree -- `@scope` entries are real directories
+// holding symlinks, so the user can still `npm install` their own packages
+// next to the links, into the config dir, never into the image. A tree that is
+// already complete is left alone: a user's own tree (its `package.json` differs
+// from the shipped one) is never touched, and a tree an older release copied
+// wholesale is replaced by links while `package.json` is still the shipped one.
+//
+// opencode's own npm gate (`checkNodeModules`/`checkDirty` in its packages/core
+// npm.ts) reifies only when `node_modules` is missing OR a dependency declared
+// in `package.json` is absent from `package-lock.json`'s root `dependencies`;
+// seeding produces a tree where the plugin is both present in `node_modules`
+// (through the links) and recorded in the lock, so the gate passes (see the
+// module note in `engine::opencode/serve.rs` on the minutes-long first-start
+// install this prewarms away).
 // ---------------------------------------------------------------------------
 
 /// The shipped prebaked dependency tree directory inside the kubeadp-agent
@@ -446,35 +458,154 @@ fn remove_stale_seed_temps(config_dir: &Path) {
     }
 }
 
-/// Recursively copies `src` to `dst` (files, dirs, symlinks preserved as-is).
-/// Best-effort; the first error is returned.
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    let meta =
-        fs::symlink_metadata(src).map_err(|e| format!("failed to stat {}: {e}", src.display()))?;
-    let ft = meta.file_type();
-    if ft.is_symlink() {
-        if !src.exists() {
-            return Ok(());
+/// Removes `path` whether it is a file, a symlink, or a directory tree
+/// (a missing path is fine).
+#[cfg(unix)]
+fn remove_path_any(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_dir() && !meta.file_type().is_symlink() {
+                fs::remove_dir_all(path)
+                    .map_err(|e| format!("failed to remove {}: {e}", path.display()))
+            } else {
+                fs::remove_file(path)
+                    .map_err(|e| format!("failed to remove {}: {e}", path.display()))
+            }
         }
-        let target = fs::read_link(src)
-            .map_err(|e| format!("failed to read symlink {}: {e}", src.display()))?;
-        std::os::unix::fs::symlink(&target, dst)
-            .map_err(|e| format!("failed to create symlink {}: {e}", dst.display()))?;
-    } else if ft.is_dir() {
-        fs::create_dir_all(dst)
-            .map_err(|e| format!("failed to create dir {}: {e}", dst.display()))?;
-        let entries =
-            fs::read_dir(src).map_err(|e| format!("failed to read dir {}: {e}", src.display()))?;
-        for entry in entries {
-            let entry =
-                entry.map_err(|e| format!("failed to read entry in {}: {e}", src.display()))?;
-            copy_dir_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("failed to stat {}: {e}", path.display())),
+    }
+}
+
+/// Builds `dst` (a real directory) as a mirror of the shipped `src_nm` that
+/// node resolves through links: every top-level package is a symlink into the
+/// shipped tree, and every `@scope` is a real directory whose packages are
+/// symlinks -- so a user's own `npm install` writes next to our links, never
+/// into the image. Dot entries (`.bin`, `.package-lock.json`, ...) are npm
+/// metadata, not packages, and are not linked. Dangling symlinks in the
+/// shipped tree are skipped.
+#[cfg(unix)]
+fn link_shipped_node_modules(src_nm: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("failed to create dir {}: {e}", dst.display()))?;
+    let mut names: Vec<(String, PathBuf)> = fs::read_dir(src_nm)
+        .map_err(|e| format!("failed to read dir {}: {e}", src_nm.display()))?
+        .flatten()
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .collect();
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, src_path) in names {
+        if name.starts_with('.') {
+            continue;
         }
-    } else {
-        fs::copy(src, dst)
-            .map_err(|e| format!("failed to copy {} to {}: {e}", src.display(), dst.display()))?;
+        if name.starts_with('@') && src_path.is_dir() {
+            let scope_dst = dst.join(&name);
+            fs::create_dir_all(&scope_dst)
+                .map_err(|e| format!("failed to create dir {}: {e}", scope_dst.display()))?;
+            for pkg in fs::read_dir(&src_path)
+                .map_err(|e| format!("failed to read dir {}: {e}", src_path.display()))?
+                .flatten()
+            {
+                let pkg_name = pkg.file_name().to_string_lossy().into_owned();
+                if pkg_name.starts_with('.') {
+                    continue;
+                }
+                let target = pkg.path();
+                // A dangling symlink in the shipped tree would just break
+                // resolution; skip it like the old copy did.
+                if target.symlink_metadata().is_ok() && !target.exists() {
+                    continue;
+                }
+                std::os::unix::fs::symlink(&target, scope_dst.join(&pkg_name)).map_err(|e| {
+                    format!(
+                        "failed to create symlink {}: {e}",
+                        scope_dst.join(&pkg_name).display()
+                    )
+                })?;
+            }
+        } else {
+            if src_path.symlink_metadata().is_err() {
+                continue;
+            }
+            if !src_path.exists() {
+                continue;
+            }
+            std::os::unix::fs::symlink(&src_path, dst.join(&name)).map_err(|e| {
+                format!(
+                    "failed to create symlink {}: {e}",
+                    dst.join(&name).display()
+                )
+            })?;
+        }
     }
     Ok(())
+}
+
+/// Whether `config_dir/node_modules` mirrors the shipped tree the way a seed
+/// of this image produces it: a real directory whose package entries are
+/// symlinks into `src/node_modules` (scopes are real directories holding
+/// symlinks). Dot entries are ignored, as they are not linked.
+#[cfg(unix)]
+fn node_modules_matches_shipped(config_dir: &Path, src: &Path) -> bool {
+    let src_nm = src.join("node_modules");
+    let dst_nm = config_dir.join("node_modules");
+    let Ok(src_entries) = fs::read_dir(&src_nm) else {
+        return false;
+    };
+    for entry in src_entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let src_path = entry.path();
+        let dst_path = dst_nm.join(&name);
+        if name.starts_with('@') && src_path.is_dir() {
+            match fs::symlink_metadata(&dst_path) {
+                Ok(m) if m.file_type().is_dir() && !m.file_type().is_symlink() => {}
+                _ => return false,
+            }
+            let Ok(pkgs) = fs::read_dir(&src_path) else {
+                return false;
+            };
+            for pkg in pkgs.flatten() {
+                let pkg_name = pkg.file_name().to_string_lossy().into_owned();
+                if pkg_name.starts_with('.') {
+                    continue;
+                }
+                let want = pkg.path();
+                let have = dst_path.join(&pkg_name);
+                let Ok(m) = fs::symlink_metadata(&have) else {
+                    return false;
+                };
+                if !m.file_type().is_symlink() || fs::read_link(&have).ok() != Some(want) {
+                    return false;
+                }
+            }
+        } else {
+            let Ok(m) = fs::symlink_metadata(&dst_path) else {
+                return false;
+            };
+            if !m.file_type().is_symlink() || fs::read_link(&dst_path).ok() != Some(src_path) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Whether the config dir's `package.json` is the user's own: it exists and
+/// differs from the shipped one (or the image ships none). A user's file is
+/// never touched, and while the tree it describes stays complete it is left
+/// alone.
+#[cfg(unix)]
+fn is_user_owned_package_json(config_dir: &Path, src: &Path) -> bool {
+    let Ok(user) = fs::read(config_dir.join("package.json")) else {
+        return false;
+    };
+    match fs::read(src.join("package.json")) {
+        Ok(shipped) if shipped == user => false,
+        Ok(_) => true,
+        Err(_) => true, // the image ships no package.json: any file is the user's
+    }
 }
 
 /// The npm package opencode auto-installs into every config dir (the one this
@@ -500,15 +631,21 @@ fn deps_are_complete(config_dir: &Path) -> bool {
 /// Concurrency-safe and idempotent:
 /// - a per-config-dir advisory flock serialises concurrent seeders (worker and
 ///   orchestrator starts, job/session spawns, the models probe);
-/// - `node_modules` is copied to a temp name then atomically renamed in, so a
-///   concurrent opencode never observes a half-copied tree;
+/// - `node_modules` is rebuilt as links into the shipped tree at a temp name
+///   then atomically renamed in, so a concurrent opencode never observes a
+///   half-built tree;
 /// - a user-provided `package.json` is NEVER overwritten (the shipped one is
 ///   written only when the user has none), and the `plugin/` directory (harness
 ///   and user plugins) is never touched by seeding;
-/// - a complete tree (a prior seed or a healthy install) is left alone;
+/// - a complete tree is left alone: a user's own tree (its `package.json`
+///   differs from the shipped one) and a tree that already mirrors the shipped
+///   one through links;
 /// - an incomplete / half-installed tree (missing target plugin, or a killed
-///   install) is repaired by replacing `node_modules` from the shipped tree and
-///   refreshing `package-lock.json`;
+///   install) is repaired by rebuilding `node_modules` as links into the
+///   shipped tree and refreshing `package-lock.json`;
+/// - a tree an older release copied wholesale is replaced by such links while
+///   the `package.json` is still the shipped one, so an image update reaches
+///   the agent without a reinstall;
 /// - half-installed temp entries left by a crashed seed are removed first.
 ///
 /// Returns `Ok(true)` when the config dir now carries a complete tree (was or
@@ -537,8 +674,14 @@ pub fn seed_opencode_deps(home: &Path) -> Result<bool, String> {
 fn seed_opencode_deps_locked(config_dir: &Path, src: &Path) -> Result<bool, String> {
     remove_stale_seed_temps(config_dir);
 
-    // Fast path: already complete (a prior seed or a healthy install).
-    if deps_are_complete(config_dir) {
+    // Fast path: the tree is complete AND it is either the user's own (a
+    // package.json that differs from the shipped one) or exactly what a seed
+    // of this image would produce. In both cases opencode's npm gate passes,
+    // and the tree must not be disturbed (idempotent; mtimes preserved).
+    if deps_are_complete(config_dir)
+        && (is_user_owned_package_json(config_dir, src)
+            || node_modules_matches_shipped(config_dir, src))
+    {
         return Ok(true);
     }
 
@@ -546,28 +689,25 @@ fn seed_opencode_deps_locked(config_dir: &Path, src: &Path) -> Result<bool, Stri
     let nonce = rand::random::<u32>();
     let tmp = |name: &str| config_dir.join(format!("{name}{SEED_TMP_MARKER}{pid}-{nonce}"));
 
-    // node_modules: when the target plugin is missing (fresh, or a killed
-    // half-install) replace the whole tree from the shipped one, via a temp
-    // dir + atomic rename so it appears complete in one step.
+    // node_modules: fresh, a killed half-install, or a tree an older release
+    // copied wholesale (complete, but the seeder's own -- possibly older than
+    // the image). Rebuild it as links into the shipped tree, via a temp dir +
+    // atomic rename so it appears complete in one step.
     let nm = config_dir.join("node_modules");
-    let nm_replaced = !nm.join(OPENCODE_PLUGIN_PKG).is_dir() && src.join("node_modules").is_dir();
-    if nm_replaced {
-        let _ = fs::remove_dir_all(&nm);
-        let tmp_nm = tmp("node_modules");
-        copy_dir_recursive(&src.join("node_modules"), &tmp_nm)?;
-        fs::rename(&tmp_nm, &nm).map_err(|e| {
-            let _ = fs::remove_dir_all(&tmp_nm);
-            format!("failed to publish node_modules: {e}")
-        })?;
-    }
+    remove_path_any(&nm)?;
+    let tmp_nm = tmp("node_modules");
+    link_shipped_node_modules(&src.join("node_modules"), &tmp_nm)?;
+    fs::rename(&tmp_nm, &nm).map_err(|e| {
+        let _ = fs::remove_dir_all(&tmp_nm);
+        format!("failed to publish node_modules: {e}")
+    })?;
 
-    // package-lock.json: refresh from the shipped lock so it records
+    // package-lock.json: (re)write from the shipped lock so it records
     // @opencode/plugin (opencode's checkDirty then finds it locked and does
-    // no reify). The lock is an install artifact, not user content, so it is
-    // refreshed whenever the tree was just replaced and written when missing;
-    // a lock that already matches a healthy tree is left alone.
+    // no reify). The lock is an install artifact, not user content; reaching
+    // this point means the tree was just rebuilt, so it is always refreshed.
     let lock = config_dir.join("package-lock.json");
-    if (!lock.is_file() || nm_replaced) && src.join("package-lock.json").is_file() {
+    if src.join("package-lock.json").is_file() {
         let tmp_lock = tmp("package-lock.json");
         fs::copy(src.join("package-lock.json"), &tmp_lock)
             .map_err(|e| format!("failed to copy package-lock.json: {e}"))?;
@@ -577,8 +717,9 @@ fn seed_opencode_deps_locked(config_dir: &Path, src: &Path) -> Result<bool, Stri
         })?;
     }
 
-    // package.json: NEVER overwrite a user-provided one; copy the shipped one
-    // (which declares @opencode/plugin) only when the user has none.
+    // package.json: NEVER overwrite an existing one (user content); copy the
+    // shipped one (which declares @opencode/plugin) only when the user has
+    // none.
     let pkg = config_dir.join("package.json");
     if !pkg.is_file() && src.join("package.json").is_file() {
         let tmp_pkg = tmp("package.json");
@@ -1206,6 +1347,31 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn link_shipped_node_modules_skips_dangling_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let src_nm = dir.path().join("src_nm");
+        std::fs::create_dir_all(src_nm.join("good")).unwrap();
+        std::fs::write(src_nm.join("good").join("index.js"), "// ok\n").unwrap();
+        std::fs::create_dir_all(src_nm.join("@scope")).unwrap();
+        std::os::unix::fs::symlink("../nonexistent", src_nm.join("@scope").join("dangling"))
+            .unwrap();
+        let dst = dir.path().join("dst");
+
+        link_shipped_node_modules(&src_nm, &dst).unwrap();
+
+        assert_eq!(
+            std::fs::read_link(dst.join("good")).unwrap(),
+            src_nm.join("good"),
+            "a healthy package is linked"
+        );
+        assert!(
+            std::fs::symlink_metadata(dst.join("@scope").join("dangling")).is_err(),
+            "a dangling symlink in the shipped tree must not be linked"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn seed_never_overwrites_a_user_package_json() {
         let _guard = lock_env();
         let t = tempfile::tempdir().unwrap();
@@ -1360,24 +1526,6 @@ mod tests {
         );
         assert!(deps_are_complete(&cfg));
         std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
-    }
-
-    #[test]
-    fn copy_dir_recursive_skips_dangling_symlinks() {
-        let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join("src");
-        let dst = dir.path().join("dst");
-        std::fs::create_dir_all(src.join(".bin")).unwrap();
-        std::fs::write(src.join("index.js"), "// ok\n").unwrap();
-        std::os::unix::fs::symlink("../nonexistent/bin.js", src.join(".bin/dangling")).unwrap();
-
-        copy_dir_recursive(&src, &dst).unwrap();
-
-        assert!(dst.join("index.js").is_file());
-        assert!(
-            std::fs::symlink_metadata(dst.join(".bin/dangling")).is_err(),
-            "dangling symlink must not be copied"
-        );
     }
 
     #[test]
