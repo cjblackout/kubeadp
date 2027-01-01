@@ -66,6 +66,13 @@ _TABLE = {
          "are replaced hourly"),
 }
 
+# The "within" rule needs a limit.  These are the retention ceilings the day
+# must stay under (the session-data PVC default, 1 Gi): starting values to
+# calibrate on the first real run (RULE 8: written values win over generated).
+_LIMITS = {
+    "log_db_size": 1 * 1024 ** 3,
+}
+
 
 def _run(world, line, signal, rule, tol, note, engine=None):
     ctx = world.ctx
@@ -74,7 +81,8 @@ def _run(world, line, signal, rule, tol, note, engine=None):
     name = lr.start(env, eng)
     try:
         samples = lr.collect(env, signal, name, minutes=lr.SHORT_MINUTES)
-        ok, detail = lr.evaluate(rule, samples, tolerance=tol)
+        ok, detail = lr.evaluate(rule, samples, tolerance=tol,
+                                 limit=_LIMITS.get(signal))
     finally:
         lr.stop(env, name)
     ctx.assert_true("longrun." + signal, ok,
