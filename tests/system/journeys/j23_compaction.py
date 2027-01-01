@@ -92,7 +92,10 @@ def run_compaction_live_and_record(ctx, engine):
     ctx.assert_eq("compaction.get.code", get_code, 200)
     full_spec = dict((existing or {}).get("spec") or {})
     full_spec.setdefault("projects", [{"name": "%s-proj" % AGENT}])
-    full_spec["compaction"] = policy
+    full_spec["compaction"] = {
+        "auto": True, "thresholdTokens": 8000, "keepTokens": 2000,
+        "model": "mock-compact-model", "instructions": "keep open questions",
+        "beforeRetry": True}
     code, headers, body = ctx.env.rest.put(a_path, {"spec": full_spec})
     ctx.assert_eq("compaction.patch.code", code, 200)
     ctx.assert_true("compaction.patch.accepted", isinstance(body, dict), "body=%r" % body)

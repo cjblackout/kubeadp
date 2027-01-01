@@ -32,6 +32,11 @@ def rules() -> str:
     return "\n".join("%s. %s" % (n, text.replace("\\|", "|")) for n, text in rows)
 
 
+def questions() -> str:
+    text = (HERE / "RULES.md").read_text()
+    return text.split("## Questions a program cannot answer")[1].split("\n## ")[0].strip()
+
+
 def open_lines(group: str) -> list:
     found = [(dims, lines) for area, dims, lines in scenario_lines.GROUPS if area == group]
     if not found:
@@ -53,6 +58,7 @@ def open_lines(group: str) -> list:
 def main(groups: list) -> None:
     contract.load()
     print("Rules (tests/system/RULES.md, enforced by code):\n" + rules())
+    print("\n" + questions())
     for group in groups:
         print("\nOpen lines of " + "\n".join(open_lines(group)))
     print("\n" + GATES)

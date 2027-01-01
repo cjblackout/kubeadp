@@ -17,10 +17,28 @@ proves nothing is worse than an open point. Each rule names what enforces it;
 | 9 | The mock engines start with the files that reach the pod. | `test_offline_truth.py::test_the_mocks_start_with_the_files_that_reach_the_pod` |
 | 10 | What repeats is a table, a walker or a generator, not one function per case. A scenario has at most 120 lines. | `test_rules.py::test_a_scenario_stays_short` |
 | 11 | A line of `scenario_lines.py` goes only when the product loses the behaviour. | `test_rules.py::test_no_line_is_lost` |
-| 12 | Nothing is merged before all checks have passed. | `accept.sh` |
+| 12 | A scenario of the mock engine that a test names exists; an unknown one is an error, not an empty answer. | `test_rules.py::test_the_named_mock_scenarios_exist` |
+| 13 | A measurement is read from the product. What cannot be read raises `NotClaimed`, it never returns a constant. | `test_rules.py::test_no_value_is_made_up` |
+| 14 | Nothing is merged before all checks have passed. | `accept.sh` |
+| 15 | A sweep puts each independent step into `ctx.part(...)`: a failed step fails the case, the steps that passed keep their points. No part passes on the empty product. | `framework.py`, `run.py --self-proof` |
 
-Not checked by a program, so the reviewer does it: read the new scenarios and ask
-of each "what would be different if the product did not do this?".
+## Questions a program cannot answer
+
+The job answers them for each scenario before it delivers, the reviewer again:
+
+- What would be different if the product did not do this? If nothing, it is no test.
+- Every part of the line has its own assertion. "Stops and leaves no process
+  behind" looks for the process; "console, command line and REST alike" asks all
+  three; "in order, each once" compares order and number. A part without one is
+  named in `unproven=`.
+- "Does not show a secret" first gives the product that secret, and shows that it
+  arrived where it is needed.
+- The answer is not in the question: a status that repeats the spec proves
+  nothing about the engine, a text from the prompt proves nothing about a memory.
+  Ask the other side (what the mock engine received, the process, the file, the
+  database).
+- The state named in the line is really there when the test acts: "while it
+  starts" is seen before the action, not assumed.
 
 ## How a test job works
 

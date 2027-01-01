@@ -218,6 +218,9 @@ class StubCluster:
     def restart_controller(self) -> None:
         return None
 
+    def server_ref(self):
+        return "kubeadp-server"
+
     def controller_ref(self) -> tuple:
         return ("", "")
 

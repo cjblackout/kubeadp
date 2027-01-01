@@ -24,6 +24,7 @@ Exit codes: 0 all pass (self-proof: all fail), 1 failures, 2 usage/env error.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib.util
 import json
 import os
@@ -92,11 +93,27 @@ class Environment:
         status = job.get("status") or {}
         worktree = status.get("worker", {}).get("worktree", "")
         if not worktree:
-            # Fallback: <workspaceDir>/<project>/jobs/<jobId>
-            agent_cr = self.cluster.get("agent", agent, self.namespace) or {}
-            ws = (agent_cr.get("spec") or {}).get("workspaceDir") or "/workspace"
-            project = (job.get("spec") or {}).get("project") or DEFAULT_PROJECT
-            worktree = "%s/%s/jobs/%s" % (ws, project, status.get("jobId") or "")
+            # Fallback: <workspaceDir>/<project>/jobs/<jobId>. A create_job that
+            # returned before the run started has empty status.jobId/worker.worktree
+            # (the worker only assigns them once it starts), so wait for the live
+            # job to expose an id before building the path -- otherwise the path
+            # ends in a trailing slash ('.../jobs//notes/...') and misses the file.
+            deadline = time.monotonic() + 60.0
+            while time.monotonic() < deadline:
+                live = self.cluster.get("job", name, self.namespace) or {}
+                lst = live.get("status") or {}
+                worktree = lst.get("worker", {}).get("worktree", "")
+                jobid = lst.get("jobId", "")
+                if worktree or jobid:
+                    job = live
+                    status = lst
+                    break
+                time.sleep(2.0)
+            if not worktree:
+                agent_cr = self.cluster.get("agent", agent, self.namespace) or {}
+                ws = (agent_cr.get("spec") or {}).get("workspaceDir") or "/workspace"
+                project = (job.get("spec") or {}).get("project") or DEFAULT_PROJECT
+                worktree = "%s/%s/jobs/%s" % (ws, project, status.get("jobId") or "")
         pod, container = self.cluster.agent_server_pod(agent, self.namespace)
         return PodFS(self.cluster, pod, self.namespace, worktree,
                      workspace_root=self._agent_workspace_root(agent),
@@ -207,43 +224,70 @@ def load_journeys() -> List[Any]:
     return mods
 
 
+def _write_surface(report_dir: str, r: "CaseResult") -> None:
+    """Write one case's surfaces record at once and atomically (a temp file
+    renamed over the old one), merging with the record of an earlier run of
+    the same case and engine. The record of a case that passes is written
+    the moment it passes: a run that is stopped must not lose it."""
+    if r.status != "pass" and r.parts:
+        # A sweep with a failed part: only what its passed parts proved.
+        r = dataclasses.replace(r, status="pass", surfaces=dict(r.surfaces, covered=r.parts, applied={}))
+    if r.status != "pass" or not r.surfaces:
+        return
+    surfaces_dir = os.path.join(report_dir, "surfaces")
+    os.makedirs(surfaces_dir, exist_ok=True)
+    # r.surfaces already carries mode/case/engine/covered/applied.
+    payload = dict(r.surfaces)
+    payload.setdefault("case", r.case_id)
+    payload.setdefault("engine", r.engine)
+    payload.setdefault("runtime", r.runtime or "default")
+    # The gvisor pass writes its own record file, so the default-runtime
+    # records stay comparable with earlier runs of the suite.
+    suffix = "" if (r.runtime or "default") == "default" else ".%s" % r.runtime
+    path = os.path.join(surfaces_dir, "%s.%s%s.json" % (r.case_id, r.engine, suffix))
+    if os.path.exists(path):
+        # Accumulate: a later run must not erase what an earlier passing
+        # run of the same case proved (the pair plan draws from these
+        # records). Only the covered buckets are unioned; the newest run
+        # decides mode and the applied-only view.
+        try:
+            with open(path, "r") as f:
+                old = json.load(f)
+            payload["covered"] = merge_surfaces([old, payload])
+        except (OSError, ValueError):
+            pass
+    tmp = "%s.tmp-%d" % (path, os.getpid())
+    with open(tmp, "w") as f:
+        json.dump(payload, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+    unmatched = (r.surfaces.get("covered") or {}).get("unmatched")
+    if unmatched:
+        print("warning: %s %s recorded unmatched surfaces: %s"
+              % (r.case_id, r.engine, ", ".join(unmatched[:5])), flush=True)
+
+
 def write_surfaces(report_dir: str, results: List[CaseResult]) -> str:
     """Write one surfaces record per passing case run into
     <report-dir>/surfaces/. These are the raw input of
     tests/system/coverage.py: which surfaces a case actually exercised while
-    passing. Returns the surfaces directory."""
-    surfaces_dir = os.path.join(report_dir, "surfaces")
-    os.makedirs(surfaces_dir, exist_ok=True)
+    passing. The records are written per case as the run proceeds (see
+    _write_surface); this pass re-merges them at the end. Returns the
+    surfaces directory."""
     for r in results:
-        if r.status != "pass" or not r.surfaces:
-            continue
-        # r.surfaces already carries mode/case/engine/covered/applied.
-        payload = dict(r.surfaces)
-        payload.setdefault("case", r.case_id)
-        payload.setdefault("engine", r.engine)
-        payload.setdefault("runtime", r.runtime or "default")
-        # The gvisor pass writes its own record file, so the default-runtime
-        # records stay comparable with earlier runs of the suite.
-        suffix = "" if (r.runtime or "default") == "default" else ".%s" % r.runtime
-        path = os.path.join(surfaces_dir, "%s.%s%s.json" % (r.case_id, r.engine, suffix))
-        if os.path.exists(path):
-            # Accumulate: a later run must not erase what an earlier passing
-            # run of the same case proved (the pair plan draws from these
-            # records). Only the covered buckets are unioned; the newest run
-            # decides mode and the applied-only view.
-            try:
-                with open(path, "r") as f:
-                    old = json.load(f)
-                payload["covered"] = merge_surfaces([old, payload])
-            except (OSError, ValueError):
-                pass
-        with open(path, "w") as f:
-            json.dump(payload, f, indent=1, sort_keys=True)
-        unmatched = (r.surfaces.get("covered") or {}).get("unmatched")
-        if unmatched:
-            print("warning: %s %s recorded unmatched surfaces: %s"
-                  % (r.case_id, r.engine, ", ".join(unmatched[:5])), flush=True)
-    return surfaces_dir
+        _write_surface(report_dir, r)
+    return os.path.join(report_dir, "surfaces")
+
+
+def _rewrite_reports(json_path: str, junit_path: str, results: List[CaseResult],
+                     mode: str) -> None:
+    """Rewrite the run's reports at once and atomically (each to a temp file
+    in the same directory, renamed over the old one): a run that is stopped
+    leaves the report of everything that ran, never a torn file."""
+    for path, writer in ((json_path, framework.write_json_report),
+                         (junit_path, framework.write_junit_report)):
+        tmp = "%s.tmp-%d" % (path, os.getpid())
+        writer(tmp, results, mode)
+        os.replace(tmp, path)
 
 
 def parse_args(argv: List[str]) -> argparse.Namespace:
@@ -390,6 +434,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("refusing to run: RuntimeClass %r is not installed on this cluster; "
                   "the gvisor pass cannot prove anything" % RUNTIME_CLASS_NAME)
             return 2
+    # The reports are rewritten as the run goes (atomically): a run cut off
+    # by a time limit leaves the report of everything that ran.
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    json_path = os.path.join(args.report_dir, "system-%s-%s.json" % (mode, stamp))
+    junit_path = os.path.join(args.report_dir, "system-%s-%s.junit.xml" % (mode, stamp))
     for runtime in runtimes:
         pass_results: List[CaseResult] = []
         for case in selected:
@@ -409,11 +458,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                     result.failures = ["self-proof violation: case PASSED against the fault-injecting stub"]
                 pass_results.append(result)
                 results.append(result)
+                # A passed case is recorded the moment it passes.
+                _write_surface(args.report_dir, result)
                 if mode == "real":
                     # A real run is long: report each case as it ends, so a run
                     # cut off by a time limit still shows how far it got.
                     print("case %s %s: %s %ds %s" % (result.case_name, result.engine, result.status,
                           result.duration, "; ".join(result.failures[:2])[:300]), flush=True)
+                    _rewrite_reports(json_path, junit_path, results, mode)
                 if mode == "real" and (result.status == "pass" or not args.keep):
                     # Finished Jobs keep their pods, which count against a pod
                     # quota; a case's own Agents (server Deployments) and Projects
@@ -436,11 +488,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print("gvisor pass: %d case run(s) start no pod and run only once"
                       % len(no_pod["gvisor"]), flush=True)
 
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    json_path = os.path.join(args.report_dir, "system-%s-%s.json" % (mode, stamp))
-    junit_path = os.path.join(args.report_dir, "system-%s-%s.junit.xml" % (mode, stamp))
-    framework.write_json_report(json_path, results, mode)
-    framework.write_junit_report(junit_path, results, mode)
+    _rewrite_reports(json_path, junit_path, results, mode)
     surfaces_dir = write_surfaces(args.report_dir, results)
 
     summary = framework.summarize(results)
@@ -471,7 +519,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("  [%s] %s %s: %s" % (r.status.upper(), r.case_name, r.engine, "; ".join(r.failures[:3])))
 
     if args.self_proof:
-        ok = summary["fail"] == summary["total"] and summary["total"] > 0 and engine_counts_ok
+        passed_parts = ["%s %s: %s" % (r.case_id, k, p) for r in results for k, v in r.parts.items() for p in v]
+        for line in passed_parts:
+            print("  [PART] proven against the stub: %s" % line)
+        ok = (summary["fail"] == summary["total"] and summary["total"] > 0 and engine_counts_ok
+              and not passed_parts)
         print("self-proof: %s (all %d case runs must FAIL against the stub)" % ("OK" if ok else "BROKEN", summary["total"]))
     else:
         ok = summary["fail"] == 0 and summary["error"] == 0 and engine_counts_ok
