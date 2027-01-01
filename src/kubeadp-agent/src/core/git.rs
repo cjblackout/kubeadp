@@ -1927,9 +1927,11 @@ pub fn worktree_head_commit(worktree: &Path, repo_dir: &Path) -> Option<String> 
         return None;
     }
 
-    let head = String::from_utf8(
-        crate::core::run_home::read_beneath(&gitdir, Path::new("HEAD"), 4096).ok()?,
-    )
+    let head = String::from_utf8(crate::core::run_home::read_beneath(
+        &gitdir,
+        Path::new("HEAD"),
+        4096,
+    )?)
     .ok()?
     .lines()
     .next()?
@@ -1986,7 +1988,10 @@ fn read_ref_from_gitdir(gitdir: &Path, refname: &str) -> Option<String> {
         if line.is_empty() || line.starts_with('#') || line.starts_with('^') {
             continue;
         }
-        let (sha, name) = line.split_once(' ')?;
+        let (sha, name) = match line.split_once(' ') {
+            Some(parts) => parts,
+            None => continue,
+        };
         if name == refname {
             return valid_commit_sha(sha);
         }
@@ -5978,7 +5983,7 @@ mod tests {
 
         // Inside the repository, a planted symref with a traversal in the
         // name must not read outside the ref store.
-        let inside = repo.join("worktrees", "hostile");
+        let inside = repo.join("worktrees").join("hostile");
         std::fs::write(inside.join("HEAD"), "ref: ../../evil\n").unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", inside.display())).unwrap();
         assert_eq!(worktree_head_commit(&wt, &repo), None);
