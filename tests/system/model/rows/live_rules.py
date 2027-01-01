@@ -680,22 +680,21 @@ def _ensure_parent_present(spec, parts, schema):
     if len(parts) < 2:
         return
     node, node_schema = spec, schema
-    for i, p in enumerate(parts[:-1]):
-        name = p[:-2] if p.endswith("[]") else p
-        nxt = parts[i + 1] if i + 1 < len(parts) else None
+    for p, nxt in zip(parts, parts[1:]):
+        name = p.removesuffix("[]")
+        child = node_schema.get("properties", {}).get(name, {})
         if p.endswith("[]"):
-            items = node_schema.get("items", {})
+            child = child.get("items", {})
             lst = node.get(name)
             if not (isinstance(lst, list) and lst and isinstance(lst[0], dict)):
-                node[name] = [_typed_element(name, nxt, items)]
+                node[name] = [_typed_element(name, nxt, child)]
             node = node[name][0]
-            node_schema = items
         else:
-            child = node_schema.get("properties", {}).get(name, {})
             if not isinstance(node.get(name), dict):
-                node[name] = lv._fill(child, 0) if child else {}
+                filled = lv._fill(child, 0) if child else {}
+                node[name] = filled if isinstance(filled, dict) else {}
             node = node[name]
-            node_schema = child
+        node_schema = child
 
 
 def default_base(kind, ns, schema, path):
