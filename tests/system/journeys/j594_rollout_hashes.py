@@ -42,6 +42,23 @@ def _dep(ctx, agent):
     return ctx.env.cluster.get("deployment", name, ctx.env.namespace) or {}
 
 
+def _server_serves_tls(c, ag):
+    """Whether the operator serves the agent's server over TLS.
+
+    The server-CA hash is recorded only when the operator serves TLS: the
+    controller writes it from sysCfg.serverCA (set only when a
+    --server-ca-secret is configured) and at the same time mounts the CA and
+    points KUBEADP_SERVER_CA_FILE at it (server_builder.go:820-843). So the
+    env var on the rendered server container is the signal for the hash."""
+    dep = _dep(c, ag)
+    for _c in ((dep.get("spec") or {}).get("template") or {}).get("spec", {}) \
+            .get("containers") or []:
+        for e in (_c.get("env") or []):
+            if (e.get("name") or "") == "KUBEADP_SERVER_CA_FILE":
+                return True
+    return False
+
+
 def _run_rollout(ctx, engine) -> None:
     if ctx.env.mode != "real":
         _offline_marker(ctx)
@@ -101,9 +118,14 @@ def _run_rollout(ctx, engine) -> None:
         c.prove("cluster", "the pod template carries the empty-projects hash",
                 bool(t_ann.get("kubeadp.io/empty-projects-hash")), True,
                 "the controller records the empty-projects hash")
-        c.prove("cluster", "the pod template carries the server-CA hash",
-                bool(t_ann.get("kubeadp.io/server-ca-hash")), True,
-                "the controller records the server CA hash")
+        # The server-CA hash is engine-independent and exists only when the
+        # operator serves TLS (there is no CA to hash on a plain-HTTP
+        # operator). Prove that the presence of the hash matches the TLS state,
+        # not that it is always present.
+        server_tls = _server_serves_tls(c, ag)
+        c.prove("cluster", "the server-CA hash matches the operator TLS state",
+                bool(t_ann.get("kubeadp.io/server-ca-hash")) == server_tls, True,
+                "the controller records the server CA hash only when the operator serves TLS")
     finally:
         c.env.cluster.delete_kind("Agent", ag, ns)
         c.env.cluster.delete_kind("Project", proj, ns)
