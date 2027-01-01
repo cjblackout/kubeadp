@@ -13,6 +13,8 @@ describe('jobStateLabel', () => {
     { name: 'Queued without worker status', phase: 'Queued', expected: 'Queued' },
     { name: 'Running with running worker', phase: 'Running', workerStatus: 'running', expected: 'Running' },
     { name: 'Running with paused worker', phase: 'Running', workerStatus: 'paused', expected: 'Paused' },
+    { name: 'Running with waiting worker', phase: 'Running', workerStatus: 'waiting', expected: 'Waiting' },
+    { name: 'Running with interrupted worker', phase: 'Running', workerStatus: 'interrupted', expected: 'Interrupted' },
     { name: 'Completed with done worker', phase: 'Completed', workerStatus: 'done', expected: 'Completed' },
     { name: 'Completed with failed run', phase: 'Completed', workerStatus: 'failed', expected: 'Failed' },
     { name: 'Completed with incomplete run', phase: 'Completed', workerStatus: 'incomplete', expected: 'Incomplete' },

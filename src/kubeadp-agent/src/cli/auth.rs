@@ -20,9 +20,30 @@ use std::process::Command;
 pub enum TokenSource {
     Flag,
     Env,
+    EnvFile(PathBuf),
+    ContextTokenFile(PathBuf),
     TokenFile(PathBuf),
     KubeconfigToken(PathBuf),
     KubeconfigExec(PathBuf),
+}
+
+impl std::fmt::Display for TokenSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Flag => write!(f, "--token"),
+            Self::Env => write!(f, "KUBEADP_TOKEN"),
+            Self::EnvFile(p) => write!(
+                f,
+                "{} ({})",
+                crate::core::access_token::SERVER_TOKEN_ENV,
+                p.display()
+            ),
+            Self::ContextTokenFile(p) => write!(f, "context token_file ({})", p.display()),
+            Self::TokenFile(p) => write!(f, "kubeconfig tokenFile ({})", p.display()),
+            Self::KubeconfigToken(p) => write!(f, "kubeconfig token ({})", p.display()),
+            Self::KubeconfigExec(p) => write!(f, "kubeconfig exec ({})", p.display()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,18 +92,21 @@ pub fn resolve_bearer_token(
     if let Ok(path) = std::env::var(crate::core::access_token::SERVER_TOKEN_ENV) {
         let path = path.trim();
         if !path.is_empty() {
-            return read_token_file(
+            let mut resolved = read_token_file(
                 PathBuf::from(path),
                 crate::core::access_token::SERVER_TOKEN_ENV,
-            )
-            .map(Some);
+            )?;
+            resolved.source = TokenSource::EnvFile(PathBuf::from(path));
+            return Ok(Some(resolved));
         }
     }
 
     if flag_server.is_none() {
         let cfg = super::config::CliConfig::load_from(&super::config::config_path()?)?;
         if let Some(path) = cfg.active_context().and_then(|(_, c)| c.token_file.clone()) {
-            return read_token_file(path, "the token file of the context").map(Some);
+            let mut resolved = read_token_file(path.clone(), "the token file of the context")?;
+            resolved.source = TokenSource::ContextTokenFile(path);
+            return Ok(Some(resolved));
         }
     }
 
@@ -430,5 +454,70 @@ users:
         assert_eq!(write("a"), "alice-token");
         assert_eq!(write("b"), "bob-token");
         assert_eq!(write("c"), "carol-token");
+    }
+
+    #[test]
+    fn token_source_names_every_source_accurately() {
+        assert_eq!(TokenSource::Flag.to_string(), "--token");
+        assert_eq!(TokenSource::Env.to_string(), "KUBEADP_TOKEN");
+        assert_eq!(
+            TokenSource::EnvFile(PathBuf::from("/run/tok")).to_string(),
+            "KUBEADP_TOKEN_FILE (/run/tok)"
+        );
+        assert_eq!(
+            TokenSource::ContextTokenFile(PathBuf::from("/home/u/tok")).to_string(),
+            "context token_file (/home/u/tok)"
+        );
+        assert_eq!(
+            TokenSource::TokenFile(PathBuf::from("/kc/tok")).to_string(),
+            "kubeconfig tokenFile (/kc/tok)"
+        );
+        assert_eq!(
+            TokenSource::KubeconfigToken(PathBuf::from("/kc/config")).to_string(),
+            "kubeconfig token (/kc/config)"
+        );
+        assert_eq!(
+            TokenSource::KubeconfigExec(PathBuf::from("/kc/config")).to_string(),
+            "kubeconfig exec (/kc/config)"
+        );
+    }
+
+    #[test]
+    fn resolve_bearer_token_distinguishes_env_and_env_file() {
+        let _guard = crate::test_env_lock();
+        let dir = TempDir::new().unwrap();
+        let tok_file = dir.path().join("env-token");
+        fs::write(&tok_file, "from-env-file\n").unwrap();
+
+        let prev_tok = std::env::var_os("KUBEADP_TOKEN");
+        let prev_file = std::env::var_os(crate::core::access_token::SERVER_TOKEN_ENV);
+
+        std::env::set_var("KUBEADP_TOKEN", "from-env");
+        std::env::remove_var(crate::core::access_token::SERVER_TOKEN_ENV);
+        let res = resolve_bearer_token(None, Some("http://unused"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(res.source, TokenSource::Env);
+        assert_eq!(res.source.to_string(), "KUBEADP_TOKEN");
+
+        std::env::remove_var("KUBEADP_TOKEN");
+        std::env::set_var(crate::core::access_token::SERVER_TOKEN_ENV, &tok_file);
+        let res = resolve_bearer_token(None, Some("http://unused"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(res.source, TokenSource::EnvFile(tok_file.clone()));
+        assert_eq!(
+            res.source.to_string(),
+            format!("KUBEADP_TOKEN_FILE ({})", tok_file.display())
+        );
+
+        match prev_tok {
+            Some(v) => std::env::set_var("KUBEADP_TOKEN", v),
+            None => std::env::remove_var("KUBEADP_TOKEN"),
+        }
+        match prev_file {
+            Some(v) => std::env::set_var(crate::core::access_token::SERVER_TOKEN_ENV, v),
+            None => std::env::remove_var(crate::core::access_token::SERVER_TOKEN_ENV),
+        }
     }
 }

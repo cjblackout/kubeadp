@@ -40,9 +40,14 @@ PIDS=()
 cleanup() {
   for pid in "${PIDS[@]:-}"; do
     kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
   done
   if [ "${KEEP:-0}" != "1" ]; then
-    rm -rf "$WORK_DIR"
+    # A program of the worker may still write for a moment after its end.
+    for _ in 1 2 3 4 5; do
+      rm -rf "$WORK_DIR" 2>/dev/null && break
+      sleep 1
+    done
   else
     echo "KEEP=1: preserving $WORK_DIR"
   fi

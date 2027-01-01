@@ -1,4 +1,4 @@
-//! antigravity OAuth flow management (`kubeadp-cli worker auth`).
+//! antigravity OAuth flow management (`kubeadp-cli agent auth <agent>`).
 //!
 //! The kubeadp-agent server owns antigravity's interactive OAuth flow on behalf of
 //! remote `kubeadp-cli` clients. The API server runs as its own pod

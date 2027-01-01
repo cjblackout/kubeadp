@@ -558,9 +558,195 @@ func instructionSources(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1
 	return out
 }
 
-// buildSessionCloneInit builds the init container cloning a session repository
-// into its workdir. Credentials reach git through a credential helper that reads
-// env vars, never through .git/config or the URL.
+// sessionCloneScript is the shell of the session-clone init container. It
+// runs with the env vars SESSION_DIR, REPO_URL and REPO_REF (the credential
+// helper of a private repository is provided separately) and keeps the
+// repository of SESSION_DIR in step with them:
+//
+//   - a folder that is a git repository is compared, never repaired: what the
+//     operator applied last is recorded in its configuration
+//     (kubeadp.appliedUrl, kubeadp.appliedRef), so the remote and the branch
+//     belong to the session;
+//   - a clone from before the record (2026.12.x) gets it and is not touched;
+//   - a changed ref is fetched and checked out only when nothing can be
+//     lost (no uncommitted changes, no untracked files, no commit that no
+//     remote branch has, also not on the local branch the switch would
+//     reset); otherwise nothing is changed and the note file names the
+//     reason and the way out;
+//   - a changed repository address clones the new repository before the old
+//     workdir is moved aside in the same directory (named with the time,
+//     never deleted), so a failed clone never leaves the session without
+//     its workdir; the user part of an address is stripped before it is
+//     written anywhere;
+//   - a fresh workdir is cloned; a URL that starts with '-' is protected
+//     from being read as a git option.
+//
+// The outcomes that change something are written as facts separated by
+// "; " to the note file SESSION_DIR.kubeadp-repo-note: "moved-aside
+// <kept> <old-url>" (the latest record, kept across the later notes of a
+// ref change because the kept folder keeps existing) and "ref-blocked
+// <reason and way out>" or "ref-applied <ref>" (the latest note wins).
+const sessionCloneScript = `set -eu
+
+NOTE="$SESSION_DIR.` + sessionCloneNoteFile + `"
+NOW="$(date -u +%Y%m%dT%H%M%S)-$$"
+
+# A failed clone must not leave a half-clone behind.
+trap 'rm -rf "$SESSION_DIR.tmp"' EXIT
+
+# The record of a moved-aside repository survives the later notes of a ref
+# change (the kept folder keeps existing); it is kept as the first fact.
+EXIST_NOTE="$(cat "$NOTE" 2>/dev/null || true)"
+MOVED=""
+case "$EXIST_NOTE" in "moved-aside "*) MOVED="${EXIST_NOTE%%;*}";; esac
+
+# write_note FACT writes FACT (the note of a ref change) next to the
+# moved-aside record when there is one; FACT "" writes the record alone.
+write_note() {
+  if [ -n "$MOVED" ]; then
+    if [ -n "$1" ]; then
+      printf '%s; %s\n' "$MOVED" "$1" > "$NOTE"
+    else
+      printf '%s\n' "$MOVED" > "$NOTE"
+    fi
+  elif [ -n "$1" ]; then
+    printf '%s\n' "$1" > "$NOTE"
+  fi
+}
+
+# strip_user removes the user part of an address that can carry credentials
+# (http(s)://user:token@host/...); the result is what may be written into
+# the note, the conditions and the events.
+strip_user() {
+  case "$1" in
+    http://*|https://*|ssh://*|file://*)
+      case "$1" in *@*) printf '%s' "${1#*@}" ;; *) printf '%s' "$1" ;; esac ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# The default branch of the remote at $1, as short name ("" when unknown).
+default_branch() {
+  DEF="$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+  printf '%s' "${DEF#origin/}"
+}
+
+# clone_tmp clones the repository to $SESSION_DIR.tmp; a failed clone leaves
+# the workdir alone and fails the start (the init container is retried).
+clone_tmp() {
+  mkdir -p "$(dirname "$SESSION_DIR")"
+  rm -rf "$SESSION_DIR.tmp"
+  if [ -n "$REPO_REF" ]; then
+    git -c advice.detachedHead=false clone -q --branch "$REPO_REF" -- "$REPO_URL" "$SESSION_DIR.tmp" || return 1
+  else
+    git -c advice.detachedHead=false clone -q -- "$REPO_URL" "$SESSION_DIR.tmp" || return 1
+  fi
+  git -C "$SESSION_DIR.tmp" config kubeadp.appliedRef "$REPO_REF"
+  git -C "$SESSION_DIR.tmp" config kubeadp.appliedUrl "$REPO_URL"
+}
+
+# move_new_in puts the fresh clone in SESSION_DIR, keeping an existing
+# workdir that is not a clone of the repository.
+move_new_in() {
+  [ -e "$SESSION_DIR" ] && mv "$SESSION_DIR" "$SESSION_DIR.broken.$NOW"
+  mv "$SESSION_DIR.tmp" "$SESSION_DIR"
+}
+
+if [ -d "$SESSION_DIR/.git" ]; then
+  # Compared is what the operator applied, not the remote of the clone: the
+  # session may point origin elsewhere (a fork). A clone from before the
+  # markers (2026.12.x) gets them and stays untouched.
+  if ! REC_URL="$(git -C "$SESSION_DIR" config --get kubeadp.appliedUrl)"; then
+    git -C "$SESSION_DIR" config kubeadp.appliedUrl "$REPO_URL"
+    git -C "$SESSION_DIR" config kubeadp.appliedRef "$REPO_REF"
+    exit 0
+  fi
+  if [ "$REC_URL" != "$REPO_URL" ]; then
+    # A changed address: clone the new repository first, so a failed clone
+    # never leaves the session without its workdir.
+    clone_tmp
+    KEPT="$SESSION_DIR.kept.$NOW"
+    mv "$SESSION_DIR" "$KEPT"
+    MOVED="moved-aside $KEPT $(strip_user "$REC_URL")"
+    write_note ""
+    mv "$SESSION_DIR.tmp" "$SESSION_DIR"
+    exit 0
+  fi
+  REC_REF="$(git -C "$SESSION_DIR" config --get kubeadp.appliedRef || true)"
+  if [ "$REC_REF" = "$REPO_REF" ]; then
+    exit 0
+  fi
+  # A ref switch must not lose anything: the working tree, the commits
+  # only HEAD holds, and (checked after the fetch, below) the local
+  # branch the switch would reset.
+  blocked=""
+  if [ -n "$(git -C "$SESSION_DIR" status --porcelain)" ]; then
+    blocked="uncommitted changes or untracked files"
+  fi
+  if [ -n "$(git -C "$SESSION_DIR" rev-list HEAD --not --remotes 2>/dev/null || true)" ]; then
+    [ -n "$blocked" ] && blocked="$blocked, "
+    blocked="${blocked}commits that no remote branch has"
+  fi
+  if [ -n "$blocked" ]; then
+    write_note "ref-blocked $REPO_REF: $blocked | way out: commit or discard the changes, push or drop the commits, then reapply the repository (change spec.repo.ref to another value and back)"
+    exit 0
+  fi
+  if ! git -C "$SESSION_DIR" fetch -q origin; then
+    write_note "ref-blocked $REPO_REF: the repository could not be fetched | way out: fix the remote or the credentials, then reapply the repository"
+    exit 0
+  fi
+  TARGET="$REPO_REF"
+  if [ -z "$TARGET" ]; then
+    TARGET="$(default_branch "$SESSION_DIR")"
+    if [ -z "$TARGET" ]; then
+      write_note "ref-blocked : the default branch of the remote is unknown | way out: set spec.repo.ref to an existing branch or tag, then reapply the repository"
+      exit 0
+    fi
+  fi
+  # The switch resets the local branch of the checked-out ref; block when
+  # that branch has commits no remote branch has.
+  if git -C "$SESSION_DIR" rev-parse -q --verify "refs/remotes/origin/$TARGET^{commit}" >/dev/null 2>&1; then
+    if git -C "$SESSION_DIR" rev-parse -q --verify "refs/heads/$TARGET^{commit}" >/dev/null 2>&1; then
+      if [ -n "$(git -C "$SESSION_DIR" rev-list "refs/heads/$TARGET" --not --remotes)" ]; then
+        write_note "ref-blocked $REPO_REF: the local branch $TARGET has commits that no remote branch has | way out: push or drop the commits, then reapply the repository (change spec.repo.ref to another value and back)"
+        exit 0
+      fi
+    fi
+    git -C "$SESSION_DIR" checkout -q -B "$TARGET" "refs/remotes/origin/$TARGET"
+  elif git -C "$SESSION_DIR" rev-parse -q --verify "refs/tags/$TARGET^{commit}" >/dev/null 2>&1; then
+    git -c advice.detachedHead=false -C "$SESSION_DIR" checkout -q --detach "refs/tags/$TARGET"
+  else
+    write_note "ref-blocked $REPO_REF: the ref is not on the remote | way out: point spec.repo.ref at an existing branch or tag, then reapply the repository"
+    exit 0
+  fi
+  git -C "$SESSION_DIR" config kubeadp.appliedRef "$REPO_REF"
+  write_note "ref-applied $REPO_REF"
+  exit 0
+fi
+
+rm -f "$NOTE"
+clone_tmp
+move_new_in
+exit 0
+`
+
+// sessionCloneNoteFile is the name of the note file the session-clone init
+// container writes next to the session workdir when it changed the repository
+// (the kept folder of a changed url, or the reason a ref change was not
+// applied). The daemon reads it at every session start and never deletes it;
+// a fresh clone of a new workdir removes it.
+const sessionCloneNoteFile = "kubeadp-repo-note"
+
+// buildSessionCloneInit builds the init container keeping a session
+// repository in its workdir in step with the session spec. It clones the
+// repository into the workdir, leaves a comparable workdir alone on every
+// later start (recording the requested ref on a clone from before the
+// marker), clones a changed address before the previous clone is moved
+// aside (keeping it), and switches the checked out ref only when nothing
+// would be lost. The work it did is recorded in the note file next to the
+// workdir. Credentials reach git through a credential helper that reads env
+// vars, never through .git/config or the URL, and the user part of an
+// address never reaches the note.
 func buildSessionCloneInit(s *kubeadpv1alpha1.AgentSession, image, workspaceDir string) corev1.Container {
 	repo := s.Spec.Repo
 	env := []corev1.EnvVar{
@@ -578,17 +764,12 @@ func buildSessionCloneInit(s *kubeadpv1alpha1.AgentSession, image, workspaceDir 
 			corev1.EnvVar{Name: "GIT_CONFIG_KEY_0", Value: "credential.helper"},
 			corev1.EnvVar{Name: "GIT_CONFIG_VALUE_0", Value: `!f() { test "$1" = get && echo "username=$GIT_USERNAME" && echo "password=$GIT_PASSWORD"; }; f`})
 	}
-	script := `set -eu
-[ -e "$SESSION_DIR/.git" ] && exit 0
-mkdir -p "$(dirname "$SESSION_DIR")"
-[ -e "$SESSION_DIR" ] && mv "$SESSION_DIR" "$SESSION_DIR.broken.$(date +%s)"
-rm -rf "$SESSION_DIR.tmp"
-if [ -n "$REPO_REF" ]; then git clone -q --branch "$REPO_REF" "$REPO_URL" "$SESSION_DIR.tmp"; else git clone -q "$REPO_URL" "$SESSION_DIR.tmp"; fi
-mv "$SESSION_DIR.tmp" "$SESSION_DIR"`
+	script := sessionCloneScript
 	return corev1.Container{
 		Name: sessionCloneInitName(s.Name), Image: image, ImagePullPolicy: inferImagePullPolicy(image),
 		Command: []string{"sh", "-c", script}, Env: env, SecurityContext: defaultSecurityContext(),
-		VolumeMounts: []corev1.VolumeMount{{Name: WorkspaceVolumeName, MountPath: workspaceDir}},
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+		VolumeMounts:             []corev1.VolumeMount{{Name: WorkspaceVolumeName, MountPath: workspaceDir}},
 	}
 }
 
@@ -611,6 +792,7 @@ func buildClearStaleLocksInit(image, workspaceDir string, bare []string) corev1.
 	return corev1.Container{
 		Name: "clear-stale-git-locks", Image: image, ImagePullPolicy: inferImagePullPolicy(image),
 		Command: []string{"sh", "-c", script}, SecurityContext: defaultSecurityContext(),
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: WorkspaceVolumeName, MountPath: workspaceDir},
 			{Name: ServerSessionVolumeName, MountPath: OrchestratorHomeDir, SubPath: "home"},

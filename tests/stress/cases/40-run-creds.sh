@@ -61,6 +61,8 @@ spec:
   hosts: [jobs, sessions]
   projects: [{ name: ${proj_a} }, { name: ${proj_b} }]
   workspaceDir: /workspace
+  # A credential as a file needs a sandbox that can mount, which runc has not.
+  podSpec: { runtimeClassName: "${STRESS_RUNTIME_CLASS:-gvisor}" }
   config: $(mock_config)
 EOF
   wait_agent_ready "stress-rc-agent" 180 || return 1
@@ -700,4 +702,148 @@ EOF
     fail_case "ninth entry with secretRef with secret get" "denied" "allowed"
     return 1
   }
+}
+
+# A job whose project grants per-run credentials is restarted by the agent pod
+# being replaced. The job must not be ended self-terminated: the agent waits for
+# the credentials (worker status `waiting`), the operator keeps the Job Running
+# and re-delivers them, and the job goes on in the same conversation and
+# worktree until it ends done.
+case_run_creds_09_restart_continues_a_job_with_creds() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-rc-restart "$STRESS_NS"
+
+  _runcreds_setup_base
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-rc-restart
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-rc-agent
+  project: stress-rc-proj-a
+  model: mock/mock-model
+  description: SLOW45
+EOF
+
+  wait_job_phase stress-rc-restart Running 120 || return 1
+
+  _rr_bound() {
+    [[ -n "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-rc-restart -o jsonpath='{.status.jobId}' 2>/dev/null)" ]]
+  }
+  poll_until 60 2 "worker job bound" _rr_bound || return 1
+  local job_id
+  job_id=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-rc-restart -o jsonpath='{.status.jobId}')
+  assert_ne "" "$job_id" "the job must be bound to a worker job"
+
+  _rr_worker_running() {
+    [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-rc-restart -o jsonpath='{.status.worker.status}' 2>/dev/null)" == "running" ]]
+  }
+  poll_until 60 2 "worker running" _rr_worker_running || return 1
+  poll_until 60 2 "credentials delivered" _runcreds_cond_matches jobs.kubeadp.io stress-rc-restart Credentials True Delivered || return 1
+
+  local old new
+  old=$(kctl -n "$STRESS_NS" get pods -l 'kubeadp.io/agent=stress-rc-agent' -o jsonpath='{.items[0].metadata.name}')
+  assert_ne "" "$old" "agent pod present"
+  kctl -n "$STRESS_NS" delete pod "$old" --wait=false >/dev/null
+
+  _rr_pod_replaced() {
+    new=$(kctl -n "$STRESS_NS" get pods -l 'kubeadp.io/agent=stress-rc-agent' -o jsonpath='{.items[0].metadata.name}')
+    [[ -n "$new" && "$new" != "$old" ]]
+  }
+  poll_until 180 3 "agent pod replaced" _rr_pod_replaced || return 1
+  wait_pod_ready 'kubeadp.io/agent=stress-rc-agent' 120 || return 1
+  wait_agent_ready stress-rc-agent 120 || return 1
+
+  wait_job_phase stress-rc-restart Completed 300 || return 1
+  local worker_status final_job_id
+  worker_status=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-rc-restart -o jsonpath='{.status.worker.status}')
+  assert_eq done "$worker_status" "the job with its own credentials ends done after the restart, not self-terminated"
+  final_job_id=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-rc-restart -o jsonpath='{.status.jobId}')
+  assert_eq "$job_id" "$final_job_id" "the job keeps its worker identity across the restart"
+}
+
+# The same restart, but with three credential jobs at once: every one of them
+# survives the agent pod replacement and ends done in its own conversation.
+case_run_creds_10_restart_continues_three_jobs_with_creds() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents stress-rc-agent-3 "$STRESS_NS"
+  local name
+  for name in stress-rc-r3-a stress-rc-r3-b stress-rc-r3-c; do
+    cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
+  done
+
+  _runcreds_setup_base
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-rc-agent-3
+  namespace: ${STRESS_NS}
+spec:
+  teamRef: { name: stress-rc-team }
+  engine: opencode
+  maxConcurrentJobs: 3
+  hosts: [jobs]
+  projects: [{ name: stress-rc-proj-a }]
+  workspaceDir: /workspace
+  # A credential as a file needs a sandbox that can mount, which runc has not.
+  podSpec: { runtimeClassName: "${STRESS_RUNTIME_CLASS:-gvisor}" }
+  config: `mock_config`
+EOF
+  wait_agent_ready stress-rc-agent-3 180 || return 1
+
+  local names=(stress-rc-r3-a stress-rc-r3-b stress-rc-r3-c)
+  for name in "${names[@]}"; do
+    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-rc-agent-3
+  project: stress-rc-proj-a
+  model: mock/mock-model
+  description: SLOW45
+EOF
+  done
+
+  _r3_worker_running() {
+    [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$1" -o jsonpath='{.status.worker.status}' 2>/dev/null)" == "running" ]]
+  }
+  for name in "${names[@]}"; do
+    wait_job_phase "$name" Running 150 || return 1
+    poll_until 60 2 "worker $name running" _r3_worker_running "$name" || return 1
+    poll_until 60 2 "credentials $name delivered" _runcreds_cond_matches jobs.kubeadp.io "$name" Credentials True Delivered || return 1
+  done
+
+  local old new
+  old=$(kctl -n "$STRESS_NS" get pods -l 'kubeadp.io/agent=stress-rc-agent-3' -o jsonpath='{.items[0].metadata.name}')
+  assert_ne "" "$old" "agent pod present"
+  kctl -n "$STRESS_NS" delete pod "$old" --wait=false >/dev/null
+
+  _r3_pod_replaced() {
+    new=$(kctl -n "$STRESS_NS" get pods -l 'kubeadp.io/agent=stress-rc-agent-3' -o jsonpath='{.items[0].metadata.name}')
+    [[ -n "$new" && "$new" != "$old" ]]
+  }
+  poll_until 180 3 "agent pod replaced" _r3_pod_replaced || return 1
+  wait_pod_ready 'kubeadp.io/agent=stress-rc-agent-3' 120 || return 1
+  wait_agent_ready stress-rc-agent-3 120 || return 1
+
+  for name in "${names[@]}"; do
+    wait_job_phase "$name" Completed 300 || return 1
+    local worker_status
+    worker_status=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.worker.status}')
+    assert_eq done "$worker_status" "job $name ends done after the restart, not self-terminated"
+  done
 }

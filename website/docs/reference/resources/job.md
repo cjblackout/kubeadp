@@ -586,6 +586,7 @@ Worker holds the state mirrored from the kubeadp-agent worker job.
 | `commits` | array of `string` | no | — | — | Commits lists commit SHAs produced by this job. |
 | `conversationId` | `string` | no | — | — | ConversationID associated with this job run. |
 | `cost` | `string` | no | — | — | Cost is the estimated cost in USD (as string for precision). |
+| `deliveredMessages` | array of [status.worker.deliveredMessages](#statusworkerdeliveredmessages) | no | — | — | DeliveredMessages records the recent queue messages that were injected into a turn, with the channel they went out on and when. |
 | `diff` | [status.worker.diff](#statusworkerdiff) | no | — | — | Diff summarizes files changed, additions and deletions. |
 | `elapsedSeconds` | `integer` | no | — | — | ElapsedSeconds is the duration of job execution in seconds. |
 | `engine` | `string` | no | — | — | Engine executing this job (e.g. opencode, antigravity, claude-code). |
@@ -596,13 +597,23 @@ Worker holds the state mirrored from the kubeadp-agent worker job.
 | `observedAt` | `string` | no | — | — | ObservedAt is when the controller last observed this job on the worker. |
 | `pausedAt` | `string` | no | — | — | PausedAt is when the controller first saw the job paused. It is unset while the job runs. |
 | `pendingPermissions` | `integer` | no | — | — | PendingPermissions count awaiting approval. |
+| `queuedMessages` | array of [status.worker.queuedMessages](#statusworkerqueuedmessages) | no | — | — | QueuedMessages are messages queued for this job that have not yet been injected into a turn; they are delivered at the next resume or retry. |
 | `reason` | `string` | no | — | — | Reason is the worker-reported termination reason for a terminal job (for example why a job was interrupted or failed), surfaced from the worker's job record. |
 | `result` | `string` | no | — | — | Result is the job's final response summary text (size-capped). |
 | `startedAt` | `string` | no | — | — | StartedAt is when the job started on the worker. |
-| `status` | `string` | no | — | `running`, `paused`, `done`, `failed`, `self-terminated`, `killed`, `incomplete`, `quota-exhausted`, `lost` | Status of the job on the worker daemon. It is unset until the controller has heard from the worker (a status written before that would be rejected by the enum below and block every later status update of the Job). |
+| `status` | `string` | no | — | `running`, `waiting`, `paused`, `interrupted`, `done`, `failed`, `self-terminated`, `killed`, `incomplete`, `quota-exhausted`, `lost` | Status of the job on the worker daemon. It is unset until the controller has heard from the worker (a status written before that would be rejected by the enum below and block every later status update of the Job). |
 | `todo` | array of [status.worker.todo](#statusworkertodo) | no | — | — | Todo items reported by the agent. |
 | `usage` | [status.worker.usage](#statusworkerusage) | no | — | — | Usage holds token usage for this job. |
 | `worktree` | `string` | no | — | — | Worktree directory path on the worker filesystem. |
+
+## status.worker.deliveredMessages[]
+
+WorkerDeliveredMessage is a queue message that was injected into a turn.
+
+| Field | Type | Required | Default | Allowed values or limits | Description |
+|---|---|---|---|---|---|
+| `at` | `integer` | yes | — | — | At is the Unix seconds the message was injected. |
+| `channel` | `string` | yes | — | — | Channel is how the message reached the engine (store, resume, drain, turn). |
 
 ## status.worker.diff
 
@@ -639,6 +650,15 @@ Live summarizes the worker's liveness evidence for this job.
 | `lastActivityAt` | `string` | no | — | — | LastActivityAt is the last time the worker observed activity for the job. |
 | `pidAlive` | `boolean` | no | — | — | PIDAlive reports whether the worker process is alive, when known. |
 | `pidStartTimeMatch` | `boolean` | no | — | — | PIDStartTimeMatch reports whether the process start time matches the recorded job. |
+
+## status.worker.queuedMessages[]
+
+WorkerQueuedMessage is a message queued for a job, awaiting its next turn.
+
+| Field | Type | Required | Default | Allowed values or limits | Description |
+|---|---|---|---|---|---|
+| `messageId` | `string` | yes | — | — | MessageID is the queue entry id minted by the worker. |
+| `queuedAt` | `integer` | yes | — | — | QueuedAt is the Unix seconds the message was queued. |
 
 ## status.worker.todo[]
 

@@ -230,9 +230,9 @@ func runAnswerCases() []runCase {
 			o[3].(*kubeadpv1alpha1.Job).Status.Phase = "succeeded"
 			return o
 		}},
-		{name: "job/access/ok", method: "PUT", target: jobs + "/job-1/access", body: `{"generation":2,"access":{"admin":{"principals":["alice"]}}}`},
-		{name: "job/access/conflict", method: "PUT", target: jobs + "/job-1/access", body: `{"generation":1,"access":{"admin":{"principals":["alice"]}}}`},
-		{name: "job/access/missing_generation", method: "PUT", target: jobs + "/job-1/access", body: `{"access":{"admin":{"principals":["alice"]}}}`},
+		{name: "job/access/ok", method: "PUT", target: jobs + "/job-1/access", body: `{"generation":2,"access":{"roles":[{"kind":"ClusterRole","name":"view"}]}}`},
+		{name: "job/access/conflict", method: "PUT", target: jobs + "/job-1/access", body: `{"generation":1,"access":{"roles":[{"kind":"ClusterRole","name":"view"}]}}`},
+		{name: "job/access/missing_generation", method: "PUT", target: jobs + "/job-1/access", body: `{"access":{"roles":[{"kind":"ClusterRole","name":"view"}]}}`},
 		{name: "job/delete/ok", method: "DELETE", target: jobs + "/job-1"},
 		{name: "job/delete/missing", method: "DELETE", target: jobs + "/nope"},
 		{name: "job/stop/ok", method: "POST", target: jobs + "/job-1/stop"},
@@ -267,8 +267,8 @@ func runAnswerCases() []runCase {
 		{name: "sess/create/no_agent", method: "POST", target: sess, body: `{"name":"s3","project":"proj-1","model":"m1"}`},
 		{name: "sess/create/bad_body", method: "POST", target: sess, body: `{bad`},
 		{name: "sess/patch/ok", method: "PATCH", target: sess + "/sess-1", body: `{"spec":{"model":"m2"}}`},
-		{name: "sess/access/ok", method: "PUT", target: sess + "/sess-1/access", body: `{"generation":2,"access":{"admin":{"principals":["alice"]}}}`},
-		{name: "sess/access/conflict", method: "PUT", target: sess + "/sess-1/access", body: `{"generation":1,"access":{"admin":{"principals":["alice"]}}}`},
+		{name: "sess/access/ok", method: "PUT", target: sess + "/sess-1/access", body: `{"generation":2,"access":{"roles":[{"kind":"ClusterRole","name":"view"}]}}`},
+		{name: "sess/access/conflict", method: "PUT", target: sess + "/sess-1/access", body: `{"generation":1,"access":{"roles":[{"kind":"ClusterRole","name":"view"}]}}`},
 		{name: "sess/delete/ok", method: "DELETE", target: sess + "/sess-1"},
 		{name: "sess/start/no_worker", method: "POST", target: sess + "/sess-1/start"},
 		{name: "sess/message/no_text", method: "POST", target: sess + "/sess-1/message", body: `{}`},

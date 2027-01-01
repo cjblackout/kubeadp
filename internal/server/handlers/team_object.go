@@ -55,7 +55,7 @@ func (teamKind) DecodeCreate(w http.ResponseWriter, r *http.Request, ns string) 
 		Description string                       `json:"description,omitempty"`
 		A2A         *kubeadpv1alpha1.TeamA2ASpec `json:"a2a,omitempty"`
 	}
-	if !decodeJSON(w, r, &req, "invalid_request") || !requireName(w, req.Name, "invalid_request") {
+	if !decodeJSONBody(w, r, &req, "invalid_request", false) || !requireName(w, req.Name, "invalid_request") {
 		return nil, false
 	}
 	return &kubeadpv1alpha1.Team{
@@ -66,7 +66,7 @@ func (teamKind) DecodeCreate(w http.ResponseWriter, r *http.Request, ns string) 
 
 func (teamKind) DecodeUpdate(w http.ResponseWriter, r *http.Request, team *kubeadpv1alpha1.Team) (func(), bool) {
 	var req kubeadpv1alpha1.TeamSpec
-	if !decodeJSON(w, r, &req, "invalid_request") {
+	if !decodeJSONBody(w, r, &req, "invalid_request", false) {
 		return nil, false
 	}
 	return func() { team.Spec = req }, true
@@ -164,10 +164,11 @@ func (h *TeamHandler) MoveMember(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TargetTeam string `json:"targetTeam"`
 	}
-	if !decodeJSON(w, r, &req, "invalid_request") || req.TargetTeam == "" {
-		if req.TargetTeam == "" {
-			writeError(w, http.StatusBadRequest, "invalid_request", "targetTeam is required")
-		}
+	if !decodeJSON(w, r, &req, "invalid_request") {
+		return
+	}
+	if req.TargetTeam == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "targetTeam is required")
 		return
 	}
 	ctx := r.Context()

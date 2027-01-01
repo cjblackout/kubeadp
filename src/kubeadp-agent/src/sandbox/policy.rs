@@ -163,11 +163,36 @@ fn default_env_allow() -> Vec<String> {
     names
 }
 
-/// The `net` values the policy accepts. `shared` is the legacy alias of the
-/// default `host` (the agent keeps the pod's network namespace); `relay` is
-/// the opt-in private-namespace + unix-socket-relay mode (all three
-/// backends). Anything else is rejected at parse time.
-pub const NET_MODES: &[&str] = &["host", "shared", "relay"];
+/// The network of a sandbox, the value of `net` in the policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetMode {
+    /// `host` (the default) and its old alias `shared`: the network of the pod.
+    Pod,
+    /// `relay`: a network namespace of its own; what leaves it goes through the
+    /// proxy of the launcher (see [`super::relay`]).
+    Relay,
+    /// `none`: an empty network namespace of its own, nothing leaves it.
+    Isolated,
+}
+
+impl NetMode {
+    /// Any other value is an error, so that a typo never opens the network.
+    pub fn parse(net: &str) -> Result<Self, String> {
+        match net {
+            "host" | "shared" => Ok(Self::Pod),
+            "relay" => Ok(Self::Relay),
+            "none" => Ok(Self::Isolated),
+            other => Err(format!(
+                "unknown net value '{other}' (accepted: host, shared, relay, none)"
+            )),
+        }
+    }
+
+    /// Whether the sandbox gets a network namespace of its own.
+    pub fn is_private(self) -> bool {
+        self != Self::Pod
+    }
+}
 
 /// The environment variable carrying the long-lived claude OAuth token
 /// (`claude setup-token`) that claude-engine jobs authenticate with. Only the
@@ -233,13 +258,7 @@ pub fn default_hide() -> Vec<PathBuf> {
 /// Validates the policy `net` value. Unknown values are an error so a policy
 /// that was never parsed cannot silently select a weaker (or unknown) mode.
 fn validate_net(net: &str) -> Result<(), String> {
-    if NET_MODES.contains(&net) {
-        Ok(())
-    } else {
-        Err(format!(
-            "unknown net value '{net}' (accepted: host, shared, relay)"
-        ))
-    }
+    NetMode::parse(net).map(drop)
 }
 
 impl Default for SandboxPolicy {
@@ -258,6 +277,10 @@ impl Default for SandboxPolicy {
                 PathBuf::from("/sbin"),
                 PathBuf::from("/etc"),
                 PathBuf::from("/opt/tools"),
+                // The prebaked @opencode/plugin tree the seeded opencode
+                // config dir links into (agent images only; missing paths
+                // are skipped with a note, so other images are unaffected).
+                PathBuf::from("/opt/opencode-deps"),
             ],
             ro_binds: Vec::new(),
             shared_rw: default_shared_rw(),
@@ -330,8 +353,8 @@ impl SandboxPolicy {
     /// worktree and its git dir are readable, of a job worktree only the object
     /// store and its own admin entry are writable (a diff marks new files in the
     /// index; the run could write both), there is no private tmp, the
-    /// environment carries nothing but `PATH`, and the
-    /// network is relay-only (the caller falls back to the network of the pod
+    /// environment carries nothing but `PATH`, and there is no
+    /// network (the caller falls back to the network of the pod
     /// where the node allows no namespaces). A filter, fsmonitor or hook a run planted in
     /// the repository's config can then execute -- if at all -- only inside
     /// this sandbox (no credentials, no network, no writes beyond those of the
@@ -354,7 +377,7 @@ impl SandboxPolicy {
             agent_id: Some("one-command".to_string()),
             tmp: String::new(),
             env_allow: vec!["PATH".to_string()],
-            net: "relay".to_string(),
+            net: "none".to_string(),
             ..Default::default()
         };
         policy.rw.clear();
@@ -2061,6 +2084,7 @@ mod tests {
             "/sbin",
             "/etc",
             "/opt/tools",
+            "/opt/opencode-deps",
         ];
         assert_eq!(ro_strings, expected);
     }
@@ -2269,7 +2293,7 @@ mod tests {
         assert_eq!(p.rw, [repo.join("objects"), own.1.clone()]);
         assert!(p.shared_rw.is_empty() && p.tmp.is_empty());
         assert_eq!(p.env_allow, ["PATH"]);
-        assert_eq!(p.net, "relay");
+        assert_eq!(NetMode::parse(&p.net), Ok(NetMode::Isolated));
         for want in [&dir, &repo.join("refs"), &repo.join("config")] {
             assert!(p.ro.contains(want), "{want:?} must be readable: {:?}", p.ro);
         }
@@ -2281,6 +2305,36 @@ mod tests {
                 p.hide
             );
         }
+    }
+
+    #[test]
+    fn only_host_and_shared_keep_the_network_of_the_pod() {
+        for (net, mode) in [
+            ("host", NetMode::Pod),
+            ("shared", NetMode::Pod),
+            ("relay", NetMode::Relay),
+            ("none", NetMode::Isolated),
+        ] {
+            assert_eq!(NetMode::parse(net), Ok(mode), "{net}");
+            assert_eq!(mode.is_private(), mode != NetMode::Pod, "{net}");
+        }
+        for net in ["", "None", "bridged"] {
+            let err = NetMode::parse(net).unwrap_err();
+            assert!(err.contains("unknown net value"), "err: {err}");
+        }
+    }
+
+    #[test]
+    fn default_policy_grants_the_opencode_deps_tree_read_only() {
+        // The prebaked @opencode/plugin tree ships in the agent image and the
+        // seeded opencode config dir links into it, so every sandboxed engine
+        // must be able to read it (runc, gVisor and Kata alike).
+        assert!(
+            SandboxPolicy::default()
+                .ro
+                .contains(&PathBuf::from("/opt/opencode-deps")),
+            "the shipped opencode deps tree must be readable in every sandbox"
+        );
     }
 
     #[test]

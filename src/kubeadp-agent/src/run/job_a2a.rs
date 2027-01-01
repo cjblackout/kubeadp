@@ -15,7 +15,7 @@ use crate::core::a2a::inbox::{inbox_dir_for, now_unix, Inbox, QueuedMessage};
 use crate::core::a2a::inject::join_framed;
 use crate::core::a2a::sink::AgentSink;
 use crate::core::a2a::{a2a_rate_limited, map_job_status, A2AError, A2aTask};
-use crate::core::args::RetryArgs;
+use crate::core::args::{CompactFlag, RetryArgs};
 use crate::core::commands::{diff, kill, retry};
 use crate::core::config::Config;
 use crate::core::job::{compute_status, list_jobs, JobMetadata, JobStatus};
@@ -93,9 +93,60 @@ impl JobTarget {
         m.engine.as_deref() == Some("claude-code")
     }
 
+    /// Whether the job's engine is OpenCode: its running turn has a private
+    /// `opencode serve` child that stores A2A messages in the job's
+    /// conversation (the serve-backed idle turn).
+    fn is_opencode(m: &JobMetadata) -> bool {
+        m.engine.as_deref() == Some("opencode")
+    }
+
     /// Antigravity (and unset engine) receives only `WAKE_LINE`; its hook collects the message.
     fn is_woken_by_hook(m: &JobMetadata) -> bool {
         !matches!(m.engine.as_deref(), Some("claude-code" | "opencode"))
+    }
+
+    /// The serve-backed idle turn for a RUNNING opencode job: store every
+    /// claimed message in the job's conversation through its private
+    /// `opencode serve` child, oldest first, all-or-nothing. The synthetic id
+    /// is stable per A2A message id (a 409 for the same id counts as
+    /// delivered, so a repeated delivery is not added twice); the text is the
+    /// framed text, unchanged; the metadata records the A2A source and
+    /// identity. Any failure is `Held` (the shared ladder releases the claim;
+    /// the next pass retries).
+    fn store_via_serve(m: &JobMetadata, claimed: &[QueuedMessage]) -> ApplyOutcome {
+        let Some(pid) = m.pid else {
+            return ApplyOutcome::Held;
+        };
+        let messages = claimed
+            .iter()
+            .map(|q| {
+                (
+                    format!(
+                        "msg_{}",
+                        crate::core::a2a::inject::sanitize_synthetic_id(&q.message_id)
+                    ),
+                    q.framed.clone(),
+                    format!("A2A from {} (hop {})", q.sender, q.hop),
+                    serde_json::json!({
+                        "source": "a2a",
+                        "sender": q.sender,
+                        "message_id": q.message_id,
+                        "hop": q.hop,
+                    }),
+                )
+            })
+            .collect::<Vec<_>>();
+        let stored = crate::engine::opencode::serve::job_conversation(
+            pid as i32,
+            m.conversation_id.as_deref(),
+        )
+        .and_then(|conversation| {
+            crate::engine::opencode::serve::store_messages(&conversation, &messages)
+        });
+        match stored {
+            Ok(()) => ApplyOutcome::Applied,
+            Err(_) => ApplyOutcome::Held,
+        }
     }
 
     fn is_seen(&self, id: &str, msg_id: &str) -> bool {
@@ -187,7 +238,8 @@ impl JobTarget {
 
     fn resume_with(&self, m: &JobMetadata, prompt: &str, synth: bool) -> Result<(), SdkA2AError> {
         let (root, id) = (&self.config.state_root, &m.job_id);
-        if let (true, Some(pid)) = (compute_status(m, root) == JobStatus::Running, m.pid) {
+        let status = compute_status(m, root);
+        if let (true, Some(pid)) = (status == JobStatus::Running, m.pid) {
             let mut log_fn = |_stderr: bool, line: String| {
                 let p = JobMetadata::log_path(root, id);
                 if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(p) {
@@ -219,6 +271,13 @@ impl JobTarget {
         let args = RetryArgs {
             job_id: id.clone(),
             prompt: Some(prompt.into()),
+            // A job whose turn was interrupted is resumed as-is: its context is
+            // preserved for the new turn and never compacted on the resume.
+            compact_before_retry: if status == JobStatus::Interrupted {
+                Some(CompactFlag::Off)
+            } else {
+                None
+            },
             ..Default::default()
         };
         retry::run(&self.config, &args).map_err(|e| {
@@ -268,6 +327,7 @@ impl AgentSink for JobTarget {
     fn is_idle(&self, id: &str) -> bool {
         JobMetadata::resolve(&self.config.state_root, id).is_ok_and(|m| {
             compute_status(&m, &self.config.state_root) != JobStatus::Running
+                || Self::is_opencode(&m)
                 || (self.config.a2a_live_stdin && a2a_live::lookup(id).is_some())
         })
     }
@@ -278,6 +338,12 @@ impl AgentSink for JobTarget {
         };
         if compute_status(&m, &self.config.state_root) != JobStatus::Running {
             return self.resume_for(&m, claimed);
+        }
+        // A RUNNING opencode job has no live stdin channel: its private serve
+        // child stores the messages in the conversation (steered into the
+        // running turn at its next model step, or starting the next one).
+        if Self::is_opencode(&m) {
+            return Self::store_via_serve(&m, claimed);
         }
         if !self.config.a2a_live_stdin {
             return ApplyOutcome::Held;
@@ -469,6 +535,7 @@ mod tests {
 
     fn test_meta(id: &str, wt: PathBuf, status: JobStatus) -> JobMetadata {
         JobMetadata {
+            reason: None,
             job_id: id.into(),
             project: "test-proj".into(),
             prompt: "p".into(),

@@ -16,6 +16,13 @@ pub enum JobStatus {
     /// and conversation are preserved, no parallel slot is held, and stall/max-runtime
     /// timers do not count until resumed.
     Paused,
+    /// Waiting for its per-run credentials to be (re-)delivered after a worker
+    /// restart: the job has not ended. Once the operator delivers the
+    /// credentials it resumes in the same conversation and worktree, so the
+    /// operator keeps the Job Running (like `paused`) instead of reading the
+    /// dead process as a terminal end. Not terminal: it is an in-flight wait,
+    /// and the bound is enforced by [`crate::core::run_creds::CREDS_AWAITING_TIMEOUT`].
+    Waiting,
     Done,
     Failed,
     SelfTerminated,
@@ -26,6 +33,13 @@ pub enum JobStatus {
     /// The log shows a quota/rate-limit exhaustion signal from the upstream
     /// model provider (classified instead of waiting for the print timeout).
     QuotaExhausted,
+    /// The running turn was cut short by an interrupt (the engine emulation
+    /// stopped the process): the worktree and conversation are preserved and
+    /// the job keeps its slot until it is continued with a message or a
+    /// retry. The attempt is over (the process is gone), so the status is
+    /// terminal -- but it is not a finished job: the operator keeps the Job
+    /// Running (unlike every other terminal status).
+    Interrupted,
 }
 
 impl JobStatus {
@@ -33,12 +47,14 @@ impl JobStatus {
         match self {
             JobStatus::Running => "running",
             JobStatus::Paused => "paused",
+            JobStatus::Waiting => "waiting",
             JobStatus::Done => "done",
             JobStatus::Failed => "failed",
             JobStatus::SelfTerminated => "self-terminated",
             JobStatus::Killed => "killed",
             JobStatus::Incomplete => "incomplete",
             JobStatus::QuotaExhausted => "quota-exhausted",
+            JobStatus::Interrupted => "interrupted",
         }
     }
 
@@ -47,12 +63,14 @@ impl JobStatus {
         match s {
             "running" => Some(JobStatus::Running),
             "paused" => Some(JobStatus::Paused),
+            "waiting" => Some(JobStatus::Waiting),
             "done" => Some(JobStatus::Done),
             "failed" => Some(JobStatus::Failed),
             "self-terminated" => Some(JobStatus::SelfTerminated),
             "killed" => Some(JobStatus::Killed),
             "incomplete" => Some(JobStatus::Incomplete),
             "quota-exhausted" => Some(JobStatus::QuotaExhausted),
+            "interrupted" => Some(JobStatus::Interrupted),
             _ => None,
         }
     }
@@ -66,19 +84,22 @@ impl JobStatus {
                 | JobStatus::Killed
                 | JobStatus::Incomplete
                 | JobStatus::QuotaExhausted
+                | JobStatus::Interrupted
         )
     }
 
     /// The valid status names, in enum order, for error messages.
-    pub const ALL_NAMES: [&'static str; 8] = [
+    pub const ALL_NAMES: [&'static str; 10] = [
         "running",
         "paused",
+        "waiting",
         "done",
         "failed",
         "self-terminated",
         "killed",
         "incomplete",
         "quota-exhausted",
+        "interrupted",
     ];
 }
 
@@ -302,7 +323,7 @@ pub struct JobMetadata {
     /// Started with `--plan`: a read-only investigation where the agent must
     /// not modify files. Jobs are never removed by `result`; they are
     /// reclaimed only by an explicit `kubeadp-cli job clean <id>` or
-    /// `kubeadp-cli worker gc`.
+    /// `kubeadp-cli agent gc <agent>`.
     pub read_only: bool,
     /// The worktree was supplied externally via `--from-worktree`: cleanup
     /// must not remove the worktree or its pre-existing branch.
@@ -372,6 +393,16 @@ pub struct JobMetadata {
     /// continued again.
     #[serde(default)]
     pub continuation_count: u32,
+    /// The recorded cause of this job's non-done terminal outcome, one line,
+    /// redacted, at most 500 characters: the engine's error text (opencode
+    /// `type:"error"` event, claude error `result`, antigravity failing
+    /// result), `exit code N: last line` for plain process failures, or the
+    /// kill reason for stopped/timed-out jobs (`stopped by user`, `timed out
+    /// (max runtime reached)`). `None` for running/done jobs and rows written
+    /// before the column existed. Carried in the worker job JSON as `reason`
+    /// and surfaced in the Job CR's terminal condition message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Serde hook for [`JobMetadata::proxy`]: every JSON rendering carries the
@@ -506,6 +537,7 @@ pub(crate) fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobMetadata> {
         forked_from: row.get(34)?,
         continuation_count: row.get::<_, u32>(35)?,
         compact_before_retry: row.get::<_, Option<i64>>(36)?.map(|b| b != 0),
+        reason: row.get(37)?,
     })
 }
 
@@ -555,7 +587,10 @@ impl JobMetadata {
 
     pub fn delete(state_root: &Path, job_id: &str) -> Result<()> {
         let db = crate::state::StateDb::open(state_root)?;
-        db.jobs().delete(job_id)
+        db.jobs().delete(job_id)?;
+        // The job's entry leaves the per-job commit cache with the job.
+        crate::core::git::evict_worktree_commits(job_id);
+        Ok(())
     }
 }
 
@@ -611,7 +646,7 @@ pub fn set_job_paused(state_root: &Path, job_id: &str, paused: bool) -> Result<(
 /// but only if the row's stored status is not already `killed`.
 ///
 /// This exists for the background runner's final-status save, which races
-/// `kubeadp-cli job kill` (a separate process) writing `status = 'killed'` to the
+/// `kubeadp-cli job stop` (a separate process) writing `status = 'killed'` to the
 /// same row while the runner is still handling the child's exit. An
 /// unconditional save there could land after kill's write and clobber
 /// `killed` with a status computed from the raw SIGKILL exit code. The
@@ -697,16 +732,41 @@ pub fn save_final_status_unless_killed(
 ///
 /// Returns `true` if the row was marked killed, `false` if it belongs to a
 /// different retry attempt, is gone, or finished successfully on its own
-/// (status `done`/`killed` or a recorded exit code of 0).
-pub fn mark_job_killed(state_root: &Path, job_id: &str, expected_retry_count: u32) -> Result<bool> {
+/// (status `done`/`killed` or a recorded exit code of 0). The `reason` is the
+/// cause of the kill (`stopped by user`, `timed out (max runtime reached)`),
+/// persisted on the row so the job's terminal state says why it ended.
+pub fn mark_job_killed(
+    state_root: &Path,
+    job_id: &str,
+    expected_retry_count: u32,
+    reason: Option<&str>,
+) -> Result<bool> {
     let db = crate::state::StateDb::open(state_root)?;
-    let marked = db.jobs().mark_job_killed(job_id, expected_retry_count)?;
+    let marked = db
+        .jobs()
+        .mark_job_killed(job_id, expected_retry_count, reason)?;
     if marked {
         let _ = db
             .runs_meta()
             .set_paused(job_id, crate::engine::run::RunKind::Job, false);
     }
     Ok(marked)
+}
+
+/// Records the cause of a job's terminal outcome on its row unless the row
+/// already carries one (the kill paths write the kill reason; the first
+/// recorder of a failed outcome wins). A no-op when the row is gone or a newer
+/// attempt owns it.
+pub fn record_job_reason(
+    state_root: &Path,
+    job_id: &str,
+    expected_retry_count: u32,
+    reason: &str,
+) -> Result<()> {
+    let db = crate::state::StateDb::open(state_root)?;
+    db.jobs()
+        .set_job_reason_if_unset(job_id, expected_retry_count, reason)?;
+    Ok(())
 }
 
 /// Records a recovered `conversation_id` on a job row that has none.
@@ -837,6 +897,24 @@ pub fn is_exit_pending_in_waiter(meta: &JobMetadata) -> bool {
     })
 }
 
+/// The stored record of a job whose process ended after `meta` was read, or
+/// `None` when `meta` is still the latest state.
+fn record_saved_since(meta: &JobMetadata, state_root: &Path) -> Option<JobMetadata> {
+    if meta.pid.is_none()
+        || meta.exit_code.is_some()
+        || meta.status.is_some_and(|s| s.is_terminal())
+    {
+        return None;
+    }
+    JobMetadata::load(state_root, &meta.job_id)
+        .ok()
+        .filter(|stored| {
+            stored.exit_code.is_some()
+                || stored.status.is_some_and(|s| s.is_terminal())
+                || stored.retry_count != meta.retry_count
+        })
+}
+
 /// Computes the live job status.
 ///
 /// Precedence:
@@ -939,6 +1017,37 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
         return JobStatus::Running;
     }
 
+    // 2c'. The snapshot can be older than the end of the process: the runner
+    //      saves the exit code first and then stops tracking the pid, so the
+    //      stored record now has what this one lacks.
+    if let Some(ended) = record_saved_since(meta, state_root) {
+        return compute_status(&ended, state_root);
+    }
+
+    // 2d. A job that is waiting for its per-run credentials after a restart has
+    //     not ended: once the operator delivers them it resumes in the same
+    //     conversation and worktree. Report it as `waiting` (non-terminal) so the
+    //     operator keeps it Running and re-delivers, instead of reading the dead
+    //     process as a terminal end (which would stop the re-delivery). If the
+    //     credentials never arrive within the bound, end the job with a reason
+    //     that says so: clear the awaiting mark and fall through to classify the
+    //     dead process.
+    if !meta.status.is_some_and(|s| s.is_terminal()) {
+        match crate::core::run_creds::job_creds_awaiting(state_root, &meta.job_id) {
+            crate::core::run_creds::JobCredsAwaiting::Waiting => return JobStatus::Waiting,
+            crate::core::run_creds::JobCredsAwaiting::Expired => {
+                crate::core::run_creds::clear_job_creds_awaiting(state_root, &meta.job_id);
+                let _ = record_job_reason(
+                    state_root,
+                    &meta.job_id,
+                    meta.retry_count,
+                    "timed out waiting for per-run credentials after a restart",
+                );
+            }
+            crate::core::run_creds::JobCredsAwaiting::None => {}
+        }
+    }
+
     let log_path = JobMetadata::log_path(state_root, &meta.job_id);
 
     // 3. Use the recorded exit code from the job record.
@@ -968,7 +1077,14 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
 /// atomically persists the computed terminal status back to the metadata store.
 /// Never overwrites an already-terminal stored status.
 pub fn compute_and_persist_status(meta: &mut JobMetadata, state_root: &Path) -> JobStatus {
-    let status = compute_status(meta, state_root);
+    let mut status = compute_status(meta, state_root);
+    // An old snapshot has no exit code: saving it would erase the stored one.
+    if status.is_terminal() {
+        if let Some(ended) = record_saved_since(meta, state_root) {
+            *meta = ended;
+            status = compute_status(meta, state_root);
+        }
+    }
     let stored_is_terminal = meta.status.is_some_and(|s| s.is_terminal());
     if status.is_terminal() && !stored_is_terminal {
         if let Ok(true) = save_final_status_unless_killed(
@@ -993,6 +1109,21 @@ pub fn compute_and_persist_status(meta: &mut JobMetadata, state_root: &Path) -> 
                 meta,
                 &JobMetadata::log_path(state_root, &meta.job_id),
             );
+            // Record WHY a non-done job ended: the engine's error text, or
+            // `exit code N: last line` for a plain process failure. A killed
+            // row already carries its kill reason (written by the kill
+            // paths), and `record_job_reason` never overwrites it.
+            if status != JobStatus::Done && meta.reason.is_none() {
+                let log_path = JobMetadata::log_path(state_root, &meta.job_id);
+                if let Some(cause) = extract_failure_cause(
+                    meta.engine.as_deref(),
+                    &read_log_tail_pub(&log_path),
+                    meta.exit_code,
+                ) {
+                    meta.reason = Some(cause.clone());
+                    let _ = record_job_reason(state_root, &meta.job_id, meta.retry_count, &cause);
+                }
+            }
         }
     }
     status
@@ -1596,7 +1727,7 @@ fn json_object_line(line: &str) -> Option<serde_json::Value> {
 ///
 /// The structured-line recognition rules live ONLY here; every structured
 /// consumer (`scan_final_structured`, the status determination,
-/// `extract_final_response`, and `commands::result::final_error_text`) goes
+/// `extract_final_response`, and `final_error_text`) goes
 /// through this single helper, so both shapes work unchanged.
 pub(crate) fn structured_value(line: &str) -> Option<(String, serde_json::Value)> {
     let val = json_object_line(line)?;
@@ -1766,10 +1897,17 @@ pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobSt
         return JobStatus::QuotaExhausted;
     }
 
-    // antigravity terminated pending background tasks on exit, or the engine
-    // emulation interrupted the run: the work is not actually done, so the
-    // job is Incomplete regardless of the recorded exit code or structured status.
-    if pending_bg_task || has_engine_interrupt_signal(current) {
+    // The engine emulation interrupted the run (the operator's interrupt
+    // action): a distinct, non-finished status -- the worktree and
+    // conversation are preserved and the job keeps its slot until it is
+    // continued with a message or a retry.
+    if has_engine_interrupt_signal(current) {
+        return JobStatus::Interrupted;
+    }
+    // antigravity terminated pending background tasks on exit: the work is
+    // not actually done, so the job is Incomplete regardless of the recorded
+    // exit code or structured status.
+    if pending_bg_task {
         return JobStatus::Incomplete;
     }
 
@@ -2005,6 +2143,112 @@ pub(crate) fn claude_fallback_error_text(log: &str) -> Option<String> {
     last_non_json_line(last_attempt)
 }
 
+/// The maximum length (characters) of the cause recorded on a job row (and
+/// thus carried in the Job CR's terminal condition message): long enough for
+/// a meaningful engine error, short enough to stay one readable line.
+pub const FAILURE_CAUSE_MAX_LEN: usize = 500;
+
+/// Returns the `error` field of the last recognized structured result
+/// (terminal status: SUCCESS / ERROR / FAILED / FAILURE, case-insensitive),
+/// if that result carries one.
+pub fn final_error_text(log: &str) -> Option<String> {
+    let mut last: Option<Option<String>> = None;
+    for line in log.lines() {
+        // A claude stream-json terminal line (`result`/`system` with
+        // `type`), which `structured_value`'s antigravity status-field recognition
+        // would skip: its error text is the `error`/`message` payload.
+        if let Some((st, text)) = claude_structured_text(line) {
+            last = Some(if matches!(st, StructuredStatus::Error) {
+                Some(text)
+            } else {
+                None
+            });
+            continue;
+        }
+        let Some((status, v)) = structured_value(line) else {
+            continue;
+        };
+        // Terminal structured statuses: the success token plus the failure
+        // spellings (case-insensitive). Anything else is skipped, keeping
+        // the scan running at earlier lines.
+        match status.to_ascii_uppercase().as_str() {
+            "SUCCESS" | "ERROR" | "FAILED" | "FAILURE" => {}
+            _ => continue,
+        }
+        last = Some(
+            v.get("error")
+                .and_then(|e| e.as_str())
+                .map(|s| s.to_string()),
+        );
+    }
+    let Some(err) = last.and_then(|e| e) else {
+        // Defect 2 fallback (_HL-71 S1_): no terminal error line was found, but
+        // a failed claude job may still carry its reason text in a synthetic
+        // `assistant` message (`model:"<synthetic>"`) or in the plain-text
+        // stderr tail of the log. Surface that instead of an empty `error`.
+        return claude_fallback_error_text(log);
+    };
+    if err.trim().is_empty() {
+        return claude_fallback_error_text(log);
+    }
+    Some(err)
+}
+
+/// The last plain-text line of the most recent attempt: not blank, not a
+/// JSON-object event line, and not a worker control line
+/// (`[agent-run:ctl] ...`) -- the stderr tail of a process that died
+/// without a structured result.
+fn last_plain_failure_line(log: &str) -> Option<String> {
+    last_attempt_log(log)
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| {
+            !l.is_empty() && json_object_line(l).is_none() && !l.starts_with(WORKER_CONTROL_PREFIX)
+        })
+        .map(ToOwned::to_owned)
+}
+
+/// Extracts the cause of a job's failed outcome from its log, for recording
+/// on the job row: the engine's error text for structured engines (the last
+/// `type:"error"` event for opencode; the last terminal structured result
+/// for claude-code and antigravity), or -- for a plain process failure --
+/// the last plain log line, prefixed with the exit code when it is known.
+/// The result is one line with secrets redacted, at most
+/// [`FAILURE_CAUSE_MAX_LEN`] characters; `None` when nothing usable was
+/// found.
+pub fn extract_failure_cause(
+    engine: Option<&str>,
+    log: &str,
+    exit_code: Option<i32>,
+) -> Option<String> {
+    let raw = match engine {
+        Some("opencode") => extract_opencode_error(log).or_else(|| final_error_text(log)),
+        _ => final_error_text(log),
+    }
+    .or_else(|| {
+        last_plain_failure_line(log).map(|line| match exit_code {
+            Some(code) => format!("exit code {code}: {line}"),
+            None => line,
+        })
+    });
+    normalize_failure_cause(raw)
+}
+
+/// Collapses `raw` to a single line, redacts secrets and truncates it to
+/// [`FAILURE_CAUSE_MAX_LEN`] characters. `None` when the result is empty.
+fn normalize_failure_cause(raw: Option<String>) -> Option<String> {
+    let one_line = raw?.split_whitespace().collect::<Vec<_>>().join(" ");
+    let redacted = crate::core::redact::redact_secrets(one_line.as_bytes());
+    let redacted = String::from_utf8_lossy(&redacted);
+    let truncated = crate::core::hindsight::truncate_chars(&redacted, FAILURE_CAUSE_MAX_LEN);
+    if truncated.trim().is_empty() {
+        None
+    } else {
+        Some(truncated)
+    }
+}
+
 /// Status classification for a claude stream-json job log (E5).
 ///
 /// Rules, mirroring the antigravity taxonomy on the claude contract:
@@ -2038,8 +2282,11 @@ pub fn determine_status_from_claude(exit_code: Option<i32>, log: &str) -> JobSta
         return JobStatus::QuotaExhausted;
     }
 
+    // The engine emulation interrupted the run: a distinct, non-finished
+    // status (the worktree and conversation are preserved; the job keeps its
+    // slot until it is continued with a message or a retry).
     if has_engine_interrupt_signal(last_attempt_log(log)) {
-        return JobStatus::Incomplete;
+        return JobStatus::Interrupted;
     }
 
     match exit_code {
@@ -2103,8 +2350,11 @@ pub fn determine_status_from_opencode(exit_code: Option<i32>, log: &str) -> JobS
         return JobStatus::QuotaExhausted;
     }
 
+    // The engine emulation interrupted the run: a distinct, non-finished
+    // status (the worktree and conversation are preserved; the job keeps its
+    // slot until it is continued with a message or a retry).
     if has_engine_interrupt_signal(current) {
-        return JobStatus::Incomplete;
+        return JobStatus::Interrupted;
     }
 
     // The terminal `error` event (present when opencode exits 1 on a failed
@@ -3472,6 +3722,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
 
         meta.save(temp_dir.path()).unwrap();
@@ -3493,6 +3744,218 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         assert_eq!(reloaded.job_id, "roundtrip");
         // Still exactly one row.
         assert_eq!(list_jobs(temp_dir.path(), None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_job_reason_round_trips() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let mut meta = make_test_metadata("reason1", "p", 0);
+        meta.status = Some(JobStatus::Failed);
+        meta.exit_code = Some(1);
+        meta.reason = Some("exit code 1: Model unavailable".to_string());
+        meta.save(temp_dir.path()).unwrap();
+
+        let loaded = JobMetadata::load(temp_dir.path(), "reason1").unwrap();
+        assert_eq!(
+            loaded.reason.as_deref(),
+            Some("exit code 1: Model unavailable"),
+            "the recorded cause must round-trip through the state db"
+        );
+
+        // list() carries it too (the worker job list JSON serializes it).
+        let all = list_jobs(temp_dir.path(), None).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            all[0].reason.as_deref(),
+            Some("exit code 1: Model unavailable")
+        );
+
+        // Re-saving without a reason must NOT clobber the recorded cause
+        // (save upserts the whole row; the in-memory meta carries the value).
+        let mut updated = loaded.clone();
+        updated.exit_code = Some(1);
+        updated.save(temp_dir.path()).unwrap();
+        assert_eq!(
+            JobMetadata::load(temp_dir.path(), "reason1")
+                .unwrap()
+                .reason
+                .as_deref(),
+            Some("exit code 1: Model unavailable")
+        );
+
+        // A job with no recorded cause stays None.
+        let bare = make_test_metadata("reason2", "p", 0);
+        bare.save(temp_dir.path()).unwrap();
+        assert_eq!(
+            JobMetadata::load(temp_dir.path(), "reason2")
+                .unwrap()
+                .reason,
+            None
+        );
+    }
+
+    #[test]
+    fn test_mark_job_killed_records_the_kill_reason() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let mut meta = make_test_metadata("kmkreason", "p", 0);
+        meta.status = Some(JobStatus::Running);
+        meta.pid = Some(999);
+        meta.save(temp_dir.path()).unwrap();
+
+        assert!(mark_job_killed(temp_dir.path(), "kmkreason", 0, Some("stopped by user")).unwrap());
+        let reloaded = JobMetadata::load(temp_dir.path(), "kmkreason").unwrap();
+        assert_eq!(reloaded.status, Some(JobStatus::Killed));
+        assert_eq!(reloaded.exit_code, Some(137));
+        assert_eq!(
+            reloaded.reason.as_deref(),
+            Some("stopped by user"),
+            "the kill reason must be persisted on the killed row"
+        );
+
+        // A kill without a reason leaves no cause behind.
+        let mut other = make_test_metadata("kmknoreason", "p", 0);
+        other.status = Some(JobStatus::Running);
+        other.pid = Some(998);
+        other.save(temp_dir.path()).unwrap();
+        assert!(mark_job_killed(temp_dir.path(), "kmknoreason", 0, None).unwrap());
+        let reloaded = JobMetadata::load(temp_dir.path(), "kmknoreason").unwrap();
+        assert_eq!(reloaded.status, Some(JobStatus::Killed));
+        assert_eq!(reloaded.reason, None);
+    }
+
+    #[test]
+    fn test_claim_retry_attempt_clears_the_recorded_reason() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let mut meta = make_test_metadata("retryreason", "p", 0);
+        meta.status = Some(JobStatus::Failed);
+        meta.exit_code = Some(1);
+        meta.reason = Some("exit code 1: old attempt's error".to_string());
+        meta.save(temp_dir.path()).unwrap();
+
+        let db = crate::state::StateDb::open(temp_dir.path()).unwrap();
+        db.jobs().claim_retry_attempt("retryreason", 0).unwrap();
+
+        let reloaded = JobMetadata::load(temp_dir.path(), "retryreason").unwrap();
+        assert_eq!(reloaded.retry_count, 1);
+        assert_eq!(
+            reloaded.reason, None,
+            "a retry starts a fresh attempt: the previous attempt's cause must not leak into it"
+        );
+
+        // The cause of the ended attempt arrives late: the new one keeps clear.
+        record_job_reason(temp_dir.path(), "retryreason", 0, "late").unwrap();
+        let reason = |id| JobMetadata::load(temp_dir.path(), id).unwrap().reason;
+        assert_eq!(reason("retryreason"), None);
+        record_job_reason(temp_dir.path(), "retryreason", 1, "own").unwrap();
+        assert_eq!(reason("retryreason").as_deref(), Some("own"));
+    }
+
+    #[test]
+    fn test_extract_failure_cause_opencode_error_event() {
+        let log = r#"{"type":"step_start"}
+{"type":"error","error":{"data":{"message":"Model unavailable: provider/no-such-model"}}}
+"#;
+        assert_eq!(
+            extract_failure_cause(Some("opencode"), log, Some(1)).as_deref(),
+            Some("Model unavailable: provider/no-such-model")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_claude_error_result() {
+        let log = r#"{"type":"system","subtype":"init","session_id":"s1"}
+{"type":"result","subtype":"error_during_execution","is_error":true,"error":"API Error: 404 model not found"}
+"#;
+        assert_eq!(
+            extract_failure_cause(Some("claude-code"), log, Some(1)).as_deref(),
+            Some("API Error: 404 model not found")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_antigravity_failing_result() {
+        let log = r#"{"conversation_id":"c1","status":"FAILED","response":"","error":"build broke"}
+"#;
+        assert_eq!(
+            extract_failure_cause(Some("antigravity"), log, Some(1)).as_deref(),
+            Some("build broke")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_plain_stderr_fallback() {
+        let log = "starting engine\npanic in provider: no such host\n";
+        assert_eq!(
+            extract_failure_cause(Some("opencode"), log, Some(101)).as_deref(),
+            Some("exit code 101: panic in provider: no such host")
+        );
+        // Without a known exit code the bare line is the cause.
+        assert_eq!(
+            extract_failure_cause(None, log, None).as_deref(),
+            Some("panic in provider: no such host")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_skips_json_and_control_lines() {
+        let log = "starting\n[agent-run:ctl] process started pid 123\n";
+        assert_eq!(
+            extract_failure_cause(None, log, Some(1)).as_deref(),
+            Some("exit code 1: starting")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_scopes_to_latest_attempt() {
+        let log = r#"{"type":"error","error":{"data":{"message":"first attempt died"}}}
+==================== RETRY AT 2026-12-31T00:00:00Z
+====================
+plain line from attempt two
+"#;
+        assert_eq!(
+            extract_failure_cause(Some("opencode"), log, Some(1)).as_deref(),
+            Some("exit code 1: plain line from attempt two")
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_redacts_secrets() {
+        let log = "fatal: API_KEY=supersecretpassword123 leaked in stderr\n";
+        let cause = extract_failure_cause(None, log, Some(1)).unwrap();
+        assert!(
+            !cause.contains("supersecretpassword123"),
+            "secret values must be redacted from the recorded cause: {cause}"
+        );
+        assert!(
+            cause.contains("exit code 1: fatal"),
+            "line must survive: {cause}"
+        );
+    }
+
+    #[test]
+    fn test_extract_failure_cause_is_one_line_and_bounded() {
+        // An engine error of several lines collapses to one line.
+        let log = r#"{"type":"error","error":{"data":{"message":"multi\nline\nerror"}}}"#;
+        let cause = extract_failure_cause(Some("opencode"), log, Some(3)).unwrap();
+        assert_eq!(cause, "multi line error");
+        // Of plain output only the last line counts.
+        let cause = extract_failure_cause(None, "one\ntwo\nthree\n", Some(3)).unwrap();
+        assert_eq!(cause, "exit code 3: three");
+
+        // Long input is truncated to the bound.
+        let long = "x".repeat(900);
+        let cause = extract_failure_cause(None, &format!("boom {long}\n"), Some(2)).unwrap();
+        assert!(
+            cause.chars().count() <= FAILURE_CAUSE_MAX_LEN,
+            "cause must stay within the bound, got {} chars",
+            cause.chars().count()
+        );
+
+        // Nothing usable -> None.
+        assert_eq!(extract_failure_cause(None, "", Some(1)), None);
+        assert_eq!(extract_failure_cause(None, "\n  \n", Some(1)), None);
+        let only_json = "{\"type\":\"step_start\"}\n";
+        assert_eq!(extract_failure_cause(None, only_json, Some(1)), None);
     }
 
     #[test]
@@ -3822,6 +4285,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         }
     }
 
@@ -3971,7 +4435,8 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         });
 
         // Newest first; the newest (== the job's tip) is what becomes `commit`.
-        let commits = crate::core::git::worktree_job_commits(&wt, "main", None);
+        let commits =
+            crate::core::git::worktree_job_commits(&wt, "main", None, "job-commits-two", true);
         assert_eq!(commits.len(), 2, "two job commits: {commits:?}");
         assert_eq!(commits[0], tip, "newest commit is the tip: {commits:?}");
         // The base commit is never reported as one of the job's commits.
@@ -3991,15 +4456,23 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             git_in(&empty, &["commit", "-q", "-m", "base"]).ok_or(())?;
             Ok(())
         });
-        let none = crate::core::git::worktree_job_commits(&empty, "main", None);
+        let none =
+            crate::core::git::worktree_job_commits(&empty, "main", None, "job-commits-none", true);
         assert!(none.is_empty(), "no job commits -> empty: {none:?}");
 
         // A missing worktree and an empty base ref both yield none.
+        assert!(crate::core::git::worktree_job_commits(
+            &temp.path().join("nope"),
+            "main",
+            None,
+            "job-commits-missing",
+            true
+        )
+        .is_empty());
         assert!(
-            crate::core::git::worktree_job_commits(&temp.path().join("nope"), "main", None)
+            crate::core::git::worktree_job_commits(&wt, "", None, "job-commits-nobase", true)
                 .is_empty()
         );
-        assert!(crate::core::git::worktree_job_commits(&wt, "", None).is_empty());
     }
 
     #[test]
@@ -4197,6 +4670,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
 
         let status = compute_status(&meta, temp_dir.path());
@@ -4277,7 +4751,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         meta.retry_prompt = Some("do it again".to_string());
         meta.save(temp_dir.path()).unwrap();
 
-        let applied = mark_job_killed(temp_dir.path(), "kmk01", 1).unwrap();
+        let applied = mark_job_killed(temp_dir.path(), "kmk01", 1, None).unwrap();
         assert!(applied, "helper must apply for the expected retry_count");
         let reloaded = JobMetadata::load(temp_dir.path(), "kmk01").unwrap();
         assert_eq!(reloaded.status, Some(JobStatus::Killed));
@@ -4297,7 +4771,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         other.retry_count = 5;
         other.conversation_id = Some("conv-7".to_string());
         other.save(temp_dir.path()).unwrap();
-        let applied = mark_job_killed(temp_dir.path(), "kmk02", 6).unwrap();
+        let applied = mark_job_killed(temp_dir.path(), "kmk02", 6, None).unwrap();
         assert!(!applied, "a newer retry_count must skip the kill update");
         let reloaded = JobMetadata::load(temp_dir.path(), "kmk02").unwrap();
         assert_eq!(reloaded.status, None);
@@ -4318,7 +4792,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         done.exit_code = Some(0);
         done.save(temp_dir.path()).unwrap();
 
-        let applied = mark_job_killed(temp_dir.path(), "kmkdone", 0).unwrap();
+        let applied = mark_job_killed(temp_dir.path(), "kmkdone", 0, None).unwrap();
         assert!(
             !applied,
             "mark_job_killed must refuse a row that is already done"
@@ -4342,7 +4816,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         signalled.exit_code = Some(143);
         signalled.save(temp_dir.path()).unwrap();
         assert!(
-            mark_job_killed(temp_dir.path(), "kmksig", 0).unwrap(),
+            mark_job_killed(temp_dir.path(), "kmksig", 0, None).unwrap(),
             "a row carrying our signal's exit 143 must become killed"
         );
         let reloaded = JobMetadata::load(temp_dir.path(), "kmksig").unwrap();
@@ -4353,7 +4827,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         bare.exit_code = Some(143);
         bare.save(temp_dir.path()).unwrap();
         assert!(
-            mark_job_killed(temp_dir.path(), "kmkbare", 0).unwrap(),
+            mark_job_killed(temp_dir.path(), "kmkbare", 0, None).unwrap(),
             "an exit-143 row with no status stamped must become killed"
         );
         let reloaded = JobMetadata::load(temp_dir.path(), "kmkbare").unwrap();
@@ -4365,7 +4839,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         killed.status = Some(JobStatus::Killed);
         killed.exit_code = Some(137);
         killed.save(temp_dir.path()).unwrap();
-        assert!(!mark_job_killed(temp_dir.path(), "kmkdone2", 0).unwrap());
+        assert!(!mark_job_killed(temp_dir.path(), "kmkdone2", 0, None).unwrap());
         let reloaded = JobMetadata::load(temp_dir.path(), "kmkdone2").unwrap();
         assert_eq!(reloaded.status, Some(JobStatus::Killed));
         assert_eq!(reloaded.exit_code, Some(137));
@@ -4376,7 +4850,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         running.status = Some(JobStatus::Running);
         running.pid = Some(999);
         running.save(temp_dir.path()).unwrap();
-        assert!(mark_job_killed(temp_dir.path(), "kmkrund", 0).unwrap());
+        assert!(mark_job_killed(temp_dir.path(), "kmkrund", 0, None).unwrap());
         let reloaded = JobMetadata::load(temp_dir.path(), "kmkrund").unwrap();
         assert_eq!(reloaded.status, Some(JobStatus::Killed));
         assert_eq!(reloaded.exit_code, Some(137));
@@ -4389,7 +4863,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         stale.status = Some(JobStatus::Running);
         stale.save(temp_dir.path()).unwrap();
         assert!(
-            !mark_job_killed(temp_dir.path(), "kmkstale", 2).unwrap(),
+            !mark_job_killed(temp_dir.path(), "kmkstale", 2, None).unwrap(),
             "a stale retry_count must skip the kill update"
         );
         let reloaded = JobMetadata::load(temp_dir.path(), "kmkstale").unwrap();
@@ -5897,6 +6371,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         dead_meta.save(state_root).unwrap();
 
@@ -5996,6 +6471,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(state_root).unwrap();
 
@@ -6088,20 +6564,75 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
     }
 
     #[test]
-    fn engine_interrupt_marker_classifies_as_incomplete_across_engines() {
+    fn engine_interrupt_marker_classifies_as_interrupted_across_engines() {
         let log = "[engine interrupt] job 'j1' (PID 42) interrupted (engine emulation).\n";
         assert_eq!(
             determine_status_from_signals(Some(143), log),
-            JobStatus::Incomplete
+            JobStatus::Interrupted
         );
         assert_eq!(
             determine_status_from_claude(Some(143), log),
-            JobStatus::Incomplete
+            JobStatus::Interrupted
         );
         assert_eq!(
             determine_status_from_opencode(Some(143), log),
+            JobStatus::Interrupted
+        );
+        // The interrupt status is terminal for the attempt (the process is
+        // gone) but parseable back from its wire form.
+        assert!(JobStatus::Interrupted.is_terminal());
+        assert_eq!(JobStatus::Interrupted.as_str(), "interrupted");
+        assert_eq!(
+            JobStatus::parse("interrupted"),
+            Some(JobStatus::Interrupted)
+        );
+    }
+
+    #[test]
+    fn pending_background_task_still_classifies_as_incomplete() {
+        // The antigravity background-task cutoff signal (distinct from the
+        // engine interrupt) stays Incomplete.
+        let log = "terminating 1 background task(s) on exit\n";
+        assert_eq!(
+            determine_status_from_signals(Some(0), log),
             JobStatus::Incomplete
         );
+    }
+
+    /// A status request that read the record just before the process ended
+    /// neither reports nor stores an end without its exit code.
+    #[test]
+    fn a_snapshot_from_before_the_end_does_not_hide_the_exit_code() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let state_root = tmp.path();
+        let log_path = JobMetadata::log_path(state_root, "job-late");
+        std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        std::fs::write(&log_path, "some work, no structured output\n").unwrap();
+        let mut before = make_test_metadata("job-late", "workspace", 0);
+        before.engine = Some("antigravity".into());
+        before.status = Some(JobStatus::Running);
+        before.pid = Some(999_998);
+        before.save(state_root).unwrap();
+
+        // The runner saves the end; the reader still holds the old record.
+        save_final_status_unless_killed(
+            state_root,
+            "job-late",
+            JobStatus::Incomplete,
+            Some(0),
+            None,
+            Some(0),
+        )
+        .unwrap();
+
+        assert_eq!(compute_status(&before, state_root), JobStatus::Incomplete);
+        assert_eq!(
+            compute_and_persist_status(&mut before, state_root),
+            JobStatus::Incomplete
+        );
+        let stored = JobMetadata::load(state_root, "job-late").unwrap();
+        assert_eq!(stored.status, Some(JobStatus::Incomplete));
+        assert_eq!(stored.exit_code, Some(0));
     }
 
     #[test]
@@ -6150,6 +6681,104 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
                 "{engine} must converge to Done when no waiter is tracked after worker restart"
             );
         }
+    }
+
+    #[test]
+    fn compute_status_reports_waiting_for_a_job_awaiting_credentials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path();
+        let job_id = "job-await-creds";
+        let log_path = JobMetadata::log_path(state_root, job_id);
+        std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        // An empty log: a dead process with no exit code would otherwise
+        // classify as SelfTerminated, which the operator would read as the end.
+        std::fs::write(&log_path, "").unwrap();
+
+        let mut meta = make_test_metadata(job_id, "workspace", 0);
+        meta.pid = Some(u32::MAX); // a dead pid
+        meta.status = Some(JobStatus::Running);
+        meta.started_at = Some(Utc::now() - Duration::minutes(5));
+
+        assert_eq!(
+            compute_status(&meta, state_root),
+            JobStatus::SelfTerminated,
+            "without the awaiting mark the dead process is SelfTerminated"
+        );
+
+        // Once it is waiting for its per-run credentials it is not at its end.
+        crate::core::run_creds::set_job_creds_awaiting(state_root, job_id);
+        assert_eq!(
+            compute_status(&meta, state_root),
+            JobStatus::Waiting,
+            "a job awaiting its credentials reports waiting, not a terminal end"
+        );
+        assert!(
+            !JobStatus::Waiting.is_terminal(),
+            "waiting must be non-terminal so the operator keeps the job running"
+        );
+    }
+
+    #[test]
+    fn a_stopped_job_no_longer_waits_for_its_credentials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = crate::core::config::Config {
+            state_root: tmp.path().to_path_buf(),
+            ..Default::default()
+        };
+        let mut meta = make_test_metadata("job-await-stop", "workspace", 0);
+        meta.pid = Some(u32::MAX); // a dead pid
+        meta.status = Some(JobStatus::Running);
+        meta.started_at = Some(Utc::now() - Duration::minutes(5));
+        meta.save(tmp.path()).unwrap();
+        crate::core::run_creds::set_job_creds_awaiting(tmp.path(), &meta.job_id);
+
+        let output = crate::core::commands::kill::run_exact(&config, &meta.job_id).unwrap();
+
+        assert_eq!(output.data["terminated"], true);
+        assert!(!crate::core::run_creds::is_job_creds_awaiting(
+            tmp.path(),
+            &meta.job_id
+        ));
+        let stopped = JobMetadata::load(tmp.path(), &meta.job_id).unwrap();
+        assert_eq!(compute_status(&stopped, tmp.path()), JobStatus::Killed);
+    }
+
+    #[test]
+    fn compute_status_ends_a_job_awaiting_credentials_past_the_bound() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path();
+        let job_id = "job-await-creds-timeout";
+        let log_path = JobMetadata::log_path(state_root, job_id);
+        std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        std::fs::write(&log_path, "").unwrap();
+
+        let mut meta = make_test_metadata(job_id, "workspace", 0);
+        meta.pid = Some(u32::MAX);
+        meta.status = Some(JobStatus::Running);
+        meta.started_at = Some(Utc::now() - Duration::minutes(5));
+
+        // An awaiting mark older than the bound: the wait has timed out.
+        crate::core::run_creds::set_job_creds_awaiting(state_root, job_id);
+        let marker = state_root.join("creds-awaiting").join("jobs").join(job_id);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        std::fs::write(
+            &marker,
+            (now - crate::core::run_creds::CREDS_AWAITING_TIMEOUT - 5).to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            compute_status(&meta, state_root),
+            JobStatus::SelfTerminated,
+            "a timed-out credentials wait ends the job, it does not wait forever"
+        );
+        assert!(
+            !crate::core::run_creds::is_job_creds_awaiting(state_root, job_id),
+            "the awaiting mark must be cleared so the job is not reported waiting again"
+        );
     }
 
     #[test]

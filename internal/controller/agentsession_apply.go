@@ -39,12 +39,30 @@ const (
 	SessionReasonRequiresPodRoll = "RequiresPodRoll"
 	// SessionReasonApplyFailed indicates applying the session configuration to the daemon failed.
 	SessionReasonApplyFailed = "ApplyFailed"
+	// SessionReasonDeleteWaitingForAgent indicates the deletion of the session
+	// waits for the agent to confirm the removal of its session state.
+	SessionReasonDeleteWaitingForAgent = "DeleteWaitingForAgent"
+
+	// SessionConditionRepositoryInSync reports whether the repository of the
+	// session (spec.repo) is in step with the spec.
+	SessionConditionRepositoryInSync = "RepositoryInSync"
+	// SessionReasonRepoInSync indicates the repository is in step with spec.repo.
+	SessionReasonRepoInSync = "InSync"
+	// SessionReasonRepoMovedAside indicates the session-clone init container
+	// moved the previous clone aside because spec.repo.url changed; the message
+	// names the kept folder.
+	SessionReasonRepoMovedAside = "MovedAside"
+	// SessionReasonRefChangeBlocked indicates a changed spec.repo.ref was not
+	// checked out because it would have lost work; the message names the reason
+	// and the way out.
+	SessionReasonRefChangeBlocked = "RefChangeBlocked"
 
 	sessionMinBackoff = 5 * time.Second
 	sessionMaxBackoff = 2 * time.Minute
+	// sessionDeleteWaitRequeue is how often a session being deleted is checked
+	// while it waits for the agent to confirm the removal.
+	sessionDeleteWaitRequeue = 30 * time.Second
 )
-
-var sessionDeleteTimeout = 2 * time.Minute
 
 func (r *AgentSessionReconciler) ensureSessionFinalizer(ctx context.Context, session *kubeadpv1alpha1.AgentSession) error {
 	if controllerutil.ContainsFinalizer(session, kubeadpv1alpha1.AgentSessionFinalizer) {
@@ -84,25 +102,35 @@ func (r *AgentSessionReconciler) reconcileSessionDeletion(ctx context.Context, s
 
 	var agent kubeadpv1alpha1.Agent
 	err := r.Get(ctx, client.ObjectKey{Namespace: session.Namespace, Name: session.Spec.AgentRef.Name}, &agent)
-	if err == nil && AgentHasFeature(&agent, kubeadp.FeatureSessionsApply) {
-		workerClient, clientErr := buildWorkerClientForAgent(ctx, r.Client, &agent)
-		if clientErr == nil {
-			delErr := workerClient.DeleteSession(ctx, session.Name)
-			if delErr == nil || kubeadp.IsNotFound(delErr) {
-				return ctrl.Result{}, r.removeSessionFinalizer(ctx, session)
-			}
+	if err != nil {
+		if !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, err
 		}
-		if session.DeletionTimestamp != nil && time.Since(session.DeletionTimestamp.Time) >= sessionDeleteTimeout {
-			if r.Recorder != nil {
-				r.Recorder.Eventf(session, nil, corev1.EventTypeWarning, "DeleteSessionTimeout", "DeleteSession",
-					"Timed out waiting to delete session %s from daemon after %s; removing finalizer", session.Name, sessionDeleteTimeout)
-			}
+		// The agent is gone; the session (owned by the agent) cannot wait for it.
+		return ctrl.Result{}, r.removeSessionFinalizer(ctx, session)
+	}
+	// An agent that is being deleted takes its sessions with it: the daemon dies
+	// with it, so nothing can keep the session alive any more.
+	if !agent.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, r.removeSessionFinalizer(ctx, session)
+	}
+	if !AgentHasFeature(&agent, kubeadp.FeatureSessionsApply) {
+		// An old daemon holds no live session state; nothing to ask for.
+		return ctrl.Result{}, r.removeSessionFinalizer(ctx, session)
+	}
+	// The session state is confirmed removed by the daemon before the session
+	// object may go. While the worker is explicitly reported unreachable the
+	// request would only hang until its timeout, so the wait starts without it.
+	if meta.IsStatusConditionFalse(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable) {
+		return r.reportSessionDeleteWaiting(ctx, session)
+	}
+	workerClient, clientErr := buildWorkerClientForAgent(ctx, r.Client, &agent)
+	if clientErr == nil {
+		if delErr := workerClient.DeleteSession(ctx, session.Name); delErr == nil || kubeadp.IsNotFound(delErr) {
 			return ctrl.Result{}, r.removeSessionFinalizer(ctx, session)
 		}
-		return ctrl.Result{RequeueAfter: sessionMinBackoff}, nil
 	}
-
-	return ctrl.Result{}, r.removeSessionFinalizer(ctx, session)
+	return r.reportSessionDeleteWaiting(ctx, session)
 }
 
 // reconcileSessionAccess reconciles the session's own access bindings, prunes

@@ -35,6 +35,8 @@ Users authenticate with Kubernetes bearer tokens verified via `TokenReview`, or 
 
 Every Job, and every Session unless its sandbox is turned off, executes with a private `/tmp` and its own `HOME` directory inside an OS sandbox. Only controller-created mounts and explicitly granted paths or environment variables are visible inside the sandbox. The Agent's `MountsVisible` condition flags any extra mount or environment variable hidden by the sandbox.
 
+In the opt-in `relay` network mode, the run's egress goes through a filtered proxy: the proxy runs in its own child process in the Agent pod's network namespace (not inside any run namespace), refuses loopback and link-local destinations, holds no run credential or secret, and dies with the launcher that started it. A failed proxy aborts the launch. Helper processes a run spawns (such as `git` in a worktree) are given a policy without the run's message-socket or per-run credentials folders, so a job that ends while a helper runs cannot fail the helper with a vanished mount. Leftover per-run message-socket folders are swept by the daemon at startup and periodically, and the folder of a running job or session is never removed.
+
 ## Share links
 
 Enabled `AgentSession` share links serve `/s/{token}` outside the authentication middleware. They default to `readOnly: true` and support `expiresAt` and `allowedIPs`. See [Share links](../user-guide/share-links.md).
