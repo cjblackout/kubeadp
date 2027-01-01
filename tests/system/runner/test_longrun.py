@@ -1,46 +1,88 @@
 # Copyright Contributors to the kubeadp project
-"""The single evaluation of the `long run` area is not a no-op.
+"""The long run's evaluation is not a no-op.
 
-It must reject the three defects the area exists to catch -- a leak, a
-missed schedule and a doubled line -- and accept the flat, healthy series.
-A green test that proved nothing here would be worse than an open point.
+Every rule rejects the defect its line names and accepts the healthy series:
+a flat memory that drifts, a thousand jobs that leak, a schedule that misses
+or doubles a run, a viewer that doubles a line, a store that keeps growing,
+runs that are lost.  A green test that proves nothing is worse than an open
+point, so each rule is checked both ways here, offline, on recorded series.
 """
 
+import sys
 import unittest
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parent)]
 
 import longrun as lr
 
 
-class Evaluate(unittest.TestCase):
-    def test_flat_is_healthy(self):
-        self.assertTrue(lr.evaluate("flat", lr.flat())[0])
+class Rules(unittest.TestCase):
+    def _ok(self, *a, **k):
+        ok, detail = lr.evaluate(*a, **k)
+        self.assertTrue(ok, detail)
 
-    def test_leak_is_rejected(self):
-        self.assertFalse(lr.evaluate("no-leak", lr.leak())[0])
+    def _bad(self, *a, **k):
+        ok, detail = lr.evaluate(*a, **k)
+        self.assertFalse(ok, detail)
 
-    def test_cadence_ok_is_healthy(self):
-        self.assertTrue(lr.evaluate("cadence", lr.cadence_ok(), every=5)[0])
+    def test_flat(self):
+        self._ok("flat", lr.flat(60, 1024), tolerance=64)
+        self._bad("flat", [(t, 1024 + 2 * t if t > 40 else 1024) for t in range(60)],
+                  tolerance=64)
 
-    def test_missed_schedule_is_rejected(self):
-        self.assertFalse(lr.evaluate("cadence", lr.cadence_miss(), every=5)[0])
+    def test_no_leak(self):
+        self._ok("no-leak", lr.flat(60, 5), tolerance=4)
+        self._bad("no-leak", lr.leak(60, 0, 2), tolerance=4)
 
-    def test_lines_ok_is_healthy(self):
-        self.assertTrue(lr.evaluate("no-dupes", lr.lines_ok())[0])
+    def test_zero(self):
+        self._ok("zero", [(t, 0) for t in range(10)])
+        self._bad("zero", [(0, 0), (1, 1)])
 
-    def test_doubled_line_is_rejected(self):
-        self.assertFalse(lr.evaluate("no-dupes", lr.doubled_line())[0])
+    def test_recall_and_intact(self):
+        self._ok("recall", [(t, 1) for t in range(10)])
+        self._ok("intact", [(t, 1) for t in range(10)])
+        self._bad("recall", [(0, 1), (1, 0)])
+        self._bad("intact", [(0, 1), (1, 0)])
 
-    def test_zero_recall_within(self):
-        self.assertTrue(lr.evaluate("zero", lr.flat(base=0))[0])
-        self.assertFalse(lr.evaluate("zero", lr.leak(base=0, step=1))[0])
-        self.assertTrue(lr.evaluate("recall", lr.flat(base=1))[0])
-        self.assertFalse(
-            lr.evaluate("within", lr.leak(base=0, step=1), limit=5)[0])
+    def test_within(self):
+        self._ok("within", [(t, 100) for t in range(10)], limit=1000)
+        self._bad("within", [(0, 2000), (1, 100)], limit=1000)
+        self._bad("within", [(t, 100) for t in range(10)])  # no limit
+
+    def test_cadence(self):
+        self._ok("cadence", lr.cadence_ok(120, 5))
+        self._bad("cadence", lr.cadence_miss(120, 5, 30))
+
+    def test_no_dupes(self):
+        self._ok("no-dupes", lr.lines_ok(60))
+        self._bad("no-dupes", lr.doubled_line(60, 30))
+
+    def test_drift(self):
+        self._ok("drift", lr.drift_ok(1440, 1024), tolerance=64)
+        self._bad("drift", lr.drift_bad(1440, 1024, 256), tolerance=64)
+
+    def test_oldest_first(self):
+        self._ok("oldest-first", lr.oldest_first_ok(1440))
+        self._bad("oldest-first", lr.oldest_first_bad(1440))
+
+    def test_each_ends(self):
+        self._ok("each-ends", lr.each_ends_ok(1440, 1000), limit=1000)
+        self._bad("each-ends", lr.each_ends_lost(1440, 1000), limit=1000)
 
     def test_not_enough_samples_never_ok(self):
-        ok, detail = lr.evaluate("flat", [])
+        for rule in ("flat", "no-leak", "cadence", "drift", "each-ends",
+                     "oldest-first", "no-dupes"):
+            ok, detail = lr.evaluate(rule, [])
+            self.assertFalse(ok, rule)
+            self.assertIn("not enough samples", detail, rule)
+            ok, _d = lr.evaluate(rule, [(0, 1)])
+            self.assertFalse(ok, rule)
+
+    def test_unknown_rule(self):
+        ok, detail = lr.evaluate("no-such-rule", lr.flat(60, 1))
         self.assertFalse(ok)
-        self.assertIn("not enough samples", detail)
+        self.assertIn("no rule named", detail)
 
 
 if __name__ == "__main__":
