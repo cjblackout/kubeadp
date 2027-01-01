@@ -56,7 +56,8 @@ def run_ready_degrades(ctx, engine):
                      % str(_cond(last[0], "Ready"))[-200:])
             return
         reason = _cond(last[0], "Ready").get("reason") or ""
-        ctx.prove_condition("agent", "Ready", "True", "Ready", last[0],
+        ctx.prove_condition("agent", "Ready", "True", "Ready",
+                            _cond(last[0], "Ready"),
                             label="j458.ready")
         ctx.observe("agent", "worker-ready", "Pending", "Ready",
                     key=agent, observed=reason)
