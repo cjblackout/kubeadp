@@ -18,6 +18,7 @@ This page lists every `kubeadp.io/*` label, annotation, and finalizer used by th
 | `kubeadp.io/retain-worker-job` | `Job` | Set `"true"` to keep the worker job on disk when deleting the Job. |
 | `kubeadp.io/pending-job-cleanups` | `Agent` | Bounded JSON list of worker job IDs from deleted Jobs postponed while the Agent was unreachable. |
 | `kubeadp.io/quota-override` | `Job` | Override a `Warn` quota hold (validated by `quota-override-right` and `quota-cronjob` admission policies). |
+| `kubeadp.io/start-arguments` | `Job` | Set by `kubeadp-cli job start --idempotency-key`: SHA-256 hex digest of the canonical request body (without `name` and without this annotation, keys sorted). On HTTP `409`, the CLI reads the existing Job's YAML metadata and returns it only when this digest matches; a missing annotation counts as different. |
 | `kubeadp.io/trigger` | `CronJob` | Set `"true"` to trigger a CronJob immediately. |
 | `kubeadp.io/update-now` | `Agent` | Force a held pod-template update to roll out immediately. |
 
