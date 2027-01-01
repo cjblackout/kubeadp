@@ -117,6 +117,7 @@ GROUPS: list[tuple[str, tuple, tuple[str, ...]]] = [
         "signs out and its runs report it",
         "gets a new project and a removed project without losing other runs",
         "runs with node selector, tolerations, limits, extra volumes and sidecars",
+        "hosts the kinds its spec names and refuses the kind it does not",
     )),
     ("isolation", (ENGINE, RUNTIME), (
         "a job cannot read files of another job",
