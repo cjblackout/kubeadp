@@ -3,12 +3,14 @@
 
 Form: a table of workloads, a table of readings, one loop, start/status/stop.
 A "day" is 1440 simulated minutes. `--minutes N` runs that whole day in N wall
-minutes, so every real period (an hour, a five-minute) becomes a fraction of
-the trial. The reads come from the product: the agent pod is read through exec
-(the pod has no python3, sqlite3 or base64 but has node, so the state database
-is copied out as base64 and counted on this side), the jobs through the API,
-the product pods through their logs. The pod name is asked for on every read,
-because it is replaced.
+minutes, so every real period becomes a fraction of the trial. The reads come
+from the product: the agent pod is read through exec (the pod has node but no
+python3/sqlite3/base64, so the state database is copied out as base64 and
+counted on this side), the jobs through the API, the product pods through
+their logs. The pod name is asked for on every read, because it is replaced.
+
+The clock is injectable (`_now`/`_sleep`): the offline acceptance runs a whole
+day with a virtual clock, so nothing here waits on a real second.
 """
 import base64
 import json
@@ -16,7 +18,6 @@ import os
 import re
 import shutil
 import sqlite3
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -32,17 +33,27 @@ PROD = "app.kubernetes.io/name=kubeadp"
 COMPONENT = "app.kubernetes.io/component"
 STATE_DB = "/data/sessions/state.sqlite"
 JOB_LOGS = "/data/sessions/logs"     # the job log files, trimmed oldest-first
+ROOTS = "/workspace/.roots"          # the repo object store
+WORK = "/workspace/" + PROJECT       # the checked-out repository
 MOCKDIR = ".kubeadp-mock"            # the mock engine log + conversation store
 RECALL_MARK = "lr-first-task-9d2f"
 REPO_LIMIT = 64 * 1024 * 1024        # the repo store stays small
-LOG_LIMIT = 1024 ** 3
+LOG_LIMIT = 1024 ** 3                # the log store stays small
+REPO_URL = os.environ.get("KUBEADP_LONGRUN_REPO", "https://git.example/longrun.git")
 
 ROUTES = ("agentsessions", "agentsessions/{name}", "agentsessions/{name}/message",
-          "agentsessions/{name}/log", "jobs/{name}/compact", "jobs/{name}/job-log", "info")
+          "agentsessions/{name}/log", "jobs/{name}/compact", "jobs/{name}/job-log",
+          "jobs/{name}", "info")
+
+# the clock: the offline day injects a virtual one, so a full day runs without
+# waiting for a single real second.
+_now = time.time
+_sleep = time.sleep
 
 
 def samples_dir(ns):
-    d = Path(os.environ.get("KUBEADP_LONGRUN_DIR") or Path(tempfile.gettempdir()) / "kubeadp-longrun") / ns
+    d = Path(os.environ.get("KUBEADP_LONGRUN_DIR")
+             or str(Path(tempfile.gettempdir()) / "kubeadp-longrun")) / ns
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -52,9 +63,6 @@ def samples_path(ns):
 
 
 def _restcall(rest, method, path, body=None):
-    # a rest object may supply a dispatch(method, path, body) hook; the real
-    # one does not, so it falls through to urllib. This is what lets the
-    # sampler be driven offline against a stubbed product.
     disp = getattr(rest, "dispatch", None)
     if disp is not None:
         return disp(method, path, body)
@@ -121,12 +129,12 @@ def _int(out):
     return int(m.group()) if m else None
 
 
-# -- readings: each returns (value, error); value None means not readable ----
 def _mb(out):
     n = _int(out)
     return n // (1024 * 1024) if n is not None else None
 
 
+# -- readings: each returns (value, error); value None means not readable ----
 def r_memory(ctx):
     # the quiet agent's memory, in MiB; a steady growth is the leak to catch.
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
@@ -152,18 +160,26 @@ def r_prod_memory(component):
         n = _mb(mem)
         return (n, None) if n is not None else (None, "no memory number for %s" % component)
     return _read
+
+
 def r_processes(ctx):
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
                      "ls /proc | grep -c '^[0-9]'")
     return (_int(out), err or "no process count")
+
+
 def r_folders(ctx):
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
                      "ls -1d /workspace/*/ 2>/dev/null | wc -l")
     return (_int(out), err or "no folder count")
+
+
 def r_open_files(ctx):
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
                      "ls -d /proc/[0-9]*/fd/* 2>/dev/null | wc -l")
     return (_int(out), err or "no open-file count")
+
+
 def r_db_rows(ctx):
     # the state db (with its -wal/-shm) is copied out as base64 and counted
     # here: the runner has python3 + sqlite3, the agent pod does not.
@@ -189,33 +205,67 @@ def r_db_rows(ctx):
             con.close()
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
 def r_repo_store(ctx):
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
-                     "du -sb /workspace/.roots 2>/dev/null | cut -f1")
+                     "du -sb %s 2>/dev/null | cut -f1" % ROOTS)
     return (_int(out), err or "no store size")
+
+
+def r_repo_sync(ctx):
+    # the worktree and the object store must agree on the same commit: the
+    # repository is in sync when their HEADs are equal.
+    a, e1 = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
+                  "git -C %s rev-parse HEAD 2>/dev/null" % WORK)
+    if e1:
+        return None, e1
+    b, e2 = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
+                  "git --git-dir=%s/%s/.git rev-parse HEAD 2>/dev/null" % (ROOTS, PROJECT))
+    if e2:
+        return None, e2
+    ha, hb = (a or "").strip(), (b or "").strip()
+    if not ha or not hb:
+        return None, "no HEAD (worktree or store missing)"
+    return (1 if ha == hb else 0), "worktree=%s store=%s" % (ha[:8], hb[:8])
+
+
 def r_log_size(ctx):
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
                      "du -sb /workspace/.logs 2>/dev/null | cut -f1")
     return (_int(out), err or "no log size")
-def r_oldest(ctx):
-    out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
-                     "ls -1 %s 2>/dev/null" % JOB_LOGS)
+
+
+def _log_minutes(out):
+    minutes = set()
+    for name in (out or "").split():
+        m = re.search(r"lr-short-(\d+)", name)
+        if m:
+            minutes.add(int(m.group(1)))
+    return minutes
+
+
+def r_trim_order(ctx):
+    # when retention removes a job log, was it the oldest one? value 1 = the
+    # trimmed entries were older than every survivor (oldest went first), 0 =
+    # a newer entry was trimmed while an older one stayed.
+    out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"], "ls -1 %s 2>/dev/null" % JOB_LOGS)
     if err:
         return None, err
-    ids = sorted(set((out or "").split()))
-    prev = ctx.get("_prev_logids")
-    ctx["_prev_logids"] = ids
-    if not prev:
-        return 1, "first observation"
-    gone, kept = set(prev) - set(ids), set(ids)
+    cur = _log_minutes(out)
+    prev = ctx.get("_prev_logs")
+    ctx["_prev_logs"] = cur
+    if prev is None:
+        return None, "first observation"
+    gone = prev - cur
     if not gone:
-        return None, "not proven: nothing was trimmed"
-    pos = {n: i for i, n in enumerate(prev)}
-    gone_pos = [pos[g] for g in gone if g in pos]
-    kept_pos = [pos[k] for k in kept if k in pos]
-    # every entry that went must be older than every entry that stayed
-    ok = kept_pos and max(gone_pos) < min(kept_pos)
-    return (1 if ok else 0), "gone=%r kept=%d" % (sorted(gone)[:3], len(kept))
+        return None, "nothing trimmed this minute"
+    if not cur:
+        return 1, "everything trimmed"
+    ok = max(gone) < min(cur)
+    return (1 if ok else 0), "gone=%r min_survivor=%r" % (sorted(gone)[:3], min(cur))
+
+
 def r_restarts(ctx):
     pod = _pod(ctx["cluster"], ctx["ns"], ctx["agent"])
     if not pod:
@@ -223,12 +273,19 @@ def r_restarts(ctx):
     obj = ctx["cluster"].get("pod", pod, ctx["ns"]) or {}
     rc = ((obj.get("status") or {}).get("containerStatuses") or [{}])[0].get("restartCount")
     return (int(rc) if rc is not None else 0), None
-def r_runs(ctx, prefix):
+
+
+def r_runs(ctx):
+    # only this engine's jobs: the short jobs are named lr-short-<m>-<engine>.
     jobs = ctx["cluster"].list("job", ctx["ns"]) or []
-    mine = [j for j in jobs if (j.get("metadata", {}).get("name") or "").startswith(prefix)]
+    mine = [j for j in jobs
+            if (j.get("metadata", {}).get("name") or "").startswith("lr-short-")
+            and (j.get("metadata", {}).get("name") or "").endswith("-" + ctx["engine"])]
     done = [j for j in mine if (j.get("status") or {}).get("phase") in ("Completed", "Failed", "Stopped")]
     return len(done), None
-def r_double(ctx, prefix):
+
+
+def r_double(ctx):
     # attempts per job: the mock logs one line per invocation; a job whose
     # worktree was invoked more than once is a double run.
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
@@ -246,53 +303,94 @@ def r_double(ctx, prefix):
         for i, a in enumerate(argv):
             if a == "--dir" and i + 1 < len(argv):
                 job = os.path.basename(argv[i + 1])
-        if job.startswith(prefix):
+        if job.startswith("lr-short-") and job.endswith("-" + ctx["engine"]):
             per[job] = per.get(job, 0) + 1
     doubled = [j for j, n in per.items() if n > 1]
     return len(doubled), "doubled=%r" % sorted(doubled)[:5]
+
+
 def r_latency(ctx):
     # the latency is the wall time from sending the message to the NEW turn
     # line appearing in the session's event log (not any old turn).
     base = "/api/v1/namespaces/%s/agentsessions/%s" % (ctx["ns"], ctx["session"])
     code, before = _restcall(ctx["rest"], "GET", base + "/log?tail=400")
     before_lines = set((before if code == 200 else "").splitlines())
-    code, _b = _restcall(ctx["rest"], "POST", base + "/message", {"text": "lr-turn"})
+    text = "lr-turn-%d" % ctx.get("_turn", 0)
+    ctx["_turn"] = ctx.get("_turn", 0) + 1
+    ctx["last_turn_text"] = text
+    code, _b = _restcall(ctx["rest"], "POST", base + "/message", {"text": text})
     if code not in (200, 202):
         return None, "message send returned %s" % code
-    t0 = time.time()
+    t0 = _now()
     for _ in range(120):
         code, log = _restcall(ctx["rest"], "GET", base + "/log?tail=400")
         new = [l for l in (log if code == 200 else "").splitlines() if l not in before_lines]
-        if any("turn" in l.lower() for l in new):
-            return int((time.time() - t0) * 1000), None
-        time.sleep(1)
+        if any(text in l for l in new):
+            return int((_now() - t0) * 1000), None
+        _sleep(1)
     return None, "no new turn in the session log"
+
+
 def r_recall(ctx):
-    # recall goes to the job's hindsight query: the session's conversation
-    # (named by its id) must still carry the first task after the compactions.
-    code, body = _restcall(ctx["rest"], "GET",
-                           "/api/v1/namespaces/%s/agentsessions/%s" % (ctx["ns"], ctx["session"]))
-    cid = body.get("id") if isinstance(body, dict) else None
-    if not cid:
-        return None, "the session has no conversation id"
-    out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
-                     "grep -c %s $HOME/%s/sessions/%s.json 2>/dev/null" % (RECALL_MARK, MOCKDIR, cid))
-    if err:
-        return None, err
-    return (1 if _int(out) else 0), "conversation %s" % cid
+    # recall goes to the job's hindsight: after the compactions, the all-day
+    # job's conversation (its log) must still carry the first task. The
+    # continue prompts do not carry the mark, so only retention proves it.
+    code, log = _restcall(ctx["rest"], "GET",
+                          "/api/v1/namespaces/%s/jobs/%s/job-log" % (ctx["ns"], ctx["job"]))
+    if code != 200 or not log:
+        return None, "job-log unreadable (%s)" % code
+    return (1 if RECALL_MARK in log else 0), "first task %s in the job log" % (
+        "kept" if RECALL_MARK in log else "lost")
+
+
 def r_job_intact(ctx):
+    # the all-day job keeps its files (allday.txt) and its log: either one
+    # gone is a loss this line is out to catch.
+    out, _e = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
+                    "ls -s %s/allday.txt 2>/dev/null | awk '{print $1}'" % WORK)
+    if _int(out) is None:
+        return 0, "the all-day job's file is missing or empty"
     code, log = _restcall(ctx["rest"], "GET",
                           "/api/v1/namespaces/%s/jobs/%s/job-log" % (ctx["ns"], ctx["job"]))
     return (1 if code == 200 and log else 0), "job-log %s" % code
+
+
 def r_schedule(ctx):
-    runs = ctx["cluster"].list_labeled("job", ctx["ns"], "kubeadp.io/longrun", "schedule") or []
-    return len(runs), None
+    # one sample per schedule run: the count of schedule jobs only moves when
+    # the product's cron fires, so a value means "a run started this minute"
+    # and its size is the number of runs that started (2 = a double start).
+    runs = ctx["cluster"].list_labeled("job", ctx["ns"], "kubeadp.io/longrun",
+                                       "schedule-" + ctx["engine"]) or []
+    count = len(runs)
+    prev = ctx.get("_sched_count", 0)
+    ctx["_sched_count"] = count
+    delta = count - prev
+    return (delta if delta > 0 else None), ("no new run" if delta <= 0 else "%d run(s)" % delta)
+
+
 def r_viewer(ctx):
-    try:
-        with open(ctx["viewer"], "rb") as f:
-            return sum(1 for _ in f), None
-    except Exception as e:
-        return None, str(e)
+    # the viewer stays connected: it reads the session log every minute and
+    # appends each new line. A line delivered twice shows up as a repeated
+    # line; a line that never arrives leaves the last sent turn missing.
+    code, log = _restcall(ctx["rest"], "GET",
+                          "/api/v1/namespaces/%s/agentsessions/%s/log?tail=4000" % (ctx["ns"], ctx["session"]))
+    if code != 200:
+        return None, "session log %s" % code
+    lines = (log or "").splitlines()
+    seen = ctx.setdefault("_viewer_seen", [])
+    new = lines[len(seen):] if len(lines) >= len(seen) else None
+    if new is None:
+        return 0, "the session log shrank (a line was lost): %d -> %d" % (len(seen), len(lines))
+    for l in new:
+        if l in seen:
+            return 0, "a line was delivered twice: %r" % l[:60]
+    seen.extend(new)
+    want = ctx.get("last_turn_text")
+    if want and not any(want in l for l in lines):
+        return 0, "the last sent turn is missing from the log: %r" % want
+    return 1, "viewer has %d lines" % len(seen)
+
+
 def r_renewal(ctx):
     # the controller and the server renew tokens and certificates: a failed
     # renewal in either of their logs is the fault this line is out to catch.
@@ -304,25 +402,30 @@ def r_renewal(ctx):
         bad += len(re.findall(r"(renew|certificate|sign-in).*(fail|error|refused)", out, re.I))
     return bad, None
 
+
 READINGS = {"agent_memory_mb": r_memory, "process_count": r_processes,
             "folder_count": r_folders, "open_files": r_open_files, "db_rows": r_db_rows,
-            "repo_store_bytes": r_repo_store, "log_size_bytes": r_log_size,
-            "oldest_surviving": r_oldest, "agent_restarts": r_restarts,
-            "runs_completed": lambda c: r_runs(c, "lr-short-"),
-            "double_runs": lambda c: r_double(c, "lr-short-"),
-            "session_latency_ms": r_latency, "first_task_recall": r_recall,
-            "job_intact": r_job_intact, "schedule_runs": r_schedule,
-            "viewer_lines": r_viewer, "renewal_failed": r_renewal,
+            "repo_store_bytes": r_repo_store, "repo_sync_ok": r_repo_sync,
+            "log_size_bytes": r_log_size, "trim_order": r_trim_order,
+            "agent_restarts": r_restarts, "runs_completed": r_runs,
+            "double_runs": r_double, "session_latency_ms": r_latency,
+            "first_task_recall": r_recall, "job_intact": r_job_intact,
+            "schedule_runs": r_schedule, "viewer_lines": r_viewer,
+            "renewal_failed": r_renewal,
             "controller_memory_mb": r_prod_memory("controller"),
             "server_memory_mb": r_prod_memory("server")}
 # cadence: which simulated minutes read each signal (0 = every minute)
-CADENCE = {"db_rows": QUARTER, "repo_store_bytes": FIVE, "log_size_bytes": QUARTER,
-           "oldest_surviving": 1, "session_latency_ms": QUARTER, "first_task_recall": DAY // 20,
-           "renewal_failed": HOUR, "agent_memory_mb": QUARTER, "process_count": 1,
+CADENCE = {"db_rows": QUARTER, "repo_store_bytes": FIVE, "repo_sync_ok": FIVE,
+           "log_size_bytes": QUARTER, "trim_order": 1, "session_latency_ms": QUARTER,
+           "first_task_recall": DAY // 20, "renewal_failed": HOUR,
+           "agent_memory_mb": QUARTER, "process_count": 1,
            "folder_count": QUARTER, "open_files": QUARTER, "runs_completed": 1,
            "double_runs": HOUR, "agent_restarts": HOUR, "job_intact": HOUR,
-           "schedule_runs": 1, "viewer_lines": 1,
+           "schedule_runs": 1, "viewer_lines": QUARTER,
            "controller_memory_mb": QUARTER, "server_memory_mb": QUARTER}
+# the product pods are replaced on the hour, so a reading that lands on the
+# replacement minute is blind; offset such signals into the pod's lifetime.
+_OFFSET = {"renewal_failed": HOUR // 2}
 
 
 def evaluate(rule, samples, tolerance=0.0, limit=None, every=1):
@@ -330,11 +433,23 @@ def evaluate(rule, samples, tolerance=0.0, limit=None, every=1):
     if len(v) < 2:
         return False, "not enough samples"
     vals = [x[1] for x in v]
-    if rule == "flat":
-        return (max(abs(x - vals[0]) for x in vals) <= tolerance,
-                "first %r peak %r" % (vals[0], max(vals)))
+    if rule == "drift":
+        # quiet times: every reading must stay within tolerance of the first
+        # one, so a slow leak (even 100 MiB a day) is not averaged away.
+        dev = max(abs(x - vals[0]) for x in vals)
+        return (dev <= tolerance, "first %r peak deviation %r" % (vals[0], dev))
     if rule in ("no-leak", "no-growth"):
-        return (max(vals) <= vals[0] + tolerance, "first %r peak %r" % (vals[0], max(vals)))
+        # steady state: the last quarter of the observed day must not keep
+        # climbing.  A legitimate rise to the retention cap happens early; a
+        # leak still climbs in the last quarter, when a healthy product is at
+        # its cap.
+        t0, t1 = v[0][0], v[-1][0]
+        cut = t0 + (t1 - t0) * 3 // 4
+        tail = [x for _t, x in v if _t > cut]
+        if len(tail) < 2:
+            return False, "not enough samples in the last quarter"
+        return (max(tail) - min(tail) <= tolerance,
+                "first %r last-quarter rise %r" % (vals[0], max(tail) - min(tail)))
     if rule == "zero":
         return (max(vals) == 0, "peak %r" % max(vals))
     if rule in ("recall", "intact"):
@@ -343,25 +458,16 @@ def evaluate(rule, samples, tolerance=0.0, limit=None, every=1):
         if limit is None:
             return False, "no limit to stay within"
         return (max(vals) <= limit, "peak %r limit %r" % (max(vals), limit))
-    if rule == "cadence":
-        total, prev, double = len(v), None, False
-        for t, _x in v:
-            if prev is not None and t - prev < every:
-                double = True
-            if prev is not None and t - prev > 2 * every:
-                return False, "gap of %d after %d" % (t - prev, prev)
-            prev = t
-        return (not double and total == round((v[-1][0] // every) + 1),
-                "%d runs, double=%s" % (total, double))
-    if rule == "no-dupes":
-        return (all(b[1] == a[1] + 1 for a, b in zip(v, v[1:])), "line count per step")
-    if rule == "drift":
-        n = max(1, len(vals) // 2)
-        a, b = sum(sorted(vals[:n])[:n]) / n, sum(sorted(vals[-n:])[:n]) / n
-        return (abs(b - a) <= tolerance, "first-half %r last-half %r" % (round(a, 1), round(b, 1)))
-    if rule == "oldest-first":
-        ok = all(b[1] is None or (a[1] is None or b[1] >= a[1]) for a, b in zip(v, v[1:]))
-        return (ok and vals[-1] != vals[0], "oldest must only move forward and trim")
+    if rule == "schedule":
+        # one sample per run; the value is how many runs started that minute.
+        for t, d in v:
+            if d > 1:
+                return False, "two runs started in one slot (t=%d, %d runs)" % (t, d)
+        ts = [t for t, _d in v]
+        for a, b in zip(ts, ts[1:]):
+            if b - a > 2 * every:
+                return False, "a run was missed: gap of %d min (after t=%d)" % (b - a, a)
+        return True, "%d runs, none missed or doubled" % len(v)
     if rule == "each-ends":
         mono = all(b[1] >= a[1] for a, b in zip(v, v[1:]))
         return (mono and vals[-1] == limit, "ended %r of %r" % (vals[-1], limit))
@@ -373,18 +479,22 @@ def agent_spec(engine, ns):
             "projects": [{"name": PROJECT}], "hosts": ["jobs", "sessions"]}
 
 
-def job_spec(agent, description):
-    return {"agentRef": {"name": agent}, "project": PROJECT, "model": MODEL,
-            "description": description}
+def job_spec(agent, scenario, prompt, **extra):
+    spec = {"agentRef": {"name": agent}, "project": PROJECT, "model": MODEL,
+            "description": "scenario:%s %s" % (scenario, prompt)}
+    spec.update(extra)
+    return spec
 
 
-def cronjob_manifest(agent, ns):
+def cronjob_manifest(agent, ns, engine):
+    # one CronJob per engine, so each schedule is judged on its own runs.
+    lab = "schedule-" + engine
     return {"apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
-            "metadata": {"name": "lr-schedule", "namespace": ns,
-                         "labels": {"kubeadp.io/longrun": "schedule"}},
+            "metadata": {"name": "lr-schedule-%s" % engine, "namespace": ns,
+                         "labels": {"kubeadp.io/longrun": lab}},
             "spec": {"schedule": "*/5 * * * *",
-                     "jobTemplate": {"metadata": {"labels": {"kubeadp.io/longrun": "schedule"}},
-                                     "spec": job_spec(agent, "scenario:j1_discard scheduled tick")}}}
+                     "jobTemplate": {"metadata": {"labels": {"kubeadp.io/longrun": lab}},
+                                     "spec": job_spec(agent, "j1_discard", "scheduled tick")}}}
 
 
 def _install(ctx):
@@ -392,7 +502,8 @@ def _install(ctx):
     c.apply({"apiVersion": "kubeadp.io/v1alpha1", "kind": "Team",
              "metadata": {"name": TEAM, "namespace": ctx["ns"]},
              "spec": {"a2a": {"enabled": True}}})
-    c.create_project(PROJECT, ctx["ns"], {})
+    c.create_project(PROJECT, ctx["ns"],
+                     {"repos": [{"name": PROJECT, "git": {"repository": REPO_URL, "ref": "HEAD"}}]})
     for role in ("quiet", "moved"):
         a = "lr-%s-%s" % (ctx["engine"], role)
         c.create_agent(a, ctx["ns"], agent_spec(ctx["engine"], ctx["ns"]))
@@ -401,9 +512,10 @@ def _install(ctx):
     aq = ctx["quiet_agent"]
     ctx["agent"] = aq                       # the pod readings target the quiet agent
     ctx["job"] = "lr-allday-%s" % ctx["engine"]
-    jspec = job_spec(aq, "scenario:j1_turnwrite first turn sets %s" % RECALL_MARK)
-    jspec["hindsight"] = {"enabled": True, "query": RECALL_MARK}   # recall is the job's query
-    c.create_job(ctx["job"], ctx["ns"], jspec, agent=aq, wait_terminal=False)
+    jspec = job_spec(aq, "j1_turnwrite", "first turn sets %s" % RECALL_MARK,
+                     hindsight={"enabled": True, "query": RECALL_MARK})
+    c.create_job(ctx["job"], ctx["ns"], jspec, "j1_turnwrite", ctx["engine"],
+                 "first turn sets %s" % RECALL_MARK, wait_terminal=False)
     code, _b = _restcall(ctx["rest"], "POST",
                          "/api/v1/namespaces/%s/agentsessions" % ctx["ns"],
                          {"name": ctx["session"], "agentName": aq, "project": PROJECT,
@@ -413,28 +525,28 @@ def _install(ctx):
     _restcall(ctx["rest"], "POST",
               "/api/v1/namespaces/%s/agentsessions/%s/message" % (ctx["ns"], ctx["session"]),
               {"text": "first turn: the plan is %s" % RECALL_MARK})
-    c.apply(cronjob_manifest(aq, ctx["ns"]))
+    c.apply(cronjob_manifest(aq, ctx["ns"], ctx["engine"]))
 
 
 def _tick(ctx, m):
     c, ns = ctx["cluster"], ctx["ns"]
     if m < DAY:
         c.create_job("lr-short-%d-%s" % (m, ctx["engine"]), ns,
-                     job_spec(ctx["quiet_agent"], "scenario:j1_discard tick %d" % m),
-                     agent=ctx["quiet_agent"], wait_terminal=False)
+                     job_spec(ctx["quiet_agent"], "j1_discard", "tick %d" % m),
+                     "j1_discard", ctx["engine"], "tick %d" % m, wait_terminal=False)
     if m and m % FIVE == 0:
         _exec(c, ns, ctx["quiet_agent"],
-              "cd /workspace/%s && echo %d > lr.txt && git add . && git -c user.e=lr@lr -c user.n=lr commit -qm t%d" % (PROJECT, m, m))
-    if m and m % QUARTER == 0:
-        _restcall(ctx["rest"], "POST",
-                  "/api/v1/namespaces/%s/agentsessions/%s/message" % (ns, ctx["session"]),
-                  {"text": "turn %d" % m})
+              "cd %s && echo %d > lr.txt && git add . && git -c user.e=lr@lr -c user.n=lr commit -qm t%d"
+              % (WORK, m, m))
     if m and m % (DAY // 20) == 0:
-        # compact the all-day job's conversation, idle between turns, then continue it
+        # compact the all-day job's conversation, idle between turns, then
+        # continue it. The continue prompt does NOT carry the recall mark, so
+        # only the product's retention of the first turn proves the recall.
         _restcall(ctx["rest"], "POST", "/api/v1/namespaces/%s/jobs/%s/compact" % (ns, ctx["job"]))
         c.create_job(ctx["job"], ns,
-                     job_spec(ctx["quiet_agent"], "scenario:j1_turnwrite continue with %s" % RECALL_MARK),
-                     agent=ctx["quiet_agent"], wait_terminal=False)
+                     job_spec(ctx["quiet_agent"], "j1_turnwrite", "continue the day, keep working"),
+                     "j1_turnwrite", ctx["engine"], "continue the day, keep working",
+                     wait_terminal=False)
     if m and m % HOUR == 0:
         for sel in (ctx["moved_agent"], "controller", "server"):
             if sel == ctx["moved_agent"]:
@@ -461,18 +573,18 @@ def _sampler(ns, engines, sim_minutes, pace, cluster=None, rest=None):
     ctxs = []
     try:
         _record(fh, {"t": 0, "engine": "", "signal": "start", "value": build,
-                     "raw": {"ns": ns, "created_target": min(sim_minutes, DAY)}})
+                     "raw": {"ns": ns, "created_target": min(sim_minutes, DAY), "pace": pace}})
         for engine in engines:
             ctx = {"ns": ns, "engine": engine, "session": "lr-session-%s" % engine,
-                   "viewer": str(samples_dir(ns) / ("viewer-%s.jsonl" % engine)),
-                   "cluster": cluster, "rest": rest, "agent": None}
-            ctx["viewer_handle"] = open(ctx["viewer"], "ab")
+                   "cluster": cluster, "rest": rest, "agent": None,
+                   "_turn": 1, "last_turn_text": None}
             ctxs.append(ctx)
             _install(ctx)
         for m in range(sim_minutes + 1):
             for ctx in ctxs:
+                _tick(ctx, m)
                 for sig, fn in READINGS.items():
-                    if m % CADENCE.get(sig, 1):
+                    if (m - _OFFSET.get(sig, 0)) % CADENCE.get(sig, 1):
                         continue
                     try:
                         value, err = fn(ctx)
@@ -480,12 +592,9 @@ def _sampler(ns, engines, sim_minutes, pace, cluster=None, rest=None):
                         value, err = None, str(e)
                     _record(fh, {"t": m, "engine": ctx["engine"], "signal": sig,
                                  "value": value, "raw": (err or "")[:200]})
-                _tick(ctx, m)
             if pace:
-                time.sleep(pace)
+                _sleep(pace)
     finally:
-        for ctx in ctxs:
-            ctx.get("viewer_handle").close()
         fh.close()
 
 

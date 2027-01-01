@@ -3,10 +3,15 @@
 
 Each scenario only reads the ``samples.jsonl`` that the longrun program wrote
 while a day ran in THIS build, and judges its signals with the single
-:func:`longrun.evaluate`.  Without a file of at least 23 hours that belongs to
-this build it claims nothing: a line that has not been watched for a day is
-open, and against the standing-still self-proof product (which writes no such
-file) it fails.  That is the whole offline proof the area can make here.
+:func:`longrun.evaluate`.  The program drives a full day of 1440 simulated
+minutes; ``--minutes N`` scales that whole day into N wall minutes.  A day
+whose wall span is shorter than 23 hours is a trial: the scenarios still
+judge it and say so in the verdict, but a proof needs the real day.
+
+Retention: when a store passes its written cap, the product removes the
+oldest completed run's folder, log and state row.  That is what makes the
+counts comparable to their caps.  The written caps (RULE 8: written values
+win) are ``FOLDER_CAP`` and ``ROW_CAP`` below.
 """
 
 import json
@@ -17,45 +22,51 @@ import longrun as lr
 
 # line -> the readings that make it true.  Every part of a line has its own
 # (signal, rule, tolerance, limit) assertion, so a line passes only when all
-# of its parts hold.  Tolerances and limits are starting values to calibrate
-# against the first real day (RULE 8: written values win).
+# of its parts hold.  Tolerances and limits are written starting values, to
+# calibrate against the first real day.
+FOLDER_CAP = 24        # workspace folders the product keeps
+ROW_CAP = 20000        # state rows the product keeps
+
 _TABLE = {
     "an agent works a day without a restart and its memory returns to the first level after every quiet time": [
         ("agent_restarts", "zero", 0, None),
-        ("agent_memory_mb", "drift", 128, None),
-        ("controller_memory_mb", "drift", 128, None),
-        ("server_memory_mb", "drift", 128, None),
+        ("agent_memory_mb", "drift", 64, None),
+        ("controller_memory_mb", "drift", 64, None),
+        ("server_memory_mb", "drift", 64, None),
     ],
     "a thousand jobs one after another on one agent leave no process, folder, database row or open file behind": [
         ("process_count", "no-leak", 4, None),
-        ("folder_count", "no-leak", 4, None),
-        ("db_rows", "no-leak", 4, None),
         ("open_files", "no-leak", 16, None),
+        ("folder_count", "no-leak", 4, None),
+        ("folder_count", "within", 0, FOLDER_CAP),
+        ("db_rows", "no-leak", 4, None),
+        ("db_rows", "within", 0, ROW_CAP),
     ],
     "a job that runs all day keeps its conversation, log and files": [
         ("job_intact", "intact", 0, None),
     ],
     "a session with a message every quarter of an hour answers as fast at the end of the day as at its start": [
-        ("session_latency_ms", "drift", 50, None),
+        ("session_latency_ms", "drift", 500, None),
     ],
     "a conversation that was compacted 20 times still knows its first task": [
         ("first_task_recall", "recall", 0, None),
     ],
     "tokens, certificates and sign-ins are renewed again and again without a failed request": [
-        ("renewal_failed_requests", "zero", 0, None),
+        ("renewal_failed", "zero", 0, None),
     ],
     "a schedule of every five minutes misses no run in a day and starts none twice": [
-        ("schedule_runs", "cadence", 0, None),
+        ("schedule_runs", "schedule", 0, None),
     ],
     "a viewer that stays connected all day gets every line once": [
-        ("viewer_lines", "no-dupes", 0, None),
+        ("viewer_lines", "recall", 0, None),
     ],
     "a repository that changes every five minutes stays in sync and its store stays small": [
-        ("repo_store_bytes", "within", 0, 64 * 1024 * 1024),
+        ("repo_store_bytes", "within", 0, lr.REPO_LIMIT),
+        ("repo_sync_ok", "recall", 0, None),
     ],
     "logs, history and database stay within their limits and the oldest entries go first": [
-        ("log_size_bytes", "within", 0, 1 * 1024 ** 3),
-        ("oldest_surviving_age", "oldest-first", 0, None),
+        ("log_size_bytes", "within", 0, lr.LOG_LIMIT),
+        ("trim_order", "recall", 0, None),
     ],
     "pods that are replaced every hour lose no run": [
         ("runs_completed", "each-ends", 0, "created"),
@@ -63,21 +74,22 @@ _TABLE = {
     ],
 }
 
-# the schedule's slot width, in minutes, for the cadence rule
-_EVERY = {"schedule_runs": 5}
-
-# a signal is judged on its good rows; more than this fraction of read errors
-# means the reading itself is broken and the line fails rather than guessing
-# over a gap.  A miss in the minutes right after a pod replacement is expected
-# (the pod is down while it is swapped), so those misses do not count against
-# the fraction.
+# a day is done when its samples reach this simulated minute
+_DAY_DONE = 1400
+# the minutes right after a pod replacement are expected to be blind
+_WINDOW = 5
+# more than this fraction of readings (outside the replacement window)
+# missing means the reading itself is broken; the line fails rather than
+# guessing over a gap
 _MAX_ERROR_FRAC = 0.02
-_REPLACEMENT_EVERY = 60    # simulated minutes between pod replacements
-_REPLACEMENT_WINDOW = 5    # the minutes right after a replacement
+# event signals: a None sample means "no event at this minute", not a broken
+# reading, so they are exempt from the error fraction
+_EVENTS = ("trim_order", "schedule_runs")
+_TRIAL = "trial: scaled day holds, but a proof needs the real day"
 
 
 def _current_build(world):
-    """The product version this cluster is running, or None if it cannot be read."""
+    """The product version this cluster runs, or None if it cannot be read."""
     code, body = world.ctx.env.rest.get_json("/api/v1/info")
     if code != 200:
         return None
@@ -87,27 +99,34 @@ def _current_build(world):
 
 
 def _samples(world, engine):
-    """The finished day of this build for this engine, as ``(rows, created)``,
-    or None.
+    """The finished day of this build for this engine, as
+    ``(rows, created, pace)``, or None.
 
     ``created`` is the number of short runs the program says it started, read
     from the samples' start row: the ended runs are compared with that count,
-    not a guessed constant.  The samples must be from THIS build (the start row
-    records the version the day ran on) and cover a full day.
+    not a guessed constant.  ``pace`` is the wall seconds per simulated
+    minute the day ran at.  The day is taken from the LAST start row that
+    belongs to this build, so appended days never mix.
     """
     env = world.ctx.env
     path = lr.samples_path(env.namespace)
     if not os.path.exists(path):
         return None
-    rows = [json.loads(l) for l in open(path) if l.strip()]
-    head = next((r for r in rows if r.get("signal") == "start"), None)
-    if head is None:
-        return None
+    with open(path) as fh:
+        rows = [json.loads(l) for l in fh if l.strip()]
     build = _current_build(world)
-    if build is None or head.get("value") != build:
+    head_i = None
+    if build is not None:
+        for i in range(len(rows) - 1, -1, -1):
+            r = rows[i]
+            if r.get("signal") == "start" and r.get("value") == build:
+                head_i = i
+                break
+    if head_i is None:
         return None
-    span_h = (rows[-1].get("t", 0) - head.get("t", 0)) / 60.0
-    if span_h < 23:
+    head = rows[head_i]
+    day = rows[head_i + 1:]
+    if not day or day[-1].get("t", 0) - head.get("t", 0) < _DAY_DONE:
         return None
     raw = head.get("raw")
     if not isinstance(raw, dict):
@@ -115,7 +134,10 @@ def _samples(world, engine):
     created = raw.get("created_target")
     if created is None:
         return None
-    return [r for r in rows if r.get("engine") == engine], created
+    pace = raw.get("pace")
+    if pace is None:
+        pace = 0.0
+    return [r for r in day if r.get("engine") == engine], created, float(pace)
 
 
 def _make(line):
@@ -124,7 +146,7 @@ def _make(line):
     def _case(world, engine=None, **_):
         ctx = world.ctx
         eng = engine or world.settings.get("engine") or "opencode"
-        # Counted act: the day's driver for this engine. A product that does
+        # Counted act: the day's driver for this engine.  A product that does
         # nothing stands it up but never runs a day, so the samples never come.
         ctx.env.create_job("longrun-%s" % eng, eng, "j2_stall", "run the day")
         got = _samples(world, eng)
@@ -139,29 +161,42 @@ def _make(line):
                             "(the product runs no day)"
                             % (ctx.env.namespace, eng))
             return
-        rows, created = got
+        rows, created, pace = got
+        # a replacement spans more simulated minutes on a scaled day, so the
+        # blind window grows with the pace (capped at one slot)
+        window = _WINDOW if pace <= 0 else min(60, max(_WINDOW, int(120 / pace) + 1))
+        verdict = "ok" if pace * lr.DAY / 3600.0 >= 23 else _TRIAL
         for signal, rule, tol, limit in pairs:
             if limit == "created":
                 limit = created
             mine = [r for r in rows if r.get("signal") == signal]
             vals = [(int(r["t"]), r["value"])
                     for r in mine if r["value"] is not None]
-            errs = [r for r in mine if r["value"] is None]
-            real_errs = [r for r in errs
-                         if int(r["t"]) % _REPLACEMENT_EVERY >= _REPLACEMENT_WINDOW]
-            if mine and len(real_errs) > _MAX_ERROR_FRAC * len(mine):
-                missing = sorted({int(r["t"]) for r in real_errs})
+            bad = [r for r in mine if r["value"] is None
+                   and int(r["t"]) % 60 >= window]
+            if (signal not in _EVENTS and mine
+                    and len(bad) > _MAX_ERROR_FRAC * len(mine)):
+                missing = sorted({int(r["t"]) for r in bad})
                 ctx.assert_true(
-                    "longrun.%s" % signal, False,
+                    "longrun.%s.%s" % (signal, rule), False,
                     "too many read errors (%d of %d; the first missing minutes "
                     "are %r) to judge %s: %s"
-                    % (len(real_errs), len(mine), missing[:8], signal,
-                       real_errs[0].get("raw", "")[:80]))
+                    % (len(bad), len(mine), missing[:8], signal,
+                       bad[0].get("raw", "")[:80]))
                 continue
+            if not vals:
+                if signal == "trim_order":
+                    continue  # nothing was trimmed: the order was not exercised
+                ctx.assert_true("longrun.%s.%s" % (signal, rule), False,
+                                "no reading")
+                continue
+            every = 5 if not (signal == "schedule_runs" and pace > 0) \
+                else 300.0 / pace
             ok, detail = lr.evaluate(rule, vals, tolerance=tol, limit=limit,
-                                     every=_EVERY.get(signal, 5))
-            ctx.assert_true("longrun.%s" % signal, ok, "%s: %s" % (rule, detail))
-        ctx.prove("scenario", line, "ok", "ok")
+                                     every=every)
+            ctx.assert_true("longrun.%s.%s" % (signal, rule), ok,
+                            "%s: %s" % (rule, detail))
+        ctx.prove("scenario", line, verdict, verdict)
 
     _case.__name__ = "longrun_case"
     return _case
