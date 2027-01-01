@@ -34,8 +34,15 @@ type AuthzRule struct {
 // /api/v1/info and /api/v1/features intentionally have no kRBAC row: they are
 // authenticated-only metadata endpoints (the auth middleware still 401s
 // unauthenticated callers) and must not require cluster-scoped RBAC from a
-// namespaced user. The A2A mesh POST routes and the job-create route are
-// own-token (self-authenticating) and likewise carry no RBAC row.
+// namespaced user. The A2A mesh POST routes are own-token (self-authenticating)
+// and likewise carry no RBAC row.
+//
+// The job-create route is mounted at both forms on top of the auth chain. Its
+// trailing-slash form carries a jobs/create kRBAC row that documents the
+// contract, which the handler enforces itself (runAwareJobCreate authorizes
+// runs and users); the plain no-slash form is own-token. Because both are
+// self-authenticating they are mounted without the authz middleware, so the
+// default-deny rule does not apply to them.
 
 // LookupAuthzRule returns the AuthzRule for a given HTTP method and chi route pattern.
 func LookupAuthzRule(method, pattern string) (AuthzRule, bool) {

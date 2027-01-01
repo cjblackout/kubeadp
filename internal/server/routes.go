@@ -20,6 +20,7 @@ package server
 import (
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -416,36 +417,102 @@ var routeAuthzIndex = func() map[string]AuthzRule {
 	return idx
 }()
 
-// RegisterRouteMounts mounts every route in the table. Called by setupRoutes.
+// isNamespaceCollectionRoot reports whether pattern is the namespace-scoped
+// collection root of a kind, with or without a trailing slash: a chi subrouter
+// answers both /projects and /projects/, a flat Method answers only one, so
+// these roots are mounted in both forms below.
+func isNamespaceCollectionRoot(pattern string) bool {
+	rest, ok := strings.CutPrefix(pattern, "/api/v1/namespaces/{namespace}/")
+	if !ok {
+		return false
+	}
+	rest = strings.TrimSuffix(rest, "/")
+	return rest != "" && !strings.Contains(rest, "/")
+}
+
+// collectionAlias returns the opposite trailing-slash form of a namespace
+// collection root, so both /res and /res/ are served under the same right.
+func collectionAlias(pattern string) (string, bool) {
+	if !isNamespaceCollectionRoot(pattern) {
+		return "", false
+	}
+	if strings.HasSuffix(pattern, "/") {
+		return strings.TrimSuffix(pattern, "/"), true
+	}
+	return pattern + "/", true
+}
+
+// RegisterRouteMounts mounts every route in the table, grouped by zone so each
+// zone's middleware is built once and shared within it: the /api/v1 chain
+// (throttle + Auth + impersonation) applies to the whole subtree, so an
+// unknown path below it is refused rather than served the console HTML; the
+// share links share one throttle and one per-IP rate limit for the whole
+// group; and a namespace collection root is mounted in both trailing-slash
+// forms under the same RBAC right. Called by setupRoutes.
 func (s *Server) registerRoutes(r *chi.Mux, hs *handlerSet) {
 	apiThrottle := hs.apiThrottle
 	authConfig := hs.authConfig
 
+	// Top-level zones first (A2A mesh and the self-authenticating job-create
+	// routes). They share the /api/v1 prefix but sit outside the auth chain;
+	// chi tries their static/param edges before the /api/v1 catch-all.
 	for _, rt := range routes {
-		var h http.Handler
 		switch rt.zone {
+		case zRoot:
+			r.Method(rt.method, rt.pattern, rt.h(hs))
 		case zOwnCreate:
-			h = s.runAwareJobCreate(hs.job, authConfig)
+			h := http.Handler(s.runAwareJobCreate(hs.job, authConfig))
 			if apiThrottle != nil {
 				h = apiThrottle(h)
 			}
-		case zAPI:
-			h = rt.h(hs)
+			r.Method(rt.method, rt.pattern, h)
+		}
+	}
+
+	// Share links: one throttle and one per-IP limit shared across the whole
+	// group, so a token scan is limited as one budget, not three.
+	r.Route("/s/{token}", func(sr chi.Router) {
+		sr.Use(chimiddleware.Throttle(20))
+		sr.Use(httprate.LimitByIP(shareRequestsPerMinute, time.Minute))
+		for _, rt := range routes {
+			if rt.zone != zShare {
+				continue
+			}
+			sr.Method(rt.method, strings.TrimPrefix(rt.pattern, "/s/{token}"), rt.h(hs))
+		}
+	})
+
+	// The /api/v1 chain, mounted once. Auth is built once for the whole
+	// subtree, so a path in no row is still 401 anonymous / 404 signed in;
+	// the authz middleware wraps only the kRBAC rows that are not self.
+	r.Route("/api/v1", func(api chi.Router) {
+		if apiThrottle != nil {
+			api.Use(apiThrottle)
+		}
+		api.Use(authmiddleware.Auth(s.clientset, authConfig))
+		api.Use(s.impersonationMiddleware)
+
+		mounted := map[string]bool{}
+		for _, rt := range routes {
+			if rt.zone != zAPI {
+				continue
+			}
+			rel := strings.TrimPrefix(rt.pattern, "/api/v1")
+			var h http.Handler = rt.h(hs)
 			if !rt.self && rt.right.kind == kRBAC {
 				h = s.authzMiddleware(h)
 			}
-			h = s.impersonationMiddleware(h)
-			h = authmiddleware.Auth(s.clientset, authConfig)(h)
-			if apiThrottle != nil {
-				h = apiThrottle(h)
+			mountAPI := func(rel string) {
+				if mounted[rt.method+" "+rel] {
+					return
+				}
+				api.Method(rt.method, rel, h)
+				mounted[rt.method+" "+rel] = true
 			}
-		case zShare:
-			h = rt.h(hs)
-			h = httprate.LimitByIP(shareRequestsPerMinute, time.Minute)(h)
-			h = chimiddleware.Throttle(20)(h)
-		default: // zRoot
-			h = rt.h(hs)
+			mountAPI(rel)
+			if alias, ok := collectionAlias(rt.pattern); ok {
+				mountAPI(strings.TrimPrefix(alias, "/api/v1"))
+			}
 		}
-		r.Method(rt.method, rt.pattern, h)
-	}
+	})
 }
