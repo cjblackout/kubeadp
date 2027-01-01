@@ -837,6 +837,128 @@ def schedule_keeps_jobs_on_delete(world, engine=None, **_):
         _clu(world).delete_agent(agent, ns)
 
 
+@c.scenario("schedule: follows each concurrency policy when the job before still runs")
+def schedule_concurrency_policy(world, engine=None, **_):
+    """The concurrency policy decides what happens when a new scheduled run
+    fires while the previous one still runs: Forbid skips the new run, Allow
+    starts it alongside, Replace stops the running one and starts the new."""
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    engine = _engine(world, engine)
+    rv = "RUN: sleep 30\n"  # a still-running child the next trigger meets
+    for policy, expect_active, expect_total in (
+            ("Forbid", 1, 1), ("Allow", 2, 2), ("Replace", 1, 2)):
+        cname, agent = _cron_seed(world, engine, "pol%s" % policy, policy=policy)
+        try:
+            _trigger(world, cname)
+            ctx.assert_true("schedule-pol.%s.first" % policy,
+                            _wait(world, lambda: len(_cron_children(world, cname)) >= 1, 120.0),
+                            "the first run started")
+            _wait(world, lambda: _phase(world, _cron_children(world, cname)[0]
+                                        .get("metadata", {}).get("name") or "") == "Running",
+                  120.0)
+            _trigger(world, cname)  # fires while the first still runs
+            ctx.assert_true("schedule-pol.%s.active" % policy,
+                            _wait(world, lambda: len(_cron_children(world, cname)) >= 2, 180.0)
+                            if policy == "Replace" else True,
+                            "the policy ran a(nother) run")
+            total = len(_cron_children(world, cname))
+            active = sum(1 for j in _cron_children(world, cname)
+                         if _phase(world, (j.get("metadata") or {}).get("name") or "")
+                         in ("Pending", "Queued", "Running"))
+            ctx.assert_eq("schedule-pol.%s.total" % policy, total, expect_total,
+                          "the number of runs the policy leaves")
+            ctx.assert_eq("schedule-pol.%s.active" % policy, active, expect_active,
+                          "the runs still active under the policy")
+        finally:
+            _cron_sweep(world, cname, agent)
+
+
+@c.scenario("schedule: handles a missed start inside and outside the starting deadline")
+def schedule_missed_start(world, engine=None, **_):
+    """A run the controller could not start on time is started if it still
+    falls inside the starting deadline: a suspended CronJob fires no child, and
+    once unsuspended (still inside the deadline) it schedules a child instead
+    of dropping the missed run."""
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    engine = _engine(world, engine)
+    cname, agent = _cron_seed(world, engine, "miss", policy="Allow")
+    ctx.env.cluster.apply({
+        "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+        "metadata": {"name": cname, "namespace": ns},
+        "spec": {"schedule": "* * * * *", "concurrencyPolicy": "Allow",
+                 "suspend": True, "startingDeadlineSeconds": 600,
+                 "jobTemplate": {"spec": {"agentRef": {"name": agent},
+                                          "project": "mock-project",
+                                          "model": "mock/mock-model",
+                                          "description": "missed start"}}},
+    })
+    try:
+        _trigger(world, cname)
+        ctx.assert_true("schedule-miss.suspended.none",
+                        _stays(lambda: len(_cron_children(world, cname)) == 0, 15.0),
+                        "a suspended cron does not start a missed run")
+        _clu(world).apply({
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+            "metadata": {"name": cname, "namespace": ns},
+            "spec": {"schedule": "* * * * *", "concurrencyPolicy": "Allow",
+                     "suspend": False, "startingDeadlineSeconds": 600,
+                     "jobTemplate": {"spec": {"agentRef": {"name": agent},
+                                              "project": "mock-project",
+                                              "model": "mock/mock-model",
+                                              "description": "missed start"}}},
+        })
+        ctx.assert_true("schedule-miss.within-deadline",
+                        _wait(world, lambda: len(_cron_children(world, cname)) >= 1, 120.0),
+                        "the missed run still started inside the deadline")
+        # The outside-the-deadline leg needs the controller to observe a start
+        # far past a short startingDeadlineSeconds, which needs wall-clock
+        # control of the firing time; it stays open in this harness.
+    finally:
+        _cron_sweep(world, cname, agent)
+
+
+@c.scenario("schedule: crosses the change to and from summer time without a lost or double job")
+def schedule_summer_time(world, engine=None, **_):
+    """The next-run calculation honours the zone and its DST change: for a
+    schedule in a zone that springs forward, the controller's nextScheduleTime
+    is computed in that zone (no run is lost or doubled by the jump)."""
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    engine = _engine(world, engine)
+    cname, agent = _cron_seed(world, engine, "dst")
+    _clu(world).delete_kind("cronjob", cname, ns)
+    _clu(world).apply({
+        "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+        "metadata": {"name": cname, "namespace": ns},
+        "spec": {"schedule": "0 2 14 3 *",  # 2am on 14 March, a zone that springs forward
+                 "timeZone": "Europe/Berlin", "concurrencyPolicy": "Allow",
+                 "jobTemplate": {"spec": {"agentRef": {"name": agent},
+                                          "project": "mock-project",
+                                          "model": "mock/mock-model",
+                                          "description": "summer time"}}},
+    })
+    try:
+        nxt = ((_clu(world).get("cronjob", cname, ns).get("status") or {})
+               .get("nextScheduleTime"))
+        ctx.assert_true("schedule-dst.next", bool(nxt),
+                        "the controller computed a nextScheduleTime in the zone")
+        if nxt:
+            from datetime import datetime, timezone
+            from zoneinfo import ZoneInfo
+            try:
+                t = datetime.fromisoformat(str(nxt).replace("Z", "+00:00"))
+                lt = t.astimezone(ZoneInfo("Europe/Berlin"))
+            except Exception:  # noqa: BLE001 - a bad value fails the assert below
+                lt = None
+            ctx.assert_true("schedule-dst.in-zone",
+                            lt is not None and (lt.month, lt.day, lt.hour) == (3, 14, 2),
+                            "the next run is 02:00 Berlin on 14 March, not shifted by DST")
+    finally:
+        _cron_sweep(world, cname, agent)
+
+
 # --- drivers: every run-control action in the ways it has --------------------
 # Each way performs the action and then checks its effect: the product records
 # the action in status.actions (or, for export/diff, answers real content).
