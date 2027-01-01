@@ -288,6 +288,12 @@ pub fn sandboxed_with_policy_tag(
             .ro
             .extend(crate::core::source::borrowed_objects(config, &meta.project));
     }
+    if meta.read_only {
+        // A review runs in the worktree of the job it reviews. The instruction
+        // not to change a file does not hold an agent back; the sandbox does.
+        let worktree_and_repo = std::mem::take(&mut base_policy.rw);
+        base_policy.ro.extend(worktree_and_repo);
+    }
 
     let use_per_job_data =
         crate::core::job_data::should_use_per_job_data_dir(&config.state_root, meta);
@@ -5050,5 +5056,40 @@ mod wiped_state_and_shutdown_tests {
         // Deleting the compaction child's policy file leaves the job's intact.
         let _ = std::fs::remove_file(&compact_policy);
         assert!(std::fs::read(&job_policy).unwrap() == job_policy_bytes);
+    }
+
+    #[test]
+    fn a_read_only_run_cannot_write_its_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let wt = dir.path().join("wt");
+        let config = Config {
+            state_root: dir.path().join("state"),
+            sandbox_home: dir.path().join("sandbox-home"),
+            ..Default::default()
+        };
+        for path in [&wt, &config.state_root, &config.sandbox_home] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        for read_only in [false, true] {
+            let mut meta = super::tests::test_meta_overrides();
+            meta.job_id = format!("job-read-only-{read_only}");
+            meta.worktree_path = wt.clone();
+            meta.engine = Some("opencode".to_string());
+            meta.read_only = read_only;
+            let plan = crate::engine::LaunchPlan {
+                program: std::path::PathBuf::from("opencode"),
+                args: vec![],
+                env: vec![],
+                stdin: crate::engine::StdinMode::Null,
+                pty: false,
+            };
+            let (_, policy, _) = sandboxed(plan, &config, &meta).unwrap();
+            let policy: crate::sandbox::SandboxPolicy =
+                serde_json::from_slice(&std::fs::read(&policy).unwrap()).unwrap();
+            assert_eq!(policy.rw.contains(&wt), !read_only, "rw: {:?}", policy.rw);
+            assert_eq!(policy.ro.contains(&wt), read_only, "ro: {:?}", policy.ro);
+            // Its own data directory stays writable, the engine needs it.
+            assert!(!policy.rw.is_empty());
+        }
     }
 }

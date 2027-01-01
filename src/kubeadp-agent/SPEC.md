@@ -2065,6 +2065,9 @@ of the ssh client configuration in place of the original:
   named by `KUBEADP_TOKEN_FILE`. A run acts as its own account and never sees
   a credential of the Agent.
 
+A read-only job (a review, or `plan`) gets its worktree and the parts of its
+repository as `ro` grants: only its own data directory is writable.
+
 ### 6.7 Network modes
 The sandbox does not isolate the network by default: `host`/`shared` (the
 default) retains the pod's network namespace, so a run's egress is whatever
