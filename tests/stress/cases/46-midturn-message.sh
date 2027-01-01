@@ -43,16 +43,12 @@ EOF
 
   # The action result is recorded truthfully: a running opencode job stores the
   # message in its conversation (delivered or stored), never a bare "queued".
-  _msg_result() {
-    kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.actions[?(@.type=="message")].result}' 2>/dev/null || true
+  local result=""
+  _msg_recorded() {
+    result="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.actions[?(@.type=="message")].result}' 2>/dev/null || true)"
+    [[ -n "$result" ]]
   }
-  poll_until 60 2 "message action result recorded" _msg_result \
-    || { fail_case "message action result" "absent" "job status.actions"; return 1; }
-  # (inlined: a bare command substitution of a shell function would be read
-  # as a Tekton variable reference when the case ships through a gate patch
-  # param, so the lookup is spelled out here instead)
-  local result
-  result="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.actions[?(@.type=="message")].result}' 2>/dev/null || true)"
+  poll_until 60 2 "message action result recorded" _msg_recorded || return 1
   case "$result" in
     delivered | stored) : ;;
     *) fail_case "message to a running opencode job is stored in the conversation" "${result:-absent}" \
@@ -64,7 +60,7 @@ EOF
   wait_job_phase "$name" "Completed" 180 || return 1
   local after_text
   after_text="$(kctl -n "$STRESS_NS" exec deploy/mock-llm -- cat /tmp/req.log 2>/dev/null | tail -n +"$((before + 1))")"
-  if ! printf '%s' "$after_text" | jq -s --arg m "$marker" '[.[] | (.full_text // "")] | any(contains($m))' >/dev/null 2>&1; then
+  if ! printf '%s' "$after_text" | jq -es --arg m "$marker" '[.[] | (.full_text // "")] | any(contains($m))' >/dev/null 2>&1; then
     fail_case "stored message reaches the model" "marker not in any later request" "mock-llm req.log full_text"
     return 1
   fi
