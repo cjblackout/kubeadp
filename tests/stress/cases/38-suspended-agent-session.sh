@@ -69,7 +69,9 @@ EOF
   # Deleted now, the session waits for the agent: the agent still has it and
   # would start it again. It stays past the two minutes of older releases.
   kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess" --wait=false >/dev/null || return 1
-  sleep 150
+  local since=$SECONDS
+  _susp_past_old_limit() { ((SECONDS - since > 150)); }
+  poll_until 200 10 "the two minutes of older releases are over" _susp_past_old_limit || return 1
   assert_eq "Pending DeleteWaitingForAgent" "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" \
     -o jsonpath='{.status.phase} {.status.conditions[?(@.type=="Supervised")].reason}' 2>/dev/null || true)" \
     "a session deleted while its agent is suspended waits" || return 1

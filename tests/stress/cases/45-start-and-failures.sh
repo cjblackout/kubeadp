@@ -98,7 +98,7 @@ spec:
     name: ${agent}
   project: stress-worker
   model: mock/mock-model
-  description: 'RUN: { sleep 600; }'
+  description: 'RUN: timeout 600 tail -f /dev/null'
 EOF
   _job_running() {
     [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Running" ]]
@@ -223,8 +223,6 @@ spec:
   return 0
 }
 
-# A fork (and every start with fromWorktree) on a gVisor agent: the proxy of the
-# sandbox has to start in a launcher that has unshared its process namespace.
 # The child fork job of `src` exists (we do not predict its generated name; it
 # is found by the kubeadp.io/forked-from label).
 stress_gfork_child_exists() {
@@ -232,6 +230,8 @@ stress_gfork_child_exists() {
   kctl -n "$STRESS_NS" get jobs.kubeadp.io -l "kubeadp.io/forked-from=${src}" -o name 2>/dev/null | grep -q .
 }
 
+# A fork (and every start with fromWorktree) on a gVisor agent: the proxy of the
+# sandbox has to start in a launcher that has unshared its process namespace.
 case_startfail_03_gvisor_fork_has_the_files() {
   local src="stress-gfork-src" agent="stress-gfork"
   if [[ "$STRESS_DRY_RUN" != "1" ]] && ! kctl get runtimeclass gvisor >/dev/null 2>&1; then
@@ -297,7 +297,7 @@ case_startfail_04_retry_reads_the_current_compaction() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
   fi
-  local job="stress-startfail-04" before value path
+  local job="stress-startfail-04" before path
   cleanup_init
   trap cleanup_run RETURN
   ensure_worker_agent "stress-worker" || return $?
@@ -323,16 +323,11 @@ YAML
     kctl -n "$STRESS_NS" annotate jobs.kubeadp.io "$job" --overwrite \
       "kubeadp.io/retry=${before}" "kubeadp.io/retry-prompt=RUN: echo two > second.txt" >/dev/null || return 1
 
-    value=""
-    for _ in $(seq 1 60); do
-      if rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/cat?path=second.txt" >/dev/null 2>&1 \
-        && [[ "$REST_BODY" == *two* ]]; then
-        value="two"
-        break
-      fi
-      sleep 3
-    done
-    assert_eq "two" "$value" "file of the retry with beforeRetry=${before}" || return 1
+    _startfail_second_file() {
+      rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/cat?path=second.txt" >/dev/null 2>&1 \
+        && [[ "$REST_BODY" == *two* ]]
+    }
+    poll_until 180 3 "file of the retry with beforeRetry=${before}" _startfail_second_file || return 1
     path="/api/v1/namespaces/${STRESS_NS}/jobs/${job}/cat?path=first.txt"
     rest_call admin GET "$path" || return 1
     assert_contains "$REST_BODY" "one" "file of the first attempt" || return 1
