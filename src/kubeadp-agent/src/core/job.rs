@@ -6611,7 +6611,7 @@ plain line from attempt two
         let mut before = make_test_metadata("job-late", "workspace", 0);
         before.engine = Some("antigravity".into());
         before.status = Some(JobStatus::Running);
-        before.pid = Some(999_998);
+        before.pid = Some(999_996);
         before.save(state_root).unwrap();
 
         // The runner saves the end; the reader still holds the old record.
