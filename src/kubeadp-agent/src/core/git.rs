@@ -1882,11 +1882,8 @@ pub fn worktree_head_commit(worktree: &Path) -> Option<String> {
         dot_git
     } else if dot_git.is_file() {
         // Linked worktree: the `.git` file is `gitdir: <path>`.
-        let line = std::fs::read_to_string(&dot_git)
-            .ok()?
-            .lines()
-            .next()?
-            .trim();
+        let content = std::fs::read_to_string(&dot_git).ok()?;
+        let line = content.lines().next()?.trim();
         let path = line.strip_prefix("gitdir:")?.trim();
         let p = PathBuf::from(path);
         if p.is_absolute() {
@@ -1898,11 +1895,8 @@ pub fn worktree_head_commit(worktree: &Path) -> Option<String> {
         return None;
     };
 
-    let line = std::fs::read_to_string(gitdir.join("HEAD"))
-        .ok()?
-        .lines()
-        .next()?
-        .trim();
+    let content = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
+    let line = content.lines().next()?.trim();
     let sha = if let Some(refname) = line.strip_prefix("ref:") {
         resolve_ref_from_gitdir(&gitdir, refname.trim())?
     } else {
