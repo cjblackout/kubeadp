@@ -25,7 +25,7 @@ import contract as c
 from framework import CaseSpec, _scenario_info
 
 # These areas change the whole cluster or one of its services.
-_SHARED = ("upgrade", "installation", "fault of a part", "fault of a service",
+_SHARED = ("upgrade", "installation", "clean-up", "load", "fault of a part", "fault of a service",
            "fault of the cluster", "load")
 
 
