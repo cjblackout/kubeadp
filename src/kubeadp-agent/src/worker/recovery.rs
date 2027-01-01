@@ -348,6 +348,66 @@ mod tests {
     }
 
     #[test]
+    fn restart_continues_a_job_awaiting_credentials_without_ending_it() {
+        let tmp = tempdir().unwrap();
+        let bin = tmp.path().join("fake-antigravity");
+        fake_antigravity(&bin, "recovered");
+        let config = make_config(&tmp, bin.to_str().unwrap());
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        let _meta = interrupted_job(&config.state_root, "jcred", Some("conv-cred"), &wt);
+        // The job expects its own per-run credentials: the expectation lives in
+        // the state root and survives the restart, while the credentials
+        // themselves live in the per-pod tmpfs and do not.
+        crate::core::run_creds::set_job_creds_expected_for_test(&config.state_root, "jcred");
+
+        continue_interrupted_jobs(&config);
+
+        // The job must not be ended self-terminated: it waits for the
+        // credentials the operator will re-deliver (the wait is bounded, see
+        // run_creds::CREDS_AWAITING_TIMEOUT).
+        assert!(
+            crate::core::run_creds::is_job_creds_awaiting(&config.state_root, "jcred"),
+            "a restarted job with expected-but-missing credentials must wait for them"
+        );
+        let after = JobMetadata::load(&config.state_root, "jcred").unwrap();
+        assert_eq!(
+            compute_status(&mut after, &config.state_root),
+            JobStatus::Waiting,
+            "the job must report waiting, not self-terminated"
+        );
+        assert_eq!(
+            after.continuation_count, 1,
+            "the wait consumes one restart of the bounded budget"
+        );
+
+        // The operator re-delivers the credentials; the job resumes in the same
+        // conversation and worktree and completes.
+        crate::core::run_creds::install_job_creds(
+            &config.state_root,
+            "jcred",
+            &crate::core::run_creds::RunCredsPayload::default(),
+        )
+        .unwrap();
+        assert!(
+            !crate::core::run_creds::is_job_creds_awaiting(&config.state_root, "jcred"),
+            "delivering the credentials clears the wait"
+        );
+        commands::retry::resume_waiting_job(&config, "jcred");
+        let resumed = JobMetadata::load(&config.state_root, "jcred").unwrap();
+        assert!(
+            matches!(resumed.status, Some(JobStatus::Done | JobStatus::Running)),
+            "the job must resume after the credentials arrive: {:?}",
+            resumed.status
+        );
+        assert_eq!(
+            resumed.conversation_id.as_deref(),
+            Some("conv-cred"),
+            "the job resumes in the same conversation"
+        );
+    }
+
+    #[test]
     fn continues_a_job_whose_program_was_about_to_start() {
         let tmp = tempdir().unwrap();
         let bin = tmp.path().join("fake-antigravity");
