@@ -16,7 +16,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	authzv1 "k8s.io/api/authorization/v1"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -25,7 +24,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
-	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 	"github.com/cjblackout/kubeadp/internal/server/oidc"
@@ -56,68 +54,6 @@ func (h *JobActionHandler) resolveJobWorker(ctx context.Context, namespace, jobN
 	// read; the worker token Secrets are only read with the server's own identity.
 	k8sClient := clientFromContext(ctx, h.defaultClient)
 	return resolveJobWorkerClient(ctx, k8sClient, h.defaultClient, h.clusterDomain, namespace, jobName)
-}
-
-// resolveJobWorkerClient looks up a Job, resolves its Agent, creates an internal/kubeadp client
-// against the Agent's worker, and returns the client along with the worker job ID.
-// The Job and Agent are read with k8sClient (usually the impersonated caller client); the
-// worker token Secret is read with secretClient (the server's own identity), so read-only
-// callers do not need access to Secrets.
-func resolveJobWorkerClient(ctx context.Context, k8sClient client.Client, secretClient client.Client, clusterDomain, namespace, jobName string) (*kubeadp.Client, *kubeadpv1alpha1.Job, string, error) {
-	var job kubeadpv1alpha1.Job
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: jobName}, &job); err != nil {
-		return nil, nil, "", fmt.Errorf("job not found: %w", err)
-	}
-
-	jobID := ""
-	if job.Status.JobID != "" {
-		jobID = job.Status.JobID
-	} else if job.Status.Session != nil && job.Status.Session.ID != "" {
-		jobID = job.Status.Session.ID
-	}
-	if jobID == "" {
-		return nil, nil, "", fmt.Errorf("job %q: %w", jobName, errJobNotRun)
-	}
-
-	agentName := ""
-	if job.Spec.AgentRef != nil {
-		agentName = job.Spec.AgentRef.Name
-	} else if job.Status.AgentRef != nil {
-		agentName = job.Status.AgentRef.Name
-	}
-	if agentName == "" {
-		return nil, nil, "", fmt.Errorf("job %q has no agent reference", jobName)
-	}
-
-	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err != nil {
-		return nil, nil, "", fmt.Errorf("agent %q not found: %w", agentName, err)
-	}
-
-	if agent.Status.URL == "" {
-		return nil, nil, "", fmt.Errorf("agent %q has no server URL in status", agentName)
-	}
-
-	if err := validateServerURL(agent.Status.URL, clusterDomain); err != nil {
-		return nil, nil, "", fmt.Errorf("agent %q has invalid server URL: %w", agentName, err)
-	}
-
-	var token string
-	var secret corev1.Secret
-	// The worker token is read with the server's own identity: the caller was already authorized for this
-	// route, and read-only roles must not need access to Secrets.
-	if err := secretClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: controller.KubeadpSecretNameFor(&agent)}, &secret); err == nil {
-		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
-			token = strings.TrimSpace(string(tok))
-		}
-	}
-
-	adpClient, err := kubeadp.New(agent.Status.URL, token)
-	if err != nil {
-		return nil, nil, "", fmt.Errorf("failed to create worker client: %w", err)
-	}
-
-	return adpClient, &job, jobID, nil
 }
 
 // callerIdentity returns the authenticated Kubernetes user of the request.

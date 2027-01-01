@@ -17,7 +17,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 	authzv1 "k8s.io/api/authorization/v1"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -43,26 +42,9 @@ func (h *AgentSessionHandler) resolveSessionTerminalWorker(ctx context.Context, 
 		return nil, nil, "", err
 	}
 	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, clientKey(namespace, session.Spec.AgentRef.Name), &agent); err != nil {
-		return nil, nil, "", err
-	}
-	if agent.Status.URL == "" {
-		return nil, nil, "", fmt.Errorf("agent %q has no server URL in status", agent.Name)
-	}
-	if err := validateServerURL(agent.Status.URL, h.clusterDomain); err != nil {
-		return nil, nil, "", fmt.Errorf("agent %q has invalid server URL: %w", agent.Name, err)
-	}
-	var token string
-	var secret corev1.Secret
-	// The worker token is read with the server's own identity (the caller was authorized for this route).
-	if err := h.defaultClient.Get(ctx, clientKey(namespace, controller.KubeadpSecretNameFor(&agent)), &secret); err == nil {
-		if tok, ok := secret.Data[controller.KubeadpAPITokenKey]; ok {
-			token = strings.TrimSpace(string(tok))
-		}
-	}
-	workerClient, err := kubeadp.New(agent.Status.URL, token)
+	workerClient, _, token, err := workerClient(ctx, k8sClient, h.defaultClient, h.clusterDomain, namespace, session.Spec.AgentRef.Name, &agent)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("agent %q: %w", agent.Name, err)
+		return nil, nil, "", err
 	}
 	return workerClient, &agent, token, nil
 }
