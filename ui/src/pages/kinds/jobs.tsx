@@ -632,7 +632,10 @@ function JobOverview({ ctx }: { ctx: DetailContext<Job> }) {
         </div>
       )}
       {quotaHoldCondition && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700"
+        >
           <span className="font-medium">Held for quota: </span>
           {quotaHoldMessage} Starts automatically when the quota allows it.
           {job.quotaNextCheck ? (

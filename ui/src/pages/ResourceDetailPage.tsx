@@ -1,7 +1,7 @@
 // Copyright Contributors to the kubeadp project
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
@@ -45,6 +45,7 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
 
   const tabIds = useMemo(() => (detail.tabs ?? []).map((t) => t.id), [detail.tabs]);
   const [activeTab, setActiveTab] = useHashTab(tabIds.length ? tabIds : ['overview'], 'overview');
+  const { pathname: locPath, search: locSearch } = useLocation();
   const extras = detail.useExtras?.(namespace, name, isCluster);
 
   // A kind may choose its initial tab from the address (e.g. an agent opened
@@ -53,14 +54,10 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
   useEffect(() => {
     if (didInit.current) return;
     didInit.current = true;
-    const init = detail.initialTab?.(new URLSearchParams(window.location.search));
+    const init = detail.initialTab?.(new URLSearchParams(locSearch));
     if (init && init !== activeTab && tabIds.includes(init as never)) {
       setActiveTab(init);
-      window.history.replaceState(
-        null,
-        '',
-        `${window.location.pathname}${window.location.search}#${init}`,
-      );
+      window.history.replaceState(null, '', `${locPath}${locSearch}#${init}`);
     }
     // Mount only: the address (search) does not change for a page reload.
     // eslint-disable-next-line react-hooks/exhaustive-deps

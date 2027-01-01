@@ -19,7 +19,7 @@ import { addLabel, ageCol, monoLink, nameLink, none, nsCol, useFilterOptions } f
 import type { ResourceDetailKindSpec } from './types';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../../contexts/ToastContext';
 import { formatDateTime, formatISODate } from '../../utils/time';
@@ -770,7 +770,8 @@ const agentsDetail: ResourceDetailSpec<Agent> = {
   useExtras: () => {
     const [createSignal, setCreateSignal] = useState(0);
     const [updateOpen, setUpdateOpen] = useState(false);
-    const initialSession = new URLSearchParams(window.location.search).get('session');
+    const { search } = useLocation();
+    const initialSession = new URLSearchParams(search).get('session');
     return { initialSession, createSignal, setCreateSignal, updateOpen, setUpdateOpen };
   },
   initialTab: (search) => (search.has('session') || search.get('create') === '1' ? 'sessions' : undefined),

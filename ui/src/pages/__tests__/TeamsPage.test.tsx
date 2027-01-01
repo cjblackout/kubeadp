@@ -18,7 +18,7 @@ function setNs(ns: string) {
 function renderTeamDetail(namespace: string, group: string) {
   return renderWithProviders(
     <Routes>
-      <Route path="/teams/:namespace/:group" element={<ResourceDetailPage spec={teamsKind} />} />
+      <Route path="/teams/:namespace/:name" element={<ResourceDetailPage spec={teamsKind} />} />
     </Routes>,
     { initialEntries: [`/teams/${namespace}/${group}`] }
   );

@@ -55,7 +55,7 @@ function App() {
           <Route path="messaging" element={<AgentMessagingPage />} />
           <Route path="a2a" element={<Navigate to="/messaging" replace />} />
           <Route path="teams/create" element={<ResourceFormPage spec={teamsKind} mode="create" />} />
-          <Route path="teams/:namespace/:group" element={<ResourceDetailPage spec={teamsKind} />} />
+          <Route path="teams/:namespace/:name" element={<ResourceDetailPage spec={teamsKind} />} />
           <Route path="teams/:namespace/:group/edit" element={<ResourceFormPage spec={teamsKind} mode="edit" />} />
           <Route path="projects" element={<ResourceListPage spec={projectsKind} />} />
           <Route path="projects/create" element={<ResourceFormPage spec={projectsKind} mode="create" />} />
