@@ -22,7 +22,6 @@
 //!
 //! [`MAX_RESTART_CONTINUATIONS`]: crate::core::job::MAX_RESTART_CONTINUATIONS
 
-use crate::core::args::RetryArgs;
 use crate::core::commands;
 use crate::core::config::Config;
 use crate::core::hindsight::append_to_log_file;
@@ -136,16 +135,10 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
         }
         // Continue the same conversation in the same worktree with a bare
         // retry (no follow-up prompt).
-        let args = RetryArgs {
-            model: None,
-            job_id: meta.job_id.clone(),
-            hindsight: None,
-            hindsight_query: None,
-            hindsight_turn_sync: None,
-            compact_before_retry: None,
-            prompt: None,
-            credentials: None,
-        };
+        // A restart continuation is a bare retry that resumes the stored
+        // conversation without a new prompt. It must not compact: the job was
+        // not asked to, and its conversation was fine a moment ago.
+        let args = commands::retry::restart_continuation_args(&meta.job_id);
         match commands::retry::run(config, &args) {
             Ok(_) => {
                 tracing::info!(
@@ -413,5 +406,30 @@ mod tests {
             log.contains("maximum of"),
             "a clear reason must be recorded in the log: {log}"
         );
+    }
+
+    // A restart continuation must not compact: the job was not asked to, and
+    // its conversation was fine a moment ago. Even with the job's own
+    // compaction setting and the agent default on, the continuation's explicit
+    // off wins, so no pre-retry compaction runs.
+    #[test]
+    fn restart_continuation_does_not_compact() {
+        use crate::core::args::CompactFlag;
+        use crate::core::config::{decide_compact_before_retry, CompactionConfig};
+
+        let args = crate::core::commands::retry::restart_continuation_args("jcompact");
+        assert_eq!(
+            args.compact_before_retry,
+            Some(CompactFlag::Off),
+            "a continuation after a restart must skip the pre-retry compaction"
+        );
+        assert!(args.prompt.is_none(), "a continuation is a bare retry");
+
+        let compact = decide_compact_before_retry(
+            args.compact_before_retry.map(CompactFlag::as_bool),
+            Some(true),
+            &CompactionConfig::default(),
+        );
+        assert!(!compact, "the continuation must not trigger a compaction");
     }
 }

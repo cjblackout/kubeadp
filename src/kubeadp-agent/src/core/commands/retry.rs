@@ -6,7 +6,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 
 use crate::core::antigravity_conversations;
-use crate::core::args::{HindsightFlag, RetryArgs};
+use crate::core::args::{CompactFlag, HindsightFlag, RetryArgs};
 use crate::core::commands::start::check_parallel_limit;
 use crate::core::config::Config;
 use crate::core::hindsight::{
@@ -29,10 +29,16 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     run_inner(config, args, false)
 }
 
-/// Resumes a job whose continuation or retry was held waiting for per-run
-/// credentials once those credentials have been delivered.
-pub fn resume_waiting_job(config: &Config, job_id: &str) -> Result<CommandOutput> {
-    let args = RetryArgs {
+/// The retry arguments for continuing a job after a worker restart.
+///
+/// A restart continuation is a bare retry (no new prompt) that resumes the
+/// stored conversation in the same worktree. It is not a fresh attempt the user
+/// asked to compact, and the conversation was fine a moment ago, so it skips
+/// the pre-retry compaction. Compacting here made every interrupted job
+/// summarise its conversation at the same time - each with its own 600 MB
+/// engine server, up to 300 s each - which is what broke them on a restart.
+pub fn restart_continuation_args(job_id: &str) -> RetryArgs {
+    RetryArgs {
         model: None,
         job_id: job_id.to_string(),
         hindsight: None,
@@ -40,8 +46,14 @@ pub fn resume_waiting_job(config: &Config, job_id: &str) -> Result<CommandOutput
         hindsight_turn_sync: None,
         prompt: None,
         credentials: None,
-        compact_before_retry: None,
-    };
+        compact_before_retry: Some(CompactFlag::Off),
+    }
+}
+
+/// Resumes a job whose continuation or retry was held waiting for per-run
+/// credentials once those credentials have been delivered.
+pub fn resume_waiting_job(config: &Config, job_id: &str) -> Result<CommandOutput> {
+    let args = restart_continuation_args(job_id);
     run(config, &args)
 }
 

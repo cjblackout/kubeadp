@@ -359,7 +359,10 @@ interrupted; a graceful shutdown therefore stores the end of a job it signalled
 only when that job still succeeded. The worker continues it (same conversation, same worktree) before it
 serves requests, at most 3 times per job (`continuation_count`); after that, or
 without its worktree, the job ends and the reason is in its log. Jobs that were
-finished, failed or killed before the restart are never continued. Sandboxed job
+finished, failed or killed before the restart are never continued. A continuation
+is a bare retry and never compacts first: the job was not asked to, and its
+conversation was fine a moment ago (every interrupted job summarising its
+conversation at once is what breaks them on a restart). Sandboxed job
 processes run at nice 10, so a busy job does not starve the worker.
 
 ### 2.8 Job limits and redaction
