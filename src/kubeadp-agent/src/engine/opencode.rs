@@ -576,8 +576,10 @@ impl OpenCodeEngine {
         let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
         let text = text.to_string();
         tokio::task::spawn_blocking(move || {
-            let (port, password) = serve::discover_job_serve(pid)?;
-            let session_id = serve::job_session_id(port, Some(password.as_str()))?;
+            let (port, password) = serve::discover_job_serve(pid)
+                .map_err(|e| format!("discover the job serve: {e}"))?;
+            let session_id = serve::job_session_id(port, Some(password.as_str()))
+                .map_err(|e| format!("read the job conversation: {e}"))?;
             serve::job_message(
                 port,
                 Some(password.as_str()),
@@ -587,11 +589,11 @@ impl OpenCodeEngine {
                 "job message",
                 &serde_json::json!({}),
             )
+            .map_err(|e| format!("store the job message: {e}"))
         })
         .await
         .map_err(|e| EngineError::Internal(format!("opencode job message task failed: {e}")))
-        .map(|r| r.map_err(|e| EngineError::Internal(format!("opencode job message: {e}"))))
-        .transpose()
+        .and_then(|r| r.map_err(|e| EngineError::Internal(format!("opencode job message: {e}"))))
     }
 
     /// The process-wide config this engine runs jobs under.
