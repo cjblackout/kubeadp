@@ -321,3 +321,101 @@ def job_time_limit_reason(world, engine=None, **_):
         ctx.env.pod_fs(job)
     finally:
         _clu(world).delete_kind("job", name, ns)
+
+
+@c.scenario("job: is recognised as stalled and handled by the policy")
+def job_stall_policy(world, engine=None, **_):
+    """A job that stalls (mock j5_stall stays silent) is marked with condition
+    JobStalled/JobStalled and handled by the stall policy: the one allowed
+    retry is exhausted and the job is aborted to Failed."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j5_stall",
+                             "stall on purpose",
+                             spec={"stallPolicy": {"enabled": True, "maxRetries": 1,
+                                                   "threshold": "60s", "backoff": "10s"}},
+                             wait_terminal=False)
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-stall.started",
+                        _wait(world, lambda: _phase(world, name) == "Running", 180.0),
+                        "the job started and then stalls")
+        ctx.assert_true("job-stall.recognised",
+                        _wait(world, lambda: _cond_named(world, name, "JobStalled").get("reason")
+                               == "JobStalled", 300.0),
+                        "the job is recognised as stalled (JobStalled condition)")
+        ctx.assert_true("job-stall.handled",
+                        _wait(world, lambda: _phase(world, name) == "Failed", 300.0),
+                        "the stall policy aborted the exhausted retries to Failed")
+        ctx.assert_eq("job-stall.abort.reason", _cond_named(world, name, "JobStalled").get("reason"),
+                      "JobStalled", "the abort records the stall reason")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
+
+
+@c.scenario("job: waits when the agent is full and starts in order")
+def job_waits_when_full(world, engine=None, **_):
+    """On an agent with maxConcurrentJobs=1 a second job queues with
+    condition Queued/AgentAtCapacity while the first holds the slot, then
+    starts in order once the slot frees and finishes."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    engine = _engine(world, engine)
+    agent = "jobs-cap"
+    job1 = job2 = None
+    try:
+        _clu(world).create_agent(agent, ns, {"maxConcurrentJobs": 1})
+        job1 = ctx.env.create_job(ctx.case.case_id, engine, "j5_stall", "hold the slot",
+                                  agent=agent, wait_terminal=False)
+        n1 = job1["metadata"]["name"]
+        ctx.assert_true("job-queue.first.running",
+                        _wait(world, lambda: _phase(world, n1) == "Running", 180.0),
+                        "the first job holds the single slot")
+        job2 = ctx.env.create_job(ctx.case.case_id, engine, "j1_edit", "wait for the slot",
+                                  agent=agent, wait_terminal=False)
+        n2 = job2["metadata"]["name"]
+        ctx.assert_true("job-queue.second.queued",
+                        _wait(world, lambda: _phase(world, n2) == "Queued", 120.0),
+                        "the second job queues while the agent is full")
+        ctx.assert_eq("job-queue.reason", _cond_named(world, n2, "Queued").get("reason"),
+                      "AgentAtCapacity", "the queue reason is AgentAtCapacity")
+        _clu(world).free_job(n1, ns)
+        _clu(world).dequeue(ns, agent)
+        ctx.assert_true("job-queue.second.done",
+                        _wait(world, lambda: _phase(world, n2) == "Completed", 240.0),
+                        "the queued job started in order and finished")
+    finally:
+        if job1:
+            _clu(world).delete_kind("job", job1["metadata"]["name"], ns)
+        if job2:
+            _clu(world).delete_kind("job", job2["metadata"]["name"], ns)
+        _clu(world).delete_agent(agent, ns)
+
+
+@c.scenario("job: is paused, resumed and ends with the right answer")
+def job_pause_resume(world, engine=None, **_):
+    """A running job is paused (worker reports paused), resumed (worker
+    reports running again) and then finishes with the answer of its prompt."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
+                             "write the plan", wait_terminal=False)
+    name = job["metadata"]["name"]
+    try:
+        wcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/pause", {"paused": True})
+        ctx.assert_true("job-pr.pause.accepted", wcode in (200, 202), "pause accepted")
+        ctx.assert_true("job-pr.paused",
+                        _wait(world, lambda: _worker(world, name).get("status") == "paused", 120.0),
+                        "the worker reports paused")
+        rcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/resume", {"prompt": "finish it"})
+        ctx.assert_true("job-pr.resume.accepted", rcode in (200, 202), "resume accepted")
+        ctx.assert_true("job-pr.resumed",
+                        _wait(world, lambda: _worker(world, name).get("status") == "running", 120.0),
+                        "the worker reports running again")
+        ctx.assert_true("job-pr.done",
+                        _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
+                        "the resumed job finished")
+        ctx.prove_in("job", "result", "Created and edited", _worker(world, name).get("result") or "",
+                     "the resumed job gives the right answer")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
