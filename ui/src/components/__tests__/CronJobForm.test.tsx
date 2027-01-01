@@ -312,7 +312,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     renderWithProviders(
       <CronJobForm mode="edit" initial={SAMPLE_CRONJOB} onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
-    fireEvent.change(document.getElementById('description')!, { target: { value: 'weekly review' } });
+    fireEvent.change(document.getElementById('job-description')!, { target: { value: 'weekly review' } });
     fireEvent.click(screen.getByRole('button', { name: 'Changes (1)' }));
     expect(screen.getByText(/Description: nightly review → weekly review/)).toBeInTheDocument();
   });

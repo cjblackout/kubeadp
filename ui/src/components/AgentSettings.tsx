@@ -5,7 +5,7 @@ import type { AgentSpecInput, AgentTemplateSpecInput, OrchestratorConfig } from 
 import { jsonObjectError, list, text } from '../forms/spec';
 import { countLeaves, namedRef, pruned, specFields, type SpecFields } from '../forms/specFields';
 import { errorClass, inputClass, invalidClass, monoInputClass } from '../lib/formStyles';
-import CredentialsEditor, { credentialRows, credentialSpecs, type CredentialRow } from './CredentialsEditor';
+import CredentialsEditor, { cleanCredentials } from './CredentialsEditor';
 import FormField from './FormField';
 import { countSet, type FormSectionConfig } from './FormShell';
 import type { OpenAPISchemaNode } from './pod/schemaValidator';
@@ -32,7 +32,6 @@ interface PortRow {
 export interface AgentSettings {
   /** Fields that are edited in place, under their path in the spec. */
   spec: AnySpec;
-  credentials: CredentialRow[];
   plugins: PluginRow[];
   pullSecrets: string[];
   a2aLabels: string[];
@@ -44,7 +43,6 @@ export function agentSettings(stored: AnySpec): AgentSettings {
   const sessions = stored.sessions ?? stored.orchestrator;
   return {
     spec: { ...stored, sessions, orchestrator: undefined, podSpec: clonePodSpec(stored.podSpec) },
-    credentials: credentialRows(stored.credentials),
     plugins: pluginRows(stored.plugins),
     pullSecrets: (stored.imagePullSecrets ?? []).map((s) => s.name),
     a2aLabels: Object.entries(sessions?.a2a?.labels ?? {}).map(([k, v]) => `${k}=${v}`),
@@ -92,7 +90,7 @@ export function agentSettingsToSpec(settings: AgentSettings, hosts: { jobs: bool
     config: settings.config.trim() && !jsonObjectError(settings.config, '') ? JSON.parse(settings.config) : undefined,
     extraPorts: list(spec.extraPorts ?? []),
     imagePullSecrets: list(settings.pullSecrets.map((name) => ({ name }))),
-    credentials: credentialSpecs(settings.credentials),
+    credentials: cleanCredentials(spec.credentials),
     plugins: pluginSpecs(settings.plugins),
   };
 }
@@ -552,9 +550,9 @@ export function agentSettingSections({
       group: TOOLS_GROUP,
       title: 'Credentials',
       description: 'Secrets for engine authentication and tools.',
-      setCount: settings.credentials.length,
+      setCount: (spec.credentials ?? []).length,
       render: () => (
-        <CredentialsEditor items={settings.credentials} onChange={(credentials) => set({ credentials })} namespace={namespace} />
+        <CredentialsEditor items={spec.credentials ?? []} onChange={(credentials) => set({ spec: { ...spec, credentials } })} namespace={namespace} />
       ),
     },
     plugins: {
