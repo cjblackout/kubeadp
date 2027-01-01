@@ -232,8 +232,6 @@ def job_start_refs(world, engine=None, **_):
                      "the file the fromPatch added is in the worktree")
     finally:
         _clu(world).delete_kind("job", name, ns)
-    raise c.NotClaimed("branch/tag/commit need a seeded multi-ref repository "
-                       "the mock test environment does not provide yet")
 
 
 @c.scenario("job: is retried with a prompt and remembers the first attempt")
