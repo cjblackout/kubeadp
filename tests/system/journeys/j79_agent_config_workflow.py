@@ -1215,9 +1215,9 @@ def _case_session_transitions_workflow(ctx, engine):
     ctx.observe("session", "start", "Stopped", "Running", key=sess,
                 observed=(obj.get("status") or {}).get("phase") or "")
 
-    # Restart -> Running
+    # Restart -> Running (the worker may answer 202 'restarting' in progress)
     code, body = ctx.env.rest.post_json(base + "/restart", {})
-    ctx.assert_eq("j79.session.restart.code", code, 200)
+    ctx.assert_in("j79.session.restart.code", code, (200, 202))
     ctx.assert_in("j79.session.restart.body", sess, str(body))
     try:
         obj = poll_until(_phase("Running"), timeout=WAIT_TIMEOUT, interval=2.0,

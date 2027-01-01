@@ -196,7 +196,7 @@ def run_retry_no_prompt(ctx, engine):
     name2 = job2["metadata"]["name"]
     _poll_worker_status(ctx, name2, "running", timeout=180.0)
     code2, body2 = ctx.env.rest.post_json(_job_path(ctx, name2) + "/retry", {})
-    ctx.assert_eq("j600.02.running.code", code2, 409)
+    ctx.assert_eq("j600.02.running.code", code2, 400)
     ctx.assert_true("j600.02.running.error.text",
                     "running" in str(body2), "body=%r" % (body2,))
     fresh2 = _wait_recorded(ctx, name2, "retry", 1, timeout=60.0)

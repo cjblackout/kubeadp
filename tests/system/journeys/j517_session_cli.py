@@ -73,7 +73,9 @@ def _session(ctx, engine):
     ns = _ns(ctx)
     agent = "j517-ag-%s" % engine
     sess = "j517-sess-%s" % engine
-    ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "hosts": ["sessions"]})
+    ctx.env.cluster.create_project("mock-project", ns, {"displayName": "j517"})
+    ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "hosts": ["sessions"],
+                                             "projects": [{"name": "mock-project"}]})
     poll_until(lambda: ctx.env.rest.get_json(
         "/api/v1/namespaces/%s/agents/%s/worker/info" % (ns, agent))[0] == 200,
         timeout=240, interval=2.0, desc="agent %s ready" % agent)
