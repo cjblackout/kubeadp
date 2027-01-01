@@ -594,7 +594,11 @@ impl KubeadpCli {
         let global_json = self.global_opts.json;
         let eff_output = |o: OutputFormat| if global_json { OutputFormat::Json } else { o };
         match self.command {
-            TopCommand::Config { command } => run_config_command(command, global_json),
+            TopCommand::Config { command } => {
+                let token_flag_passed =
+                    self.token.is_some() && args_include_token_flag(std::env::args_os());
+                run_config_command(command, global_json, token_flag_passed)
+            }
             TopCommand::Auth { command } => run_auth_command(
                 command,
                 self.token.as_deref(),
@@ -2090,7 +2094,28 @@ fn format_auth_status(
     }
 }
 
-fn run_config_command(cmd: ConfigCommand, global_json: bool) -> anyhow::Result<()> {
+fn args_include_token_flag(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    args.into_iter().any(|a| {
+        let s = a.to_string_lossy();
+        s == "--token" || s.starts_with("--token=")
+    })
+}
+
+fn reject_context_add_token(token_flag_passed: bool) -> anyhow::Result<()> {
+    if token_flag_passed {
+        anyhow::bail!(
+            "config context add does not store bearer tokens in config.toml; \
+             use `kubeadp-cli auth login <server> --token-file <PATH>` or set KUBEADP_TOKEN / KUBEADP_TOKEN_FILE when running commands"
+        );
+    }
+    Ok(())
+}
+
+fn run_config_command(
+    cmd: ConfigCommand,
+    global_json: bool,
+    token_flag_passed: bool,
+) -> anyhow::Result<()> {
     let path = config::config_path()?;
     let mut cfg = CliConfig::load_from(&path)?;
     match cmd {
@@ -2121,6 +2146,7 @@ fn run_config_command(cmd: ConfigCommand, global_json: bool) -> anyhow::Result<(
                 ca_bundle,
                 use_now,
             } => {
+                reject_context_add_token(token_flag_passed)?;
                 let method = match auth_method.to_ascii_lowercase().as_str() {
                     "token" => AuthMethod::Token,
                     "kubeconfig" => AuthMethod::Kubeconfig,
@@ -4016,5 +4042,49 @@ mod tests {
             missing.is_empty(),
             "new or unclassified commands missing --json coverage: {missing:?}"
         );
+    }
+
+    #[test]
+    fn context_add_refuses_token_flag_without_leaking_value() {
+        let secret = "super-secret-inline-token-xyz";
+        let argv = [
+            "kubeadp-cli",
+            "config",
+            "context",
+            "add",
+            "dev",
+            "--server",
+            "https://example.test",
+            "--token",
+            secret,
+        ];
+        assert!(args_include_token_flag(
+            argv.iter().map(std::ffi::OsString::from)
+        ));
+        assert!(args_include_token_flag(
+            ["kubeadp-cli", "--token=abc", "config", "context", "add"]
+                .iter()
+                .map(std::ffi::OsString::from)
+        ));
+        assert!(!args_include_token_flag(
+            [
+                "kubeadp-cli",
+                "config",
+                "context",
+                "add",
+                "dev",
+                "--server",
+                "https://example.test"
+            ]
+            .iter()
+            .map(std::ffi::OsString::from)
+        ));
+
+        let err = reject_context_add_token(true).expect_err("must refuse --token");
+        let msg = err.to_string();
+        assert!(msg.contains("does not store bearer tokens"));
+        assert!(msg.contains("token-file"));
+        assert!(!msg.contains(secret));
+        assert!(reject_context_add_token(false).is_ok());
     }
 }
