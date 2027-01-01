@@ -1119,7 +1119,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	container := corev1.Container{
 		Name:            ServerContainerName,
 		Image:           containerImage,
-		ImagePullPolicy: inferImagePullPolicy(containerImage),
+		ImagePullPolicy: DefaultKubeadpImagePullPolicy(),
 		WorkingDir:      agentCfg.workspaceDir,
 		Command:         command,
 		Env:             envVars,
