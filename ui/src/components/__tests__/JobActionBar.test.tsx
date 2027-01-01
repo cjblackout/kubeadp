@@ -120,6 +120,7 @@ describe('JobActionBar retry', () => {
     items = openActions();
     expect(items).toContain('Resume');
     expect(items).not.toContain('Pause');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     // An interrupted job keeps its slot and continues via Message/Retry: Pause
     // is refused (the attempt is over) and Resume is paused-only, so neither
