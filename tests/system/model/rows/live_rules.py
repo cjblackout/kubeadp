@@ -163,6 +163,10 @@ _CEL_VIOLATE = {
     "endpoint is required when enabled is true": {"enabled": True},
     "either a non-empty value or valueFrom.secretKeyRef must be specified": {},
     "at least one of data or dataFrom is required": {},
+    # a rule on the spec object itself: the value is the patch merged into the
+    # spec (the field stays present, so no 'Required value'), and an empty
+    # model breaks the size half the mirror does not see
+    "model is required: a job names its model": {"model": ""},
 }
 # The immutable CEL rules fire on a change to a stored object, not on a dry
 # run: the transition case creates it, changes it, compares it, deletes it.
@@ -173,14 +177,22 @@ _CEL_TRANSITION = frozenset((
     "project is immutable",
 ))
 # The "is required" and "cannot be added or removed" CEL rules: the field is
-# also in the schema's required list, so the same removal is refused as
-# "Required value", not with the CEL message - they cannot be violated alone.
+# also in the schema's required list, and its only violation is the absence of
+# the field, which is refused as "Required value", not with the CEL message -
+# they cannot be violated alone. (The model rule is the exception: an empty
+# model is present, so it violates the size half alone - see _CEL_VIOLATE.)
 _CEL_REQUIRED = frozenset((
     "agentRef is required: a job runs on an Agent",
     "project is required: a job runs in a Project",
-    "model is required: a job names its model",
     "agentRef cannot be added or removed on an existing job",
     "project cannot be added or removed on an existing job",
+))
+# Rules whose mirror captures only part of the CEL: the model rule is
+# 'has(self.model) && size(self.model) > 0', and the mirror only sees the
+# has() half, so an empty model (present, size 0) is confirmed by the dry run,
+# not the mirror.
+_CEL_MIRROR_INCOMPLETE = frozenset((
+    "model is required: a job names its model",
 ))
 
 
@@ -194,7 +206,8 @@ def _cel_value(rule):
     if value is None:
         return None
     pred = cv._CEL_MIRRORS.get(msg)
-    if pred is not None and not pred(copy.deepcopy(value), None):
+    if (pred is not None and msg not in _CEL_MIRROR_INCOMPLETE
+            and not pred(copy.deepcopy(value), None)):
         return None
     return value
 
@@ -394,13 +407,33 @@ def valid_object(kind, rule, ns, schema):
     """The kind's golden object with a valid value placed at the rule's path."""
     cr = _base(kind, ns, schema)
     parts = parts_of(rule)
+    if not parts or parts[-1] == "spec":
+        # a rule on a spec object itself: the golden spec already satisfies
+        # it, so there is nothing to place (placing would replace the spec)
+        return cr
     anchor, sub = lv._anchor_and_sub(parts)
     good, _g2, _bad, _exc = lv.values_for(kind, path_of(rule))
-    if parts and parts[-1] == "*":
+    if parts[-1] == "*":
         _map_set(cr["spec"], parts, _map_value(rule, good))
     elif good is not None:
         lv._place(cr, parts, anchor, sub, copy.deepcopy(good))
     return cr
+
+
+def _merge_into(spec, parts, patch):
+    """Merge `patch` into the spec object at the path `parts` (a rule on a
+    spec object itself, the root or a nested one such as jobTemplate.spec):
+    the golden object keeps its other fields, so only the patched fields
+    change."""
+    node = spec
+    for p in parts:
+        name = p[:-2] if p.endswith("[]") else p
+        child = node.get(name)
+        if not isinstance(child, dict):
+            child = {}
+            node[name] = child
+        node = child
+    node.update(copy.deepcopy(patch))
 
 
 def violated_object(kind, rule, ns, schema):
@@ -427,10 +460,11 @@ def violated_object(kind, rule, ns, schema):
     cr = valid_object(kind, rule, ns, schema)
     if how == "remove":
         _remove_at(cr["spec"], parts)
-    elif not parts:
-        # a rule on the spec object itself: merge the violating fields into
-        # the spec, so the golden object stays valid for everything else
-        cr["spec"].update(copy.deepcopy(value))
+    elif not parts or parts[-1] == "spec":
+        # a rule on a spec object itself (the root spec, or a nested one such
+        # as jobTemplate.spec): merge the violating fields into it, so the
+        # golden object stays valid for everything else
+        _merge_into(cr["spec"], parts, value)
     else:
         lv._place(cr, parts, anchor, sub, copy.deepcopy(value))
     return cr, None
