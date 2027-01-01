@@ -13,6 +13,192 @@ use serde::{Deserialize, Serialize};
 use crate::core::error::AgentRunError;
 use crate::core::git::hardened_git;
 
+/// Arguments for `git submodule update --init --recursive` with an optional
+/// clone depth (`None` or `Some(0)` fetches full history).
+pub(crate) fn submodule_update_args(depth: Option<u32>) -> Vec<String> {
+    let mut args = vec![
+        "submodule".to_string(),
+        "-q".to_string(),
+        "update".to_string(),
+        "--init".to_string(),
+        "--recursive".to_string(),
+    ];
+    if let Some(d) = depth.filter(|&d| d > 0) {
+        args.push(format!("--depth={d}"));
+    }
+    args
+}
+
+/// Validates a submodule path from `.gitmodules` so it never leaves `worktree`
+/// and never addresses `.git`.
+pub(crate) fn validate_submodule_path(
+    worktree: &Path,
+    sub_name: &str,
+    raw_path: &str,
+) -> Result<PathBuf> {
+    if raw_path.is_empty() {
+        return Err(invalid(format!("submodule '{sub_name}' has an empty path")));
+    }
+    if raw_path.starts_with('/')
+        || raw_path.contains('\\')
+        || raw_path.chars().any(char::is_control)
+    {
+        return Err(invalid(format!(
+            "submodule '{sub_name}' has an invalid path '{raw_path}'"
+        )));
+    }
+    let rel = Path::new(raw_path);
+    let mut clean = PathBuf::new();
+    for component in rel.components() {
+        match component {
+            Component::Normal(part) => {
+                if part == ".git" {
+                    return Err(invalid(format!(
+                        "submodule '{sub_name}' path '{raw_path}' must not contain '.git'"
+                    )));
+                }
+                clean.push(part);
+            }
+            _ => {
+                return Err(invalid(format!(
+                    "submodule '{sub_name}' path '{raw_path}' must be a relative path inside the checkout"
+                )));
+            }
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(invalid(format!("submodule '{sub_name}' has an empty path")));
+    }
+    // Check existing prefixes so a symlink inside the checkout cannot redirect
+    // the submodule path outside `worktree`.
+    if let Ok(root) = worktree.canonicalize() {
+        let mut cursor = worktree.to_path_buf();
+        for component in clean.components() {
+            cursor.push(component.as_os_str());
+            if let Ok(meta) = std::fs::symlink_metadata(&cursor) {
+                if meta.file_type().is_symlink() {
+                    let target = cursor.canonicalize().map_err(|e| {
+                        invalid(format!(
+                            "submodule '{sub_name}' path '{raw_path}' traverses an unreadable symlink: {e}"
+                        ))
+                    })?;
+                    if !target.starts_with(&root) {
+                        return Err(invalid(format!(
+                            "submodule '{sub_name}' path '{raw_path}' escapes the checkout"
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    Ok(clean)
+}
+
+/// Validates a submodule URL from `.gitmodules`. Only relative URLs (`./`,
+/// `../`) and the network protocols allowed for repositories (`https://`,
+/// `http://`, `ssh://`, `git://`, or SCP-like `user@host:path`) are accepted;
+/// `file://`, `ext::`, and local paths are rejected.
+pub(crate) fn validate_submodule_url(sub_name: &str, raw_url: &str) -> Result<()> {
+    let url = raw_url.trim();
+    if url.is_empty() {
+        return Err(invalid(format!("submodule '{sub_name}' has an empty URL")));
+    }
+    if url.starts_with('-') || url.chars().any(char::is_control) {
+        return Err(invalid(format!(
+            "submodule '{sub_name}' has an invalid URL '{url}'"
+        )));
+    }
+    if url.starts_with("./") || url.starts_with("../") {
+        return Ok(());
+    }
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("ssh://")
+        || lower.starts_with("git://")
+    {
+        return Ok(());
+    }
+    // SCP-like SSH syntax: `user@host:path` (no `/` before `:`, no `ext::`).
+    if let Some((left, right)) = url.split_once(':') {
+        if !lower.starts_with("ext:")
+            && !lower.starts_with("file:")
+            && left.contains('@')
+            && !left.contains('/')
+            && !left.chars().any(char::is_whitespace)
+            && !right.is_empty()
+            && !right.starts_with(':')
+        {
+            return Ok(());
+        }
+    }
+    Err(invalid(format!(
+        "submodule '{sub_name}' uses disallowed URL '{url}' (allowed: https, http, ssh, git, or relative)"
+    )))
+}
+
+/// Reads `(name, path, url)` entries from `<worktree>/.gitmodules` safely using
+/// `git config -f` (never follows a symlink `.gitmodules` and never runs hooks).
+pub(crate) fn parse_gitmodules_entries(worktree: &Path) -> Result<Vec<(String, String, String)>> {
+    let gm_path = worktree.join(".gitmodules");
+    match std::fs::symlink_metadata(&gm_path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("failed to stat {}", gm_path.display())),
+        Ok(meta) if !meta.is_file() => {
+            return Err(invalid(".gitmodules must be a regular file"));
+        }
+        Ok(_) => {}
+    }
+    let mut cmd = hardened_git(worktree)?;
+    cmd.arg("config")
+        .arg("-f")
+        .arg(&gm_path)
+        .arg("--list")
+        .arg("--null");
+    let out = crate::core::reaper::output_tracked(&mut cmd)
+        .with_context(|| format!("failed to parse {}", gm_path.display()))?;
+    if !out.status.success() {
+        return Err(invalid(format!(
+            "failed to parse .gitmodules: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    let mut entries: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
+    for raw in out.stdout.split(|&b| b == 0) {
+        if raw.is_empty() {
+            continue;
+        }
+        let line = String::from_utf8_lossy(raw);
+        let Some((key, val)) = line.split_once('\n') else {
+            continue;
+        };
+        let Some(rest) = key.strip_prefix("submodule.") else {
+            continue;
+        };
+        if let Some(name) = rest.strip_suffix(".path") {
+            entries.entry(name.to_string()).or_default().0 = Some(val.to_string());
+        } else if let Some(name) = rest.strip_suffix(".url") {
+            entries.entry(name.to_string()).or_default().1 = Some(val.to_string());
+        }
+    }
+    let mut result = Vec::new();
+    for (name, (path, url)) in entries {
+        result.push((name, path.unwrap_or_default(), url.unwrap_or_default()));
+    }
+    Ok(result)
+}
+
+/// Validates every entry in `<worktree>/.gitmodules` and returns `(name, rel_path)` pairs.
+pub(crate) fn validate_gitmodules(worktree: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let mut validated = Vec::new();
+    for (name, raw_path, raw_url) in parse_gitmodules_entries(worktree)? {
+        let rel_path = validate_submodule_path(worktree, &name, &raw_path)?;
+        validate_submodule_url(&name, &raw_url)?;
+        validated.push((name, rel_path));
+    }
+    Ok(validated)
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct JobContexts {
     #[serde(default)]
@@ -163,12 +349,9 @@ fn fetch_repository(worktree: &Path, repo: &ContextRepository, scratch: &Path) -
             return Ok(());
         }
         git(scratch, &[], &["remote", "add", "origin", &repo.url])?;
-        let update = ["submodule", "-q", "update", "--init", "--recursive"];
-        git(
-            scratch,
-            &credentials,
-            &[&update[..], &["--depth=1"]].concat(),
-        )
+        let sub_args = submodule_update_args(Some(1));
+        let sub_refs: Vec<&str> = sub_args.iter().map(String::as_str).collect();
+        git(scratch, &credentials, &sub_refs)
     })
     .map_err(|e| invalid(format!("Cannot fetch context repository {}: {e}", repo.url)))?;
     std::fs::remove_dir_all(scratch.join(".git"))?;
@@ -226,11 +409,14 @@ pub fn fetch_git_source_to(
                 return Ok(());
             }
             git(scratch, &[], &["remote", "add", "origin", &src.repository])?;
-            let mut sub_args = vec!["submodule", "-q", "update", "--init", "--recursive"];
-            if let Some(ref d) = depth_arg {
-                sub_args.push(d.as_str());
-            }
-            git(scratch, &credentials, &sub_args)
+            let depth = match src.depth {
+                Some(0) => None,
+                Some(d) => Some(d),
+                None => Some(1),
+            };
+            let sub_args = submodule_update_args(depth);
+            let sub_refs: Vec<&str> = sub_args.iter().map(String::as_str).collect();
+            git(scratch, &credentials, &sub_refs)
         })
         .map_err(|e| invalid(format!("Cannot fetch repository {}: {e}", src.repository)))?;
     let _ = std::fs::remove_dir_all(scratch.join(".git"));
