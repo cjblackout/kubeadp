@@ -5,15 +5,17 @@ Form: a table of workloads, a table of readings, one loop, start/status/stop.
 A "day" is 1440 simulated minutes. `--minutes N` runs that whole day in N wall
 minutes, so every real period (an hour, a five-minute) becomes a fraction of
 the trial. The reads come from the product: the agent pod is read through exec
-(the pod has no python3 or sqlite3, so the state database is copied out and
-counted on this side), the jobs through the API, the product pods through their
-logs. The pod name is asked for on every read, because it is replaced.
+(the pod has no python3, sqlite3 or base64 but has node, so the state database
+is copied out as base64 and counted on this side), the jobs through the API,
+the product pods through their logs. The pod name is asked for on every read,
+because it is replaced.
 """
+import base64
 import json
 import os
 import re
+import shutil
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import time
@@ -29,10 +31,10 @@ AGENT_LABEL = "kubeadp.io/agent"
 PROD = "app.kubernetes.io/name=kubeadp"
 COMPONENT = "app.kubernetes.io/component"
 STATE_DB = "/data/sessions/state.sqlite"
-JOB_LOGS = "/workspace/.roots"     # not used; job logs live under /data/sessions/logs
-MOCK = "/data/sessions/logs"
+JOB_LOGS = "/data/sessions/logs"     # the job log files, trimmed oldest-first
+MOCKDIR = ".kubeadp-mock"            # the mock engine log + conversation store
 RECALL_MARK = "lr-first-task-9d2f"
-REPO_LIMIT = 64 * 1024 * 1024      # the repo store stays small
+REPO_LIMIT = 64 * 1024 * 1024        # the repo store stays small
 LOG_LIMIT = 1024 ** 3
 
 ROUTES = ("agentsessions", "agentsessions/{name}", "agentsessions/{name}/message",
@@ -50,6 +52,12 @@ def samples_path(ns):
 
 
 def _restcall(rest, method, path, body=None):
+    # a rest object may supply a dispatch(method, path, body) hook; the real
+    # one does not, so it falls through to urllib. This is what lets the
+    # sampler be driven offline against a stubbed product.
+    disp = getattr(rest, "dispatch", None)
+    if disp is not None:
+        return disp(method, path, body)
     import urllib.error, urllib.request
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(rest.base + path, data=data, method=method)
@@ -84,13 +92,28 @@ def _pod(cluster, ns, agent):
 
 
 def _exec(cluster, ns, agent, sh):
+    # the pod's shell commands (any with a redirection) go through sh -c; the
+    # command must be a list for exec_in_pod, and it returns text.
     pod = _pod(cluster, ns, agent)
     if not pod:
         return None, "no running agent pod"
     try:
-        return cluster.exec_in_pod(pod, ns, sh, container=CONTAINER), None
+        return cluster.exec_in_pod(pod, ns, ["sh", "-c", sh], container=CONTAINER), None
     except Exception as e:
         return None, str(e)
+
+
+def _b64file(cluster, ns, agent, path):
+    # the pod has no base64/python3/sqlite3, but node: print a file as base64.
+    out, err = _exec(cluster, ns, agent,
+                     "node -e \"try{process.stdout.write("
+                     "require('fs').readFileSync('%s').toString('base64'))}catch(e){}\"" % path)
+    if err:
+        return None, err
+    try:
+        return base64.b64decode(out), None
+    except Exception as e:
+        return None, "bad base64 from %s: %s" % (path, e)
 
 
 def _int(out):
@@ -116,17 +139,19 @@ def r_open_files(ctx):
                      "ls -d /proc/[0-9]*/fd/* 2>/dev/null | wc -l")
     return (_int(out), err or "no open-file count")
 def r_db_rows(ctx):
-    out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
-                     "cat %s 2>/dev/null" % STATE_DB)
-    if err:
-        return None, err
-    wal = ctx["cluster"].exec_in_pod(_pod(ctx["cluster"], ctx["ns"], ctx["agent"]),
-                                     ctx["ns"], "cat %s-wal 2>/dev/null" % STATE_DB,
-                                     container=CONTAINER) if False else b""
-    with tempfile.NamedTemporaryFile(suffix=".sqlite") as f:
-        f.write(out.encode() if isinstance(out, str) else out)
-        f.flush()
-        con = sqlite3.connect(f.name)
+    # the state db (with its -wal/-shm) is copied out as base64 and counted
+    # here: the runner has python3 + sqlite3, the agent pod does not.
+    c, ns, agent = ctx["cluster"], ctx["ns"], ctx["agent"]
+    d = tempfile.mkdtemp()
+    try:
+        for name in ("", "-wal", "-shm"):
+            data, err = _b64file(c, ns, agent, STATE_DB + name)
+            if err:
+                return None, err
+            if data:
+                with open(os.path.join(d, "state.sqlite" + name), "wb") as f:
+                    f.write(data)
+        con = sqlite3.connect(os.path.join(d, "state.sqlite"))
         try:
             total = 0
             for (t,) in con.execute("select name from sqlite_master where type='table'"):
@@ -136,9 +161,11 @@ def r_db_rows(ctx):
             return None, "cannot read the state db: %s" % e
         finally:
             con.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 def r_repo_store(ctx):
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
-                     "du -sb %s 2>/dev/null | cut -f1" % JOB_LOGS)
+                     "du -sb /workspace/.roots 2>/dev/null | cut -f1")
     return (_int(out), err or "no store size")
 def r_log_size(ctx):
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
@@ -146,7 +173,7 @@ def r_log_size(ctx):
     return (_int(out), err or "no log size")
 def r_oldest(ctx):
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
-                     "ls -1 %s 2>/dev/null" % MOCK)
+                     "ls -1 %s 2>/dev/null" % JOB_LOGS)
     if err:
         return None, err
     ids = sorted(set((out or "").split()))
@@ -157,9 +184,12 @@ def r_oldest(ctx):
     gone, kept = set(prev) - set(ids), set(ids)
     if not gone:
         return None, "not proven: nothing was trimmed"
-    gone_min = min(prev.index(g) for g in gone if g in prev)
-    kept_max = max(prev.index(k) for k in kept if k in prev) if kept else -1
-    return (1 if gone_min < kept_max else 0), "gone=%r kept=%r" % (sorted(gone)[:3], len(kept))
+    pos = {n: i for i, n in enumerate(prev)}
+    gone_pos = [pos[g] for g in gone if g in pos]
+    kept_pos = [pos[k] for k in kept if k in pos]
+    # every entry that went must be older than every entry that stayed
+    ok = kept_pos and max(gone_pos) < min(kept_pos)
+    return (1 if ok else 0), "gone=%r kept=%d" % (sorted(gone)[:3], len(kept))
 def r_restarts(ctx):
     pod = _pod(ctx["cluster"], ctx["ns"], ctx["agent"])
     if not pod:
@@ -173,33 +203,56 @@ def r_runs(ctx, prefix):
     done = [j for j in mine if (j.get("status") or {}).get("phase") in ("Completed", "Failed", "Stopped")]
     return len(done), None
 def r_double(ctx, prefix):
+    # attempts per job: the mock logs one line per invocation; a job whose
+    # worktree was invoked more than once is a double run.
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
-                     "grep -c 'scenario:' $HOME/%s/invocations.jsonl 2>/dev/null" % MOCKDIR)
-    return (_int(out) or 0, err or "no invocation log")
+                     "cat $HOME/%s/invocations.jsonl 2>/dev/null" % MOCKDIR)
+    if err:
+        return None, err
+    per = {}
+    for line in (out or "").splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        argv = rec.get("argv") or []
+        job = ""
+        for i, a in enumerate(argv):
+            if a == "--dir" and i + 1 < len(argv):
+                job = os.path.basename(argv[i + 1])
+        if job.startswith(prefix):
+            per[job] = per.get(job, 0) + 1
+    doubled = [j for j, n in per.items() if n > 1]
+    return len(doubled), "doubled=%r" % sorted(doubled)[:5]
 def r_latency(ctx):
+    # the latency is the wall time from sending the message to the NEW turn
+    # line appearing in the session's event log (not any old turn).
     base = "/api/v1/namespaces/%s/agentsessions/%s" % (ctx["ns"], ctx["session"])
-    code, body = _restcall(ctx["rest"], "POST", base + "/message", {"text": "lr-turn"})
+    code, before = _restcall(ctx["rest"], "GET", base + "/log?tail=400")
+    before_lines = set((before if code == 200 else "").splitlines())
+    code, _b = _restcall(ctx["rest"], "POST", base + "/message", {"text": "lr-turn"})
     if code not in (200, 202):
         return None, "message send returned %s" % code
     t0 = time.time()
     for _ in range(120):
-        code, log = _restcall(ctx["rest"], "GET", base + "/log?tail=200")
-        if code == 200 and "turn" in str(log).lower():
+        code, log = _restcall(ctx["rest"], "GET", base + "/log?tail=400")
+        new = [l for l in (log if code == 200 else "").splitlines() if l not in before_lines]
+        if any("turn" in l.lower() for l in new):
             return int((time.time() - t0) * 1000), None
         time.sleep(1)
-    return None, "no turn in the session log"
+    return None, "no new turn in the session log"
 def r_recall(ctx):
-    pod = _pod(ctx["cluster"], ctx["ns"], ctx["agent"])
-    if not pod:
-        return None, "no pod"
+    # recall goes to the job's hindsight query: the session's conversation
+    # (named by its id) must still carry the first task after the compactions.
     code, body = _restcall(ctx["rest"], "GET",
                            "/api/v1/namespaces/%s/agentsessions/%s" % (ctx["ns"], ctx["session"]))
     cid = body.get("id") if isinstance(body, dict) else None
     if not cid:
         return None, "the session has no conversation id"
-    out = ctx["cluster"].exec_in_pod(pod, ctx["ns"],
-                                     "grep -c %s $HOME/%s/sessions/%s.json 2>/dev/null" % (RECALL_MARK, MOCKDIR, cid),
-                                     container=CONTAINER)
+    out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
+                     "grep -c %s $HOME/%s/sessions/%s.json 2>/dev/null" % (RECALL_MARK, MOCKDIR, cid))
+    if err:
+        return None, err
     return (1 if _int(out) else 0), "conversation %s" % cid
 def r_job_intact(ctx):
     code, log = _restcall(ctx["rest"], "GET",
@@ -210,14 +263,19 @@ def r_schedule(ctx):
     return len(runs), None
 def r_viewer(ctx):
     try:
-        return sum(1 for _ in open(ctx["viewer"], "rb")), None
+        with open(ctx["viewer"], "rb") as f:
+            return sum(1 for _ in f), None
     except Exception as e:
         return None, str(e)
 def r_renewal(ctx):
-    out = ctx["cluster"]._run("kubectl", "logs", "-n", "kubeadp-system",
-                              "-l", "%s,%s=server" % (PROD, COMPONENT),
-                              "--since=15m", allow_fail=True) or ""
-    bad = len(re.findall(r"(renew|certificate|sign-in).*(fail|error|refused)", out, re.I))
+    # the controller and the server renew tokens and certificates: a failed
+    # renewal in either of their logs is the fault this line is out to catch.
+    bad = 0
+    for comp in ("controller", "server"):
+        out = ctx["cluster"]._run("kubectl", "logs", "-n", "kubeadp-system",
+                                  "-l", "%s,%s=%s" % (PROD, COMPONENT, comp),
+                                  "--since=15m", allow_fail=True) or ""
+        bad += len(re.findall(r"(renew|certificate|sign-in).*(fail|error|refused)", out, re.I))
     return bad, None
 
 READINGS = {"agent_memory_mb": r_memory, "process_count": r_processes,
@@ -236,13 +294,12 @@ CADENCE = {"db_rows": QUARTER, "repo_store_bytes": FIVE, "log_size_bytes": QUART
            "folder_count": QUARTER, "open_files": QUARTER, "runs_completed": 1,
            "double_runs": HOUR, "agent_restarts": HOUR, "job_intact": HOUR,
            "schedule_runs": 1, "viewer_lines": 1}
-MOCKDIR = ".kubeadp-mock"
 
 
 def evaluate(rule, samples, tolerance=0.0, limit=None, every=1):
     v = [x for x in samples if x[1] is not None]
-    if not v:
-        return False, "no reading"
+    if len(v) < 2:
+        return False, "not enough samples"
     vals = [x[1] for x in v]
     if rule == "flat":
         return (max(abs(x - vals[0]) for x in vals) <= tolerance,
@@ -254,6 +311,8 @@ def evaluate(rule, samples, tolerance=0.0, limit=None, every=1):
     if rule in ("recall", "intact"):
         return (all(vals), "values %r" % vals[:8])
     if rule == "within":
+        if limit is None:
+            return False, "no limit to stay within"
         return (max(vals) <= limit, "peak %r limit %r" % (max(vals), limit))
     if rule == "cadence":
         total, prev, double = len(v), None, False
@@ -307,17 +366,15 @@ def _install(ctx):
     c.create_project(PROJECT, ctx["ns"], {})
     for role in ("quiet", "moved"):
         a = "lr-%s-%s" % (ctx["engine"], role)
-        spec = agent_spec(ctx["engine"], ctx["ns"])
-        if role == "moved":
-            spec["hindsight"] = {"enabled": True, "query": RECALL_MARK}
-        c.create_agent(a, ctx["ns"], spec)
+        c.create_agent(a, ctx["ns"], agent_spec(ctx["engine"], ctx["ns"]))
         c.wait_agent_ready(a, ctx["ns"])
         ctx[role + "_agent"] = a
     aq = ctx["quiet_agent"]
+    ctx["agent"] = aq                       # the pod readings target the quiet agent
     ctx["job"] = "lr-allday-%s" % ctx["engine"]
-    c.create_job(ctx["job"], ctx["ns"], job_spec(aq,
-                 "scenario:j1_turnwrite first turn sets %s" % RECALL_MARK),
-                 agent=aq, wait_terminal=False)
+    jspec = job_spec(aq, "scenario:j1_turnwrite first turn sets %s" % RECALL_MARK)
+    jspec["hindsight"] = {"enabled": True, "query": RECALL_MARK}   # recall is the job's query
+    c.create_job(ctx["job"], ctx["ns"], jspec, agent=aq, wait_terminal=False)
     code, _b = _restcall(ctx["rest"], "POST",
                          "/api/v1/namespaces/%s/agentsessions" % ctx["ns"],
                          {"name": ctx["session"], "agentName": aq, "project": PROJECT,
@@ -344,19 +401,19 @@ def _tick(ctx, m):
                   "/api/v1/namespaces/%s/agentsessions/%s/message" % (ns, ctx["session"]),
                   {"text": "turn %d" % m})
     if m and m % (DAY // 20) == 0:
-        _restcall(ctx["rest"], "POST",
-                  "/api/v1/namespaces/%s/jobs/%s/compact" % (ns, ctx["job"]))
-        c.create_job(ctx["job"], ns, job_spec(ctx["quiet_agent"],
-                     "scenario:j1_turnwrite continue with %s" % RECALL_MARK),
+        # compact the all-day job's conversation, idle between turns, then continue it
+        _restcall(ctx["rest"], "POST", "/api/v1/namespaces/%s/jobs/%s/compact" % (ns, ctx["job"]))
+        c.create_job(ctx["job"], ns,
+                     job_spec(ctx["quiet_agent"], "scenario:j1_turnwrite continue with %s" % RECALL_MARK),
                      agent=ctx["quiet_agent"], wait_terminal=False)
     if m and m % HOUR == 0:
         for sel in (ctx["moved_agent"], "controller", "server"):
             if sel == ctx["moved_agent"]:
-                lab = "%s=%s" % (AGENT_LABEL, sel)
+                lab, podns = "%s=%s" % (AGENT_LABEL, sel), ns
             else:
-                lab = "%s,%s=%s" % (PROD, COMPONENT, sel)
-            c._run("kubectl", "delete", "pod", "-n", ns if sel == ctx["moved_agent"] else "kubeadp-system",
-                   "-l", lab, "--wait=false", allow_fail=True)
+                lab, podns = "%s,%s=%s" % (PROD, COMPONENT, sel), "kubeadp-system"
+            c._run("kubectl", "delete", "pod", "-n", podns, "-l", lab,
+                   "--wait=false", allow_fail=True)
 
 
 def _record(fh, row):
@@ -364,15 +421,18 @@ def _record(fh, row):
 
 
 def _sampler(ns, engines, sim_minutes, pace, cluster=None, rest=None):
-    import truth
-    from rest import make_real_rest
-    cluster = cluster or truth.Cluster()
-    rest = rest or make_real_rest()
+    if cluster is None:
+        import truth
+        cluster = truth.Cluster()
+    if rest is None:
+        from rest import make_real_rest
+        rest = make_real_rest()
     build = build_id(rest)
     fh = open(samples_path(ns), "ab")
+    ctxs = []
     try:
-        _record(fh, {"t": 0, "engine": "", "signal": "start", "value": build, "raw": {"ns": ns, "created_target": min(sim_minutes, DAY)}})
-        ctxs = []
+        _record(fh, {"t": 0, "engine": "", "signal": "start", "value": build,
+                     "raw": {"ns": ns, "created_target": min(sim_minutes, DAY)}})
         for engine in engines:
             ctx = {"ns": ns, "engine": engine, "session": "lr-session-%s" % engine,
                    "viewer": str(samples_dir(ns) / ("viewer-%s.jsonl" % engine)),
@@ -401,16 +461,16 @@ def _sampler(ns, engines, sim_minutes, pace, cluster=None, rest=None):
 
 
 def start(ns, minutes=30, engines=ENGINES, cluster=None, rest=None):
-    import os as _os, sys as _sys
-    pace = max(0.0, minutes * 60.0 / (sim_total := min(DAY, int(24 * minutes))))
+    # the day is always 1440 simulated minutes; --minutes N sets the pace so
+    # the whole day runs in N wall minutes. The sampler runs in the foreground.
+    pace = max(0.0, minutes * 60.0 / DAY)
     pid = samples_dir(ns) / "sampler.pid"
-    if _os.fork() == 0:
-        _os.setsid()
-        try:
-            _sampler(ns, engines, sim_total, pace, cluster, rest)
-        finally:
-            _sys.exit(0)
-    pid.write_text(str(_os.getpid()))
+    pid.write_text(str(os.getpid()))
+    try:
+        _sampler(ns, engines, DAY, pace, cluster, rest)
+    finally:
+        if pid.exists():
+            pid.unlink()
     return pid
 
 
