@@ -1,5 +1,6 @@
 # Copyright Contributors to the kubeadp project
 """The tables of model/rows/ fit the catalogue, and their probes can fail."""
+import itertools
 import sys
 import time
 import unittest
@@ -123,20 +124,23 @@ class NothingPassesOnAnIdleProduct(unittest.TestCase):
         self.assertEqual(passed, [], "%d rows are broken or pass on a product that does nothing" % len(passed))
 
     def test_every_scenario_fails(self):
+        dims = {"%s: %s" % (area, line): dict(names) for area, names, lines in scenarios.GROUPS for line in lines}
         passed = []
         for line, scenario in sorted(c.SCENARIOS.items()):
-            for engine in ("opencode", "claude-code", "antigravity"):
-                for run in ("job", "session"):
-                    w = self.world({"engine": engine, "run": run})
-                    try:
-                        scenario(w)
-                    except BROKEN as e:
-                        passed.append("%s [%s, %s] is broken: %s: %s" % (line, engine, run, type(e).__name__, e))
-                        continue
-                    except Exception:
-                        continue
-                    passed.append("%s [%s, %s, %d checks]" % (line, engine, run, len(w.ctx.recorder.checks)))
-        self.assertEqual(passed, [], "%d scenarios pass on a product that does nothing" % len(passed))
+            if line in c.STORED_LINES:
+                continue
+            names = dims[line]
+            for values in itertools.product(*names.values()):
+                w = self.world(dict(zip(names, values)))
+                try:
+                    scenario(w)
+                except BROKEN as e:
+                    passed.append("%s %s is broken: %s: %s" % (line, values, type(e).__name__, e))
+                except Exception:  # NotClaimed, a failed comparison or a wait that ran out
+                    continue
+                else:
+                    passed.append("%s %s, %d checks" % (line, values, len(w.ctx.recorder.checks)))
+        self.assertEqual(passed, [], "%d scenarios are broken or pass on a product that does nothing" % len(passed))
 
 
 if __name__ == "__main__":

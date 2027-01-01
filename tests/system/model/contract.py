@@ -38,6 +38,17 @@ SHOWN_ONLY = frozenset(kind + ".spec." + name for kind, name in (
     ("Team", "displayName"), ("Team", "description")))
 
 
+# Lines whose claim is the storing itself; they pass on the idle product.
+STORED_LINES = frozenset((
+    "object: is created with the least and with all fields, and reads back equal",
+    "object: is changed, and the change is in the cluster"))
+
+
+class NotClaimed(Exception):
+    """A scenario says so when it does not prove its line for the dimensions
+    of this world. The point stays open. To return without a proof is a claim."""
+
+
 @dataclass(frozen=True)
 class Row:
     point: str                      # the entry of the catalogue: Agent.spec.suspend
@@ -133,7 +144,10 @@ def invariant(f: Callable) -> Callable:
 
 
 def scenario(line: str) -> Callable:
-    """line: "<area>: <line>" as in model/scenarios.py, without dimensions."""
+    """line: "<area>: <line>" as in model/scenarios.py, without dimensions.
+    The function gets the world only; the dimensions of the line are in
+    world.settings. It returns when the line is proven for them, fails when
+    the product is wrong, and raises NotClaimed for what it does not cover."""
     return lambda f: _add(SCENARIOS, line, f)
 
 
