@@ -2218,6 +2218,12 @@ class FakeREST(RESTMixin):
             return fake_44.r_a2apolicies(self.cluster, self.namespace, method, path, body, params)
         if path.startswith("/api/v1/a2a/v1/directory"):
             return self._r_a2a_directory(params)
+        if path.startswith("/api/v1/a2a/v1/audit"):
+            # The audit sink (a2a_audit_handler.go): daemons POST batches with
+            # mesh tokens, users GET the ring. The in-memory suite has no mesh
+            # daemons (J34: the message plane is real only), so the ring
+            # stays empty; the route answers with the product's shape.
+            return self._ok({"Rows": []})
         if "/a2a/can-message" in path:
             head, _, qs = path.partition("?")
             ns = head.split("/api/v1/namespaces/", 1)[1].split("/", 1)[0]

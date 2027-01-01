@@ -4701,6 +4701,302 @@ def cmd_completion(w, where):
 
 
 # ---------------------------------------------------------------------------
+# Observation
+#
+# The observation lines read the surfaces the product exports (the metrics
+# endpoints, the Kubernetes events, the A2A audit ring) and compare them
+# with the objects the surfaces describe.  The fixture job below is what
+# the surfaces talk about.
+
+_OBS_AUDIT_OUTCOMES = ("queued", "injected", "expired", "dropped", "rejected")
+
+
+def _obs_fixture(ctx):
+    return ctx.env.create_job("obs-fx", "opencode", "j1_edit",
+                              "fixture", wait_terminal=True)
+
+
+def _prom_all(text, name, labels=None):
+    """(labels, value) of every sample of `name`; `labels` is a subset match."""
+    out = []
+    for line in text.splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        head, sep, rest = line.partition(" ")
+        if not sep:
+            continue
+        have = {}
+        if head.endswith("}"):
+            open_i = head.find("{")
+            if open_i == -1:
+                continue
+            for part in head[open_i + 1:-1].split(","):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    have[k.strip()] = v.strip().strip('"')
+            head = head[:open_i]
+        if head != name:
+            continue
+        if labels and not all(have.get(k) == v for k, v in labels.items()):
+            continue
+        try:
+            out.append((have, float(rest.strip().split()[0])))
+        except (IndexError, ValueError):
+            pass
+    return out
+
+
+def _prom_get(text, name, labels=None):
+    vals = _prom_all(text, name, labels)
+    return vals[0][1] if vals else None
+
+
+def _prom_names(text):
+    names = set()
+    for line in text.splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        head = line.split("{", 1)[0].split(" ", 1)[0].strip()
+        if head:
+            names.add(head)
+    return names
+
+
+@c.scenario("observation: every metric has the value that the objects show")
+def obs_metrics(w):
+    ctx = w.ctx
+    tag = "obs.metrics"
+    job = _obs_fixture(ctx)
+    ns = ctx.env.namespace
+    code, text = ctx.env.rest.get_text("/metrics")
+    ctx.assert_eq(tag + ".code", code, 200)
+    ctx.assert_true(tag + ".body", bool(text.strip()),
+                    "the server's /metrics surface is empty")
+    # The server's own surface carries the A2A audit metrics
+    # (monitoring.md scrape table); the jobs/agent gauges live on the
+    # controller and the agent daemons.
+    missing = [n for n in ("kubeadp_a2a_messages_total",
+                           "kubeadp_a2a_bundle_age_seconds")
+               if n not in _prom_names(text)]
+    ctx.assert_eq(tag + ".server.a2a.missing", missing, [])
+    jobs = ctx.env.cluster.list("job", ns) or []
+    phases = {}
+    for j in jobs:
+        p = (j.get("status") or {}).get("phase") or "Unknown"
+        phases[p] = phases.get(p, 0) + 1
+    agent = ((job.get("spec") or {}).get("agentRef") or {}).get("name")
+    wlib = _wait_lib()
+    if ctx.env.mode == "real":
+        # Controller surface: port-forward the controller pod's :8080
+        # (metrics port, no auth per the scrape table).
+        pod = _up(ctx, "kubectl", "get", "pods", "-n", "kubeadp-system",
+                  "-l", "app.kubernetes.io/component=controller",
+                  "-o",
+                  "jsonpath={.items[0].metadata.name}").strip()
+        ctx.assert_true(tag + ".ctr.pod", bool(pod),
+                        "no controller pod in kubeadp-system")
+        pf = subprocess.Popen(["kubectl", "port-forward", "pod/" + pod,
+                               "27480:8080", "-n", "kubeadp-system"],
+                              stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL)
+        try:
+            ctr = []
+
+            def _ctr():
+                try:
+                    with urllib.request.urlopen(
+                            "http://127.0.0.1:27480/metrics",
+                            timeout=5) as r:
+                        if r.status == 200:
+                            ctr.append(r.read().decode("utf-8"))
+                    return bool(ctr)
+                except Exception:
+                    return False
+
+            wlib.poll_until(_ctr, timeout=60.0, interval=2.0,
+                            desc="controller /metrics via port-forward")
+            text2 = ctr[0]
+            # Every (namespace, phase) the controller reports for our
+            # namespace equals the Jobs that are there.
+            mine = [(lbl, v) for lbl, v in _prom_all(text2, "kubeadp_jobs_total")
+                    if lbl.get("namespace") == ns]
+            ctx.assert_true(tag + ".ctr.jobs.some", len(mine) >= 1,
+                            "the controller reports no kubeadp_jobs_total for "
+                            "namespace %s" % ns)
+            for lbl, value in mine:
+                ctx.assert_eq(tag + ".ctr.jobs." + str(lbl.get("phase")), value,
+                              float(phases.get(lbl.get("phase"), 0)),
+                              detail="controller: %r vs objects: %r"
+                              % (lbl, phases))
+            for n in ("kubeadp_agent_capacity", "kubeadp_agent_queue_length"):
+                ctx.assert_true(tag + ".ctr." + n, n in _prom_names(text2))
+        finally:
+            pf.terminate()
+        # Agent daemon surface: bearer token from the agent's own secret
+        # (<agent>-kubeadp, key api-token), port 4096.
+        pod2, container = ctx.env.cluster.agent_server_pod(agent, ns)
+        tok_b64 = _up(ctx, "kubectl", "get", "secret", "%s-kubeadp" % agent,
+                      "-n", ns,
+                      "-o", "jsonpath={.data.api-token}").strip()
+        import base64
+        tok = base64.b64decode(tok_b64).decode("utf-8")
+        text3 = ctx.env.cluster.exec_in_pod(
+            pod2, ns, ["sh", "-c",
+                       "curl -s -H 'Authorization: Bearer %s' "
+                       "localhost:4096/metrics" % tok],
+            container=container)
+        ctx.assert_true(tag + ".agent.uptime",
+                        (_prom_get(text3, "agent_process_uptime_seconds")
+                         or 0) > 0)
+        for n in ("agent_state", "agent_requests_total"):
+            ctx.assert_true(tag + ".agent." + n, n in _prom_names(text3))
+    else:
+        # The in-memory server integrates the controller's counters on its
+        # own surface; the counter moves on terminal transitions, so it
+        # equals the terminal Jobs.
+        ctx.assert_eq(tag + ".jobs", _prom_get(text, "kubeadp_jobs_total"),
+                      float(len([j for j in jobs
+                                 if (j.get("status") or {}).get("phase")
+                                 in ("Completed", "Stopped")])),
+                      detail="server: %r vs terminal jobs %r"
+                      % (_prom_get(text, "kubeadp_jobs_total"), phases))
+        text3 = ctx.env.cluster.agent_metrics_text(agent, ns)
+        ctx.assert_true(tag + ".agent.uptime",
+                        (_prom_get(text3, "agent_process_uptime_seconds")
+                         or 0) > 0)
+        for n in ("agent_state", "agent_requests_total"):
+            ctx.assert_true(tag + ".agent." + n, n in _prom_names(text3))
+    ctx.prove("scenario",
+              "observation: every metric has the value that the objects show",
+              "done", "done", tag)
+
+
+@c.scenario("observation: every event is sent once with the object it is about")
+def obs_events(w):
+    ctx = w.ctx
+    tag = "obs.events"
+    job = _obs_fixture(ctx)
+    ns = ctx.env.namespace
+    name = job["metadata"]["name"]
+    reasons = ctx.env.cluster.events_for("job", name, ns) or []
+    ctx.assert_true(tag + ".some", len(reasons) >= 1,
+                    "the job emitted no events")
+    ctx.assert_eq(tag + ".once", len(reasons), len(set(reasons)),
+                  detail="a reason is reported twice: %r" % reasons)
+    for r in reasons:
+        ctx.assert_regex(tag + ".shape." + r, r"^[A-Z][A-Za-z0-9]*$", r)
+    if ctx.env.mode == "real":
+        # The event API dedupes; the raw Event objects must show one object
+        # per (Job, reason) - repeated Recorder events coalesce into .count.
+        raw = json.loads(_up(ctx, "kubectl", "get", "events", "-n", ns,
+                             "--field-selector",
+                             "involvedObject.name=%s" % name,
+                             "-o", "json"))
+        per = {}
+        for ev in raw.get("items", []):
+            inv = ev.get("involvedObject") or {}
+            if (inv.get("kind") or "").lower() != "job":
+                continue
+            key = (inv.get("name"), ev.get("reason"))
+            per[key] = per.get(key, 0) + 1
+        for r in reasons:
+            ctx.assert_eq(tag + ".object." + r, per.get((name, r), 0), 1,
+                          detail="raw events per (object, reason): %r" % per)
+    ctx.prove("scenario",
+              "observation: every event is sent once with the object it is about",
+              "done", "done", tag)
+
+
+@c.scenario("observation: every record of the audit names who, what, when and the result")
+def obs_audit(w):
+    ctx = w.ctx
+    tag = "obs.audit"
+    _obs_fixture(ctx)
+    ns = ctx.env.namespace
+    team = "obs-a2a"
+    src, dst = "obs-a2a-s", "obs-a2a-r"
+    wlib = _wait_lib()
+    if ctx.env.mode == "real":
+        # A two-agent team with A2A enabled, one delivered message, then the
+        # audit ring the mesh daemons stream into (J34 message plane).
+        code, _b = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/teams" % ns,
+            {"name": team, "a2a": {"enabled": True}})
+        ctx.assert_eq(tag + ".team.code", code, 201)
+        rows = []
+        try:
+            ctx.env.cluster.create_agent(src, ns, {"engine": "opencode",
+                                                   "teamRef": {"name": team}})
+            ctx.env.cluster.create_agent(dst, ns, {"engine": "opencode",
+                                                   "teamRef": {"name": team}})
+
+            def _members():
+                t = ctx.env.cluster.get("team", team, ns) or {}
+                have = {m.get("agent")
+                        for m in (t.get("status") or {}).get("members") or []}
+                return {src, dst} <= have
+
+            wlib.poll_until(_members, timeout=60.0, interval=1.0,
+                            desc="both mesh agents are team members")
+            code, body = ctx.env.rest.post_json(
+                "/api/v1/a2a/v1/messages",
+                {"from": {"kind": "agent", "name": src},
+                 "to": {"kind": "agent", "name": dst},
+                 "id": "obs-a2a-1", "text": "audit probe", "sender": src})
+            ctx.assert_eq(tag + ".msg.code", code, 200)
+            ctx.assert_true(tag + ".msg.delivered",
+                            isinstance(body, dict) and body.get("Delivered"))
+
+            def _rows():
+                c, b = ctx.env.rest.get_json("/api/v1/a2a/v1/audit")
+                if c == 200 and isinstance(b, dict):
+                    rows[:] = b.get("Rows") or []
+                return any(r.get("messageId") == "obs-a2a-1" for r in rows)
+
+            wlib.poll_until(_rows, timeout=90.0, interval=2.0,
+                            desc="the audit ring carries the probe message")
+        finally:
+            ctx.env.rest.delete("/api/v1/namespaces/%s/teams/%s" % (ns, team))
+            ctx.env.cluster.delete_agent(src, ns)
+            ctx.env.cluster.delete_agent(dst, ns)
+    else:
+        # No mesh daemons in the in-memory suite (J34: the message plane is
+        # real only); the route still answers with the product's shape.
+        code, body = ctx.env.rest.get_json("/api/v1/a2a/v1/audit")
+        ctx.assert_eq(tag + ".code", code, 200)
+        ctx.assert_true(tag + ".shape",
+                        isinstance(body, dict) and isinstance(
+                            body.get("Rows"), list),
+                        "the audit route answers %r, not {Rows: [...]}"
+                        % (body,))
+        rows = body.get("Rows") or []
+    # Every record names who (from/to agent), what (the message), when
+    # (unix seconds) and the result (the bounded outcome vocabulary).
+    for i, row in enumerate(rows):
+        ctx.assert_true(tag + ".who.%d" % i,
+                        bool(row.get("fromAgentId"))
+                        and bool(row.get("toAgentId")),
+                        detail="row: %r" % row)
+        ctx.assert_true(tag + ".what.%d" % i, bool(row.get("messageId")),
+                        detail="row: %r" % row)
+        ctx.assert_true(
+            tag + ".when.%d" % i,
+            isinstance(row.get("timestamp"), int) and row["timestamp"] > 0,
+            detail="row: %r" % row)
+        ctx.assert_in(tag + ".result.%d" % i, row.get("outcome"),
+                      _OBS_AUDIT_OUTCOMES)
+    if ctx.env.mode == "real":
+        ctx.assert_true(tag + ".mine",
+                        any(r.get("messageId") == "obs-a2a-1" for r in rows),
+                        "the delivered probe message has no audit record; the "
+                        "audit is off by default (KubeadpConfig 'cluster' "
+                        "spec.a2a.audit.enabled)")
+    ctx.prove("scenario",
+              "observation: every record of the audit names who, what, when "
+              "and the result", "done", "done", tag)
+
+
+# ---------------------------------------------------------------------------
 # Prereq values per row
 #
 # Some values only take effect when another value switches a block on, or
