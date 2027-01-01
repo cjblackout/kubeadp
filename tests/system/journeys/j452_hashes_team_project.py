@@ -262,7 +262,7 @@ def run_project_secret_label(ctx, engine):
         except TimeoutError:
             status = ((cluster.get("project", proj, ns) or {}).get("status")
                       or {})
-            ctx.fail("j452.ext.secret",
+            ctx.fail("j452.ext.secret (env: External Secrets Operator not installed)",
                      "the ExternalSecret never appeared; project status=%s"
                      % str(status)[-300:])
             return
