@@ -23,6 +23,9 @@ import crd_validate as cv  # noqa: E402
 import surfaces  # noqa: E402
 import live_values as lv  # noqa: E402
 
+# The schema reader the journey needs, from the live area's value model.
+_spec_schema = lv._spec_schema
+
 # the kinds that carry rules, and their resource slugs (the dry-run name)
 KINDS = ["A2APolicy", "Agent", "AgentSession", "AgentTemplate", "CronJob",
          "Job", "KubeadpConfig", "Project"]
