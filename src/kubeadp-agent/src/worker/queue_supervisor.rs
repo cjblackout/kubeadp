@@ -95,26 +95,34 @@ fn sweep_run(state_root: &Path, run_id: &str) {
         Ok(p) if !p.is_empty() => p,
         _ => return,
     };
-    // The queue stores operator messages only, and every id is minted as
-    // `msg-<uuid>`: ascii alphanumerics plus hyphens, already a valid
-    // synthetic message id for the serve (stable per message, so a repeated
-    // store after a failed batch is a no-op in the engine).
     let messages = pending
         .iter()
         .map(|p| {
             (
-                p.message_id.clone(),
+                engine_message_id(&p.message_id),
                 p.message.clone(),
                 "message from the operator".to_string(),
                 serde_json::json!({ "source": "operator" }),
             )
         })
         .collect::<Vec<_>>();
-    match crate::engine::opencode::serve::store_messages(
+    let conversation = match crate::engine::opencode::serve::job_conversation(
         pid as i32,
         meta.conversation_id.as_deref(),
-        &messages,
     ) {
+        Ok(conversation) => conversation,
+        Err(e) => {
+            // The run is starting or ending: the next sweep or turn takes them.
+            tracing::debug!(
+                component = "worker",
+                job = %run_id,
+                error = %e,
+                "queued message(s) held: the job's conversation is not reachable"
+            );
+            return;
+        }
+    };
+    match crate::engine::opencode::serve::store_messages(&conversation, &messages) {
         Ok(()) => {
             let ids: Vec<String> = pending.iter().map(|p| p.message_id.clone()).collect();
             match crate::engine::emulate::queue::mark_injected_ids(
@@ -140,19 +148,32 @@ fn sweep_run(state_root: &Path, run_id: &str) {
             }
         }
         Err(e) => {
-            tracing::debug!(
+            tracing::warn!(
                 component = "worker",
                 job = %run_id,
                 error = %e,
-                "queued message(s) held: the job's conversation is not reachable"
+                action = "retried",
+                "the engine refused the queued message(s)"
             );
         }
     }
 }
 
+/// The id of a queued message (`msg-<uuid>`) in the form the engine accepts
+/// (`msg_...`), the same for every attempt so that none is stored twice.
+fn engine_message_id(queued: &str) -> String {
+    format!("msg_{}", queued.trim_start_matches("msg-"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_queued_id_has_the_form_the_engine_accepts() {
+        assert_eq!(engine_message_id("msg-1f-2a"), "msg_1f-2a");
+        assert_eq!(engine_message_id("plain"), "msg_plain");
+    }
 
     /// A job row with the given engine/status/pid facts, persisted in a
     /// fresh state root.

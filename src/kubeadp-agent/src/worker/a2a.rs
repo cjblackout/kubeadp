@@ -624,11 +624,14 @@ impl JobMessageSink {
                 )
             })
             .collect::<Vec<_>>();
-        match crate::engine::opencode::serve::store_messages(
+        let stored = crate::engine::opencode::serve::job_conversation(
             pid as i32,
             meta.conversation_id.as_deref(),
-            &messages,
-        ) {
+        )
+        .and_then(|conversation| {
+            crate::engine::opencode::serve::store_messages(&conversation, &messages)
+        });
+        match stored {
             Ok(()) => ApplyOutcome::Applied,
             Err(_) => ApplyOutcome::Held,
         }

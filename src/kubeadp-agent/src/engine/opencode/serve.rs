@@ -1093,16 +1093,14 @@ pub fn job_message(
 /// as already stored, so the retry does not add it twice). The message ids
 /// must be stable per source message.
 pub fn store_messages(
-    run_pid: i32,
-    conversation_id: Option<&str>,
+    (port, password, session_id): &(u16, String, String),
     messages: &[(String, String, String, serde_json::Value)],
 ) -> Result<(), String> {
-    let (port, password, session_id) = job_conversation(run_pid, conversation_id)?;
     for (message_id, text, description, metadata) in messages {
         job_message(
-            port,
+            *port,
             Some(password.as_str()),
-            &session_id,
+            session_id,
             message_id,
             text,
             description,

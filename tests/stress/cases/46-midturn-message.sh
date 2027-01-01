@@ -145,3 +145,40 @@ EOF
   fi
   return 0
 }
+
+# A message sent while the engine still starts has no conversation to go to. It
+# waits in the queue and is stored as soon as the conversation is there, in the
+# same turn: nobody sends it again.
+case_midturn_03_message_during_the_start_reaches_the_model() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local name="stress-midturn-early" marker before
+  marker="EARLY-MSG-$(date +%s%N)"
+  cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
+  ensure_worker_agent "stress-worker" || return $?
+  require_agent_ready "stress-worker" || return $?
+  before="$(kctl -n "$STRESS_NS" exec deploy/mock-llm -- cat /tmp/req.log 2>/dev/null | wc -l | tr -d ' ')"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: { timeout 45 tail -f /dev/null; echo done; }'
+  actionRequests:
+  - { id: early-1, type: message, prompt: "${marker} please note this", by: stress }
+EOF
+  wait_job_phase "$name" "Completed" 240 || return 1
+  local requests queued
+  requests="$(kctl -n "$STRESS_NS" exec deploy/mock-llm -- cat /tmp/req.log 2>/dev/null | tail -n +"$((before + 1))")"
+  if ! printf '%s' "$requests" | jq -es --arg m "$marker" '[.[] | (.full_text // "")] | any(contains($m))' >/dev/null 2>&1; then
+    fail_case "a message sent during the start reaches the model" "not in any request" "mock-llm req.log full_text"
+    return 1
+  fi
+  queued="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.worker.queuedMessages}')"
+  assert_eq "" "$queued" "no message is left in the queue"
+}
