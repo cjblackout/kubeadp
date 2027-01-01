@@ -20,7 +20,7 @@ Use **Pause** when you expect to continue later, **Interrupt** when you want to 
 
 | Console label | Action key | When to use it |
 | --- | --- | --- |
-| **Message** | `message` | You want to give extra guidance to a running Job without stopping it. |
+| **Message** | `message` | You want to give extra guidance to a running Job without stopping it. The result records what actually happened: **delivered** (stored in the engine's conversation and visible in the turn running now), **stored** (saved in the conversation, seen at the next step or turn), or **queued** (held, delivered at the next resume or retry). |
 | **Retry** | `retry` | You need to continue or re-run a Job in the same worktree (a prompt is required if worker status is `done`). You can toggle **Compact Before Retry** and pick a different model. |
 | **Interrupt** | `interrupt` | The Agent is pursuing a wrong turn and you want to cut it off immediately. |
 | **Pause** | `pause` | You want to free the Agent slot and resume later with held messages intact. |
