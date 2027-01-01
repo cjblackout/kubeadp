@@ -768,7 +768,8 @@ func buildSessionCloneInit(s *kubeadpv1alpha1.AgentSession, image, workspaceDir 
 	return corev1.Container{
 		Name: sessionCloneInitName(s.Name), Image: image, ImagePullPolicy: inferImagePullPolicy(image),
 		Command: []string{"sh", "-c", script}, Env: env, SecurityContext: defaultSecurityContext(),
-		VolumeMounts: []corev1.VolumeMount{{Name: WorkspaceVolumeName, MountPath: workspaceDir}},
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+		VolumeMounts:             []corev1.VolumeMount{{Name: WorkspaceVolumeName, MountPath: workspaceDir}},
 	}
 }
 
@@ -791,6 +792,7 @@ func buildClearStaleLocksInit(image, workspaceDir string, bare []string) corev1.
 	return corev1.Container{
 		Name: "clear-stale-git-locks", Image: image, ImagePullPolicy: inferImagePullPolicy(image),
 		Command: []string{"sh", "-c", script}, SecurityContext: defaultSecurityContext(),
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: WorkspaceVolumeName, MountPath: workspaceDir},
 			{Name: ServerSessionVolumeName, MountPath: OrchestratorHomeDir, SubPath: "home"},

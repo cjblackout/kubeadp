@@ -12,6 +12,8 @@ case_midturn_01_message_to_running_job_is_stored_in_conversation() {
   require_agent_ready "stress-worker" || return $?
 
   local marker="MIDTURN-MSG-$(date +%s%N)"
+  local at_start
+  at_start="$(kctl -n "$STRESS_NS" exec deploy/mock-llm -- cat /tmp/req.log 2>/dev/null | wc -l | tr -d ' ')"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -31,10 +33,17 @@ EOF
   }
   poll_until 150 3 "job ${name} phase Running" _mt_job_running || return 1
 
-  # Baseline: how many model requests the mock has seen so far, so the marker
-  # check below only looks at requests after the message was sent.
+  # Mid-turn means that the engine is up and has asked the model; before that
+  # a message is rightly "queued" (the case of a message during the start).
+  _mt_requests() {
+    kctl -n "$STRESS_NS" exec deploy/mock-llm -- cat /tmp/req.log 2>/dev/null | wc -l | tr -d ' '
+  }
+  _mt_turn_runs() { (( $(_mt_requests) > at_start )); }
+  poll_until 60 2 "job ${name} asked the model" _mt_turn_runs || return 1
+
+  # Only requests after the message count for the marker check below.
   local before
-  before="$(kctl -n "$STRESS_NS" exec deploy/mock-llm -- cat /tmp/req.log 2>/dev/null | wc -l | tr -d ' ')"
+  before="$(_mt_requests)"
 
   # Send a message to the running job mid-turn (an append-only actionRequest).
   kctl -n "$STRESS_NS" patch jobs.kubeadp.io "$name" --type merge -p \

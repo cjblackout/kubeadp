@@ -456,9 +456,7 @@ func (h *AgentSessionHandler) UpdateShare(w http.ResponseWriter, r *http.Request
 	k8sClient := h.defaultClient
 
 	var req types.UpdateShareRequest
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+	if !decodeJSON(w, r, &req, "Invalid request body") {
 		return
 	}
 

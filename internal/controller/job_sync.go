@@ -1144,27 +1144,61 @@ func mapWorkerStatusToJobOutcome(job *kubeadpv1alpha1.Job, status string) {
 			Reason:  "Completed",
 			Message: "Job completed successfully",
 		})
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeReady,
+			Status:             metav1.ConditionTrue,
+			Reason:             "Completed",
+			Message:            "Job completed successfully",
+			ObservedGeneration: job.Generation,
+		})
 	case "failed", "incomplete", "quota-exhausted":
+		reason := workerStatusReason(status)
+		msg := workerOutcomeMessage("Job finished with status "+status, workerReason(job))
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeSucceeded,
 			Status:  metav1.ConditionFalse,
-			Reason:  workerStatusReason(status),
-			Message: workerOutcomeMessage("Job finished with status "+status, workerReason(job)),
+			Reason:  reason,
+			Message: msg,
+		})
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             reason,
+			Message:            msg,
+			ObservedGeneration: job.Generation,
 		})
 	case "self-terminated", "killed":
+		reason := workerStatusReason(status)
+		msg := workerOutcomeMessage("Job stopped with status "+status, workerReason(job))
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeStopped,
 			Status:  metav1.ConditionTrue,
-			Reason:  workerStatusReason(status),
-			Message: workerOutcomeMessage("Job stopped with status "+status, workerReason(job)),
+			Reason:  reason,
+			Message: msg,
+		})
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             reason,
+			Message:            msg,
+			ObservedGeneration: job.Generation,
 		})
 	case "lost":
 		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
+		reason := workerStatusReason(status)
+		msg := fmt.Sprintf("Job lost with status %s", status)
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeJobLost,
 			Status:  metav1.ConditionTrue,
-			Reason:  workerStatusReason(status),
-			Message: fmt.Sprintf("Job lost with status %s", status),
+			Reason:  reason,
+			Message: msg,
+		})
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             reason,
+			Message:            msg,
+			ObservedGeneration: job.Generation,
 		})
 	}
 }

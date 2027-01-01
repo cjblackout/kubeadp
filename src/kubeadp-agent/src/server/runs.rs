@@ -504,7 +504,7 @@ pub async fn message_job(
             ));
             Json(output).into_response()
         }
-        MessageOutcome::Send(run, engine) => {
+        MessageOutcome::Send(run, engine, is_finished) => {
             let result = engine.send_message(&run, &message).await;
             match result {
                 Ok(delivery) => {
@@ -527,9 +527,7 @@ pub async fn message_job(
                         MessageDelivery::Turn => output.push_out(format!(
                             "Message delivered to job '{job_id}'; the interrupted job resumed with it as the newest user message."
                         )),
-                        MessageDelivery::Queued => output.push_out(format!(
-                            "Message queued for job '{job_id}'; it will be delivered at the next turn."
-                        )),
+                        MessageDelivery::Queued => output.push_out(queued_message_text(&job_id, is_finished)),
                     }
                     Json(output).into_response()
                 }
@@ -539,12 +537,21 @@ pub async fn message_job(
     }
 }
 
+fn queued_message_text(job_id: &str, is_finished: bool) -> String {
+    if is_finished {
+        format!("Message stored for job '{job_id}'; it will be delivered on the next retry.")
+    } else {
+        format!("Message queued for job '{job_id}'; it will be delivered at the next turn.")
+    }
+}
+
 /// The blocking work of [`message_job`]: resolve the job, and either hand the
 /// run and engine back for the live send, or (for a job whose turn was
 /// interrupted) resume the job with the message already.
 enum MessageOutcome {
     /// The normal path: the engine's `send_message` still has to run.
-    Send(Box<Run>, Arc<EmulatingEngine>),
+    /// The `bool` is true when the job is already finished.
+    Send(Box<Run>, Arc<EmulatingEngine>, bool),
     /// An interrupted job was resumed by its message; the response is fixed.
     Resumed,
 }
@@ -564,9 +571,8 @@ fn message_job_work(
     // the newest user message. Compaction is forced off: an interrupted
     // job's context must be preserved as-is, never compacted on the resume.
     let meta = resolve_job_meta(config, job_id)?;
-    if crate::core::job::compute_status(&meta, &config.state_root)
-        == crate::core::job::JobStatus::Interrupted
-    {
+    let status = crate::core::job::compute_status(&meta, &config.state_root);
+    if status == crate::core::job::JobStatus::Interrupted {
         crate::engine::emulate::queue::enqueue(&run, message)
             .map_err(|e| EngineError::Internal(format!("cannot queue the message: {e}")))?;
         let args = crate::core::args::RetryArgs {
@@ -580,7 +586,13 @@ fn message_job_work(
         })?;
         return Ok(MessageOutcome::Resumed);
     }
-    Ok(MessageOutcome::Send(Box::new(run), engine))
+    let is_finished = !matches!(
+        status,
+        crate::core::job::JobStatus::Running
+            | crate::core::job::JobStatus::Paused
+            | crate::core::job::JobStatus::Interrupted
+    );
+    Ok(MessageOutcome::Send(Box::new(run), engine, is_finished))
 }
 
 /// `POST /api/v1/jobs/{id}/compact` -- compact a job's context (engine-native
@@ -1060,5 +1072,19 @@ mod tests {
         let (status, body) = body_json(res).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["code"], "not_found");
+    }
+
+    #[test]
+    fn queued_message_text_distinguishes_finished_job() {
+        let finished = queued_message_text("j-1", true);
+        assert!(
+            finished.contains("stored") && finished.contains("next retry"),
+            "expected finished-job message to mention stored for next retry, got {finished:?}"
+        );
+        let active = queued_message_text("j-1", false);
+        assert!(
+            active.contains("queued") && active.contains("next turn"),
+            "expected active-job message to mention queued for next turn, got {active:?}"
+        );
     }
 }

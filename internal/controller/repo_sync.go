@@ -75,6 +75,7 @@ type repoSyncRepo struct {
 	name, url, ref, root, link string
 	periodSecs                 int64
 	depth                      int
+	recurseSubmodules          bool
 	tokenEnv                   string // env var with this repo's token (empty: anonymous)
 	usernameEnv                string // env var with this repo's username (empty: default)
 	gm                         gitMount
@@ -123,8 +124,11 @@ func planRepoSync(workspaceDir string, gms []gitMount) *repoSyncPlan {
 		}
 		repo := repoSyncRepo{
 			name: name, url: gm.repository, ref: gm.ref, link: link,
-			root:       path.Join(workspaceDir, ".roots", name),
-			periodSecs: period, depth: max(gm.depth, DefaultGitDepth), gm: gm,
+			root:              path.Join(workspaceDir, ".roots", name),
+			periodSecs:        period,
+			depth:             max(gm.depth, DefaultGitDepth),
+			recurseSubmodules: gm.recurseSubmodules,
+			gm:                gm,
 		}
 		if gm.secretName != "" {
 			if c, ok := credentialFor(plan.creds, gm.repository); ok {
@@ -177,6 +181,9 @@ func (p *repoSyncPlan) renderConfig() string {
 		fmt.Fprintf(&b, "\n[[repo_sync.repos]]\nname = %s\nurl = %s\nref = %s\nroot = %s\nlink = %s\nperiod_secs = %d\ndepth = %d\n",
 			strconv.Quote(r.name), strconv.Quote(r.url), strconv.Quote(r.ref),
 			strconv.Quote(r.root), strconv.Quote(r.link), r.periodSecs, r.depth)
+		if r.recurseSubmodules {
+			b.WriteString("recurse_submodules = true\n")
+		}
 		if r.tokenEnv != "" {
 			fmt.Fprintf(&b, "token_env = %s\n", strconv.Quote(r.tokenEnv))
 		}
@@ -254,14 +261,15 @@ func buildRepoSyncContainer(args, bin, image string, plan *repoSyncPlan, workspa
 	c := corev1.Container{
 		Name:            RepoSyncContainerName,
 		Image:           image,
-		ImagePullPolicy: inferImagePullPolicy(image),
+		ImagePullPolicy: kubeadpImagePullPolicy(image),
 		Command:         []string{bin, "repo-sync", args},
 		Env:             []corev1.EnvVar{{Name: "HOME", Value: DefaultHomeDir}},
 		VolumeMounts: append([]corev1.VolumeMount{
 			{Name: WorkspaceVolumeName, MountPath: workspaceDir},
 			{Name: RepoSyncConfigVolumeName, MountPath: RepoSyncConfigPath, SubPath: RepoSyncConfigKey, ReadOnly: true},
 		}, mounts...),
-		SecurityContext: defaultSecurityContext(),
+		SecurityContext:          defaultSecurityContext(),
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 	}
 	c.Env = append(c.Env, tokenEnvVars(plan.creds)...)
 	if args == "--loop" {

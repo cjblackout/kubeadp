@@ -58,6 +58,7 @@ spec:
         {{- if $defaultAgentImage }}
         - --default-agent-image={{ $defaultAgentImage }}
         {{- end }}
+        - --default-agent-image-pull-policy={{ default "IfNotPresent" (default dict (default dict .Values.agent).image).pullPolicy }}
         {{- if .Values.webhook.enabled }}
         - --webhook-enabled
         - --webhook-port={{ .Values.webhook.port }}

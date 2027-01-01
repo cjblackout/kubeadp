@@ -551,9 +551,17 @@ func decodeManifest(w http.ResponseWriter, r *http.Request, obj any) bool {
 	return decodeBody(w, r, obj, true)
 }
 
+// decodeJSON reads the body of a request and refuses a field it does not know.
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, errTitle string) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxManifestBytes)
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+	return decodeJSONBody(w, r, dst, errTitle, true)
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, errTitle string, strict bool) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxManifestBytes))
+	if strict {
+		dec.DisallowUnknownFields()
+	}
+	if err := dec.Decode(dst); err != nil {
 		writeError(w, http.StatusBadRequest, errTitle, err.Error())
 		return false
 	}

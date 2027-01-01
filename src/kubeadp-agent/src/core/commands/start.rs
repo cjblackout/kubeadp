@@ -536,6 +536,15 @@ fn prepare_worktree(
         &worktree.branch_name,
         &base,
     )?;
+    if !matches!(
+        from_worktree_source,
+        Some(FromWorktreeSource::BranchFromJob { .. })
+    ) {
+        crate::core::contexts::populate_submodules_from_checkout(
+            &worktree.worktree_path,
+            project_dir,
+        )?;
+    }
     // A fork carries over the source job's uncommitted and untracked changes
     // to the fresh worktree.
     if let Some(FromWorktreeSource::BranchFromJob {
