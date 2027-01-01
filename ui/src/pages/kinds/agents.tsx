@@ -174,7 +174,12 @@ function AgentProjectsPanel({ agent }: { agent: Agent }) {
     queryKey: ['projects', agent.namespace],
     queryFn: () => api.listProjects(agent.namespace),
   });
-  const allProjectNames = (all?.projects || []).map((p) => p.name);
+  const projectByName = new Map((all?.projects || []).map((p) => [p.name, p] as const));
+  const optionNames = Array.from(
+    // A project that is still attached but no longer listed must stay selectable,
+    // otherwise a save would drop it silently.
+    new Set([...currentProjects, ...projectByName.keys()]),
+  ).sort();
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<string[]>(currentProjects);
   const update = useMutation({
@@ -197,18 +202,20 @@ function AgentProjectsPanel({ agent }: { agent: Agent }) {
     {
       key: 'name',
       label: 'Name',
+      mobileRole: 'name',
       render: (n) => (
         <Link className="font-medium text-primary-600 hover:underline" to={`/projects/${agent.namespace}/${n}`}>
-          <DisplayName name={n} />
+          <DisplayName name={n} displayName={projectByName.get(n)?.displayName} />
         </Link>
       ),
     },
     {
       key: 'contexts',
       label: 'Contexts',
+      mobileLabel: 'Contexts',
       render: (n) => (
         <span className="text-xs text-stone-600">
-          {(all?.projects.find((p) => p.name === n)?.repos || []).map((r) => r.name).join(', ') || '—'}
+          {(projectByName.get(n)?.repos || []).map((r) => r.name).join(', ') || '—'}
         </span>
       ),
     },
@@ -245,7 +252,7 @@ function AgentProjectsPanel({ agent }: { agent: Agent }) {
               <MultiSelect
                 label="Projects"
                 allLabel="Select projects"
-                options={allProjectNames.map((name) => ({ value: name, label: name }))}
+                options={optionNames.map((name) => ({ value: name, label: name }))}
                 selected={selected}
                 onChange={setSelected}
               />
