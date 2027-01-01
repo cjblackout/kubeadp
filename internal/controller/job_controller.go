@@ -561,14 +561,12 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		return r.updateJobFailed(ctx, job, agentErrorReason(err), err)
 	}
 
-	var agentForGates *kubeadpv1alpha1.Agent // agent fetched for the admission gates below
 	var fetched kubeadpv1alpha1.Agent
 	if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: refName}, &fetched); err == nil {
 		if !HostsJobs(&fetched) {
 			return r.updateJobFailed(ctx, job, kubeadpv1alpha1.ReasonAgentDoesNotHostJobs,
 				fmt.Errorf("Agent %s does not host jobs", refName))
 		}
-		agentForGates = &fetched
 	}
 
 	if job.Labels[AgentLabelKey] != refName {
@@ -584,95 +582,34 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 		return ctrl.Result{Requeue: true}, nil
 	}
 
-	// Capacity, quota and update holds are checked once. An admitted Job (Pending
-	// or Running without a worker job id yet) holds its slot, and the worker may
-	// already run it when the write of the id failed: it goes straight back to its
-	// (idempotent) submit below. Only a suspended or unready Agent queues it again.
+	// Capacity, quota and update holds are asked once via startGate. An
+	// admitted Job (Pending or Running without a worker job id yet) holds its
+	// slot and the worker may already run it when the id write failed: it goes
+	// straight back to its (idempotent) submit below; only a suspended or
+	// unready Agent queues it again.
 	admitted := job.Status.Phase == kubeadpv1alpha1.JobPhasePending && job.Status.AgentRef != nil
 	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
-		// Check if agent is suspended
-		if cfg.suspend {
-			log.V(1).Info("agent is suspended, queueing job", "agent", refName)
-			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "Agent %q is suspended, job queued", refName)
-			return r.queueJob(ctx, job, refName, kubeadpv1alpha1.ReasonAgentSuspended,
-				fmt.Sprintf("Agent %q is suspended", refName), DefaultQueuedRequeueDelay)
+		gate, err := r.startGate(ctx, job, cfg, refName, admitted, !admitted)
+		if err != nil {
+			logReconcileFailure(log, err, "start gate failed", job)
+			return ctrl.Result{}, err
+		}
+		if !gate.ok {
+			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, eventFor(gate.reason), "Queued", "%s", gate.message+", job queued")
+			return r.queueJob(ctx, job, refName, gate)
 		}
 
-		// Check if the agent takes no new jobs for now.
-		if reason, message := agentHold(agentForGates); !admitted && reason != "" {
-			log.V(1).Info("agent takes no new jobs, queueing job", "agent", refName, "reason", reason)
-			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "%s", message)
-			return r.queueJob(ctx, job, refName, reason, message, DefaultQueuedRequeueDelay)
-		}
-
-		// Check if agent server is ready (e.g., resuming from standby)
-		if !cfg.serverReady {
-			log.V(1).Info("agent server not ready, queueing job", "agent", refName)
-			r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "Agent %q server not ready, job queued", refName)
-			return r.queueJob(ctx, job, refName, kubeadpv1alpha1.ReasonAgentServerNotReady,
-				fmt.Sprintf("Agent %q server is not ready", refName), DefaultQueuedRequeueDelay)
-		}
-
-		// Check agent capacity if MaxConcurrentJobs is set. The Job's established
-		// wait start (status.queuedAt, or now for a Job that never waited) decides
-		// its queue place: checking against now would let the Job lose its place
-		// every time it re-enters initialization from the dequeue.
-		if !admitted && cfg.maxConcurrentJobs != nil && *cfg.maxConcurrentJobs > 0 {
-			since := r.now()
-			if t, ok := waiterSince(job); ok {
-				since = t
-			}
-			hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, refName, job.Name, since, job.CreationTimestamp.Time, *cfg.maxConcurrentJobs)
-			if err != nil {
-				logReconcileFailure(log, err, "unable to check agent capacity", job)
-				return ctrl.Result{}, err
-			}
-
-			if !hasCapacity {
-				log.V(1).Info("agent at capacity, queueing job", "agent", refName, "maxConcurrent", *cfg.maxConcurrentJobs)
-				r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Queued", "Queued", "Agent %q at capacity (max: %d), job queued", refName, *cfg.maxConcurrentJobs)
-				return r.queueJob(ctx, job, refName, kubeadpv1alpha1.ReasonAgentAtCapacity,
-					fmt.Sprintf("Waiting for agent %q capacity (max: %d)", refName, *cfg.maxConcurrentJobs), DefaultQueuedRequeueDelay)
-			}
-		}
-
-		// Check agent quota if configured
-		if !admitted && cfg.quota != nil {
-			agent, err := r.getAgentForQuota(ctx, refName, job.Namespace)
-			if err != nil {
-				logReconcileFailure(log, err, "unable to get Agent for quota check", job)
-				return ctrl.Result{}, err
-			}
-
-			hasQuota, requeueDelay, err := r.checkAgentQuota(ctx, agent, cfg.quota)
-			if err != nil {
-				logReconcileFailure(log, err, "unable to check agent quota", job)
-				return ctrl.Result{}, err
-			}
-
-			if !hasQuota {
-				log.V(1).Info("agent quota exceeded, queueing job",
-					"agent", refName,
-					"maxJobStarts", *cfg.quota.MaxJobStarts,
-					"windowSeconds", *cfg.quota.WindowSeconds)
-				r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "QuotaExceeded", "Queued", "Agent %q quota exceeded (max: %d per %ds), job queued", refName, *cfg.quota.MaxJobStarts, *cfg.quota.WindowSeconds)
-				return r.queueJob(ctx, job, refName, kubeadpv1alpha1.ReasonQuotaExceeded,
-					fmt.Sprintf("Waiting for agent %q quota (max: %d per %ds)", refName, *cfg.quota.MaxJobStarts, *cfg.quota.WindowSeconds),
-					requeueDelay)
-			}
-
-			// Provider-backed quota (if configured): refresh, evaluate and apply
-			// the enforcement mode. This is independent of the start-rate limit
-			// checked above.
-			if cfg.quota.Provider != nil {
-				if res, err := r.admitJobProviderQuota(ctx, job, refName, agent, cfg.quota.Provider); err != nil {
-					return res, err
-				} else if job.Status.Phase == kubeadpv1alpha1.JobPhasePending || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
-					// Held (Warn) or denied (Strict): stop admission here and do
-					// NOT start the job. Audit (and Off, Warn-with-room) leave the
-					// phase empty and fall through to the submit.
-					return res, nil
-				}
+		// Provider-backed quota (if configured): refresh, evaluate and apply the
+		// enforcement mode. Independent of the start-rate limit checked above. A
+		// re-admitted Job (id write failed) must not be re-held.
+		if !admitted && cfg.quota != nil && cfg.quota.Provider != nil {
+			if res, err := r.admitJobProviderQuota(ctx, job, refName, gate.agent, cfg.quota.Provider); err != nil {
+				return res, err
+			} else if job.Status.Phase == kubeadpv1alpha1.JobPhasePending || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
+				// Held (Warn) or denied (Strict): stop admission here and do
+				// NOT start the job. Audit (and Off, Warn-with-room) leave the
+				// phase empty and fall through to the submit.
+				return res, nil
 			}
 		}
 	}
@@ -750,25 +687,46 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 }
 
 // queueJob sets the Job to the Queued phase for the reason it cannot start yet
-// and requeues after delay. Every admission question that blocks a start ends
-// with the same "set condition, update status, log, requeue" block.
-func (r *JobReconciler) queueJob(ctx context.Context, job *kubeadpv1alpha1.Job, refName, reason, message string, delay time.Duration) (ctrl.Result, error) {
+// and requeues after gate.requeue. It writes the status only when the phase,
+// agent, wait start or Queued condition changed, so a Job that already waits
+// with the same stated reason is not written again.
+func (r *JobReconciler) queueJob(ctx context.Context, job *kubeadpv1alpha1.Job, refName string, gate admission) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
+	queuedAtNil := job.Status.QueuedAt == nil
+	r.ensureQueuedAt(job)
+	changed := queuedAtNil ||
+		job.Status.Phase != kubeadpv1alpha1.JobPhaseQueued ||
+		job.Status.AgentRef == nil || job.Status.AgentRef.Name != refName
+	if !changed {
+		if c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQueued); c == nil || c.Status != metav1.ConditionTrue || c.Reason != gate.reason || c.Message != gate.message {
+			changed = true
+		}
+	}
+	if !changed {
+		return ctrl.Result{RequeueAfter: gate.requeue}, nil
+	}
 	job.Status.ObservedGeneration = job.Generation
 	job.Status.Phase = kubeadpv1alpha1.JobPhaseQueued
 	job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{Name: refName}
-	r.ensureQueuedAt(job)
 	meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 		Type:    kubeadpv1alpha1.ConditionTypeQueued,
 		Status:  metav1.ConditionTrue,
-		Reason:  reason,
-		Message: message,
+		Reason:  gate.reason,
+		Message: gate.message,
 	})
 	if err := r.Status().Update(ctx, job); err != nil {
 		logReconcileFailure(log, err, "unable to update Job status", job)
 		return ctrl.Result{}, err
 	}
-	return ctrl.Result{RequeueAfter: delay}, nil
+	return ctrl.Result{RequeueAfter: gate.requeue}, nil
+}
+
+// eventFor maps an admission reason to the event reason of a queued job.
+func eventFor(reason string) string {
+	if reason == kubeadpv1alpha1.ReasonQuotaExceeded {
+		return "QuotaExceeded"
+	}
+	return "Queued"
 }
 
 // updateJobFailed updates the Job status to Failed with a reason and error message.
@@ -1012,26 +970,6 @@ func (r *JobReconciler) ensureQueuedAt(job *kubeadpv1alpha1.Job) {
 	job.Status.QueuedAt = &now
 }
 
-// refreshQueuedCondition restates the Queued condition's reason while the Job
-// stays queued, so the reported reason always matches why it is waiting now
-// (initializeJob queued it, handleQueuedJob keeps it queued). SetStatusCondition
-// keeps the lastTransitionTime while the status does not change, so the Job's
-// queue place (ordered by its wait start) is unaffected. Reports whether the
-// condition changed and a status write is needed.
-func refreshQueuedCondition(job *kubeadpv1alpha1.Job, reason, message string) bool {
-	if c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeQueued); c != nil &&
-		c.Status == metav1.ConditionTrue && c.Reason == reason && c.Message == message {
-		return false
-	}
-	meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-		Type:    kubeadpv1alpha1.ConditionTypeQueued,
-		Status:  metav1.ConditionTrue,
-		Reason:  reason,
-		Message: message,
-	})
-	return true
-}
-
 // agentHold says why an Agent takes no new jobs for now: its sandbox cannot
 // start, or it holds a pod-template update while jobs run (new jobs would
 // extend that wait). An empty reason means it takes jobs; so does a nil Agent
@@ -1106,50 +1044,20 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 		return ctrl.Result{}, nil
 	}
 
-	// Check if agent is still suspended
-	if agentCfg.suspend {
-		log.V(1).Info("agent still suspended, remaining queued", "agent", agentName)
-		if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonAgentSuspended,
-			fmt.Sprintf("Agent %q is suspended", agentName)) {
-			if err := r.Status().Update(ctx, job); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
+	// Ask once why the queued Job still cannot start. A held Agent (e.g. one
+	// updating) and the usual limits keep it queued; the Queued condition is only
+	// re-stated when it changed.
+	gate, err := r.startGate(ctx, job, agentCfg, agentName, false, true)
+	if err != nil {
+		logReconcileFailure(log, err, "start gate failed", job)
+		return ctrl.Result{}, err
+	}
+	if !gate.ok {
+		return r.queueJob(ctx, job, agentName, gate)
 	}
 
-	// Check if the agent takes no new jobs for now
-	var agent kubeadpv1alpha1.Agent
-	if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: agentName}, &agent); err == nil {
-		if reason, message := agentHold(&agent); reason != "" {
-			log.V(1).Info("agent takes no new jobs, remaining queued", "agent", agentName, "reason", reason)
-			if refreshQueuedCondition(job, reason, message) {
-				if err := r.Status().Update(ctx, job); err != nil {
-					return ctrl.Result{}, err
-				}
-			}
-			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
-		}
-	}
-
-	// Check if agent server is ready
-	if !agentCfg.serverReady {
-		log.V(1).Info("agent server not ready, remaining queued", "agent", agentName)
-		if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonAgentServerNotReady,
-			fmt.Sprintf("Agent %q server is not ready", agentName)) {
-			if err := r.Status().Update(ctx, job); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
-	}
-
-	// Check if agent still has MaxConcurrentJobs set
-	hasCapacityLimit := agentCfg.maxConcurrentJobs != nil && *agentCfg.maxConcurrentJobs > 0
-	hasQuotaLimit := agentCfg.quota != nil
-
-	// If neither limit is configured, proceed to initialize
-	if !hasCapacityLimit && !hasQuotaLimit {
+	// The Agent can take the Job: leave the queue and let initializeJob start it.
+	if !(agentCfg.maxConcurrentJobs != nil && *agentCfg.maxConcurrentJobs > 0) && agentCfg.quota == nil {
 		log.V(1).Info("no limits configured, proceeding with job", "agent", agentName)
 		job.Status.Phase = ""
 		job.Status.QueuedAt = nil // admitted: the Job no longer waits for the Agent
@@ -1159,98 +1067,20 @@ func (r *JobReconciler) handleQueuedJob(ctx context.Context, job *kubeadpv1alpha
 			Reason:  kubeadpv1alpha1.ReasonNoLimits,
 			Message: fmt.Sprintf("Agent %q has no capacity or quota limits", agentName),
 		})
-		if err := r.Status().Update(ctx, job); err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{Requeue: true}, nil
+	} else {
+		log.V(1).Info("agent capacity available, transitioning to initialize", "agent", agentName)
+		job.Status.Phase = ""
+		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeQueued,
+			Status:  metav1.ConditionFalse,
+			Reason:  kubeadpv1alpha1.ReasonCapacityAvailable,
+			Message: fmt.Sprintf("Agent %q capacity now available", agentName),
+		})
 	}
-
-	// Check capacity if limit is set. The Job's established wait start (not
-	// now) decides its queue place, so the same Job re-checked later keeps its
-	// position.
-	if hasCapacityLimit {
-		since, _ := waiterSince(job)
-		hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, agentName, job.Name, since, job.CreationTimestamp.Time, *agentCfg.maxConcurrentJobs)
-		if err != nil {
-			logReconcileFailure(log, err, "unable to check agent capacity", job)
-			return ctrl.Result{}, err
-		}
-
-		if !hasCapacity {
-			// Still at capacity, requeue. Restate why the Job waits so the
-			// condition never shows a stale reason from its first queueing.
-			log.V(1).Info("agent still at capacity, remaining queued", "agent", agentName)
-			if refreshQueuedCondition(job, kubeadpv1alpha1.ReasonAgentAtCapacity,
-				fmt.Sprintf("Waiting for agent %q capacity (max: %d)", agentName, *agentCfg.maxConcurrentJobs)) {
-				if err := r.Status().Update(ctx, job); err != nil {
-					return ctrl.Result{}, err
-				}
-			}
-			return ctrl.Result{RequeueAfter: DefaultQueuedRequeueDelay}, nil
-		}
-	}
-
-	// Check agent quota if configured
-	if agentCfg.quota != nil {
-		agent, err := r.getAgentForQuota(ctx, agentName, job.Namespace)
-		if err != nil {
-			logReconcileFailure(log, err, "unable to get Agent for quota check", job)
-			return ctrl.Result{}, err
-		}
-
-		hasQuota, requeueDelay, err := r.checkAgentQuota(ctx, agent, agentCfg.quota)
-		if err != nil {
-			logReconcileFailure(log, err, "unable to check agent quota", job)
-			return ctrl.Result{}, err
-		}
-
-		if !hasQuota {
-			// Quota still exceeded, update condition and requeue
-			log.V(1).Info("agent quota still exceeded, remaining queued",
-				"agent", agentName,
-				"maxJobStarts", *agentCfg.quota.MaxJobStarts,
-				"windowSeconds", *agentCfg.quota.WindowSeconds)
-
-			// Ensure AgentRef is set (may be missing from older jobs)
-			if job.Status.AgentRef == nil {
-				job.Status.AgentRef = &kubeadpv1alpha1.AgentReference{
-					Name: agentName,
-				}
-			}
-			r.ensureQueuedAt(job)
-
-			meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-				Type:   kubeadpv1alpha1.ConditionTypeQueued,
-				Status: metav1.ConditionTrue,
-				Reason: kubeadpv1alpha1.ReasonQuotaExceeded,
-				Message: fmt.Sprintf("Waiting for agent %q quota (max: %d per %ds)",
-					agentName, *agentCfg.quota.MaxJobStarts, *agentCfg.quota.WindowSeconds),
-			})
-
-			if err := r.Status().Update(ctx, job); err != nil {
-				logReconcileFailure(log, err, "unable to update queued job status", job)
-				return ctrl.Result{}, err
-			}
-
-			return ctrl.Result{RequeueAfter: requeueDelay}, nil
-		}
-	}
-
-	// Capacity available, transition to empty phase to trigger initializeJob
-	log.V(1).Info("agent capacity available, transitioning to initialize", "agent", agentName)
-	job.Status.Phase = ""
-	meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-		Type:    kubeadpv1alpha1.ConditionTypeQueued,
-		Status:  metav1.ConditionFalse,
-		Reason:  kubeadpv1alpha1.ReasonCapacityAvailable,
-		Message: fmt.Sprintf("Agent %q capacity now available", agentName),
-	})
-
 	if err := r.Status().Update(ctx, job); err != nil {
 		logReconcileFailure(log, err, "unable to update queued job status", job)
 		return ctrl.Result{}, err
 	}
-
 	// Requeue immediately to trigger initializeJob
 	return ctrl.Result{Requeue: true}, nil
 }
