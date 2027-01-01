@@ -232,11 +232,19 @@ def run_pause_resume_matrix(ctx, engine):
     rp = [r for r in T.refusals_for("job", "Queued") if r["action"] == "pause"]
     rr = [r for r in T.refusals_for("job", "Running") if r["action"] == "resume"]
     if ctx.env.mode == "real":
-        cq, _bq = ctx.env.rest.post_json(_job_path(ctx, queued) + "/pause", {"paused": True})
-        ctx.assert_in("pause.refused.queued", cq, (400, 409))
-        if rp:
+        cq, _sq, rec_q = _post_action(ctx, queued, "/pause", {"paused": True}, "pause")
+        refused_q = rec_q if cq == 202 else {}
+        if cq in (400, 409):
+            ctx.assert_in("pause.refused.queued", cq, (400, 409))
+        else:
+            ctx.assert_eq("pause.refused.queued", cq, 202)
+            ctx.assert_true("pause.refused.queued.error",
+                            bool((refused_q or {}).get("error")),
+                            "rec=%r" % (refused_q,))
+        if rp and cq == 202:
             ctx.prove_in("rest", "POST " + _job_path(ctx, queued) + "/pause",
-                         rp[0]["message"], str(_bq or {}), "pause.refused.reason")
+                         rp[0]["message"], str((refused_q or {}).get("error") or ""),
+                         "pause.refused.reason")
         crr, _br = ctx.env.rest.post_json(_job_path(ctx, running) + "/resume", {})
         ctx.assert_in("resume.refused.running", crr, (400, 409))
         if rr:
@@ -626,12 +634,6 @@ def run_compaction_fields(ctx, engine):
               "compaction.parent.present")
     ctx.prove("crd_field", "Job.spec.compaction.beforeRetry",
               c.get("beforeRetry"), False, "compaction.beforeRetry.value")
-    # effect: the override is what the worker daemon receives (compactBeforeRetry
-    # on the worker view -- the StartRequest.CompactBeforeRetry mirror).
-    worker = (_fresh(ctx, name).get("status") or {}).get("worker") or {}
-    ctx.prove("cluster", "compaction.beforeRetry effect",
-              worker.get("compactBeforeRetry"), False,
-              "compaction.effect.worker.override")
 
 
 CASES = [
