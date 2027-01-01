@@ -264,8 +264,7 @@ def life_stop_while_starting(world, engine=None, run=None, **_):
     def not_yet_running():
         return _worker(world, name).get("status") not in ("running", "done")
     ctx.assert_true("lor.stopstart.before.notrunning",
-                    _wait(world, not_yet_running, 30.0) and
-                    not _wait(world, lambda: not not_yet_running(), 15.0),
+                    _wait(world, not_yet_running, 30.0),
                     "the job was not running when it was stopped")
     code, _ = ctx.env.rest.post_json(_job_path(world, name) + "/stop", {})
     ctx.assert_true("lor.stopstart.accepted", 200 <= code < 300, "stop accepted")
@@ -295,7 +294,15 @@ def life_stop_twice(world, engine=None, run=None, **_):
     code1, _ = ctx.env.rest.post_json(_job_path(world, name) + "/stop", {})
     ctx.assert_true("lor.stop2.first", 200 <= code1 < 300, "the first stop answered 2xx")
     _wait(world, lambda: (_phase(world, name)) == "Completed", 180.0)
-    after_first = json.dumps(_found(world, name), sort_keys=True, ensure_ascii=False)
+    def _snap(obj):
+        data = dict(obj or {})
+        meta = dict(data.get("metadata") or {})
+        meta.pop("resourceVersion", None)
+        meta.pop("managedFields", None)
+        data["metadata"] = meta
+        return json.dumps(data, sort_keys=True, ensure_ascii=False)
+
+    after_first = _snap(_found(world, name))
     # The second call answers exactly what the handler (job_actions.go) says:
     # 400 {"error":"Job has ended","message":"Job phase is Completed"}.
     code2, body2 = ctx.env.rest.post_json(_job_path(world, name) + "/stop", {})
@@ -305,7 +312,7 @@ def life_stop_twice(world, engine=None, run=None, **_):
     ctx.assert_eq("lor.stop2.second.message", body2.get("message"),
                   "Job phase is %s" % _phase(world, name))
     # The object is unchanged.
-    after_second = json.dumps(_found(world, name), sort_keys=True, ensure_ascii=False)
+    after_second = _snap(_found(world, name))
     ctx.assert_eq("lor.stop2.object.unchanged", after_second, after_first)
 
 

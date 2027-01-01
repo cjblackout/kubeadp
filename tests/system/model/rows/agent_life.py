@@ -413,9 +413,9 @@ def agent_names_cause(world, engine=None, **_):
             wait_ready=False)
 
         def reported() -> bool:
-            cnd = (_agent_cond(world, agent, "InitFailed")
-                   or _agent_cond(world, agent, "DeploymentNotReady"))
-            return (cnd.get("status") == "True"
+            cnd = _agent_cond(world, agent, "Ready")
+            return (cnd.get("status") == "False"
+                    and cnd.get("reason") in ("InitFailed", "DeploymentNotReady")
                     and image in (cnd.get("message") or ""))
         ctx.assert_true("agent-cause.named",
                         _within(world, reported, 240.0),
@@ -650,7 +650,7 @@ def agent_hosts_and_refuses(world, engine=None, hosts=None, **_):
             ctx.assert_true("agent-host.job.refused",
                             _within(world, lambda:
                                     _phase(world, jn) == "Failed"
-                                    and _cond_reason(world, jn, "Failed")
+                                    and _cond_reason(world, jn, "Ready")
                                     == "AgentDoesNotHostJobs", 120.0),
                             "a job on an agent that does not host jobs is refused")
         sname = agent + "-s"
