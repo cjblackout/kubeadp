@@ -36,6 +36,7 @@ tests/system/coverage.py (via import).
 
 from __future__ import annotations
 
+import functools
 import json
 import pathlib
 import re
@@ -582,12 +583,16 @@ def _walk_rules(node: Any, path: str,
         _walk_rules(add_props, f"{path}.*", rules)
 
 
+@functools.lru_cache(maxsize=1)
 def load_crds() -> list[dict[str, Any]]:
-    """Return every CRD and its spec validation rules from charts/kubeadp/crds."""
+    """Return every CRD and its spec validation rules from charts/kubeadp/crds.
+
+    Read once per process; every caller gets the same list and must not change it.
+    """
     crd_dir = REPO_ROOT / "charts" / "kubeadp" / "crds"
     out: list[dict[str, Any]] = []
     for crd_file in sorted(crd_dir.glob("*.yaml")):
-        doc = yaml.safe_load(read_text(crd_file))
+        doc = yaml.load(read_text(crd_file), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         if not isinstance(doc, dict):
             continue
         spec = doc.get("spec", {})
