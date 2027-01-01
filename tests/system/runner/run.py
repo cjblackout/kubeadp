@@ -129,7 +129,7 @@ class Environment:
         # capacity admission the queueing cases rely on).
         global _JOB_SEQ
         _JOB_SEQ += 1
-        name = "sys-%s-%s-%d-%d" % (case_id.lower().replace("-", ""), engine,
+        name = "sys-%s-%s-%d-%d" % (re.sub(r"[^a-z0-9]", "", case_id.lower()), engine,
                                     int(time.time()) % 100000, _JOB_SEQ)
         # Real mode is self-contained: the mock-engine Agents are not
         # pre-installed. Provision the Agent for this (agent, engine) once, and
