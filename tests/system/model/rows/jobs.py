@@ -532,7 +532,9 @@ def job_pause_resume(world, engine=None, **_):
 def job_review_second(world, engine=None, **_):
     """A done job is sent for review; the product creates a read-only child
     job (kubeadp.io/reviewed-from) that starts from the parent's worktree, sees
-    the parent's file, and is marked read-only so it cannot change it."""
+    the parent's file and reports what stands in it (plan mode, so it cannot
+    change it). The read-only protection is proven by its effect: a review
+    whose reviewer tries to write is refused and the parent stays unchanged."""
     ctx = world.ctx
     ns = world.ctx.env.namespace
     parent = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
@@ -551,22 +553,60 @@ def job_review_second(world, engine=None, **_):
                               120.0), "a review child job was created")
         found = _clu(world).list_labeled("job", ns, label, pname) or []
         child = (found[0].get("metadata") or {}).get("name") or ""
-        # A review reads only, so the read-only sandbox is no reason to fail.
+        # A review reads only: the read-only sandbox is no reason to fail.
         ctx.assert_true("job-review.child.done",
                         _wait(world, lambda: _worker(world, child).get("status") == "done", 240.0),
                         "the review child finished done")
         cobj = _clu(world).get("job", child, ns) or {}
-        ctx.assert_eq("job-review.child.readonly", (cobj.get("spec") or {}).get("readOnly"), True,
-                      "the review child cannot change the files")
+        # The child is a plan-mode review (spec.plan, not a nonexistent
+        # spec.readOnly): this is what makes its sandbox read-only.
+        ctx.assert_eq("job-review.child.plan", (cobj.get("spec") or {}).get("plan"), True,
+                      "the review child is a plan-mode (read-only) review")
         fs = ctx.env.pod_fs(cobj)
         ctx.prove_in("job", "files", "step one", fs.read("notes/plan.md") or "",
                      "the review child sees the parent's file and its diff")
+        # The review's answer quotes what stands in the file.
+        ctx.prove_in("job", "answer", "step one", _worker(world, child).get("result") or "",
+                     "the review answer contains what stands in the reviewed file")
         ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(parent).read("notes/plan.md") or "",
                      "the reviewed parent's file is unchanged by the review")
     finally:
         _clu(world).delete_kind("job", pname, ns)
         if child:
             _clu(world).delete_kind("job", child, ns)
+
+    # Second review of a job whose reviewer tries to write: the read-only
+    # sandbox refuses the write (the review ends Failed) and the reviewed
+    # parent is unchanged — the protection shown by its effect.
+    parent2 = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit_review_write",
+                                 "write the plan, then a reviewer tries to change it")
+    p2 = parent2["metadata"]["name"]
+    child2 = None
+    try:
+        ctx.assert_true("job-review-write.parent.done",
+                        _wait(world, lambda: _worker(world, p2).get("status") == "done", 240.0),
+                        "the write-attempt reviewed job finished done")
+        code, _ = ctx.env.rest.post_json(_job_path(world, p2) + "/review", {})
+        ctx.assert_true("job-review-write.accepted", 200 <= code < 300, "the review request was accepted")
+        ctx.assert_true("job-review-write.child.created",
+                        _wait(world, lambda: len(_clu(world).list_labeled("job", ns, label, p2) or []) == 1,
+                              120.0), "a review child job was created")
+        found2 = _clu(world).list_labeled("job", ns, label, p2) or []
+        child2 = (found2[0].get("metadata") or {}).get("name") or ""
+        # The reviewer tries to write; the read-only sandbox refuses, so the
+        # review ends Failed.
+        ctx.assert_true("job-review-write.refused",
+                        _wait(world, lambda: _phase(world, child2) == "Failed", 240.0),
+                        "a review that tries to write is refused by the read-only sandbox")
+        ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(parent2).read("notes/plan.md") or "",
+                     "the write-attempt review left the parent's file unchanged")
+        ctx.prove_in("job", "files", "no write",
+                     not bool(ctx.env.pod_fs(parent2).read("notes/review-write.txt") or ""),
+                     "the refused write never reached the reviewed worktree")
+    finally:
+        _clu(world).delete_kind("job", p2, ns)
+        if child2:
+            _clu(world).delete_kind("job", child2, ns)
 
 
 @c.scenario("job: exports a patch that git am applies to a fresh clone")

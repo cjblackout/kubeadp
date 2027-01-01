@@ -39,6 +39,29 @@ SCENARIOS = {
         },
         "model": "mock-model-a",
     },
+    # A review whose reviewer tries to write: as a normal job (the parent) it
+    # writes plan.md and finishes done, exactly like j1_edit; but when it is
+    # reviewed, the reviewer deliberately attempts a write, which the product's
+    # read-only review sandbox refuses (PermissionError -> the review ends
+    # failed). The case proves the read-only protection by that effect.
+    "j1_edit_review_write": {
+        "description": "job write + a review that tries to write and is refused",
+        "files": [
+            ("notes/plan.md", "# Plan\n\n- step one\n- step two\n- step three\n"),
+            ("src/main.py", "print('hello kubeadp')\n"),
+        ],
+        "result_text": "Created and edited notes/plan.md, wrote src/main.py.",
+        "status": "success",
+        "review_try_write": True,
+        "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "thinking_tokens": 150,
+            "cache_read_tokens": 500,
+            "total_tokens": 1700,
+        },
+        "model": "mock-model-a",
+    },
     # J1 retry/fork variants reuse j1_edit work but different result text.
     "j1_edit_retry": {
         "description": "second attempt of j1_edit (used after retry banner)",
