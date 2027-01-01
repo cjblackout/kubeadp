@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from datetime import datetime, timezone
 
 import contract as c
 from rows.support import _stays, _within
@@ -280,19 +282,31 @@ def _actions(world, name: str) -> list:
 
 @c.scenario("job: is retried after a failed compaction and keeps its earlier result when refused")
 def job_retry_after_failed_compaction(world, engine=None, **_):
-    """A job that already wrote a result is asked to compact; a prompt-less
-    retry of the finished job is then refused, and the refusal leaves the
-    earlier result and the completed state untouched."""
+    """The job finishes and writes an earlier result. The product compacts the
+    conversation; for a job whose engine answers a compaction error (mock
+    j11_compact_fail) the compaction genuinely fails and that is surfaced on
+    the job. A prompt-less retry of the finished job is then refused, and the
+    refusal keeps the earlier result and the completed state untouched."""
     ctx = world.ctx
     ns = world.ctx.env.namespace
-    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit", "write the plan")
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j11_compact_fail",
+                             "write the plan")
     name = job["metadata"]["name"]
     try:
         ctx.assert_true("job-cc.first.done",
                         _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
                         "the job finished done")
         first = _worker(world, name).get("result") or ""
+        ctx.assert_true("job-cc.earlier.result", bool(first.strip()),
+                        "the finished job holds an earlier result")
+        # Forcing a compaction on the finished conversation: the engine answers
+        # an error, so the product records the compaction as failed.
         ctx.env.rest.post_json(_job_path(world, name) + "/compact", {})
+        ctx.assert_true("job-cc.compact.failed",
+                        _wait(world, lambda: any(
+                            (a.get("type") or "") == "compact" and (a.get("error") or a.get("result"))
+                            for a in _actions(world, name)), 120.0),
+                        "the failed compaction is surfaced on the job")
         code, body = ctx.env.rest.post_json(_job_path(world, name) + "/retry", {})
         ctx.assert_true("job-cc.retry.refused", not (200 <= code < 300),
                         "a prompt-less retry of a finished job is refused")
@@ -306,21 +320,38 @@ def job_retry_after_failed_compaction(world, engine=None, **_):
 
 @c.scenario("job: is retried automatically after a loss of the connection")
 def job_auto_retry_connection(world, engine=None, **_):
-    """A run whose stream is cut (mock f_stream_cut) does not die: the product
-    recovers the run so the job still reaches Completed with a result."""
+    """A transient provider loss (mock f_cut_recover cuts the stream on the
+    first attempt) is surfaced honestly — the job reports the cut as
+    self-terminated, it is never silently 'done' — and a retry of that
+    self-terminated job resumes the same conversation and answers, so the job
+    ends Completed with a result."""
     ctx = world.ctx
     ns = world.ctx.env.namespace
-    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "f_stream_cut",
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "f_cut_recover",
                              "answer despite the cut stream")
     name = job["metadata"]["name"]
     try:
+        # The cut is NOT a clean finish: the run reports the loss (Stopped /
+        # SelfTerminated), so the product never marks a cut stream as done.
+        ctx.assert_true("job-cut.self-terminated",
+                        _wait(world, lambda: _worker(world, name).get("status") == "self-terminated"
+                               and _phase(world, name) == "Completed"
+                               and (_cond_named(world, name, "Stopped").get("reason") == "SelfTerminated"),
+                              240.0),
+                        "the cut stream ends self-terminated, not silently done")
+        # A self-terminated job is retryable (job_reopen reopens it within the
+        # window); the retried attempt resumes the same conversation and answers.
+        code, body = ctx.env.rest.post_json(_job_path(world, name) + "/retry",
+                                            {"prompt": "resume and finish the plan"})
+        ctx.assert_true("job-cut.retry.accepted", 200 <= code < 300, "the retry was accepted")
         ctx.assert_true("job-cut.recovered",
                         _wait(world, lambda: _phase(world, name) == "Completed" and
+                               _worker(world, name).get("status") == "done" and
                                bool(_worker(world, name).get("result")), 300.0),
-                        "the job recovered from the cut connection and answered")
+                        "the retried attempt recovered from the cut and answered")
         retried = [a for a in _actions(world, name) if (a.get("type") or "") == "retry"]
-        ctx.assert_true("job-cut.retried", len(retried) >= 1,
-                        "the product records the automatic retry after the loss")
+        ctx.assert_true("job-cut.recorded", len(retried) >= 1,
+                        "the retry after the loss is recorded on the job")
     finally:
         _clu(world).delete_kind("job", name, ns)
 
@@ -534,19 +565,19 @@ def job_export_git_am(world, engine=None, **_):
         _clu(world).delete_kind("job", name, ns)
 
 
-@c.scenario("job: discards and reverts changes file by file",
-            unproven="the revert of a turn, file by file")
+@c.scenario("job: discards and reverts changes file by file")
 def job_discard_revert(world, engine=None, **_):
-    """A job wrote an untracked scratch file and a plan; asking the product to
-    discard the scratch file removes only that file, file by file, and keeps
-    the plan. Reverting to a per-turn checkpoint is a real product round-trip
-    the mock worktree has no committed checkpoint for yet, so that half of the
-    line stays open."""
+    """A job wrote an untracked scratch file and a plan; discarding names only
+    the scratch file (file by file) and keeps the plan. A retried turn adds new
+    untracked work; the product's per-turn checkpoint lets a revert roll the
+    worktree back to the start of that turn — dropping the turn's file and
+    keeping the plan."""
     ctx = world.ctx
     ns = world.ctx.env.namespace
     job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_discard",
                              "write a scratch file and a plan")
     name = job["metadata"]["name"]
+    first_attempt = [0]
     try:
         ctx.assert_true("job-discard.done",
                         _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
@@ -561,8 +592,26 @@ def job_discard_revert(world, engine=None, **_):
                         "the discard removed the scratch file")
         ctx.prove_in("job", "files", "keep this", ctx.env.pod_fs(job).read("notes/plan.md") or "",
                      "the discard kept the plan file")
-        # The 'reverts file by file' half needs a committed per-turn checkpoint;
-        # the mock worktree does not commit one, so the line proves the discard.
+        # A second turn writes new untracked work (j1_turnwrite). The per-turn
+        # checkpoint taken at the start of this turn excludes it, so a revert
+        # rolls the worktree back to it: turnwork.txt is dropped, plan kept.
+        first_attempt[0] = _worker(world, name).get("attempt", 0)
+        code, body = ctx.env.rest.post_json(_job_path(world, name) + "/retry",
+                                            {"prompt": "continue scenario:j1_turnwrite"})
+        ctx.assert_true("job-revert.retry.accepted", 200 <= code < 300, "the retry was accepted")
+        ctx.assert_true("job-revert.second.done",
+                        _wait(world, lambda: _worker(world, name).get("attempt", 0) > first_attempt[0]
+                               and _worker(world, name).get("status") == "done", 240.0),
+                        "the second turn finished done")
+        ctx.assert_true("job-revert.turnwork.before", ctx.env.pod_fs(job).exists("turnwork.txt"),
+                        "the turn left its untracked work file")
+        code, body = ctx.env.rest.post_json(_job_path(world, name) + "/revert", {"commit": "turn"})
+        ctx.assert_true("job-revert.accepted", 200 <= code < 300, "the revert was accepted")
+        ctx.assert_true("job-revert.turnwork.gone",
+                        _wait(world, lambda: not ctx.env.pod_fs(job).exists("turnwork.txt"), 60.0),
+                        "the revert dropped the turn's untracked file")
+        ctx.prove_in("job", "files", "keep this", ctx.env.pod_fs(job).read("notes/plan.md") or "",
+                     "the revert kept the plan of the earlier turn")
     finally:
         _clu(world).delete_kind("job", name, ns)
 
@@ -877,9 +926,8 @@ def schedule_concurrency_policy(world, engine=None, **_):
 @c.scenario("schedule: handles a missed start inside and outside the starting deadline")
 def schedule_missed_start(world, engine=None, **_):
     """A run the controller could not start on time is started if it still
-    falls inside the starting deadline: a suspended CronJob fires no child, and
-    once unsuspended (still inside the deadline) it schedules a child instead
-    of dropping the missed run."""
+    falls inside the starting deadline, and skipped (MissedDeadline) once it is
+    past the deadline - then the next future tick fires a child as usual."""
     ctx = world.ctx
     ns = ctx.env.namespace
     engine = _engine(world, engine)
@@ -912,51 +960,104 @@ def schedule_missed_start(world, engine=None, **_):
         ctx.assert_true("schedule-miss.within-deadline",
                         _wait(world, lambda: len(_cron_children(world, cname)) >= 1, 120.0),
                         "the missed run still started inside the deadline")
-        # The outside-the-deadline leg needs the controller to observe a start
-        # far past a short startingDeadlineSeconds, which needs wall-clock
-        # control of the firing time; it stays open in this harness.
-    finally:
         _cron_sweep(world, cname, agent)
+
+        # Outside the starting deadline: a SHORT deadline (2s) plus a suspend
+        # held across a whole minute means the missed tick is past the deadline
+        # when we resume, so the controller reports MissedDeadline and starts no
+        # child for it; the next future tick still schedules a child.
+        cname, agent = _cron_seed(world, engine, "missout", policy="Allow")
+        _clu(world).apply({
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+            "metadata": {"name": cname, "namespace": ns},
+            "spec": {"schedule": "* * * * *", "concurrencyPolicy": "Allow",
+                     "suspend": True, "startingDeadlineSeconds": 2,
+                     "jobTemplate": {"spec": {"agentRef": {"name": agent},
+                                              "project": "mock-project",
+                                              "model": "mock/mock-model",
+                                              "description": "missed start"}}},
+        })
+        try:
+            # Hold suspended across the next minute boundary so the resumption
+            # finds a tick that is already past the 2s deadline.
+            now = datetime.now(timezone.utc)
+            to_boundary = 60 - now.second
+            time.sleep(to_boundary + 5.0)
+            ctx.assert_true("schedule-miss.held.none",
+                            _stays(lambda: len(_cron_children(world, cname)) == 0, 10.0),
+                            "the suspended cron made no child across the held minute")
+            _clu(world).apply({
+                "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+                "metadata": {"name": cname, "namespace": ns},
+                "spec": {"schedule": "* * * * *", "concurrencyPolicy": "Allow",
+                         "suspend": False, "startingDeadlineSeconds": 2,
+                         "jobTemplate": {"spec": {"agentRef": {"name": agent},
+                                                  "project": "mock-project",
+                                                  "model": "mock/mock-model",
+                                                  "description": "missed start"}}},
+            })
+            fds = lambda: ((_clu(world).get("cronjob", cname, ns).get("status") or {})
+                           .get("conditions") or [])
+            ctx.assert_true("schedule-miss.outside-deadline",
+                            _wait(world, lambda: any((x.get("reason") or "") == "MissedDeadline"
+                                                     for x in fds()), 60.0),
+                            "the missed run past its deadline is reported MissedDeadline")
+            ctx.assert_true("schedule-miss.outside.no-child",
+                            _stays(lambda: len(_cron_children(world, cname)) == 0, 20.0),
+                            "no child is started for the missed run past the deadline")
+            ctx.assert_true("schedule-miss.outside.next",
+                            _wait(world, lambda: len(_cron_children(world, cname)) >= 1, 150.0),
+                            "the next future tick schedules a child as usual")
+        finally:
+            _cron_sweep(world, cname, agent)
+    finally:
+        _clu(world).delete_agent(agent, ns)
 
 
 @c.scenario("schedule: crosses the change to and from summer time without a lost or double job")
 def schedule_summer_time(world, engine=None, **_):
-    """The next-run calculation honours the zone and its DST change: for a
-    schedule in a zone that springs forward, the controller's nextScheduleTime
-    is computed in that zone (no run is lost or doubled by the jump)."""
+    """The next-run calculation honours the zone and both of its DST changes: a
+    schedule on the spring-forward day and one on the fall-back day both yield a
+    single next run at exactly the scheduled local wall-clock time - the change
+    neither loses nor doubles a run."""
     ctx = world.ctx
     ns = ctx.env.namespace
     engine = _engine(world, engine)
-    cname, agent = _cron_seed(world, engine, "dst")
-    _clu(world).delete_kind("cronjob", cname, ns)
-    _clu(world).apply({
-        "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
-        "metadata": {"name": cname, "namespace": ns},
-        "spec": {"schedule": "0 2 14 3 *",  # 2am on 14 March, a zone that springs forward
-                 "timeZone": "Europe/Berlin", "concurrencyPolicy": "Allow",
-                 "jobTemplate": {"spec": {"agentRef": {"name": agent},
-                                          "project": "mock-project",
-                                          "model": "mock/mock-model",
-                                          "description": "summer time"}}},
-    })
-    try:
-        nxt = ((_clu(world).get("cronjob", cname, ns).get("status") or {})
-               .get("nextScheduleTime"))
-        ctx.assert_true("schedule-dst.next", bool(nxt),
-                        "the controller computed a nextScheduleTime in the zone")
-        if nxt:
-            from datetime import datetime, timezone
-            from zoneinfo import ZoneInfo
-            try:
-                t = datetime.fromisoformat(str(nxt).replace("Z", "+00:00"))
-                lt = t.astimezone(ZoneInfo("Europe/Berlin"))
-            except Exception:  # noqa: BLE001 - a bad value fails the assert below
-                lt = None
-            ctx.assert_true("schedule-dst.in-zone",
-                            lt is not None and (lt.month, lt.day, lt.hour) == (3, 14, 2),
-                            "the next run is 02:00 Berlin on 14 March, not shifted by DST")
-    finally:
-        _cron_sweep(world, cname, agent)
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    for tag, schedule, when in (
+            ("spring", "0 2 29 3 *", (3, 29, 2)),   # 2am Europe/Berlin, spring forward
+            ("fall", "0 2 25 10 *", (10, 25, 2)),   # 2am Europe/Berlin, fall back
+    ):
+        cname, agent = _cron_seed(world, engine, "dst%s" % tag)
+        _clu(world).delete_kind("cronjob", cname, ns)
+        _clu(world).apply({
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+            "metadata": {"name": cname, "namespace": ns},
+            "spec": {"schedule": schedule,
+                     "timeZone": "Europe/Berlin", "concurrencyPolicy": "Allow",
+                     "jobTemplate": {"spec": {"agentRef": {"name": agent},
+                                              "project": "mock-project",
+                                              "model": "mock/mock-model",
+                                              "description": "summer time"}}},
+        })
+        try:
+            nxt = ((_clu(world).get("cronjob", cname, ns).get("status") or {})
+                   .get("nextScheduleTime"))
+            ctx.assert_true("schedule-dst.%s.next" % tag, bool(nxt),
+                            "the controller computed a nextScheduleTime in the zone")
+            if nxt:
+                try:
+                    t = datetime.fromisoformat(str(nxt).replace("Z", "+00:00"))
+                    lt = t.astimezone(ZoneInfo("Europe/Berlin"))
+                except Exception:  # noqa: BLE001 - a bad value fails the assert below
+                    lt = None
+                ctx.assert_true("schedule-dst.%s.wallclock" % tag,
+                                lt is not None and (lt.month, lt.day, lt.hour) == when,
+                                "the next run is at the scheduled local wall-clock time, "
+                                "not shifted by the %s DST change" % tag)
+        finally:
+            _cron_sweep(world, cname, agent)
 
 
 # --- drivers: every run-control action in the ways it has --------------------

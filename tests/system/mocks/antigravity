@@ -46,7 +46,17 @@ def cmd_job(flags, positional):
     prompt = os.environ.get("MOCK_ENGINE_PROMPT") or ""
     conv_resume = flags.get("--conversation")
     if conv_resume and "/compact" in prompt:
-        # The finished checkpoint step is what confirms a compaction.
+        # The finished checkpoint step is what confirms a compaction. A job whose
+        # scenario asks for a failing compaction answers a non-confirming step
+        # and a nonzero exit instead, so the real compaction reader reports the
+        # engine failure (antigravity.rs checks step_type == checkpoint &&
+        # state == DONE to confirm).
+        _, csc = common.resolve_scenario(None, conv_resume, scenarios)
+        if (csc or {}).get("compact") == "fail":
+            common.emit({"event": "init", "conversation_id": conv_resume})
+            common.emit({"event": "step_update",
+                         "step_update": {"step_index": 0, "step_type": "checkpoint", "state": "FAILED"}})
+            return 1
         common.emit({"event": "init", "conversation_id": conv_resume})
         common.emit({"event": "step_update",
                      "step_update": {"step_index": 0, "step_type": "checkpoint", "state": "DONE"}})
@@ -111,6 +121,12 @@ def cmd_job(flags, positional):
         # J602 stream cut mid-turn: die with a nonzero exit, no clean result.
         common.emit({"event": "text", "text": "cut before finishing"})
         return 1
+    if status == "cut-recover":
+        # A transient loss: the FIRST attempt is cut (nonzero exit, no clean
+        # finish); a resumed attempt of the same conversation answers normally.
+        if not conv_resume:
+            common.emit({"event": "text", "text": "cut before finishing"})
+            return 1
     if status == "broken-json":
         # J602 broken JSON: emit a malformed line then die.
         common.emit_raw("this is not valid json {{{")

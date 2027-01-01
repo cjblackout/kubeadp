@@ -665,6 +665,64 @@ export KUBEADP_CLI_CONFIG="$cfg"
         "usage": {"input_tokens": 150, "output_tokens": 0},
         "model": "mock-model-a",
     },
+    # The provider stream is cut on the FIRST attempt only; a resumed attempt
+    # (the worker retries the same conversation) answers normally. This models
+    # a transient connection loss the product recovers from: the fresh run is
+    # not silently "done" (it exits nonzero mid-turn), and the retry completes.
+    "f_cut_recover": {
+        "description": "stream cut once, answers on the retried attempt",
+        "files": [
+            ("notes/plan.md", "# Plan\n\n- step one\n- step two\n- step three\n"),
+        ],
+        "result_text": "Recovered after the cut: finished the plan.",
+        "status": "cut-recover",
+        "after_events": 2,
+        "usage": {"input_tokens": 150, "output_tokens": 60},
+        "model": "mock-model-a",
+    },
+    # A job whose compaction genuinely FAILS. The job itself succeeds (it writes
+    # the plan and answers); the product's compaction of that conversation then
+    # answers an engine error, so a retry guarded by compaction-before-retry is
+    # refused and the earlier result is kept. persistent_stall makes the mock
+    # remember the scenario so the compact handler (which runs with only the
+    # conversation id and a /compact prompt) can detect it and fail.
+    "j11_compact_fail": {
+        "description": "job succeeds; compacting its conversation fails",
+        "files": [
+            ("notes/plan.md", "# Plan\n\n- step one\n- step two\n- step three\ncompacted-untouched\n"),
+        ],
+        "result_text": "Done, but my conversation cannot be compacted (engine fault).",
+        "status": "success",
+        "persistent_stall": True,
+        "compact": "fail",
+        "usage": {"input_tokens": 800, "output_tokens": 200},
+        "model": "mock-model-a",
+    },
+    # Two-turn revert fixture. The FIRST turn (j1_revert) writes a file with a
+    # committed baseline; the SECOND turn (j1_turnwrite, used on a retry) only
+    # writes a new untracked file so the per-turn checkpoint at the start of
+    # that turn excludes it. POST /revert must then drop the turn's untracked
+    # file back to the checkpoint.
+    "j1_revert": {
+        "description": "first turn: write the plan and a committed-like baseline",
+        "files": [
+            ("notes/plan.md", "# Plan\n\n- step one\n- step two\n- step three\n"),
+        ],
+        "result_text": "Wrote the plan for the revert case.",
+        "status": "success",
+        "usage": {"input_tokens": 700, "output_tokens": 180},
+        "model": "mock-model-a",
+    },
+    "j1_turnwrite": {
+        "description": "second turn: write a new untracked file (revert target)",
+        "files": [
+            ("turnwork.txt", "work of this turn, not yet checkpointed\n"),
+        ],
+        "result_text": "Wrote the turn's work file.",
+        "status": "success",
+        "usage": {"input_tokens": 300, "output_tokens": 90},
+        "model": "mock-model-a",
+    },
     # --- Isolation probes (platform area) ------------------------------------
     # The platform area's "isolation" lines are proven by jobs that run these
     # probes INSIDE the sandbox. Every probe writes one "key value" line per

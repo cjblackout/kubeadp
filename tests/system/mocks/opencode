@@ -296,6 +296,14 @@ def cmd_run(flags, positional):
     scen_name, sc = common.resolve_scenario(scen_name, resume, scenarios)
     sid = resume or common.new_session_id(SESSION_PREFIX)
     common.record_session_scenario(sid, scen_name, sc)
+    if (sc or {}).get("status") == "cut-recover" and not resume:
+        # A transient loss: the FIRST attempt is cut (nonzero exit, no clean
+        # finish); a resumed attempt of the same conversation answers normally.
+        common.emit({"type": "text", "timestamp": _ts(), "sessionID": sid,
+                     "part": {"id": "prt_cut", "messageID": "msg_cut", "sessionID": sid,
+                              "type": "text", "text": "cut before finishing"}})
+        common.invocation_log("opencode", sys.argv[1:], "job", scen_name, 1, {"model": flags.get("--model")})
+        return 1
     exit_code = _run_scenario(sc, workdir, sid)
     common.invocation_log("opencode", sys.argv[1:], "job", scen_name, exit_code, {"model": flags.get("--model")})
     return exit_code
@@ -474,6 +482,10 @@ def _serve_loop(hostname, port):
             elif path.startswith("/api/session/") and path.endswith("/compact"):
                 # The conversation was written by an earlier process.
                 sid = path.split("/")[-2]
+                _, csc = common.resolve_scenario(None, sid, scenarios)
+                if (csc or {}).get("compact") == "fail":
+                    self._json(500, {"error": "compaction failed (mock)"})
+                    return
                 compacted[sid] = "msg_compact_1"
                 self._json(200, {"data": {"id": compacted[sid], "sessionID": sid}})
             elif path.endswith("/synthetic"):
