@@ -201,6 +201,8 @@ async function run(faultKey, specFn) {
   for (const entry of table.entries) {
     const route = entry.routes && entry.routes[0];
     if (!SIM.includes(route)) continue; // not simulated by this fake page
+    if (entry.roles && entry.roles.length) continue; // refused twins are not headless-simulated
+    if (entry.kind === 'opens' || entry.kind === 'copy-download') continue; // no dialog/clipboard model here
     try {
       const ok = await walk.operate(entry, { route, state: 'proof' });
       out.push({ id: entry.id, ok, points: [...walk.points].filter((p) => p.startsWith('control:')), failures: walk.failures });

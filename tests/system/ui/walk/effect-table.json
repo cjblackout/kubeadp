@@ -7,6 +7,104 @@
       "routes": [
         "/jobs"
       ],
+      "roles": [
+        "viewer"
+      ],
+      "kind": "refused",
+      "locator": {
+        "css": "button[title^=\"Delete\"]"
+      },
+      "note": "viewer refused: no mutation request for src/components/ActionIconButtons.tsx button#1 on /jobs"
+    },
+    {
+      "id": "src/components/ActionIconButtons.tsx button#1",
+      "routes": [
+        "/projects"
+      ],
+      "roles": [
+        "viewer"
+      ],
+      "kind": "refused",
+      "locator": {
+        "css": "button[title^=\"Delete\"]"
+      },
+      "note": "viewer refused: no mutation request for src/components/ActionIconButtons.tsx button#1 on /projects"
+    },
+    {
+      "id": "src/components/ActionIconButtons.tsx button#1",
+      "routes": [
+        "/teams"
+      ],
+      "roles": [
+        "viewer"
+      ],
+      "kind": "refused",
+      "locator": {
+        "css": "button[title^=\"Delete\"]"
+      },
+      "note": "viewer refused: no mutation request for src/components/ActionIconButtons.tsx button#1 on /teams"
+    },
+    {
+      "id": "src/components/EditIconButton.tsx button#1",
+      "routes": [
+        "/jobs/default/fix-auth-bug"
+      ],
+      "roles": [
+        "viewer"
+      ],
+      "kind": "refused",
+      "locator": {
+        "css": "button[aria-label*=\"Edit Display Name\"]"
+      },
+      "note": "viewer refused: no mutation request for src/components/EditIconButton.tsx button#1 on /jobs/default/fix-auth-bug"
+    },
+    {
+      "id": "src/components/FormShell.tsx button#1",
+      "routes": [
+        "/agents/default/opencode-agent/edit"
+      ],
+      "roles": [
+        "viewer"
+      ],
+      "kind": "refused",
+      "locator": {
+        "label": "Purpose"
+      },
+      "note": "viewer refused: no mutation request for src/components/FormShell.tsx button#1 on /agents/default/opencode-agent/edit"
+    },
+    {
+      "id": "src/components/FormShell.tsx button#1",
+      "routes": [
+        "/cronjobs/default/daily-vuln-scan/edit"
+      ],
+      "roles": [
+        "viewer"
+      ],
+      "kind": "refused",
+      "locator": {
+        "label": "Job Display Name"
+      },
+      "note": "viewer refused: no mutation request for src/components/FormShell.tsx button#1 on /cronjobs/default/daily-vuln-scan/edit"
+    },
+    {
+      "id": "src/components/FormShell.tsx button#1",
+      "routes": [
+        "/sessions/test/s1/edit"
+      ],
+      "roles": [
+        "viewer"
+      ],
+      "kind": "refused",
+      "locator": {
+        "label": "Display Name"
+      },
+      "note": "viewer refused: no mutation request for src/components/FormShell.tsx button#1 on /sessions/test/s1/edit"
+    },
+    {
+      "id": "src/components/ActionIconButtons.tsx button#1",
+      "routes": [
+        "/jobs"
+      ],
       "locator": {
         "css": "button[title^=\"Delete\"]"
       },
@@ -155,6 +253,569 @@
           "type": "click",
           "locator": {
             "css": "button:has-text(\"Save\")"
+          }
+        }
+      ]
+    },
+    {
+      "id": "src/components/SearchDialog.tsx button#1",
+      "routes": [
+        "/"
+      ],
+      "locator": {
+        "role": "button",
+        "name": "Search"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/SearchDialog.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "role": "button",
+            "name": "Search"
+          }
+        }
+      ],
+      "note": "Open the search dialog; the Search dialog becomes visible."
+    },
+    {
+      "id": "src/components/SearchDialog.tsx button#1",
+      "routes": [
+        "/agents/default/opencode-agent"
+      ],
+      "locator": {
+        "role": "button",
+        "name": "Search"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/SearchDialog.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "role": "button",
+            "name": "Search"
+          }
+        }
+      ],
+      "note": "Open the search dialog; the Search dialog becomes visible."
+    },
+    {
+      "id": "src/components/SearchDialog.tsx button#1",
+      "routes": [
+        "/cronjobs/default/daily-vuln-scan"
+      ],
+      "locator": {
+        "role": "button",
+        "name": "Search"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/SearchDialog.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "role": "button",
+            "name": "Search"
+          }
+        }
+      ],
+      "note": "Open the search dialog; the Search dialog becomes visible."
+    },
+    {
+      "id": "src/components/SearchDialog.tsx button#1",
+      "routes": [
+        "/cronjobs/default/daily-vuln-scan/edit"
+      ],
+      "locator": {
+        "role": "button",
+        "name": "Search"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/SearchDialog.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "role": "button",
+            "name": "Search"
+          }
+        }
+      ],
+      "note": "Open the search dialog; the Search dialog becomes visible."
+    },
+    {
+      "id": "src/components/SearchDialog.tsx button#1",
+      "routes": [
+        "/jobs"
+      ],
+      "locator": {
+        "role": "button",
+        "name": "Search"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/SearchDialog.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "role": "button",
+            "name": "Search"
+          }
+        }
+      ],
+      "note": "Open the search dialog; the Search dialog becomes visible."
+    },
+    {
+      "id": "src/components/SearchDialog.tsx button#1",
+      "routes": [
+        "/jobs/create"
+      ],
+      "locator": {
+        "role": "button",
+        "name": "Search"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/SearchDialog.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "role": "button",
+            "name": "Search"
+          }
+        }
+      ],
+      "note": "Open the search dialog; the Search dialog becomes visible."
+    },
+    {
+      "id": "src/components/SearchDialog.tsx button#1",
+      "routes": [
+        "/jobs/default/fix-auth-bug"
+      ],
+      "locator": {
+        "role": "button",
+        "name": "Search"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/SearchDialog.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "role": "button",
+            "name": "Search"
+          }
+        }
+      ],
+      "note": "Open the search dialog; the Search dialog becomes visible."
+    },
+    {
+      "id": "src/components/SearchDialog.tsx button#1",
+      "routes": [
+        "/messaging"
+      ],
+      "locator": {
+        "role": "button",
+        "name": "Search"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/SearchDialog.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "role": "button",
+            "name": "Search"
+          }
+        }
+      ],
+      "note": "Open the search dialog; the Search dialog becomes visible."
+    },
+    {
+      "id": "src/components/RawButton.tsx button#1",
+      "routes": [
+        "/agents/default/opencode-agent"
+      ],
+      "locator": {
+        "testid": "raw-button"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/RawButton.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "testid": "raw-button"
+          }
+        }
+      ],
+      "note": "Open the Raw drawer; the raw dialog becomes visible."
+    },
+    {
+      "id": "src/components/RawButton.tsx button#1",
+      "routes": [
+        "/config"
+      ],
+      "locator": {
+        "testid": "raw-button"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/RawButton.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "testid": "raw-button"
+          }
+        }
+      ],
+      "note": "Open the Raw drawer; the raw dialog becomes visible."
+    },
+    {
+      "id": "src/components/RawButton.tsx button#1",
+      "routes": [
+        "/cronjobs/default/daily-vuln-scan"
+      ],
+      "locator": {
+        "testid": "raw-button"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/RawButton.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "testid": "raw-button"
+          }
+        }
+      ],
+      "note": "Open the Raw drawer; the raw dialog becomes visible."
+    },
+    {
+      "id": "src/components/RawButton.tsx button#1",
+      "routes": [
+        "/jobs/default/fix-auth-bug"
+      ],
+      "locator": {
+        "testid": "raw-button"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/RawButton.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "testid": "raw-button"
+          }
+        }
+      ],
+      "note": "Open the Raw drawer; the raw dialog becomes visible."
+    },
+    {
+      "id": "src/components/RawButton.tsx button#1",
+      "routes": [
+        "/projects/default/web"
+      ],
+      "locator": {
+        "testid": "raw-button"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/RawButton.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "testid": "raw-button"
+          }
+        }
+      ],
+      "note": "Open the Raw drawer; the raw dialog becomes visible."
+    },
+    {
+      "id": "src/components/RawButton.tsx button#1",
+      "routes": [
+        "/roles/cluster/view"
+      ],
+      "locator": {
+        "testid": "raw-button"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/RawButton.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "testid": "raw-button"
+          }
+        }
+      ],
+      "note": "Open the Raw drawer; the raw dialog becomes visible."
+    },
+    {
+      "id": "src/components/RawButton.tsx button#1",
+      "routes": [
+        "/roles/default/configmap-reader"
+      ],
+      "locator": {
+        "testid": "raw-button"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/RawButton.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "testid": "raw-button"
+          }
+        }
+      ],
+      "note": "Open the Raw drawer; the raw dialog becomes visible."
+    },
+    {
+      "id": "src/components/RawButton.tsx button#1",
+      "routes": [
+        "/sessions/test/s1"
+      ],
+      "locator": {
+        "testid": "raw-button"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/RawButton.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "testid": "raw-button"
+          }
+        }
+      ],
+      "note": "Open the Raw drawer; the raw dialog becomes visible."
+    },
+    {
+      "id": "src/components/RawButton.tsx button#1",
+      "routes": [
+        "/sessions/test/s1/edit"
+      ],
+      "locator": {
+        "testid": "raw-button"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/RawButton.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "testid": "raw-button"
+          }
+        }
+      ],
+      "note": "Open the Raw drawer; the raw dialog becomes visible."
+    },
+    {
+      "id": "src/components/RawButton.tsx button#1",
+      "routes": [
+        "/teams/default/platform"
+      ],
+      "locator": {
+        "testid": "raw-button"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/RawButton.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "testid": "raw-button"
+          }
+        }
+      ],
+      "note": "Open the Raw drawer; the raw dialog becomes visible."
+    },
+    {
+      "id": "src/components/RawButton.tsx button#1",
+      "routes": [
+        "/templates/default/standard-base"
+      ],
+      "locator": {
+        "testid": "raw-button"
+      },
+      "kind": "opens",
+      "reveals": [
+        "src/components/RawButton.tsx div#1"
+      ],
+      "steps": [
+        {
+          "type": "click",
+          "locator": {
+            "testid": "raw-button"
+          }
+        }
+      ],
+      "note": "Open the Raw drawer; the raw dialog becomes visible."
+    },
+    {
+      "id": "src/components/SearchDialog.tsx div#1",
+      "locator": {
+        "role": "dialog",
+        "name": "Search"
+      },
+      "note": "Search dialog body (revealed by SearchDialog button#1).",
+      "routes": [],
+      "kind": "opens",
+      "reveals": [],
+      "revealsOnly": true
+    },
+    {
+      "id": "src/components/RawButton.tsx div#1",
+      "locator": {
+        "role": "dialog",
+        "name": "Raw"
+      },
+      "note": "Raw drawer body (revealed by RawButton button#1).",
+      "routes": [],
+      "kind": "opens",
+      "reveals": [],
+      "revealsOnly": true
+    },
+    {
+      "id": "src/components/FormShell.tsx button#1",
+      "routes": [
+        "/agents/default/opencode-agent/edit"
+      ],
+      "locator": {
+        "label": "Purpose"
+      },
+      "kind": "object",
+      "api": {
+        "fn": "agent",
+        "arg": {
+          "ns": "default",
+          "name": "opencode-agent"
+        }
+      },
+      "changed": "spec.profile",
+      "to": "Updated full-stack development agent for the UI effect suite",
+      "note": "Form /agents/default/opencode-agent/edit: set Purpose='Updated full-stack development agent for the UI effect suite', Save Changes, assert spec.profile changed (proves the field is stored).",
+      "steps": [
+        {
+          "type": "fill",
+          "locator": {
+            "label": "Purpose"
+          },
+          "value": "Updated full-stack development agent for the UI effect suite"
+        },
+        {
+          "type": "click",
+          "locator": {
+            "css": "button:has-text(\"Save Changes\")"
+          }
+        }
+      ]
+    },
+    {
+      "id": "src/components/FormShell.tsx button#1",
+      "routes": [
+        "/cronjobs/default/daily-vuln-scan/edit"
+      ],
+      "locator": {
+        "label": "Job Display Name"
+      },
+      "kind": "object",
+      "api": {
+        "fn": "cronJob",
+        "arg": {
+          "ns": "default",
+          "name": "daily-vuln-scan"
+        }
+      },
+      "changed": "spec.jobTemplate.spec.displayName",
+      "to": "Daily Vulnerability Scan (edited)",
+      "note": "Form /cronjobs/default/daily-vuln-scan/edit: set Job Display Name='Daily Vulnerability Scan (edited)', Save Changes, assert spec.jobTemplate.spec.displayName changed (proves the field is stored).",
+      "steps": [
+        {
+          "type": "fill",
+          "locator": {
+            "label": "Job Display Name"
+          },
+          "value": "Daily Vulnerability Scan (edited)"
+        },
+        {
+          "type": "click",
+          "locator": {
+            "css": "button:has-text(\"Save Changes\")"
+          }
+        }
+      ]
+    },
+    {
+      "id": "src/components/FormShell.tsx button#1",
+      "routes": [
+        "/sessions/test/s1/edit"
+      ],
+      "locator": {
+        "label": "Display Name"
+      },
+      "kind": "object",
+      "api": {
+        "fn": "agentSession",
+        "arg": {
+          "ns": "test",
+          "name": "s1"
+        }
+      },
+      "changed": "spec.displayName",
+      "to": "User research (edited)",
+      "note": "Form /sessions/test/s1/edit: set Display Name='User research (edited)', Save Changes, assert spec.displayName changed (proves the field is stored).",
+      "steps": [
+        {
+          "type": "fill",
+          "locator": {
+            "label": "Display Name"
+          },
+          "value": "User research (edited)"
+        },
+        {
+          "type": "click",
+          "locator": {
+            "css": "button:has-text(\"Save Changes\")"
           }
         }
       ]

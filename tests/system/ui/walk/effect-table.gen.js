@@ -122,6 +122,95 @@ const RULES = [
       };
     },
   },
+  {
+    // Search dialog: the trigger button opens the search dialog (a portal).
+    // Filled only on the routes where the walk observed the dialog (div#1).
+    file: 'src/components/SearchDialog.tsx',
+    kinds: ['opens'],
+    forEach(route, page, ctrl) {
+      if (!/ button#1$/.test(ctrl.id)) return null;
+      const ROUTES = new Set(['/', '/agents/default/opencode-agent', '/cronjobs/default/daily-vuln-scan', '/cronjobs/default/daily-vuln-scan/edit', '/jobs', '/jobs/create', '/jobs/default/fix-auth-bug', '/messaging']);
+      if (!ROUTES.has(route)) return null;
+      return {
+        id: ctrl.id,
+        routes: [route],
+        locator: { role: 'button', name: 'Search' },
+        kind: 'opens',
+        reveals: ['src/components/SearchDialog.tsx div#1'],
+        steps: [{ type: 'click', locator: { role: 'button', name: 'Search' } }],
+        note: 'Open the search dialog; the Search dialog becomes visible.',
+      };
+    },
+  },
+
+  {
+    // Raw drawer: the "Raw" trigger opens the raw-YAML slide-over drawer
+    // (role=dialog named 'Raw') revealing the drawer control (div#1).
+    file: 'src/components/RawButton.tsx',
+    kinds: ['opens'],
+    forEach(route, page, ctrl) {
+      if (!/ button#1$/.test(ctrl.id)) return null;
+      return {
+        id: ctrl.id,
+        routes: [route],
+        locator: { testid: 'raw-button' },
+        kind: 'opens',
+        reveals: ['src/components/RawButton.tsx div#1'],
+        steps: [{ type: 'click', locator: { testid: 'raw-button' } }],
+        note: 'Open the Raw drawer; the raw dialog becomes visible.',
+      };
+    },
+  },
+];
+
+// Reveal targets: controls that exist ONLY to be revealed by an 'opens' rule
+// (the dialog/drawer body itself). Each carries a locator so the opens
+// assertion can find it, and `revealsOnly:true` so the walk never operates it.
+const REVEALS = [
+  {
+    id: 'src/components/SearchDialog.tsx div#1',
+    locator: { role: 'dialog', name: 'Search' },
+    note: 'Search dialog body (revealed by SearchDialog button#1).',
+  },
+  {
+    id: 'src/components/RawButton.tsx div#1',
+    locator: { role: 'dialog', name: 'Raw' },
+    note: 'Raw drawer body (revealed by RawButton button#1).',
+  },
+];
+
+// Forms that store a field, verified by reading the object from REST after
+// Save. One entry per edit form: fills the field, clicks Save Changes, and the
+// object kind asserts the field changed (a field that is not stored fails).
+// Only kinds with a REST read can prove this (rule 3); forms without a REST
+// read (templates/projects/teams/roles/a2apolicies/config) are left OPEN with a
+// reason in the report.
+const FORMS = [
+  {
+    route: '/agents/default/opencode-agent/edit',
+    id: 'src/components/FormShell.tsx button#1',
+    fieldLabel: 'Purpose',
+    value: 'Updated full-stack development agent for the UI effect suite',
+    api: { fn: 'agent', arg: { ns: 'default', name: 'opencode-agent' } },
+    changed: 'spec.profile',
+  },
+  {
+    route: '/cronjobs/default/daily-vuln-scan/edit',
+    id: 'src/components/FormShell.tsx button#1',
+    // In the always-open Task section (no section expansion needed).
+    fieldLabel: 'Job Display Name',
+    value: 'Daily Vulnerability Scan (edited)',
+    api: { fn: 'cronJob', arg: { ns: 'default', name: 'daily-vuln-scan' } },
+    changed: 'spec.jobTemplate.spec.displayName',
+  },
+  {
+    route: '/sessions/test/s1/edit',
+    id: 'src/components/FormShell.tsx button#1',
+    fieldLabel: 'Display Name',
+    value: 'User research (edited)',
+    api: { fn: 'agentSession', arg: { ns: 'test', name: 's1' } },
+    changed: 'spec.displayName',
+  },
 ];
 
 function loadByHand() {
@@ -139,7 +228,6 @@ function generate(map, pages) {
   for (const rule of RULES) {
     for (const ctrl of byFile.get(rule.file) || []) {
       for (const route of ctrl.routes || []) {
-        // BY_HAND entries win: they are unique and cannot be a rule's output.
         if (byId.has(ctrl.id)) continue;
         const page = pages[route];
         const e = rule.forEach(route, page, ctrl, map);
@@ -147,16 +235,55 @@ function generate(map, pages) {
       }
     }
   }
+  // Reveal targets (dialog/drawer bodies): catch-all entries so an 'opens'
+  // assertion can locate them; marked revealsOnly so the walk never operates
+  // them (they exist only to be revealed).
+  for (const rv of REVEALS) entries.push({ ...rv, routes: [], kind: 'opens', reveals: [], revealsOnly: true });
+  // Forms that store a field, verified by reading the object from REST after
+  // Save. Rule 3: a form field is only filled when the kind has a REST read.
+  for (const f of FORMS) {
+    entries.push({
+      id: f.id,
+      routes: [f.route],
+      locator: { label: f.fieldLabel },
+      kind: 'object',
+      api: f.api,
+      changed: f.changed,
+      to: f.value,
+      note: `Form ${f.route}: set ${f.fieldLabel}='${f.value}', Save Changes, assert ${f.changed} changed (proves the field is stored).`,
+      steps: [
+        { type: 'fill', locator: { label: f.fieldLabel }, value: f.value },
+        { type: 'click', locator: { css: 'button:has-text("Save Changes")' } },
+      ],
+    });
+  }
   // BY_HAND are appended as-is (they do not recur across pages).
   for (const e of loadByHand()) entries.push(e);
-  return dedupe(entries);
+  // Viewer refusals (step 4): every mutation (action/object) control also gets a
+  // refused twin (roles:['viewer']) placed FIRST, so under the viewer role
+  // entryFor picks it and asserts that no mutation request fires (the control
+  // is withheld / 403). Under operator/admin the operable entry is still picked.
+  const refused = [];
+  for (const e of dedupe(entries)) {
+    if (e.kind === 'action' || e.kind === 'object') {
+      refused.push({
+        id: e.id,
+        routes: e.routes,
+        roles: ['viewer'],
+        kind: 'refused',
+        locator: e.locator,
+        note: `viewer refused: no mutation request for ${e.id} on ${(e.routes || []).join(',')}`,
+      });
+    }
+  }
+  return dedupe([...refused, ...dedupe(entries)]);
 }
 
 function dedupe(entries) {
   const seen = new Set();
   const out = [];
   for (const e of entries) {
-    const key = `${e.id}|${(e.routes || []).join(',')}`;
+    const key = `${e.id}|${(e.routes || []).join(',')}|${(e.roles || []).join(',') || '*'}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(e);
