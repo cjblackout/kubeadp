@@ -133,6 +133,7 @@ class NothingPassesOnAnIdleProduct(unittest.TestCase):
             claims = line.split(":")[0] in c.CLUSTER_AREAS
             for values in itertools.product(*names.values()):
                 w = self.world(dict(zip(names, values)))
+                before = w.ctx.env.acts
                 try:
                     scenario(w)
                 except BROKEN as e:
@@ -141,6 +142,8 @@ class NothingPassesOnAnIdleProduct(unittest.TestCase):
                     continue
                 except Exception:  # a failed comparison or a wait that ran out
                     claims = True
+                    if w.ctx.env.acts == before:
+                        passed.append("%s %s only looks: it changes nothing" % (line, values))
                     continue
                 else:
                     passed.append("%s %s, %d checks" % (line, values, len(w.ctx.recorder.checks)))

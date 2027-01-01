@@ -116,7 +116,12 @@ def cmd_job(flags, positional):
         common.emit_raw("this is not valid json {{{")
         return 1
 
-    # J602: a very large answer (answer_mb megabytes of text events).
+    # J602: a very large answer (answer_mb megabytes of assistant text).  It
+    # must be emitted as the assistant-text event the antigravity parser routes
+    # to the data plane (step_update, step_type "" / text_delta -> Assistant,
+    # engine/antigravity.rs), so the bytes reach the job log the REST API
+    # serves.  A top-level {"event":"text"} line falls into the catch-all and
+    # is classified Control plane, which the data-plane log route drops.
     answer_mb = float(sc.get("answer_mb") or 0)
     if answer_mb > 0:
         payload = "A" * (64 * 1024)
@@ -124,7 +129,12 @@ def cmd_job(flags, positional):
         counter = 0
         while emitted < answer_mb * 1024 * 1024:
             counter += 1
-            common.emit({"event": "text", "text": "%06d:%s" % (counter, payload)})
+            common.emit(
+                {
+                    "event": "step_update",
+                    "step_update": {"step_type": "", "text_delta": "%06d:%s" % (counter, payload)},
+                }
+            )
             emitted += 64 * 1024 + 12
 
     # J602: a slow model (a real delay before the turn ends), held at Running.
