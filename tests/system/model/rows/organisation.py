@@ -49,13 +49,12 @@ import time
 import contract as c
 from load import (CronTrigger, Disturber, Ledger, Reader, Sampler,
                   SessionUser, Submitter, Watcher, is_terminal)
-from rows.shared import (mesh_token, probe_job as _run_job,
+from rows.shared import (gone as _gone, mesh_token, probe_job as _run_job,
                          probe_timeout as _timeout, tag as _tag,
                          within as _within)
 from rest import RestClient
 from rows.support import (_ensure_configmap, _ensure_secret, _in_cluster,
                           _open_ws, _term_ws, _ws_read)
-from truth import resource
 
 _PREFIX = "cov-org"
 _MESH_TEAM = _PREFIX + "-mesh"
@@ -1583,22 +1582,6 @@ def _change(kind):
 def _agent_spec(ctx, proj, team):
     return {"engine": ctx.engine, "workspaceDir": "/workspace",
             "projects": [{"name": proj}], "teamRef": {"name": team}}
-
-
-def _gone(ctx, kind, name, ns):
-    """The deletion of a 'finally' (RULES.md rule 4): 'not found' is
-    gone; every other failure is reported. Offline, the world's store
-    keeps it."""
-    cluster = ctx.env.cluster
-    if getattr(ctx.env, "mode", "real") != "real":
-        cluster.delete_kind(kind, name, ns)
-        return
-    try:
-        cluster._run("kubectl", "delete", resource(kind), name, "-n", ns,
-                     "--wait=false")
-    except Exception as e:
-        if "NotFound" not in str(e):
-            raise
 
 
 def _cleanup(ctx, extra):
