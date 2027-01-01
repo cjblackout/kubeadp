@@ -43,7 +43,7 @@ const fs = require('fs');
 const path = require('path');
 const { splitId } = require('./control-map');
 
-const KINDS = new Set(['opens', 'object', 'action', 'filter-sort', 'copy-download']);
+const KINDS = new Set(['opens', 'object', 'action', 'filter-sort', 'copy-download', 'refused']);
 
 function loadTable(file) {
   const raw = fs.readFileSync(file, 'utf8');
@@ -56,11 +56,14 @@ function validate(table) {
   if (!Array.isArray(table.entries)) {
     throw new Error('effect table must have an entries array');
   }
-  const seen = new Set();
+  // One control id may need DIFFERENT effects per page (e.g. the row/header
+  // action button deletes a job on /jobs but stops a session on /sessions/test/s1).
+  // Entries are therefore scoped by id+route: the same id may appear more than
+  // once, but no two entries may claim the same (id, route) — and an entry with
+  // an empty routes list (applies everywhere) must be the only entry for its id.
+  const claimed = new Map(); // id -> Set<routeKey> ('*' = empty routes)
   for (const e of table.entries) {
     if (!e.id || typeof e.id !== 'string') throw new Error('entry missing id: ' + JSON.stringify(e));
-    if (seen.has(e.id)) throw new Error('duplicate entry for ' + e.id);
-    seen.add(e.id);
     if (splitId(e.id) === null) throw new Error('id not `<file> <tag>#<n>`: ' + e.id);
     if (typeof e.locator !== 'object' || e.locator === null) {
       throw new Error(e.id + ': entry must carry a locator (the console has no data-src)');
@@ -70,6 +73,14 @@ function validate(table) {
     if (e.kind === 'object' && !e.changed) throw new Error(e.id + ': object entry needs changed (field path)');
     if (e.kind === 'action' && !e.method) throw new Error(e.id + ': action entry needs method');
     if (e.kind === 'action' && !e.path) throw new Error(e.id + ': action entry needs path');
+
+    const keys = (e.routes && e.routes.length) ? e.routes : ['*'];
+    const set = claimed.get(e.id) || new Set();
+    for (const k of keys) {
+      if (set.has(k)) throw new Error(`duplicate entry for ${e.id} on route ${k}`);
+      set.add(k);
+    }
+    claimed.set(e.id, set);
   }
 }
 

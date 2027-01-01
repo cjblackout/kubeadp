@@ -78,8 +78,8 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
       // entry to the routes its effect is valid on; on any other route the
       // control counts as an uncovered gap, not as operated.
       const applies = (e) => !e.routes || e.routes.length === 0 || e.routes.includes(route);
-      const entered = onRoute.filter((c) => { const e = walk.entryFor(c.id); return e && applies(e); });
-      const gaps = onRoute.filter((c) => !walk.entryFor(c.id) || !applies(walk.entryFor(c.id)));
+      const entered = onRoute.filter((c) => { const e = walk.entryFor(c.id, route); return e && applies(e); });
+      const gaps = onRoute.filter((c) => { const e = walk.entryFor(c.id, route); return !e || !applies(e); });
 
       // OPEN reporting (correction): every control without an entry is named
       // and counted; the exit code is 1 while one is open, by default.
@@ -92,7 +92,7 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
       // object; a failed entry does NOT stop the others of its route - collect
       // all, report all.
       const destructive = (e) => e && e.kind === 'action' && /DELETE|\/stop\b/i.test(`${e.method} ${e.path || ''}`);
-      entered.sort((a, b) => (destructive(walk.entryFor(a.id)) ? 1 : 0) - (destructive(walk.entryFor(b.id)) ? 1 : 0));
+      entered.sort((a, b) => (destructive(walk.entryFor(a.id, route)) ? 1 : 0) - (destructive(walk.entryFor(b.id, route)) ? 1 : 0));
 
       const routeFailures = [];
       for (const c of entered) {
@@ -129,7 +129,7 @@ if (require.main === module) {
     const applies = (e) => !e.routes || e.routes.length === 0 || e.routes.includes(route);
     const open = [];
     for (const c of onRoute) {
-      const e = table.entries.find((x) => x.id === c.id);
+      const e = table.entries.find((x) => x.id === c.id && (!x.routes || x.routes.length === 0 || x.routes.includes(route)));
       if (!e || !applies(e)) open.push(c.id);
     }
     if (open.length) openByRoute[route] = open;

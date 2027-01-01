@@ -46,7 +46,7 @@ class Walk {
     this.report = opts.report || (() => {});
     this.points = new Set();
     this.failures = [];
-    this.byId = new Map((opts.table?.entries || []).map((e) => [e.id, e]));
+    this.entries = opts.table ? opts.table.entries : [];
   }
 
   _fail({ route, control, state, expected, seen }) {
@@ -72,8 +72,14 @@ class Walk {
     }
   }
 
-  entryFor(id) {
-    return this.byId.get(id);
+  // Look up the effect entry for a control ON a specific route. The same
+  // control id may have a different effect per page (delete on /jobs, stop on
+  // /sessions/test/s1), so several entries can share an id with disjoint
+  // routes (see effect-table.js validate). Prefer the entry scoped to `route`;
+  // fall back to the single route-less ('*') entry for that id.
+  entryFor(id, route) {
+    const match = (e) => !e.routes || e.routes.length === 0 || e.routes.includes(route);
+    return (this.entries || []).find((e) => e.id === id && match(e));
   }
 
   // Resolve a locator descriptor to a Playwright Locator (no actionability wait).
@@ -106,14 +112,14 @@ class Walk {
     return this._el(entry.locator);
   }
 
-  async isVisible(id) {
-    const e = this.entryFor(id);
+  async isVisible(id, route) {
+    const e = this.entryFor(id, route);
     return e && (await this._locate(e).then((el) => el.isVisible()).catch(() => false));
   }
 
   async operate(entry, { route, state }) {
     const id = entry.id;
-    if (!this.byId.has(id)) {
+    if (!this.entryFor(id, route)) {
       this._fail({ route, state, control: id, expected: 'an effect-table entry', seen: 'control operated without an entry' });
     }
     const before = await this._captureBefore(entry);
@@ -185,7 +191,7 @@ class Walk {
     switch (entry.kind) {
       case 'opens': {
         for (const sub of entry.reveals) {
-          const vis = await this.isVisible(sub);
+          const vis = await this.isVisible(sub, route);
           if (!vis) this._fail({ route, state, control: id, expected: `reveals ${sub} visible`, seen: 'not visible' });
         }
         return true;
