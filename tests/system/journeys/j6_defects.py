@@ -191,6 +191,8 @@ def run_login_start_link_or_code(ctx, engine):
         ctx.assert_eq("auth.cancel.code", cancel_code, 200)
         # mod.rs cancel_auth answers the CommandOutput envelope with
         # data.cancelled.
+        # Product/proxy note: worker cancel_auth returns CommandOutput with
+        # data.cancelled=true (src/kubeadp-agent/src/server/mod.rs:2683-2686).
         ctx.prove("rest", "POST " + cancel_path,
                   ((cancel_body or {}).get("data") or {}).get("cancelled"), True,
                   "auth.cancel.cancelled")
